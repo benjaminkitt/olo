@@ -409,7 +409,7 @@ impl Drain {
     }
 }
 
-/// The copies of Token Pool serving the gateway on `port`, this one aside:
+/// The copies of Token Manager serving the gateway on `port`, this one aside:
 /// this user's olo-pool processes holding its listening socket (the one
 /// taking requests, and one that handed over, finishing what it has). The
 /// session's copy keeps them when it finds one there already (olo-pool's

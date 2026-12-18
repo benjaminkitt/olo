@@ -32,6 +32,7 @@ use olo_kit::{
 };
 use olo_kit_base::{masonry, metrics as m};
 use olo_protocol::NotificationSettings;
+use olo_protocol::notifications::shown_sender;
 use olo_protocol::{CardSize, HistoryView, NoteStyle};
 
 use crate::{Notifications, Shared, look, markup::Span, named_icons, now_secs, paint_mark, pictures, raise_app, server::Reason, store, web, with};
@@ -159,10 +160,12 @@ fn clock(secs: u64) -> String {
     when::time(secs as i64, when::twenty_four_hour())
 }
 
-/// Whether `e` has `words` in its app, title or body.
+/// Whether `e` has `words` in its app, title or body. Its app is found by
+/// the name shown and by the one it is filed under, where they differ
+/// (Token Manager's notes are filed as "Token Pool").
 fn found(e: &store::Entry, words: &str) -> bool {
     let words = words.trim().to_lowercase();
-    words.split_whitespace().all(|w| [&e.app, &e.summary, &e.text].iter().any(|s| s.to_lowercase().contains(w)))
+    words.split_whitespace().all(|w| [shown_sender(&e.app), e.app.as_str(), e.summary.as_str(), e.text.as_str()].iter().any(|s| s.to_lowercase().contains(w)))
 }
 
 /// The lines of `view` for the entries at `shown` (unread first, the
@@ -223,7 +226,7 @@ fn items(entries: &[store::Entry], shown: &[usize], unread: usize, view: History
 
 /// The app's name as shown.
 fn app_name(e: &store::Entry) -> &str {
-    if e.app.is_empty() { "Notification" } else { &e.app }
+    if e.app.is_empty() { "Notification" } else { shown_sender(&e.app) }
 }
 
 /// Whether a note reports a failure (its title starts with a stop sign).
@@ -1711,7 +1714,7 @@ fn paint_heading(g: &mut Painter, r: Bounds<Pixels>, item: &Item, entries: &[sto
             agent::record(g, agent::Node::label(label.clone(), t));
         }
         Item::Group { app, count, members, open } => {
-            let name = if app.is_empty() { "Notification" } else { app.as_str() };
+            let name = if app.is_empty() { "Notification" } else { shown_sender(app) };
             let text = style::c(p.document_text);
             let dim = style::disabled_text(&p);
             // (Under the pointer: its latch lit, and its Clear shown.)
@@ -2641,5 +2644,7 @@ mod tests {
         assert!(found(&e, "mail usual"));
         assert!(found(&e, "  FRIDAY "));
         assert!(!found(&e, "lunch dinner"));
+        let old = entry(2, "Token Pool", "Quota", 0);
+        assert!(found(&old, "Token Pool quota") && found(&old, "Token Manager quota"));
     }
 }

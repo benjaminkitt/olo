@@ -361,7 +361,7 @@ for pager in ("git grep -Oless x", "git grep --open-files-in-pager=sh x", "git -
 _inv = agents.claude_builder_settings(["/repo"], own=["/d"], jato_available=True, jato_semantic=True, keep=["/repo"])
 for rewrite in ("cargo +nightly fmt -p olo-demo", "jato cargo +nightly fmt", "jato cargo clippy -p olo-demo --fix", "cargo +nightly clippy --fix", "cargo fix", "jato cargo fix --allow-dirty"):
     assert _rv(_inv["permissions"]["deny"], rewrite), f"an investigator's deny missed {rewrite!r}"
-# The Token Pool's routing reaches a restricted helper by its launch environment, and nothing else of the person's settings does (Astra R2 #13):
+# Token Manager's routing reaches a restricted helper by its launch environment, and nothing else of the person's settings does (Astra R2 #13):
 _kept_env = {k: os.environ.get(k) for k in ("HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "NO_PROXY")}
 try:
     os.environ.update({"HTTPS_PROXY": "http://127.0.0.1:1", "NODE_EXTRA_CA_CERTS": "/var/tmp/ca.pem", "NO_PROXY": "localhost"})
@@ -2014,7 +2014,7 @@ try:
                     open(bf_arg, "w").write("{}\n")
                 return subprocess.CompletedProcess(cmd, 0, "ok\n", "")
             agents.subprocess.run = fake_run
-            agents._open_initial_board("b1", bd, "Builder", "crates/pool", "# --goal\nImplement agy in Token Pool.")
+            agents._open_initial_board("b1", bd, "Builder", "crates/pool", "# --goal\nImplement agy in Token Manager.")
             assert len(board_calls) == 2 and board_calls[0][1] == agents.BOARD_BIN and "init" in board_calls[0] and "--if-missing" in board_calls[0] and "--no-open" in board_calls[0] and "--block=block:fake-child" in board_calls[0], board_calls
             assert "open" in board_calls[1] and "--existing-only" in board_calls[1] and "--block=block:fake-child" in board_calls[1], board_calls
         finally:

@@ -152,7 +152,7 @@ impl HarnessDialog {
         }
         for (show, label) in [
             (preview.auto_approve_off, "Auto Approve turns off."),
-            (preview.token_pool_off, "Use Token Pool turns off."),
+            (preview.token_pool_off, "Use Token Manager turns off."),
             (preview.account_connectors_off, "Account connectors turn off."),
             (preview.account_connectors_always, "The new harness reads its account’s connectors from its own settings."),
             (preview.removed.provider_account, "The provider account selection will be cleared."),

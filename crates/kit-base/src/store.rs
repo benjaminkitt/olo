@@ -12,10 +12,12 @@
 //! not the store's own thread has had its turn.
 
 use std::{
+    fs::{File, TryLockError},
     io::{self, Write as _},
     os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
     path::{Path, PathBuf},
     sync::{Condvar, Mutex, MutexGuard, Once},
+    time::Duration,
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -26,8 +28,20 @@ pub fn load<T: DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 /// `bytes` in place of `path`, whole (its folder made if need be), on the
-/// calling thread.
+/// calling thread. The new file has the mode of the one it replaces.
 pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mode = std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o7777);
+    write_with_mode(path, bytes, mode)
+}
+
+/// As [`write`], for a file only its owner may read, whatever the mode of
+/// the one it replaces (a copy brought from elsewhere). The mode is set
+/// before the rename, so a failure leaves the old file as it was.
+pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_with_mode(path, bytes, 0o600)
+}
+
+fn write_with_mode(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     let name = path.file_name().ok_or_else(|| io::Error::other(format!("{}: no file name", path.display())))?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
@@ -37,7 +51,6 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // over the other's bytes, and the second rename found nothing.
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = dir.join(format!(".{}.saving.{}.{}", name.to_string_lossy(), std::process::id(), WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let mode = std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o7777);
     let written = (|| {
         let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
         // (A file left from a crash has the mode it was made with.)
@@ -49,6 +62,31 @@ pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = std::fs::remove_file(&tmp);
     }
     written
+}
+
+/// Locks `folder` for a program that shares a file in it with others:
+/// each holds the lock while it reads the file, changes it and renames
+/// the new one into place. False means another program still held the
+/// lock after `patience`. A stopped program can hold it for good, so no
+/// writer waits for it without end. The tries come 1 ms apart, then
+/// twice as far each time up to 250 ms, and the waits between them add
+/// up to `patience`.
+pub fn lock_folder(folder: &File, patience: Duration) -> io::Result<bool> {
+    let mut left = patience;
+    let mut wait = Duration::from_millis(1);
+    loop {
+        match folder.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(TryLockError::WouldBlock) if left.is_zero() => return Ok(false),
+            Err(TryLockError::WouldBlock) => {
+                let nap = wait.min(left);
+                std::thread::sleep(nap);
+                left -= nap;
+                wait = (wait * 2).min(Duration::from_millis(250));
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+    }
 }
 
 /// `value` as JSON (laid out to read: people look in these files) in
@@ -63,6 +101,17 @@ pub fn save<T: Serialize + ?Sized>(path: impl Into<PathBuf>, value: &T) {
 /// out itself, or keeps small).
 pub fn save_bytes(path: impl Into<PathBuf>, bytes: Vec<u8>) {
     STORE.save(path.into(), bytes);
+}
+
+/// Keep a read, edit and write together on the store thread. Quitting
+/// or upgrading the app must finish these edits too.
+pub(crate) fn edit(f: impl FnOnce() + Send + 'static) {
+    STORE.push(Job::Edit(Box::new(f)));
+}
+
+enum Job {
+    Save(PathBuf, Vec<u8>),
+    Edit(Box<dyn FnOnce() + Send>),
 }
 
 /// Everything saved so far written, on this thread, before it returns:
@@ -81,7 +130,7 @@ static STORE: Store = Store::new();
 /// thread, or [`flush`] on the thread that asks.
 struct Store {
     /// Saved and not yet written, in the order saved.
-    saved: Mutex<Vec<(PathBuf, Vec<u8>)>>,
+    saved: Mutex<Vec<Job>>,
     /// Something saved: its thread woken.
     more: Condvar,
     /// Held by whoever writes, while it takes what is saved and writes it:
@@ -107,7 +156,11 @@ impl Store {
     }
 
     fn save(&'static self, path: PathBuf, bytes: Vec<u8>) {
-        locked(&self.saved).push((path, bytes));
+        self.push(Job::Save(path, bytes));
+    }
+
+    fn push(&'static self, job: Job) {
+        locked(&self.saved).push(job);
         self.more.notify_one();
         self.thread.call_once(|| {
             // (Without its thread, what's saved is written by the next flush.)
@@ -138,17 +191,24 @@ impl Store {
 
     fn write_saved_by(&self, _thread: bool) {
         let _pen = locked(&self.pen);
-        let jobs = std::mem::take(&mut *locked(&self.saved));
-        for (i, (path, bytes)) in jobs.iter().enumerate() {
-            // Saved again since: only the last is written.
-            if jobs[i + 1..].iter().any(|(p, _)| p == path) {
+        let mut jobs = std::mem::take(&mut *locked(&self.saved)).into_iter();
+        while let Some(job) = jobs.next() {
+            let (path, bytes) = match job {
+                Job::Edit(edit) => {
+                    edit();
+                    continue;
+                }
+                Job::Save(path, bytes) => (path, bytes),
+            };
+            // An edit may need to read the preceding save.
+            if jobs.as_slice().iter().take_while(|j| matches!(j, Job::Save(..))).any(|j| matches!(j, Job::Save(p, _) if *p == path)) {
                 continue;
             }
             #[cfg(test)]
             if _thread {
-                self.hold.here(Some(path));
+                self.hold.here(Some(&path));
             }
-            if let Err(e) = write(path, bytes) {
+            if let Err(e) = write(&path, &bytes) {
                 tracing::warn!("keeping {}: {e}", path.display());
             }
         }

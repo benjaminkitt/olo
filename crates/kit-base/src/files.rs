@@ -26,6 +26,24 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub const ALL: [Self; 15] = [
+        Self::Folder,
+        Self::Text,
+        Self::Image,
+        Self::Audio,
+        Self::Video,
+        Self::Archive,
+        Self::Pdf,
+        Self::Application,
+        Self::Executable,
+        Self::Document,
+        Self::WordDocument,
+        Self::Spreadsheet,
+        Self::Presentation,
+        Self::Font,
+        Self::SettingsBackup,
+    ];
+
     pub fn icon(self) -> &'static str {
         match self {
             Kind::Folder => "folder",
@@ -46,6 +64,11 @@ impl Kind {
         }
     }
 
+    /// The noun shown in Kind columns. “Archive” also names a command.
+    pub fn display_name(self) -> &'static str {
+        if self == Self::Archive { crate::words::tr_keyed("File Archive", "Archive") } else { crate::words::tr(self.name()) }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Kind::Folder => "Folder",
@@ -64,6 +87,15 @@ impl Kind {
             Kind::Font => "Font",
             Kind::SettingsBackup => "Olo Settings Backup",
         }
+    }
+}
+
+/// Look up each name once during a sort, even in a folder of thousands of files.
+pub fn kind_names() -> impl FnMut(Kind) -> &'static str {
+    let mut names = [None; Kind::ALL.len()];
+    move |kind: Kind| match names.get_mut(kind as usize) {
+        Some(slot) => *slot.get_or_insert_with(|| kind.display_name()),
+        None => kind.display_name(),
     }
 }
 
@@ -236,37 +268,34 @@ pub fn set_expected_size(path: &Path, size: u64) -> bool {
     unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0) == 0 }
 }
 
-/// "3.1 of 10 MB" (both in `total`'s unit, short enough for a Size
-/// column), for a file being written.
+/// Both figures in a transfer use the total's unit, even when the
+/// first is too small to reach it on its own.
 pub fn format_progress(done: u64, total: u64) -> String {
-    let whole = format_size(total);
-    let Some((_, unit)) = whole.split_once(' ') else { return whole };
-    let scale = match unit {
-        "KB" => 1024f64,
-        "MB" => 1024f64.powi(2),
-        "GB" => 1024f64.powi(3),
-        "TB" => 1024f64.powi(4),
-        _ => return format!("{done} of {whole}"),
+    let Some((scale, unit)) = size_unit(total) else {
+        return crate::tr!("{} of {}", crate::numbers::integer(done), byte_count(total));
     };
-    let figure = |v: f64| if v >= 10.0 { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} of {} {unit}", figure(done as f64 / scale), figure(total as f64 / scale))
+    let figure = |n: u64| {
+        let v = n as f64 / scale as f64;
+        crate::numbers::fixed(v, usize::from(v < 10.0))
+    };
+    crate::tr!("{} of {}", figure(done), format!("{} {unit}", figure(total)))
+}
+
+fn size_unit(n: u64) -> Option<(u64, &'static str)> {
+    // At 1023.5 of the smaller unit the displayed count rounds to
+    // 1024. Promote it then. Bytes are exact, so keep all 1023 of them.
+    [(1 << 40, "TB"), (1 << 30, "GB"), (1 << 20, "MB"), (1 << 10, "KB")].into_iter().find(|&(scale, _)| n >= scale - scale / 2048)
+}
+
+/// An exact size, even when shown alongside a rounded one in Get Info.
+pub fn byte_count(n: u64) -> String {
+    crate::words::grouped_count(n, "1 byte", "{n} bytes")
 }
 
 pub fn format_size(n: u64) -> String {
-    const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
-    if n == 1 {
-        return "1 byte".into();
-    }
-    if n < 1024 {
-        return format!("{n} bytes");
-    }
-    let mut v = n as f64;
-    let mut u = 0;
-    while v >= 1024.0 && u < UNITS.len() - 1 {
-        v /= 1024.0;
-        u += 1;
-    }
-    if v >= 100.0 { format!("{v:.0} {}", UNITS[u]) } else { format!("{v:.1} {}", UNITS[u]) }
+    let Some((scale, unit)) = size_unit(n) else { return byte_count(n) };
+    let v = n as f64 / scale as f64;
+    format!("{} {unit}", crate::numbers::fixed(v, usize::from(v < 100.0)))
 }
 
 /// Include this in a cached row that shows a file date. The clock
@@ -294,6 +323,32 @@ mod tests {
         let letters = ["Ö", "Z", "Ä", "Å"];
         assert_eq!([sorted("de", letters), sorted("sv", letters), sorted("ja", ["い", "ア", "う", "え"])], [["Å", "Ä", "Ö", "Z"], ["Z", "Å", "Ä", "Ö"], ["ア", "い", "う", "え"]]);
         assert_eq!(sorted("de", ["A10", "A2", "A02", "A1"]), ["A1", "A2", "A02", "A10"]);
+    }
+
+    #[test]
+    fn locale_figures_in_size_and_progress_columns() {
+        use super::{format_progress, format_size};
+        crate::test_language::in_language("de", || {
+            assert_eq!(format_size(0), "0 Byte");
+            assert_eq!(format_size(1024), "1,0 KB");
+            assert_eq!(format_progress(1536, 10240), "1,5 von 10 KB");
+            for (code, zero, one, two, five) in [
+                ("fr", "0 octet", "1 octet", "2 octets", "5 octets"),
+                ("ru", "0 байт", "1 байт", "2 байта", "5 байт"),
+                ("ja", "0バイト", "1バイト", "2バイト", "5バイト"),
+            ] {
+                crate::words::set(code);
+                assert_eq!([0, 1, 2, 5].map(format_size), [zero, one, two, five]);
+            }
+            assert_eq!(format_progress(1, 2), "1 / 2バイト");
+            crate::words::set("en");
+            assert_eq!(format_size(1023), "1,023 bytes");
+            assert_eq!(format_size(1_048_063), "1,023 KB");
+            assert_eq!(format_size(1_048_064), "1.0 MB");
+            assert_eq!(format_size(1_048_500), "1.0 MB");
+            assert_eq!(format_size((1 << 30) - 1), "1.0 GB");
+            assert_eq!(format_progress(1 << 19, 1_048_500), "0.5 of 1.0 MB");
+        });
     }
 
     #[test]

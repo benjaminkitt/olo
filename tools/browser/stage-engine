@@ -138,7 +138,8 @@ def package(args):
         stage_program(target / name, dest / "bin" / name, args.profile)
     for helper in (build / "libexec").glob("ladybird-*"):
         copy(helper, dest / "libexec" / helper.name, True)
-    shutil.copytree(build / "share/Lagom", dest / "share/Lagom")
+    # Local HTML can link directly to a bundled resource without going through the about: loader.
+    shutil.copytree(build / "share/Lagom", dest / "share/Lagom", ignore=shutil.ignore_patterns("about-pages"))
     # olo_xdg looks beside bin/ before trying the desktop's installation.
     # A standalone set needs its own icons and the matching word catalogs.
     for directory in ("icons", "themes", "words"):

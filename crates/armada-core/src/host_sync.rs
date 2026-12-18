@@ -26,7 +26,7 @@
 //!      or a person requests a retry (`Request::HostSyncRetry`).
 //!    - On success, refresh skills (`olo-screens`) and emit ONE quiet Activity item naming
 //!      every piece that moved (`from → to`).
-//! 3. **Token Pool** (`~/.local/share/olo/pool`) & **Helper** (`~/.local/share/olo/rex-link`):
+//! 3. **Token Manager** (`~/.local/share/olo/pool`) & **Helper** (`~/.local/share/olo/rex-link`):
 //!    inspected and reported in `HostPiecesStatus` and `pending_updates` (carried by the desktop
 //!    app, brought along by Set Up Again…).
 //! 4. **Dev builds** (`is_release == false`): follow nothing and report nothing pending for a
@@ -315,7 +315,7 @@ impl HostSync {
             let (skills_moved, skills_err) = self.refresh_skills(&engine);
             ever_moved_skills |= skills_moved;
 
-            // 3. Inspect every host piece (Agent Screens, Token Pool, Helper, Skills).
+            // 3. Inspect every host piece (Agent Screens, Token Manager, Helper, Skills).
             let Inspection { mut status, helper: matching_helper, screens_behind, screens_from, .. } = self.inspect_release(&engine, &release, skills_err.as_deref());
             self.publish_status(&engine, status.clone());
 
@@ -617,7 +617,7 @@ impl HostSync {
             sync: helper_sync,
         };
 
-        // --- Token Pool (`olo-pool-host`) ---
+        // --- Token Manager (`olo-pool-host`) ---
         let pool_piece = self.inspect_pool(engine, release);
 
         // --- Skills ---

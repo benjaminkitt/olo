@@ -7,7 +7,7 @@ ARMADA_VM: the armada-vm to try (default: the one beside this one; give an
 older one to see it fail). It starts a Fedora 44 machine on the direct road
 (QEMU on this computer: OLO_QEMU, or one installed; OLO_ARMADA_VM_ROOT as
 armada-vm takes it) with listeners here on 127.0.0.1:P and [::1]:P, standing
-for the Token Pool and an Armada daemon's QUIC port, and one on each of this
+for Token Manager and an Armada daemon's QUIC port, and one on each of this
 computer's own addresses. Then:
 
 - from the guest, every address it has for this computer (its gateways,

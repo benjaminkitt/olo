@@ -1,5 +1,5 @@
-//! Token Pool's window (`Accounts`, `Activity`, `Service`), of one pool:
-//! this computer's in the Token Pool app, a Rex host's in Olo Rex
+//! Token Manager's window (`Accounts`, `Activity`, `Service`), of one pool:
+//! this computer's in the Token Manager app, a Rex host's in Olo Rex
 //! Client, the same window either way. It reads what it shows from a
 //! [`Shared`] (the pool itself here; in Rex a copy of what the host's
 //! pool says, `Shared::show`) and acts through [`Act`], which each
@@ -48,7 +48,7 @@ use crate::{
     PROVIDERS,
     aggregate::{
         AccountRollup, LiveReq, RecentReq, Tab, account_out_of_quota, account_paid_scope, account_rollup, demo_data, demo_enabled, demo_importing, demo_joined, demo_never_credits, demo_note,
-        demo_off, demo_spending, demo_waiting, folder, hue, keeper_name, last_synced_at, live_requests, merged_activity, middle_truncate, provider_hue, recent_requests, sorted_accounts,
+        demo_off, demo_removing, demo_spending, demo_waiting, folder, hue, keeper_name, last_synced_at, live_requests, merged_activity, middle_truncate, provider_hue, recent_requests, sorted_accounts,
         sorted_providers, tab_lights,
     },
     ClockLabel, client_index, clock, duration, plan_name, span, tokens,
@@ -134,7 +134,7 @@ pub enum Msg {
     /// Codex's own service restarted (its process), or why not.
     CodexRestarted(Result<i32, String>),
     /// A separate sign-in carried from the copy before ended with nothing
-    /// to say (its directory wasn't one Token Pool began, or had gone):
+    /// to say (its directory wasn't one Token Manager began, or had gone):
     /// no longer waited for (its token).
     WaitEnded(Arc<signin::Cancel>),
     /// This copy handed over to the next (an upgrade): its sign-ins are
@@ -208,7 +208,7 @@ pub enum Act {
 #[derive(Clone)]
 pub struct Of {
     /// The host's name, in Olo Rex Client's window of its pool; none:
-    /// this computer's, the Token Pool app's own.
+    /// this computer's, the Token Manager app's own.
     pub host: Option<String>,
     pub act: Rc<dyn Fn(Act)>,
 }
@@ -627,9 +627,13 @@ fn left(until: Instant, now: Instant) -> String {
 pub struct Note {
     pub text: String,
     pub error: bool,
-    /// How much of `text`'s start is an account's name: all that's cut
-    /// short where the room is too little, never what follows (“You can
-    /// quit agy.” is the point of that note).
+    /// Where an account's name starts in `text`. A translation puts the
+    /// name where its sentence needs it.
+    pub name_at: usize,
+    /// How many bytes of `text` from `name_at` are the account's name.
+    /// The footer shortens only the name when the note doesn't fit, and
+    /// keeps the words around it (“Quit agy now.” is the point of that
+    /// note). 0 when the note names no account.
     pub name_len: usize,
     /// Where its quiet end begins, if it has one: what it says in the
     /// text's own ink, that in the note's grey (the wait's time left).
@@ -638,7 +642,7 @@ pub struct Note {
 
 impl From<(String, bool)> for Note {
     fn from((text, error): (String, bool)) -> Note {
-        Note { text, error, name_len: 0, quiet_from: None }
+        Note { text, error, name_at: 0, name_len: 0, quiet_from: None }
     }
 }
 
@@ -649,18 +653,19 @@ impl Note {
     /// it's signed in (Claude Code's and Codex's sign-ins end), on a home
     /// that's gone now.
     pub fn signed_in(name: &str, again: bool, quit_agy: bool) -> Note {
-        // (Short enough, with an account's name, for the footer's room
-        // beside its mark at the window's own width: "Google One AI
-        // joined. You can quit agy." had its name cut there; Round 3.)
-        let said = match (again, quit_agy) {
-            // (What to do, said as that: "Quit agy." read as what Token
-            // Pool did; Opus's third look, 2026-11-29, #9.)
-            (false, true) => " joined. Quit agy now.",
-            (true, true) => " signed in. Quit agy now.",
-            (false, false) => " joined the pool.",
-            (true, false) => " is signed in again.",
-        };
-        Note { text: format!("{name}{said}"), error: false, name_len: name.len(), quiet_from: None }
+        Note::naming(said::signed_in(again, quit_agy), name)
+    }
+
+    /// `said`, a sentence in the person's language with one place for an
+    /// account's name, with `name` put there and its place kept for the
+    /// footer.
+    fn naming(said: &str, name: &str) -> Note {
+        let text = olo_kit::words::fill(said, &[&name]);
+        match name_place(said, &text, name) {
+            Some(name_at) => Note { text, error: false, name_at, name_len: name.len(), quiet_from: None },
+            // (No place found for the name: the footer shortens the note as it does any other.)
+            None => (text, false).into(),
+        }
     }
 
     /// The separate sign-in of `p` waited for, with `left` of its time
@@ -671,8 +676,9 @@ impl Note {
     /// it read as the idle window's "Updated 10:20", a clock's time
     /// (Opus's review, again).
     pub fn waiting(p: Provider, left: &str) -> Note {
-        let head = format!("Waiting for {} in Terminal… ", program(p));
-        Note { quiet_from: Some(head.len()), ..(format!("{head}{left} left"), false).into() }
+        let head = format!("{} ", olo_kit::tr!("Waiting for {} in Terminal…", program(p)));
+        let left = olo_kit::tr!("{} left", left);
+        Note { quiet_from: Some(head.len()), ..(format!("{head}{left}"), false).into() }
     }
 
     /// The same of one made in the browser: what the person is to do
@@ -688,8 +694,153 @@ impl Note {
     /// for its password): said while it is, Cancel Sign-In beside it, short
     /// enough to stand clear of the buttons (Opus's look, 2026-11-28, #4).
     pub fn reading(p: Provider) -> Note {
-        (format!("Reading {} sign-in…", p.client()), false).into()
+        (olo_kit::tr!("Reading {} sign-in…", p.client()), false).into()
     }
+}
+
+/// The footer's fixed sentences, in the person's language. Each is said
+/// in one place and measured in another ([`own_notes`]), from the same
+/// function.
+mod said {
+    /// An account signed in ([`super::Note::signed_in`]), with one place
+    /// for its name.
+    pub fn signed_in(again: bool, quit_agy: bool) -> &'static str {
+        // (Short, for the footer's room: "Google One AI joined. You can
+        // quit agy." had its name cut at the window's own width; Round 3.)
+        match (again, quit_agy) {
+            // (What to do, said as that: "Quit agy." read as what Token
+            // Manager did; Opus's third look, 2026-11-29, #9.)
+            (false, true) => olo_kit::tr!("{} joined. Quit agy now."),
+            (true, true) => olo_kit::tr!("{} signed in. Quit agy now."),
+            (false, false) => olo_kit::tr!("{} joined Token Manager."),
+            (true, false) => olo_kit::tr!("{} is signed in again."),
+        }
+    }
+
+    /// A sign-in was read before the accounts were open.
+    pub fn opening() -> &'static str {
+        olo_kit::tr!("Opening the accounts to add it…")
+    }
+
+    /// The accounts stayed shut, and the service gave no reason.
+    pub fn not_opened() -> &'static str {
+        olo_kit::tr!("The accounts couldn’t be opened.")
+    }
+
+    /// Token Manager was turned on, or off.
+    pub fn power(on: bool) -> &'static str {
+        if on { olo_kit::tr!("Token Manager is on.") } else { olo_kit::tr!("Token Manager is off: clients use their own sign-ins from their next request.") }
+    }
+
+    /// Restart couldn't start the copy that takes over.
+    pub fn still_running() -> &'static str {
+        olo_kit::tr!("Token Manager couldn’t start again just now; it is still running.")
+    }
+
+    /// The record of use was to be set aside, and read after all.
+    pub fn record_reads() -> &'static str {
+        olo_kit::tr!("The record reads again, so it was left as it is.")
+    }
+}
+
+/// Every fixed sentence the footer says, as its sayers make it: an
+/// account signed in (`name` in the name's place), each sign-in waited
+/// for with the count it shows (`in_terminal`, `in_browser`), a sign-in
+/// being read, a program switched, and what Turn On, Turn Off, Restart
+/// and the record's check say. [`note_words`] measures them.
+///
+/// Five sentences are not here, because part of each has no fixed
+/// width: an account that left (its name), a quota reset (the account's
+/// name), an account not saved yet (its name and the reason), the
+/// record set aside (a file's name) and whatever a service says went
+/// wrong. Those are cut at a word's end where they don't fit. The line
+/// the demo says in place of a sign-in is not here either.
+fn own_notes(name: &str, in_terminal: &str, in_browser: &str) -> Vec<Note> {
+    let mut notes = Vec::new();
+    for (again, quit_agy) in [(false, false), (true, false), (false, true), (true, true)] {
+        notes.push(Note::signed_in(name, again, quit_agy));
+    }
+    for p in Provider::ALL {
+        notes.extend([Note::waiting(p, in_terminal), Note::reading(p)]);
+    }
+    for p in Provider::SERVED {
+        notes.push(Note::waiting_in_browser(p, in_browser));
+        for on in [true, false] {
+            for restarted in [None, Some(true), Some(false)] {
+                notes.push((client_switched(p, on, restarted), false).into());
+            }
+        }
+    }
+    for text in [said::opening(), said::not_opened(), said::power(true), said::power(false), said::still_running(), said::record_reads()] {
+        notes.push((text.to_owned(), false).into());
+    }
+    notes
+}
+
+/// The least of an account's name that a sign-in note keeps where it
+/// stands beside the buttons: room for "Work…" at the note's size (34.2
+/// points). Four letters tell "Work Max" from "Home Pro" and from
+/// "Workspace Dev".
+const NAME_LEAST: f32 = 35.0;
+
+/// The room the footer's own sentences ([`own_notes`]) need for their
+/// words, in the language shown: each sentence whole, a count with the
+/// widest digit in every place, and a sign-in sentence with
+/// [`NAME_LEAST`] of its name. Measured once for a language and kept.
+fn note_words() -> f32 {
+    thread_local! {
+        static KEPT: Cell<Option<(&'static str, f32)>> = const { Cell::new(None) };
+    }
+    let language = olo_kit::words::current().code;
+    if let Some((_, needed)) = KEPT.get().filter(|(of, _)| *of == language) {
+        return needed;
+    }
+    let font = style::ui_font(FontWeight::NORMAL);
+    let width = |t: &str| f32::from(style::text_width(t.to_owned(), style::SMALL_SIZE, font.clone()));
+    let digit = |c: &char| width(&c.to_string());
+    let widest = ('0'..='9').max_by(|a, b| digit(a).total_cmp(&digit(b))).unwrap_or('0');
+    let count = |most: Duration| {
+        let now = Instant::now();
+        left(now + most, now).chars().map(|c| if c.is_ascii_digit() { widest } else { c }).collect::<String>()
+    };
+    // (Any name: only the words around it are measured.)
+    let words = |n: &Note| match n.name_len {
+        0 => width(&n.text),
+        len => width(&n.text[..n.name_at]) + width(&n.text[n.name_at + len..]) + NAME_LEAST,
+    };
+    let needed = own_notes("Q", &count(SIGN_IN_WAIT), &count(crate::browser::WAIT)).iter().map(words).fold(0.0, f32::max).ceil();
+    KEPT.set(Some((language, needed)));
+    needed
+}
+
+/// What the footer says once `prov`'s program was switched to Token
+/// Manager (`on`) or back to its own sign-in, and from when that holds
+/// (`restarted`: whether its service was restarted, None where it has
+/// none to restart). Each is a whole sentence, so a translation orders it
+/// as its language does.
+fn client_switched(prov: Provider, on: bool, restarted: Option<bool>) -> String {
+    let client = prov.client();
+    match (on, prov, restarted) {
+        (true, _, None) => olo_kit::tr!("{} uses Token Manager from its next request.", client),
+        (true, Provider::Codex, Some(true)) => olo_kit::tr!("{} uses Token Manager now (its service restarted).", client),
+        (true, Provider::Codex, Some(false)) => olo_kit::tr!("{} uses Token Manager now.", client),
+        (true, _, Some(_)) => olo_kit::tr!("{} uses Token Manager from its next start.", client),
+        (false, _, None) => olo_kit::tr!("{} is back to its own sign-in from its next request.", client),
+        (false, Provider::Codex, Some(true)) => olo_kit::tr!("{} is back to its own sign-in now (its service restarted).", client),
+        (false, Provider::Codex, Some(false)) => olo_kit::tr!("{} is back to its own sign-in now.", client),
+        (false, _, Some(_)) => olo_kit::tr!("{} is back to its own sign-in from its next start.", client),
+    }
+}
+
+/// The byte where `name` starts in `text`, which is `said` with the name
+/// put in its one place (`{}`, or `{0}` in a translation). None if `said`
+/// has no place for a name, or the name isn't at that byte.
+fn name_place(said: &str, text: &str, name: &str) -> Option<usize> {
+    let place = said.find("{}").or_else(|| said.find("{0}"))?;
+    // (A doubled brace before the place is one byte in `text`.)
+    let head = &said[..place];
+    let at = place - head.matches("{{").count() - head.matches("}}").count();
+    (!name.is_empty() && text.get(at..)?.starts_with(name)).then_some(at)
 }
 
 /// A separate sign-in waited for, as the footer says it: whose, for which
@@ -1273,7 +1424,7 @@ impl Hub {
         }
         let existed = self.win.is_some();
         let (shared, told) = (self.shared.clone(), self.told());
-        let options = window_options("Token Pool", "main");
+        let options = window_options("Token Manager", "main");
         olo_kit::open_or_raise(&mut self.win, options, move |cx| PoolWindow::new(shared, Of::here(), told, initial, cx));
         self.open.open.store(true, Ordering::Relaxed);
         if existed
@@ -1365,7 +1516,7 @@ impl Hub {
     /// The latest still waited for is the one shown (its Cancel Sign-In, its
     /// time left); one whose time is up is ended as one timed out here, one
     /// read already waits no time. Each directory is looked at on its own
-    /// worker, never the window's thread, and one that isn't one Token Pool
+    /// worker, never the window's thread, and one that isn't one Token Manager
     /// made, where it makes them, is let alone (Astra's review, #15).
     pub fn resume(&mut self, carried: Vec<Carried>, took: Option<(std::os::fd::OwnedFd, String)>) {
         self.resume_beneath(carried, import::separate_root(), took);
@@ -1461,7 +1612,7 @@ impl Hub {
         };
         if !loaded || !self.held.is_empty() {
             self.shared.open_again();
-            self.set_note(Some(("Opening the pool’s accounts to add it…".to_owned(), false).into()));
+            self.set_note(Some((said::opening().to_owned(), false).into()));
             self.held.hold(read, tries);
             return;
         }
@@ -1654,7 +1805,7 @@ impl Hub {
             }
             Act::Remove(id) => {
                 let name = self.shared.snapshot().account(&id).map(|a| a.name.clone()).unwrap_or_default();
-                let done = self.shared.remove(&id).map(|()| olo_kit::tr!("{} left the pool.", name).to_string());
+                let done = self.shared.remove(&id).map(|()| olo_kit::tr!("{} left Token Manager.", name).to_string());
                 self.set_note(Some(done.map_or_else(|e| (e, true), |m| (m, false)).into()));
             }
             Act::Enable(id, on) => {
@@ -1808,7 +1959,8 @@ impl Hub {
                     }
                 }
                 if failed {
-                    self.set_note(Some((error.unwrap_or_else(|| "The pool’s accounts couldn’t be opened.".to_owned()), true).into()));
+                    let why = error.map_or_else(|| said::not_opened().to_owned(), |e| olo_kit::words::of_said(&e));
+                    self.set_note(Some((why, true).into()));
                 }
                 // That agy can be quit: gone with the first quota read after
                 // a minute.
@@ -1829,9 +1981,9 @@ impl Hub {
                     match done {
                         Ok(Some(aside)) => {
                             let name = aside.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            (olo_kit::tr!("Set aside as {}, beside it: the pool keeps a new record from now.", name).to_string(), false)
+                            (olo_kit::tr!("Set aside as {}, beside it: Token Manager keeps a new record from now.", name).to_string(), false)
                         }
-                        Ok(None) => (olo_kit::words::tr("The record reads again, so it was left as it is.").to_string(), false),
+                        Ok(None) => (said::record_reads().to_owned(), false),
                         Err(e) => (e, true),
                     }
                     .into(),
@@ -1847,16 +1999,7 @@ impl Hub {
                 }
                 self.set_note(Some(
                     match r {
-                        Ok(()) => {
-                            let when = match (prov, restarted) {
-                                (_, None) => "from its next request",
-                                (Provider::Codex, Some(true)) => "from now (its service restarted)",
-                                (Provider::Codex, Some(false)) => "from now",
-                                (_, Some(_)) => "from its next start",
-                            };
-                            let verb = if on { "uses the pool" } else { "is back to its own sign-in" };
-                            (format!("{} {verb} {when}.", prov.client()), false)
-                        }
+                        Ok(()) => (client_switched(prov, on, restarted), false),
                         Err(e) => (e, true),
                     }
                     .into(),
@@ -1973,14 +2116,13 @@ impl Hub {
                 self.tell();
                 if hand_over(&self.shared, &self.open, &self.proxy) != Handover::Started {
                     self.restarting = false;
-                    self.set_note(Some((olo_kit::words::tr("Token Pool couldn’t start again just now; it is still running.").to_owned(), true).into()));
+                    self.set_note(Some((said::still_running().to_owned(), true).into()));
                 }
             }
             Msg::PowerSet(on, done) => match done {
                 Ok(()) => {
                     self.shared.set_off(!on);
-                    let said = if on { olo_kit::words::tr("Token Pool is on.") } else { olo_kit::words::tr("Token Pool is off: clients use their own sign-ins from their next request.") };
-                    self.set_note(Some((said.to_owned(), false).into()));
+                    self.set_note(Some((said::power(on).to_owned(), false).into()));
                 }
                 Err(e) => {
                     self.set_note(Some((e, true).into()));
@@ -2116,7 +2258,7 @@ pub fn provider_swatch(p: &olo_kit::palette::Palette, prov: Provider) -> Element
     div().w(px(13.0)).flex_shrink_0().flex().justify_center().child(swatch_dot(provider_color(p, prov), 8.0)).into_element()
 }
 
-/// A Token Pool window's options under `title`: the app's own, and Olo
+/// A Token Manager window's options under `title`: the app's own, and Olo
 /// Rex Client's of a host's pool (its size kept apart, under `kept`).
 /// (At least a vertical third of the smallest screen beside Deskbar, 349
 /// points of content: narrower than its footers' buttons, which take two
@@ -2161,7 +2303,7 @@ const MIN_WIDTH: f32 = 346.0;
 /// The shortest it goes: as tall as a horizontal third of the smallest
 /// screen lets it be, 261 points with its tab and frame (the tiling area's
 /// 784, a third), so Machines' two columns have a host's whole row beside
-/// This Computer with "Use the pool" over its clients (at 220 the list had
+/// This Computer with "Use Token Manager" over its clients (at 220 the list had
 /// its first host's name line alone; Opus's third look, 2026-11-29, #2).
 const LEAST_TALL: f32 = 230.0;
 
@@ -2196,9 +2338,9 @@ fn direct_use(d: &DirectUse) -> String {
         Provider::Antigravity => "Antigravity (Google)",
     };
     match d.reason {
-        Direct::Off => olo_kit::tr!("{} used its own sign-in. Token Pool was off.", client),
-        Direct::Paused => olo_kit::tr!("{} used its own sign-in. It was paused in Token Pool.", client),
-        Direct::Empty => olo_kit::tr!("{} used its own sign-in. Token Pool had no account for it.", client),
+        Direct::Off => olo_kit::tr!("{} used its own sign-in. Token Manager was off.", client),
+        Direct::Paused => olo_kit::tr!("{} used its own sign-in. It was paused in Token Manager.", client),
+        Direct::Empty => olo_kit::tr!("{} used its own sign-in. Token Manager had no account for it.", client),
         Direct::Elsewhere => {
             let hosts = d.keepers.iter().map(|k| keeper_name(k)).collect::<Vec<_>>().join(", ");
             olo_kit::tr!("{} used its own sign-in. Its accounts were on {}.", client, hosts)
@@ -2421,20 +2563,81 @@ fn footer_wraps(labels: &[&str], first_least: f32, gap: f32, width: f32) -> bool
 /// in half, the first thing seen: Opus's and Neon's reviews, 2026-11-28).
 const OPENS_TALL: f32 = 712.0;
 
-/// Narrower than this, a footer note has a row of its own, above the
-/// buttons. Beside three, a joined note needs about 600 points to keep
-/// some of its name before " joined. Quit agy now." (it was measured with the
-/// longer " joined. You can quit agy.": 606 for all of "Workspace Dev"),
-/// and from 480, where it moved before, to about 550 it showed nothing at
-/// all.
-const NOTE_ROW: f32 = 600.0;
+/// What the Accounts footer measures before it lays its buttons out, by
+/// their labels in the language shown.
+struct FooterMeasures {
+    /// The first button's width: Add Account… or Cancel Sign-In, whichever
+    /// is wider, so the others stay put when one replaces the other.
+    slot: f32,
+    /// The first button, a gap and Edit Account….
+    account_width: f32,
+    /// Sync from Desktop… with its gap, in a host's window with room for
+    /// it; else 0.
+    sync_w: f32,
+    /// The buttons take two rows.
+    two_rows: bool,
+    /// The room between the buttons for a note or the time quota was read.
+    room: f32,
+    /// The room the footer's own sentences need for their words
+    /// ([`note_words`]).
+    words_needed: f32,
+}
 
-/// The note's own row, below `NOTE_ROW`: its capitals 10 (and a half)
+impl FooterMeasures {
+    /// In a page `page` wide; `host`: a host's window, which has Sync from
+    /// Desktop… where it fits.
+    fn of(page: f32, host: bool) -> FooterMeasures {
+        let slot = button_width("Add Account…", false).max(button_width("Cancel Sign-In", false));
+        let account_width = slot + m::SPACING + button_width("Edit Account…", false);
+        // (Not in a window too narrow for the three on a row, a vertical
+        // third: it ran past the window's edge there. It is in the
+        // Accounts menu, and the footer keeps the two every pool has.)
+        let sync = host && account_width + m::SPACING + button_width("Sync from Desktop…", false) <= page;
+        let sync_w = if sync { button_width("Sync from Desktop…", false) + m::SPACING } else { 0.0 };
+        let labels: &[&str] = if sync { &["Add Account…", "Edit Account…", "Sync from Desktop…", "Refresh Quota"] } else { &["Add Account…", "Edit Account…", "Refresh Quota"] };
+        let two_rows = footer_wraps(labels, slot, m::SPACING, page);
+        let lead_w = if two_rows { 0.0 } else { account_width + m::SPACING + sync_w };
+        let room = page - lead_w - button_width("Refresh Quota", false) - m::SPACING - NOTE_GAP;
+        FooterMeasures { slot, account_width, sync_w, two_rows, room, words_needed: note_words() }
+    }
+
+    /// The room a note's words have beside the buttons: `room` less the
+    /// mark's slot, the gap after it and the inset before what follows.
+    /// The rule ([`FooterMeasures::note_row`]) and the drawing
+    /// ([`footer_status`]) both take it from here. They were worked out
+    /// apart once, the rule from `room` and the drawing 52 points less,
+    /// and a note stood beside the buttons where its words had no room.
+    fn words_room(&self) -> f32 {
+        self.room - MARK_SLOT - MARK_GAP - NOTE_GAP
+    }
+
+    /// Whether a note has a row of its own above the buttons: where the
+    /// footer's own sentences don't all fit beside them in the language
+    /// shown ([`note_words`]). The window and the language decide it and
+    /// never the note, so the list is as tall in every state.
+    ///
+    /// The rule was a width: 600 points, then the room the English buttons
+    /// leave there. Longer labels leave less room and longer sentences
+    /// need more, so German had a band of widths, from 738 points, where a
+    /// sign-in's note stood beside the buttons as its mark alone.
+    ///
+    /// Only where the buttons are one row and the window is tall enough
+    /// for it (`short`: it isn't): in a short window (a quarter) it took
+    /// the list's room, and over two rows of buttons (a third) it made
+    /// three, a staircase. There the note, or when quota was read, is on
+    /// the row with Refresh Quota, as Machines' time is with Sync All
+    /// (Opus's and Neon's reviews, 2026-11-28).
+    fn note_row(&self, short: bool) -> bool {
+        self.words_room() < self.words_needed && !self.two_rows && !short
+    }
+}
+
+/// The note's own row ([`FooterMeasures::note_row`]): its capitals 10 (and a half)
 /// under the list, its baseline 6 over the buttons, so it reads as their
 /// caption (Opus's review, 2026-11-28: 17 and 15, it belonged to neither;
 /// then 10 and 10, midway between them). Whole points, its baseline at 18
-/// (capitals of 7.5): at 27.5, 1× set them 9 and 11. Always there below
-/// `NOTE_ROW`, with when quota was read where there's no note, so the
+/// (capitals of 7.5): at 27.5, 1× set them 9 and 11. Always there where
+/// a note has it, with when quota was read where there's no note, so the
 /// list is as tall in every state (Opus's review, again: it came and
 /// went, the list's height with it, and at 400 the time was nowhere).
 const NOTE_ROW_UNDER: f32 = 6.0;
@@ -2505,31 +2708,63 @@ struct Drawn {
 
 /// What of a footer note shows in `room`, as `width` measures and `cut`
 /// cuts (to a width, with "…": where a word ends if asked, else anywhere):
-/// all of its text if it fits; else, its text's first `name_len` bytes an
-/// account's name, the name cut short, at least a letter of it, and all
-/// that follows; else, one with no name, cut where a word ends; else
-/// nothing (never a lone "…", nor "… joined", which names no one: Neon's
-/// review, 2026-11-28).
+/// all of its text if it fits. Else, where it holds an account's name
+/// (`name_at`, `name_len`): the name cut short, at least a letter of it,
+/// with all the words around it; where those words leave the name no
+/// room, the note cut where a word ends if its name stays whole, else cut
+/// in its name. One with no name is cut where a word ends. Else nothing:
+/// never a lone "…", nor "… joined", which names no one (Neon's review,
+/// 2026-11-28).
+///
+/// A named note gave nothing where the words around its name didn't fit.
+/// Beside the buttons that left its mark alone, and on Refresh Quota's
+/// row under two rows of buttons nothing at all. German's sign-in
+/// sentences are 116 to 190 points wide without a name, and its buttons
+/// leave 42 points beside them in a short window 640 points wide and 122
+/// on Refresh Quota's row at the least width.
 fn fitted(note: &Note, room: f32, width: impl Fn(&str) -> f32, mut cut: impl FnMut(&str, f32, bool) -> String) -> Option<String> {
     let text = note.text.as_str();
     if width(text) <= room {
         return Some(text.to_owned());
     }
-    if note.name_len > 0 && text.is_char_boundary(note.name_len) {
-        let (name, rest) = text.split_at(note.name_len);
-        let left = room - width(rest);
-        if left <= 0.0 {
+    let end = note.name_at + note.name_len;
+    if note.name_len > 0 && text.is_char_boundary(note.name_at) && end <= text.len() && text.is_char_boundary(end) {
+        let (head, name, rest) = (&text[..note.name_at], &text[note.name_at..end], &text[end..]);
+        let left = room - width(head) - width(rest);
+        if left > 0.0 {
+            let short = cut(name, left, false);
+            let whole = format!("{head}{short}{rest}");
+            if short.chars().any(|c| c != '…' && !c.is_whitespace()) && width(&whole) <= room {
+                return Some(whole);
+            }
+        }
+        // (What a cut kept of the text: all before its "…".)
+        let kept = |short: &str| short.strip_suffix('…').unwrap_or(short).trim_end().len();
+        let by_words = cut(text, room, true);
+        if kept(&by_words) >= end && width(&by_words) <= room {
+            return Some(by_words);
+        }
+        let shown = kept(&cut(text, room, false)).min(end);
+        if shown <= note.name_at || !text.is_char_boundary(shown) || text[note.name_at..shown].trim().is_empty() {
             return None;
         }
-        let short = cut(name, left, false);
-        if !short.chars().any(|c| c != '…' && !c.is_whitespace()) {
-            return None;
-        }
-        let whole = format!("{short}{rest}");
-        return (width(&whole) <= room).then_some(whole);
+        let short = format!("{}…", text[..shown].trim_end());
+        return (width(&short) <= room).then_some(short);
     }
     let short = cut(text, room, true);
     (short != "…" && !short.is_empty() && width(&short) <= room).then_some(short)
+}
+
+/// What of a footer note shows in `room` as the footer draws it:
+/// [`fitted`], measured and cut by the kit at the small text size
+/// (`style::SMALL_SIZE`).
+fn note_shown(note: &Note, room: f32, text_system: &olo_kit::WindowTextSystem) -> Option<String> {
+    let font = style::ui_font(FontWeight::NORMAL);
+    let width = |t: &str| f32::from(style::text_width(t.to_owned(), style::SMALL_SIZE, font.clone()));
+    fitted(note, room, width, |t, w, words| {
+        let cut = if words { style::fit_words_with } else { style::fit_with };
+        cut(text_system, t.to_owned().into(), style::SMALL_SIZE, &font, px(w)).to_string()
+    })
 }
 
 /// Where the footer's note goes: beside the buttons, on their labels'
@@ -2549,7 +2784,7 @@ enum NotePlace {
 /// and Neon's reviews, 2026-11-28).
 fn footer_note(note: &Note, ink: olo_theme::Rgba, place: NotePlace, drawn: Rc<Cell<Drawn>>, invalidate: impl Fn() + 'static) -> Element {
     let text = SharedString::from(note.text.clone());
-    let key = style::key((&note.text, note.name_len, note.quiet_from, ink, place == NotePlace::Row));
+    let key = style::key((&note.text, note.name_at, note.name_len, note.quiet_from, ink, place == NotePlace::Row));
     let note = note.clone();
     let height = match place {
         NotePlace::Beside => m::CONTROL_HEIGHT,
@@ -2558,9 +2793,7 @@ fn footer_note(note: &Note, ink: olo_theme::Rgba, place: NotePlace, drawn: Rc<Ce
     canvas(move |g, b| {
         let font = style::ui_font(FontWeight::NORMAL);
         let width = |t: &str| f32::from(style::text_width(t.to_owned(), style::SMALL_SIZE, font.clone()));
-        let shown = fitted(&note, f32::from(b.size.width), width, |t, w, words| {
-            if words { style::fit_words(g, t.to_owned().into(), style::SMALL_SIZE, &font, px(w)).to_string() } else { style::fit(g, t.to_owned().into(), style::SMALL_SIZE, &font, px(w)).to_string() }
-        });
+        let shown = note_shown(&note, f32::from(b.size.width), g.text_system());
         let baseline = match place {
             NotePlace::Beside => style::baseline_at(g, b.center().y, style::PLAIN_SIZE),
             // (Its baseline `NOTE_ROW_BASELINE` down.)
@@ -2642,16 +2875,20 @@ enum Mark {
 
 /// The footer's mark's slot: 40 points, then 8 before what it says.
 const MARK_SLOT: f32 = 40.0;
+const MARK_GAP: f32 = 8.0;
 
 /// The footer's status beside Edit Account…, from the left, in every state
 /// at the same place (Opus's and Neon's second looks, 2026-11-28, #6 and
 /// #4: while a sign-in was read it stood by Refresh Quota, and jumped left
 /// when it was done): a slot for its mark (`Mark`), 8 points, then `label`
-/// as wide as it is (`label_w`), cut where the room is less, laid out in
-/// one pass, so the two never overlap (#1 of both: the pole was placed
-/// before its words were known, and over them); and when quota was read,
-/// `updated`, from the right before Refresh Quota where room is left.
-fn footer_status(mark: Mark, label: Element, label_w: f32, updated: Option<Element>) -> Element {
+/// as wide as it is (`label_w`) and no wider than the room its words have
+/// (`words_room`, [`FooterMeasures::words_room`]), laid out in one pass,
+/// so the two never overlap (#1 of both: the pole was placed before its
+/// words were known, and over them); and when quota was read, `updated`,
+/// from the right where room is left, its end `NOTE_GAP` in as it is with
+/// no note (it stood 4 points nearer Refresh Quota beside a note, and
+/// moved as one came and went).
+fn footer_status(mark: Mark, label: Element, label_w: f32, words_room: f32, updated: Option<Element>) -> Element {
     let mark_el: Option<Element> = match mark {
         Mark::Working => Some(barber_bar(MARK_SLOT, METER_H, theme::palette().panel_background)),
         Mark::Done => Some(light(Light::On)),
@@ -2661,14 +2898,14 @@ fn footer_status(mark: Mark, label: Element, label_w: f32, updated: Option<Eleme
     div()
         .flex_1()
         .min_w_0()
-        .pl(px(NOTE_GAP))
+        .px(px(NOTE_GAP))
         .flex()
         .flex_row()
         .items_center()
         .child(div().w(px(MARK_SLOT)).flex_shrink_0().h(px(m::CONTROL_HEIGHT)).flex().items_center().justify_end().children(mark_el))
-        .child(div().w(px(8.0)).flex_shrink_0())
-        .child(div().w(px(label_w)).flex_shrink().min_w_0().child(label))
-        .child(div().flex_1().min_w(px(NOTE_GAP)))
+        .child(div().w(px(MARK_GAP)).flex_shrink_0())
+        .child(div().w(px(label_w.min(words_room).max(0.0))).flex_shrink().min_w_0().child(label))
+        .child(div().flex_1().min_w_0())
         .children(updated.map(|u| div().flex_shrink_0().child(u)))
         .into_element()
 }
@@ -3081,9 +3318,9 @@ fn gateway_stopped_alert(p: &olo_kit::palette::Palette, port: u16, raw_error: &s
     let border = Hsla { a: 0.40, ..style::c(p.failure) };
     let blamed_port = error_port(raw_error, port);
     let body = if raw_error.to_ascii_lowercase().contains("address already in use") {
-        format!("Another app is using port {blamed_port}, so Claude\u{a0}Code and Codex can’t reach the pool.")
+        olo_kit::tr!("Another app is using port {}, so Claude\u{a0}Code and Codex can’t reach Token Manager.", blamed_port)
     } else {
-        raw_error.to_owned()
+        olo_kit::words::of_said(raw_error)
     };
     div()
         .w_full()
@@ -3122,7 +3359,7 @@ fn gateway_stopped_alert(p: &olo_kit::palette::Palette, port: u16, raw_error: &s
 /// the tabs says the rest); any other refusal as it came.
 fn refused_while_unread(e: String) -> String {
     match clients::record() {
-        Some(_) => olo_kit::words::tr("Nothing changed: Token Pool can’t read its record of your clients’ settings.").to_string(),
+        Some(_) => olo_kit::words::tr("Nothing changed: Token Manager can’t read its record of your clients’ settings.").to_string(),
         None => e,
     }
 }
@@ -3138,7 +3375,7 @@ fn record_fault(unread: &clients::Unread) -> String {
         Fault::NotText { line, column } => olo_kit::tr!("isn’t text at line {} column {}", line, column).to_string(),
         Fault::CutOff { line, column } => olo_kit::tr!("is cut off at line {} column {}", line, column).to_string(),
         Fault::NotJson { line, column } => olo_kit::tr!("isn’t JSON at line {} column {}", line, column).to_string(),
-        Fault::OtherShape { line, column } => olo_kit::tr!("isn’t a record the Token Pool keeps, at line {} column {}", line, column).to_string(),
+        Fault::OtherShape { line, column } => olo_kit::tr!("isn’t a record Token Manager keeps, at line {} column {}", line, column).to_string(),
     }
 }
 
@@ -3151,7 +3388,7 @@ fn record_fault(unread: &clients::Unread) -> String {
 fn record_alert(p: &olo_kit::palette::Palette, unread: &clients::Unread) -> Element {
     let tone = widgets::Tone::Warning;
     let body = olo_kit::tr!(
-        "{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.",
+        "{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.",
         olo_xdg::display_path(&unread.path),
         record_fault(unread)
     );
@@ -3172,7 +3409,7 @@ fn record_alert(p: &olo_kit::palette::Palette, unread: &clients::Unread) -> Elem
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .child(StringView::new("Token Pool can’t read its record of your clients’ settings").bold(true).color(style::c(tone.title_ink(p))).wrap(true))
+                    .child(StringView::new("Token Manager can’t read its record of your clients’ settings").bold(true).color(style::c(tone.title_ink(p))).wrap(true))
                     .child(StringView::new(body).size(style::SMALL_SIZE).color(style::c(tone.words_ink(p))).wrap(true)),
             ),
         )
@@ -3191,13 +3428,13 @@ fn record_alert(p: &olo_kit::palette::Palette, unread: &clients::Unread) -> Elem
 fn ask_to_set_record_aside() {
     let message = format!(
         "{}\n\n{}",
-        olo_kit::words::tr("Set aside the Token Pool’s record and start a new one?"),
+        olo_kit::words::tr("Set aside Token Manager’s record and start a new one?"),
         olo_kit::tr!(
-            "It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.",
+            "It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.",
             "pool-clients.json.unreadable-…"
         )
     );
-    widgets::open_app_alert_escaping("Token Pool", "warning", &message, &["Set Aside", "Keep It"], 1, |chosen| {
+    widgets::open_app_alert_escaping("Token Manager", "warning", &message, &["Set Aside", "Keep It"], 1, |chosen| {
         if chosen == Some(0) {
             olo_kit::proxy().send(Msg::Act(Act::SetRecordAside));
         }
@@ -3505,13 +3742,13 @@ impl PoolWindow {
             told,
             tab,
             accounts_scroll: ScrollHandle::new(),
-            selected_account: joined.clone(),
-            reveal: RefCell::new(joined.map(Reveal::Asked)),
+            selected_account: joined.clone().or_else(demo_removing),
+            reveal: RefCell::new(joined.or_else(demo_removing).map(Reveal::Asked)),
             note_drawn: Rc::default(),
             counting: false,
             sized: false,
             renaming: None,
-            removing_account: None,
+            removing_account: demo_removing(),
             resetting_credit: None,
             manual_sheet: None,
             span_idx: 0,
@@ -3561,7 +3798,7 @@ impl PoolWindow {
         ) {
             Ok(sheet) => self.manual_sheet = Some(sheet),
             Err(why) => {
-                olo_kit::widgets::open_alert(cx, "Token Pool", "stop", &why, &["OK"], |_, _| {});
+                olo_kit::widgets::open_alert(cx, "Token Manager", "stop", &why, &["OK"], |_, _| {});
             }
         }
     }
@@ -3653,7 +3890,7 @@ impl PoolWindow {
         // ⌘R for its own tabs and panes.)
         let own = self.of.host.is_none();
         let keyed = |menu: Menu, key: &str| if own { menu.key(key) } else { menu };
-        let pool = Menu::new("Pool").app_items(own.then_some("pool"));
+        let pool = Menu::new("Tokens").app_items(own.then_some("pool"));
         let pool = keyed(pool.item("Refresh Quota", "refresh"), "r")
             .item("Reconnect Local Clients", "capture")
             .enabled(runs)
@@ -3717,7 +3954,7 @@ impl PoolWindow {
             .item(format!("Use {whose} {} Sign-In", a.provider.client()), "sign-in")
             .enabled(!busy)
             .separator()
-            .item("Remove from Pool…", "remove")
+            .item("Remove Account…", "remove")
     }
 
     fn account_command(&mut self, id: &str, command: &str, cx: &mut Cx<Self>) {
@@ -3876,7 +4113,7 @@ impl PoolWindow {
                         ),
                     )
             } else {
-                waits(olo_kit::words::tr("Opening the pool’s accounts…").to_string())
+                waits(olo_kit::words::tr("Opening the accounts…").to_string())
             };
             items.push(empty_box.into_element());
             if revealing {
@@ -3969,7 +4206,8 @@ impl PoolWindow {
         let has_accounts = pool.saved.accounts.iter().any(|a| a.provider.is_served());
         let edit_id = sel_owned.unwrap_or_default();
 
-        let slot = button_width("Add Account…", false).max(button_width("Cancel Sign-In", false));
+        let measures = FooterMeasures::of(page_width(vp), self.of.host.is_some());
+        let slot = measures.slot;
         // (This computer's sign-in being read, the keyring perhaps asking
         // for its password: the same, its read let go; Astra's review,
         // 2026-11-28.)
@@ -3991,27 +4229,14 @@ impl PoolWindow {
         // (A host's window: the accounts this desktop's pool has, chosen
         // and sent to the host's.)
         let sync = self.of.host.is_some().then(|| Button::new("Sync from Desktop…").id("pool-sync").enabled(runs && pool.loaded).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Sync))));
-        // (Not in a window too narrow for the three on a row, a vertical
-        // third: it ran past the window's edge there. It is in the
-        // Accounts menu, and the footer keeps the two every pool has.)
-        let edit_width = button_width("Edit Account…", false);
-        let account_width = slot + m::SPACING + edit_width;
-        let split_accounts = account_width > page_width(vp);
-        let sync = sync.filter(|_| account_width + m::SPACING + button_width("Sync from Desktop…", false) <= page_width(vp));
-        let sync_w = sync.as_ref().map_or(0.0, |_| button_width("Sync from Desktop…", false) + m::SPACING);
-        let labels: &[&str] = if sync.is_some() { &["Add Account…", "Edit Account…", "Sync from Desktop…", "Refresh Quota"] } else { &["Add Account…", "Edit Account…", "Refresh Quota"] };
-        let two_rows = footer_wraps(labels, slot, m::SPACING, page_width(vp));
-        // (The note's row of its own only where the buttons are one row
-        // and the window is tall enough for it: in a short window (a
-        // quarter) it took the list's room, and over two rows of buttons
-        // (a third) it made three, a staircase. There the note, or when
-        // quota was read, is on the row with Refresh Quota, as Machines'
-        // time is with Sync All: Opus's and Neon's reviews, 2026-11-28.)
-        let note_row = f32::from(vp.width) < NOTE_ROW + sync_w && !two_rows && !compact_h;
+        let split_accounts = measures.account_width > page_width(vp);
+        let sync = sync.filter(|_| measures.sync_w > 0.0);
+        let two_rows = measures.two_rows;
+        let note_row = measures.note_row(compact_h);
         // (The time where it fits whole: before Refresh Quota, after the
         // others on its row.)
-        let lead_w = if two_rows { 0.0 } else { account_width + m::SPACING + sync_w };
-        let time_room = page_width(vp) - lead_w - button_width("Refresh Quota", false) - m::SPACING - NOTE_GAP;
+        let time_room = measures.room;
+        let words_room = measures.words_room();
         let note_el = note.as_ref().map(|n| {
             let place = if note_row { NotePlace::Row } else { NotePlace::Beside };
             let invalidator = cx.invalidator();
@@ -4031,9 +4256,10 @@ impl PoolWindow {
             }
         };
         let label_w = |t: &str| f32::from(style::text_width(t.to_owned(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0;
-        // (When quota was read, where room is left beside what's said.)
+        // (When quota was read, where room is left beside what's said,
+        // `NOTE_GAP` after it at least.)
         let updated_beside = |said_w: f32| {
-            let room = time_room - MARK_SLOT - 8.0 - said_w - NOTE_GAP;
+            let room = words_room - said_w - NOTE_GAP;
             updated.clone().filter(|t| label_w(t) <= room).map(|t| footer_time(t.clone(), note_ink(p, false)))
         };
         let (status_box, row_note) = match note_el {
@@ -4046,7 +4272,7 @@ impl PoolWindow {
             Some(el) => {
                 let n = note.as_ref().expect("a note drawn");
                 let w = label_w(&n.text);
-                (div().flex_1().min_w_0().flex().child(footer_status(mark_of(n), el, w, updated_beside(w.min(time_room)))), None)
+                (div().flex_1().min_w_0().flex().child(footer_status(mark_of(n), el, w, words_room, updated_beside(w.min(words_room)))), None)
             }
             // (That row there with no note too: when quota was read, in a
             // note's place, from the left.)
@@ -4064,7 +4290,7 @@ impl PoolWindow {
                 let reading = Note::reading(importing.expect("being read"));
                 let w = label_w(&reading.text);
                 let el = footer_note(&reading, note_ink(p, false), NotePlace::Beside, Rc::default(), || {});
-                (div().flex_1().min_w_0().flex().child(footer_status(Mark::Working, el, w, updated_beside(w.min(time_room)))), None)
+                (div().flex_1().min_w_0().flex().child(footer_status(Mark::Working, el, w, words_room, updated_beside(w.min(words_room)))), None)
             }
             None => {
                 let mut b = div().flex_1().min_w_0().pr(px(NOTE_GAP));
@@ -4251,8 +4477,8 @@ impl PoolWindow {
             // in Add Account…'s place. Opus's review, 2026-11-28.)
             let client = account.provider.client();
             let how = match &self.of.host {
-                None => olo_kit::tr!("Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.", client),
-                Some(host) => olo_kit::tr!("Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.", client, host),
+                None => olo_kit::tr!("Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.", client),
+                Some(host) => olo_kit::tr!("Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.", client, host),
             };
             let btn = Button::new("Sign In Again")
                 .id(format!("pool-signin-{}", account.id))
@@ -4292,8 +4518,8 @@ impl PoolWindow {
         if let Some(keeper) = &kept_on {
             // (What became of it, and how it comes back: once, here.)
             let said = match &self.of.host {
-                None => olo_kit::tr!("Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.", keeper),
-                Some(host) => olo_kit::tr!("Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.", keeper, host),
+                None => olo_kit::tr!("Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.", keeper),
+                Some(host) => olo_kit::tr!("Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.", keeper, host),
             };
             body = body.child(StringView::new(said).size(style::SMALL_SIZE).color(sec).wrap(true));
             line(None);
@@ -4373,8 +4599,8 @@ impl PoolWindow {
         } else if self.removing_account.as_deref() == Some(account.id.as_str()) {
             body = body.child(div().pt(px(4.0)).child(warning_confirm(
                 p,
-                format!("Remove {} from Token Pool?", account.name),
-                "Its sign-in stored here is deleted; the subscription account itself isn’t touched.".into(),
+                olo_kit::tr!("Remove {} from Token Manager?", account.name),
+                olo_kit::tr!("Its sign-in stored here is deleted; the subscription account itself isn’t touched.").into(),
                 None,
                 Button::new("Cancel").on_click(cx.msg(WinMsg::RemoveAccount(None))),
                 Button::new("Remove").on_click(cx.msg(WinMsg::RemoveAccount(Some(account.id.clone())))),
@@ -4981,11 +5207,11 @@ impl PoolWindow {
             Stands::Running => return None,
             Stands::Checking => (olo_kit::words::tr("Checking…").to_string(), None),
             Stands::NotInstalled => {
-                (olo_kit::words::tr("Not installed").to_string(), Some(olo_kit::tr!("{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.", place).to_string()))
+                (olo_kit::words::tr("Not installed").to_string(), Some(olo_kit::tr!("{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.", place).to_string()))
             }
             Stands::Outdated => (
                 olo_kit::words::tr("Needs updating").to_string(),
-                Some(service.detail.clone().unwrap_or_else(|| olo_kit::tr!("{}’s Token Pool is from an older Olo. Update it to see and manage it here.", place).to_string())),
+                Some(service.detail.clone().unwrap_or_else(|| olo_kit::tr!("{}’s Token Manager is from an older Olo. Update it to see and manage it here.", place).to_string())),
             ),
             Stands::Unreachable => (olo_kit::tr!("Can’t reach {}", place).to_string(), service.detail.clone()),
             Stands::Stopped => (
@@ -5065,7 +5291,7 @@ impl PoolWindow {
                 };
                 // (A newer program than the one there: said, with its
                 // Update, which cuts nothing.)
-                let newer = service.update.then(|| olo_kit::words::tr("A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.").to_string());
+                let newer = service.update.then(|| olo_kit::words::tr("A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.").to_string());
                 (Some(Light::On), olo_kit::words::tr("Running").to_string(), false, Some(brief), newer)
             }
         };
@@ -5090,12 +5316,12 @@ impl PoolWindow {
             stands_block = stands_block.child(div().w_full().max_w(px(MEASURE)).pl(px(INDENT)).child(StringView::new(detail).size(style::SMALL_SIZE).color(sec).wrap(true)));
         }
         let heading = match &self.of.host {
-            Some(host) => olo_kit::tr!("Token Pool on {}", host).to_string(),
-            None => olo_kit::words::tr("Token Pool Service").to_string(),
+            Some(host) => olo_kit::tr!("Token Manager on {}", host).to_string(),
+            None => olo_kit::words::tr("Token Manager Service").to_string(),
         };
         let mut top = div().w_full().flex().flex_col().gap(px(6.0)).child(section_heading(&heading, self.of.host.is_none())).child(stands_block);
 
-        // 2. The clients that use it, each with its switch ("Use the pool"
+        // 2. The clients that use it, each with its switch ("Use Token Manager"
         //    their label, nearer them than what's above: Opus's look,
         //    2026-11-28, #8), and Codex's own service where it wants
         //    restarting. Only while there is a pool to use.
@@ -5155,7 +5381,7 @@ impl PoolWindow {
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .child(StringView::new("Use the pool").size(style::SMALL_SIZE).color(style::c(p.panel_text)).height(DETAIL_ROW))
+                .child(StringView::new("Use Token Manager").size(style::SMALL_SIZE).color(style::c(p.panel_text)).height(DETAIL_ROW))
                 // (The two switches a control's room apart: 2 pt, as their
                 // label is over them, had them crowded; the layout review.
                 // Side by side in a short window, a horizontal third, where
@@ -5177,7 +5403,7 @@ impl PoolWindow {
             // it's switched. A healthy one has neither: its Restart is in
             // the Service menu.)
             if let Some(d) = daemon.filter(|_| needs_restart) {
-                let why = if d.stale { olo_kit::words::of("Started before pool settings changed · restart recommended") } else { olo_kit::words::of("Service bypassing pool · restart recommended") };
+                let why = if d.stale { olo_kit::words::of("Started before Token Manager’s settings changed · restart recommended") } else { olo_kit::words::of("Service bypassing Token Manager · restart recommended") };
                 clients = clients.child(
                     div()
                         .w_full()
@@ -5231,7 +5457,7 @@ impl PoolWindow {
             let wrong = claude_on && !off && connections.direct > 0 && connections.pool == 0;
             let at = where_at(cwd.as_deref());
             let since = olo_kit::tr!("since {}", clock(*started));
-            let said = if wrong { format!("{at} · {} · {since}", olo_kit::tr!("bypassing pool")) } else { format!("{at} · {since}") };
+            let said = if wrong { format!("{at} · {} · {since}", olo_kit::tr!("bypassing Token Manager")) } else { format!("{at} · {since}") };
             sessions.push(session(Provider::Claude, said, wrong));
         }
         if let Some(d) = daemon
@@ -5344,7 +5570,7 @@ impl View for PoolWindow {
                 if told.import_failed != self.told.import_failed
                     && let Some((_, whole)) = &told.import_failed
                 {
-                    olo_kit::widgets::open_alert(cx, "Token Pool", "stop", whole, &["OK"], |_, _| {});
+                    olo_kit::widgets::open_alert(cx, "Token Manager", "stop", whole, &["OK"], |_, _| {});
                 }
                 // (A host's pool found not there to show, as its window
                 // opened: the tab that says so, and has its way on.)
@@ -5446,12 +5672,12 @@ impl View for PoolWindow {
             "sync" => self.act(Act::Sync),
             "uninstall" => {
                 let Some(host) = self.of.host.clone() else { return true };
-                let mut message = olo_kit::tr!("Remove Token Pool from {}? Its service stops, and Claude\u{a0}Code and Codex there go back to their own sign-ins.", host).to_string();
+                let mut message = olo_kit::tr!("Remove Token Manager from {}? Its service stops, and Claude\u{a0}Code and Codex there go back to their own sign-ins.", host).to_string();
                 if self.shared.snapshot().saved.accounts.iter().any(|a| a.provider.is_served()) {
                     message = format!("{message} {}", olo_kit::words::tr("Its accounts’ sign-ins are removed with it: to use those accounts again, sign in again."));
                 }
                 let asked = cx.msg_with(|choice: &Option<usize>| if *choice == Some(1) { WinMsg::Do(Act::Uninstall) } else { WinMsg::Tick });
-                olo_kit::widgets::open_alert(cx, "Token Pool", "warning", &message, &["Cancel", "Remove"], asked);
+                olo_kit::widgets::open_alert(cx, "Token Manager", "warning", &message, &["Cancel", "Remove"], asked);
             }
             "tab-accounts" => {
                 self.switch_tab(Tab::Accounts, cx);
@@ -6308,7 +6534,7 @@ mod tests {
     }
 
     /// What's carried from the copy before is looked at on a worker, never
-    /// the window's thread, and a directory that isn't one Token Pool made,
+    /// the window's thread, and a directory that isn't one Token Manager made,
     /// where it makes them, is let alone, never removed, and no longer
     /// waited for (Astra's review, 2026-11-28, #15).
     #[test]
@@ -6530,15 +6756,112 @@ mod tests {
         assert!(!waited_for(current(&waiting).as_ref(), &Arc::new(signin::Cancel::default())));
     }
 
+    /// How wide a tab's page is in a window `width` wide, as tall as it
+    /// opens.
+    fn page_of(width: f32) -> f32 {
+        page_width(olo_kit::Size { width: px(width), height: px(OPENS_TALL) })
+    }
+
+    /// Every language's catalog in turn, in a process of this test's own
+    /// (the language is one setting for the whole process).
+    fn in_every_language(check: impl Fn(&str)) {
+        crate::test_language::in_language("de", || {
+            for language in olo_kit::words::LANGUAGES.iter() {
+                olo_kit::words::set(language.code);
+                check(language.code);
+            }
+        });
+    }
+
+    /// At the first width where a note stands beside the buttons, every
+    /// sentence the footer says of its own shows whole there, and a
+    /// sign-in's keeps all its words with at least "Work…" of a long
+    /// name. Measured and cut as the drawing does, in every language, in a
+    /// local window and in a host's with its fourth button. A point
+    /// narrower, the note has its row.
+    ///
+    /// The row was chosen by a constant, the room English's buttons leave
+    /// at 600 points. German's window then had the note beside its
+    /// buttons from 738 points with 142 for its words, where "… ist Token
+    /// Manager beigetreten." alone is 157: the green mark and no words
+    /// (the code reviewer's second reading, 2026-12-17).
+    #[test]
+    fn a_footer_note_beside_the_buttons_has_room_for_every_sentence() {
+        in_every_language(|language| {
+            let text_system = olo_kit::thread_text_system();
+            let name = "Workspace Development";
+            let least = style::fit_with(&text_system, name.into(), style::SMALL_SIZE, &style::ui_font(FontWeight::NORMAL), px(NAME_LEAST));
+            assert_eq!(least.as_ref(), "Work…");
+            for host in [false, true] {
+                let beside = |width: f32| {
+                    let m = FooterMeasures::of(page_of(width), host);
+                    (!m.two_rows && !m.note_row(false)).then(|| m.words_room())
+                };
+                let first = (MIN_WIDTH as u32..4000).map(|w| w as f32).find(|w| beside(*w).is_some()).expect("a width with the note beside the buttons");
+                assert!(FooterMeasures::of(page_of(first - 1.0), host).note_row(false), "{language}, host {host}: a row at {}", first - 1.0);
+                let room = beside(first).expect("beside the buttons");
+                for note in own_notes(name, "20:00", "10:00") {
+                    let shown = note_shown(&note, room, &text_system);
+                    if note.name_len == 0 {
+                        assert_eq!(shown.as_deref(), Some(note.text.as_str()), "{language}, host {host}, {first} wide, {room} for the words");
+                        continue;
+                    }
+                    let (head, rest) = (&note.text[..note.name_at], &note.text[note.name_at + note.name_len..]);
+                    let shown = shown.unwrap_or_else(|| panic!("{language}, host {host}: nothing of {:?} in {room} at {first}", note.text));
+                    let kept = shown.strip_prefix(head).and_then(|s| s.strip_suffix(rest)).unwrap_or_else(|| panic!("{language}: {shown:?} lost words of {:?}", note.text));
+                    assert!(kept == name || (kept.starts_with("Work") && kept.ends_with('…')), "{language}, host {host}: {shown:?} in {room} at {first}");
+                }
+            }
+        });
+    }
+
+    /// Where a note can have no row of its own (a short window; two rows
+    /// of buttons, the least width), a sign-in's note still names its
+    /// account in German, whose buttons leave 42 points beside them in a
+    /// short window 640 points wide and 122 on Refresh Quota's row at the
+    /// least width. Each sign-in sentence needs 116 to 190 there without a
+    /// name, so the note was its mark alone in the one and nothing in the
+    /// other.
+    #[test]
+    fn a_sign_in_note_names_its_account_where_its_words_dont_fit() {
+        crate::test_language::in_language("de", || {
+            let text_system = olo_kit::thread_text_system();
+            let short = FooterMeasures::of(page_of(WIDTH), false);
+            assert!(!short.two_rows);
+            let least = FooterMeasures::of(page_width(olo_kit::Size { width: px(MIN_WIDTH), height: px(OPENS_TALL) }), false);
+            assert!(least.two_rows);
+            for (room, name, starts) in [(short.words_room(), "Home Pro", "Home"), (short.words_room(), "Workspace Dev", "Work"), (least.room, "Home Pro", "Home Pro"), (least.room, "Workspace Dev", "Workspace Dev")] {
+                for (again, quit_agy) in [(false, false), (true, false), (false, true), (true, true)] {
+                    let note = Note::signed_in(name, again, quit_agy);
+                    let shown = note_shown(&note, room, &text_system).unwrap_or_else(|| panic!("nothing of {:?} in {room}", note.text));
+                    assert!(shown.starts_with(starts) && shown.ends_with('…'), "{shown:?} of {:?} in {room}", note.text);
+                }
+            }
+        });
+    }
+
     #[test]
     fn signed_in_notes_say_what_to_do() {
         let n = Note::signed_in("Workspace Dev", false, true);
-        assert_eq!((n.text.as_str(), n.name_len, n.error), ("Workspace Dev joined. Quit agy now.", 13, false));
+        assert_eq!((n.text.as_str(), n.name_at, n.name_len, n.error), ("Workspace Dev joined. Quit agy now.", 0, 13, false));
         assert_eq!(Note::signed_in("Pat", true, true).text, "Pat signed in. Quit agy now.");
-        assert_eq!(Note::signed_in("Pat", false, false).text, "Pat joined the pool.");
+        assert_eq!(Note::signed_in("Pat", false, false).text, "Pat joined Token Manager.");
         assert_eq!(Note::signed_in("Pat", true, false).text, "Pat is signed in again.");
         let plain: Note = ("Syncing 1 remote host…".to_owned(), false).into();
         assert_eq!(plain.name_len, 0);
+    }
+
+    /// The footer's notes come from the catalogue: a sign-in's with the
+    /// account's name kept in place, and a client's switch as one sentence
+    /// of the language (they were English in every language; the code
+    /// review of stage 0, 2026-12-17).
+    #[test]
+    fn footer_notes_are_said_in_the_persons_language() {
+        crate::test_language::in_language("de", || {
+            let n = Note::signed_in("Pat", false, false);
+            assert_eq!((n.text.as_str(), n.name_at, n.name_len), ("Pat ist Token Manager beigetreten.", 0, 3));
+            assert_eq!(client_switched(Provider::Codex, true, Some(true)), "Codex nutzt jetzt den Token Manager (Dienst neu gestartet).");
+        });
     }
 
     /// Cut for the footer's room: an account's name before what follows it,
@@ -6559,7 +6882,10 @@ mod tests {
         let n = Note::signed_in("Workspace Development", false, true);
         assert_eq!(fitted(&n, 60.0, width, cut).as_deref(), Some(n.text.as_str()));
         assert_eq!(fitted(&n, 31.0, width, cut).as_deref(), Some("Workspac… joined. Quit agy now."));
-        assert_eq!(fitted(&n, 12.0, width, cut), None);
+        // No room for the words around the name: the name, cut where the
+        // room ends, and never nothing (the mark stood alone beside it).
+        assert_eq!(fitted(&n, 12.0, width, cut).as_deref(), Some("Workspace D…"));
+        assert_eq!(fitted(&n, 1.0, width, cut), None);
         let e: Note = ("Your keyring is locked, and Antigravity keeps its sign-in in it.".to_owned(), true).into();
         assert_eq!(fitted(&e, 30.0, width, cut).as_deref(), Some("Your keyring is locked, and…"));
         assert_eq!(fitted(&e, 3.0, width, cut), None);
@@ -6568,9 +6894,17 @@ mod tests {
         // was "… joined. You can quit agy.").
         let rest = " joined. Quit agy now.".chars().count() as f32;
         for room in [rest, rest + 0.5, rest + 1.0, rest + 1.5] {
-            assert_eq!(fitted(&n, room, width, cut), None, "{room}");
+            assert_eq!(fitted(&n, room, width, cut).as_deref(), Some("Workspace Development…"), "{room}");
         }
         assert_eq!(fitted(&n, rest + 2.0, width, cut).as_deref(), Some("W… joined. Quit agy now."));
+        // A sentence that names the account after its first words (a
+        // translation orders it so): the words on both sides stay whole.
+        let mid = Note::naming("Konto {} ist angemeldet.", "Workspace Development");
+        assert_eq!(fitted(&mid, 60.0, width, cut).as_deref(), Some(mid.text.as_str()));
+        assert_eq!(fitted(&mid, 31.0, width, cut).as_deref(), Some("Konto Workspac… ist angemeldet."));
+        assert_eq!(fitted(&mid, "Konto  ist angemeldet.".chars().count() as f32, width, cut).as_deref(), Some("Konto Workspace Devel…"));
+        // Words that name no one are nothing.
+        assert_eq!(fitted(&mid, 6.0, width, cut), None);
         // The wait: the same words at every width, its time last.
         let w = Note::waiting(Provider::Antigravity, "4:12");
         assert_eq!(w.text, "Waiting for agy in Terminal… 4:12 left");
@@ -6716,7 +7050,7 @@ mod tests {
         assert_eq!(shared.snapshot().saved.accounts.len(), 2);
         // One for an account removed as it was read: said, nothing kept.
         let gone = ops.lock().unwrap().begin(Some("acc-gone"));
-        assert!(shared.take_sign_in(Some("acc-gone"), new("g@example.com"), cred("g"), said("g@example.com"), |id| ops.lock().unwrap().take(gone, id)).unwrap_err().contains("left the pool"));
+        assert!(shared.take_sign_in(Some("acc-gone"), new("g@example.com"), cred("g"), said("g@example.com"), |id| ops.lock().unwrap().take(gone, id)).unwrap_err().contains("left Token Manager"));
         assert!(!shared.snapshot().saved.credentials.contains_key("acc-gone"));
     }
 

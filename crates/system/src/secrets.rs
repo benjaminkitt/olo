@@ -52,7 +52,7 @@ pub enum Carry {
 
 /// The key to Passwords' vault (`passwords.vault`).
 pub const PASSWORDS_KEY: Kept = Kept { label: "Olo Passwords", attributes: &[("application", "tabula-passwords"), ("purpose", "vault-key")], what: "Passwords", carry: Carry::Anywhere };
-/// The key to the Token Pool's store (`pool.vault`).
+/// The key to Token Manager's store (`pool.vault`).
 pub const POOL_KEY: Kept = Kept { label: "Olo Token Pool", attributes: &[("application", "tabula-pool"), ("purpose", "pool-key")], what: "Token Pool", carry: Carry::Anywhere };
 /// The GitHub token Integrations keeps (`github`).
 pub const GITHUB: Kept = Kept { label: "GitHub (Olo)", attributes: &[("application", "olo"), ("service", "github.com")], what: "GitHub", carry: Carry::Anywhere };
@@ -107,6 +107,39 @@ fn pinned(conn: &Connection) -> zbus::Result<String> {
 /// What's said of a keyring that left the bus as it was asked.
 const LEFT: &str = "the keyring left the bus";
 
+/// What's said of a keyring that stayed locked after it was asked to open.
+const LOCKED: &str = "the keyring stayed locked";
+
+/// What's said where no keyring keeps secrets.
+const NO_KEYRING: &str = "there is no keyring";
+
+/// What went wrong with the login keyring, as one of a few fixed
+/// sentences for logs and for what people read (Preferences translates
+/// them: `data/words`). Never the service's own message or error name: a
+/// service can put any text there, a secret's too (code review,
+/// 2026-12-18).
+pub fn trouble(e: &zbus::Error) -> &'static str {
+    let name = match e {
+        zbus::Error::MethodError(name, ..) => name.as_str(),
+        _ => "",
+    };
+    let ours = match e {
+        zbus::Error::Failure(why) => why.as_str(),
+        _ => "",
+    };
+    if gone(e) {
+        "The login keyring isn’t running."
+    } else if ours == LOCKED || name == "org.freedesktop.Secret.Error.IsLocked" {
+        "The login keyring is locked."
+    } else if ours == NO_ANSWER || matches!(name, "org.freedesktop.DBus.Error.NoReply" | "org.freedesktop.DBus.Error.Timeout" | "org.freedesktop.DBus.Error.TimedOut") {
+        "The login keyring didn’t answer."
+    } else if ours == NO_KEYRING {
+        "There is no login keyring."
+    } else {
+        "The login keyring reported an error."
+    }
+}
+
 /// Whether `e` says the keyring asked left the bus (or was never on it).
 fn gone(e: &zbus::Error) -> bool {
     match e {
@@ -138,7 +171,7 @@ const PQ_SESSION_DOMAIN: &[u8] = b"olo-secret-service-mlkem1024-v1";
 
 /// A Secret Service session, closed when it goes: one left open stays the
 /// service's until this process leaves the bus, which for a program that
-/// runs all day (Token Pool) was each lookup's session kept to the end of
+/// runs all day (Token Manager) was each lookup's session kept to the end of
 /// the desktop's session (Astra's review, 2026-11-28).
 struct Opened<'a> {
     conn: &'a Connection,
@@ -202,6 +235,10 @@ fn open_session<'a>(conn: &'a Connection, svc: &Proxy) -> Result<Opened<'a>> {
 /// of it (a sign-in is a few kilobytes; what's kept there could be any
 /// size).
 fn secret_of(conn: &Connection, item: &OwnedObjectPath, session: &Opened, max: usize) -> Result<Vec<u8>> {
+    Ok(read_secret(conn, item, session, max)?.0)
+}
+
+fn read_secret(conn: &Connection, item: &OwnedObjectPath, session: &Opened, max: usize) -> Result<(Vec<u8>, String)> {
     let item = Proxy::new(conn, session.keyring(), item, ITEM)?;
     let reply = item.call_method("GetSecret", &(&session.path,))?;
     let body = reply.body();
@@ -210,7 +247,7 @@ fn secret_of(conn: &Connection, item: &OwnedObjectPath, session: &Opened, max: u
     if body.len() > max.saturating_add(4096) {
         return Err(zbus::Error::Failure(TOO_BIG.into()));
     }
-    let (_, params, value, _): Secret = body.deserialize()?;
+    let (_, params, value, content_type): Secret = body.deserialize()?;
     let plain = match &session.pq {
         Some(key) => {
             if value.len() > max.saturating_add(16) {
@@ -223,7 +260,7 @@ fn secret_of(conn: &Connection, item: &OwnedObjectPath, session: &Opened, max: u
     if plain.len() > max {
         return Err(zbus::Error::Failure(TOO_BIG.into()));
     }
-    Ok(plain)
+    Ok((plain, content_type))
 }
 
 /// Wait for a prompt `keyring` asked for (unlocking a keyring); true
@@ -243,8 +280,8 @@ pub const NO_ANSWER: &str = "the keyring’s prompt wasn’t answered";
 
 /// How a prompt ended ([`run_prompt_within`]).
 enum Prompted {
-    /// Answered: whether it was dismissed.
-    Completed(bool),
+    /// Whether the prompt was dismissed and the value the service returned.
+    Completed(bool, OwnedValue),
     /// Its keyring left the bus: no answer is coming.
     Left,
     /// Not answered in time.
@@ -260,10 +297,14 @@ enum Prompted {
 /// once asked, the prompt is put away (`Dismiss`, not waited on: Astra's
 /// review, #19, a failing `Prompt` left it up) and it's [`NO_ANSWER`].
 fn run_prompt_within(conn: &Connection, keyring: &str, prompt: &ObjectPath, wait: std::time::Duration) -> Result<bool> {
-    use futures_lite::StreamExt as _;
     if prompt.as_str() == "/" {
         return Ok(true);
     }
+    Ok(prompt_result(conn, keyring, prompt, wait)?.is_some())
+}
+
+fn prompt_result(conn: &Connection, keyring: &str, prompt: &ObjectPath, wait: std::time::Duration) -> Result<Option<OwnedValue>> {
+    use futures_lite::StreamExt as _;
     let deadline = std::time::Instant::now() + wait;
     let p = Proxy::new(conn, keyring.to_owned(), prompt, PROMPT)?;
     let answer = async_io::block_on(async {
@@ -285,7 +326,7 @@ fn run_prompt_within(conn: &Connection, keyring: &str, prompt: &ObjectPath, wait
             }
             match done.next().await {
                 Some(msg) => match msg.body().deserialize::<(bool, OwnedValue)>() {
-                    Ok((dismissed, _)) => Prompted::Completed(dismissed),
+                    Ok((dismissed, result)) => Prompted::Completed(dismissed, result),
                     Err(e) => Prompted::Failed(e),
                 },
                 None => Prompted::Left,
@@ -306,7 +347,7 @@ fn run_prompt_within(conn: &Connection, keyring: &str, prompt: &ObjectPath, wait
         futures_lite::future::or(futures_lite::future::or(answered, gone), given_up).await
     });
     match answer {
-        Prompted::Completed(dismissed) => Ok(!dismissed),
+        Prompted::Completed(dismissed, result) => Ok((!dismissed).then_some(result)),
         Prompted::Left => Err(zbus::Error::Failure(LEFT.into())),
         Prompted::TimedOut => {
             let _ = p.call_noreply("Dismiss", &());
@@ -419,7 +460,7 @@ fn lookup_in(conn: &Connection, keyring: &str, attributes: &[(&str, &str)]) -> R
         (None, Some(item)) => {
             let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc.call("Unlock", &(vec![&item],))?;
             if !run_prompt(conn, keyring, &prompt)? {
-                return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+                return Err(zbus::Error::Failure(LOCKED.into()));
             }
             item
         }
@@ -451,7 +492,7 @@ pub fn lookup_login(attributes: &[(&str, &str)], max: usize) -> Login {
 
 /// What [`lookup_login`] found, and whether the keyring was opened as it
 /// looked: its own prompt answered (the password given), so what else is
-/// kept there (the Token Pool's key) can be read now, whether or not this
+/// kept there (Token Manager's key) can be read now, whether or not this
 /// was there (Astra's review, 2026-11-28, #21: with nothing found, that
 /// went unsaid, and the pool's accounts waited for their next try).
 pub struct Login {
@@ -487,7 +528,7 @@ fn lookup_login_in(conn: &Connection, keyring: &str, attributes: &[(&str, &str)]
     let (opened, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc.call("Unlock", &(vec![&collection],))?;
     // (Neither opened nor a prompt to open it: it stays locked.)
     if (prompt.as_str() == "/" && opened.is_empty()) || !run_prompt(conn, keyring, &prompt)? {
-        return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+        return Err(zbus::Error::Failure(LOCKED.into()));
     }
     // (A prompt answered: it was locked, and is open now.)
     *unlocked |= prompt.as_str() != "/";
@@ -504,7 +545,7 @@ fn lookup_login_in(conn: &Connection, keyring: &str, attributes: &[(&str, &str)]
 pub fn store(label: &str, attributes: &[(&str, &str)], secret: &[u8]) -> Result<()> {
     let conn = bus::session()?;
     if !available(conn) {
-        return Err(zbus::Error::Failure("there is no keyring".into()));
+        return Err(zbus::Error::Failure(NO_KEYRING.into()));
     }
     with_keyring(conn, |keyring| store_in(conn, keyring, label, attributes, secret))
 }
@@ -513,36 +554,143 @@ pub fn store(label: &str, attributes: &[(&str, &str)], secret: &[u8]) -> Result<
 /// plaintext given to one that took the name over since (Astra's review,
 /// 2026-11-28, #20).
 fn store_in(conn: &Connection, keyring: &str, label: &str, attributes: &[(&str, &str)], secret: &[u8]) -> Result<()> {
+    create_item(conn, keyring, label, attributes, secret, true)
+}
+
+/// Find one persistent item across all collections, refusing ambiguous matches.
+pub fn find(attributes: &[(&str, &str)]) -> Result<Option<Vec<u8>>> {
+    let conn = bus::session()?;
+    with_keyring(conn, |owner| {
+        let Some(path) = find_item(conn, owner, attributes)? else { return Ok(None) };
+        let session = open_session(conn, &service(conn, owner)?)?;
+        Ok(Some(secret_of(conn, &path, &session, usize::MAX)?))
+    })
+}
+
+const MEMORY_ONLY: &str = "/org/freedesktop/secrets/collection/session";
+
+fn find_item(conn: &Connection, owner: &str, attributes: &[(&str, &str)]) -> Result<Option<OwnedObjectPath>> {
+    let svc = service(conn, owner)?;
+    let attrs: HashMap<&str, &str> = attributes.iter().copied().collect();
+    let (mut found, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = svc.call("SearchItems", &(attrs,))?;
+    if found.len() + locked.len() > 1 {
+        return Err(zbus::Error::Failure("more than one item matches these attributes".into()));
+    }
+    let Some(item) = found.pop().or_else(|| locked.first().cloned()) else { return Ok(None) };
+    if item.as_str().rsplit_once('/').is_some_and(|(collection, _)| collection == MEMORY_ONLY) {
+        return Err(zbus::Error::Failure("the matching item is in the session collection".into()));
+    }
+    if !locked.is_empty() {
+        let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc.call("Unlock", &(&locked,))?;
+        if !run_prompt(conn, owner, &prompt)? {
+            return Err(zbus::Error::Failure(LOCKED.into()));
+        }
+    }
+    let proxy = Proxy::new(conn, owner.to_owned(), &item, ITEM)?;
+    if !exact_attributes(&proxy, attributes)? {
+        return Err(zbus::Error::Failure("the matching item has different attributes".into()));
+    }
+    drop(proxy);
+    Ok(Some(item))
+}
+
+/// Compare all attributes except the schema the keyring adds.
+fn exact_attributes(item: &Proxy<'_>, attributes: &[(&str, &str)]) -> Result<bool> {
+    let mut stored: HashMap<String, String> = item.get_property("Attributes")?;
+    stored.remove("xdg:schema");
+    Ok(stored.len() == attributes.len() && attributes.iter().all(|(k, v)| stored.get(*k).map(String::as_str) == Some(*v)))
+}
+
+/// Delete the one matching persistent item after checking its attributes again.
+pub fn delete_exact(attributes: &[(&str, &str)]) -> Result<()> {
+    let conn = bus::session()?;
+    with_keyring(conn, |owner| {
+        let Some(path) = find_item(conn, owner, attributes)? else { return Ok(()) };
+        let item = Proxy::new(conn, owner.to_owned(), path, ITEM)?;
+        if !exact_attributes(&item, attributes)? {
+            return Err(zbus::Error::Failure("the matching keyring item's attributes changed".into()));
+        }
+        let prompt: OwnedObjectPath = item.call("Delete", &())?;
+        if !run_prompt(conn, owner, &prompt)? {
+            return Err(zbus::Error::Failure(LOCKED.into()));
+        }
+        Ok(())
+    })
+}
+
+/// Change the one matching item in place, or create one without
+/// replacing a later arrival. Check the saved bytes before returning.
+pub fn put(label: &str, attributes: &[(&str, &str)], expected: Option<&[u8]>, value: &[u8]) -> Result<()> {
+    let conn = bus::session()?;
+    with_keyring(conn, |owner| {
+        if let Some(path) = find_item(conn, owner, attributes)? {
+            let session = open_session(conn, &service(conn, owner)?)?;
+            let (old, mime) = read_secret(conn, &path, &session, usize::MAX)?;
+            let old = zeroize::Zeroizing::new(old);
+            if old.as_slice() == value {
+                return Ok(());
+            }
+            if Some(old.as_slice()) != expected {
+                return Err(zbus::Error::Failure("the matching keyring item changed".into()));
+            }
+            let item = Proxy::new(conn, owner.to_owned(), path, ITEM)?;
+            let secret = outgoing(&session, value, mime)?;
+            if !exact_attributes(&item, attributes)? {
+                return Err(zbus::Error::Failure("the matching keyring item's attributes changed".into()));
+            }
+            item.call::<_, _, ()>("SetSecret", &(secret,))?;
+        } else if expected.is_none() {
+            create_item(conn, owner, label, attributes, value, false)?;
+        } else {
+            return Err(zbus::Error::Failure("the matching keyring item changed".into()));
+        }
+        Ok(())
+    })?;
+    if find(attributes)?.map(zeroize::Zeroizing::new).as_ref().map(|v| v.as_slice()) != Some(value) {
+        return Err(zbus::Error::Failure("the keyring didn't keep the new value".into()));
+    }
+    Ok(())
+}
+
+fn outgoing(session: &Opened, secret: &[u8], content_type: String) -> Result<Secret> {
+    let (params, value) = match &session.pq {
+        Some(key) => key.seal(secret).map_err(|e| zbus::Error::Failure(e.into()))?,
+        None => (Vec::new(), secret.to_vec()),
+    };
+    Ok((session.path.clone(), params, value, content_type))
+}
+
+/// The default collection, or login if there is no default or if
+/// default points to the memory-only session collection. A lookup
+/// creates neither.
+fn destination(conn: &Connection, keyring: &str, svc: &Proxy<'_>) -> Result<String> {
+    let alias: OwnedObjectPath = svc.call("ReadAlias", &("default",))?;
+    let unset = alias.as_str() == "/";
+    if !unset && alias.as_str() != MEMORY_ONLY {
+        return Ok(alias.to_string());
+    }
+    if let Some(login) = existing_login(svc)? {
+        if unset {
+            let _ = svc.call::<_, _, ()>("SetAlias", &("default", &login));
+        }
+        return Ok(login.to_string());
+    }
+    create_login(conn, keyring, svc, if unset { "default" } else { "" })
+}
+
+fn create_item(conn: &Connection, keyring: &str, label: &str, attributes: &[(&str, &str)], secret: &[u8], replace: bool) -> Result<()> {
     let svc = service(conn, keyring)?;
     let session = open_session(conn, &svc)?;
-    let alias: OwnedObjectPath = svc.call("ReadAlias", &("default",))?;
-    // No default: the login keyring made the default (a new computer's
-    // login made one without saying so), else, with none at all, made,
-    // as GNOME makes it, the keyring asking for its password (with
-    // Olo's prompter). (Made beside an existing `login`, 2026-11-04, a
-    // second "Login" took programs' secrets that go-keyring, gh's, never
-    // looks in.)
-    let collection = if alias.as_str() != "/" {
-        alias.as_str().to_string()
-    } else if let Some(login) = existing_login(&svc)? {
-        let _ = svc.call::<_, _, ()>("SetAlias", &("default", &login));
-        login.as_str().to_string()
-    } else {
-        create_login(conn, keyring, &svc)?
-    };
+    let collection = destination(conn, keyring, &svc)?;
     let col = Proxy::new(conn, keyring.to_owned(), collection.as_str(), COLLECTION)?;
     let attrs: HashMap<&str, &str> = attributes.iter().copied().collect();
     let mut props: HashMap<&str, Value> = HashMap::new();
     props.insert("org.freedesktop.Secret.Item.Label", Value::from(label));
     props.insert("org.freedesktop.Secret.Item.Attributes", Value::from(attrs));
-    let (params, value) = match &session.pq {
-        Some(key) => key.seal(secret).map_err(|e| zbus::Error::Failure(e.into()))?,
-        None => (Vec::new(), secret.to_vec()),
-    };
-    let secret: Secret = (session.path.clone(), params, value, "application/octet-stream".into());
-    let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = col.call("CreateItem", &(props, secret, true))?;
+    let secret = outgoing(&session, secret, "application/octet-stream".into())?;
+    let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = col.call("CreateItem", &(props, secret, replace))?;
     if !run_prompt(conn, keyring, &prompt)? {
-        return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+        return Err(zbus::Error::Failure(LOCKED.into()));
     }
     Ok(())
 }
@@ -554,24 +702,19 @@ fn existing_login(svc: &Proxy<'_>) -> Result<Option<OwnedObjectPath>> {
     Ok(collections.into_iter().find(|p| p.as_str().rsplit('/').next() == Some("login")))
 }
 
-/// The login keyring made (`CreateCollection`, as the default): its
-/// path, once its password is given.
-fn create_login(conn: &Connection, keyring: &str, svc: &Proxy<'_>) -> Result<String> {
+/// The login collection created for the store, with the default alias only when unused.
+fn create_login(conn: &Connection, keyring: &str, svc: &Proxy<'_>, alias: &str) -> Result<String> {
     let mut props: HashMap<&str, Value> = HashMap::new();
     props.insert("org.freedesktop.Secret.Collection.Label", Value::from("Login"));
-    let (made, prompt): (OwnedObjectPath, OwnedObjectPath) = svc.call("CreateCollection", &(props, "default"))?;
-    if made.as_str() != "/" {
-        return Ok(made.as_str().to_string());
+    let (mut made, prompt): (OwnedObjectPath, OwnedObjectPath) = svc.call("CreateCollection", &(props, alias))?;
+    if made.as_str() == "/" && prompt.as_str() != "/" {
+        let value = prompt_result(conn, keyring, &prompt, PROMPT_WAIT)?.ok_or_else(|| zbus::Error::Failure("no login keyring was made".into()))?;
+        made = OwnedObjectPath::try_from(value)?;
     }
-    if !run_prompt(conn, keyring, &prompt)? {
-        return Err(zbus::Error::Failure("no login keyring was made".into()));
+    if matches!(made.as_str(), "/" | MEMORY_ONLY) {
+        return Err(zbus::Error::Failure("the keyring returned no collection".into()));
     }
-    // (The prompt's result names it; the alias says it too.)
-    let alias: OwnedObjectPath = svc.call("ReadAlias", &("default",))?;
-    if alias.as_str() == "/" {
-        return Err(zbus::Error::Failure("no login keyring was made".into()));
-    }
-    Ok(alias.as_str().to_string())
+    Ok(made.to_string())
 }
 
 /// The one item that opened the original Passwords store. A service
@@ -617,7 +760,7 @@ fn passwords_item(conn: &Connection, owner: &str) -> Result<Option<LegacyItem>> 
     if !locked.is_empty() {
         let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc.call("Unlock", &(&locked,))?;
         if !run_prompt(conn, owner, &prompt)? {
-            return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+            return Err(zbus::Error::Failure(LOCKED.into()));
         }
         found = locked;
     }
@@ -803,7 +946,7 @@ mod tests {
             zbus::message::Message::method_call("/", "x").unwrap().build(&()).unwrap(),
         );
         assert!(super::gone(&unknown) && super::gone(&zbus::Error::Failure(super::LEFT.into())));
-        assert!(!super::gone(&zbus::Error::Failure("the keyring stayed locked".into())));
+        assert!(!super::gone(&zbus::Error::Failure(super::LOCKED.into())));
     }
 
     /// Peer to peer, the keyring is the service's name; on a bus it's its

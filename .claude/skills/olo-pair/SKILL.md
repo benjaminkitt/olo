@@ -1,6 +1,17 @@
 ---
 name: olo-pair
-description: How the lead runs Olo's pair flow (Ben, 2026-11-30) - starting, resuming and stopping the builder (the pi harness on this host's endpoint at max thinking with a 524k context and 256k out, in /home/ben/src/olo on main, no sandbox) and the QA agent (Claude Opus 5.5 at xhigh, standing by to test each landing in main on a build of it, in a headless test desktop of its own) with tools/dev/pair, keeping tools/dev/follow armed, the item loop (ITEM, PLAN, GO, READY, FIX, COMMIT, COMMITTED), writing item files, snapshotting and reading every line and every picture itself (the lead is the only reviewer of its subagents' work), landing (push, the QA tree moved to the commit and built for QA, releases) and triaging QA's findings within the hour. Use at the start of every lead session and whenever the builder or the QA agent needs anything.
+description: >
+  How the lead runs Olo's pair flow (Ben, 2026-11-30): starting, resuming,
+  and stopping builders and QA agents (on the Armada host since 2026-12-18,
+  two live visual interactive QA agents on Agent Screens, one on Claude Opus
+  5.5 xhigh and one on Antigravity Gemini 4 Neon xhigh, testing each landing
+  and independently QAing releases before cutting), the item loop (ITEM,
+  PLAN, GO, READY, FIX, COMMIT, COMMITTED), writing item files, snapshotting
+  and reading every line, picture, and piece of prose itself (with
+  olo/code-review on GPT 6.3 Astra xhigh giving a second code review and the
+  designer on Claude Fable 5.2 xhigh reviewing UX changes), landing, and
+  triaging QA findings within the hour. Use at the start of every lead
+  session and whenever a builder or QA agent needs anything.
 ---
 
 # The pair flow: the lead's playbook
@@ -91,8 +102,10 @@ other work (`MAIL-M2`).
    git diff HEAD "$SNAP"                    # every line
    ```
    Look at every picture it lists, zoomed in, as a designer would (the
-   CLAUDE.md rules on pixels, scales, windows that fit, tiling). You
-   are the only reviewer (§ 3): start no other. Put every finding,
+   CLAUDE.md rules on pixels, scales, windows that fit, tiling). You read
+   everything (code, pictures, and prose/copy under the humanizer skill);
+   the code reviewer and, where the UX changed, the designer read beside
+   you (§ 3), and you start no separate copy reviewer. Put every finding,
    checked against the code, in `CODE-fix.md` and send `FIX CODE`; read
    the fix's snapshot the same way. Twice back with findings: stop and
    agree the design again before a third pass. When it is right,
@@ -102,26 +115,52 @@ other work (`MAIL-M2`).
    lead's own `docs/TODO.md` commits between don't count). Then land it
    (§ 4) and hand over the next item at once.
 
-## 3. The review is yours alone
+## 3. The review: you, the code reviewer, and the designer
 
-One exception, for design alone (Ben, 2026-12-17: "only fable 5.2 xhigh
-is allowed to do ux design changes and if any other agent model builds
-something that changes the ux then fable 5.2 xhigh must do a design
-review"). UX design is done by an agent on Claude Fable 5.2 at `xhigh`.
-When a builder on another model changes the UX, a Fable 5.2 `xhigh`
-agent reviews the design before you approve the commit: give it the
-patch, the new words and the before and after pictures, and take
-`DESIGN OK` or its findings back to the builder. Your own look counts
-while you run that model at that effort. The rule is in `CLAUDE.md`
-("UX design is Fable's").
+Ben, 2026-12-18 at 07:05 UTC: the lead (`olo/olo-lead`, Antigravity on
+Gemini 4 Neon at `xhigh`) reviews all work itself, including all prose,
+copy, and prompts under the humanizer skill (no separate copy reviewer).
+`olo/code-review` (Codex, GPT 6.3 Astra at `xhigh`) gives the code its
+second review. Where the UX changed, the designer (Claude Fable 5.2 at
+`xhigh`, up to 1 lane) checks the pictures against its design.
 
-Ben, 2026-12-07: "don't worry about any codex reviews -- actually
-remove that from the olo workflow/rules and instead just make the rule
-that the lead agent reviews the work of subagents". So no reviewing
-agent is started for an item: not Codex (`tools/dev/pair review` and
-`tools/dev/astra-review` are retired), not a second Claude agent for
-the code or for the pictures. What the review is worth is what you put
-into it:
+The builder (Claude Opus 5.5 at `xhigh`, up to 3 lanes: 1 features, 2
+bugs) sends its review package (the patch or commit ids with a SHA-256,
+the base commit, what it is for, the tests run, and pictures where the
+UX or the words changed) to `olo/olo-lead`, `olo/code-review`, and the
+designer (where the UX changed), all at once. `olo/code-review` answers
+`CODE OK` or findings, and the designer answers `DESIGN OK` or what
+differs from its design, each to the sender and to `olo/olo-lead`. The
+lead decides which findings go back as `FIX`. If anything does not align
+with adopted decisions, rules, or direction and the fix is not obvious,
+or if a review turns into a rabbit hole or becomes controversial, put it
+in "Needs You" (`decisions` pin and Status Board).
+
+Nothing is committed until `olo/olo-lead` has given the lead's approval
+(including its prose and humanizer check), and the lead gives it only
+with `CODE OK` and, where the UX changed, `DESIGN OK` in hand. The
+builder then commits, and its `READY` gives the commit id and names the
+lead's approval, `CODE OK`, and `DESIGN OK` (or says that the UX did not
+change). Design spikes and all UX design are done only by the designer
+(Claude Fable 5.2 at `xhigh`). A builder writes all code to that design
+and decides no UX itself. You design nothing yourself: assign every
+design to the designer. As each change lands on `main`, both QA agents
+(`qa-opus` on Claude Opus 5.5 `xhigh` and `qa-neon` on Antigravity
+Gemini 4 Neon `xhigh`) run live visual interactive QA on their own Agent
+Screens, going beyond basic happy-path clicks to exercise edge cases and
+unexpected sequences. Both independently QA every release build with all
+planned release changes before cutting a release, and findings are fixed
+and re-verified until both confirm the build is solid. Whenever any
+agent (builder, QA, reviewer, or designer) uncovers a pre-existing bug,
+never drop it: either fix it with the current work or add it to
+`docs/TODO.md` and queue it to fix. The rules are in `CLAUDE.md`
+("Reviews", "Lanes and limits", "Which model", and "Design is Fable's,
+building is Opus's").
+
+From 2026-12-07 to 2026-12-17 no reviewing agent was started for an item
+(`tools/dev/pair review` and `tools/dev/astra-review` are retired and
+stay so; the code reviewer is an Armada agent). What your own review is
+worth is what you put into it:
 
 - Read every line of the snapshot's diff, and the code around it where
   a line's meaning depends on it. A report's claim is a claim until you
@@ -136,7 +175,7 @@ into it:
     (IPC, Wayland, Rex's wire, the agents service's, state saved across
     a reload or an upgrade);
   - threads, locks, async tasks, or anything that waits;
-  - the agents service, the Token Pool, Passwords, the keyring, a
+  - the agents service, Token Manager, Passwords, the keyring, a
     sandbox, or anything holding a secret;
   - what runs as root, udev rules, the installer, upgrades or
     `host-upgrade`;
@@ -154,25 +193,44 @@ into it:
    ```
    (the pre-push hook builds the release workspace: run it in the
    background and hand over the next item meanwhile).
-2. **QA, right after the push:** `tools/dev/pair qa land "WHAT LANDED,
-   IN A LINE OR TWO: WHAT TO TRY"` (in the background: it builds). It
-   moves the QA tree (`/var/tmp/olo-pair/qa-tree`, a detached checkout
-   nobody works in) to main's HEAD, builds it as `tsession` runs it
-   (`jato build --workspace`, dev profile; log
-   `/var/tmp/olo-pair/qa-build.log`), and tells the QA agent `LANDED:
-   HASH — …`. A build that fails tells QA nothing and is the builder's
-   next item. More than two lines to say: write a file and
-   `tools/dev/pair tell qa FILE` after. QA ends its pass with `QA HASH:
-   N findings`.
-3. **A release** when a feature is in, or a batch of fixes worth having:
-   notes in `/var/tmp/olo-pair/notes-*.md`, then
-   `OLO_NO_HOST_UPGRADE=1 tools/publish-release.sh NOTES.md` in the
-   background, never with a commit made between the push and its first
-   step (it publishes the HEAD it finds there, which must be on origin).
-   The host's agents service is replaced only by `tools/dev/host-upgrade`
-   after the timed note in `/var/tmp/shiftup/olo-agent-needs-answers.md`
-   (CLAUDE.md, "Leave the host's agents alone too"). Read its last line
-   when it ends.
+2. **QA, right after the push (Armada workflow):** Send `LANDED: HASH`
+   with what changed and what to try via `oa tell` to both `qa-opus` and
+   `qa-neon` (`.claude/skills/olo-pair/qa.md`). Each checks out `HASH`,
+   builds what changed (including candidate `olo-screen`, `olo-session`,
+   and affected desktop binaries for desktop changes), and runs live
+   visual interactive QA independently on its own Agent Screen.
+   - *Legacy `tools/dev/pair` flow (outside Armada):* Run
+     `tools/dev/pair qa land "WHAT LANDED, IN A LINE OR TWO: WHAT TO
+     TRY"` in the background to update `/var/tmp/olo-pair/qa-tree`,
+     build with `jato build --workspace` (dev profile; log
+     `/var/tmp/olo-pair/qa-build.log`), and tell the single QA agent
+     `LANDED: HASH — …`. More than two lines to say: write a file and
+     `tools/dev/pair tell qa FILE` after. QA ends its pass with `QA
+     HASH: N findings`.
+3. **A release** once every item in hand is done and pushed (`CLAUDE.md`,
+   "One release when the work in hand is done" and "One release, and its
+   two exceptions"; ask Ben on the decisions pin before any interim
+   release):
+   - Before publishing, both `qa-opus` and `qa-neon` must independently
+     complete a thorough edge-case QA pass on the exact same release
+     candidate (`CLAUDE.md`, "Lanes and limits" and "High release
+     quality bar"). Both QA reports must name that same release
+     candidate; if any fix replaces it, run another pass on the
+     replacement build before publishing.
+   - Publish only from the exact artifacts both QA agents verified.
+     Until the staged-artifact handoff is built (tracked in
+     `docs/TODO.md`), `tools/publish-release.sh:1222-1223,1393-1398`
+     builds fresh artifacts and publishes straight from them on a real
+     run, which by itself cannot establish byte identity with an earlier
+     QA build.
+   - Once artifact handoff is in place: write release notes (in
+     `$TMPDIR/` on Armada, or `/var/tmp/olo-pair/notes-*.md` in the
+     legacy flow), then publish in the background with
+     `OLO_NO_HOST_UPGRADE=1` against the pushed `HEAD` (never with a
+     commit made between the push and its first step). The host's agents
+     service is replaced only by `tools/dev/host-upgrade` after the
+     timed note (`CLAUDE.md`, "Leave the host's agents alone too"). Read
+     its last line when it ends.
 4. A release that fails, or a push the hook refuses: that is the
    builder's next item.
 
@@ -195,4 +253,4 @@ The order of work and `docs/TODO.md`; reading every line of every item;
 pushes, releases and `host-upgrade`; anything on the person's desktop or
 session (`olo run`, `olo open`, their screen: the lead does that part of
 a bug itself and gives the builder what it found); this host's live
-agents service and Token Pool; starting, stopping and messaging agents.
+agents service and Token Manager; starting, stopping and messaging agents.

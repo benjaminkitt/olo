@@ -1,4 +1,4 @@
-//! `olo-pool-host`: Olo's Token Pool on a Rex host (`olo_token_pool::
+//! `olo-pool-host`: Olo's Token Manager on a Rex host (`olo_token_pool::
 //! host`). Put in the account's home by Olo Rex Client, built for the
 //! host (statically, without the crate's `desktop` feature), and run as
 //! the account's own service. The pool there is the host's own: its
@@ -183,7 +183,7 @@ fn service(what: &str) -> std::process::ExitCode {
             Err(_) => systemctl(&["stop", UNIT]),
             Ok(said) => match serde_json::from_str::<serde_json::Value>(&said) {
                 Ok(reply) if reply["stopping"] == true && reply["error"].is_null() => systemctl(&["stop", UNIT]),
-                Ok(reply) => Some((false, reply["error"].as_str().unwrap_or("The Token Pool did not confirm that it stopped.").to_owned())),
+                Ok(reply) => Some((false, reply["error"].as_str().unwrap_or("Token Manager did not confirm that it stopped.").to_owned())),
                 Err(why) => Some((false, why.to_string())),
             },
         },
@@ -209,7 +209,7 @@ fn service(what: &str) -> std::process::ExitCode {
     match did {
         Some((true, _)) => {}
         Some((false, said)) => error = Some(if said.is_empty() { "systemd couldn’t do that.".to_owned() } else { said }),
-        None => error = Some("This host has no systemd for its accounts: the Token Pool’s service can’t be started or stopped from here.".to_owned()),
+        None => error = Some("This host has no systemd for its accounts: Token Manager’s service can’t be started or stopped from here.".to_owned()),
     }
     // (Started: a moment for it to listen, so it's said answering.)
     if matches!(what, "start" | "restart") && error.is_none() {
@@ -240,7 +240,7 @@ fn service(what: &str) -> std::process::ExitCode {
 }
 
 /// Whether `exe` (the link target of `/proc/{pid}/exe`) is one of the
-/// Token Pool's own host binaries (`olo-pool-host` or `olo-pool-host-<ID>`,
+/// Token Manager's own host binaries (`olo-pool-host` or `olo-pool-host-<ID>`,
 /// including after an upgrade unlinks an older binary and Linux appends
 /// `" (deleted)"`).
 fn is_pool_exe(exe: &std::path::Path) -> bool {
@@ -249,7 +249,7 @@ fn is_pool_exe(exe: &std::path::Path) -> bool {
     name == "olo-pool-host" || name.starts_with("olo-pool-host-")
 }
 
-/// Whether process `pid` is a Token Pool host process. Checks
+/// Whether process `pid` is a Token Manager host process. Checks
 /// `/proc/{pid}/exe` for live processes; if `/proc/{pid}/exe` is unreadable
 /// because the child already exited as a zombie before we scanned it, falls
 /// back to `/proc/{pid}/comm` only when `/proc/{pid}/stat` reports state `Z`.
@@ -270,7 +270,7 @@ fn is_pool_process(pid: i32) -> bool {
 
 /// The service's own process once it has handed over to a newer version
 /// (`host::hand_over`), in place (systemd follows its pid): it follows its
-/// own Token Pool children (the copy, and the newer ones each hands over
+/// own Token Manager children (the copy, and the newer ones each hands over
 /// to, given to it as their subreaper when the one before ends), passes
 /// the service's signals ONLY to them, and ends once none of them is left,
 /// as the last of them ended, so systemd stops and restarts the service as

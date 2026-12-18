@@ -304,6 +304,9 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for Pointer
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::DownEvent,
     ) {
+        // (A pen tip going down is a press on what the pen is over: its
+        // window is in use. The mouse pointer can be on another window.)
+        data.press_reached(self);
         self.inner_tablet_tool_target().down(seat, data, tool_descriptor, event);
     }
 
@@ -365,6 +368,19 @@ impl WaylandFocus for PointerFocusTarget {
         match self {
             PointerFocusTarget::WlSurface(w) => w.same_client_as(object_id),
             PointerFocusTarget::SSD(w) => w.wl_surface().map(|surface| surface.same_client_as(object_id)).unwrap_or(false),
+        }
+    }
+}
+
+impl KeyboardFocusTarget {
+    /// Whether the keyboard, here, is `window`'s: with the window itself,
+    /// or with its frame for a window in a group of tabs. A menu is
+    /// nobody's window, the menu of `window` too.
+    pub fn is_of(&self, window: &WindowElement) -> bool {
+        match self {
+            KeyboardFocusTarget::Window(w) => *w == window.0,
+            KeyboardFocusTarget::Bundle(w) => w == window,
+            _ => false,
         }
     }
 }

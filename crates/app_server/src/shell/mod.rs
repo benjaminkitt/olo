@@ -678,6 +678,13 @@ fn place_resized_window(space: &mut Space<WindowElement>, surface: &WlSurface, w
     }
 }
 
+/// How far `keep_on_screen` keeps a window that changed its size from
+/// the right and bottom edges of its display. Placing a window in the
+/// middle of its display or over its parent keeps the same distance, so
+/// `keep_on_screen` does not move it again and it keeps its anchor
+/// (`WindowMeta::centred`).
+pub(crate) const ON_SCREEN_MARGIN: i32 = 8;
+
 /// When a window first takes a size, or the app resizes it, slide it so
 /// all of it (tab included) is on the screen it is mostly on, where it
 /// can be: a window opened at the cascade position that is taller than
@@ -748,7 +755,7 @@ fn keep_on_screen(space: &mut Space<WindowElement>, surface: &WlSurface, window:
     }) else {
         return;
     };
-    const MARGIN: i32 = 8;
+    const MARGIN: i32 = ON_SCREEN_MARGIN;
     // (Put back where it was, it stays there: but not with its foot off
     // the display, as a window put back at a place it had on another
     // scale was, its bottom border and scroll arrow gone: Opus's and

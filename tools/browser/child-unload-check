@@ -1,0 +1,72 @@
+#!/usr/bin/python3
+"""Check teardown of frames added during pagehide."""
+
+from pathlib import Path
+import runpy
+
+memory = runpy.run_path(Path(__file__).with_name("memory-check"))
+
+
+class Page(memory["Article"]):
+    def do_GET(self):
+        if self.path != "/frames":
+            return super().do_GET()
+        self.send(b"""<!doctype html><title>Reading frames</title>
+<iframe id="sheet" srcdoc="<iframe srcdoc='Notes'></iframe>"></iframe>
+<script>
+const sheet = document.querySelector('#sheet')
+const events = []
+function watch(frame, name) {
+    for (const type of ['pagehide', 'unload', 'message'])
+        frame.contentWindow.addEventListener(type, () => events.push(name + ' ' + type))
+}
+function append(doc) {
+    const frame = doc.createElement('iframe')
+    doc.body.appendChild(frame)
+    watch(frame, 'late')
+    frame.contentWindow.postMessage('Notes', '*')
+    return frame
+}
+addEventListener('load', () => {
+    const old = sheet.contentDocument
+    const notes = old.querySelector('iframe')
+    watch(notes, 'notes')
+    watch(sheet, 'sheet')
+    const frames = []
+    const docs = []
+    sheet.contentWindow.addEventListener('pagehide', () => {
+        let parent = old
+        for (let depth = 0; depth < 4; ++depth) {
+            const frame = append(parent)
+            frames.push(frame)
+            parent = frame.contentDocument
+            docs.push(parent)
+        }
+    })
+    sheet.onload = () => {
+        sheet.contentWindow.addEventListener('message', () => {
+            if (events.join(',') !== 'notes pagehide,notes unload,sheet pagehide,sheet unload')
+                document.title = 'Result events ' + events.join(',')
+            else if (docs.length !== 4)
+                document.title = 'Result created ' + docs.length
+            else if (docs.some(doc => doc.defaultView) || frames.some(frame => frame.contentDocument))
+                document.title = 'Result late frame still active'
+            else if (old.defaultView || notes.contentDocument)
+                document.title = 'Result original frame still active'
+            else
+                document.title = 'Result passed'
+        })
+        sheet.contentWindow.postMessage('Replacement', '*')
+    }
+    sheet.srcdoc = 'New sheet'
+})
+</script>""")
+
+
+if __name__ == "__main__":
+    with memory["origins"](1, Page) as (server,), memory["helper"]["private"]() as desk:
+        desk.launch(f"http://127.0.0.1:{server.server_port}/frames")
+        result = memory["until"](lambda: next((w["title"] for w in desk.windows()
+                                               if w["title"].startswith("Result ")), None))
+        assert result.startswith("Result passed ·"), result
+        print("Each old frame unloaded once. All four late frames lost their documents.")

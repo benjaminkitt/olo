@@ -1,15 +1,15 @@
 //! Browser owns the durable history. The Hub reports navigation metadata
-//! without form bodies, frame trees or script state. One worker writes all
-//! ordinary windows. A private window has no handle to the writer.
+//! without form bodies, frame trees or script state. Each profile has a
+//! writer. A private window has no handle to it.
 
-use crate::AppEvent;
+use olo_browser::profiles::{Folder, Id};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs::DirBuilder,
     os::unix::fs::DirBuilderExt,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Condvar, Mutex, OnceLock},
     thread,
 };
@@ -294,7 +294,11 @@ impl Queue {
         let _ = self.failure.set(error);
         let abandoned = std::mem::take(&mut *self.pending.lock().unwrap());
         drop(abandoned);
-        olo_kit::proxy().send(AppEvent::LibraryStopped);
+    }
+
+    fn finish(&self) {
+        self.pending.lock().unwrap().done = true;
+        self.wake.notify_one();
     }
 
     fn next(&self) -> Pending {
@@ -313,16 +317,11 @@ impl Queue {
 
 struct Owner {
     queue: Arc<Queue>,
-    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Drop for Owner {
     fn drop(&mut self) {
-        self.queue.pending.lock().unwrap().done = true;
-        self.queue.wake.notify_one();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        self.queue.finish();
     }
 }
 
@@ -331,24 +330,48 @@ impl Drop for Owner {
 #[derive(Clone)]
 pub struct Store(Arc<Owner>);
 
-impl Store {
-    pub fn open(root: PathBuf) -> Self {
+/// Closing the last window of one profile must not stall the others
+/// during a SQLite checkpoint. Only a new writer for that same profile
+/// and the application on exit need to wait for it.
+#[derive(Default)]
+pub struct Writers(HashMap<Id, (Arc<Queue>, thread::JoinHandle<()>)>);
+
+impl Writers {
+    pub fn open(&mut self, folder: Arc<Folder>, notify: impl Fn(Option<Library>) + Send + 'static) -> Store {
+        self.0.retain(|_, (_, worker)| !worker.is_finished());
+        let id = folder.id.clone();
+        let previous = self.0.remove(&id);
         let queue = Arc::new(Queue::default());
         let rx = queue.clone();
-        let worker = thread::Builder::new()
-            .name("Browser history".into())
-            .spawn(move || {
-                if let Err(error) = run(&root, &rx, |library| {
-                    olo_kit::proxy().send(AppEvent::Library(Arc::new(library)));
-                }) {
-                    rx.fail(error.to_string());
-                }
-            })
-            .map_err(|error| queue.fail(error.to_string()))
-            .ok();
-        Self(Arc::new(Owner { queue, worker }))
+        let worker = thread::Builder::new().name("Browser history".into()).spawn(move || {
+            if let Some((_, previous)) = previous {
+                let _ = previous.join();
+            }
+            if let Err(error) = run(&folder.root, &rx, |library| notify(Some(library))) {
+                rx.fail(error.to_string());
+                notify(None);
+            }
+        });
+        match worker {
+            Ok(worker) => {
+                self.0.insert(id, (queue.clone(), worker));
+            }
+            Err(error) => queue.fail(error.to_string()),
+        }
+        Store(Arc::new(Owner { queue }))
     }
+}
 
+impl Drop for Writers {
+    fn drop(&mut self) {
+        for (_, (queue, worker)) in self.0.drain() {
+            queue.finish();
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Store {
     pub fn failure(&self) -> Option<&str> {
         self.0.queue.failure.get().map(String::as_str)
     }

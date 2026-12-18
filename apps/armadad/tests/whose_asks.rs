@@ -214,7 +214,7 @@ fn an_agent_sees_desktop_pool_switches_without_account_details() {
     let check = |name, args| oa_into(&daemon.dir, name, args);
     daemon.run("lead", &[check("human", "status"), check("json", "status --json"), check("private", "pool status")].join("; "), false);
     let human = daemon.said("human");
-    assert!(human.contains("desktop on, proxy 127.0.0.1:42123, Claude on, Codex off") && !human.contains("token pool: not installed"), "{human}");
+    assert!(human.contains("desktop on, proxy 127.0.0.1:42123, Claude on, Codex off") && !human.contains("Token Manager: not installed"), "{human}");
     let json = daemon.said("json");
     let reply: serde_json::Value = serde_json::from_str(json.strip_suffix("exit=0\n").unwrap()).unwrap();
     let status = &reply["data"]["data"];

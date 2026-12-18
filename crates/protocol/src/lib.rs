@@ -186,10 +186,12 @@ pub enum Request {
         id: WindowId,
     },
     /// Bring these windows forward together, as clicking an application
-    /// in Deskbar does: minimized ones come back, and if they are on
-    /// another workspace it goes there. Among themselves they keep the
-    /// order they were used in, so the one used last ends in front, with
-    /// the focus.
+    /// in Deskbar does. Among themselves they keep the order they were
+    /// used in, so the one used last ends in front, with the focus, and
+    /// its display goes to its workspace if it shows another. The rest
+    /// come back, minimized ones too, where they are on the workspace
+    /// their display shows: no other display changes workspace, and a
+    /// window on a workspace that isn't showing stays there.
     ActivateAll {
         ids: Vec<WindowId>,
     },
@@ -429,10 +431,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
     },
-    /// The drag guide showing while a window is moved by its tab
-    /// (app_server's `shell::snap`): the guide panel's rectangle, each
-    /// key's letter, what place it is and where it sits on the guide;
-    /// `window: None` while no window is moved.
+    /// The drag guide showing while a window is moved by its tab, or since
+    /// its shortcut (`show-places`) was pressed (app_server's
+    /// `shell::snap`): the guide panel's rectangle, each key's letter,
+    /// what place it is and where it sits on the guide; `window: None`
+    /// while no guide is up.
     Snap,
     /// The group of shortcuts a first chord begins (app_server's
     /// `chord`): the one waiting for its second chord now, or, with
@@ -2213,8 +2216,8 @@ pub fn workspace_name(display: Option<i32>, index: u32) -> String {
 }
 
 impl OutputInfo {
-    /// Part of the desktop, with windows and a Deskbar of its own: not
-    /// mirroring another, nor switched off.
+    /// Part of the desktop, with windows of its own. Mirrors and displays
+    /// switched off have none.
     pub fn in_desktop(&self) -> bool {
         self.mirror_of.is_none() && !self.off
     }
@@ -2452,7 +2455,7 @@ pub struct Settings {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AiSettings {
-    /// Claude models through the Token Pool (its accounts, spent in its
+    /// Claude models through Token Manager (its accounts, spent in its
     /// order); off: straight to Anthropic with the saved API key. None is
     /// offered now: OpenAI's always go through the pool.
     pub use_pool: bool,
@@ -2461,7 +2464,7 @@ pub struct AiSettings {
     /// The command palette's /ask: an answer, and code to copy.
     pub ask: AiFeature,
     /// Weather's assistant: questions about the forecast, answered from
-    /// all of it: Astra 6 through the Token Pool, thinking at Medium by
+    /// all of it: Astra 6 through Token Manager, thinking at Medium by
     /// default (Ben, 2026-11-14: "change the default thinking level for
     /// astra to medium").
     pub weather: AiFeature,
@@ -2554,7 +2557,7 @@ impl AiFeature {
 }
 
 /// The models AI features can use, the default first: id, name. OpenAI's
-/// current ones for Codex, reached through the Token Pool's Codex
+/// current ones for Codex, reached through Token Manager's Codex
 /// accounts.
 pub const AI_MODELS: &[(&str, &str)] = &[("gpt-6-astra", "Astra 6"), ("gpt-6.3-astra", "Astra 6.3"), ("gpt-6.1-sol", "Sol 6.1"), ("gpt-6.1-terra", "Terra 6.1"), ("gpt-6-luna", "Luna 6")];
 
@@ -3919,9 +3922,10 @@ pub struct DisplaySettings {
     /// Scale for outputs without their own entry in `outputs`.
     pub scale: f64,
     /// The main display's key (the desktop lives there); None, or one
-    /// that isn't connected, means the first. Every display has a
-    /// Deskbar, showing the applications with windows on it, and
-    /// workspaces of its own.
+    /// that isn't connected, means the first. Every display has
+    /// workspaces of its own, and a Deskbar showing the applications with
+    /// windows on it, unless Deskbar is on the main display only
+    /// (`DeskbarSettings::main_display_only`).
     pub main: Option<String>,
     /// Per-display overrides, keyed by [`display_key`]: the monitor itself
     /// when its EDID names it, else the connector ("eDP-1"). Entries saved
@@ -4593,11 +4597,12 @@ pub struct ChordOption {
     pub checked: bool,
 }
 
-/// [`Request::Snap`]'s answer: the window being dragged and the guide
-/// shown in the bottom right of its display.
+/// [`Request::Snap`]'s answer: the window being dragged (or the one the
+/// guide's shortcut showed it for) and the guide shown in the bottom right
+/// of its display.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SnapInfo {
-    /// The window dragged (None: none is, and no guide is shown).
+    /// The window the guide is for (None: no guide is shown).
     pub window: Option<u64>,
     /// The display the guide is on.
     pub output: Option<String>,
@@ -4617,6 +4622,10 @@ pub struct SnapInfo {
     /// started (stays unchanged while no window is being moved).
     #[serde(default)]
     pub elements_placed: u64,
+    /// The guide came up by its shortcut (`show-places`), not a move: the
+    /// window stays where it is until a key on the guide is pressed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keyboard: bool,
 }
 
 /// One key entry listed on the drag guide.

@@ -1,0 +1,184 @@
+#!/usr/bin/python3
+"""Check page colours, responsive images and live theme changes across two Hubs."""
+
+from collections import Counter
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+
+memory = runpy.run_path(Path(__file__).with_name("memory-check"))
+desktop = memory["helper"]
+until = desktop["until"]
+
+STYLES = {
+    "/coast": "@media (prefers-color-scheme: dark) { html { background: #162c3f } aside { background: #ffe0ab } }",
+    "/plain": "",
+    "/copy": "",
+    "/paper": ":root { color-scheme: only light }",
+    "/private": "",
+}
+UNSAVED = "Browser couldn’t save the change for this site."
+PAGE = """<!doctype html><meta charset="utf-8">
+<style>
+html { background: #fffcf5 }
+aside { position: fixed; inset: 40% 10% 40% 70%; background: #182435 }
+STYLES
+</style>
+<aside></aside>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20width='20'%20height='20'/>">
+  <img src="data:image/svg+xml,<svg%20xmlns='http://www.w3.org/2000/svg'%20width='10'%20height='10'/>">
+</picture>
+<script>
+const scheme = matchMedia('(prefers-color-scheme: dark)')
+const image = document.querySelector('img')
+let changes = 0
+function report() {
+    const mode = scheme.matches ? 'dark' : 'light'
+    document.title = [location.pathname.slice(1), mode, image.naturalWidth, changes].join(' ')
+    if (location.pathname === '/private')
+        fetch('/private/' + mode + '/' + changes)
+}
+scheme.onchange = () => { ++changes; report() }
+image.onload = report
+addEventListener('load', report)
+</script>"""
+
+
+class Journal(memory["Article"]):
+    def do_GET(self):
+        if self.path in STYLES:
+            self.server.visits[self.path] += 1
+            self.send(PAGE.replace("STYLES", STYLES[self.path]).encode(), headers={"Cache-Control": "no-store"})
+        elif self.path.startswith("/private/"):
+            self.server.present.append(self.path)
+            self.send(b"")
+        else:
+            super().do_GET()
+
+
+def exercise(desk, server):
+    def theme(mode, darken=True):
+        settings = desk.ipc("get_settings")["settings"]
+        settings["appearance"]["theme"] = mode
+        settings["browser"]["auto_dark"] = darken
+        assert desk.ipc("set_settings", settings=settings)["type"] == "ok"
+
+    def menu(enabled, checked):
+        def ready():
+            return any(item["command"] == "darken-site" and item["checked"] == checked
+                       and item["enabled"] == enabled for item in desk.ask(menus=True)["entries"])
+        until(ready)
+
+    def painted(title, background, inset=(24, 36, 53), *, area=None):
+        if area is None:
+            desk.wait_title(title)
+            area = until(lambda: next((n for n in desk.nodes() if n["role"] == "Document"), None))
+
+        def visible(frame):
+            def colour(x):
+                return frame.getpixel((round(area["x"] + x * area["width"]), round(area["y"] + area["height"] / 2)))[:3]
+
+            paper, box = colour(.4), colour(.8)
+            # The window's empty page area is dark too. Wait for the inset.
+            if box == inset and ((background is None and max(paper) < 96) or paper == background):
+                return paper, box
+
+        print(title, desk.wait_picture(desk.directory / "article.png", visible))
+        return area
+
+    def refusal():
+        return [w for w in desk.ask(tree=True) if any(n.get("name") == UNSAVED for n in w["nodes"])]
+
+    base = f"http://127.0.0.1:{server.server_port}"
+    server.visits = Counter()
+    normal = desk.launch(base + "/coast", base + "/plain", base + "/paper", base + "/copy")
+    sites = desk.directory / "home/.local/share/olo/Browser/LightSites.json"
+    light = (255, 252, 245)
+    painted("coast light 10 0", light)
+    menu(False, True)
+    theme("dark")
+    painted("coast dark 20 1", (22, 44, 63), (255, 224, 171))
+    desk.next_tab()
+    painted("plain dark 20 0", None)
+    menu(True, True)
+    # Another copy of Browser, or Preferences, can stop with the list's
+    # folder locked. The change gives up and an alert says so. The site
+    # stays darkened and nothing is written.
+    held = os.open(sites.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert desk.ask(invoke="darken-site")["ok"]
+        until(refusal)
+        menu(True, True)
+        assert not sites.exists()
+        desk.button("OK")
+        until(lambda: not refusal() and desk.window() and desk.window()["id"] == normal["id"])
+    finally:
+        os.close(held)
+    print("A locked site list left the site darkened and said so.")
+    desk.key(125, 42, 32)
+    menu(True, False)
+    area = painted("plain dark 20 0", light)
+    assert json.loads(sites.read_text()) == {"version": 1, "hosts": ["127.0.0.1"]}
+    saved = sites.stat().st_ino
+
+    desk.launch("--private", base + "/private")
+    until(lambda: "/private/dark/0" in server.present)
+    # A private window exposes neither the page title nor its control tree.
+    painted("Private window with the saved choice", light, area=area)
+    desk.key(125, 42, 32)
+    painted("Private window after the shortcut", None, area=area)
+    assert sites.stat().st_ino == saved
+    theme("light")
+    until(lambda: "/private/light/1" in server.present)
+    desk.ipc("activate", id=normal["id"])
+    until(lambda: desk.window() and desk.window()["id"] == normal["id"])
+    painted("plain light 10 1", light)
+    menu(False, False)
+    assert not server.visits["/paper"] and not server.visits["/copy"]
+    desk.next_tab()
+    painted("paper light 10 0", light)
+    desk.next_tab()
+    painted("copy light 10 0", light)
+    desk.next_tab()
+    painted("coast light 10 2", light)
+    theme("dark", darken=False)
+    painted("coast dark 20 3", (22, 44, 63), (255, 224, 171))
+    desk.next_tab()
+    painted("plain dark 20 2", light)
+    menu(False, False)
+    theme("dark")
+    menu(True, False)
+    assert desk.ask(invoke="darken-site")["ok"]
+    painted("plain dark 20 2", None)
+    assert not json.loads(sites.read_text())["hosts"]
+    theme("dark", darken=False)
+    painted("plain dark 20 2", light)
+    theme("dark")
+    painted("plain dark 20 2", None)
+    desk.next_tab()
+    painted("paper dark 20 1", light)
+    desk.next_tab()
+    painted("copy dark 20 1", None)
+    # Both an open copy and a background tab must follow the same host.
+    for checked, colour in ((False, light), (True, None)):
+        desk.key(125, 42, 32)
+        menu(True, checked)
+        painted("copy dark 20 1", colour)
+        desk.next_tab()
+        painted("coast dark 20 3", (22, 44, 63), (255, 224, 171))
+        desk.next_tab()
+        painted("plain dark 20 2", colour)
+        desk.next_tab()
+        painted("paper dark 20 1", light)
+        desk.next_tab()
+        painted("copy dark 20 1", colour)
+    assert server.visits == Counter(STYLES.keys()), server.visits
+
+
+if __name__ == "__main__":
+    with memory["origins"](1, Journal) as (server,), desktop["private"]() as desk:
+        exercise(desk, server)

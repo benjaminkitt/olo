@@ -1,0 +1,136 @@
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index c2dc4e363b3090a094b9b63ce8301ff60b268546..9154a9107c8d949d16bbe5069ab72c8ec451986f 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -238,6 +238,11 @@ OwnPtr<MediaSessionPlatformBackend> Application::create_media_session_platform_b
+
+ Application::~Application()
+ {
++    // Save before anything is torn down. The event loop can stop with a queued call that still holds a content
++    // process's connection, and with it the session, so the stores' own destructors may never run.
++    if (m_default_session)
++        m_default_session->save();
++
+ #if !defined(AK_OS_WINDOWS)
+     // No event loop runs the handlers during teardown, so a signal from here on takes its default action again.
+     for (auto handler : m_session_signal_handlers)
+diff --git a/Libraries/LibWebView/BrowsingSession.cpp b/Libraries/LibWebView/BrowsingSession.cpp
+index e6c2b0b1a09546f157947c6a59fa452505a79e51..57feff1abe3ce47ef836ca532e6db6a407abbd6f 100644
+--- a/Libraries/LibWebView/BrowsingSession.cpp
++++ b/Libraries/LibWebView/BrowsingSession.cpp
+@@ -33,6 +33,14 @@ BrowsingSession::~BrowsingSession()
+     IndexedDBRegistry::the().remove_session(m_id);
+ }
+
++void BrowsingSession::save()
++{
++    if (cookie_jar)
++        cookie_jar->save();
++    if (hsts_store)
++        hsts_store->save();
++}
++
+ NonnullRefPtr<BrowsingSession> BrowsingSession::create(IsPrivate is_private)
+ {
+     auto session = adopt_ref(*new BrowsingSession(is_private));
+diff --git a/Libraries/LibWebView/BrowsingSession.h b/Libraries/LibWebView/BrowsingSession.h
+index c794a7d58c92af6607dd2c46d8bec0ae4fb68385..668361b19a5f8a6f716d2ae86bfb8540f2c17791 100644
+--- a/Libraries/LibWebView/BrowsingSession.h
++++ b/Libraries/LibWebView/BrowsingSession.h
+@@ -47,6 +47,10 @@ public:
+     // No two sessions of the application share an ID.
+     u64 id() const { return m_id; }
+
++    // Writes the cookies and HSTS policies that are waiting for their timers. The stores also save when the session is
++    // destroyed, but a quit cannot rely on that: any reference still held elsewhere keeps the session alive.
++    void save();
++
+     // NB: Null for the ordinary session until Application fills these in during startup.
+     OwnPtr<CookieJar> cookie_jar;
+     OwnPtr<StorageJar> storage_jar;
+diff --git a/Libraries/LibWebView/CookieJar.cpp b/Libraries/LibWebView/CookieJar.cpp
+index eb6ebd812e0381bb94ffcda8d935ce387d1f9894..ec13975ce7b17756f390f21f3485a33de38a6720 100644
+--- a/Libraries/LibWebView/CookieJar.cpp
++++ b/Libraries/LibWebView/CookieJar.cpp
+@@ -218,12 +218,19 @@ void CookieJar::schedule_write()
+ }
+
+ CookieJar::~CookieJar()
++{
++    save();
++}
++
++bool CookieJar::save()
+ {
+     if (!m_persisted_storage.has_value())
+-        return;
++        return true;
+
+-    m_persisted_storage->synchronization_timer->stop();
+-    m_persisted_storage->synchronization_timer->on_timeout();
++    auto& timer = m_persisted_storage->synchronization_timer;
++    timer->stop();
++    timer->on_timeout();
++    return !m_pending_write;
+ }
+
+ // https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis-22#section-5.8.3
+@@ -702,12 +709,7 @@ bool CookieJar::clear_site_cookies(URL::URL const& url)
+             return cookie.domain == *host;
+         return HTTP::Cookie::domain_matches(*host, cookie.domain);
+     });
+-    if (m_persisted_storage.has_value()) {
+-        auto& timer = m_persisted_storage->synchronization_timer;
+-        timer->stop();
+-        timer->on_timeout();
+-    }
+-    return !m_pending_write;
++    return save();
+ }
+
+ Requests::CacheSizes CookieJar::estimate_storage_size_accessed_since(UnixDateTime since) const
+diff --git a/Libraries/LibWebView/CookieJar.h b/Libraries/LibWebView/CookieJar.h
+index 4010a4eea72aa96731448d260fd9b63d441d3870..d029e55a76cc21f92d801837845f123df160e3b0 100644
+--- a/Libraries/LibWebView/CookieJar.h
++++ b/Libraries/LibWebView/CookieJar.h
+@@ -44,6 +44,10 @@ public:
+
+     ~CookieJar();
+
++    // Writes the changed cookies to the database now instead of when the timer fires. Returns false if a write failed,
++    // which leaves those cookies for the timer to try again.
++    bool save();
++
+     // A context of nothing stands for a first-party context, as for the UI process's own requests. A third-party context
+     // only uses the cookies set in a third-party context under the same top-level site. See HTTP::Cookie::PartitionContext.
+     String get_cookie(URL::URL const& url, HTTP::Cookie::Source source, Optional<HTTP::Cookie::PartitionContext> const&, HTTP::Cookie::SameSiteContext);
+diff --git a/Libraries/LibWebView/HSTSStore.cpp b/Libraries/LibWebView/HSTSStore.cpp
+index 04ceddeb50480cc653b4bee61c008667c9e0eab1..c34d5ec0b2d5e5ceb26e88c8885536c602f4afc0 100644
+--- a/Libraries/LibWebView/HSTSStore.cpp
++++ b/Libraries/LibWebView/HSTSStore.cpp
+@@ -102,6 +102,11 @@ void HSTSStore::schedule_write()
+ }
+
+ HSTSStore::~HSTSStore()
++{
++    save();
++}
++
++void HSTSStore::save()
+ {
+     if (!m_persisted_storage.has_value())
+         return;
+diff --git a/Libraries/LibWebView/HSTSStore.h b/Libraries/LibWebView/HSTSStore.h
+index f06924de5f58baee86b7318d2926282ed14bc985..8c49aca0610edcfaa40f4e3f1d23fb7d7f5cafd0 100644
+--- a/Libraries/LibWebView/HSTSStore.h
++++ b/Libraries/LibWebView/HSTSStore.h
+@@ -27,6 +27,9 @@ public:
+
+     ~HSTSStore();
+
++    // Writes the changed policies to the database now instead of when the timer fires.
++    void save();
++
+     // https://www.rfc-editor.org/rfc/rfc6797#section-8.1
+     void store_policy(String const& domain, HTTP::HSTS::ParsedHSTSPolicy const& policy);
+

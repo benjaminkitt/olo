@@ -32,10 +32,10 @@ Every screenshot in this guide was captured directly from Olo’s own applicatio
   - Working in Tracker: page 11
   - Quick Look, Viewer and Archives: page 12
   - Disks, Space and Backups: page 13
-- Chapter 3. Terminals, Remote Machines and Coding Agents: page 14. Shells, Olo Agent Armada fleets, persistent agent trees, Agent Screens and Token Pool.
+- Chapter 3. Terminals, Remote Machines and Coding Agents: page 14. Shells, Olo Agent Armada fleets, persistent agent trees, Agent Screens and Token Manager.
   - Terminal and Olo Agent Armada: page 15
   - Persistent Agent Trees, Approvals and Vaults: page 16
-  - Agent Screens and Token Pool: page 17
+  - Agent Screens and Token Manager: page 17
 - Chapter 4. Everyday Tools and Your Phone: page 18. Write, plan, store passwords, text from your phone and explore the toolbox.
   - Writing and Planning: page 19
   - Passwords, Telegram and Your Phone: page 20
@@ -58,7 +58,7 @@ When you first log in, you will see BeOS’s core layout: a yellow tab on the ac
 
 Olo builds that layout on Linux with a Wayland window server and 24 native apps written in Rust on one shared kit. Nothing polls in the background, and nothing redraws when the screen has not changed.
 
-Alongside your files, calendar and messages, Olo builds in tools for coding agents and remote servers: **Olo Agent Armada** for persistent fleets of Claude Code, Codex, Antigravity and Pi, **Agent Screens** they can read and drive without moving your pointer, and **Token Pool** to share subscriptions across machines.
+Alongside your files, calendar and messages, Olo builds in tools for coding agents and remote servers: **Olo Agent Armada** for persistent fleets of Claude Code, Codex, Antigravity and Pi, **Agent Screens** they can read and drive without moving your pointer, and **Token Manager** to share subscriptions across machines.
 
 Olo is beta software and installs alongside GNOME so you can switch back at any login.
 
@@ -225,7 +225,7 @@ Olo integrates **Claude Code**, **Codex**, **Antigravity** (`agy`) and **Pi** di
 
 - Terminal and Olo Agent Armada: page 15
 - Persistent Agent Trees, Approvals and Vaults: page 16
-- Agent Screens and Token Pool: page 17
+- Agent Screens and Token Manager: page 17
 
 > **Tip:** Spot blocked agents at a glance
 >
@@ -242,7 +242,7 @@ For local work, **Terminal** keeps its shells inside a separate daemon (`olo-ter
 
 **Olo Agent Armada** (`olo-armada`, `olo-armadad`, and the `oa` CLI) connects over SSH and post-quantum CNSA 2.0 QUIC using in-memory `op://` SSH keys from Olo Passwords or 1Password, keeping agent trees alive through sleep, reloads and network changes. Run it inside Olo Desktop or standalone (`Olo-Agent-Armada-x86_64.AppImage`), which needs x86_64 Linux, Wayland, and glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40).
 
-Hold Command on Mac, Ctrl+Shift on Windows or Alt on BeOS. Press 9 to switch between Helm and Project, 1 to 8 for Project’s sidebar or 1 to 5 for Helm’s views. In Files, 1 to 4 change folder views. E focuses Message, U attaches a file and J opens a request for review. L locks the terminal or asks to unlock it.
+Hold Command on Mac, Ctrl+Shift on Windows or Alt on BeOS. Press 9 to switch between Helm and Project, 1 to 8 for Project’s sidebar or 1 to 5 for Helm’s views. E focuses Message, U attaches a file, J opens a request for review and L locks the terminal or asks to unlock it. In Files, press Alt+Command+G (Ctrl+Alt+G on Windows), then 1 to 4 to change views. Press D with your profile’s modifier, then K for the current page’s actions, M for the menu bar, Q to choose a sort column or J to review a notice.
 
 > **Try This:** Safe `/fork` and verified resume
 >
@@ -272,7 +272,7 @@ Choose **Set Up…** or **Update…** if Vault asks you to do so before adding a
 
 The daemon checks sharing for each agent. An agent of another project gets none of your project’s Vault. The daemon and agents run under the same account. The Vault service treats any program that connects directly to its socket under that account as the daemon. The service never returns an SSH private key.
 
-The **Providers** tab toggles Token Pool per harness (`Claude Code`, `Codex`, `Pi`), switches direct host accounts (`Antigravity` direct-only), and automatically rolls idle agents over with verified conversation resume.
+The **Providers** tab toggles Token Manager per harness (`Claude Code`, `Codex`, `Pi`), switches direct host accounts (`Antigravity` direct-only), and automatically rolls idle agents over with verified conversation resume.
 
 | | |
 |---|---|
@@ -281,13 +281,13 @@ The **Providers** tab toggles Token Pool per harness (`Claude Code`, `Codex`, `P
 | `oa job run` | Runs a daemon-owned job with exclusive locks and counted slots |
 | `oa vault add` | Adds an item to the project’s Vault |
 | `oa vault share` | Changes sharing for selected Vault items |
-| `oa pool status` | Inspects or switches the host’s Token Pool and direct provider accounts |
+| `oa pool status` | Inspects or switches the host’s Token Manager and direct provider accounts |
 | `oa screen start` | Launches a remote headless Agent Screen with automatic vault sync |
 | `oa screen fill` | Types a Vault password into a screen’s field, never into a transcript |
 
 *Table 3-1. Core `oa` CLI commands for Olo Agent Armada*
 
-### Agent Screens and Token Pool
+### Agent Screens and Token Manager
 
 *Page 17*
 
@@ -296,7 +296,7 @@ When a task needs a browser or graphical app, **Agent Screens** (`olo-screen`) g
 ![Agent Screens’ Live view of an agent’s Olo desktop: StyledEdit open on its Welcome to Olo document, the desktop’s icons and Deskbar on the right.](img/screens-1to1-2x.webp)
 *Figure 3-3. An agent’s screen shown live in Agent Screens: StyledEdit open on an Olo desktop of its own*
 
-**Token Pool** shares Claude and ChatGPT subscriptions across Claude Code and Codex in three tabs (Accounts, Activity, Service), spending earliest-expiring quotas first and pinning live quota bars in **Deskbar**. An account joins from the computer’s own sign-in, or from one made in your browser for the pool alone. Each remote host’s pool is managed directly from **Olo Agent Armada**’s **Providers** tab on Olo Desktop and Linux Wayland (AppImage). Antigravity stays direct-only using its own host sign-in.
+**Token Manager** shares Claude and ChatGPT subscriptions across Claude Code and Codex in three tabs (Accounts, Activity, Service), spending earliest-expiring quotas first and pinning live quota bars in **Deskbar**. An account joins from the computer’s own sign-in, or from one made in your browser for Token Manager alone. Each remote host’s Token Manager is managed directly from **Olo Agent Armada**’s **Providers** tab on Olo Desktop and Linux Wayland (AppImage). Antigravity stays direct-only using its own host sign-in.
 
 ## Chapter 4. Everyday Tools and Your Phone
 
@@ -445,7 +445,7 @@ Open **Preferences ▸ Display** to arrange monitors on a map: drag any display
 
 *Page 25*
 
-**Deskbar** watches Olo’s GitHub releases and offers each new version right inside its tray. Click Upgrade and Olo replaces the running desktop in place: your windows stay open and your terminals keep running, **Token Pool** hands its open streams over without a gap, **Olo Agent Armada** reconnects cleanly to your persistent trees, and a **DiskBackup** run picks up where it stopped, in the new version. When a connected **Olo Agent Armada** host lags your release, an Update bar appears under Armada’s menu bar naming each piece to update (Daemon, Token Pool, Agent Screens, Helper, Skills); Token Pool hands over in place without dropping requests, and Agent Screens wait for running screens to stop.
+**Deskbar** watches Olo’s GitHub releases and offers each new version right inside its tray. Click Upgrade and Olo replaces the running desktop in place: your windows stay open and your terminals keep running, **Token Manager** hands its open streams over without a gap, **Olo Agent Armada** reconnects cleanly to your persistent trees, and a **DiskBackup** run picks up where it stopped, in the new version. When a connected **Olo Agent Armada** host lags your release, an Update bar appears under Armada’s menu bar naming each piece to update (Daemon, Token Manager, Agent Screens, Helper, Skills); Token Manager hands over in place without dropping requests, and Agent Screens wait for running screens to stop.
 
 ![Olo Doctor’s summary, “1 critical, 3 problems, 5 recommendations and 5 suggestions. 26 things looked at; 11 are fine, 1 ignored.”, above its first finding, “Critical: The last backup isn’t whole”.](img/app-doctor-light-2x.webp)
 *Figure 5-3. Olo Doctor’s summary: one critical finding, three problems, five recommendations and five suggestions*
@@ -642,7 +642,7 @@ At rest, Olo does no background work. **DeskCalc**’s `1000 ÷ 120` is the 8.3 
 - Themes: 23
 - Tiling: 9
 - To-Do: 18, 19
-- Token Pool: 17, 25
+- Token Manager: 17, 25
 - Tracker: 7, 11–13, 23
 - Twitcher: 9
 - Upgrades in place: 25
@@ -669,7 +669,7 @@ A Linux desktop in the spirit of BeOS, written in Rust for Wayland from the wind
 - Deskbar, Tracker and yellow tabs
 - Seven per-workspace tiling layouts
 - Olo Agent Armada, Terminal and persistent fleets
-- Agent Screens and Token Pool
+- Agent Screens and Token Manager
 - Five classic looks, 23 schemes
 
 **System Requirements**

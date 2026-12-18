@@ -218,8 +218,8 @@ impl SetBy {
     }
 }
 
-/// What an agent started with, of what is changed for its next start (its model, the Token
-/// Pool): what a view's `restart_pending` compares with.
+/// What an agent started with, of what is changed for its next start (its model, Token
+/// Manager): what a view's `restart_pending` compares with.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartedWith {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -406,7 +406,7 @@ impl AutoModeRefused {
 pub struct AgentPolicy {
     // (`allow_sudo`, before ARMADA-HOST-15 (2026-12-08): read from a manifest of then and
     // dropped, as every name this doesn't know. An agent may use `sudo` as its account may.)
-    /// Whether Token Pool env/socket access is exposed to this agent.
+    /// Whether Token Manager env/socket access is exposed to this agent.
     /// Defaults to false for Antigravity, true for others unless overridden.
     #[serde(default = "default_true")]
     pub allow_token_pool: bool,
@@ -593,7 +593,7 @@ impl Default for AgentPolicy {
 }
 
 impl AgentPolicy {
-    /// Policy defaults tuned for a specific CLI (e.g., Antigravity gets no Token Pool).
+    /// Policy defaults tuned for a specific CLI (e.g., Antigravity gets no Token Manager).
     pub fn for_cli(cli: CliKind) -> Self {
         let mut p = Self::default();
         if cli == CliKind::Antigravity {

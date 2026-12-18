@@ -86,7 +86,7 @@ pub enum Mark {
     /// An open book: what is known, skills.
     Book,
     /// A jar with its lid on and coins in it: a store of something
-    /// counted (Token Pool's own icon, in lines).
+    /// counted (Token Manager's own icon, in lines).
     Jar,
     /// A cloud with an upward arrow rising into it: cloud backups on a Rex host.
     Backup,
@@ -205,12 +205,6 @@ struct Sizes {
     /// The room either side of what a segment holds, where the control
     /// is as wide as it likes.
     pad: f32,
-    /// A count's disc: how tall, and its numerals' size. Two points
-    /// less than the plate's face is tall, so a point of the face shows
-    /// over it and under it when its segment is the chosen one; its
-    /// numerals' capitals have three points of the disc over and under
-    /// them, and are as many device pixels tall as leaves that even.
-    count: (f32, f32),
     /// The trough's ground showing round the plate on every side.
     ground: f32,
     /// The trough's corners; the plate's are round the same centre.
@@ -220,13 +214,7 @@ struct Sizes {
 /// The trough's line is a point and its ground another, and the plate's
 /// outline and bevel two: that leaves the plate's face sixteen points
 /// of the twenty-four, with 3.7 over and under a name's capitals in it.
-const SIZES: Sizes = Sizes { height: m::CONTROL_HEIGHT, font: style::PLAIN_SIZE, mark: (12.0, 9.0), pad: m::CONTROL_PAD, count: (14.0, 11.0), ground: 1.0, radius: 4.0 };
-
-/// How wide a count's disc is: round for one numeral, longer for more.
-fn count_width(text: &str, sz: Sizes) -> f32 {
-    let (h, font) = sz.count;
-    style::count_width(text, h, font)
-}
+const SIZES: Sizes = Sizes { height: m::CONTROL_HEIGHT, font: style::PLAIN_SIZE, mark: (12.0, 9.0), pad: m::CONTROL_PAD, ground: 1.0, radius: 4.0 };
 
 /// What a segment holds, left to right: how wide its mark, its name (in
 /// the chosen one's weight: a segment doesn't change its
@@ -235,7 +223,7 @@ fn count_width(text: &str, sz: Sizes) -> f32 {
 fn parts(seg: &Segment, sz: Sizes) -> (f32, f32, f32) {
     let mark = if seg.mark.is_some() { sz.mark.0 } else { 0.0 };
     let name = f32::from(style::text_width(seg.name.clone(), sz.font, style::ui_font(CHOSEN))).ceil();
-    let count = seg.count.map_or(0.0, |_| count_width(seg.badge().as_deref().unwrap_or("0"), sz));
+    let count = seg.count.map_or(0.0, |_| style::count_width(seg.badge().as_deref().unwrap_or("0")));
     (mark, name, count)
 }
 
@@ -507,7 +495,7 @@ fn paint(g: &mut Painter, outer: Bounds<Pixels>, segments: &[Segment], shares: &
         let drawn = f32::from(style::text_width(seg.name.clone(), sz.font, font.clone())).ceil().min(name_room);
         let room = f32::from(slot.size.width) - 2.0 * if marks { LEAST_PAD } else { TIGHT_PAD };
         let badge = seg.badge();
-        let disc = badge.as_deref().map_or(0.0, |b| count_width(b, sz));
+        let disc = badge.as_deref().map_or(0.0, style::count_width);
         // (Centred as what is drawn at the chosen weight, whichever
         // weight it is: its mark, name and count keep their places as the
         // choice moves (centred as drawn, a lighter name moved them a
@@ -538,16 +526,13 @@ fn paint(g: &mut Painter, outer: Bounds<Pixels>, segments: &[Segment], shares: &
             focus_underline(g, text, &p);
         }
         if let Some(badge) = badge {
-            // The disc, its middle on the middle of the name's capitals
-            // (which is the plate's), on whole device pixels, and its
-            // numerals in its middle, as a count in a disc is read: a
-            // box of its own to the layout review, which would else
-            // hold smaller numerals to the name's line, where they sat
-            // low in the disc (Gemini's second look). What can't be
-            // used counts nothing urgent: a disc in the colour its
-            // name is in, its numerals the trough's ground showing
+            // The kit's count (`style::count`), its middle on the middle
+            // of the name's capitals, which is the plate's: a point and
+            // a half of the plate's sixteen-point face shows over it
+            // and under it when its segment is the chosen one. What
+            // can't be used counts nothing urgent: a disc in the colour
+            // its name is in, its numerals the trough's ground showing
             // through.
-            let (h, size) = sz.count;
             let tone = if seg.waiting { p.hue(olo_theme::Hue::Orange) } else { p.notice };
             // (On the asking orange, numerals of a warm near-black: white
             // was about 2.6 to 1 there, and smeared at 1×. Opus's look.)
@@ -555,7 +540,7 @@ fn paint(g: &mut Painter, outer: Bounds<Pixels>, segments: &[Segment], shares: &
             let (ground, numerals) = if seg_enabled { (style::c(tone), ink_on(tone)) } else { (ink, style::shade(&p, p.panel_background, 1.1)) };
             // (Its box to the review the plate's height, so the numerals'
             // whole line is in it at every scale.)
-            style::count(g, x + px(placed + GAP), baseline - px(sz.font * style::CAP_HEIGHT / 2.0), &badge, h, size, ground, numerals, (slot.top(), slot.bottom()));
+            style::count(g, x + px(placed + GAP), baseline - px(sz.font * style::CAP_HEIGHT / 2.0), &badge, ground, numerals, (slot.top(), slot.bottom()));
         }
         g.agent(agent::Node {
             role: "Segment",

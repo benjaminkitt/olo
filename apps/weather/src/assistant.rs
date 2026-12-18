@@ -6,8 +6,8 @@
 //! answer me effectively").
 //!
 //! A question goes to Preferences ▸ AI's Weather model (`AiSettings::
-//! weather`: Astra 6 thinking at Medium by default, through the Token
-//! Pool; Ben, later the same day: "change the default thinking level for
+//! weather`: Astra 6 thinking at Medium by default, through Token
+//! Manager; Ben, later the same day: "change the default thinking level for
 //! astra to medium") on
 //! a worker, with the place, its clock now, the person's units and
 //! everything the provider answered, as it answered it (every layer, by

@@ -140,8 +140,8 @@
 A Copr project is owner/project (as “@group/project” for a group’s).
 A Disk or Folder
 A GPU's encoder takes a 4K screen in about 15 ms a frame, the processor about 110: recordings of a lot of motion keep every frame on the GPU, about nine a second on the processor.
-A Rex host can have a Token Pool of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
-A Token Pool of the host’s own: agents there use its accounts, with this computer off.
+A Rex host can have a Token Manager of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
+A Token Manager of the host’s own: agents there use its accounts, with this computer off.
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 A Vault is a project’s: launch a lead agent to make this host’s first project.
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
@@ -194,7 +194,7 @@ A new build of Olo is ready ({}). Installing it restarts the window server: Olo'
 A new build of Olo is ready.
 A new name for the session “{}”:
 A new name for the tab “{}”:
-A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.
+A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.
 A newer release
 A newer version was installed after {} started. Restart it to use the new one.
 A notch scrolls as far in Chrome and other programs as in Olo’s apps.
@@ -224,7 +224,7 @@ A script of {} failed (code {}).
 A setting comes before any [repository].
 A shell, in its folder
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
-A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.
+A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
 A temporary upload item changed.
 A terminal job that stays busy for a minute or more is lowered too. Turning this off puts back batch scheduling and idle I/O; the nice value stays until the program ends.
 A thick line
@@ -239,7 +239,7 @@ A week
 A week before, at {}
 A word back or on
 AI
-AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
+AI features use OpenAI’s models through Token Manager’s Codex accounts, spent in its order.
 API Credential
 API ID:
 API hash:
@@ -320,7 +320,7 @@ Add an App…
 Add an IMAP Account
 Add an IMAP Account…
 Add an account in Preferences
-Add an account to the pool
+Add an account to Token Manager
 Add items for yourself or share them with this project’s agents.
 Add lunch tomorrow at noon
 Add one in Olo Rex Client or in Preferences ▸ Olo Rex Client.
@@ -544,6 +544,7 @@ And {} more
 Anonymous identity:
 Another Window
 Another account
+Another app is using port {}, so Claude Code and Codex can’t reach Token Manager.
 Another program asked Camera for a photo with {}. It will be saved to {}.
 Another program asked Camera for a video with {} and {}. It will be saved to {}.
 Another program asked Camera for a video with {} and {}. The microphone is recorded without voice processing. It will be saved to {}.
@@ -866,7 +867,7 @@ Battery Saver at {}% · {} resumes on AC
 Be the SSH agent (ssh, git)
 Because
 Before
-Before import {}.{}
+Before import {}
 Before the first action.
 Begin
 Begun by /clear from one of these
@@ -1110,7 +1111,7 @@ Choose
 Choose All
 Choose Another Folder…
 Choose Conversation…
-Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
+Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
 Choose None
 Choose None of These {n}
 Choose Problems
@@ -1142,7 +1143,7 @@ Choose every update
 Choose how these alerts look and sound in Notifications.
 Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
-Choose the accounts of this computer’s Token Pool to sync.
+Choose the accounts of this computer’s Token Manager to sync.
 Choose the files or folders to upload.
 Choose what to scan:
 Choose:
@@ -1409,6 +1410,7 @@ Copy Name and Value
 Copy One-Time Password
 Copy Password
 Copy Path
+Copy Picture
 Copy Reference
 Copy Screen as HTML
 Copy Screen as Text
@@ -1772,6 +1774,7 @@ Display Name:
 Display Panel
 Display {}: {}. Click to go to another display.
 Displays
+Displays:
 Divider
 Division by zero
 Do I need sunscreen today?
@@ -1893,7 +1896,7 @@ Each person gets their own Rex server, and signs in through this one.
 Each person on {} gets a Rex server of their own; they sign in through this one.
 Each repository gets a folder in there: olo’s worktree fix-tabs goes in {}/olo/fix-tabs.
 Each setting tried shows here.
-Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Pool or the app it’s from.
+Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Manager or the app it’s from.
 Each window takes half of the room left, round in a spiral.
 Earlier Message
 Earlier message
@@ -2028,6 +2031,7 @@ Every byte read back and checked, from {}.
 Every day
 Every day at set times
 Every disk
+Every display
 Every frame on time this last minute
 Every interface
 Every key press and every frame go through the window server’s loop and its input thread. With this on they have processor {}, one of the fastest, to themselves: builds, browsers and every other program of yours run on the others, so nothing can keep them waiting.
@@ -2203,7 +2207,6 @@ Fish
 Fit Page
 Fit Page Width
 Fit Width
-Fit in Window
 Fix
 Fix and apply what's checked
 Fix in Olo Doctor…
@@ -2310,10 +2313,10 @@ Frequencies
 From
 From Your Password Store
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
-From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
-From its next start, {}’s requests go through {}’s Token Pool and its accounts.
-From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
+From its next start, {}’s requests go through this computer’s Token Manager and its accounts.
+From its next start, {}’s requests go through {}’s Token Manager and its accounts.
+From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
 From now on, files unused for {} days are removed from ~/tmp.
 From the network
@@ -2339,6 +2342,7 @@ GPUs are tuned only in the person's own session (polkit asks there).
 Game controller
 Game saves
 Gaps
+Gateway stopped
 General
 Generator
 Gently, below my own work
@@ -2358,7 +2362,7 @@ GitHub answered {}.
 GitHub couldn’t be reached ({}).
 GitHub didn’t take the token: it may have expired or been revoked.
 Give Now
-Give a Rex host a Token Pool of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
+Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
 Give a new key
 Give compilers and linkers only spare memory
 Give it a name.
@@ -2805,6 +2809,7 @@ Mail closes its window once the message being sent has gone.
 Mail didn’t close: a reply wasn’t sent (its card says why).
 Mail didn’t quit: a reply wasn’t sent (its card says why).
 Mail didn’t quit: the service couldn’t be told ({}).
+Main display only
 Mirror Preview
 Moving the Vault
 New items are shared with this project’s agents.
@@ -2928,16 +2933,17 @@ Its password isn’t in the keyring: remove it and add it again.
 Its power limit is the computer's to set, as a laptop's is.
 Its program is stopped where it runs, or, waiting for its turn, it waits no more. What it wrote is kept.
 Its release packages are installed: they add its repositories and keys.
-Its requests go through this computer’s Token Pool and its accounts.
-Its requests go through {}’s Token Pool and its accounts.
-Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
+Its requests go through this computer’s Token Manager and its accounts.
+Its requests go through {}’s Token Manager and its accounts.
+Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
 Its secret reference, as Passwords’ Copy Secret Reference gives it. Passwords asks once, while it runs, whether Weather may have it.
 Its service isn’t running, so Claude Code and Codex on {} can’t reach it.
 Its service starts with your session: log out and in again, or ask Olo Doctor to start it.
 Its services, accounts and log, managed as root in their own window.
 Its sessions may:
 Its sign-in isn’t in the keyring: sign in again.
+Its sign-in stored here is deleted; the subscription account itself isn’t touched.
 Its skills couldn’t be installed: {}
 Its terminal shows once this window is connected to the host.
 Its vault is gone from 1Password
@@ -2947,7 +2953,7 @@ Its {n} items too
 Its {n} tabs close.
 It’s Different
 It’s archived in 1Password, which doesn’t let other apps read archived items.
-It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
+It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
 It’s kept in Passwords as “{}”, and nowhere else.
 It’s no longer in 1Password.
 It’s still running: it can run again once it has ended.
@@ -3171,7 +3177,7 @@ Let coding agents keep their tab’s title current
 Let this host sign in to other hosts with your SSH keys
 Let your other devices reach this computer’s sessions over Tailscale
 Let {} run containers
-Let {} use the Token Pool?
+Let {} use Token Manager?
 Lets a build’s many small writes reach the disk together.
 Lets agents there use your accounts, even with this computer off.
 Lets coding agents title their Terminal tab.
@@ -3364,7 +3370,7 @@ Manage Hosts
 Manage Hosts…
 Manage Host…
 Manage Rex Server…
-Manage Token Pool…
+Open Token Manager…
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Manage…
 Manually
@@ -3543,8 +3549,8 @@ Moved to Decisions
 Moved to Doing
 Moved to Up Next
 Moved to {}
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
 Moved “{}” to the Archive.
 Move…
 Moving Rex over
@@ -3685,7 +3691,6 @@ Night Mode
 Night Shift
 Nix
 No
-No Accounts in the Pool
 No Agent Matches
 No Agent Screens
 No Agent Selected
@@ -3736,8 +3741,8 @@ No VPNs
 Import a WireGuard configuration or add a VPN with your provider’s app.
 No account
 No account is listed: nobody can sign in through the login server.
-No accounts in the pool. Choose Manage Token Pool… to sign in to one.
-No accounts in the pool. Open Token Pool to add one.
+No accounts yet. Choose Open Token Manager… to sign in to one.
+No accounts yet. Open Token Manager to add one.
 No accounts yet.
 No action selected.
 No actions match.
@@ -3799,7 +3804,6 @@ No phone found yet.
 No phone or mail account is set up: a phone in Phone, a Google or Fastmail account for Mail in Integrations.
 No phone paired
 No picture from then
-No pool
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
@@ -3950,7 +3954,7 @@ Nothing came from the microphone.
 Nothing can be installed on {} from here: it isn’t reached over SSH.
 Nothing can be removed from a read-only disk.
 Nothing changed: Olo's own model is still in use.
-Nothing changed: Token Pool can’t read its record of your clients’ settings.
+Nothing changed: Token Manager can’t read its record of your clients’ settings.
 Nothing coming up
 Nothing connects until it starts again. Olo Doctor restarts it (it asks for your password).
 Nothing done yet
@@ -4118,8 +4122,8 @@ Olo couldn’t save the account.
 Olo couldn’t sign in to the incoming server.
 Olo couldn’t sign in to the outgoing server.
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
-Olo has no Token Pool for that host.
-Olo has no Token Pool for {}.
+Olo has no Token Manager for that host.
+Olo has no Token Manager for {}.
 Olo has no releases yet.
 Olo has no typing helper for {}.
 Olo installs its skills for agents at each agent’s start, or now.
@@ -4276,8 +4280,8 @@ Open Services
 Open Sign-In Page
 Open Telegram
 Open There
-Open Token Pool
-Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
+Open Token Manager
+Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
 Open Weather to set up its data provider
 Open Website
 Open With
@@ -4307,15 +4311,16 @@ OpenAI’s coding agent.
 OpenDocument Text…
 Opening programs’ secrets…
 Opening session…
+Opening the accounts to add it…
 Opening the backup in {}
 Opening the backup…
-Opening the pool’s accounts…
+Opening the accounts…
 Opening {}…
 Opening…
 Opens in:
 Opens with this computer’s app for its kind; a program is never opened.
-Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.
-Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.
+Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
+Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
 Open…
 Operator: {}
 Operator: {} ({})
@@ -4734,6 +4739,7 @@ Reading the packages…
 Reading the updates…
 Reading this computer’s accounts…
 Reading your logins in Passwords…
+Reading {} sign-in…
 Reading {}’s sessions
 Reading…
 Reads
@@ -4839,22 +4845,21 @@ Remove Pasted Files…
 Remove Picture
 Remove Pin
 Remove Place
-Remove Pool
 Remove Reminder
 Remove Repository
 Remove Repository…
 Remove Tab
 Remove Tab from Group
-Remove Token Pool from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
+Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
 Remove Worktree…
 Remove brush
 Remove files unused for {} days from ~/tmp
 Remove from Group
-Remove from Pool…
+Remove Account…
 Remove from {}…
-Remove it from the pool? Its sign-in here is deleted; the account itself isn’t touched.
-Remove the Token Pool from {}?
-Remove the Token Pool from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
+Remove it from Token Manager? Its sign-in here is deleted; the account itself isn’t touched.
+Remove Token Manager from {}?
+Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
 Remove the VPN “{}”? Its settings and keys go with it.
 Remove the bridge, skill and typing helper?
 Remove the files pasted into {}?
@@ -4863,6 +4868,7 @@ Remove this reminder?
 Remove {n} files from the host?
 Remove {}
 Remove {} for good?
+Remove {} from Token Manager?
 Remove {} from the Collector
 Remove ~/.local/bin Olo Agent Armada wrappers
 Remove “{}” from Favorites
@@ -5162,7 +5168,7 @@ Scheduled
 Scheduler
 Scheduler now
 Scientific Keypad
-Score {} of 2000
+Score {} of {}
 Screen
 Screen Recordings
 Screen Saver
@@ -5263,7 +5269,7 @@ Server’s round trip
 Server’s window
 Service
 Service Order
-Service bypassing pool · restart recommended
+Service bypassing Token Manager · restart recommended
 Services
 Session:
 Sessions
@@ -5311,8 +5317,8 @@ Set Up’s records on this host ({}) couldn’t be read, so Deprovision keeps th
 Set Up’s records on this host ({}) couldn’t be read, so Deprovision keeps the folder /etc/olo-agent-armada and undoes nothing on their word; remove the records and deprovision again to remove it.
 Set Up’s records on this host ({}) couldn’t be read, so Deprovision undoes nothing on their word; remove the records and deprovision again to undo what Set Up did.
 Set Up…
-Set aside as {}, beside it: the pool keeps a new record from now.
-Set aside the Token Pool’s record and start a new one?
+Set aside as {}, beside it: Token Manager keeps a new record from now.
+Set aside Token Manager’s record and start a new one?
 Set before Olo kept who set them.
 Set by {} {}
 Set by {}, and given under a line saying whose words they are.
@@ -5327,7 +5333,7 @@ Set up your own Rex server on {}
 Set up {} as a Rex login server
 Set up {} as a shared Rex server
 Set-up installed brush as the dedicated account’s shell. It is taken off again unless an account still signs in to it.
-Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or the Token Pool runs as that account.
+Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or Token Manager runs as that account.
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
 Sets the open-files limit to {} for the programs of your account {} (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Your sign-ins get them from the next sign-in, and your containers after the host next restarts.
 Setting
@@ -5439,6 +5445,7 @@ Show seconds
 Show the desktop
 Show the phone’s other notifications
 Show the places a window can go
+Show the places the window can go
 Show the time
 Show typing immediately
 Show what a message says
@@ -5610,7 +5617,7 @@ Start typing
 Start with To Do and Doing
 Started
 Started a new conversation
-Started before pool settings changed · restart recommended
+Started before Token Manager’s settings changed · restart recommended
 Started without Olo Agent Armada’s hooks, so its messages are typed and its boxes read from its screen
 Started without Olo Agent Armada’s hooks: its Codex couldn’t be run to ask whether it takes {}, so its messages are typed and its boxes read from its screen
 Started without Olo Agent Armada’s hooks: its Codex didn’t say it takes {}, so its messages are typed and its boxes read from its screen
@@ -5766,8 +5773,8 @@ Sync accounts to {}
 Sync from Desktop
 Sync from Desktop…
 Sync {} Accounts
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
 Synced to {}.
 Syncing with 1Password…
 Syncing with {} makes {}. Nothing changes on either side until you apply them.
@@ -5905,31 +5912,32 @@ The Rex server isn’t connected.
 The SSH agent has no keys to try for {}.
 The SSH keys that sign in to {} will sign in to {} too.
 The Theme’s Own
-The Token Pool couldn’t be put there: {}
-The Token Pool doesn’t serve {}: {} starts with its own sign-in.
-The Token Pool has no account to serve it with yet.
-The Token Pool no longer supports Antigravity
-The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
-The Token Pool on this computer isn’t running: {} starts with its own sign-in.
-The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
-The Token Pool on {} isn’t running: {} starts with its own sign-in.
-The Token Pool running on this computer is older: upgrade it first.
-The Token Pool serves Claude Code and Codex.
-The Token Pool there answered more than an answer is.
-The Token Pool there answered something else.
-The Token Pool there didn’t answer.
-The Token Pool’s accounts are in {}’s Token Pool now.
-The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.
-The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
-The Token Pool’s accounts couldn’t be moved
-The Token Pool’s service couldn’t be started there: {}
+Token Manager couldn’t be put there: {}
+Token Manager doesn’t serve {}: {} starts with its own sign-in.
+Token Manager has no account to serve it with yet.
+Token Manager no longer supports Antigravity
+Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.
+Token Manager on this computer isn’t running: {} starts with its own sign-in.
+Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.
+Token Manager on {} isn’t running: {} starts with its own sign-in.
+Token Manager running on this computer is older: upgrade it first.
+Token Manager serves Claude Code and Codex.
+Token Manager there answered more than an answer is.
+Token Manager there answered something else.
+Token Manager there didn’t answer.
+Token Manager’s accounts are in {}’s Token Manager now.
+Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
+Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
+Token Manager’s accounts couldn’t be moved
+Token Manager’s service couldn’t be started there: {}
 The VPN couldn't be saved.
 The Vault Is Empty
 The Window Server can’t be stopped, only restarted.
 The account answering now
 The account couldn’t be saved ({}).
+The accounts couldn’t be opened.
 The accounts file couldn’t be read.
-The accounts in {}’s Token Pool move to {}’s.
+The accounts in {}’s Token Manager move to {}’s.
 The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.
 The accounts’ latest sign-ins are copied back here first.
 The account’s own Codex settings run {n} programs: {}
@@ -5962,7 +5970,9 @@ The clock service (systemd-timedated) isn't answering.
 The code from {}, at {}.
 The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+The computer couldn’t be shut down: {}
+The computer couldn’t be restarted: {}
 The connection to the host ended first.
 The connection to this host ended.
 The copy is no longer available. Copy the picture again.
@@ -6101,13 +6111,13 @@ The phone service wouldn’t say.
 The phone went.
 The phone’s messages stopped ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
+The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 The pin stays as it is, and {} can set a command again.
 The place search answered {}.
 The place search’s answer can’t be read: {}
 The place’s time zone can’t be looked up: {}
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
-The pool
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 The power service reported a problem applying this mode. Olo Doctor has the details.
 The process has quit.
@@ -6231,7 +6241,7 @@ This Host’s Permissions…
 This Host’s Vault Is Its Lead’s
 This Olo upgrades from the build it came from, not from releases.
 This Olo was built from source: it upgrades from its build, not from releases.
-This Olo was built without the Token Pool for hosts, so none can be installed.
+This Olo was built without Token Manager for hosts, so none can be installed.
 This PDF can't be edited, so it can't be saved.
 This PDF can't be edited.
 This PDF can't be read.
@@ -6244,7 +6254,7 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 This action exceeded the host’s size limit and can’t be shown here.
 This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
-This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).
+This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
 This build of Olo Agent Armada carries no helper for a host of this kind ({}).
 This computer
 This computer didn’t answer
@@ -6254,8 +6264,8 @@ This computer is “{}” to AirPlay receivers.
 This computer is “{}”.
 This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
-This computer’s Token Pool
-This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.
+This computer’s Token Manager
+This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
 This computer’s account: the name is their own word
 This computer’s git doesn’t say who you are.
 This computer’s kernel can’t load another scheduler (sched_ext: Linux 6.12 and later have it), so the kernel’s own schedules.
@@ -6321,12 +6331,14 @@ This kernel has one way of preempting only: it wasn’t built to be told another
 This kernel’s build hasn’t been checked yet: Olo’s module stays out until an Olo update checks it.
 This keyboard has no backlight.
 This message had {n} files attached; only its words are filled in.
-This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
+This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
 This page shows a one-time code for {}. Add it to which login?
+This picture can’t be copied: {}.
 This picture can’t be shown: {}.
 This picture is too large to paste. The limit is 16 MB. Use Attach Files instead.
 This picture is too large. The limits are 8,192 pixels per side and 16,777,216 pixels in total.
 This picture is {} (too large to preview here). Save it to open it.
+This picture wasn’t copied. Close this window and open the picture again.
 This pin is no longer pinned in this project.
 This project’s Vault has no password to type yet.
 This project’s Vault has no password to type yet. On this host only its lead’s screens are filled from what you add, until the host is set up again.
@@ -6409,34 +6421,34 @@ Today
 Today and tomorrow
 Today {}
 Today: {}
-Token Pool
-Token Pool Service
-Token Pool answered something else.
-Token Pool asks {} to wait until one resets.
-Token Pool can’t read its record of your clients’ settings
-Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-Token Pool couldn’t be opened: {}
-Token Pool couldn’t start again just now; it is still running.
-Token Pool gave nothing to sync.
-Token Pool has this sign-in now. You can close this tab.
-Token Pool is off: clients use their own sign-ins from their next request.
-Token Pool is on.
-Token Pool is running on “{}”, with 1 account. Click to open it.
-Token Pool is running on “{}”, with {} accounts. Click to open it.
-Token Pool is running on “{}”. Click to open it.
-Token Pool isn't running: its quotas are listed once it is.
-Token Pool isn’t on “{}”. Click to set it up.
-Token Pool isn’t running on this computer
-Token Pool isn’t running on this computer.
-Token Pool isn’t running on this computer. Open it, then try again.
-Token Pool on {}
-Token Pool on “{}” couldn’t be asked: {}
-Token Pool on “{}” is stopped. Click to open it.
-Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-Token Pool · {} · {}
-Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
-Token Pool’s service started again; what it had under way finishes first.
-Token Pool…
+Token Manager
+Token Manager Service
+Token Manager answered something else.
+Token Manager asks {} to wait until one resets.
+Token Manager can’t read its record of your clients’ settings
+Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+Token Manager couldn’t be opened: {}
+Token Manager couldn’t start again just now; it is still running.
+Token Manager gave nothing to sync.
+Token Manager has this sign-in now. You can close this tab.
+Token Manager is off: clients use their own sign-ins from their next request.
+Token Manager is on.
+Token Manager is running on “{}”, with 1 account. Click to open it.
+Token Manager is running on “{}”, with {} accounts. Click to open it.
+Token Manager is running on “{}”. Click to open it.
+Token Manager isn’t running: its quotas are listed once it is.
+Token Manager isn’t on “{}”. Click to set it up.
+Token Manager isn’t running on this computer
+Token Manager isn’t running on this computer.
+Token Manager isn’t running on this computer. Open it, then try again.
+Token Manager on {}
+Token Manager on “{}” couldn’t be asked: {}
+Token Manager on “{}” is stopped. Click to open it.
+Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
+Token Manager · {} · {}
+Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
+Token Manager’s service started again; what it had under way finishes first.
+Token Manager…
 Token:
 Told {}.
 Tomorrow
@@ -6677,7 +6689,7 @@ Update Rex on {} to {}?
 Update Selected Only…
 Update Skills
 Update These {}…
-Update Token Pool
+Update Token Manager
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Update available
 Update every:
@@ -6697,9 +6709,9 @@ Updates
 Updates Agent Screens ({} → {}) into ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 Updates Agent Screens in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 Updates Agent Screens to {} in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
-Updates Token Pool on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Updates Token Manager on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 Update…
 Updating Agent Screens brings it in step with the daemon.
@@ -6728,13 +6740,15 @@ Upload failed. {}
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
 Upload stopped.
 Upload stopped: nothing of it is left on the host.
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
 Uploading Olo’s host helper failed.
 Uploading Olo’s host helper…
 Uploading Olo’s screen helper failed.
 Uploading Olo’s screen helper…
-Uploading Token Pool failed.
-Uploading Token Pool…
+Uploading Token Manager failed.
+Uploading Token Manager…
 Uploading binary over SSH failed.
 Uploading is backing up; downloading is restoring, and tidying. A limit holds at once, for a backup under way too.
 Uploading {} of {}: {}…
@@ -6764,8 +6778,8 @@ Use Passwords for ssh
 Use Saved Password
 Use Suggested
 Use This Setting
-Use Token Pool
-Use Token Pool turns off.
+Use Token Manager
+Use Token Manager turns off.
 Use a Folder Instead…
 Use a Phone Number
 Use a QR Code
@@ -6781,7 +6795,6 @@ Use login user in place
 Use port 993, where servers take IMAP over TLS from the start.
 Use the Usual Order
 Use the kyber I/O scheduler on NVMe drives
-Use the pool
 Use this account
 Use {}
 Use:
@@ -6890,6 +6903,7 @@ Waiting for your key agent…
 Waiting for {}
 Waiting for {} and {}
 Waiting for {} and {} more
+Waiting for {} in Terminal…
 Waiting for {} sign-in URL from host…
 Waiting for {} to stop
 Waiting for {}…
@@ -7235,6 +7249,7 @@ and {n} more
 and {n} more panes
 and {} more
 another action replaced the quit
+another program is preventing it
 another program set the fans’ curves
 answered
 answered by Auto Approve
@@ -7269,7 +7284,7 @@ built most, the last 24 hours
 busy
 by {}, of {}
 by {}, {}
-bypassing pool
+bypassing Token Manager
 cancelled
 cancelled before it started
 cancelled by {}
@@ -7369,7 +7384,7 @@ installing
 invalid SSH private key from op://: {}
 is cut off at line {} column {}
 isn’t JSON at line {} column {}
-isn’t a record the Token Pool keeps, at line {} column {}
+isn’t a record Token Manager keeps, at line {} column {}
 isn’t text at line {} column {}
 it can’t be read as a PNG or a JPEG
 it can’t be read as a picture
@@ -7519,8 +7534,8 @@ one a week for ever
 one a week for {n} weeks
 one an hour for ever
 one an hour for {n} hours
-only folder and Find windows move
-only terminal windows move
+Only folder and Find windows can be moved.
+Only terminal windows can be moved.
 op added “{}” to {}.
 op allowed without asking
 op can change your passwords.
@@ -7640,6 +7655,7 @@ the last backup didn’t finish ({})
 the last {n} hours
 the last {n} minutes
 the last {n} seconds
+the login service didn’t answer in time
 the newest {}
 the package {}
 the phone didn't take it: {}
@@ -7755,7 +7771,7 @@ your own picture
 {n} More in Calendar…
 {n} SSH keys
 {n} Screens Selected
-{n} Token Pool accounts can’t serve
+{n} Token Manager accounts can’t serve
 {n} account programs
 {n} accounts
 {n} accounts added.
@@ -8043,7 +8059,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} has changed · open Armada again
 {} has had this since {} and hasn’t answered.
 {} has had this since {}.
-{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.
+{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
 {} has no releases for {}.
 {} has no releases.
 {} has this in its inbox: it’s given to it at its prompt.
@@ -8083,6 +8099,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is back
 {} is back on its own sign-in from its next request.
 {} is back to its own sign-in from its next request.
+{} is back to its own sign-in from its next start.
+{} is back to its own sign-in now (its service restarted).
+{} is back to its own sign-in now.
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 {} is busy: it gets this once it’s free.
 {} is connected but plays no sound: {}.
@@ -8097,7 +8116,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is installed  ·  up to date
 {} is installed  ·  {} is available
 {} is no longer in this project: nothing can be sent to it.
-{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
+{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
+{} is preventing it
+{} is preventing it ({})
 {} is protected by a password.
 {} is ready, made {} ({} to download). Install it? Olo downloads it in the background and switches to it when it's done: your windows stay open.{}
 {} is ready. Click to open Software Update.
@@ -8106,8 +8127,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is renamed {}
 {} is root’s: Set Up gives back only ~/.local itself, and leaves this as it is.
 {} is running: these take effect at its next start.
+{} is signed in again.
 {} is signed in again; {} still isn’t.
-{} is signed out of the Token Pool: sign in to it again ({}).
+{} is signed out of Token Manager: sign in to it again ({}).
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 {} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.
 Turn on another display before switching off {}.
@@ -8148,7 +8170,9 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} isn’t signed in, and it’s used by {}: choose Sign In… under the list.
 {} isn’t text (line {}, column {}).
 {} items in it, {} unpacked
-{} joined the pool; {} still isn’t signed in.
+{} joined Token Manager.
+{} joined Token Manager; {} still isn’t signed in.
+{} joined. Quit agy now.
 {} keeps its mail at {}. These are that provider’s servers.
 {} kept in {}{}.
 {} kept of {}
@@ -8159,7 +8183,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} later: gone
 {} least, {} now
 {} left
-{} left the pool.
+{} left Token Manager.
 {} likely from {}
 {} link clipping.txt
 {} made the project “{}”, in {}
@@ -8252,8 +8276,9 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} sessions with {} are back on {}.
 {} shared with this screen
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
-{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
-{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
+{} signed in. Quit agy now.
+{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.
+{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
 {} signs in with:
 {} since the computer started{}
 {} since {}
@@ -8290,12 +8315,14 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} updated this pin at {}.
 {} updates selected
 {} upload names are already taken.
-{} used its own sign-in. It was paused in Token Pool.
+{} used its own sign-in. It was paused in Token Manager.
 {} used its own sign-in. Its accounts were on {}.
-{} used its own sign-in. Token Pool had no account for it.
-{} used its own sign-in. Token Pool was off.
-{} uses the Token Pool from its next request.
-{} uses the pool from its next request.
+{} used its own sign-in. Token Manager had no account for it.
+{} used its own sign-in. Token Manager was off.
+{} uses Token Manager from its next request.
+{} uses Token Manager from its next start.
+{} uses Token Manager now (its service restarted).
+{} uses Token Manager now.
 {} waiting in {}
 {} waits on an approval: it gets this once that’s answered.
 {} waits on you at its terminal: it gets this once you’ve gone on from there.
@@ -8324,7 +8351,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {} {}, {}, {}
 {} · the fan service is stopped
 {}, {} there
-{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
+{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
 {} µs a report typically, the longest {} µs
 {} · Faster-model menus dismissed · {}
 {} · and {} more
@@ -8394,7 +8421,7 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {}. Click to stop.
 {}. The next backup starts afresh.
 {}. Try again in a moment.
-{}. Until then Token Pool asks {} to wait.
+{}. Until then Token Manager asks {} to wait.
 {}: 1 application. Click to show it.
 {}: Armada isn’t allowed to read it.
 {}: Auto-Tiling, every window takes a tile. Click to choose a windowing mode.
@@ -8432,8 +8459,8 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 {}{}, plugged in: {}.
 {}–{}% performance range
 {}’s Screens Can’t Be Reached
-{}’s Token Pool is from an older Olo. Update it to see and manage it here.
-{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
 {}’s certificate isn’t one your system trusts.
 {}’s command is taken off:
 {}’s command, not a job
@@ -8955,7 +8982,7 @@ kept prompt
 model
 the account’s MCP servers
 the section “{}” of “{}”
-use of the Token Pool
+use of Token Manager
 {n} sections
 {} answered {}’s approval
 {} answered {}’s approval: {}
@@ -9093,8 +9120,8 @@ Found on this computer
 Search on Server
 Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
 {} cannot start because pool.accounts is missing. Restore the file from backup.
-{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
-{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
+{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.
+{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.
 {} cannot start because an account change is unfinished. Resume the change in Providers.
 Account Pool manages {}. Use Providers to manage sign-ins.
 Item Archive
@@ -9153,8 +9180,8 @@ Social Security Numbers
 Software Licenses
 Wireless Routers
 {} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
-{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
-{} cannot start because the pool host cannot report ownership. Update the pool host.
+{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.
+{} cannot start because Token Manager on the host cannot report ownership. Update it.
 Restore pool.accounts
 Restore the record and key
 Unknown format. Update Olo.
@@ -9164,8 +9191,7 @@ Resume change in Providers
 {} cannot start. Armada’s settings in .gemini/antigravity-cli/settings.json changed. Restore statusLine.command and usageIndicators to the values Armada set.
 Restore status line
 Update Armada for Account Pool
-Pool offline. Restart it.
-Update the pool host
+Token Manager is offline. Restart it.
 Passwords couldn’t reopen the vault after the update.
 This version cannot run Account Pool. Install the matching Olo version.
 Host Port
@@ -9179,7 +9205,7 @@ Cannot open this port
 {} forwarded port {} for {}.
 {} changed the forward to port {} for {}.
 {} stopped forwarding port {} for {}.
-Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
+Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use.
 This project already forwards that port to that person.
 The app has disconnected.
 No such forward in this project.
@@ -10143,6 +10169,9 @@ Browser Task Manager
 Browser and Ladybird update together.
 Browser and services
 Browser asks where to save each file. The file panel starts in your Downloads folder.
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Browser can be moved once its private windows are closed.
+Browser can be moved once the windows of its other profiles are closed.
 Browser cancelled the request because the window was not visible.
 Browser cannot grant this permission.
 Browser can’t save bookmarks, history or tabs.
@@ -10212,6 +10241,9 @@ Create Passkey
 Create a passkey for “{}”?
 DNS {} · Connect {} · Wait {} · Receive {} ms
 DOM
+Dark Pages
+Darken light pages when the desktop is dark
+Darken This Site
 Default camera
 Default microphone
 Discarded
@@ -10245,6 +10277,7 @@ Handles
 Hidden for {} min
 Hidden for {} s
 High resolution · 256 MiB
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Image decoder
 Inactive Tabs
@@ -10278,6 +10311,7 @@ No matching passkey was found.
 No recent pages.
 No renderer
 No saved account has a one-time code for this site.
+No sites yet.
 Node
 Not Now
 Notify me when a download finishes
@@ -10307,6 +10341,7 @@ Page did not respond
 Page is busy
 Page unavailable
 Pages
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
 Parent
 Passwords couldn’t complete this request.
 Passwords couldn’t save this login.
@@ -10387,6 +10422,7 @@ Show or Hide Controls
 Sign In with Passkey
 Sign In with Passkey ({})
 Site Permissions
+Sites left as they are
 Sleep Tab
 Start Page
 Stop Capture
@@ -10618,7 +10654,7 @@ Stop {} now?
 {}. Armada will stop the agents and their jobs without waiting for the remaining handoffs.
 Missing handoff
 Pinned account
-Pool disabled for this agent
+Token Manager is off for this agent
 Check program settings and API keys
 Verify the current session
 Job for {}
@@ -10937,7 +10973,7 @@ No fingerprints enrolled.
 Olo can’t read the sensor yet. Olo Doctor can install what it needs.
 Olo removes the oldest frames and actions first.
 Olo tells you when it fills a matching code and asks if the match is uncertain.
-Olo uses the Codex accounts in Token Pool order.
+Olo uses the Codex accounts in Token Manager’s order.
 Other tasks
 Per screen:
 Replay and video history
@@ -11527,3 +11563,270 @@ Section 7
 Section 8
 Switch Project…
 Status Views
+{n} bytes
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+{} of {n} items
+Broken Link
+Downloading, {}
+Executable
+File Archive
+File Downloading
+Loading… {}
+Olo Settings Backup
+PDF Document
+Spreadsheet
+Word Document
+{} free
+About Olo Agent Armada
+Active Projects Only
+Advanced
+Back in Folder
+Change Harness or Model
+Choose Attachment to Remove
+Choose Attachment to Remove…
+Choose Host
+Choose Host…
+Choose Leads
+Collapse Needs You
+Collapse Group
+Colors…
+Effort…
+Expand Needs You
+Expand or Collapse Needs You
+Filter History
+Filter Options
+Filter Options…
+Find Agents
+Focus Agent Tree
+Focus Main View
+Forward in Folder
+Import from Passwords
+Load Earlier Runs
+New Terminal in Folder
+New…
+Next Lead
+Open Screen
+Play or Pause
+Previous Lead
+Project Folder
+Refresh Folder
+Search History
+Section 1
+Section 2
+Section 3
+Section 4
+Send Key…
+Set Up New Host
+Set Up This Host Again
+Show All Runs
+Show or Hide Runs
+Stop Auto Answer
+Switch Project
+Waiting on You
+Who’s Here…
+With Open Requests
+Clear Agent Filters
+Clear History Filters
+Clear Job Filters
+Clear Screen Filters
+Show Stopped Agents
+Show Stopped Screens
+Show Available Runs
+Playback Speed…
+Search History…
+Filter History…
+Agent Screens isn’t installed.
+Couldn’t move to an agent screen
+Group All Windows
+Ungroup All Windows
+{} couldn’t find that window.
+{} can’t move one window on its own. Move all its windows together.
+A copy of {} couldn’t start on the other screen.
+{} stays on this desktop.
+{} stays on this desktop. Move its windows one at a time.
+{} couldn’t restart on the other screen.
+This app
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} didn’t answer. Try again, or quit it and open it again.
+Agent Screens couldn’t tell which app that window belongs to.
+{} refused the move and gave no reason.
+{} needs a restart. After that you can move the window on its own.
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} was sent to the desktop but hasn’t opened a window there yet.
+Some windows stayed on the agent screen.
+The windows couldn’t be moved.
+Account Details
+Actions…
+Archive or Unarchive Activity
+Archive or Unarchive Jobs
+Choose Fleet Destination
+Choose Fleet Destination…
+Collapse or Expand Pin
+Copy Block
+Focus Menu Bar
+Focus Pin Controls
+Install Token Manager
+Install or Customize Program
+Its Own Sign-In
+Open Activity File
+Open Picture
+Open Pin File
+Open Selected Activity
+Program…
+Remove Files…
+Review Notice
+Review Notice…
+Save Activity File
+Save All Activity Files
+Save All Pin Files
+Save Log As
+Save Pin File
+Scope…
+Share Until Tomorrow
+Share Until…
+Share for 1 Hour
+Share for 15 Minutes
+Share for 4 Hours
+Share…
+Show Activity File in Folder
+Show Holder
+Show Output
+Show Pin File in Folder
+Show Selected Items
+Sign In to Program
+Sign-In Mode
+Sign-In Mode…
+Sort by Column
+Sort by Column…
+Start Token Manager
+Stop Forwarding
+Stop Installing
+Try Installing Again…
+Retry Account Change
+Collapse Pin
+Expand Pin
+Collapse Section
+Expand Section
+Save All Files
+Open File
+Show File in Folder
+Account Details…
+Stop Agents and Jobs…
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+“{}” can’t be saved here with its styles.
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+The styles of “{}” couldn’t be read.
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+Styles unreadable
+Browser couldn’t save the change for this site.
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Preferences couldn’t remove this site.
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+The site list couldn’t be written to disk. The site stays as it was.
+The site list couldn’t be written to disk. The site stays in the list.
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+Another import is already running. Wait for it to finish, then try again.
+Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+Tokens
+Token Manager: left as it is here.
+Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).
+Token Manager: “{}” couldn’t be written: {}
+Token Manager: “{}” couldn’t be taken away: {}
+This sign-in belongs to Token Manager and won’t disturb your other sessions.
+This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+The document closed before the copy could be saved.
+The document’s file couldn’t be read, so the copy wasn’t saved.
+The document’s file couldn’t be read, so nothing was exported.
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+Import stopped part-way
+Import stopped part-way.
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+Token Manager’s accounts here are the backup’s.
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+Token Manager’s key in the login keyring here is the backup’s.
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+Backup couldn’t confirm whether Token Manager’s key was saved.
+Token Manager’s accounts aren’t here, and the backup has none.
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+Token Manager’s accounts are missing.
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager’s key is missing from the login keyring.
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager’s accounts and its key in the login keyring are missing.
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+Backup couldn’t check Token Manager’s accounts.
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+Backup couldn’t check Token Manager’s key in the login keyring.
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+The rest of Token Manager is as it was.
+Token Manager can’t open accounts with a key from another set.
+Token Manager’s saved Antigravity accounts came in paused.
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+1 of the backup’s files was already written here.
+{} of the backup’s files were already written here.
+It was new here.
+All of them were new here.
+1 of them was new here.
+{} of them were new here.
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+A backup made before the import is saved in “{}”.
+Import it to put Token Manager back as it was.
+Import it to put back the file that was replaced.
+Import it to put back the {} files that were replaced.
+Import it to put back Token Manager and the file that was replaced.
+Import it to put back Token Manager and the {} files that were replaced.
+The file that was new here stays.
+The files that were new here stay.
+Import “{}” again once the file can be written.
+Import “{}” again once the file can be removed.
+Import “{}” again once the login keyring answers.
+Or import “{}” again once the file can be written.
+Or import “{}” again once the file can be removed.
+Or import “{}” again once the login keyring answers.
+Import “{}” again.
+Or import “{}” again.
+Backup couldn’t lock Token Manager’s files: {}
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager’s files changed while Backup worked. Import the backup again.
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+The login keyring reported an error while saving Token Manager’s key.
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+Import it to put back Token Manager’s files and key.
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+The login keyring isn’t running.
+The login keyring is locked.
+The login keyring didn’t answer.
+There is no login keyring.
+The login keyring reported an error.
+Backup couldn’t read your passwords and sign-ins. {}
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.

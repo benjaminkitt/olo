@@ -429,11 +429,11 @@ A Disk or Folder
 A GPU's encoder takes a 4K screen in about 15 ms a frame, the processor about 110: recordings of a lot of motion keep every frame on the GPU, about nine a second on the processor.
 4K स्क्रीन का एक फ़्रेम एन्कोड करने में GPU को लगभग 15 ms और प्रोसेसर को लगभग 110 ms लगते हैं। तेज़ हलचल रिकॉर्ड करते समय GPU हर फ़्रेम रख पाता है, प्रोसेसर लगभग नौ फ़्रेम प्रति सेकंड।
 
-A Rex host can have a Token Pool of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
-Rex होस्ट का इन्हीं खातों के साथ अपना Token Pool हो सकता है, जिससे यह कंप्यूटर बंद होने पर भी वहाँ Claude Code और Codex काम करते रहें।
+A Rex host can have a Token Manager of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
+Rex होस्ट का इन्हीं खातों के साथ अपना Token Manager हो सकता है, जिससे यह कंप्यूटर बंद होने पर भी वहाँ Claude Code और Codex काम करते रहें।
 
-A Token Pool of the host’s own: agents there use its accounts, with this computer off.
-होस्ट का अपना Token Pool: वहाँ के एजेंट उसके खाते इस्तेमाल करते हैं, यह कंप्यूटर बंद हो तब भी।
+A Token Manager of the host’s own: agents there use its accounts, with this computer off.
+होस्ट का अपना Token Manager: वहाँ के एजेंट उसके खाते इस्तेमाल करते हैं, यह कंप्यूटर बंद हो तब भी।
 
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 तिजोरी किसी प्रोजेक्ट की होती है। इस होस्ट का पहला प्रोजेक्ट बनाने के लिए लीड एजेंट शुरू करें।
@@ -591,8 +591,8 @@ A new name for the session “{}”:
 A new name for the tab “{}”:
 टैब “{}” का नया नाम:
 
-A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.
-इस Olo के साथ नया Token Pool आया है। अपडेट करने पर काम उसे सौंप दिया जाता है; जिसका जवाब चल रहा है वह नहीं कटता।
+A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.
+इस Olo के साथ नया Token Manager आया है। अपडेट करने पर काम उसे सौंप दिया जाता है; जिसका जवाब चल रहा है वह नहीं कटता।
 
 A newer release
 नया संस्करण
@@ -681,8 +681,8 @@ A shell, in its folder
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
 Olo का एक छोटा प्रोग्राम, जिसे Olo Rex Client हर होस्ट पर रखता है, वहाँ आपकी टाइपिंग को क्रम से और तुरंत भेजता है। होस्ट में हर होस्ट का पेज बताता है कि उसमें यह है या नहीं।
 
-A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.
-सिंक किए गए खाते का लॉगिन {} पर चला जाता है: तब से उसका Token Pool उसे रखता और नवीनीकृत करता है, और इस कंप्यूटर का उसे इस्तेमाल करना बंद कर देता है, क्योंकि एक लॉगिन को केवल एक पूल नवीनीकृत कर सकता है। यहाँ खाता फिर इस्तेमाल करने के लिए यहाँ फिर लॉगिन करें।
+A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
+सिंक किए गए खाते का लॉगिन {} पर चला जाता है: तब से उसका Token Manager उसे रखता और नवीनीकृत करता है, और इस कंप्यूटर का Token Manager उसे इस्तेमाल करना बंद कर देता है, क्योंकि एक लॉगिन को केवल एक Token Manager नवीनीकृत कर सकता है। यहाँ खाता फिर इस्तेमाल करने के लिए यहाँ फिर लॉगिन करें।
 
 A temporary upload item changed.
 अपलोड का एक अस्थायी आइटम बदल गया।
@@ -726,8 +726,8 @@ A word back or on
 AI
 AI
 
-AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
-AI सुविधाएँ Token Pool के Codex खातों से OpenAI के मॉडल इस्तेमाल करती हैं। कोटा पूल में तय क्रम से खर्च होता है।
+AI features use OpenAI’s models through Token Manager’s Codex accounts, spent in its order.
+AI सुविधाएँ Token Manager के Codex खातों से OpenAI के मॉडल इस्तेमाल करती हैं। कोटा इसके तय क्रम से खर्च होता है।
 
 API Credential
 API क्रेडेंशियल
@@ -971,8 +971,8 @@ IMAP खाता जोड़ें…
 Add an account in Preferences
 वरीयताओं में खाता जोड़ें
 
-Add an account to the pool
-पूल में एक खाता जोड़ें
+Add an account to Token Manager
+Token Manager में एक खाता जोड़ें
 
 Add items for yourself or share them with this project’s agents.
 अपने लिए आइटम जोड़ें या उन्हें प्रोजेक्ट के एजेंटों के साथ साझा करें।
@@ -1645,6 +1645,9 @@ Another Window
 
 Another account
 दूसरा खाता
+
+Another app is using port {}, so Claude Code and Codex can’t reach Token Manager.
+कोई और ऐप पोर्ट {} इस्तेमाल कर रहा है, इसलिए Claude Code और Codex Token Manager तक नहीं पहुँच सकते।
 
 Another program asked Camera for a photo with {}. It will be saved to {}.
 किसी दूसरे प्रोग्राम ने कैमरा से {} से फ़ोटो माँगी है। यह {} में सहेजी जाएगी।
@@ -2618,8 +2621,8 @@ Because
 Before
 पहले
 
-Before import {}.{}
-आयात से पहले {}।{}
+Before import {}
+आयात से पहले {}
 
 Before the first action.
 पहली कार्रवाई से पहले।
@@ -3353,8 +3356,8 @@ Choose Another Folder…
 Choose Conversation…
 वार्तालाप चुनें…
 
-Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Claude या ChatGPT खाते में साइन इन करने के लिए Token Pool सँभालें… चुनें। पूल इस्तेमाल करने के लिए सेट प्रोग्राम उसे साझा करते हैं।
+Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Claude या ChatGPT खाते में साइन इन करने के लिए “Token Manager खोलें…” चुनें। Token Manager इस्तेमाल करने के लिए सेट प्रोग्राम उसे साझा करते हैं।
 
 Choose None
 चयन हटाएँ
@@ -3451,8 +3454,8 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 पूर्वावलोकन देखने के लिए केवल एक आइटम चुनें।
 
-Choose the accounts of this computer’s Token Pool to sync.
-सिंक करने के लिए इस कंप्यूटर के Token Pool के खाते चुनें।
+Choose the accounts of this computer’s Token Manager to sync.
+सिंक करने के लिए इस कंप्यूटर के Token Manager के खाते चुनें।
 
 Choose the files or folders to upload.
 अपलोड करने के लिए फ़ाइलें या फ़ोल्डर चुनें।
@@ -4259,6 +4262,9 @@ Copy Password
 
 Copy Path
 पथ कॉपी करें
+
+Copy Picture
+चित्र कॉपी करें
 
 Copy Reference
 संदर्भ कॉपी करें
@@ -5357,6 +5363,9 @@ Display {}: {}. Click to go to another display.
 Displays
 डिस्प्ले
 
+Displays:
+डिस्प्ले:
+
 Divider
 विभाजक
 
@@ -5721,8 +5730,8 @@ Each repository gets a folder in there: olo’s worktree fix-tabs goes in {}/olo
 Each setting tried shows here.
 आज़माई गई हर सेटिंग यहाँ दिखेगी।
 
-Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Pool or the app it’s from.
-हर मान बदलते ही Deskbar पर दिखता है। उस पर क्लिक करने से संबंधित ऐप खुलता है, जैसे गतिविधि मॉनिटर या Token Pool।
+Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Manager or the app it’s from.
+हर मान बदलते ही Deskbar पर दिखता है। उस पर क्लिक करने से संबंधित ऐप खुलता है, जैसे गतिविधि मॉनिटर या Token Manager।
 
 Each window takes half of the room left, round in a spiral.
 हर विंडो बची हुई जगह का आधा हिस्सा लेती है, सर्पिल में घूमते हुए।
@@ -6125,6 +6134,9 @@ Every day at set times
 
 Every disk
 हर डिस्क
+
+Every display
+हर डिस्प्ले
 
 Every frame on time this last minute
 पिछले मिनट में हर फ़्रेम समय पर
@@ -6658,9 +6670,6 @@ Fit Page Width
 Fit Width
 चौड़ाई के अनुरूप
 
-Fit in Window
-विंडो में फ़िट करें
-
 Fix
 ठीक करें
 
@@ -6979,17 +6988,17 @@ From Your Password Store
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
 पुराने Olo से। इसे यहाँ सँभालने के लिए अपडेट करें: इसके खाते बने रहेंगे, और जिसका यह जवाब दे रहा है वह नहीं कटेगा।
 
-From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
-अगली शुरुआत से, {} के अनुरोध इस कंप्यूटर के Token Pool और उसके खातों से होकर जाएँगे।
+From its next start, {}’s requests go through this computer’s Token Manager and its accounts.
+अगली शुरुआत से, {} के अनुरोध इस कंप्यूटर के Token Manager और उसके खातों से होकर जाएँगे।
 
-From its next start, {}’s requests go through {}’s Token Pool and its accounts.
-अगली शुरुआत से, {} के अनुरोध {} के Token Pool और उसके खातों से होकर जाएँगे।
+From its next start, {}’s requests go through {}’s Token Manager and its accounts.
+अगली शुरुआत से, {} के अनुरोध {} के Token Manager और उसके खातों से होकर जाएँगे।
 
-From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-अगली शुरुआत से {} के अनुरोध इस कंप्यूटर के Token Pool को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
+From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+अगली शुरुआत से {} के अनुरोध इस कंप्यूटर के Token Manager को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
 
-From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-अगली शुरुआत से {} के अनुरोध {} के Token Pool को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
+From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+अगली शुरुआत से {} के अनुरोध {} के Token Manager को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
 
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
 अब से, {} दिन तक इस्तेमाल न हुई फ़ाइलें ~/tmp से हटा दी जाती हैं, चाहे वे किसी की भी हों।
@@ -7066,6 +7075,9 @@ Game saves
 Gaps
 अंतराल
 
+Gateway stopped
+गेटवे रुका हुआ
+
 General
 सामान्य
 
@@ -7123,8 +7135,8 @@ GitHub ने टोकन स्वीकार नहीं किया। �
 Give Now
 अभी दें
 
-Give a Rex host a Token Pool of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
-Rex होस्ट को इन्हीं खातों वाला अपना Token Pool दें, ताकि यह कंप्यूटर बंद रहने पर भी वहाँ Claude Code और Codex काम करते रहें।
+Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
+Rex होस्ट को इन्हीं खातों वाला अपना Token Manager दें, ताकि यह कंप्यूटर बंद रहने पर भी वहाँ Claude Code और Codex काम करते रहें।
 
 Give a new key
 नई कुंजी दें
@@ -8468,6 +8480,9 @@ Mail से बाहर नहीं निकला गया: एक जव�
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail से बाहर नहीं निकला गया: सेवा को सूचित नहीं किया जा सका ({}).
 
+Main display only
+केवल मुख्य डिस्प्ले
+
 Mirror Preview
 प्रीव्यू उल्टा दिखाएँ
 
@@ -8839,17 +8854,17 @@ Its program is stopped where it runs, or, waiting for its turn, it waits no more
 Its release packages are installed: they add its repositories and keys.
 इसके रिलीज़ पैकेज इंस्टॉल हैं। उन्हीं से इसके सॉफ़्टवेयर स्रोत और कुंजियाँ जुड़ते हैं।
 
-Its requests go through this computer’s Token Pool and its accounts.
-इसके अनुरोध इस कंप्यूटर के Token Pool और उसके खातों से होकर जाते हैं।
+Its requests go through this computer’s Token Manager and its accounts.
+इसके अनुरोध इस कंप्यूटर के Token Manager और उसके खातों से होकर जाते हैं।
 
-Its requests go through {}’s Token Pool and its accounts.
-इसके अनुरोध {} के Token Pool और उसके खातों से होकर जाते हैं।
+Its requests go through {}’s Token Manager and its accounts.
+इसके अनुरोध {} के Token Manager और उसके खातों से होकर जाते हैं।
 
-Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-इसके अनुरोध इस कंप्यूटर के Token Pool को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
+Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+इसके अनुरोध इस कंप्यूटर के Token Manager को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
 
-Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-इसके अनुरोध {} के Token Pool को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
+Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+इसके अनुरोध {} के Token Manager को जाते हैं, जिसमें कोई {} खाता चालू नहीं है: जब तक कोई चालू न हो, वे विफल होते हैं।
 
 Its secret reference, as Passwords’ Copy Secret Reference gives it. Passwords asks once, while it runs, whether Weather may have it.
 Passwords में “गोपनीय मान का संदर्भ कॉपी करें” से मिला संदर्भ दें। Passwords अपने चालू रहने के दौरान एक बार पूछेगा कि Weather को इसकी अनुमति दें या नहीं।
@@ -8868,6 +8883,9 @@ Its sessions may:
 
 Its sign-in isn’t in the keyring: sign in again.
 इसकी लॉगिन जानकारी कीरिंग में नहीं है। फिर लॉगिन करें।
+
+Its sign-in stored here is deleted; the subscription account itself isn’t touched.
+यहाँ सहेजी गई लॉगिन जानकारी मिट जाएगी; सदस्यता खाता सुरक्षित रहेगा।
 
 Its skills couldn’t be installed: {}
 इसके कौशल इंस्टॉल नहीं हो सके: {}
@@ -8898,8 +8916,8 @@ It’s Different
 It’s archived in 1Password, which doesn’t let other apps read archived items.
 यह 1Password में संग्रहित है। 1Password दूसरे ऐप को संग्रहित आइटम पढ़ने नहीं देता।
 
-It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
-यह जैसा है वैसा रखा जाता है, उसी के पास नए नाम से ({})। पूल ने Claude Code और Codex की सेटिंग में जो रखा वह रहता है; वहाँ उसने जो बदला, उसे फिर सिर्फ़ हाथ से वापस रखा जा सकता है।
+It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
+यह जैसा है वैसा रखा जाता है, उसी के पास नए नाम से ({})। Token Manager ने Claude Code और Codex की सेटिंग में जो रखा वह रहता है; वहाँ उसने जो बदला, उसे फिर सिर्फ़ हाथ से वापस रखा जा सकता है।
 
 It’s kept in Passwords as “{}”, and nowhere else.
 यह केवल Passwords में “{}” के नाम से रखा है।
@@ -9570,8 +9588,8 @@ Let your other devices reach this computer’s sessions over Tailscale
 Let {} run containers
 {} को कंटेनर चलाने दें
 
-Let {} use the Token Pool?
-{} को Token Pool का उपयोग करने दें?
+Let {} use Token Manager?
+{} को Token Manager का उपयोग करने दें?
 
 Lets a build’s many small writes reach the disk together.
 बिल्ड के कई छोटे लेखन कार्य एक साथ डिस्क तक पहुँचाता है।
@@ -10149,8 +10167,8 @@ Manage Host…
 Manage Rex Server…
 Rex सर्वर प्रबंधित करें…
 
-Manage Token Pool…
-Token Pool सँभालें…
+Open Token Manager…
+Token Manager खोलें…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 उसके खाते और सेवा उसकी विंडो में प्रबंधित करें। वहाँ डेस्कटॉप से सिंक करें… आपके खाते ले जाता है।
@@ -10686,11 +10704,11 @@ Moved to Up Next
 Moved to {}
 {} पर ले जाया गया
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-{0} पर ले जाया गया, जिसका Token Pool अब यह लॉगिन रखता है। खाते को {1} पर भी इस्तेमाल करने के लिए “फिर लॉगिन करें” चुनें।
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
+{0} पर ले जाया गया, जिसका Token Manager अब यह लॉगिन रखता है। खाते को {1} पर भी इस्तेमाल करने के लिए “फिर लॉगिन करें” चुनें।
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
-{} पर ले जाया गया, जिसका Token Pool अब यह लॉगिन रखता है। {} पर भी खाता इस्तेमाल करने के लिए वहाँ {} में फिर लॉगिन करें, फिर फिर लॉगिन करें चुनें।
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
+{} पर ले जाया गया, जिसका Token Manager अब यह लॉगिन रखता है। {} पर भी खाता इस्तेमाल करने के लिए वहाँ {} में फिर लॉगिन करें, फिर फिर लॉगिन करें चुनें।
 
 Moved “{}” to the Archive.
 “{}” संग्रह में भेज दिया गया।
@@ -11112,9 +11130,6 @@ Nix
 No
 नहीं
 
-No Accounts in the Pool
-पूल में कोई खाता नहीं
-
 No Agent Matches
 कोई एजेंट मेल नहीं खाता
 
@@ -11265,11 +11280,11 @@ No account
 No account is listed: nobody can sign in through the login server.
 कोई खाता सूची में नहीं है: लॉगिन सर्वर से कोई लॉगिन नहीं कर सकता।
 
-No accounts in the pool. Choose Manage Token Pool… to sign in to one.
-पूल में कोई खाता नहीं। किसी एक में लॉगिन करने के लिए “Token Pool सँभालें…” चुनें।
+No accounts yet. Choose Open Token Manager… to sign in to one.
+अभी कोई खाता नहीं है। किसी एक में लॉगिन करने के लिए “Token Manager खोलें…” चुनें।
 
-No accounts in the pool. Open Token Pool to add one.
-पूल में कोई खाता नहीं। एक जोड़ने के लिए Token Pool खोलें।
+No accounts yet. Open Token Manager to add one.
+अभी कोई खाता नहीं है। एक जोड़ने के लिए Token Manager खोलें।
 
 No accounts yet.
 अभी कोई खाता नहीं।
@@ -11453,9 +11468,6 @@ No phone paired
 
 No picture from then
 उस समय का कोई चित्र नहीं
-
-No pool
-कोई पूल नहीं
 
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 पावर प्रोफ़ाइल सेवा नहीं चल रही (power-profiles-daemon या Fedora पर tuned-ppd)। Olo इसी से पावर मोड तय करता है।
@@ -11907,8 +11919,8 @@ Nothing can be removed from a read-only disk.
 Nothing changed: Olo's own model is still in use.
 कुछ नहीं बदला। Olo का अपना मॉडल अब भी चालू है।
 
-Nothing changed: Token Pool can’t read its record of your clients’ settings.
-कुछ नहीं बदला: Token Pool आपके क्लाइंट की सेटिंग का अपना रिकॉर्ड नहीं पढ़ सकता।
+Nothing changed: Token Manager can’t read its record of your clients’ settings.
+कुछ नहीं बदला: Token Manager आपके क्लाइंट की सेटिंग का अपना रिकॉर्ड नहीं पढ़ सकता।
 
 Nothing coming up
 आगे कोई कार्यक्रम नहीं
@@ -12411,11 +12423,11 @@ Olo जाने वाली मेल के सर्वर में सा�
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 इस कंप्यूटर पर {} का Olo ऐप नहीं है। Google Cloud ▸ इसका Olo प्रोजेक्ट ▸ Clients से क्लाइंट ID और सीक्रेट दें, या रद्द करके “Google खाता जोड़ें…” चुनें ताकि एजेंट सेट करे।
 
-Olo has no Token Pool for that host.
-Olo के पास उस होस्ट के लिए Token Pool नहीं है।
+Olo has no Token Manager for that host.
+Olo के पास उस होस्ट के लिए Token Manager नहीं है।
 
-Olo has no Token Pool for {}.
-Olo के पास {} के लिए Token Pool नहीं है।
+Olo has no Token Manager for {}.
+Olo के पास {} के लिए Token Manager नहीं है।
 
 Olo has no releases yet.
 Olo का अभी कोई संस्करण नहीं है।
@@ -12885,11 +12897,11 @@ Telegram खोलें
 Open There
 वहीं खोलें
 
-Open Token Pool
-Token Pool खोलें
+Open Token Manager
+Token Manager खोलें
 
-Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Claude या ChatGPT खाते में साइन इन करने के लिए Token Pool खोलें। पूल इस्तेमाल करने के लिए सेट प्रोग्राम उसे साझा करते हैं।
+Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Claude या ChatGPT खाते में साइन इन करने के लिए Token Manager खोलें। Token Manager इस्तेमाल करने के लिए सेट प्रोग्राम उसे साझा करते हैं।
 
 Open Weather to set up its data provider
 डेटा प्रदाता सेट करने के लिए Weather खोलें
@@ -12978,14 +12990,17 @@ Opening programs’ secrets…
 Opening session…
 सत्र खुल रहा है…
 
+Opening the accounts to add it…
+इसे जोड़ने के लिए खाते खोले जा रहे हैं…
+
 Opening the backup in {}
 {} में रखा बैकअप खुल रहा है
 
 Opening the backup…
 बैकअप खुल रहा है…
 
-Opening the pool’s accounts…
-पूल के खाते खोले जा रहे हैं…
+Opening the accounts…
+खाते खोले जा रहे हैं…
 
 Opening {}…
 {} खुल रहा है…
@@ -12999,11 +13014,11 @@ Opens in:
 Opens with this computer’s app for its kind; a program is never opened.
 इस कंप्यूटर पर उसकी किस्म के ऐप से खुलता है; कोई प्रोग्राम कभी नहीं खोला जाता।
 
-Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.
-आपके ब्राउज़र में {} का लॉगिन पेज खोलता है। लॉगिन {} के Token Pool को जाता है।
+Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
+आपके ब्राउज़र में {} का लॉगिन पेज खोलता है। लॉगिन {} के Token Manager को जाता है।
 
-Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.
-आपके ब्राउज़र में {} का लॉगिन पेज खोलता है। लॉगिन केवल इस Token Pool का होता है।
+Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
+आपके ब्राउज़र में {} का लॉगिन पेज खोलता है। लॉगिन केवल इस Token Manager का होता है।
 
 Open…
 खोलें…
@@ -14262,6 +14277,9 @@ Reading this computer’s accounts…
 Reading your logins in Passwords…
 Passwords से आपके लॉगिन पढ़ रहे हैं…
 
+Reading {} sign-in…
+{} लॉगिन पढ़ा जा रहा है…
+
 Reading {}’s sessions
 {} के सत्र पढ़े जा रहे हैं
 
@@ -14577,9 +14595,6 @@ Remove Pin
 Remove Place
 स्थान हटाएँ
 
-Remove Pool
-पूल हटाएँ
-
 Remove Reminder
 रिमाइंडर हटाएँ
 
@@ -14595,8 +14610,8 @@ Remove Tab
 Remove Tab from Group
 समूह से टैब हटाएँ
 
-Remove Token Pool from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
-{} से Token Pool हटाएँ? उसकी सेवा रुक जाती है, और वहाँ Claude Code और Codex अपने लॉगिन पर लौट जाते हैं।
+Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
+{} से Token Manager हटाएँ? उसकी सेवा रुक जाती है, और वहाँ Claude Code और Codex अपने लॉगिन पर लौट जाते हैं।
 
 Remove Worktree…
 वर्कट्री हटाएँ…
@@ -14610,20 +14625,20 @@ Remove files unused for {} days from ~/tmp
 Remove from Group
 समूह से हटाएँ
 
-Remove from Pool…
-पूल से हटाएँ…
+Remove Account…
+खाता हटाएँ…
 
 Remove from {}…
 {} से हटाएँ…
 
-Remove it from the pool? Its sign-in here is deleted; the account itself isn’t touched.
-पूल से हटाएँ? यहाँ की लॉगिन जानकारी मिट जाएगी, खाता बना रहेगा।
+Remove it from Token Manager? Its sign-in here is deleted; the account itself isn’t touched.
+Token Manager से हटाएँ? यहाँ की लॉगिन जानकारी मिट जाएगी, खाता बना रहेगा।
 
-Remove the Token Pool from {}?
-{} से Token Pool हटाएँ?
+Remove Token Manager from {}?
+{} से Token Manager हटाएँ?
 
-Remove the Token Pool from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
-{} से Token Pool हटाएँ? वहाँ Claude Code और Codex अपने निजी लॉगिन पर लौट जाएँगे। पहले इसके खातों के लॉगिन वापस इस कंप्यूटर पर लिए जाते हैं।
+Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
+{} से Token Manager हटाएँ? वहाँ Claude Code और Codex अपने निजी लॉगिन पर लौट जाएँगे। पहले इसके खातों के लॉगिन वापस इस कंप्यूटर पर लिए जाते हैं।
 
 Remove the VPN “{}”? Its settings and keys go with it.
 “{}” VPN हटाएँ? इसकी सेटिंग और कुंजियाँ भी हटेंगी।
@@ -14649,6 +14664,9 @@ Remove {}
 
 Remove {} for good?
 {} को हमेशा के लिए हटाएँ?
+
+Remove {} from Token Manager?
+{} को Token Manager से हटाएँ?
 
 Remove {} from the Collector
 संग्रह-पटल से {} हटाएँ
@@ -15551,8 +15569,8 @@ Scheduler now
 Scientific Keypad
 वैज्ञानिक कीपैड
 
-Score {} of 2000
-2000 में से {} अंक
+Score {} of {}
+{1} में से {0} अंक
 
 Screen
 स्क्रीन
@@ -15855,8 +15873,8 @@ Service
 Service Order
 सेवाओं का क्रम
 
-Service bypassing pool · restart recommended
-सेवा पूल को छोड़कर जा रही है · रीस्टार्ट की सलाह है
+Service bypassing Token Manager · restart recommended
+सेवा Token Manager को छोड़कर जा रही है · रीस्टार्ट की सलाह है
 
 Services
 सेवाएँ
@@ -15999,11 +16017,11 @@ Set Up’s records on this host ({}) couldn’t be read, so Deprovision undoes n
 Set Up…
 सेट अप करें…
 
-Set aside as {}, beside it: the pool keeps a new record from now.
-{} नाम से उसी के पास अलग रखा गया: पूल अब से नया रिकॉर्ड रखता है।
+Set aside as {}, beside it: Token Manager keeps a new record from now.
+{} नाम से उसी के पास अलग रखा गया: Token Manager अब से नया रिकॉर्ड रखता है।
 
-Set aside the Token Pool’s record and start a new one?
-Token Pool का रिकॉर्ड अलग रखकर नया शुरू करें?
+Set aside Token Manager’s record and start a new one?
+Token Manager का रिकॉर्ड अलग रखकर नया शुरू करें?
 
 Set before Olo kept who set them.
 Olo के यह रखने से पहले सेट किया गया कि इन्हें किसने सेट किया।
@@ -16047,8 +16065,8 @@ Set up {} as a shared Rex server
 Set-up installed brush as the dedicated account’s shell. It is taken off again unless an account still signs in to it.
 सेट अप ने brush को अलग खाते के शेल के रूप में इंस्टॉल किया था। जब तक कोई खाता अब भी इससे लॉगिन नहीं करता, इसे फिर हटा दिया जाता है।
 
-Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or the Token Pool runs as that account.
-सेट अप ने एजेंटों के खाते के लिए, जो रखा जा रहा है, लिंगरिंग चालू की थी; इसे फिर बंद करने से मूल स्थिति लौट आती है, जब तक Olo Rex या Token Pool उसी खाते से न चलता हो।
+Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or Token Manager runs as that account.
+सेट अप ने एजेंटों के खाते के लिए, जो रखा जा रहा है, लिंगरिंग चालू की थी; इसे फिर बंद करने से मूल स्थिति लौट आती है, जब तक Olo Rex या Token Manager उसी खाते से न चलता हो।
 
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
 olo-agent-armada के प्रोग्रामों (olo-armadad और जो कुछ वह शुरू करता है: एजेंट, जॉब, टर्मिनल) की खुली फ़ाइलों की सीमा {} पर सेट करता है, और कर्नेल की फ़ाइल निगरानी की सीमाएँ अधिकतम तक बढ़ाता है। सेट अप अपनी फ़ाइलें लिखता है ताकि सीमाएँ रीस्टार्ट के बाद भी बनी रहें। कुछ भी रीस्टार्ट नहीं होता। कर्नेल और चल रहे olo-armadad को नई सीमाएँ अभी मिलती हैं, और olo-armadad अब से जो कुछ शुरू करेगा उसे भी। पहले से चल रहे प्रोग्राम अगले प्रारंभ तक अपनी सीमाएँ रखते हैं। olo-agent-armada के रूप में लॉगिन को ये अगले लॉगिन से मिलती हैं, और खाते के कंटेनरों को होस्ट के अगले रीस्टार्ट के बाद।
@@ -16382,6 +16400,9 @@ Show the phone’s other notifications
 
 Show the places a window can go
 वे जगहें दिखाएँ जहाँ विंडो जा सकती है
+
+Show the places the window can go
+वे जगहें दिखाएँ जहाँ यह विंडो जा सकती है
 
 Show the time
 समय दिखाएँ
@@ -16896,8 +16917,8 @@ Started
 Started a new conversation
 नई बातचीत शुरू की गई
 
-Started before pool settings changed · restart recommended
-पूल सेटिंग बदलने से पहले शुरू हुआ · रीस्टार्ट की सलाह है
+Started before Token Manager’s settings changed · restart recommended
+Token Manager की सेटिंग बदलने से पहले शुरू हुआ · रीस्टार्ट की सलाह है
 
 Started without Olo Agent Armada’s hooks, so its messages are typed and its boxes read from its screen
 Olo Agent Armada के हुक के बिना शुरू हुआ, इसलिए इसके संदेश टाइप किए जाते हैं और इसके बॉक्स इसकी स्क्रीन से पढ़े जाते हैं
@@ -17368,11 +17389,11 @@ Sync from Desktop…
 Sync {} Accounts
 {} खाते सिंक करें
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.
-{} से सिंक किया गया, जिसका Token Pool अब यह लॉगिन रखता है। खाते को यहाँ भी इस्तेमाल करने के लिए “फिर लॉगिन करें” चुनें।
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
+{} से सिंक किया गया, जिसका Token Manager अब यह लॉगिन रखता है। खाते को यहाँ भी इस्तेमाल करने के लिए “फिर लॉगिन करें” चुनें।
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
-{} के साथ सिंक किया गया, जिसका Token Pool अब यह लॉगिन रखता है। यहाँ भी खाता इस्तेमाल करने के लिए इस कंप्यूटर पर {} में फिर लॉगिन करें, फिर फिर लॉगिन करें चुनें।
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
+{} के साथ सिंक किया गया, जिसका Token Manager अब यह लॉगिन रखता है। यहाँ भी खाता इस्तेमाल करने के लिए इस कंप्यूटर पर {} में फिर लॉगिन करें, फिर फिर लॉगिन करें चुनें।
 
 Synced to {}.
 {} के साथ सिंक हुआ।
@@ -17785,59 +17806,59 @@ The SSH keys that sign in to {} will sign in to {} too.
 The Theme’s Own
 थीम का अपना
 
-The Token Pool couldn’t be put there: {}
-Token Pool वहाँ नहीं रखा जा सका: {}
+Token Manager couldn’t be put there: {}
+Token Manager वहाँ नहीं रखा जा सका: {}
 
-The Token Pool doesn’t serve {}: {} starts with its own sign-in.
-Token Pool {} को सेवा नहीं देता: {} अपने ही साइन-इन से शुरू होता है।
+Token Manager doesn’t serve {}: {} starts with its own sign-in.
+Token Manager {} को सेवा नहीं देता: {} अपने ही साइन-इन से शुरू होता है।
 
-The Token Pool has no account to serve it with yet.
-Token Pool के पास अभी इसे सेवा देने के लिए कोई खाता नहीं है।
+Token Manager has no account to serve it with yet.
+Token Manager के पास अभी इसे सेवा देने के लिए कोई खाता नहीं है।
 
-The Token Pool no longer supports Antigravity
-Token Pool अब Antigravity का समर्थन नहीं करता
+Token Manager no longer supports Antigravity
+Token Manager अब Antigravity का समर्थन नहीं करता
 
-The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
-इस कंप्यूटर पर Token Pool {} के लिए बंद है (Providers): {} अपने ही साइन-इन से शुरू होता है।
+Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.
+इस कंप्यूटर पर Token Manager {} के लिए बंद है (Providers): {} अपने ही साइन-इन से शुरू होता है।
 
-The Token Pool on this computer isn’t running: {} starts with its own sign-in.
-इस कंप्यूटर पर Token Pool नहीं चल रहा: {} अपने ही साइन-इन से शुरू होता है।
+Token Manager on this computer isn’t running: {} starts with its own sign-in.
+इस कंप्यूटर पर Token Manager नहीं चल रहा: {} अपने ही साइन-इन से शुरू होता है।
 
-The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
-{} पर Token Pool {} के लिए बंद है (Providers): {} अपने ही साइन-इन से शुरू होता है।
+Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.
+{} पर Token Manager {} के लिए बंद है (Providers): {} अपने ही साइन-इन से शुरू होता है।
 
-The Token Pool on {} isn’t running: {} starts with its own sign-in.
-{} पर Token Pool नहीं चल रहा: {} अपने ही साइन-इन से शुरू होता है।
+Token Manager on {} isn’t running: {} starts with its own sign-in.
+{} पर Token Manager नहीं चल रहा: {} अपने ही साइन-इन से शुरू होता है।
 
-The Token Pool running on this computer is older: upgrade it first.
-इस कंप्यूटर पर चल रहा Token Pool पुराना है: पहले उसे अपग्रेड करें।
+Token Manager running on this computer is older: upgrade it first.
+इस कंप्यूटर पर चल रहा Token Manager पुराना है: पहले उसे अपग्रेड करें।
 
-The Token Pool serves Claude Code and Codex.
-Token Pool, Claude Code और Codex को सेवा देता है।
+Token Manager serves Claude Code and Codex.
+Token Manager, Claude Code और Codex को सेवा देता है।
 
-The Token Pool there answered more than an answer is.
-वहाँ के Token Pool ने जवाब की सीमा से ज़्यादा भेजा।
+Token Manager there answered more than an answer is.
+वहाँ के Token Manager ने जवाब की सीमा से ज़्यादा भेजा।
 
-The Token Pool there answered something else.
-वहाँ के Token Pool ने कुछ और जवाब दिया।
+Token Manager there answered something else.
+वहाँ के Token Manager ने कुछ और जवाब दिया।
 
-The Token Pool there didn’t answer.
-वहाँ के Token Pool ने जवाब नहीं दिया।
+Token Manager there didn’t answer.
+वहाँ के Token Manager ने जवाब नहीं दिया।
 
-The Token Pool’s accounts are in {}’s Token Pool now.
-Token Pool के खाते अब {} के Token Pool में हैं।
+Token Manager’s accounts are in {}’s Token Manager now.
+Token Manager के खाते अब {} के Token Manager में हैं।
 
-The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.
-Token Pool के खाते अब भी {} पर हैं ({})। उन्हें इस्तेमाल करने के लिए वहाँ {} का Token Pool खोलें, या {} पर फिर लॉगिन करें।
+Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
+Token Manager के खाते अब भी {} पर हैं ({})। उन्हें इस्तेमाल करने के लिए वहाँ {} का Token Manager खोलें, या {} पर फिर लॉगिन करें।
 
-The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
-Token Pool के खाते अब भी {} पर हैं: उन्हें वापस लाने के लिए दोनों होस्ट Olo Rex Client में होने चाहिए।
+Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
+Token Manager के खाते अब भी {} पर हैं: उन्हें वापस लाने के लिए दोनों होस्ट Olo Rex Client में होने चाहिए।
 
-The Token Pool’s accounts couldn’t be moved
-Token Pool के खाते नहीं ले जाए जा सके
+Token Manager’s accounts couldn’t be moved
+Token Manager के खाते नहीं ले जाए जा सके
 
-The Token Pool’s service couldn’t be started there: {}
-वहाँ Token Pool की सेवा शुरू नहीं हो सकी: {}
+Token Manager’s service couldn’t be started there: {}
+वहाँ Token Manager की सेवा शुरू नहीं हो सकी: {}
 
 The VPN couldn't be saved.
 VPN सहेज नहीं सके।
@@ -17854,11 +17875,14 @@ The account answering now
 The account couldn’t be saved ({}).
 खाता सहेज नहीं सके ({})।
 
+The accounts couldn’t be opened.
+खाते खोले नहीं जा सके।
+
 The accounts file couldn’t be read.
 खातों की फ़ाइल नहीं पढ़ सके।
 
-The accounts in {}’s Token Pool move to {}’s.
-{} के Token Pool के खाते {} के Token Pool में जाते हैं।
+The accounts in {}’s Token Manager move to {}’s.
+{} के Token Manager के खाते {} के Token Manager में जाते हैं।
 
 The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.
 खाते भेज दिए गए, पर {} ने पुष्टि नहीं की कि वे उसके पास हैं ({})। उन्हें फिर सिंक करें: कुछ नहीं खोता।
@@ -17960,7 +17984,13 @@ The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
 कमांड नए क्लोन में एक बार चलता है। कुछ न चलाने के लिए खाली छोड़ें।
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+कंप्यूटर को स्लीप मोड में नहीं डाला जा सका: {}
+
+The computer couldn’t be shut down: {}
+कंप्यूटर बंद नहीं हो सका: {}
+
+The computer couldn’t be restarted: {}
 कंप्यूटर रीस्टार्ट नहीं हो सका: {}
 
 The connection to the host ended first.
@@ -18378,6 +18408,9 @@ The phone’s messages stopped ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 {} चुनने पर दिखने वाली डेस्कटॉप तस्वीर। बाद में “पृष्ठभूमियाँ” में हर कार्यक्षेत्र की तस्वीर बदल सकते हैं।
 
+The picture couldn’t be saved.
+चित्र सहेजा नहीं जा सका।
+
 The picture couldn’t be saved to attach it ({}).
 चित्र को संलग्न करने के लिए सहेजा नहीं जा सका ({})।
 
@@ -18395,9 +18428,6 @@ The place’s time zone can’t be looked up: {}
 
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
 डेस्कटॉप व्यस्त हो तब भी पॉइंटर की हर हरकत दिखती रहती है, चाहे फ़्रेम धीमा हो या ग्राफ़िक्स ड्राइवर पर भार हो। यह सुविधा अभी आज़माई जा रही है। चालू करने पर माउस, टचपैड या कीबोर्ड ठीक न चले तो इसे बंद कर दें।
-
-The pool
-पूल
 
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 पावर मोड (ऊर्जा बचत, संतुलित या प्रदर्शन) “पावर” में चुनें।
@@ -18768,8 +18798,8 @@ This Olo upgrades from the build it came from, not from releases.
 This Olo was built from source: it upgrades from its build, not from releases.
 यह Olo स्रोत से बना है: यह अपने बिल्ड से अपग्रेड होता है, जारी संस्करणों से नहीं।
 
-This Olo was built without the Token Pool for hosts, so none can be installed.
-यह Olo होस्ट के लिए Token Pool के बिना बना है, इसलिए इसे इंस्टॉल नहीं किया जा सकता।
+This Olo was built without Token Manager for hosts, so none can be installed.
+यह Olo होस्ट के लिए Token Manager के बिना बना है, इसलिए इसे इंस्टॉल नहीं किया जा सकता।
 
 This PDF can't be edited, so it can't be saved.
 यह PDF संपादित नहीं हो सकता, इसलिए इसे सहेजा नहीं जा सकता।
@@ -18807,8 +18837,8 @@ This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 इस बिल्ड में Armada की अतिरिक्त अनुमतियों वाली फ़ाइलें नहीं हैं। प्रकाशित रिलीज़ का उपयोग करें।
 
-This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).
-Olo Agent Armada के इस बिल्ड में इस प्रकार के होस्ट ({}) के लिए Token Pool नहीं है.
+This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
+Olo Agent Armada के इस बिल्ड में इस प्रकार के होस्ट ({}) के लिए Token Manager नहीं है.
 
 This build of Olo Agent Armada carries no helper for a host of this kind ({}).
 Olo Agent Armada के इस बिल्ड में इस तरह के होस्ट ({}) के लिए कोई सहायक नहीं है।
@@ -18837,11 +18867,11 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 कंप्यूटर का सेंसर पहचानता है कि कोई इसके सामने है या नहीं।
 
-This computer’s Token Pool
-इस कंप्यूटर का Token Pool
+This computer’s Token Manager
+इस कंप्यूटर का Token Manager
 
-This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.
-इस कंप्यूटर के Token Pool में सिंक करने के लिए कोई खाता नहीं है। पहले उन्हें Token Pool में जोड़ें।
+This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
+इस कंप्यूटर के Token Manager में सिंक करने के लिए कोई खाता नहीं है। पहले उन्हें Token Manager में जोड़ें।
 
 This computer’s account: the name is their own word
 इस कंप्यूटर का खाता: नाम उनका अपना बताया हुआ है
@@ -19050,11 +19080,14 @@ This message had {n} files attached; only its words are filled in.
 one: इस संदेश के साथ {n} फ़ाइल जुड़ी थी; केवल इसके शब्द भरे गए हैं।
 other: इस संदेश के साथ {n} फ़ाइलें जुड़ी थीं; केवल इसके शब्द भरे गए हैं।
 
-This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
-यह पेज उस लॉगिन का है जिसका अब इंतज़ार नहीं है। इसे बंद करें और Token Pool में फिर शुरू करें।
+This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
+यह पेज उस लॉगिन का है जिसका अब इंतज़ार नहीं है। इसे बंद करें और Token Manager में फिर शुरू करें।
 
 This page shows a one-time code for {}. Add it to which login?
 इस पेज पर {} का एकबारगी कोड है। किस लॉगिन में जोड़ें?
+
+This picture can’t be copied: {}.
+यह चित्र कॉपी नहीं किया जा सकता: {}।
 
 This picture can’t be shown: {}.
 यह चित्र दिखाया नहीं जा सकता: {}।
@@ -19067,6 +19100,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 यह चित्र {} का है (यहाँ पूर्वावलोकन के लिए बहुत बड़ा है)। खोलने के लिए इसे सहेजें।
+
+This picture wasn’t copied. Close this window and open the picture again.
+यह चित्र कॉपी नहीं हुआ। यह विंडो बंद करें और चित्र फिर से खोलें।
 
 This pin is no longer pinned in this project.
 यह पिन अब इस प्रोजेक्ट में पिन नहीं है।
@@ -19314,89 +19350,89 @@ Today {}
 Today: {}
 आज: {}
 
-Token Pool
-Token Pool
+Token Manager
+Token Manager
 
-Token Pool Service
-Token Pool सेवा
+Token Manager Service
+Token Manager सेवा
 
-Token Pool answered something else.
-Token Pool ने कुछ और जवाब दिया।
+Token Manager answered something else.
+Token Manager ने कुछ और जवाब दिया।
 
-Token Pool asks {} to wait until one resets.
-एक कोटा रीसेट होने तक Token Pool ने {} को रुकने को कहा है।
+Token Manager asks {} to wait until one resets.
+एक कोटा रीसेट होने तक Token Manager ने {} को रुकने को कहा है।
 
-Token Pool can’t read its record of your clients’ settings
-Token Pool आपके क्लाइंट की सेटिंग का अपना रिकॉर्ड नहीं पढ़ सकता
+Token Manager can’t read its record of your clients’ settings
+Token Manager आपके क्लाइंट की सेटिंग का अपना रिकॉर्ड नहीं पढ़ सकता
 
-Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-अनुरोध चलते समय Token Pool हस्तांतरित नहीं हो सका और चलता रहा. अनुरोध पूरे होने पर अपडेट दबाएँ.
+Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+अनुरोध चलते समय Token Manager हस्तांतरित नहीं हो सका और चलता रहा. अनुरोध पूरे होने पर अपडेट दबाएँ.
 
-Token Pool couldn’t be opened: {}
-Token Pool नहीं खुल सका: {}
+Token Manager couldn’t be opened: {}
+Token Manager नहीं खुल सका: {}
 
-Token Pool couldn’t start again just now; it is still running.
-Token Pool अभी रीस्टार्ट नहीं हो सका; यह अब भी चल रहा है।
+Token Manager couldn’t start again just now; it is still running.
+Token Manager अभी रीस्टार्ट नहीं हो सका; यह अब भी चल रहा है।
 
-Token Pool gave nothing to sync.
-Token Pool ने सिंक करने को कुछ नहीं दिया।
+Token Manager gave nothing to sync.
+Token Manager ने सिंक करने को कुछ नहीं दिया।
 
-Token Pool has this sign-in now. You can close this tab.
-यह लॉगिन अब Token Pool के पास है। आप यह टैब बंद कर सकते हैं।
+Token Manager has this sign-in now. You can close this tab.
+यह लॉगिन अब Token Manager के पास है। आप यह टैब बंद कर सकते हैं।
 
-Token Pool is off: clients use their own sign-ins from their next request.
-Token Pool बंद है: क्लाइंट अगले अनुरोध से अपने लॉगिन इस्तेमाल करते हैं।
+Token Manager is off: clients use their own sign-ins from their next request.
+Token Manager बंद है: क्लाइंट अगले अनुरोध से अपने लॉगिन इस्तेमाल करते हैं।
 
-Token Pool is on.
-Token Pool चालू है।
+Token Manager is on.
+Token Manager चालू है।
 
-Token Pool is running on “{}”, with 1 account. Click to open it.
-Token Pool “{}” पर 1 खाते के साथ चल रहा है। खोलने के लिए क्लिक करें।
+Token Manager is running on “{}”, with 1 account. Click to open it.
+Token Manager “{}” पर 1 खाते के साथ चल रहा है। खोलने के लिए क्लिक करें।
 
-Token Pool is running on “{}”, with {} accounts. Click to open it.
-Token Pool “{}” पर {} खातों के साथ चल रहा है। खोलने के लिए क्लिक करें।
+Token Manager is running on “{}”, with {} accounts. Click to open it.
+Token Manager “{}” पर {} खातों के साथ चल रहा है। खोलने के लिए क्लिक करें।
 
-Token Pool is running on “{}”. Click to open it.
-Token Pool “{}” पर चल रहा है। खोलने के लिए क्लिक करें।
+Token Manager is running on “{}”. Click to open it.
+Token Manager “{}” पर चल रहा है। खोलने के लिए क्लिक करें।
 
-Token Pool isn't running: its quotas are listed once it is.
-Token Pool नहीं चल रहा। शुरू होने पर उसके कोटा दिखेंगे।
+Token Manager isn’t running: its quotas are listed once it is.
+Token Manager नहीं चल रहा। शुरू होने पर उसके कोटा दिखेंगे।
 
-Token Pool isn’t on “{}”. Click to set it up.
-Token Pool “{}” पर नहीं है। इसे सेट करने के लिए क्लिक करें।
+Token Manager isn’t on “{}”. Click to set it up.
+Token Manager “{}” पर नहीं है। इसे सेट करने के लिए क्लिक करें।
 
-Token Pool isn’t running on this computer
-इस कंप्यूटर पर Token Pool नहीं चल रहा
+Token Manager isn’t running on this computer
+इस कंप्यूटर पर Token Manager नहीं चल रहा
 
-Token Pool isn’t running on this computer.
-इस कंप्यूटर पर Token Pool नहीं चल रहा।
+Token Manager isn’t running on this computer.
+इस कंप्यूटर पर Token Manager नहीं चल रहा।
 
-Token Pool isn’t running on this computer. Open it, then try again.
-इस कंप्यूटर पर Token Pool नहीं चल रहा। उसे खोलें, फिर दोबारा कोशिश करें।
+Token Manager isn’t running on this computer. Open it, then try again.
+इस कंप्यूटर पर Token Manager नहीं चल रहा। उसे खोलें, फिर दोबारा कोशिश करें।
 
-Token Pool on {}
-{} पर Token Pool
+Token Manager on {}
+{} पर Token Manager
 
-Token Pool on “{}” couldn’t be asked: {}
-“{}” के Token Pool से पूछा नहीं जा सका: {}
+Token Manager on “{}” couldn’t be asked: {}
+“{}” के Token Manager से पूछा नहीं जा सका: {}
 
-Token Pool on “{}” is stopped. Click to open it.
-“{}” का Token Pool रुका हुआ है। खोलने के लिए क्लिक करें।
+Token Manager on “{}” is stopped. Click to open it.
+“{}” का Token Manager रुका हुआ है। खोलने के लिए क्लिक करें।
 
-Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-“{}” का Token Pool बंद है: वहाँ के एजेंट अपने लॉगिन इस्तेमाल करते हैं। खोलने के लिए क्लिक करें।
+Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
+“{}” का Token Manager बंद है: वहाँ के एजेंट अपने लॉगिन इस्तेमाल करते हैं। खोलने के लिए क्लिक करें।
 
-Token Pool · {} · {}
-Token Pool · {} · {}
+Token Manager · {} · {}
+Token Manager · {} · {}
 
-Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
-Token Pool: आयात किए खाते अभी रुके हैं। जब दूसरे कंप्यूटर का पूल उन्हें इस्तेमाल करना बंद कर दे, तब यहाँ चालू करें। हर लॉगिन अपने आप नवीनीकृत होता है। दो कंप्यूटर एक ही लॉगिन नवीनीकृत करें तो एक-दूसरे को लॉगआउट कर देते हैं।
+Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
+Token Manager: आयात किए खाते अभी रुके हैं। जब दूसरे कंप्यूटर का Token Manager उन्हें इस्तेमाल करना बंद कर दे, तब यहाँ चालू करें। हर लॉगिन अपने आप नवीनीकृत होता है। दो कंप्यूटर एक ही लॉगिन नवीनीकृत करें तो एक-दूसरे को लॉगआउट कर देते हैं।
 
-Token Pool’s service started again; what it had under way finishes first.
-Token Pool की सेवा फिर शुरू हुई; जो चल रहा था वह पहले पूरा होता है।
+Token Manager’s service started again; what it had under way finishes first.
+Token Manager की सेवा फिर शुरू हुई; जो चल रहा था वह पहले पूरा होता है।
 
-Token Pool…
-Token Pool…
+Token Manager…
+Token Manager…
 
 Token:
 टोकन:
@@ -20118,8 +20154,8 @@ Update Skills
 Update These {}…
 ये {} अपडेट करें…
 
-Update Token Pool
-Token Pool अपडेट करें
+Update Token Manager
+Token Manager अपडेट करें
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 “अपडेट” Rex की रिपॉज़िटरी से नया संस्करण पूछता है और उपलब्ध होने पर उसे इंस्टॉल करता है।
@@ -20178,14 +20214,14 @@ Updates Agent Screens in ~/.local/share/olo/desktop as {} (checked against its c
 Updates Agent Screens to {} in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 एजेंट स्क्रीन को {} पर ~/.local/share/olo/desktop में {} के रूप में अपडेट करता है (चेकसम जाँच के साथ, वॉलपेपर या Chrome के बिना). कोई स्क्रीन चलते समय कुछ नहीं बदला जाता.
 
-Updates Token Pool on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-इस होस्ट पर Token Pool ({} → {}) को {} के रूप में सीधे हस्तांतरण से अपडेट करता है ताकि चलते अनुरोध बिना रुके पूरे हों. खाते और साइन-इन वैसे ही रहते हैं.
+Updates Token Manager on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+इस होस्ट पर Token Manager ({} → {}) को {} के रूप में सीधे हस्तांतरण से अपडेट करता है ताकि चलते अनुरोध बिना रुके पूरे हों. खाते और साइन-इन वैसे ही रहते हैं.
 
-Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-इस होस्ट पर Token Pool को {} के रूप में सीधे हस्तांतरण से अपडेट करता है ताकि चलते अनुरोध बिना रुके पूरे हों. खाते और साइन-इन वैसे ही रहते हैं.
+Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+इस होस्ट पर Token Manager को {} के रूप में सीधे हस्तांतरण से अपडेट करता है ताकि चलते अनुरोध बिना रुके पूरे हों. खाते और साइन-इन वैसे ही रहते हैं.
 
-Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-इस होस्ट पर Token Pool को {} पर {} के रूप में सीधे हस्तांतरण से अपडेट करता है ताकि चलते अनुरोध बिना रुके पूरे हों. खाते और साइन-इन वैसे ही रहते हैं.
+Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+इस होस्ट पर Token Manager को {} पर {} के रूप में सीधे हस्तांतरण से अपडेट करता है ताकि चलते अनुरोध बिना रुके पूरे हों. खाते और साइन-इन वैसे ही रहते हैं.
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 अपडेट डाउनलोड होने के बाद कंप्यूटर रीस्टार्ट होने पर इंस्टॉल होंगे।
@@ -20271,8 +20307,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 अपलोड रोका गया: होस्ट पर इसका कुछ भी नहीं बचा।
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-{} के फ़ोल्डर में अपलोड किया गया (अब कोई दूसरा एजेंट दिख रहा है, इसलिए कुछ टाइप नहीं हुआ): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+अपलोड हो गया, कुछ टाइप नहीं हुआ: अब कोई दूसरा एजेंट दिख रहा है। {} के फ़ोल्डर में: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+अपलोड हो गया, कुछ टाइप नहीं हुआ: वह टर्मिनल समाप्त हो गया। {} के फ़ोल्डर में: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+अपलोड हो गया, कुछ टाइप नहीं हुआ: टर्मिनल अभी टेक्स्ट नहीं ले रहा। {} के फ़ोल्डर में: {}
 
 Uploading Olo’s host helper failed.
 Olo होस्ट सहायक अपलोड करना विफल रहा.
@@ -20286,11 +20328,11 @@ Olo स्क्रीन हेल्पर अपलोड करना वि
 Uploading Olo’s screen helper…
 Olo स्क्रीन हेल्पर अपलोड हो रहा है…
 
-Uploading Token Pool failed.
-Token Pool अपलोड करना विफल रहा.
+Uploading Token Manager failed.
+Token Manager अपलोड करना विफल रहा.
 
-Uploading Token Pool…
-Token Pool अपलोड हो रहा है…
+Uploading Token Manager…
+Token Manager अपलोड हो रहा है…
 
 Uploading binary over SSH failed.
 SSH से बाइनरी अपलोड करना विफल रहा।
@@ -20379,11 +20421,11 @@ Use Suggested
 Use This Setting
 यह सेटिंग इस्तेमाल करें
 
-Use Token Pool
-Token Pool का उपयोग करें
+Use Token Manager
+Token Manager का उपयोग करें
 
-Use Token Pool turns off.
-Token Pool का इस्तेमाल बंद हो जाएगा।
+Use Token Manager turns off.
+Token Manager का इस्तेमाल बंद हो जाएगा।
 
 Use a Folder Instead…
 इसकी जगह फ़ोल्डर इस्तेमाल करें…
@@ -20429,9 +20471,6 @@ Use the Usual Order
 
 Use the kyber I/O scheduler on NVMe drives
 NVMe ड्राइव पर kyber I/O शेड्यूलर उपयोग करें
-
-Use the pool
-पूल इस्तेमाल करें
 
 Use this account
 यह खाता इस्तेमाल करें
@@ -20756,6 +20795,9 @@ Waiting for {} and {}
 
 Waiting for {} and {} more
 {} और {} अन्य की प्रतीक्षा में
+
+Waiting for {} in Terminal…
+Terminal में {} की प्रतीक्षा है…
 
 Waiting for {} sign-in URL from host…
 होस्ट से {} लॉगिन URL का इंतज़ार…
@@ -21798,6 +21840,9 @@ and {} more
 another action replaced the quit
 किसी अन्य कार्रवाई ने बाहर निकलने को बदल दिया।
 
+another program is preventing it
+कोई दूसरा प्रोग्राम इसे रोक रहा है
+
 another program set the fans’ curves
 किसी दूसरे प्रोग्राम ने पंखों के वक्र तय किए हैं
 
@@ -21900,8 +21945,8 @@ by {}, of {}
 by {}, {}
 {} द्वारा, {}
 
-bypassing pool
-पूल को छोड़कर चल रहा है
+bypassing Token Manager
+Token Manager को छोड़कर चल रहा है
 
 cancelled
 रद्द
@@ -22205,8 +22250,8 @@ is cut off at line {} column {}
 isn’t JSON at line {} column {}
 पंक्ति {} स्तंभ {} पर JSON नहीं है
 
-isn’t a record the Token Pool keeps, at line {} column {}
-पंक्ति {} स्तंभ {} पर Token Pool का रखा रिकॉर्ड नहीं है
+isn’t a record Token Manager keeps, at line {} column {}
+पंक्ति {} स्तंभ {} पर Token Manager का रखा रिकॉर्ड नहीं है
 
 isn’t text at line {} column {}
 पंक्ति {} स्तंभ {} पर टेक्स्ट नहीं है
@@ -22660,11 +22705,11 @@ one an hour for {n} hours
 one: {n} घंटे तक हर घंटे एक
 other: {n} घंटों तक हर घंटे एक
 
-only folder and Find windows move
-सिर्फ़ फ़ोल्डर और खोज विंडो खिसकेंगी
+Only folder and Find windows can be moved.
+सिर्फ़ फ़ोल्डर और खोज की विंडो खिसकाई जा सकती हैं।
 
-only terminal windows move
-सिर्फ़ टर्मिनल विंडो खिसकेंगी
+Only terminal windows can be moved.
+सिर्फ़ टर्मिनल की विंडो खिसकाई जा सकती हैं।
 
 op added “{}” to {}.
 op ने “{}” को {} में जोड़ा।
@@ -23028,6 +23073,9 @@ the last {n} seconds
 one: पिछले {n} सेकंड
 other: पिछले {n} सेकंड
 
+the login service didn’t answer in time
+लॉगिन सेवा ने समय पर जवाब नहीं दिया
+
 the newest {}
 नवीनतम {}
 
@@ -23384,9 +23432,9 @@ other: {n} SSH कुंजियाँ
 one: {n} स्क्रीन चुनी गई
 other: {n} स्क्रीन चुनी गईं
 
-{n} Token Pool accounts can’t serve
-one: Token Pool का {n} खाता काम नहीं कर सकता
-other: Token Pool के {n} खाते काम नहीं कर सकते
+{n} Token Manager accounts can’t serve
+one: Token Manager का {n} खाता काम नहीं कर सकता
+other: Token Manager के {n} खाते काम नहीं कर सकते
 
 {n} account programs
 one: खाते के {n} प्रोग्राम
@@ -24373,8 +24421,8 @@ Armada के पढ़ने के बाद {} बदल गई है। इ
 {} has had this since {}.
 {} के पास यह {} से है।
 
-{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.
-{} के पास अभी अपना Token Pool नहीं है। इंस्टॉल करने पर वहाँ एक रखा जाता है; उसके खाते उसके अपने होते हैं।
+{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
+{} के पास अभी अपना Token Manager नहीं है। इंस्टॉल करने पर वहाँ एक रखा जाता है; उसके खाते उसके अपने होते हैं।
 
 {} has no releases for {}.
 {0} में {1} के लिए कोई संस्करण नहीं है।
@@ -24493,6 +24541,15 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} is back to its own sign-in from its next request.
 {} अगले अनुरोध से फिर अपना लॉगिन इस्तेमाल करता है।
 
+{} is back to its own sign-in from its next start.
+{} अगली शुरुआत से फिर अपना लॉगिन इस्तेमाल करता है।
+
+{} is back to its own sign-in now (its service restarted).
+{} अब फिर अपना लॉगिन इस्तेमाल करता है (इसकी सेवा रीस्टार्ट हुई)।
+
+{} is back to its own sign-in now.
+{} अब फिर अपना लॉगिन इस्तेमाल करता है।
+
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 {} इंस्टॉल हो रहा है ({}, {}%)। पूरा होते ही Olo नए संस्करण पर जाएगा। विंडो खुली रहेंगी।
 
@@ -24535,8 +24592,14 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} is no longer in this project: nothing can be sent to it.
 {} अब इस प्रोजेक्ट में नहीं है: उसे कुछ नहीं भेजा जा सकता।
 
-{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
-{} का कोटा खत्म हो गया है, और Token Pool में इसकी जगह काम करने वाला उसी तरह का कोई दूसरा खाता नहीं है: एक जोड़ें (“{}”)।
+{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
+{} का कोटा खत्म हो गया है, और Token Manager में इसकी जगह काम करने वाला उसी तरह का कोई दूसरा खाता नहीं है: एक जोड़ें (“{}”)।
+
+{} is preventing it
+{} इसे रोक रहा है
+
+{} is preventing it ({})
+{} इसे रोक रहा है ({})
 
 {} is protected by a password.
 {} पासवर्ड से सुरक्षित है।
@@ -24562,11 +24625,14 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} is running: these take effect at its next start.
 {} चल रहा है: ये उसकी अगली शुरुआत पर लागू होंगे।
 
+{} is signed in again.
+{} फिर लॉगिन हो गया।
+
 {} is signed in again; {} still isn’t.
 {} फिर लॉगिन हो गया; {} अब भी नहीं।
 
-{} is signed out of the Token Pool: sign in to it again ({}).
-{} Token Pool से साइन आउट है: इसमें फिर से साइन इन करें (“{}”)।
+{} is signed out of Token Manager: sign in to it again ({}).
+{} Token Manager से साइन आउट है: इसमें फिर से साइन इन करें (“{}”)।
 
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 ऑटो मोड ने {} को रोक दिया है: संदेश से यह आगे नहीं बढ़ेगा। इसके टर्मिनल में अपनी अनुमति लिखें।
@@ -24688,8 +24754,14 @@ Olo, {} की पिछली सेटिंग्स बहाल नही�
 {} items in it, {} unpacked
 इसमें {} आइटम, खोलने पर {}
 
-{} joined the pool; {} still isn’t signed in.
-{} पूल में जुड़ गया; {} अब भी लॉगिन नहीं है।
+{} joined Token Manager.
+{} Token Manager में जुड़ गया।
+
+{} joined Token Manager; {} still isn’t signed in.
+{} Token Manager में जुड़ गया; {} अब भी लॉगिन नहीं है।
+
+{} joined. Quit agy now.
+{} जुड़ गया। अब agy बंद करें।
 
 {} keeps its mail at {}. These are that provider’s servers.
 {} की मेल {} पर रहती है। ये उसी प्रदाता के सर्वर हैं।
@@ -24721,8 +24793,8 @@ Olo, {} की पिछली सेटिंग्स बहाल नही�
 {} left
 {} बाकी
 
-{} left the pool.
-{} पूल से निकल गया।
+{} left Token Manager.
+{} Token Manager से निकल गया।
 
 {} likely from {}
 {1} से {0} की संभावना
@@ -25000,11 +25072,14 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {} ऐसा प्रमाणपत्र दिखाता है जिस पर आपका सिस्टम भरोसा नहीं करता। इस पर तभी भरोसा करें जब आप जानते हों कि प्रमाणपत्र इसी सर्वर का है, जैसे कि सर्वर आप खुद चलाते हैं।
 
-{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
-{} Token Pool से साइन इन करता है, जिसमें कोई {} खाता नहीं है: एक जोड़ें (“{}”) या “इसका अपना लॉगिन” चुनें।
+{} signed in. Quit agy now.
+{} लॉगिन हो गया। अब agy बंद करें।
 
-{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
-{} Token Pool से साइन इन करता है, जिसके सभी {} खाते रुके हुए हैं: एक चालू करें (“{}”) या “इसका अपना लॉगिन” चुनें।
+{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.
+{} Token Manager से साइन इन करता है, जिसमें कोई {} खाता नहीं है: एक जोड़ें (“{}”) या “इसका अपना लॉगिन” चुनें।
+
+{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
+{} Token Manager से साइन इन करता है, जिसके सभी {} खाते रुके हुए हैं: एक चालू करें (“{}”) या “इसका अपना लॉगिन” चुनें।
 
 {} signs in with:
 {} इससे लॉगिन करता है:
@@ -25114,23 +25189,29 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} upload names are already taken.
 अपलोड के {} नाम पहले से उपयोग में हैं।
 
-{} used its own sign-in. It was paused in Token Pool.
-{} ने अपने साइन-इन का इस्तेमाल किया। Token Pool में इस क्लाइंट का इस्तेमाल रोका गया था।
+{} used its own sign-in. It was paused in Token Manager.
+{} ने अपने साइन-इन का इस्तेमाल किया। Token Manager में इस क्लाइंट का इस्तेमाल रोका गया था।
 
 {} used its own sign-in. Its accounts were on {}.
 {} ने अपने साइन-इन का इस्तेमाल किया। इसके खाते {} पर थे।
 
-{} used its own sign-in. Token Pool had no account for it.
-{} ने अपने साइन-इन का इस्तेमाल किया। Token Pool में इसके लिए कोई खाता नहीं था।
+{} used its own sign-in. Token Manager had no account for it.
+{} ने अपने साइन-इन का इस्तेमाल किया। Token Manager में इसके लिए कोई खाता नहीं था।
 
-{} used its own sign-in. Token Pool was off.
-{} ने अपने साइन-इन का इस्तेमाल किया। Token Pool बंद था।
+{} used its own sign-in. Token Manager was off.
+{} ने अपने साइन-इन का इस्तेमाल किया। Token Manager बंद था।
 
-{} uses the Token Pool from its next request.
-{} अपने अगले अनुरोध से Token Pool इस्तेमाल करता है।
+{} uses Token Manager from its next request.
+{} अपने अगले अनुरोध से Token Manager इस्तेमाल करता है।
 
-{} uses the pool from its next request.
-{} अगले अनुरोध से पूल इस्तेमाल करता है।
+{} uses Token Manager from its next start.
+{} अगली शुरुआत से Token Manager इस्तेमाल करता है।
+
+{} uses Token Manager now (its service restarted).
+{} अब Token Manager इस्तेमाल करता है (इसकी सेवा रीस्टार्ट हुई)।
+
+{} uses Token Manager now.
+{} अब Token Manager इस्तेमाल करता है।
 
 {} waiting in {}
 {1} में {0} लंबित
@@ -25216,8 +25297,8 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {}, {} there
 वहाँ {}, {} बजे
 
-{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
-{} {}। जब तक यह पढ़ा न जा सके, पूल किसी क्लाइंट की सेटिंग नहीं बदलता, कोई वापस नहीं रखता, और हर क्लाइंट को सेवा देता है, चाहे कुछ भी बंद किया गया हो।
+{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
+{} {}। जब तक यह पढ़ा न जा सके, Token Manager किसी क्लाइंट की सेटिंग नहीं बदलता, कोई वापस नहीं रखता, और हर क्लाइंट को सेवा देता है, चाहे कुछ भी बंद किया गया हो।
 
 {} µs a report typically, the longest {} µs
 आम तौर पर प्रति रिपोर्ट {} µs, सबसे लंबी {} µs
@@ -25426,8 +25507,8 @@ Tailscale पर, {}
 {}. Try again in a moment.
 {}। थोड़ी देर में फिर कोशिश करें।
 
-{}. Until then Token Pool asks {} to wait.
-{}। तब तक Token Pool ने {} को रुकने को कहा है।
+{}. Until then Token Manager asks {} to wait.
+{}। तब तक Token Manager ने {} को रुकने को कहा है।
 
 {}: 1 application. Click to show it.
 {}: 1 ऐप। दिखाने के लिए क्लिक करें।
@@ -25540,11 +25621,11 @@ Tailscale पर, {}
 {}’s Screens Can’t Be Reached
 {} की स्क्रीन तक नहीं पहुँचा जा सकता
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here.
-{} का Token Pool पुराने Olo का है। उसे यहाँ देखने और प्रबंधित करने के लिए अपडेट करें।
+{}’s Token Manager is from an older Olo. Update it to see and manage it here.
+{} का Token Manager पुराने Olo का है। उसे यहाँ देखने और प्रबंधित करने के लिए अपडेट करें।
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
-{} का Token Pool पुराने Olo का है। उसे यहाँ देखने और प्रबंधित करने के लिए अपडेट करें: उसके खाते बने रहते हैं, और जिसका जवाब चल रहा है वह नहीं कटता।
+{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+{} का Token Manager पुराने Olo का है। उसे यहाँ देखने और प्रबंधित करने के लिए अपडेट करें: उसके खाते बने रहते हैं, और जिसका जवाब चल रहा है वह नहीं कटता।
 
 {}’s certificate isn’t one your system trusts.
 आपका सिस्टम {} के प्रमाणपत्र पर भरोसा नहीं करता।
@@ -27131,8 +27212,8 @@ the account’s MCP servers
 the section “{}” of “{}”
 “{1}” में “{0}”
 
-use of the Token Pool
-Token Pool का उपयोग करें
+use of Token Manager
+Token Manager का उपयोग करें
 
 {n} sections
 one: {n} अनुभाग
@@ -27546,11 +27627,11 @@ Only each mailbox's newest mail is kept here: search on the server for the rest,
 {} cannot start because pool.accounts is missing. Restore the file from backup.
 pool.accounts फ़ाइल नहीं मिलने के कारण {} शुरू नहीं हो सकता। बैकअप से फ़ाइल बहाल करें।
 
-{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
-पूल के स्वामित्व का रिकॉर्ड न पढ़ पाने के कारण {} शुरू नहीं हो सकता। बैकअप से रिकॉर्ड और उसकी कुंजी बहाल करें।
+{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.
+Token Manager स्वामित्व का रिकॉर्ड नहीं पढ़ सकता, इसलिए {} शुरू नहीं हो सकता। बैकअप से रिकॉर्ड और उसकी कुंजी बहाल करें।
 
-{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
-यह पूल स्वामित्व का रिकॉर्ड नहीं पहचानता, इसलिए {} शुरू नहीं हो सकता। Olo का उपयुक्त संस्करण इंस्टॉल करें।
+{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.
+यह Token Manager स्वामित्व का रिकॉर्ड नहीं पहचानता, इसलिए {} शुरू नहीं हो सकता। Olo का उपयुक्त संस्करण इंस्टॉल करें।
 
 {} cannot start because an account change is unfinished. Resume the change in Providers.
 खाता बदलने की प्रक्रिया अधूरी होने के कारण {} शुरू नहीं हो सकता। प्रदाता में जाकर प्रक्रिया फिर शुरू करें।
@@ -27733,11 +27814,11 @@ Wireless Routers
 {} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
 यह सेवा Account Pool के एजेंट शुरू नहीं कर सकती, इसलिए {} शुरू नहीं हो सकता। होस्ट पर Olo Agent Armada अपडेट करें।
 
-{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
-पूल सेवा असाइनमेंट की पुष्टि नहीं कर सकती, इसलिए {} शुरू नहीं हो सकता। पूल सेवा फिर से शुरू करें।
+{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.
+होस्ट पर Token Manager असाइनमेंट की पुष्टि नहीं कर सकता, इसलिए {} शुरू नहीं हो सकता। इसे फिर से शुरू करें।
 
-{} cannot start because the pool host cannot report ownership. Update the pool host.
-पूल सेवा असाइनमेंट नहीं बता सकती, इसलिए {} शुरू नहीं हो सकता। पूल सेवा अपडेट करें।
+{} cannot start because Token Manager on the host cannot report ownership. Update it.
+होस्ट पर Token Manager असाइनमेंट नहीं बता सकता, इसलिए {} शुरू नहीं हो सकता। इसे अपडेट करें।
 
 Restore pool.accounts
 pool.accounts बहाल करें
@@ -27766,11 +27847,8 @@ Restore status line
 Update Armada for Account Pool
 Account Pool के लिए Armada अपडेट करें
 
-Pool offline. Restart it.
-पूल ऑफ़लाइन है। फिर शुरू करें।
-
-Update the pool host
-पूल सेवा अपडेट करें
+Token Manager is offline. Restart it.
+Token Manager ऑफ़लाइन है। इसे फिर शुरू करें।
 
 Passwords couldn’t reopen the vault after the update.
 अपडेट के बाद Passwords तिजोरी दोबारा नहीं खोल सका।
@@ -27811,8 +27889,8 @@ Cannot open this port
 {} stopped forwarding port {} for {}.
 {0} ने {2} के लिए पोर्ट {1} फ़ॉरवर्ड करना बंद किया।
 
-Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
-1024 से 65535 के बीच ऐसा पोर्ट चुनें जिसका इस्तेमाल SSH, Armada या Token Pool नहीं कर रहे हैं।
+Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use.
+1024 से 65535 के बीच ऐसा पोर्ट चुनें जिसका इस्तेमाल SSH, Armada या Token Manager नहीं कर रहे हैं।
 
 This project already forwards that port to that person.
 इस प्रोजेक्ट में उस व्यक्ति के लिए यह पोर्ट पहले से फ़ॉरवर्ड हो रहा है।
@@ -30720,6 +30798,15 @@ Browser और सेवाएँ
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser पूछता है कि हर फ़ाइल कहाँ सहेजनी है। फ़ाइल पैनल आपके डाउनलोड फ़ोल्डर में खुलता है।
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Browser को ले जाने के लिए उसकी निजी विंडो और दूसरी प्रोफ़ाइलों की विंडो बंद करें।
+
+Browser can be moved once its private windows are closed.
+Browser को ले जाने के लिए उसकी निजी विंडो बंद करें।
+
+Browser can be moved once the windows of its other profiles are closed.
+Browser को ले जाने के लिए दूसरी प्रोफ़ाइलों की विंडो बंद करें।
+
 Browser cancelled the request because the window was not visible.
 विंडो दिखाई न देने के कारण Browser ने अनुरोध रद्द कर दिया।
 
@@ -30927,6 +31014,15 @@ DNS {} · कनेक्शन {} · प्रतीक्षा {} · प्�
 DOM
 DOM
 
+Dark Pages
+गहरे रंग वाले पेज
+
+Darken light pages when the desktop is dark
+डेस्कटॉप का रंग गहरा हो तो हल्के पेजों का रंग भी गहरा करें
+
+Darken This Site
+इस साइट का रंग गहरा करें
+
 Default camera
 डिफ़ॉल्ट कैमरा
 
@@ -31025,6 +31121,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 उच्च रिज़ॉल्यूशन · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+अगर रंग गहरा करने पर कोई साइट ठीक नहीं दिखती, तो Browser के दृश्य मेन्यू में “इस साइट का रंग गहरा करें” बंद करें। वह साइट इस सूची में दिखाई देगी।
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 कोई पेज इससे ज़्यादा मेमोरी ले तो Browser उसे रोक देता है। आप उसे फिर से लोड कर सकते हैं। सबसे ऊँची सीमा पर भी दूसरे ऐप के लिए जगह बचती है।
@@ -31125,6 +31224,9 @@ No renderer
 No saved account has a one-time code for this site.
 किसी भी सहेजे गए खाते में इस साइट के लिए एक बार का कोड नहीं है।
 
+No sites yet.
+अभी कोई साइट नहीं है।
+
 Node
 नोड
 
@@ -31211,6 +31313,9 @@ Page unavailable
 
 Pages
 पेज
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+जिन पेजों का अपना गहरा रूप है, वे उसी रूप में दिखते हैं। Browser बाकी पेजों का रंग गहरा करता है। फ़ोटो और वीडियो नहीं बदलते।
 
 Parent
 मूल
@@ -31451,6 +31556,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 साइट की अनुमतियाँ
+
+Sites left as they are
+बिना बदलाव के दिखने वाली साइटें
 
 Sleep Tab
 टैब सुलाएँ
@@ -32150,8 +32258,8 @@ Missing handoff
 Pinned account
 पिन किया गया खाता
 
-Pool disabled for this agent
-इस एजेंट के लिए पूल बंद है
+Token Manager is off for this agent
+इस एजेंट के लिए Token Manager बंद है
 
 Check program settings and API keys
 प्रोग्राम की सेटिंग और API कुंजियाँ जाँचें
@@ -33114,8 +33222,8 @@ Olo सबसे पुराने फ़्रेम और कार्रव
 Olo tells you when it fills a matching code and asks if the match is uncertain.
 सही कोड भरने पर Olo आपको बताता है और संदेह होने पर आपसे पूछता है।
 
-Olo uses the Codex accounts in Token Pool order.
-Olo, Token Pool के क्रम में Codex खातों का इस्तेमाल करता है।
+Olo uses the Codex accounts in Token Manager’s order.
+Olo, Token Manager के क्रम में Codex खातों का इस्तेमाल करता है।
 
 Other tasks
 अन्य काम
@@ -34888,3 +34996,806 @@ Switch Project…
 
 Status Views
 स्थिति के दृश्य
+
+{n} bytes
+one: {n} बाइट
+other: {n} बाइट
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Olo का कर्नेल मॉड्यूल (olo_gpu_pages) सक्रिय है। Intel का ग्राफ़िक्स ड्राइवर (xe) 2 MB के खाली ब्लॉक लेता है। वे न मिलें तो छोटे ब्लॉक लेता है। इसलिए चित्र बनाने के लिए किसी को इंतज़ार नहीं करना पड़ता। मॉड्यूल लोड होने के बाद ड्राइवर ने एक बार एक बड़ा ब्लॉक माँगा और कभी इंतज़ार नहीं किया।
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olo का कर्नेल मॉड्यूल (olo_gpu_pages) सक्रिय है। Intel का ग्राफ़िक्स ड्राइवर (xe) 2 MB के खाली ब्लॉक लेता है। वे न मिलें तो छोटे ब्लॉक लेता है। इसलिए चित्र बनाने के लिए किसी को इंतज़ार नहीं करना पड़ता। मॉड्यूल लोड होने के बाद ड्राइवर ने एक बार एक बड़ा ब्लॉक माँगा और कभी इंतज़ार नहीं किया। मॉड्यूल हाथ से लोड किया गया था। रीस्टार्ट के बाद यह सक्रिय नहीं रहेगा।
+
+{} of {n} items
+one: {n} आइटम में से {}
+other: {n} आइटम में से {}
+
+Broken Link
+टूटा हुआ लिंक
+
+Downloading, {}
+डाउनलोड हो रहा है, {}
+
+Executable
+निष्पादन योग्य फ़ाइल
+
+File Archive
+संग्रह
+
+File Downloading
+डाउनलोड हो रहा है
+
+Loading… {}
+लोड हो रहा है… {}
+
+Olo Settings Backup
+Olo सेटिंग का बैकअप
+
+PDF Document
+PDF दस्तावेज़
+
+Spreadsheet
+स्प्रेडशीट
+
+Word Document
+Word दस्तावेज़
+
+{} free
+{} खाली
+
+About Olo Agent Armada
+Olo Agent Armada का परिचय
+
+Active Projects Only
+सिर्फ़ सक्रिय प्रोजेक्ट
+
+Advanced
+उन्नत
+
+Back in Folder
+फ़ोल्डर में पीछे जाएँ
+
+Change Harness or Model
+प्रोग्राम या मॉडल बदलें
+
+Choose Attachment to Remove
+हटाने के लिए अटैचमेंट चुनें
+
+Choose Attachment to Remove…
+हटाने के लिए अटैचमेंट चुनें…
+
+Choose Host
+होस्ट चुनें
+
+Choose Host…
+होस्ट चुनें…
+
+Choose Leads
+प्रमुख चुनें
+
+Collapse Needs You
+अनुरोध समेटें
+
+Collapse Group
+समूह समेटें
+
+Colors…
+रंग…
+
+Effort…
+प्रयास…
+
+Expand Needs You
+अनुरोध फैलाएँ
+
+Expand or Collapse Needs You
+अनुरोध फैलाएँ या समेटें
+
+Filter History
+इतिहास फ़िल्टर करें
+
+Filter Options
+फ़िल्टर विकल्प
+
+Filter Options…
+फ़िल्टर विकल्प…
+
+Find Agents
+एजेंट खोजें
+
+Focus Agent Tree
+एजेंट ट्री पर फ़ोकस करें
+
+Focus Main View
+मुख्य दृश्य पर फ़ोकस करें
+
+Forward in Folder
+फ़ोल्डर में आगे जाएँ
+
+Import from Passwords
+Passwords से आयात करें
+
+Load Earlier Runs
+पिछले रन लोड करें
+
+New Terminal in Folder
+फ़ोल्डर में नया टर्मिनल
+
+New…
+नया…
+
+Next Lead
+अगला प्रमुख
+
+Open Screen
+स्क्रीन खोलें
+
+Play or Pause
+चलाएँ या थामें
+
+Previous Lead
+पिछला प्रमुख
+
+Project Folder
+प्रोजेक्ट फ़ोल्डर
+
+Refresh Folder
+फ़ोल्डर रीफ़्रेश करें
+
+Search History
+इतिहास में खोजें
+
+Section 1
+अनुभाग 1
+
+Section 2
+अनुभाग 2
+
+Section 3
+अनुभाग 3
+
+Section 4
+अनुभाग 4
+
+Send Key…
+कुंजी भेजें…
+
+Set Up New Host
+नया होस्ट सेट अप करें
+
+Set Up This Host Again
+इस होस्ट को फिर से सेट अप करें
+
+Show All Runs
+सभी रन दिखाएँ
+
+Show or Hide Runs
+रन दिखाएँ या छिपाएँ
+
+Stop Auto Answer
+अपने आप जवाब देना रोकें
+
+Switch Project
+प्रोजेक्ट बदलें
+
+Waiting on You
+आपकी प्रतीक्षा में
+
+Who’s Here…
+कौन यहाँ है…
+
+With Open Requests
+खुले अनुरोध वाले
+
+Clear Agent Filters
+एजेंट के फ़िल्टर हटाएँ
+
+Clear History Filters
+इतिहास के फ़िल्टर हटाएँ
+
+Clear Job Filters
+जॉब के फ़िल्टर हटाएँ
+
+Clear Screen Filters
+स्क्रीन के फ़िल्टर हटाएँ
+
+Show Stopped Agents
+रुके हुए एजेंट दिखाएँ
+
+Show Stopped Screens
+रुकी हुई स्क्रीन दिखाएँ
+
+Show Available Runs
+उपलब्ध रन दिखाएँ
+
+Playback Speed…
+प्लेबैक गति…
+
+Search History…
+इतिहास में खोजें…
+
+Filter History…
+इतिहास फ़िल्टर करें…
+
+Agent Screens isn’t installed.
+एजेंट स्क्रीन इंस्टॉल नहीं है।
+
+Couldn’t move to an agent screen
+एजेंट स्क्रीन पर नहीं ले जा सके
+
+Group All Windows
+सभी विंडो का समूह बनाएँ
+
+Ungroup All Windows
+सभी विंडो का समूह खोलें
+
+{} couldn’t find that window.
+{} को वह विंडो नहीं मिली।
+
+{} can’t move one window on its own. Move all its windows together.
+{} एक विंडो को अलग से नहीं खिसका सकता। इसकी सभी विंडो एक साथ खिसकाएँ।
+
+A copy of {} couldn’t start on the other screen.
+दूसरी स्क्रीन पर {} की कॉपी शुरू नहीं हो सकी।
+
+{} stays on this desktop.
+{} इसी डेस्कटॉप पर रहेगा।
+
+{} stays on this desktop. Move its windows one at a time.
+{} इसी डेस्कटॉप पर रहेगा। इसकी विंडो एक-एक करके खिसकाएँ।
+
+{} couldn’t restart on the other screen.
+दूसरी स्क्रीन पर {} फिर से शुरू नहीं हो सका।
+
+This app
+यह ऐप
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} को ऐसे नहीं खिसका सकते। ऐप बंद करके Deskbar से फिर खोलें।
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} ने जवाब नहीं दिया। फिर कोशिश करें या ऐप बंद करके दोबारा खोलें।
+
+Agent Screens couldn’t tell which app that window belongs to.
+एजेंट स्क्रीन पता नहीं लगा सका कि वह विंडो किस ऐप की है।
+
+{} refused the move and gave no reason.
+{} ने बिना कारण बताए खिसकने से इनकार कर दिया।
+
+{} needs a restart. After that you can move the window on its own.
+{} को फिर से शुरू करें। फिर आप विंडो को अलग से खिसका सकेंगे।
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} को एजेंट की स्क्रीन पर भेज दिया गया है, लेकिन ऐप ने वहाँ अभी तक कोई विंडो नहीं खोली है।
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} को डेस्कटॉप पर भेज दिया गया है, लेकिन ऐप ने वहाँ अभी तक कोई विंडो नहीं खोली है।
+
+Some windows stayed on the agent screen.
+कुछ विंडो एजेंट की स्क्रीन पर रह गईं।
+
+The windows couldn’t be moved.
+विंडो नहीं खिसकाई जा सकीं।
+
+Account Details
+खाते का विवरण
+
+Actions…
+कार्रवाइयाँ…
+
+Archive or Unarchive Activity
+गतिविधि संग्रह में डालें या निकालें
+
+Archive or Unarchive Jobs
+जॉब संग्रह में डालें या निकालें
+
+Choose Fleet Destination
+बेड़े का गंतव्य चुनें
+
+Choose Fleet Destination…
+बेड़े का गंतव्य चुनें…
+
+Collapse or Expand Pin
+पिन समेटें या फैलाएँ
+
+Copy Block
+ब्लॉक कॉपी करें
+
+Focus Menu Bar
+मेनू बार पर फ़ोकस करें
+
+Focus Pin Controls
+पिन के नियंत्रणों पर फ़ोकस करें
+
+Install Token Manager
+Token Manager इंस्टॉल करें
+
+Install or Customize Program
+प्रोग्राम इंस्टॉल या अनुकूलित करें
+
+Its Own Sign-In
+इसका अपना लॉगिन
+
+Open Activity File
+गतिविधि की फ़ाइल खोलें
+
+Open Picture
+चित्र खोलें
+
+Open Pin File
+पिन की फ़ाइल खोलें
+
+Open Selected Activity
+चुनी हुई गतिविधि खोलें
+
+Program…
+प्रोग्राम…
+
+Remove Files…
+फ़ाइलें हटाएँ…
+
+Review Notice
+सूचना देखें
+
+Review Notice…
+सूचना देखें…
+
+Save Activity File
+गतिविधि की फ़ाइल सहेजें
+
+Save All Activity Files
+गतिविधि की सभी फ़ाइलें सहेजें
+
+Save All Pin Files
+पिन की सभी फ़ाइलें सहेजें
+
+Save Log As
+लॉग इस नाम से सहेजें
+
+Save Pin File
+पिन की फ़ाइल सहेजें
+
+Scope…
+दायरा…
+
+Share Until Tomorrow
+कल तक साझा करें
+
+Share Until…
+इस समय तक साझा करें…
+
+Share for 1 Hour
+1 घंटे के लिए साझा करें
+
+Share for 15 Minutes
+15 मिनट के लिए साझा करें
+
+Share for 4 Hours
+4 घंटे के लिए साझा करें
+
+Share…
+साझा करें…
+
+Show Activity File in Folder
+गतिविधि की फ़ाइल फ़ोल्डर में दिखाएँ
+
+Show Holder
+धारक दिखाएँ
+
+Show Output
+आउटपुट दिखाएँ
+
+Show Pin File in Folder
+पिन की फ़ाइल फ़ोल्डर में दिखाएँ
+
+Show Selected Items
+चुने हुए आइटम दिखाएँ
+
+Sign In to Program
+प्रोग्राम में लॉगिन करें
+
+Sign-In Mode
+लॉगिन मोड
+
+Sign-In Mode…
+लॉगिन मोड…
+
+Sort by Column
+कॉलम के अनुसार क्रम लगाएँ
+
+Sort by Column…
+कॉलम के अनुसार क्रम लगाएँ…
+
+Start Token Manager
+Token Manager शुरू करें
+
+Stop Forwarding
+फ़ॉरवर्ड करना रोकें
+
+Stop Installing
+इंस्टॉल करना रोकें
+
+Try Installing Again…
+इंस्टॉल करने का फिर प्रयास करें…
+
+Retry Account Change
+खाता बदलने की फिर कोशिश करें
+
+Collapse Pin
+पिन समेटें
+
+Expand Pin
+पिन फैलाएँ
+
+Collapse Section
+खंड समेटें
+
+Expand Section
+खंड फैलाएँ
+
+Save All Files
+सभी फ़ाइलें सहेजें
+
+Open File
+फ़ाइल खोलें
+
+Show File in Folder
+फ़ाइल फ़ोल्डर में दिखाएँ
+
+Account Details…
+खाते का विवरण…
+
+Stop Agents and Jobs…
+एजेंट और जॉब रोकें…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Olo के सेटिंग और स्टेट फ़ोल्डर एक ही जगह ({}) हैं, इसलिए बैकअप उनकी फ़ाइलों में अंतर नहीं कर सकता। कोई फ़ाइल पढ़ी या लिखी नहीं गई।
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Olo के सेटिंग और स्टेट फ़ोल्डर आपस में मिलते हैं ({}, {} के भीतर है), इसलिए बैकअप उनकी फ़ाइलों में अंतर नहीं कर सकता। कोई फ़ाइल पढ़ी या लिखी नहीं गई।
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+दो रास्ते एक ही सुरक्षित फ़ाइल या फ़ोल्डर तक जाते हैं ({} और {} एक ही हैं), इसलिए बैकअप उनमें अंतर नहीं कर सकता। कुछ भी लिखा नहीं गया।
+
+“{}” can’t be saved here with its styles.
+“{}” को उसकी शैलियों के साथ यहाँ सहेजा नहीं जा सकता।
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+यह डिस्क दस्तावेज़ के फ़ॉन्ट, रंग और चित्र नहीं रख सकती, इसलिए कुछ भी सहेजा नहीं गया। इन्हें बनाए रखने के लिए OpenDocument जैसे फ़ॉर्मैट के लिए फ़ाइल ▸ निर्यात करें चुनें, या दस्तावेज़ को किसी दूसरी डिस्क पर सहेजें।
+
+The styles of “{}” couldn’t be read.
+“{}” की शैलियाँ पढ़ी नहीं जा सकीं।
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+वे अधूरी या क्षतिग्रस्त हैं, इसलिए दस्तावेज़ सादे टेक्स्ट के रूप में दिखाया जा रहा है और यहाँ बदला नहीं जा सकता। इस पर काम करने के लिए फ़ाइल ▸ इस नाम से सहेजें… चुनकर एक प्रति सहेजें।
+
+Styles unreadable
+शैलियाँ पठनीय नहीं
+
+Browser couldn’t save the change for this site.
+Browser इस साइट के लिए बदलाव सहेज नहीं सका।
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser अभी साइट सूची बदल रहा है। साइट सूची में ही है। थोड़ी देर में फिर कोशिश करें।
+
+Preferences couldn’t remove this site.
+वरीयताएँ यह साइट हटा नहीं सकीं।
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+वरीयताएँ या Browser की दूसरी कॉपी अभी साइट सूची बदल रही है। साइट पहले जैसी ही है। थोड़ी देर में फिर कोशिश करें।
+
+The site list couldn’t be written to disk. The site stays as it was.
+साइट सूची डिस्क पर लिखी नहीं जा सकी। साइट पहले जैसी ही है।
+
+The site list couldn’t be written to disk. The site stays in the list.
+साइट सूची डिस्क पर लिखी नहीं जा सकी। साइट सूची में ही है।
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+बैकअप पहले “{}” की कॉपी नहीं सहेज सका। कुछ भी नहीं बदला गया, क्योंकि आयात को पहले जैसा नहीं किया जा सकता था।
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+लॉगिन कीरिंग: इस बैकअप में मौजूद इसकी अपनी फ़ाइलें आयात नहीं की गईं, इसलिए इस कंप्यूटर का लॉगिन कीरिंग जैसा है वैसा ही रहता है। पासवर्ड से सुरक्षित बैकअप अब भी कीरिंग के ज़रिए Olo के अपने पासवर्ड और लॉगिन आयात करते हैं।
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: बैकअप पहले लॉगिन कीरिंग से कॉपी नहीं सहेज सका। कुछ भी नहीं बदला गया, क्योंकि आयात को पहले जैसा नहीं किया जा सकता था।
+
+Another import is already running. Wait for it to finish, then try again.
+एक और आयात पहले से चल रहा है। इसके पूरा होने का इंतज़ार करें, फिर दोबारा कोशिश करें।
+
+Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Token Manager: बैकअप यहाँ इसकी कम से कम एक स्थानीय फ़ाइल के बिना इस कंप्यूटर की कुंजी बदलने को पहले जैसा नहीं कर सकता। कुछ भी नहीं बदला गया। पहले स्थानीय फ़ाइलें पुनर्स्थापित करें, या Token Manager को अचयनित छोड़ दें।
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: लॉगिन कीरिंग में लिखना विफल रहा, और बैकअप यह जाँच नहीं सका कि मान बदला है या नहीं। पहले जैसी स्थिति वापस लाने के लिए “{}” आयात करें।
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: लॉगिन कीरिंग में लिखना विफल रहा, और बैकअप यह जाँच नहीं सका कि मान सहेजा गया या नहीं। लॉगिन कीरिंग के जवाब देने पर बैकअप को फिर से आयात करें।
+
+Tokens
+टोकन
+
+Token Manager: left as it is here.
+Token Manager: यहाँ कोई बदलाव नहीं हुआ।
+
+Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).
+Token Manager: यहाँ कोई बदलाव नहीं हुआ, क्योंकि इसकी कुंजी लॉगिन कीरिंग में नहीं रखी जा सकी ({})।
+
+Token Manager: “{}” couldn’t be written: {}
+Token Manager: “{}” नहीं लिख सके: {}
+
+Token Manager: “{}” couldn’t be taken away: {}
+Token Manager: “{}” नहीं हटा सके: {}
+
+This sign-in belongs to Token Manager and won’t disturb your other sessions.
+यह लॉगिन Token Manager का है और आपके अन्य सत्रों में बाधा नहीं डालेगा।
+
+This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+यह लॉगिन {} पर Token Manager का है और आपके अन्य सत्रों में बाधा नहीं डालेगा।
+
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit अभी दस्तावेज़ को पढ़ या सहेज रहा था, इसलिए प्रति सहेजी नहीं गई।
+
+The document closed before the copy could be saved.
+प्रति सहेजे जाने से पहले दस्तावेज़ बंद हो गया।
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+दस्तावेज़ की फ़ाइल पढ़ी नहीं जा सकी, इसलिए प्रति सहेजी नहीं गई।
+
+The document’s file couldn’t be read, so nothing was exported.
+दस्तावेज़ की फ़ाइल पढ़ी नहीं जा सकी, इसलिए कुछ भी निर्यात नहीं हुआ।
+
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit अभी दस्तावेज़ पढ़ रहा था या उसकी विंडो बंद हो गई, इसलिए कुछ भी निर्यात नहीं हुआ।
+
+Import stopped part-way
+आयात बीच में रुक गया
+
+Import stopped part-way.
+आयात बीच में रुक गया।
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+जब बैकअप Token Manager की फ़ाइलें लिख रहा था, तब लॉगिन कीरिंग में Token Manager की कुंजी बदल गई।
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+बैकअप द्वारा Token Manager की फ़ाइलें लिखने के बाद लॉगिन कीरिंग में Token Manager की कुंजी मौजूद नहीं थी।
+
+Token Manager’s accounts here are the backup’s.
+यहाँ Token Manager के खाते बैकअप के हैं।
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+यहाँ Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प बैकअप के हैं।
+
+Token Manager’s key in the login keyring here is the backup’s.
+यहाँ लॉगिन कीरिंग में Token Manager की कुंजी बैकअप की है।
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+यहाँ Token Manager के खाते, Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प बैकअप के हैं।
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+यहाँ Token Manager के खाते और लॉगिन कीरिंग में उसकी कुंजी बैकअप के हैं।
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+यहाँ Token Manager के Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी बैकअप के हैं।
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+यहाँ Token Manager के खाते, Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी बैकअप के हैं।
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+बैकअप पुष्टि नहीं कर सका कि Token Manager की कुंजी सहेजी गई या नहीं।
+
+Token Manager’s accounts aren’t here, and the backup has none.
+Token Manager के खाते यहाँ नहीं हैं, और बैकअप में कोई नहीं है।
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प यहाँ नहीं हैं, और बैकअप में कोई नहीं है।
+
+Token Manager’s accounts are missing.
+Token Manager के खाते मौजूद नहीं हैं।
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प मौजूद नहीं हैं।
+
+Token Manager’s key is missing from the login keyring.
+लॉगिन कीरिंग में Token Manager की कुंजी मौजूद नहीं है।
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager के खाते, Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प मौजूद नहीं हैं।
+
+Token Manager’s accounts and its key in the login keyring are missing.
+Token Manager के खाते और लॉगिन कीरिंग में उसकी कुंजी मौजूद नहीं हैं।
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager के Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी मौजूद नहीं हैं।
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager के खाते, Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी मौजूद नहीं हैं।
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के खाते में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+बैकअप ने लॉगिन कीरिंग में Token Manager की कुंजी में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उसे वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के खाते, Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के खाते और लॉगिन कीरिंग में उसकी कुंजी में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के खाते, Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup couldn’t check Token Manager’s accounts.
+बैकअप Token Manager के खाते की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+बैकअप Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+बैकअप लॉगिन कीरिंग में Token Manager की कुंजी की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+बैकअप Token Manager के खाते, Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+बैकअप Token Manager के खाते और लॉगिन कीरिंग में उसकी कुंजी की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+बैकअप Token Manager के Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+बैकअप Token Manager के खाते, Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी की जाँच नहीं कर सका।
+
+The rest of Token Manager is as it was.
+Token Manager का बाकी हिस्सा पहले जैसा ही है।
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager किसी दूसरे सेट की कुंजी से खाते नहीं खोल सकता।
+
+Token Manager’s saved Antigravity accounts came in paused.
+Token Manager के सहेजे गए Antigravity खाते रुके हुए आए हैं।
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager अगली बार खोलने पर अपने खाते रोक देगा। उन्हें Token Manager में चालू करें।
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager अगली बार खोलने पर अपने सहेजे गए Antigravity खाते रोक देगा।
+
+1 of the backup’s files was already written here.
+बैकअप की 1 फ़ाइल यहाँ पहले ही लिखी जा चुकी थी।
+
+{} of the backup’s files were already written here.
+बैकअप की {} फ़ाइलें यहाँ पहले ही लिखी जा चुकी थीं।
+
+It was new here.
+यह यहाँ नई थी।
+
+All of them were new here.
+वे सभी यहाँ नई थीं।
+
+1 of them was new here.
+उनमें से 1 यहाँ नई थी।
+
+{} of them were new here.
+उनमें से {} यहाँ नई थीं।
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+बैकअप की डेस्कटॉप सेटिंग्स डिस्क पर सहेजी गई हैं, और चल रहा डेस्कटॉप उन पर अपनी सेटिंग्स सहेज सकता है।
+
+A backup made before the import is saved in “{}”.
+आयात से पहले बनाया गया एक बैकअप “{}” में सहेजा गया है।
+
+Import it to put Token Manager back as it was.
+Token Manager को पहले जैसा करने के लिए उसे आयात करें।
+
+Import it to put back the file that was replaced.
+बदली गई फ़ाइल को वापस लाने के लिए उसे आयात करें।
+
+Import it to put back the {} files that were replaced.
+बदली गई {} फ़ाइलों को वापस लाने के लिए उसे आयात करें।
+
+Import it to put back Token Manager and the file that was replaced.
+Token Manager और बदली गई फ़ाइल को वापस लाने के लिए उसे आयात करें।
+
+Import it to put back Token Manager and the {} files that were replaced.
+Token Manager और बदली गई {} फ़ाइलों को वापस लाने के लिए उसे आयात करें।
+
+The file that was new here stays.
+जो फ़ाइल यहाँ नई थी, वह यहीं रहेगी।
+
+The files that were new here stay.
+जो फ़ाइलें यहाँ नई थीं, वे यहीं रहेंगी।
+
+Import “{}” again once the file can be written.
+फ़ाइल लिखे जाने लायक होने पर “{}” को फिर से आयात करें।
+
+Import “{}” again once the file can be removed.
+फ़ाइल हटाए जाने लायक होने पर “{}” को फिर से आयात करें।
+
+Import “{}” again once the login keyring answers.
+लॉगिन कीरिंग के जवाब देने पर “{}” को फिर से आयात करें।
+
+Or import “{}” again once the file can be written.
+या फ़ाइल लिखे जाने लायक होने पर “{}” को फिर से आयात करें।
+
+Or import “{}” again once the file can be removed.
+या फ़ाइल हटाए जाने लायक होने पर “{}” को फिर से आयात करें।
+
+Or import “{}” again once the login keyring answers.
+या लॉगिन कीरिंग के जवाब देने पर “{}” को फिर से आयात करें।
+
+Import “{}” again.
+“{}” को फिर से आयात करें।
+
+Or import “{}” again.
+या “{}” को फिर से आयात करें।
+
+Backup couldn’t lock Token Manager’s files: {}
+बैकअप Token Manager की फ़ाइलों को लॉक नहीं कर सका: {}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager: “{}” कोई सामान्य फ़ाइल नहीं है जिसे बैकअप पढ़ सके।
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+बैकअप के काम करते समय Token Manager की फ़ाइलें बदल गईं। बैकअप को फिर से आयात करें।
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager: यहाँ कोई बदलाव नहीं हुआ, क्योंकि जाँच के समय लॉगिन कीरिंग में बैकअप की कुंजी पहले से मौजूद थी।
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager: यहाँ कोई बदलाव नहीं हुआ, क्योंकि जाँच के समय लॉगिन कीरिंग में कोई दूसरी कुंजी थी।
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager: यहाँ कोई बदलाव नहीं हुआ, क्योंकि जाँच के समय लॉगिन कीरिंग में इसकी पिछली कुंजी नहीं थी।
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager: यहाँ कोई बदलाव नहीं हुआ, क्योंकि लॉगिन कीरिंग पढ़ा नहीं जा सका।
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+बैकअप द्वारा Token Manager की फ़ाइलें लिखने के बाद लॉगिन कीरिंग पढ़ा नहीं जा सका।
+
+The login keyring reported an error while saving Token Manager’s key.
+Token Manager की कुंजी सहेजते समय लॉगिन कीरिंग ने एक त्रुटि की सूचना दी।
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+यदि Token Manager चल रहा है, तो वह अगली बार सहेजने के बजाय अपनी फ़ाइलें फिर से लोड करेगा। आखिरी बार सहेजने के बाद नवीनीकृत खाते में फिर से साइन इन करना पड़ सकता है।
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+बैकअप यह नहीं जाँच सका कि Token Manager अपने खाते रोकेगा या किसी खाते में फिर से साइन इन करने को कहेगा।
+
+Import it to put back Token Manager’s files and key.
+Token Manager की फ़ाइलें और कुंजी वापस लाने के लिए उसे आयात करें।
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager अगली बार खुलने पर अपने खाते फिर भी रोक सकता है। उन्हें वहीं चालू करें।
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager अगली बार खुलने पर अपने सहेजे गए Antigravity खाते फिर भी रोक सकता है।
+
+The login keyring isn’t running.
+लॉगिन कीरिंग चल नहीं रहा है।
+
+The login keyring is locked.
+लॉगिन कीरिंग लॉक है।
+
+The login keyring didn’t answer.
+लॉगिन कीरिंग ने जवाब नहीं दिया।
+
+There is no login keyring.
+कोई लॉगिन कीरिंग उपलब्ध नहीं है।
+
+The login keyring reported an error.
+लॉगिन कीरिंग ने एक त्रुटि की सूचना दी।
+
+Backup couldn’t read your passwords and sign-ins. {}
+बैकअप आपके पासवर्ड और साइन इन नहीं पढ़ सका। {}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}: सहेजा नहीं जा सका। {} लॉगिन कीरिंग तैयार होने पर बैकअप को फिर से आयात करें।

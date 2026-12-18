@@ -1,4 +1,4 @@
-//! Token Pool as a separate sign-in's launcher (`olo-pool-sign-in DIR`,
+//! Token Manager as a separate sign-in's launcher (`olo-pool-sign-in DIR`,
 //! what Terminal runs: `olo_token_pool::signin::run`): the built program,
 //! started by that name, runs what the pool prepared in the sign-in's
 //! directory with its environment set natively (no `/usr/bin/env`, nothing
@@ -158,5 +158,5 @@ fn the_launcher_becomes_its_client_and_runs_only_a_prepared_sign_in() {
     std::fs::remove_file(dir.join(".ended")).unwrap();
     let out = launcher(&dir).output().unwrap();
     assert_eq!(out.status.code(), Some(127));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("isn’t a sign-in Token Pool began"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("isn’t a sign-in Token Manager began"), "{}", String::from_utf8_lossy(&out.stderr));
 }

@@ -1,5 +1,5 @@
-//! A far host's Token Pool, as Olo Rex Client shows and manages it: the
-//! Token Pool app's own window of that host and everything it does there
+//! A far host's Token Manager, as Olo Rex Client shows and manages it: the
+//! Token Manager app's own window of that host and everything it does there
 //! (`olo_pool_ui::remote`, which Olo Agent Armada uses for its hosts
 //! too), reached over the host's SSH connection as Rex has it
 //! ([`Reach`]: `SshSessionPool`; nothing of it is typed into a pane).
@@ -100,7 +100,7 @@ pub async fn move_accounts(from: &Reach, from_name: &str, to: &Reach, to_key: &s
     remote::move_accounts(from, from_name, to, to_key, to_name, only).await
 }
 
-/// Host `key`'s Token Pool window opened (or brought forward).
+/// Host `key`'s Token Manager window opened (or brought forward).
 pub fn open(hub: &Arc<RexHub>, key: &str) {
     let Some((reach, name)) = reach(hub, key) else { return };
     let (told, host) = (hub.clone(), key.to_owned());

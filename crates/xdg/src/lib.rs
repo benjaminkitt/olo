@@ -612,7 +612,7 @@ pub fn onepassword_agent_socket() -> Option<PathBuf> {
 /// shared, AirPlay's plays): `$XDG_RUNTIME_DIR/olo-state/`, made as it's
 /// asked for. A folder of its own, quiet: something waiting for one of
 /// these to come watches its folder, and a watch of the runtime folder
-/// itself wakes for every change in it (Token Pool's meters and the
+/// itself wakes for every change in it (Token Manager's meters and the
 /// supervisor's state several times a second: Deskbar woke 5 times a
 /// second idle so, 2026-11-15).
 pub fn state_runtime_dir() -> std::path::PathBuf {

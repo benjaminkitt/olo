@@ -273,6 +273,7 @@ impl QuickLook {
         // Dragging the picture out where it doesn't pan: the file.
         let me = cx.view_ref();
         preview.update(cx, |p, cx| {
+            p.quick_look(cx);
             p.image_view().update(cx, move |v, _| {
                 v.on_drag_out(move |cx| {
                     me.update(cx, |q, cx| {
@@ -520,9 +521,30 @@ impl QuickLook {
         if text {
             edit = edit.item("Select All", "select-all").key("a").separator().find_items(finding);
         }
-        vec![edit]
+        let preview = self.preview.read(cx);
+        if preview.shows_picture() {
+            vec![edit, preview.image_view().read(cx).zoom_menu()]
+        } else if let Some(size) = preview.plain_text_size() {
+            let view = Menu::new("View")
+                .item("Bigger Text", "bigger")
+                .key("=")
+                .enabled(size < MAX_TEXT)
+                .item("Smaller Text", "smaller")
+                .key("-")
+                .enabled(size > MIN_TEXT)
+                .separator()
+                .item("Default Text Size", "default-size")
+                .key("0")
+                .checked(size == style::MONO_SIZE);
+            vec![edit, view]
+        } else {
+            vec![edit]
+        }
     }
 }
+
+const MIN_TEXT: f32 = 8.0;
+const MAX_TEXT: f32 = 48.0;
 
 impl View for QuickLook {
     type Message = QuickMsg;
@@ -599,6 +621,18 @@ impl View for QuickLook {
                     crate::copy_clip(olo_kit_base::clipboard::files(std::slice::from_ref(&self.entry.path), false));
                 }
             }
+            "zoom-in" | "zoom-out" | "zoom-100" | "zoom-fit" if self.preview.read(cx).shows_picture() => {
+                self.preview.update(cx, |p, cx| p.image_view().update(cx, |v, cx| v.zoom_command(command, cx)));
+            }
+            "bigger" | "smaller" | "default-size" => {
+                let Some(size) = self.preview.read(cx).plain_text_size() else { return false };
+                let to = match command {
+                    "bigger" => (size + 1.0).min(MAX_TEXT),
+                    "smaller" => (size - 1.0).max(MIN_TEXT),
+                    _ => style::MONO_SIZE,
+                };
+                self.preview.update(cx, |p, cx| p.size_text(to, cx));
+            }
             "select-all" => self.preview.update(cx, |p, cx| p.select_all(cx)),
             "find" => {
                 // (Its window is as wide as what it shows: wide enough
@@ -645,6 +679,13 @@ impl View for QuickLook {
             None if self.busy() => "Rotating…".into(),
             None => self.preview.read(cx).note(),
         };
+        let preview = self.preview.read(cx);
+        let percent = if preview.shows_picture() {
+            let image = preview.image_view().read(cx);
+            (!image.fitted()).then(|| format!(" · {}", image.percent()))
+        } else {
+            None
+        };
         let icon = items::icon_of(&self.entry).to_owned();
         let info = canvas(move |g, b| {
             let p = theme::palette();
@@ -653,6 +694,16 @@ impl View for QuickLook {
             icons::paint(g, r, &icon);
             let x = r.right() + px(m::MARK_GAP);
             let note_ink = style::c(olo_theme::readable(mix(p.panel_text, p.panel_background, 0.38), p.panel_background, 4.8));
+            // Keep the zoom visible when a long note needs an ellipsis.
+            let font = style::ui_font(FontWeight::NORMAL);
+            let note = match &percent {
+                Some(suffix) => {
+                    let space = b.right() - x - style::text_width(suffix.clone(), style::PLAIN_SIZE, font.clone());
+                    let start = style::fit(g, note.clone().into(), style::PLAIN_SIZE, &font, space.max(px(0.0)));
+                    format!("{start}{suffix}")
+                }
+                None => note.clone(),
+            };
             let at = style::label_fit(g, x, b.center().y, Align::Left, note.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), note_ink, (b.right() - x).max(px(0.0)));
             olo_kit::agent::record(g, olo_kit::agent::Node::label(note.clone(), at));
         })
@@ -678,7 +729,9 @@ impl View for QuickLook {
         let mut buttons = div().flex().flex_row().items_center().gap(px(m::SPACING));
         if rotate {
             let mut rot = div().flex().flex_row().items_center().gap(px(m::TIGHT));
-            for (right, tip) in [(false, "Rotate Left (⌘L)"), (true, "Rotate Right (⌘R)")] {
+            for (right, label, key) in [(false, "Rotate Left", "l"), (true, "Rotate Right", "r")] {
+                let key = olo_kit::keys::Shortcut::command(olo_kit::keys::evdev(key)).label();
+                let tip = format!("{} ({key})", olo_kit::words::of_text(label));
                 rot = rot.child(olo_kit::tip::on(
                     div()
                         .relative()
@@ -752,7 +805,24 @@ impl View for QuickLook {
             .flex_col()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|q: &mut QuickLook, e: &KeyDownEvent, cx| q.key_down(e, cx)))
-            .child(div().flex_1().min_h_0().relative().child(&self.preview))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|q: &mut Self, e: &MouseDownEvent, cx| {
+                            let p = q.preview.read(cx);
+                            if p.shows_picture() {
+                                let mut menu = p.image_view().read(cx).zoom_menu();
+                                olo_kit::menu::resolve(std::slice::from_mut(&mut menu), false);
+                                olo_kit::menu::context_menu(cx, menu, e.position, olo_kit::menu::on_command);
+                            }
+                        }),
+                    )
+                    .child(&self.preview),
+            )
             .child(footer)
             .into_any_element()
     }
@@ -832,6 +902,38 @@ mod tests {
             launcher: None,
             shown: Shown::default(),
         }
+    }
+
+    #[test]
+    fn quick_look_never_enlarges_on_zoom_out_and_fits_the_next_file() {
+        use olo_preview::{Bitmap, Body};
+        let _lint = olo_kit::lint::Lint::new();
+        let sample = |name: &str| item(&entry(name, name, false, 1));
+        let picture = || Body::Image { image: Arc::new(Bitmap::from_rgba_premultiplied([3200, 1], vec![255; 3200 * 4])), full: [20000.0, 6.0], note: String::new() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Quick Look", 400.0, 300.0), move |cx| {
+            let mut v = PreviewView::new_pending(sample("first.png"), 1, false, cx);
+            v.quick_look(cx);
+            v.show_body(1, picture(), cx);
+            v
+        });
+        let nodes = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        assert!(nodes.iter().any(|n| n.role == "Image" && n.value.as_deref() == Some("2% (fit)")));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |v, cx| {
+            let first = v.image_view().update(cx, |view, cx| {
+                let dimmed = !view.zoom_menu().find_action("zoom-out").unwrap().enabled;
+                view.zoom_command("zoom-out", cx);
+                let stayed = view.fitted();
+                view.zoom_command("zoom-in", cx);
+                (dimmed, stayed, view.scale())
+            });
+            v.begin_pending(sample("next.png"), 2, cx);
+            v.show_body(2, picture(), cx);
+            let _ = tx.send((first, v.image_view().read(cx).fitted()));
+        });
+        let result = rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
+        window.close();
+        assert_eq!(result, ((true, true, 0.05), true));
     }
 
     #[test]

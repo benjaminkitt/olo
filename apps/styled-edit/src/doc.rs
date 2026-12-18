@@ -8,8 +8,10 @@
 
 use std::{
     cell::Cell,
+    fs::File,
+    io::{self, Read, Write},
     ops::Range,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -450,13 +452,7 @@ impl Doc {
     pub fn with_paras(text: String, runs: Option<Vec<Run>>, paras: Option<Vec<Para>>) -> Doc {
         let mut runs = runs.unwrap_or_default();
         // Styles that don't fit the text (edited elsewhere) are dropped.
-        let fits = runs.iter().map(|r| r.len).sum::<usize>() == text.len() && {
-            let mut pos = 0;
-            runs.iter().all(|r| {
-                pos += r.len;
-                text.is_char_boundary(pos)
-            })
-        };
+        let fits = runs.iter().try_fold(0usize, |pos, run| pos.checked_add(run.len).filter(|&end| text.is_char_boundary(end))) == Some(text.len());
         if !fits {
             runs = vec![Run { len: text.len(), style: Style::default() }];
         }
@@ -1202,6 +1198,11 @@ pub fn find_all(hay: &str, needle: &str, case: bool) -> Vec<Range<usize>> {
 
 // ---- files ----------------------------------------------------------------
 
+mod attributes;
+pub use attributes::style_error;
+#[cfg(test)]
+pub use attributes::testing;
+
 const ATTR_STYLES: &str = "user.olo.styles";
 const ATTR_ALIGN: &str = "user.olo.alignment";
 const ATTR_WRAP: &str = "user.olo.wrap";
@@ -1220,105 +1221,178 @@ pub struct Loaded {
     pub latin1: bool,
     /// We may not write it.
     pub read_only: bool,
+    pub styles_unreadable: bool,
 }
 
-/// Attribute `name`, or what it was called before the rename (Tabula:
-/// `user.tabula.…`) on a file last saved then.
-fn get_attr(path: &Path, name: &str) -> Option<Vec<u8>> {
-    attr(path, name).or_else(|| attr(path, &name.replacen("user.olo.", "user.tabula.", 1)))
+#[derive(Default)]
+struct Formatting {
+    runs: Option<Vec<Run>>,
+    paras: Option<Vec<Para>>,
+    align: Align,
+    wrap: Option<bool>,
+    page: Option<Page>,
 }
 
-fn attr(path: &Path, name: &str) -> Option<Vec<u8>> {
-    use std::os::unix::ffi::OsStrExt;
-    let p = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    let n = std::ffi::CString::new(name).ok()?;
-    // SAFETY: valid C strings; a null buffer asks for the size.
-    let size = unsafe { libc::getxattr(p.as_ptr(), n.as_ptr(), std::ptr::null_mut(), 0) };
-    if size <= 0 {
-        return None;
-    }
-    let mut buf = vec![0u8; size as usize];
-    // SAFETY: buf has room for `size` bytes.
-    let got = unsafe { libc::getxattr(p.as_ptr(), n.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
-    (got >= 0).then(|| {
-        buf.truncate(got as usize);
-        buf
+fn formatting(file: &File) -> io::Result<Formatting> {
+    use attributes::get;
+    let names = attributes::names(file)?;
+    Ok(Formatting {
+        runs: get(file, &names, ATTR_STYLES)?,
+        paras: get(file, &names, ATTR_PARAS)?,
+        align: get(file, &names, ATTR_ALIGN)?.unwrap_or_default(),
+        wrap: get(file, &names, ATTR_WRAP)?,
+        page: get(file, &names, ATTR_PAGE)?,
     })
 }
 
-fn set_attr(path: &Path, name: &str, value: &[u8]) {
-    use std::os::unix::ffi::OsStrExt;
-    let (Ok(p), Ok(n)) = (std::ffi::CString::new(path.as_os_str().as_bytes()), std::ffi::CString::new(name)) else {
-        return;
+pub fn styles_unreadable(path: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = match File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        result => result?,
     };
-    // SAFETY: valid C strings and buffer. Failure (a filesystem without
-    // user attributes) just loses the styles.
-    unsafe { libc::setxattr(p.as_ptr(), n.as_ptr(), value.as_ptr().cast(), value.len(), 0) };
+    if !file.metadata()?.is_file() {
+        return Ok(false);
+    }
+    match formatting(&file) {
+        Ok(_) => Ok(false),
+        Err(e) if e.raw_os_error().is_some() => Err(e),
+        Err(_) => Ok(true),
+    }
 }
 
-/// Read a file (on a worker thread).
-pub fn load(path: &Path) -> Result<Loaded, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+/// Read a file (on a worker thread). An error keeps its kind: a file
+/// that isn't there is a new document, and any other failure is a file
+/// that couldn't be opened.
+pub fn load(path: &Path) -> io::Result<Loaded> {
+    let mut file = File::open(path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
     let (text, latin1) = match String::from_utf8(bytes) {
         Ok(t) => (t, false),
         Err(e) => (e.into_bytes().iter().map(|&b| b as char).collect(), true),
     };
-    let mut runs = get_attr(path, ATTR_STYLES).and_then(|v| serde_json::from_slice::<Vec<Run>>(&v).ok());
+    let styles = formatting(&file);
+    let styles_unreadable = styles.is_err();
+    let Formatting { mut runs, paras, align, wrap, page } = styles.unwrap_or_default();
+    let wrap = wrap.unwrap_or(true);
     if let Some(runs) = &mut runs {
         crate::pictures::absolute(runs, path);
     }
-    let paras = get_attr(path, ATTR_PARAS).and_then(|v| serde_json::from_slice::<Vec<Para>>(&v).ok());
-    let align = get_attr(path, ATTR_ALIGN).and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default();
-    let wrap = get_attr(path, ATTR_WRAP).is_none_or(|v| v != b"false");
-    let page = get_attr(path, ATTR_PAGE).and_then(|v| serde_json::from_slice(&v).ok());
     let read_only = {
         use std::os::unix::ffi::OsStrExt;
         std::ffi::CString::new(path.as_os_str().as_bytes())
             // SAFETY: a valid C string.
             .is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) } != 0)
     };
-    Ok(Loaded { text, runs: if latin1 { None } else { runs }, paras: if latin1 { None } else { paras }, align, wrap, page, latin1, read_only })
+    Ok(Loaded { text, runs: if latin1 { None } else { runs }, paras: if latin1 { None } else { paras }, align, wrap, page, latin1, read_only, styles_unreadable })
+}
+
+fn styles(file: &File, path: &Path, runs: &[Run], paras: &[Para], align: Align, wrap: bool, page: Option<&Page>) -> io::Result<()> {
+    let mut values = Vec::new();
+    let plain = runs.len() <= 1 && runs.first().is_none_or(|r| r.style == Style::default());
+    if !plain {
+        values.push((ATTR_STYLES, serde_json::to_vec(&crate::pictures::settle(runs, path))?));
+    }
+    if align != Align::Left {
+        values.push((ATTR_ALIGN, serde_json::to_vec(&align)?));
+    }
+    if paras.iter().any(|p| *p != Para::default()) {
+        values.push((ATTR_PARAS, serde_json::to_vec(paras)?));
+    }
+    if !wrap {
+        values.push((ATTR_WRAP, b"false".to_vec()));
+    }
+    if let Some(page) = page {
+        values.push((ATTR_PAGE, serde_json::to_vec(page)?));
+    }
+    attributes::set(file, &values)
+}
+
+struct Draft {
+    path: PathBuf,
+    file: File,
+    published: bool,
+}
+
+impl Draft {
+    fn create(path: PathBuf, mode: u32) -> io::Result<Self> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let file = File::options().write(true).create_new(true).mode(mode).open(&path)?;
+        Ok(Self { path, file, published: false })
+    }
+
+    // A crash can leave a hidden .olo-*.saving file, so each save takes a fresh name.
+    fn sibling(path: &Path, mode: u32) -> io::Result<Self> {
+        loop {
+            let mut bytes = [0; 16];
+            getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+            let tmp = path.with_file_name(format!(".olo-{:032x}.saving", u128::from_ne_bytes(bytes)));
+            match Self::create(tmp, mode) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                other => return other,
+            }
+        }
+    }
+
+    fn in_place(&self) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        match (self.file.metadata(), std::fs::symlink_metadata(&self.path)) {
+            (Ok(open), Ok(named)) => open.dev() == named.dev() && open.ino() == named.ino(),
+            _ => false,
+        }
+    }
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        if !self.published && self.in_place() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
 }
 
 /// Write a file whole (beside it, then renamed over it, keeping its
 /// permissions), styles in its attributes. On a worker thread.
-pub fn save(path: &Path, text: &str, runs: &[Run], paras: &[Para], align: Align, wrap: bool, page: Option<&Page>) -> Result<(), String> {
-    let dir = path.parent().ok_or("no folder")?;
-    let name = path.file_name().ok_or("no name")?.to_string_lossy();
-    let tmp = dir.join(format!(".{name}.saving"));
-    let res = (|| {
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        if let Ok(meta) = std::fs::metadata(path) {
-            let _ = std::fs::set_permissions(&tmp, meta.permissions());
-        }
-        // Plain text needs no styles attribute.
-        let plain = runs.len() <= 1 && runs.first().is_none_or(|r| r.style == Style::default());
-        if !plain {
-            set_attr(&tmp, ATTR_STYLES, &serde_json::to_vec(&crate::pictures::settle(runs, path)).unwrap_or_default());
-        }
-        if align != Align::Left {
-            set_attr(&tmp, ATTR_ALIGN, &serde_json::to_vec(&align).unwrap_or_default());
-        }
-        if paras.iter().any(|p| *p != Para::default()) {
-            set_attr(&tmp, ATTR_PARAS, &serde_json::to_vec(paras).unwrap_or_default());
-        }
-        if !wrap {
-            set_attr(&tmp, ATTR_WRAP, b"false");
-        }
-        if let Some(page) = page {
-            set_attr(&tmp, ATTR_PAGE, &serde_json::to_vec(page).unwrap_or_default());
-        }
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
-    })();
-    if res.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+pub fn save(path: &Path, text: &str, runs: &[Run], paras: &[Para], align: Align, wrap: bool, page: Option<&Page>) -> io::Result<()> {
+    save_as(path, text, |file| styles(file, path, runs, paras, align, wrap, page))
+}
+
+fn save_as(path: &Path, text: &str, attributes: impl FnOnce(&File) -> io::Result<()>) -> io::Result<()> {
+    if path.file_name().is_none() {
+        return Err(io::ErrorKind::InvalidInput.into());
     }
-    res
+    let mode = match std::fs::metadata(path) {
+        Ok(meta) => Some(meta.permissions()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let mut draft = Draft::sibling(path, if mode.is_some() { 0o600 } else { 0o666 })?;
+    draft.file.write_all(text.as_bytes())?;
+    attributes(&draft.file)?;
+    if let Some(mode) = mode
+        && let Err(error) = draft.file.set_permissions(mode)
+    {
+        tracing::warn!(%error, "StyledEdit could not copy the original file's permissions");
+    }
+    if !draft.in_place() {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    std::fs::rename(&draft.path, path)?;
+    draft.published = true;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn styled_folder() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let file = File::create(dir.path().join("probe")).unwrap();
+        attributes::set_raw(&file, ATTR_WRAP, b"true").unwrap_or_else(|e| panic!("TMPDIR must keep user attributes ({} returned {e})", dir.path().display()));
+        dir
+    }
 
     fn bold() -> Style {
         Style { bold: true, ..Style::default() }
@@ -1598,9 +1672,133 @@ mod tests {
     }
 
     #[test]
+    fn long_styled_documents_open_whole_or_warn_and_keep_the_text() {
+        let scratch = styled_folder();
+        let dir = scratch.path();
+        let path = dir.join("page.txt");
+        for count in [200, 4_000] {
+            let mut runs = (0..count).map(|i| Run { len: 1, style: if i % 2 == 0 { bold() } else { Style::default() } }).collect::<Vec<_>>();
+            let text = "x".repeat(count);
+            save(&path, &text, &runs, &[], Align::Center, true, None).unwrap();
+            let loaded = load(&path).unwrap();
+            assert_eq!(loaded.text, text);
+            assert_eq!(loaded.runs.as_deref().map(<[Run]>::len), Some(count));
+            assert!(loaded.runs.unwrap() == runs);
+
+            if count != 4000 {
+                continue;
+            }
+            let file = File::open(&path).unwrap();
+            assert!(attributes::raw(&file, ATTR_ALIGN).unwrap().unwrap().starts_with(b"OSZ"));
+            let mut first = attributes::raw(&file, ATTR_STYLES).unwrap().unwrap();
+            for offset in [12, 3, 0] {
+                first[offset] ^= 1;
+                attributes::set_raw(&file, ATTR_STYLES, &first).unwrap();
+                let damaged = load(&path).unwrap();
+                assert!(styles_unreadable(&path).unwrap());
+                assert_eq!(damaged.text, text);
+                assert!(damaged.styles_unreadable && damaged.runs.is_none());
+                assert_eq!(damaged.align, Align::Left);
+                first[offset] ^= 1;
+            }
+
+            for (i, run) in runs.iter_mut().enumerate() {
+                run.style.link = Some(format!("https://example.org/{:x}", i.wrapping_mul(2654435761)));
+            }
+            let result = save_as(&path, &text, |file| styles(file, &path, &runs, &[], Align::Left, true, None));
+            if let Err(error) = result {
+                assert!(style_error(&error));
+                assert!(load(&path).unwrap().styles_unreadable);
+            } else {
+                assert!(load(&path).unwrap().runs.unwrap() == runs);
+                let copy = dir.join("copy.txt");
+                std::fs::write(&copy, &text).unwrap();
+                let first = attributes::raw(&File::open(&path).unwrap(), ATTR_STYLES).unwrap().unwrap();
+                attributes::set_raw(&File::open(&copy).unwrap(), ATTR_STYLES, &first).unwrap();
+                let partial = load(&copy).unwrap();
+                assert_eq!(partial.text, text);
+                assert!(partial.styles_unreadable && partial.runs.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_picture_attribute_keeps_the_original() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let path = dir.join("page.txt");
+        std::fs::write(&path, "original").unwrap();
+        let error = save_as(&path, "\u{fffc}", |file| attributes::set(file, &[("unsupported.olo.styles", b"picture".to_vec())])).unwrap_err();
+        assert!(style_error(&error));
+        assert!(!style_error(&io::Error::from_raw_os_error(libc::ENOSPC)));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
+    }
+
+    #[test]
+    fn a_leftover_draft_does_not_block_a_save_or_supply_old_styles() {
+        let dir = styled_folder();
+        let path = dir.path().join("page.txt");
+        let draft = File::create(dir.path().join(".page.txt.saving")).unwrap();
+        attributes::set_raw(&draft, "user.olo.styles.1", b"left over").unwrap();
+        save(&path, "plain", &[], &[], Align::Left, true, None).unwrap();
+        let file = File::open(&path).unwrap();
+        assert_eq!(attributes::raw(&file, "user.olo.styles.1").unwrap(), None);
+        assert_eq!(load(&path).unwrap().text, "plain");
+        assert_eq!(attributes::raw(&draft, "user.olo.styles.1").unwrap().unwrap(), b"left over");
+        save_as(&path, "outer", |_| {
+            let inner = save_as(&path, "inner", |_| Err(io::ErrorKind::Interrupted.into()));
+            assert_eq!(inner.unwrap_err().kind(), io::ErrorKind::Interrupted);
+            assert_eq!(load(&path).unwrap().text, "plain");
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(load(&path).unwrap().text, "outer");
+    }
+
+    #[test]
+    fn a_later_part_alone_still_warns() {
+        let dir = styled_folder();
+        let path = dir.path().join("page.txt");
+        std::fs::write(&path, "whole").unwrap();
+        let file = File::open(&path).unwrap();
+        attributes::set_raw(&file, "user.olo.styles.2", b"part").unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.text, "whole");
+        assert!(loaded.styles_unreadable);
+    }
+
+    #[test]
+    fn a_document_that_fits_keeps_the_old_format() {
+        let dir = styled_folder();
+        let path = dir.path().join("page.txt");
+        let runs = (0..7).map(|i| Run { len: 1, style: if i % 2 == 0 { bold() } else { Style::default() } }).collect::<Vec<_>>();
+        save(&path, "example", &runs, &[], Align::Left, true, None).unwrap();
+        let file = File::open(&path).unwrap();
+        let json = attributes::raw(&file, ATTR_STYLES).unwrap().unwrap();
+        assert_eq!(serde_json::from_slice::<Vec<Run>>(&json).unwrap(), runs);
+        testing::damage_styles(&path);
+        assert!(load(&path).unwrap().styles_unreadable);
+    }
+
+    #[test]
+    fn a_write_only_document_cannot_be_cleared_for_saving_on_restore() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = styled_folder();
+        let path = dir.path().join("note.txt");
+        assert!(!styles_unreadable(&path).unwrap());
+        let file = File::create_new(&path).unwrap();
+        attributes::set_raw(&file, ATTR_STYLES, b"OSZ").unwrap();
+        assert!(styles_unreadable(&path).unwrap());
+        file.set_permissions(std::fs::Permissions::from_mode(0o200)).unwrap();
+        if file.metadata().unwrap().uid() != 0 {
+            assert_eq!(styles_unreadable(&path).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
+    }
+
+    #[test]
     fn files_round_trip() {
-        let dir = std::env::temp_dir().join(format!("styled-edit-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = styled_folder();
+        let dir = scratch.path();
         let path = dir.join("note.txt");
         let mut d = Doc::new("Hello, world".into(), None);
         d.restyle(0..5, 0..0, |s| {
@@ -1612,32 +1810,36 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Hello, world");
         let l = load(&path).unwrap();
         assert_eq!(l.text, "Hello, world");
-        // Some filesystems (tmpfs on old kernels) refuse user attributes.
-        if let Some(runs) = l.runs {
-            assert_eq!(runs, d.runs);
-            assert_eq!(l.align, Align::Center);
-            assert!(!l.wrap);
-            assert_eq!(l.page, Some(page));
-        }
+        assert_eq!(l.runs.unwrap(), d.runs);
+        assert_eq!(l.align, Align::Center);
+        assert!(!l.wrap);
+        assert_eq!(l.page, Some(page));
         std::fs::write(&path, [b'c', b'a', b'f', 0xE9]).unwrap();
         let l = load(&path).unwrap();
         assert_eq!(l.text, "café");
         assert!(l.latin1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn styles_saved_before_the_rename_are_read() {
-        let dir = std::env::temp_dir().join(format!("styled-edit-old-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = styled_folder();
+        let dir = scratch.path();
         let path = dir.join("old.txt");
-        std::fs::write(&path, "centred").unwrap();
-        set_attr(&path, "user.tabula.alignment", b"\"Center\"");
-        // Where the filesystem keeps user attributes.
-        if attr(&path, "user.tabula.alignment").is_some() {
-            assert_eq!(load(&path).unwrap().align, Align::Center);
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&path, "x").unwrap();
+        let file = File::open(&path).unwrap();
+        attributes::set_raw(&file, "user.tabula.alignment", br#""Center""#).unwrap();
+        attributes::set_raw(
+            &file,
+            ATTR_STYLES,
+            br#"[{"len":1,"style":{"family":"","size":12.0,"bold":true,"italic":false,"underline":false,"strikeout":false,"color":null,"link":null,"picture":null}}]"#,
+        )
+        .unwrap();
+        attributes::set_raw(&file, ATTR_PAGE, br#"{"header":"bad"}"#).unwrap();
+        attributes::set_raw(&file, ATTR_WRAP, b"").unwrap();
+        let loaded = load(&path).unwrap();
+        assert_eq!(loaded.align, Align::Center);
+        assert!(loaded.page.is_none() && loaded.wrap && !loaded.styles_unreadable);
+        assert_eq!(loaded.runs.unwrap(), [Run { len: 1, style: bold() }]);
     }
 
     fn kinds(d: &Doc) -> Vec<Kind> {
@@ -1686,22 +1888,19 @@ mod tests {
 
     #[test]
     fn paragraphs_saved_and_loaded() {
-        let dir = std::env::temp_dir().join(format!("olo-se-paras-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = styled_folder();
+        let dir = scratch.path();
         let path = dir.join("p.txt");
         let mut d = Doc::new("Head\nitem".into(), None);
         d.set_kind(0..0, 0..0, Kind::Title);
         d.set_paras(5..5, 0..0, |p| p.list = List::Bullet);
         save(&path, d.text(), d.runs(), d.paras(), Align::Left, true, None).unwrap();
         let l = load(&path).unwrap();
-        if l.paras.is_some() {
-            let back = Doc::with_paras(l.text, l.runs, l.paras);
-            assert_eq!(back.paras(), d.paras());
-        }
+        let back = Doc::with_paras(l.text, l.runs, l.paras);
+        assert_eq!(back.paras(), d.paras());
         // Edited elsewhere (a paragraph more): the setting no longer fits.
         let other = Doc::with_paras("one\ntwo\nthree".into(), None, Some(d.paras().to_vec()));
         assert!(other.paras().iter().all(|p| *p == Para::default()));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

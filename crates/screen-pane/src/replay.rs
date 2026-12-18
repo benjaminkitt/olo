@@ -122,7 +122,7 @@ const CAPTION_MS: u64 = 1500;
 /// While playing, a stretch longer than this with nothing in it is
 /// skipped (to just before what comes next).
 const SKIP_MS: u64 = 3000;
-const SPEEDS: [&str; 4] = ["1×", "2×", "4×", "8×"];
+pub(crate) const SPEEDS: [&str; 4] = ["1×", "2×", "4×", "8×"];
 const SPEED: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
 
 /// The kinds of action, as the Kind filter groups them: its value, its
@@ -323,6 +323,7 @@ pub(crate) struct Replay {
     /// When the shown actions were picked (a time filter moves on).
     picked: Instant,
     list: ListModel,
+    first_filter: olo_kit::FocusHandle,
     search: Child<SearchField>,
     pub(crate) well: Child<PictureWell>,
     playhead: u64,
@@ -621,6 +622,7 @@ impl Replay {
             facets: None,
             picked: Instant::now(),
             list,
+            first_filter: Default::default(),
             search,
             well: cx.new_view(|cx| PictureWell::new("Screen", cx)),
             playhead: 0,
@@ -1208,6 +1210,29 @@ impl Replay {
         .into_any_element()
     }
 
+    pub(crate) fn filtered(&self, cx: &WindowCx) -> Option<bool> {
+        (self.loaded && self.unavailable.is_none() && (self.range().1 != 0 || !self.actions.is_empty())).then(|| !self.search.read(cx).text(cx).is_empty())
+    }
+
+    pub(crate) fn speed(&self) -> usize {
+        self.speed
+    }
+
+    pub(crate) fn set_speed(&mut self, index: usize, cx: &mut Cx<Self>) {
+        if index < SPEEDS.len() && self.speed != index {
+            self.speed = index;
+            cx.invalidate();
+        }
+    }
+
+    pub(crate) fn history_menu(&mut self, command: &str, cx: &mut Cx<Self>) {
+        match command {
+            "clear-search" => self.clear_search(cx),
+            "filter-history" => self.first_filter.focus(cx),
+            _ => {}
+        }
+    }
+
     fn clear_search(&mut self, cx: &mut Cx<Self>) {
         self.search.update(cx, |s, cx| s.choose("", cx));
     }
@@ -1312,10 +1337,7 @@ impl Replay {
         if used + m::TIGHT + SPEED_W + m::SPACING + LATEST_W <= width {
             let speeds: Vec<SharedString> = SPEEDS.iter().map(|s| SharedString::from(*s)).collect();
             buttons = buttons.child(div().child(MenuField::new(format!("replay-speed-{}", self.id_key), speeds, self.speed).width(SPEED_W).enabled(!disabled).on_change(cx.listener(
-                |r: &mut Replay, i: &usize, cx| {
-                    r.speed = *i;
-                    cx.invalidate();
-                },
+                |r: &mut Replay, i: &usize, cx| r.set_speed(*i, cx),
             ))));
         }
         // Opus #5, #6 & #8: "Follow Live", regular-weight label, disabled on 0 matches.
@@ -1682,7 +1704,7 @@ impl View for Replay {
             .w(px(count_text_w))
             .h(px(m::CONTROL_HEIGHT))
             .flex_shrink_0();
-            let bar = FilterBar::new(format!("replay-{}", self.id_key), query_text, facets).no_clear().drives(&self.search);
+            let bar = FilterBar::new(format!("replay-{}", self.id_key), query_text, facets).focus_first(&self.first_filter).no_clear().drives(&self.search);
             div()
                 .w_full()
                 .flex()
@@ -1693,7 +1715,12 @@ impl View for Replay {
                 .child(div().flex_1().min_w_0().flex().flex_row().items_center().gap(px(m::SPACING)).child(bar).child(div().flex_1()).child(count_el))
                 .into_any_element()
         } else {
-            search::header(cx, &self.search, format!("replay-{}", self.id_key), facets, width).no_clear().count(count).indent(search::list_indent(cx)).into_any_element()
+            search::header(cx, &self.search, format!("replay-{}", self.id_key), facets, width)
+                .focus_first(&self.first_filter)
+                .no_clear()
+                .count(count)
+                .indent(search::list_indent(cx))
+                .into_any_element()
         };
         if self.playing {
             self.play_on(right_w, cx);

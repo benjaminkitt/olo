@@ -1,8 +1,8 @@
-//! A far computer's Token Pool, shown and managed from this one: what Olo Rex Client does
+//! A far computer's Token Manager, shown and managed from this one: what Olo Rex Client does
 //! for a Rex host's pool and Olo Agent Armada for a armada host's, the same. Each
 //! computer's pool is its own (`olo_token_pool::gateway::hosted`): a host's has its own
 //! accounts, serves the agents there with this computer off, and has no window there. It
-//! is shown in the Token Pool app's own window ([`PoolWindow`]: Accounts, Activity,
+//! is shown in the Token Manager app's own window ([`PoolWindow`]: Accounts, Activity,
 //! Service), of that host:
 //!
 //! - what the window shows is what the host's pool says, kept on a watch
@@ -231,7 +231,7 @@ impl Failed {
 /// What a pool answered, read: its answer, or its refusal in its words
 /// (`there`: a host's, not this computer's).
 fn answered(line: &str, there: bool) -> Result<Value, Failed> {
-    let other = if there { olo_kit::words::tr("The Token Pool there answered something else.") } else { olo_kit::words::tr("Token Pool answered something else.") };
+    let other = if there { olo_kit::words::tr("Token Manager there answered something else.") } else { olo_kit::words::tr("Token Manager answered something else.") };
     let answer: Value = serde_json::from_str(line).map_err(|_| Failed::Unsure(other.to_string()))?;
     match answer["error"].as_str() {
         Some(why) => Err(Failed::Refused(why.to_owned())),
@@ -245,7 +245,7 @@ async fn ask_surely<R: Reach>(reach: &R, ask: &Ask) -> Result<Value, Failed> {
     let line = serde_json::to_string(ask).map_err(|e| unsure(e.to_string()))?;
     let (ok, output) = reach.command(&format!("\"$HOME\"/{DIR}/olo-pool-host ctl"), Some(line.as_bytes())).await.map_err(unsure)?;
     if output.len() > 2 * host::MOST_SAID {
-        return Err(unsure(olo_kit::words::tr("The Token Pool there answered more than an answer is.").to_string()));
+        return Err(unsure(olo_kit::words::tr("Token Manager there answered more than an answer is.").to_string()));
     }
     if !ok {
         // ctl returns nonzero for a refusal too. Only a complete refusal
@@ -255,7 +255,7 @@ async fn ask_surely<R: Reach>(reach: &R, ask: &Ask) -> Result<Value, Failed> {
         {
             return Err(Failed::Refused(why.to_owned()));
         }
-        return Err(unsure(if output.trim().is_empty() { olo_kit::words::tr("The Token Pool there didn’t answer.").to_string() } else { last(&output) }));
+        return Err(unsure(if output.trim().is_empty() { olo_kit::words::tr("Token Manager there didn’t answer.").to_string() } else { last(&output) }));
     }
     // (Its answer is the last line it wrote, of both its outputs as one.)
     answered(output.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default(), true)
@@ -326,13 +326,13 @@ pub fn service_script(name: &str) -> String {
                  if [ -n \"$prev\" ]; then ln -sfn \"$prev\" \"$d/olo-pool-host\"; fi; \
                  if echo \"$out\" | grep -q '\"deferred\"'; then echo 'A reset credit is being claimed there: try again in a minute.'; exit 6; fi; \
                  why=$(printf '%s\\n' \"$out\" | tail -n 1); \
-                 echo \"The running Token Pool could not hand over (left running): ${{why:-no answer}}\"; exit 7; \
+                 echo \"The running Token Manager could not hand over (left running): ${{why:-no answer}}\"; exit 7; \
                fi; \
              fi; \
              export XDG_RUNTIME_DIR=\"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\"; \
              if command -v systemctl > /dev/null 2>&1 && systemctl --user show-environment > /dev/null 2>&1; then \
                u=\"${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user\"; mkdir -p \"$u\"; \
-               printf \"[Unit]\\nDescription=Olo Token Pool\\n\\n[Service]\\n${{ports}}ExecStart=%s/olo-pool-host serve\\nRestart=on-failure\\nRestartSec=5\\n\\n[Install]\\nWantedBy=default.target\\n\" \"$d\" > \"$u/{UNIT}\"; \
+               printf \"[Unit]\\nDescription=Olo Token Manager\\n\\n[Service]\\n${{ports}}ExecStart=%s/olo-pool-host serve\\nRestart=on-failure\\nRestartSec=5\\n\\n[Install]\\nWantedBy=default.target\\n\" \"$d\" > \"$u/{UNIT}\"; \
                systemctl --user daemon-reload; systemctl --user enable {UNIT} > /dev/null 2>&1 || true; [ $up = 1 ] || systemctl --user restart {UNIT}; \
                loginctl enable-linger \"$(id -un)\" > /dev/null 2>&1 || true; \
              elif [ $up = 0 ]; then (setsid nohup \"$d/olo-pool-host\" serve > /dev/null 2>&1 &); fi; \
@@ -354,7 +354,7 @@ pub async fn install<R: Reach>(reach: &R) -> Result<(), String> {
         let mut kind = uname.split_whitespace();
         let (system, machine) = (kind.next().unwrap_or_default(), kind.next().unwrap_or_default());
         let Some(bytes) = (system == "Linux").then(|| host_builds::for_machine(machine)).flatten() else {
-            return Err(if uname.is_empty() { olo_kit::words::tr("Olo has no Token Pool for that host.").to_string() } else { olo_kit::tr!("Olo has no Token Pool for {}.", uname).to_string() });
+            return Err(if uname.is_empty() { olo_kit::words::tr("Olo has no Token Manager for that host.").to_string() } else { olo_kit::tr!("Olo has no Token Manager for {}.", uname).to_string() });
         };
         // (Whole, able to run there, and in its place in one move.)
         let check = check_account_program(r#""$t""#, olo_token_pool::replacement::ACCOUNT_HOST);
@@ -366,12 +366,12 @@ pub async fn install<R: Reach>(reach: &R) -> Result<(), String> {
         );
         let (ok, said) = run(reach, &takes, Some(bytes)).await?;
         if !ok {
-            return Err(olo_kit::tr!("The Token Pool couldn’t be put there: {}", last(&said)).to_string());
+            return Err(olo_kit::tr!("Token Manager couldn’t be put there: {}", last(&said)).to_string());
         }
     }
     let (ok, said) = run(reach, &service_script(&name), None).await?;
     if !ok {
-        return Err(olo_kit::tr!("The Token Pool’s service couldn’t be started there: {}", last(&said)).to_string());
+        return Err(olo_kit::tr!("Token Manager’s service couldn’t be started there: {}", last(&said)).to_string());
     }
     // (The programs from before, once the one in their place runs: never
     // the one a copy still finishing was started from before it has ended;
@@ -398,7 +398,7 @@ pub async fn remove<R: Reach>(reach: &R) -> Result<(), String> {
 /// (`host::desktop_socket`). Blocks: never on a thread that draws.
 fn ask_desktop(ask: &Ask) -> Result<Value, Failed> {
     use std::io::Write as _;
-    let not_running = || Failed::Unsure(olo_kit::words::tr("Token Pool isn’t running on this computer. Open it, then try again.").to_string());
+    let not_running = || Failed::Unsure(olo_kit::words::tr("Token Manager isn’t running on this computer. Open it, then try again.").to_string());
     let mut stream = std::os::unix::net::UnixStream::connect(host::desktop_socket()).map_err(|_| not_running())?;
     let line = serde_json::to_string(ask).map_err(|e| Failed::Unsure(e.to_string()))?;
     stream.write_all(format!("{line}\n").as_bytes()).map_err(|e| Failed::Unsure(e.to_string()))?;
@@ -438,12 +438,12 @@ impl<R: Reach> Giver<'_, R> {
 /// again, which a taker that has them answers "already here".
 async fn hand_over<R: Reach>(giver: Giver<'_, R>, from_name: &str, ids: Vec<String>, to: &R, to_key: &str, to_name: &str) -> Result<Vec<Taken>, String> {
     let given = giver.ask(Ask::Give { ids, to: to_key.to_owned() }).await.map_err(Failed::said)?;
-    let accounts: Vec<Synced> = serde_json::from_value(given["accounts"].clone()).map_err(|_| olo_kit::words::tr("Token Pool gave nothing to sync.").to_string())?;
+    let accounts: Vec<Synced> = serde_json::from_value(given["accounts"].clone()).map_err(|_| olo_kit::words::tr("Token Manager gave nothing to sync.").to_string())?;
     if accounts.is_empty() {
         return Ok(Vec::new());
     }
     match ask_surely(to, &Ask::Take { accounts: accounts.clone(), from: from_name.to_owned() }).await {
-        Ok(took) => serde_json::from_value(took["taken"].clone()).map_err(|_| olo_kit::words::tr("The Token Pool there answered something else.").to_string()),
+        Ok(took) => serde_json::from_value(took["taken"].clone()).map_err(|_| olo_kit::words::tr("Token Manager there answered something else.").to_string()),
         Err(Failed::Refused(why)) => {
             let why = why.trim_end_matches('.').to_owned();
             Err(match giver.ask(Ask::Take { accounts, from: from_name.to_owned() }).await {
@@ -481,7 +481,7 @@ pub async fn move_accounts<R: Reach>(from: &R, from_name: &str, to: &R, to_key: 
     if here.installed && !here.speaks && carried() {
         install(from).await?;
     }
-    let view: View = serde_json::from_value(ask(from, &Ask::View { running: false }).await?).map_err(|_| olo_kit::words::tr("The Token Pool there answered something else.").to_string())?;
+    let view: View = serde_json::from_value(ask(from, &Ask::View { running: false }).await?).map_err(|_| olo_kit::words::tr("Token Manager there answered something else.").to_string())?;
     let ids: Vec<String> = view
         .accounts
         .iter()
@@ -510,7 +510,7 @@ enum Tell {
     Sync(Vec<String>),
 }
 
-/// Host `key`'s Token Pool window opened (or brought forward).
+/// Host `key`'s Token Manager window opened (or brought forward).
 /// `reach`: how it is reached; `name`: what the host is called; `stood`: told how its
 /// pool stands; `spawn`: runs the task that acts for the window, on the caller's runtime.
 pub fn open<R: Reach>(reach: R, key: &str, name: String, stood: OnStood, spawn: impl FnOnce(Pin<Box<dyn Future<Output = ()> + Send>>)) {
@@ -527,7 +527,7 @@ pub fn open<R: Reach>(reach: R, key: &str, name: String, stood: OnStood, spawn: 
     let (tx, rx) = mpsc::unbounded_channel::<Tell>();
     let told = Told { service: Service { stands: ServiceStands::Checking, ..Service::default() }, ..Told::default() };
     let (host, to_task, shown, first) = (name.clone(), tx.clone(), shared.clone(), told.clone());
-    let title = olo_kit::tr!("Token Pool on {}", name).to_string();
+    let title = olo_kit::tr!("Token Manager on {}", name).to_string();
     let win = olo_kit::open_window(window_options(title, "pool"), move |cx| {
         let sheet_host = host.clone();
         let act = move |act: Act| {
@@ -622,7 +622,7 @@ impl<R: Reach> Task<R> {
             Ok(p) if !p.speaks => {
                 (service.stands, service.detail) = (
                     ServiceStands::Outdated,
-                    Some(olo_kit::tr!("{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.", self.name).to_string()),
+                    Some(olo_kit::tr!("{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.", self.name).to_string()),
                 );
             }
             Ok(p) if !p.running => (service.stands, service.detail) = (ServiceStands::Stopped, None),
@@ -891,7 +891,7 @@ impl<R: Reach> Task<R> {
             serde_json::from_value::<Vec<Taken>>(v["taken"].clone())
                 .ok()
                 .and_then(|t| t.into_iter().next())
-                .ok_or_else(|| Failed::Unsure(olo_kit::words::tr("The Token Pool there answered something else.").to_string()))
+                .ok_or_else(|| Failed::Unsure(olo_kit::words::tr("Token Manager there answered something else.").to_string()))
         });
         match taken {
             Ok(taken) => {
@@ -923,9 +923,9 @@ impl<R: Reach> Task<R> {
         tokio::spawn(async move {
             let rows = async {
                 let desk = Giver::<R>::Desktop.ask(Ask::View { running: false }).await.map_err(Failed::said)?;
-                let desk: View = serde_json::from_value(desk).map_err(|_| olo_kit::words::tr("Token Pool answered something else.").to_string())?;
+                let desk: View = serde_json::from_value(desk).map_err(|_| olo_kit::words::tr("Token Manager answered something else.").to_string())?;
                 let there: View =
-                    serde_json::from_value(ask(&reach, &Ask::View { running: false }).await?).map_err(|_| olo_kit::words::tr("The Token Pool there answered something else.").to_string())?;
+                    serde_json::from_value(ask(&reach, &Ask::View { running: false }).await?).map_err(|_| olo_kit::words::tr("Token Manager there answered something else.").to_string())?;
                 Ok(sync::rows(&desk, &there, &key))
             }
             .await;
@@ -1087,10 +1087,10 @@ impl<R: Reach> Task<R> {
                     Err(why) => self.told.failed(why),
                 }
             }
-            (Act::Remove(_), Ok(v)) => self.note(olo_kit::tr!("{} left the pool.", v["name"].as_str().unwrap_or_default()).to_string(), false),
+            (Act::Remove(_), Ok(v)) => self.note(olo_kit::tr!("{} left Token Manager.", v["name"].as_str().unwrap_or_default()).to_string(), false),
             (Act::Redeem(id), Ok(_)) => self.note(olo_kit::tr!("{}’s quota was reset.", name_of(&id)).to_string(), false),
             (Act::Client(p, on), Ok(_)) => {
-                let said = if on { olo_kit::tr!("{} uses the pool from its next request.", p.client()) } else { olo_kit::tr!("{} is back to its own sign-in from its next request.", p.client()) };
+                let said = if on { olo_kit::tr!("{} uses Token Manager from its next request.", p.client()) } else { olo_kit::tr!("{} is back to its own sign-in from its next request.", p.client()) };
                 self.note(said.to_string(), false);
             }
             (Act::Power(on), Ok(_)) => {
@@ -1098,7 +1098,7 @@ impl<R: Reach> Task<R> {
                 // moment later, and Turn On pressed in between turned it
                 // off again.)
                 self.shared.set_off(!on);
-                let said = if on { olo_kit::words::tr("Token Pool is on.") } else { olo_kit::words::tr("Token Pool is off: clients use their own sign-ins from their next request.") };
+                let said = if on { olo_kit::words::tr("Token Manager is on.") } else { olo_kit::words::tr("Token Manager is off: clients use their own sign-ins from their next request.") };
                 self.note(said.to_string(), false);
             }
             (Act::RestartCodex, answer) => {
@@ -1110,7 +1110,7 @@ impl<R: Reach> Task<R> {
             }
             // (Handed over to a copy of itself: the watch ends with the
             // one that answered, and it's asked again how it stands.)
-            (Act::Restart, Ok(_)) => self.note(olo_kit::words::tr("Token Pool’s service started again; what it had under way finishes first.").to_string(), false),
+            (Act::Restart, Ok(_)) => self.note(olo_kit::words::tr("Token Manager’s service started again; what it had under way finishes first.").to_string(), false),
             (Act::Restart, Err(why)) => {
                 self.told.service.doing = None;
                 self.note(why, true);

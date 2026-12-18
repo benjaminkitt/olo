@@ -1,0 +1,86 @@
+#!/usr/bin/python3
+"""Tile an open Browser error page and retry the failed request."""
+
+from pathlib import Path
+import runpy
+
+HERE = Path(__file__).resolve().parent
+layout = runpy.run_path(HERE / "layout-check")
+origins = runpy.run_path(HERE / "memory-check")["origins"]
+until = layout["until"]
+
+
+class Station(layout["fixture"]["Site"]):
+    def do_GET(self):
+        if self.path != "/trail":
+            return super().do_GET()
+        if self.server.offline:
+            self.close_connection = True
+            return
+        self.send(b"<!doctype html><title>Trail reopened</title>")
+
+
+def measure(desk, tile, *, wrapped=False):
+    page = layout["arrange"](desk, layout["TILES"][tile])
+
+    def inspector():
+        return next((w for w in desk.windows() if w["title"] == "Web Inspector"), None)
+
+    def placed():
+        # The Inspector opens at a size of its own and then takes the page's place in its group.
+        # A click or a key sent before it has that place is lost.
+        window = desk.mapped(desk.window())
+        if window and window["title"] == "Web Inspector" and window["content"] == page["content"]:
+            return window
+
+    # Read the generated document itself. The Inspector drops its heading in a short tile.
+    desk.key(88)
+    panel = desk.drawn(until(placed))
+    desk.point(204, 28 if panel["content"]["height"] <= 350 else 56)
+    # The click chooses Console, whose field takes the keyboard when Browser next draws.
+    # Keys sent before then are lost.
+    desk.acted(panel)
+    desk.type_ascii(
+        f"document.title='{tile} '+[scrollY,document.documentElement.scrollHeight,document.documentElement.clientHeight,"
+        "document.activeElement.tagName,...['h1','p','summary','button'].flatMap(s=>{"
+        "let r=document.querySelector(s).getBoundingClientRect();return [r.top,r.bottom]})]\n"
+    )
+    title = until(lambda: next((w["title"] for w in desk.windows()
+                                if w["id"] == page["id"] and w["title"].startswith(tile + " ")), None))
+    print(title)
+    desk.key(125, 17)
+    until(lambda: not inspector() and desk.window())
+    y, height, viewport, focused, *edges = title.split()[1].split(",")
+    assert float(y) == 0 and focused == "BUTTON", title
+    if wrapped:
+        assert int(height) > int(viewport), title
+        edges = edges[:2]  # Only the heading has to fit before scrolling.
+    else:
+        assert height == viewport, title
+    for top, bottom in zip(edges[::2], edges[1::2]):
+        assert 0 <= float(top) < float(bottom) <= float(viewport), title
+
+
+def exercise(desk, server):
+    host = f"127.0.0.1:{server.server_port}"
+    server.offline = True
+    desk.launch(f"http://{host}/trail")
+    desk.wait_title("Can’t reach " + host)
+    for tile in ("zoomed", "short", "zoomed"):
+        measure(desk, tile)
+    layout["arrange"](desk, layout["TILES"]["short"])
+    long_host = "w" * 50 + f".localhost:{server.server_port}"
+    desk.navigate(f"http://{long_host}/trail")
+    desk.wait_title("Can’t reach " + long_host)
+    measure(desk, "short", wrapped=True)
+    server.offline = False
+    desk.key(28)
+    desk.wait_title("Trail reopened")
+
+
+if __name__ == "__main__":
+    with origins(1, Station) as (site,):
+        for scale in (1, 1.5, 2):
+            size = f"{round(1280 * scale)}x{round(800 * scale)}"
+            with layout["helpers"]["private"](size, "--scale", str(scale)) as desk:
+                exercise(desk, site)

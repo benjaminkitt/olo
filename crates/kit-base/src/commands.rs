@@ -390,7 +390,22 @@ pub enum Query {
     WindowOver(WindowAt),
     WindowDropped(WindowAt),
     /// Go to another display, or send a window there.
-    Move(crate::moving::MoveTo, mpsc::Sender<crate::moving::Moved>),
+    Move(crate::moving::MoveTo, MoveReply),
+}
+
+/// A whole app replaces itself inside the move handler. The listener
+/// cannot wait for that handler to return and then write the answer.
+pub struct MoveReply(UnixStream);
+
+impl MoveReply {
+    /// Send one complete line and close the connection before exec.
+    pub fn send(mut self, answer: crate::moving::Moved) -> std::io::Result<()> {
+        let mut line = serde_json::to_vec(&answer)?;
+        line.push(b'\n');
+        self.0.set_write_timeout(Some(WAIT))?;
+        self.0.write_all(&line)?;
+        self.0.flush()
+    }
 }
 
 /// How long a tree may take: every window draws a frame for it.
@@ -590,9 +605,10 @@ pub fn listen(to: impl Fn(Query) + Send + 'static) -> Option<Listening> {
                     }
                     Ok(Ask::Move(to_go)) => {
                         tracing::info!(window = ?to_go.surface, by = %peer(&s), "asked to move to another display");
-                        let (tx, rx) = mpsc::channel();
-                        to(Query::Move(to_go, tx));
-                        serde_json::to_string(&rx.recv_timeout(MOVE_WAIT).unwrap_or_else(|_| crate::moving::Moved::failed("it didn't answer in time")))
+                        // UnixListener accepts close-on-exec. Give the handler
+                        // the only copy so even a successful exec leaves none.
+                        to(Query::Move(to_go, MoveReply(s)));
+                        continue;
                     }
                     Ok(Ask::LoseGpu(_)) => {
                         tracing::warn!(by = %peer(&s), "asked to lose the GPU device");
@@ -872,6 +888,49 @@ pub fn review(pid: u32) -> Option<Vec<WindowReview>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An app moving whole replaces its process image before its move
+    /// handler returns. The caller must already have the complete line.
+    #[test]
+    fn a_whole_app_replies_before_it_leaves() {
+        use crate::moving::Moved;
+        use std::process::{Command, Stdio};
+
+        const CHILD: &str = "OLO_TEST_MOVING_APP";
+        if std::env::var_os(CHILD).is_some() {
+            let _listener = listen(|query| {
+                if let Query::Move(_, reply) = query {
+                    reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) }).unwrap();
+                    std::process::exit(0);
+                }
+            })
+            .unwrap();
+            println!("listening");
+            // The parent keeps stdin open until it gets the answer.
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            panic!("the caller left without a reply");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, "1")
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = app.id();
+        assert!(BufReader::new(app.stdout.take().unwrap()).lines().any(|l| l.unwrap().ends_with("listening")));
+        let mut socket = UnixStream::connect(dir.path().join(format!("olo-menus-{pid}.sock"))).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        socket.write_all(b"{\"move\":{}}\n").unwrap();
+        let mut line = String::new();
+        BufReader::new(socket).read_line(&mut line).unwrap();
+        assert!(app.wait().unwrap().success());
+        assert!(line.ends_with('\n'), "the app left without a complete line: {line:?}");
+        assert_eq!(serde_json::from_str::<Moved>(&line).unwrap(), Moved { ok: true, error: None, pid: Some(pid) });
+    }
 
     /// A socket answered for another program stops being answered when
     /// told: the helper that takes the socket again leaves no listening

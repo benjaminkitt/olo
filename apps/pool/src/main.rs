@@ -1,4 +1,4 @@
-//! olo-pool (Token Pool): several Claude and ChatGPT subscriptions
+//! olo-pool (Token Manager): several Claude and ChatGPT subscriptions
 //! shared by Claude Code and Codex on this computer. A gateway on
 //! loopback (`olo_token_pool::gateway`) takes the clients' requests
 //! and sends each with whichever account's quota resets soonest, so less
@@ -43,40 +43,40 @@ use serde_json::Value;
 
 const USAGE: &str =
     "usage: olo-pool [--tab accounts|activity|service | --service | --status [--json] | --clients [--json] | --capture | --restart-codex-service | --on | --off | --restart | --put-back claude|codex]
-  (none)            open Token Pool (starting the gateway if it isn't running)
-  --tab TAB         open Token Pool directly to accounts, activity, or service
+  (none)            open Token Manager (starting the gateway if it isn't running)
+  --tab TAB         open Token Manager directly to accounts, activity, or service
   --service         run the gateway in the background (the session does)
-  --status [--json] the pool's accounts, quota and state (no sign-ins), and
+  --status [--json] Token Manager's accounts, quota and state (no sign-ins), and
                     each minute's requests by client over the last day
   --clients [--json]
                     the Claude Code and Codex running, where each one's
                     connections go, and Codex's service (its daemon)
   --capture         capture again what Claude Code and Codex send for each
-                    account (the pool's own requests are made as they are;
+                    account (Token Manager's own requests are made as they are;
                     done by itself when any changes)
   --restart-codex-service
                     restart Codex's service onto its settings now (a turn
                     going on ends; Codex's windows reconnect)
-  --off, --on       turn the pool off (every client's requests passed
+  --off, --on       turn Token Manager off (every client's requests passed
                     through on its own sign-in, from its next one; nothing
                     is restarted) or on again
-  --restart         start the pool's service again, in a copy of its own
+  --restart         start Token Manager's service again, in a copy of its own
                     that takes over at once while this one finishes what it
                     has under way
   --put-back claude|codex
-                    take the client off the pool's proxy altogether, its
-                    settings as before the pool (turned off in Token Pool,
-                    it only passes through, needing no restart)";
+                    take the client off Token Manager's proxy and restore its
+                    previous settings (when off, Token Manager
+                    passes requests through without restarting)";
 
 /// One asking of the running pool over its socket (`host::desktop_socket`),
 /// said as its command's result: `--on`, `--off`, `--restart`.
 fn ask_pool(ask: &olo_token_pool::host::Ask, done: &str) -> std::process::ExitCode {
     use std::os::unix::net::UnixStream;
     let asked = (|| -> Result<Value, String> {
-        let mut s = UnixStream::connect(olo_token_pool::host::desktop_socket()).map_err(|_| "Token Pool isn’t running.".to_owned())?;
+        let mut s = UnixStream::connect(olo_token_pool::host::desktop_socket()).map_err(|_| "Token Manager isn’t running.".to_owned())?;
         s.write_all(format!("{}\n", serde_json::to_string(ask).map_err(|e| e.to_string())?).as_bytes()).map_err(|e| e.to_string())?;
         let said = olo_token_pool::host::read_said(&s, Duration::from_secs(30))?;
-        serde_json::from_str(&said).map_err(|_| "Token Pool answered in a way this version doesn’t understand.".to_owned())
+        serde_json::from_str(&said).map_err(|_| "Token Manager answered in a way this version doesn’t understand.".to_owned())
     })();
     match asked {
         Ok(v) if v["error"].is_string() => {
@@ -97,7 +97,7 @@ fn ask_pool(ask: &olo_token_pool::host::Ask, done: &str) -> std::process::ExitCo
 /// Ask the running gateway to capture every account's client again.
 fn capture_now(port: u16) -> std::process::ExitCode {
     let asked = (|| -> Result<bool, String> {
-        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|_| "Token Pool isn’t running.".to_owned())?;
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|_| "Token Manager isn’t running.".to_owned())?;
         s.set_read_timeout(Some(Duration::from_secs(5))).ok();
         write!(s, "POST /pool/capture HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
         let mut out = Vec::new();
@@ -110,7 +110,7 @@ fn capture_now(port: u16) -> std::process::ExitCode {
             std::process::ExitCode::SUCCESS
         }
         Ok(false) => {
-            eprintln!("olo-pool: the running Token Pool is older: upgrade it first.");
+            eprintln!("olo-pool: the running Token Manager is older: upgrade it first.");
             std::process::ExitCode::FAILURE
         }
         Err(e) => {
@@ -122,14 +122,14 @@ fn capture_now(port: u16) -> std::process::ExitCode {
 
 /// The running gateway's status, over loopback.
 fn fetch_status(port: u16) -> Result<Value, String> {
-    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|_| "Token Pool isn’t running.".to_owned())?;
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).map_err(|_| "Token Manager isn’t running.".to_owned())?;
     s.set_read_timeout(Some(Duration::from_secs(5))).ok();
     write!(s, "GET /pool/status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     s.read_to_end(&mut out).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out);
     let body = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
-    serde_json::from_str(body).map_err(|_| "Token Pool answered in a way this version doesn’t understand.".to_owned())
+    serde_json::from_str(body).map_err(|_| "Token Manager answered in a way this version doesn’t understand.".to_owned())
 }
 
 /// A separate sign-in of Antigravity's still in play from a build that
@@ -173,7 +173,7 @@ fn status(port: u16, as_json: bool) -> std::process::ExitCode {
     let t = now();
     let accounts = v["accounts"].as_array().cloned().unwrap_or_default();
     if accounts.is_empty() {
-        println!("No accounts in the pool.");
+        println!("No accounts yet.");
     }
     // (Said as the window's cards say it, "Usage credits: last resort" or
     // "never", the person's Never Use Usage Credits: Astra's review,
@@ -222,7 +222,7 @@ fn clients_now(as_json: bool) -> std::process::ExitCode {
     match &r.daemon {
         Some(d) => {
             let version = d.version.as_deref().unwrap_or("?");
-            let state = if d.stale { "started before the pool’s settings last changed".to_owned() } else { d.connections.describe(Provider::Codex) };
+            let state = if d.stale { "started before Token Manager’s settings last changed".to_owned() } else { d.connections.describe(Provider::Codex) };
             println!("Codex’s service: Codex {version}, pid {}, since {} ({}): {state}", d.pid, clock_in(d.started, true), span(t - d.started));
             match &d.threads {
                 Ok(threads) => {
@@ -417,7 +417,7 @@ fn follow_clients(shared: std::sync::Arc<olo_token_pool::gateway::Shared>) {
     });
 }
 
-/// Token Pool as a separate Antigravity sign-in's `xdg-open`
+/// Token Manager as a separate Antigravity sign-in's `xdg-open`
 /// (`import::prepare_sign_in`): the page agy opens to sign in, opened as
 /// the person opens one, their own environment put back
 /// (`import::opening`), natively, and nothing but a web page. xdg-open's
@@ -430,13 +430,13 @@ fn opener() -> std::process::ExitCode {
     let args: Option<Vec<String>> = std::env::args_os().skip(1).map(|a| a.into_string().ok()).collect();
     let opening = match args {
         Some(args) => olo_token_pool::import::opening(carrier.as_deref(), &args),
-        None if carrier.is_none() => Err("only the page a sign-in in Token Pool asks for is opened".to_owned()),
+        None if carrier.is_none() => Err("only the page a sign-in in Token Manager asks for is opened".to_owned()),
         None => Err("only a web page (http or https) is opened, not something that isn’t text".to_owned()),
     };
     let o = match opening {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("xdg-open (Token Pool’s): {e}");
+            eprintln!("xdg-open (Token Manager’s): {e}");
             return std::process::ExitCode::from(1);
         }
     };
@@ -455,7 +455,7 @@ fn opener() -> std::process::ExitCode {
         if let Err(e) = olo_xdg::open::open(&olo_xdg::open::Target::Url(url.clone())) {
             // (Its scheme and host alone: what follows is the sign-in's
             // own, its `state` and the account it's for.)
-            eprintln!("xdg-open (Token Pool’s): {}: {e}", olo_token_pool::import::shown(&url));
+            eprintln!("xdg-open (Token Manager’s): {}: {e}", olo_token_pool::import::shown(&url));
             status = 4;
         }
     }
@@ -533,13 +533,13 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::FAILURE;
     }
     if has("--off") {
-        return ask_pool(&olo_token_pool::host::Ask::Power { on: false }, "Token Pool is off: Claude Code and Codex use their own sign-ins, from their next request.");
+        return ask_pool(&olo_token_pool::host::Ask::Power { on: false }, "Token Manager is off: Claude Code and Codex use their own sign-ins, from their next request.");
     }
     if has("--on") {
-        return ask_pool(&olo_token_pool::host::Ask::Power { on: true }, "Token Pool is on.");
+        return ask_pool(&olo_token_pool::host::Ask::Power { on: true }, "Token Manager is on.");
     }
     if has("--restart") {
-        return ask_pool(&olo_token_pool::host::Ask::Restart, "Token Pool’s service is starting again; what it has under way finishes first.");
+        return ask_pool(&olo_token_pool::host::Ask::Restart, "Token Manager’s service is starting again; what it has under way finishes first.");
     }
     if let Some(i) = args.iter().position(|a| a == "--put-back") {
         // (The demo is no pool and touches nothing of the person's: the
@@ -557,7 +557,7 @@ fn main() -> std::process::ExitCode {
         olo_token_pool::ownership::start();
         return match clients::put_back(p) {
             Ok(()) => {
-                println!("{} is off the pool’s proxy (from its next start).", p.client());
+                println!("{} is off Token Manager’s proxy (from its next start).", p.client());
                 std::process::ExitCode::SUCCESS
             }
             Err(e) => {
@@ -598,7 +598,7 @@ fn main() -> std::process::ExitCode {
     if !demo && service && !handed {
         let serving = olo_token_pool::drain::serving(port);
         if !serving.is_empty() {
-            eprintln!("olo-pool: Token Pool (process {}) serves port {port} already; keeping it", serving.iter().map(i32::to_string).collect::<Vec<_>>().join(", "));
+            eprintln!("olo-pool: Token Manager (process {}) serves port {port} already; keeping it", serving.iter().map(i32::to_string).collect::<Vec<_>>().join(", "));
             if window_was_open() {
                 ask_to_open(port);
             }

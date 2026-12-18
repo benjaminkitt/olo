@@ -3234,6 +3234,11 @@ fn main() {
     if let Some(code) = screen_fill::command(&args) {
         std::process::exit(code);
     }
+    // These commands can show a move refusal before the kit starts its window loop.
+    if matches!(args.first().map(String::as_str), Some("take" | "give")) {
+        let settings = olo_kit::settings::current();
+        olo_kit::words::start(settings.as_ref().map_or("en", |s| s.language.as_str()));
+    }
     if let Some(result) = cli(&args) {
         std::process::exit(match result {
             Ok(()) => 0,

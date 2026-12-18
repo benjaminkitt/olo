@@ -233,6 +233,14 @@ impl TermSync {
         Some(self.asks)
     }
 
+    pub fn shown(&self) -> Option<(&str, &str)> {
+        self.shown.as_ref().map(|(tree, handle)| (tree.as_str(), handle.as_str()))
+    }
+
+    pub fn screen_pty(&self) -> Option<&str> {
+        self.screen.as_deref()
+    }
+
     pub fn attached_pty(&self) -> Option<&str> {
         self.numbered_pty().or(self.unnumbered.as_deref())
     }
@@ -354,7 +362,7 @@ impl TermSync {
     pub fn pushed(&mut self, pty_id: Option<&str>, seq: Option<u64>, change: Change) -> Vec<Do> {
         // Already queued output cannot reopen a terminal. A fresh visit
         // can ask for it and keep changes arriving during that attach.
-        if self.denied() && self.asked.is_none() {
+        if self.shown.is_none() || (self.denied() && self.asked.is_none()) {
             return Vec::new();
         }
         let (Some(pty_id), Some(seq)) = (pty_id, seq) else {

@@ -3,7 +3,7 @@
 # Debian 12 (glibc 2.36), systemd as PID 1, sshd, wget and no curl, and
 # "admin", a login user with sudo and nothing of Agent Armada's. What most
 # servers are: a daemon built against a newer C library doesn't start here.
-FROM docker.io/library/debian:12
+FROM docker.io/library/debian:12@sha256:bcaa875e17c4f1b71b5713e1ae5ae9ae71d1c4613ddd356fce7a6f5c27b6a82e
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       systemd systemd-sysv openssh-server sudo procps util-linux ca-certificates wget \

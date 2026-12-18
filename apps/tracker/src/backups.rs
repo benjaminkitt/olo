@@ -82,7 +82,7 @@ pub fn set_up() -> bool {
 /// (`following`: whether it is now), its settings always. A path that
 /// isn't there is waited for in the folder above it, and the state's is
 /// the runtime folder, which every program's state goes through (Token
-/// Pool's meters, rewritten as requests go by): each write there woke
+/// Manager's meters, rewritten as requests go by): each write there woke
 /// the watch twice, for nothing (the investigation of 2026-11-29: 56
 /// wakeups in 20 s with no DiskBackup, none after).
 pub fn follow_state(watch: &olo_kit::watch::Watch, following: &Mutex<bool>) {

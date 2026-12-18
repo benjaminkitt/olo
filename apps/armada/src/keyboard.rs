@@ -3,7 +3,9 @@
 //! they look at: the tab shown (by its tab, the Window menu, its shortcut, the section
 //! menu of a narrow window), an agent's row pressed or opened (Return, a double click),
 //! the host connected to with an agent shown; and back once a sheet or a confirmation
-//! in the page is put away. The arrow keys walking the tree keep it in the tree. Each
+//! in the page is put away. The arrow keys walking the tree keep it in the tree, and
+//! walking the sidebar's pages keep it in the pages; a press on a page's row gives it to
+//! the page. Each
 //! other tab gives it to its main control where it has one (Status's table in
 //! its List view, the Vault's passwords, the screens' list); Agent Pins and Providers
 //! have none. Never on a push from the daemon, and never from a field being typed in:

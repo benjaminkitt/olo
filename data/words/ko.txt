@@ -427,11 +427,11 @@ A Disk or Folder
 A GPU's encoder takes a 4K screen in about 15 ms a frame, the processor about 110: recordings of a lot of motion keep every frame on the GPU, about nine a second on the processor.
 4K 화면 한 프레임을 인코딩하는 데 GPU는 약 15ms, CPU는 약 110ms가 걸립니다. 움직임이 많을 때 GPU로는 모든 프레임을, CPU로는 초당 약 9프레임을 녹화합니다.
 
-A Rex host can have a Token Pool of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
-Rex 호스트에 이 계정들로 자체 Token Pool을 둘 수 있습니다. 그러면 이 컴퓨터가 꺼져 있어도 그곳의 Claude Code와 Codex가 계속 작동합니다.
+A Rex host can have a Token Manager of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
+Rex 호스트에 이 계정들로 자체 Token Manager를 둘 수 있습니다. 그러면 이 컴퓨터가 꺼져 있어도 그곳의 Claude Code와 Codex가 계속 작동합니다.
 
-A Token Pool of the host’s own: agents there use its accounts, with this computer off.
-호스트 자체의 Token Pool: 이 컴퓨터가 꺼져 있어도 그곳의 에이전트가 그 계정을 사용합니다.
+A Token Manager of the host’s own: agents there use its accounts, with this computer off.
+호스트 자체의 Token Manager: 이 컴퓨터가 꺼져 있어도 그곳의 에이전트가 그 계정을 사용합니다.
 
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 금고는 프로젝트에 속합니다. 리드 에이전트를 실행해 이 호스트의 첫 프로젝트를 만드세요.
@@ -589,8 +589,8 @@ A new name for the session “{}”:
 A new name for the tab “{}”:
 탭 ‘{}’의 새 이름:
 
-A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.
-이 Olo에 더 새로운 Token Pool이 포함되어 있습니다. 업데이트하면 작업을 넘겨받으며, 응답 중인 것은 끊기지 않습니다.
+A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.
+이 Olo에 더 새로운 Token Manager가 포함되어 있습니다. 업데이트하면 작업을 넘겨받으며, 응답 중인 것은 끊기지 않습니다.
 
 A newer release
 새 릴리스
@@ -679,8 +679,8 @@ A shell, in its folder
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
 Olo Rex Client가 각 호스트에 설치하는 Olo의 작은 프로그램이 입력한 내용을 순서대로 즉시 보냅니다. ‘호스트’의 각 호스트 페이지에서 설치 여부를 확인할 수 있습니다.
 
-A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.
-동기화한 계정의 로그인은 {}(으)로 옮겨집니다. 그때부터 그곳의 Token Pool이 보관하고 갱신하며, 이 컴퓨터의 Token Pool은 더 이상 사용하지 않습니다. 로그인은 한 풀만 갱신할 수 있기 때문입니다. 여기서 계정을 다시 쓰려면 여기서 다시 로그인하세요.
+A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
+동기화한 계정의 로그인은 {}(으)로 옮겨집니다. 그때부터 그곳의 Token Manager가 보관하고 갱신하며, 이 컴퓨터의 Token Manager는 더 이상 사용하지 않습니다. 로그인은 하나의 Token Manager만 갱신할 수 있기 때문입니다. 여기서 계정을 다시 쓰려면 여기서 다시 로그인하세요.
 
 A temporary upload item changed.
 임시 업로드 항목이 변경되었습니다.
@@ -724,8 +724,8 @@ A word back or on
 AI
 AI
 
-AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
-AI 기능은 Token Pool에 설정된 순서대로 Codex 계정을 사용해 OpenAI 모델을 이용합니다.
+AI features use OpenAI’s models through Token Manager’s Codex accounts, spent in its order.
+AI 기능은 Token Manager에 설정된 순서대로 Codex 계정을 사용해 OpenAI 모델을 이용합니다.
 
 API Credential
 API 자격 증명
@@ -967,8 +967,8 @@ IMAP 계정 추가…
 Add an account in Preferences
 환경설정에서 계정 추가
 
-Add an account to the pool
-풀에 계정을 추가하세요
+Add an account to Token Manager
+Token Manager에 계정을 추가하세요
 
 Add items for yourself or share them with this project’s agents.
 항목을 추가하고 프로젝트 에이전트와 공유할지 선택하세요.
@@ -1638,6 +1638,9 @@ Another Window
 
 Another account
 다른 계정
+
+Another app is using port {}, so Claude Code and Codex can’t reach Token Manager.
+다른 앱이 포트 {}을(를) 사용 중이어서 Claude Code와 Codex가 Token Manager에 연결할 수 없습니다.
 
 Another program asked Camera for a photo with {}. It will be saved to {}.
 다른 프로그램이 카메라에 {}(으)로 사진을 요청했습니다. {}에 저장됩니다.
@@ -2605,8 +2608,8 @@ Because
 Before
 변경 전
 
-Before import {}.{}
-가져오기 전 {}.{}
+Before import {}
+가져오기 전 {}
 
 Before the first action.
 첫 작업 전입니다.
@@ -3337,8 +3340,8 @@ Choose Another Folder…
 Choose Conversation…
 대화 선택…
 
-Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Token Pool 관리…을 선택해 Claude 또는 ChatGPT 계정에 로그인하세요. 풀을 쓰도록 설정한 프로그램들이 함께 사용합니다.
+Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+“Token Manager 열기…”를 선택해 Claude 또는 ChatGPT 계정에 로그인하세요. Token Manager를 쓰도록 설정한 프로그램들이 함께 사용합니다.
 
 Choose None
 선택 해제
@@ -3433,8 +3436,8 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 미리보려면 항목을 하나만 선택하세요.
 
-Choose the accounts of this computer’s Token Pool to sync.
-동기화할 이 컴퓨터 Token Pool의 계정을 선택하세요.
+Choose the accounts of this computer’s Token Manager to sync.
+동기화할 이 컴퓨터 Token Manager의 계정을 선택하세요.
 
 Choose the files or folders to upload.
 업로드할 파일이나 폴더를 선택하세요.
@@ -4233,6 +4236,9 @@ Copy Password
 
 Copy Path
 경로 복사
+
+Copy Picture
+그림 복사
 
 Copy Reference
 참조 복사
@@ -5323,6 +5329,9 @@ Display {}: {}. Click to go to another display.
 Displays
 디스플레이
 
+Displays:
+디스플레이:
+
 Divider
 구분선
 
@@ -5686,8 +5695,8 @@ Each repository gets a folder in there: olo’s worktree fix-tabs goes in {}/olo
 Each setting tried shows here.
 시험해 본 설정이 여기에 표시됩니다.
 
-Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Pool or the app it’s from.
-Deskbar에서 값이 바뀌는 대로 표시합니다. 위젯을 클릭하면 활성 상태 보기, Token Pool 또는 해당 위젯의 앱이 열립니다.
+Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Manager or the app it’s from.
+Deskbar에서 값이 바뀌는 대로 표시합니다. 위젯을 클릭하면 활성 상태 보기, Token Manager 또는 해당 위젯의 앱이 열립니다.
 
 Each window takes half of the room left, round in a spiral.
 각 창이 남은 공간의 절반을 차지하며 나선형으로 배치됩니다.
@@ -6090,6 +6099,9 @@ Every day at set times
 
 Every disk
 모든 디스크
+
+Every display
+모든 디스플레이
 
 Every frame on time this last minute
 지난 1분간 모든 프레임이 제때 표시됨
@@ -6616,9 +6628,6 @@ Fit Page Width
 Fit Width
 창에 너비 맞춤
 
-Fit in Window
-윈도우에 맞추기
-
 Fix
 수정
 
@@ -6937,17 +6946,17 @@ From Your Password Store
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
 이전 버전의 Olo입니다. 여기서 관리하려면 업데이트하세요. 계정은 그대로 남고, 응답 중인 것도 끊기지 않습니다.
 
-From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
-다음 시작부터 {}의 요청은 이 컴퓨터의 Token Pool과 그 계정을 거칩니다.
+From its next start, {}’s requests go through this computer’s Token Manager and its accounts.
+다음 시작부터 {}의 요청은 이 컴퓨터의 Token Manager와 그 계정을 거칩니다.
 
-From its next start, {}’s requests go through {}’s Token Pool and its accounts.
-다음 시작부터 {}의 요청은 {}의 Token Pool과 그 계정을 거칩니다.
+From its next start, {}’s requests go through {}’s Token Manager and its accounts.
+다음 시작부터 {}의 요청은 {}의 Token Manager와 그 계정을 거칩니다.
 
-From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-다음 시작부터 {}의 요청은 이 컴퓨터의 Token Pool로 가지만, 켜진 {} 계정이 없습니다. 계정이 생길 때까지 실패합니다.
+From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+다음 시작부터 {}의 요청은 이 컴퓨터의 Token Manager로 가지만, 켜진 {} 계정이 없습니다. 계정이 생길 때까지 실패합니다.
 
-From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-다음 시작부터 {}의 요청은 {}의 Token Pool로 가지만, 켜진 {} 계정이 없습니다. 계정이 생길 때까지 실패합니다.
+From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+다음 시작부터 {}의 요청은 {}의 Token Manager로 가지만, 켜진 {} 계정이 없습니다. 계정이 생길 때까지 실패합니다.
 
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
 이제부터 {}일 동안 쓰이지 않은 파일은 누구의 것이든 ~/tmp에서 제거됩니다.
@@ -7024,6 +7033,9 @@ Game saves
 Gaps
 간격
 
+Gateway stopped
+게이트웨이 중지됨
+
 General
 일반
 
@@ -7081,8 +7093,8 @@ GitHub가 토큰을 거부했습니다. 만료되었거나 폐기되었을 수 �
 Give Now
 지금 전달
 
-Give a Rex host a Token Pool of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
-Rex 호스트에 같은 계정으로 자체 Token Pool을 두면 이 컴퓨터가 꺼져 있어도 그곳의 Claude Code와 Codex가 계속 작동합니다.
+Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
+Rex 호스트에 같은 계정으로 자체 Token Manager를 두면 이 컴퓨터가 꺼져 있어도 그곳의 Claude Code와 Codex가 계속 작동합니다.
 
 Give a new key
 새 키 지정
@@ -8422,6 +8434,9 @@ Mail이 종료되지 않았습니다: 답장이 전송되지 않았습니다(이
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail이 종료되지 않았습니다: 서비스에 알릴 수 없었습니다({}).
 
+Main display only
+주 디스플레이만
+
 Mirror Preview
 미리보기 좌우 반전
 
@@ -8791,17 +8806,17 @@ Its program is stopped where it runs, or, waiting for its turn, it waits no more
 Its release packages are installed: they add its repositories and keys.
 릴리스 패키지를 설치하면 저장소와 키가 추가됩니다.
 
-Its requests go through this computer’s Token Pool and its accounts.
-요청은 이 컴퓨터의 Token Pool과 그 계정을 거칩니다.
+Its requests go through this computer’s Token Manager and its accounts.
+요청은 이 컴퓨터의 Token Manager와 그 계정을 거칩니다.
 
-Its requests go through {}’s Token Pool and its accounts.
-요청은 {}의 Token Pool과 그 계정을 거칩니다.
+Its requests go through {}’s Token Manager and its accounts.
+요청은 {}의 Token Manager와 그 계정을 거칩니다.
 
-Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-요청은 이 컴퓨터의 Token Pool로 가지만, 켜진 {} 계정이 없습니다. 계정이 생길 때까지 실패합니다.
+Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+요청은 이 컴퓨터의 Token Manager로 가지만, 켜진 {} 계정이 없습니다. 계정이 생길 때까지 실패합니다.
 
-Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-요청은 {}의 Token Pool로 가지만, 켜진 {} 계정이 없습니다. 계정이 생길 때까지 실패합니다.
+Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+요청은 {}의 Token Manager로 가지만, 켜진 {} 계정이 없습니다. 계정이 생길 때까지 실패합니다.
 
 Its secret reference, as Passwords’ Copy Secret Reference gives it. Passwords asks once, while it runs, whether Weather may have it.
 Passwords의 ‘비밀 참조 복사’로 얻은 참조를 입력하세요. Passwords는 실행 중에 한 번 Weather의 접근을 허용할지 묻습니다.
@@ -8820,6 +8835,9 @@ Its sessions may:
 
 Its sign-in isn’t in the keyring: sign in again.
 키 모음에 로그인 정보가 없습니다. 다시 로그인하세요.
+
+Its sign-in stored here is deleted; the subscription account itself isn’t touched.
+여기 저장된 로그인 정보만 삭제되며 구독 계정 자체는 건드리지 않습니다.
 
 Its skills couldn’t be installed: {}
 스킬을 설치할 수 없습니다: {}
@@ -8848,8 +8866,8 @@ It’s Different
 It’s archived in 1Password, which doesn’t let other apps read archived items.
 1Password에 보관된 항목입니다. 1Password는 다른 앱에서 보관된 항목을 읽지 못하게 합니다.
 
-It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
-내용 그대로 같은 위치에 이름을 바꿔 보관됩니다({}). 풀이 Claude Code와 Codex 설정에 넣은 값은 남고, 거기서 바꾼 값은 이후 직접 되돌려야 합니다.
+It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
+내용 그대로 같은 위치에 이름을 바꿔 보관됩니다({}). Token Manager가 Claude Code와 Codex 설정에 넣은 값은 남고, 거기서 바꾼 값은 이후 직접 되돌려야 합니다.
 
 It’s kept in Passwords as “{}”, and nowhere else.
 Passwords에 ‘{}’ 이름으로만 보관합니다.
@@ -9520,8 +9538,8 @@ Let your other devices reach this computer’s sessions over Tailscale
 Let {} run containers
 {}이(가) 컨테이너를 실행하도록 허용
 
-Let {} use the Token Pool?
-{}이(가) Token Pool을 사용하도록 할까요?
+Let {} use Token Manager?
+{}이(가) Token Manager를 사용하도록 할까요?
 
 Lets a build’s many small writes reach the disk together.
 빌드의 수많은 작은 쓰기 작업을 묶어서 디스크에 기록합니다.
@@ -10099,8 +10117,8 @@ Manage Host…
 Manage Rex Server…
 Rex 서버 관리…
 
-Manage Token Pool…
-Token Pool 관리…
+Open Token Manager…
+Token Manager 열기…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 계정과 서비스는 해당 창에서 관리하세요. 그곳의 데스크톱에서 동기화…로 내 계정을 옮길 수 있습니다.
@@ -10636,11 +10654,11 @@ Moved to Up Next
 Moved to {}
 {}(으)로 이동함
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-{0}(으)로 옮겨졌으며, 이제 그 Token Pool이 이 로그인을 보관합니다. {1}에서도 이 계정을 쓰려면 ‘다시 로그인’을 선택하세요.
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
+{0}(으)로 옮겨졌으며, 이제 그 Token Manager가 이 로그인을 보관합니다. {1}에서도 이 계정을 쓰려면 ‘다시 로그인’을 선택하세요.
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
-{}(으)로 옮겨졌으며, 이제 그곳의 Token Pool이 이 로그인을 보관합니다. {}에서도 이 계정을 쓰려면 그곳에서 {}에 다시 로그인한 다음 다시 로그인을 선택하세요.
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
+{}(으)로 옮겨졌으며, 이제 그곳의 Token Manager가 이 로그인을 보관합니다. {}에서도 이 계정을 쓰려면 그곳에서 {}에 다시 로그인한 다음 다시 로그인을 선택하세요.
 
 Moved “{}” to the Archive.
 ‘{}’ 항목을 보관함으로 옮겼습니다.
@@ -11062,9 +11080,6 @@ Nix
 No
 아니요
 
-No Accounts in the Pool
-풀에 계정 없음
-
 No Agent Matches
 일치하는 에이전트 없음
 
@@ -11215,11 +11230,11 @@ No account
 No account is listed: nobody can sign in through the login server.
 등록된 계정이 없어 로그인 서버로 로그인할 수 있는 사용자가 없습니다.
 
-No accounts in the pool. Choose Manage Token Pool… to sign in to one.
-풀에 계정이 없습니다. “Token Pool 관리…”를 선택해 로그인하세요.
+No accounts yet. Choose Open Token Manager… to sign in to one.
+아직 계정이 없습니다. “Token Manager 열기…”를 선택해 로그인하세요.
 
-No accounts in the pool. Open Token Pool to add one.
-풀에 계정이 없습니다. 추가하려면 Token Pool을 여세요.
+No accounts yet. Open Token Manager to add one.
+아직 계정이 없습니다. 추가하려면 Token Manager를 여세요.
 
 No accounts yet.
 아직 계정이 없습니다.
@@ -11403,9 +11418,6 @@ No phone paired
 
 No picture from then
 해당 시점의 이미지가 없습니다
-
-No pool
-풀 없음
 
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 전원 프로필 서비스(power-profiles-daemon, Fedora에서는 tuned-ppd도 가능)가 실행 중이지 않습니다. Olo는 이 서비스를 통해 전원 모드를 설정합니다.
@@ -11857,8 +11869,8 @@ Nothing can be removed from a read-only disk.
 Nothing changed: Olo's own model is still in use.
 변경 사항이 없습니다. Olo 기본 모델을 계속 사용합니다.
 
-Nothing changed: Token Pool can’t read its record of your clients’ settings.
-변경하지 않았습니다: Token Pool이 클라이언트 설정 기록을 읽을 수 없습니다.
+Nothing changed: Token Manager can’t read its record of your clients’ settings.
+변경하지 않았습니다: Token Manager가 클라이언트 설정 기록을 읽을 수 없습니다.
 
 Nothing coming up
 다가오는 일정 없음
@@ -12361,11 +12373,11 @@ Olo가 발신 서버에 로그인하지 못했습니다.
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 이 컴퓨터에는 {}용 Olo 앱이 없습니다. Google Cloud ▸ 해당 Olo 프로젝트 ▸ 클라이언트에서 클라이언트 ID와 비밀 키를 입력하거나, 취소한 뒤 ‘Google 계정 추가…’를 선택하면 에이전트가 설정합니다.
 
-Olo has no Token Pool for that host.
-Olo에 해당 호스트용 Token Pool이 없습니다.
+Olo has no Token Manager for that host.
+Olo에 해당 호스트용 Token Manager가 없습니다.
 
-Olo has no Token Pool for {}.
-Olo에 {}용 Token Pool이 없습니다.
+Olo has no Token Manager for {}.
+Olo에 {}용 Token Manager가 없습니다.
 
 Olo has no releases yet.
 Olo 릴리스가 아직 없습니다.
@@ -12835,11 +12847,11 @@ Telegram 열기
 Open There
 그곳에서 열기
 
-Open Token Pool
-Token Pool 열기
+Open Token Manager
+Token Manager 열기
 
-Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Token Pool을 열어 Claude 또는 ChatGPT 계정에 로그인하세요. 풀을 쓰도록 설정한 프로그램들이 함께 사용합니다.
+Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Token Manager를 열어 Claude 또는 ChatGPT 계정에 로그인하세요. Token Manager를 쓰도록 설정한 프로그램들이 함께 사용합니다.
 
 Open Weather to set up its data provider
 Weather에서 데이터 제공자 설정
@@ -12928,14 +12940,17 @@ Opening programs’ secrets…
 Opening session…
 세션 여는 중…
 
+Opening the accounts to add it…
+추가할 수 있도록 계정을 여는 중…
+
 Opening the backup in {}
 {}의 백업 여는 중
 
 Opening the backup…
 백업 여는 중…
 
-Opening the pool’s accounts…
-풀의 계정을 여는 중…
+Opening the accounts…
+계정을 여는 중…
 
 Opening {}…
 {} 여는 중…
@@ -12949,11 +12964,11 @@ Opens in:
 Opens with this computer’s app for its kind; a program is never opened.
 이 컴퓨터에서 해당 종류의 앱으로 엽니다. 프로그램은 절대 열지 않습니다.
 
-Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.
-브라우저에서 {0}의 로그인 페이지를 엽니다. 로그인은 {1}의 Token Pool로 전달됩니다.
+Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
+브라우저에서 {0}의 로그인 페이지를 엽니다. 로그인은 {1}의 Token Manager로 전달됩니다.
 
-Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.
-브라우저에서 {}의 로그인 페이지를 엽니다. 로그인은 이 Token Pool만의 것입니다.
+Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
+브라우저에서 {}의 로그인 페이지를 엽니다. 로그인은 이 Token Manager만의 것입니다.
 
 Open…
 열기…
@@ -14209,6 +14224,9 @@ Reading this computer’s accounts…
 Reading your logins in Passwords…
 Passwords에서 로그인 정보 읽는 중…
 
+Reading {} sign-in…
+{} 로그인 읽는 중…
+
 Reading {}’s sessions
 {}의 세션 읽는 중
 
@@ -14524,9 +14542,6 @@ Remove Pin
 Remove Place
 장소 제거
 
-Remove Pool
-풀 제거
-
 Remove Reminder
 리마인더 제거
 
@@ -14542,8 +14557,8 @@ Remove Tab
 Remove Tab from Group
 그룹에서 탭 제거
 
-Remove Token Pool from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
-{}에서 Token Pool을 제거할까요? 서비스가 중지되고, 그곳의 Claude Code와 Codex는 자체 로그인으로 돌아갑니다.
+Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
+{}에서 Token Manager를 제거할까요? 서비스가 중지되고, 그곳의 Claude Code와 Codex는 자체 로그인으로 돌아갑니다.
 
 Remove Worktree…
 작업 트리 제거…
@@ -14557,20 +14572,20 @@ Remove files unused for {} days from ~/tmp
 Remove from Group
 그룹에서 제거
 
-Remove from Pool…
-풀에서 제거…
+Remove Account…
+계정 제거…
 
 Remove from {}…
 {}에서 제거…
 
-Remove it from the pool? Its sign-in here is deleted; the account itself isn’t touched.
-풀에서 제거할까요? 여기 저장된 로그인 정보만 지워지며 계정 자체는 유지됩니다.
+Remove it from Token Manager? Its sign-in here is deleted; the account itself isn’t touched.
+Token Manager에서 제거할까요? 여기 저장된 로그인 정보만 지워지며 계정 자체는 유지됩니다.
 
-Remove the Token Pool from {}?
-{}에서 Token Pool을 제거할까요?
+Remove Token Manager from {}?
+{}에서 Token Manager를 제거할까요?
 
-Remove the Token Pool from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
-{}에서 Token Pool을 제거할까요? 그곳의 Claude Code와 Codex는 각자의 로그인 상태로 돌아가며, 계정의 최신 로그인 정보는 먼저 이 컴퓨터로 가져옵니다.
+Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
+{}에서 Token Manager를 제거할까요? 그곳의 Claude Code와 Codex는 각자의 로그인 상태로 돌아가며, 계정의 최신 로그인 정보는 먼저 이 컴퓨터로 가져옵니다.
 
 Remove the VPN “{}”? Its settings and keys go with it.
 ‘{}’ VPN을 제거할까요? 설정과 키도 함께 지워집니다.
@@ -14595,6 +14610,9 @@ Remove {}
 
 Remove {} for good?
 {}을(를) 영구히 제거할까요?
+
+Remove {} from Token Manager?
+Token Manager에서 {}을(를) 제거할까요?
 
 Remove {} from the Collector
 수집기에서 {} 제거
@@ -15493,8 +15511,8 @@ Scheduler now
 Scientific Keypad
 공학용 키패드
 
-Score {} of 2000
-2000점 만점에 {}점
+Score {} of {}
+{1}점 만점에 {0}점
 
 Screen
 화면
@@ -15796,8 +15814,8 @@ Service
 Service Order
 서비스 순서
 
-Service bypassing pool · restart recommended
-서비스가 풀을 우회함 · 재시작 권장
+Service bypassing Token Manager · restart recommended
+서비스가 Token Manager를 우회함 · 재시작 권장
 
 Services
 서비스
@@ -15940,11 +15958,11 @@ Set Up’s records on this host ({}) couldn’t be read, so Deprovision undoes n
 Set Up…
 설정…
 
-Set aside as {}, beside it: the pool keeps a new record from now.
-{}(으)로 같은 위치에 따로 두었습니다. 이제부터 풀이 새 기록을 씁니다.
+Set aside as {}, beside it: Token Manager keeps a new record from now.
+{}(으)로 같은 위치에 따로 두었습니다. 이제부터 Token Manager가 새 기록을 씁니다.
 
-Set aside the Token Pool’s record and start a new one?
-Token Pool의 기록을 따로 두고 새로 시작할까요?
+Set aside Token Manager’s record and start a new one?
+Token Manager의 기록을 따로 두고 새로 시작할까요?
 
 Set before Olo kept who set them.
 Olo가 설정한 사람을 기록하기 전에 설정되었습니다.
@@ -15988,8 +16006,8 @@ Set up {} as a shared Rex server
 Set-up installed brush as the dedicated account’s shell. It is taken off again unless an account still signs in to it.
 설정이 brush를 전용 계정의 셸로 설치했습니다. brush를 셸로 쓰는 계정이 남아 있지 않으면 다시 제거됩니다.
 
-Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or the Token Pool runs as that account.
-설정이 보관하는 에이전트 계정의 lingering을 켰습니다. 다시 끄면 원래 상태로 돌아갑니다. 단, Olo Rex나 Token Pool이 그 계정으로 실행 중이면 예외입니다.
+Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or Token Manager runs as that account.
+설정이 보관하는 에이전트 계정의 lingering을 켰습니다. 다시 끄면 원래 상태로 돌아갑니다. 단, Olo Rex나 Token Manager가 그 계정으로 실행 중이면 예외입니다.
 
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
 olo-agent-armada의 프로그램(olo-armadad와 그것이 시작하는 모든 것: 에이전트, 작업, 터미널)의 열린 파일 한도를 {}개로 정하고, 커널의 파일 감시 한도를 최대로 올립니다. 한도가 재시작 후에도 유지되도록 설정이 전용 파일을 씁니다. 아무것도 다시 시작하지 않습니다. 커널과 실행 중인 olo-armadad에는 새 한도가 지금 적용되고, olo-armadad가 이제부터 시작하는 모든 것에도 적용됩니다. 이미 실행 중인 프로그램은 다음에 시작할 때까지 기존 한도를 유지합니다. olo-agent-armada로 하는 로그인에는 다음 로그인부터, 계정의 컨테이너에는 호스트를 다음에 다시 시작한 뒤 적용됩니다.
@@ -16323,6 +16341,9 @@ Show the phone’s other notifications
 
 Show the places a window can go
 창을 놓을 수 있는 자리 보이기
+
+Show the places the window can go
+창을 놓을 수 있는 자리 보기
 
 Show the time
 시간 표시
@@ -16837,8 +16858,8 @@ Started
 Started a new conversation
 새 대화를 시작함
 
-Started before pool settings changed · restart recommended
-풀 설정 변경 전에 시작됨 · 재시작 권장
+Started before Token Manager’s settings changed · restart recommended
+Token Manager 설정 변경 전에 시작됨 · 재시작 권장
 
 Started without Olo Agent Armada’s hooks, so its messages are typed and its boxes read from its screen
 Olo Agent Armada의 훅 없이 시작되었으므로 메시지는 입력되고 상자는 화면에서 읽힙니다
@@ -17305,11 +17326,11 @@ Sync from Desktop…
 Sync {} Accounts
 계정 {}개 동기화
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.
-{}에 동기화되었으며, 이제 그 Token Pool이 이 로그인을 보관합니다. 여기에서도 이 계정을 쓰려면 ‘다시 로그인’을 선택하세요.
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
+{}에 동기화되었으며, 이제 그 Token Manager가 이 로그인을 보관합니다. 여기에서도 이 계정을 쓰려면 ‘다시 로그인’을 선택하세요.
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
-{}에 동기화되었으며, 이제 그곳의 Token Pool이 이 로그인을 보관합니다. 여기서도 이 계정을 쓰려면 이 컴퓨터에서 {}에 다시 로그인한 다음 다시 로그인을 선택하세요.
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
+{}에 동기화되었으며, 이제 그곳의 Token Manager가 이 로그인을 보관합니다. 여기서도 이 계정을 쓰려면 이 컴퓨터에서 {}에 다시 로그인한 다음 다시 로그인을 선택하세요.
 
 Synced to {}.
 {}에 동기화했습니다.
@@ -17722,59 +17743,59 @@ The SSH keys that sign in to {} will sign in to {} too.
 The Theme’s Own
 테마 기본값
 
-The Token Pool couldn’t be put there: {}
-Token Pool을 그곳에 둘 수 없습니다: {}
+Token Manager couldn’t be put there: {}
+Token Manager를 그곳에 둘 수 없습니다: {}
 
-The Token Pool doesn’t serve {}: {} starts with its own sign-in.
-Token Pool은 {}을(를) 지원하지 않습니다. {}은(는) 자체 로그인으로 시작합니다.
+Token Manager doesn’t serve {}: {} starts with its own sign-in.
+Token Manager는 {}을(를) 지원하지 않습니다. {}은(는) 자체 로그인으로 시작합니다.
 
-The Token Pool has no account to serve it with yet.
-Token Pool에 아직 지원할 계정이 없습니다.
+Token Manager has no account to serve it with yet.
+Token Manager에 아직 지원할 계정이 없습니다.
 
-The Token Pool no longer supports Antigravity
-Token Pool은 더 이상 Antigravity를 지원하지 않습니다
+Token Manager no longer supports Antigravity
+Token Manager는 더 이상 Antigravity를 지원하지 않습니다
 
-The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
-이 컴퓨터의 Token Pool이 {}에 대해 꺼져 있습니다(Providers). {}은(는) 자체 로그인으로 시작합니다.
+Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.
+이 컴퓨터의 Token Manager가 {}에 대해 꺼져 있습니다(Providers). {}은(는) 자체 로그인으로 시작합니다.
 
-The Token Pool on this computer isn’t running: {} starts with its own sign-in.
-이 컴퓨터의 Token Pool이 실행 중이 아닙니다. {}은(는) 자체 로그인으로 시작합니다.
+Token Manager on this computer isn’t running: {} starts with its own sign-in.
+이 컴퓨터의 Token Manager가 실행 중이 아닙니다. {}은(는) 자체 로그인으로 시작합니다.
 
-The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
-{}의 Token Pool이 {}에 대해 꺼져 있습니다(Providers). {}은(는) 자체 로그인으로 시작합니다.
+Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.
+{}의 Token Manager가 {}에 대해 꺼져 있습니다(Providers). {}은(는) 자체 로그인으로 시작합니다.
 
-The Token Pool on {} isn’t running: {} starts with its own sign-in.
-{}의 Token Pool이 실행 중이 아닙니다. {}은(는) 자체 로그인으로 시작합니다.
+Token Manager on {} isn’t running: {} starts with its own sign-in.
+{}의 Token Manager가 실행 중이 아닙니다. {}은(는) 자체 로그인으로 시작합니다.
 
-The Token Pool running on this computer is older: upgrade it first.
-이 컴퓨터에서 실행 중인 Token Pool이 이전 버전입니다. 먼저 업그레이드하세요.
+Token Manager running on this computer is older: upgrade it first.
+이 컴퓨터에서 실행 중인 Token Manager가 이전 버전입니다. 먼저 업그레이드하세요.
 
-The Token Pool serves Claude Code and Codex.
-Token Pool은 Claude Code와 Codex를 지원합니다.
+Token Manager serves Claude Code and Codex.
+Token Manager는 Claude Code와 Codex를 지원합니다.
 
-The Token Pool there answered more than an answer is.
-그곳의 Token Pool 응답이 너무 깁니다.
+Token Manager there answered more than an answer is.
+그곳의 Token Manager 응답이 너무 깁니다.
 
-The Token Pool there answered something else.
-그곳의 Token Pool이 다른 응답을 보냈습니다.
+Token Manager there answered something else.
+그곳의 Token Manager가 다른 응답을 보냈습니다.
 
-The Token Pool there didn’t answer.
-그곳의 Token Pool이 응답하지 않았습니다.
+Token Manager there didn’t answer.
+그곳의 Token Manager가 응답하지 않았습니다.
 
-The Token Pool’s accounts are in {}’s Token Pool now.
-Token Pool의 계정이 이제 {}의 Token Pool에 있습니다.
+Token Manager’s accounts are in {}’s Token Manager now.
+Token Manager의 계정이 이제 {}의 Token Manager에 있습니다.
 
-The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.
-Token Pool의 계정이 아직 {}에 있습니다({}). 사용하려면 그곳에서 {}의 Token Pool을 열거나 {}에서 다시 로그인하세요.
+Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
+Token Manager의 계정이 아직 {}에 있습니다({}). 사용하려면 그곳에서 {}의 Token Manager를 열거나 {}에서 다시 로그인하세요.
 
-The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
-Token Pool의 계정이 아직 {}에 있습니다. 되돌리려면 두 호스트 모두 Olo Rex Client에 있어야 합니다.
+Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
+Token Manager의 계정이 아직 {}에 있습니다. 되돌리려면 두 호스트 모두 Olo Rex Client에 있어야 합니다.
 
-The Token Pool’s accounts couldn’t be moved
-Token Pool의 계정을 옮길 수 없습니다
+Token Manager’s accounts couldn’t be moved
+Token Manager의 계정을 옮길 수 없습니다
 
-The Token Pool’s service couldn’t be started there: {}
-그곳에서 Token Pool 서비스를 시작할 수 없습니다: {}
+Token Manager’s service couldn’t be started there: {}
+그곳에서 Token Manager 서비스를 시작할 수 없습니다: {}
 
 The VPN couldn't be saved.
 VPN을 저장할 수 없습니다.
@@ -17791,11 +17812,14 @@ The account answering now
 The account couldn’t be saved ({}).
 계정을 저장할 수 없습니다({}).
 
+The accounts couldn’t be opened.
+계정을 열 수 없습니다.
+
 The accounts file couldn’t be read.
 계정 파일을 읽을 수 없습니다.
 
-The accounts in {}’s Token Pool move to {}’s.
-{}의 Token Pool 계정이 {}의 Token Pool로 옮겨집니다.
+The accounts in {}’s Token Manager move to {}’s.
+{}의 Token Manager 계정이 {}의 Token Manager로 옮겨집니다.
 
 The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.
 계정을 보냈지만 {}이(가) 받았다고 확인하지 않았습니다({}). 다시 동기화하세요. 잃는 것은 없습니다.
@@ -17893,7 +17917,13 @@ The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
 새로 복제한 폴더에서 한 번 실행할 명령입니다. 없으면 비워 두세요.
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+컴퓨터를 절전 모드로 전환할 수 없습니다: {}
+
+The computer couldn’t be shut down: {}
+컴퓨터를 종료할 수 없습니다: {}
+
+The computer couldn’t be restarted: {}
 컴퓨터를 다시 시작할 수 없습니다: {}
 
 The connection to the host ended first.
@@ -18310,6 +18340,9 @@ The phone’s messages stopped ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 {} 선택 시 데스크톱에 표시할 그림입니다. 이후 ‘배경’에서 작업 공간별로 바꿀 수 있습니다.
 
+The picture couldn’t be saved.
+그림을 저장할 수 없었습니다.
+
 The picture couldn’t be saved to attach it ({}).
 첨부할 그림을 저장할 수 없었습니다({}).
 
@@ -18327,9 +18360,6 @@ The place’s time zone can’t be looked up: {}
 
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
 느린 프레임이나 부하가 큰 그래픽 드라이버 때문에 데스크톱이 바빠도 포인터는 움직임을 빠짐없이 반영합니다. 시험 중인 새 기능이므로 마우스, 터치패드, 키보드가 잘 작동하지 않으면 끄세요.
-
-The pool
-풀
 
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 전원 모드(절전, 균형, 성능)는 ‘전원’에서 설정합니다.
@@ -18700,8 +18730,8 @@ This Olo upgrades from the build it came from, not from releases.
 This Olo was built from source: it upgrades from its build, not from releases.
 이 Olo는 소스에서 빌드되었습니다. 릴리스가 아니라 빌드에서 업그레이드합니다.
 
-This Olo was built without the Token Pool for hosts, so none can be installed.
-이 Olo는 호스트용 Token Pool 없이 빌드되어 설치할 수 없습니다.
+This Olo was built without Token Manager for hosts, so none can be installed.
+이 Olo는 호스트용 Token Manager 없이 빌드되어 설치할 수 없습니다.
 
 This PDF can't be edited, so it can't be saved.
 편집할 수 없는 PDF이므로 저장할 수 없습니다.
@@ -18739,8 +18769,8 @@ This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 이 빌드에는 Armada의 권한 상승 파일이 없습니다. 출시 버전을 사용하세요.
 
-This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).
-이 Olo Agent Armada 빌드에는 이 종류의 호스트({})용 Token Pool이 포함되어 있지 않습니다.
+This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
+이 Olo Agent Armada 빌드에는 이 종류의 호스트({})용 Token Manager가 포함되어 있지 않습니다.
 
 This build of Olo Agent Armada carries no helper for a host of this kind ({}).
 이 Olo Agent Armada 빌드에는 이런 종류의 호스트({})를 위한 도우미가 없습니다.
@@ -18769,11 +18799,11 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 이 컴퓨터의 센서는 앞에 사람이 있는지 감지합니다.
 
-This computer’s Token Pool
-이 컴퓨터의 Token Pool
+This computer’s Token Manager
+이 컴퓨터의 Token Manager
 
-This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.
-이 컴퓨터의 Token Pool에 동기화할 계정이 없습니다. 먼저 Token Pool에서 추가하세요.
+This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
+이 컴퓨터의 Token Manager에 동기화할 계정이 없습니다. 먼저 Token Manager에서 추가하세요.
 
 This computer’s account: the name is their own word
 이 컴퓨터의 계정: 이름은 본인이 밝힌 것
@@ -18970,11 +19000,14 @@ This keyboard has no backlight.
 This message had {n} files attached; only its words are filled in.
 other: 이 메시지에는 파일 {n}개가 첨부되어 있었습니다. 글자만 채워집니다.
 
-This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
-이 페이지는 더 이상 기다리지 않는 로그인의 것입니다. 닫고 Token Pool에서 다시 시작하세요.
+This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
+이 페이지는 더 이상 기다리지 않는 로그인의 것입니다. 닫고 Token Manager에서 다시 시작하세요.
 
 This page shows a one-time code for {}. Add it to which login?
 이 페이지에 {}의 일회용 코드가 표시되어 있습니다. 어느 로그인 항목에 추가할까요?
+
+This picture can’t be copied: {}.
+이 그림을 복사할 수 없습니다: {}.
 
 This picture can’t be shown: {}.
 이 그림을 표시할 수 없습니다: {}.
@@ -18987,6 +19020,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 이 이미지는 {}입니다(여기서 미리보기에 너무 큽니다). 열려면 저장하세요.
+
+This picture wasn’t copied. Close this window and open the picture again.
+이 그림을 복사하지 못했습니다. 이 창을 닫고 그림을 다시 여세요.
 
 This pin is no longer pinned in this project.
 이 핀은 이 프로젝트에 더 이상 고정되어 있지 않습니다.
@@ -19234,89 +19270,89 @@ Today {}
 Today: {}
 오늘: {}
 
-Token Pool
-Token Pool
+Token Manager
+Token Manager
 
-Token Pool Service
-Token Pool 서비스
+Token Manager Service
+Token Manager 서비스
 
-Token Pool answered something else.
-Token Pool이 예상과 다른 응답을 보냈습니다.
+Token Manager answered something else.
+Token Manager가 예상과 다른 응답을 보냈습니다.
 
-Token Pool asks {} to wait until one resets.
-한도가 초기화될 때까지 Token Pool에서 {}에 대기를 요청합니다.
+Token Manager asks {} to wait until one resets.
+한도가 초기화될 때까지 Token Manager에서 {}에 대기를 요청합니다.
 
-Token Pool can’t read its record of your clients’ settings
-Token Pool이 클라이언트 설정 기록을 읽을 수 없습니다
+Token Manager can’t read its record of your clients’ settings
+Token Manager가 클라이언트 설정 기록을 읽을 수 없습니다
 
-Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-진행 중인 요청이 있어 Token Pool을 인계하지 못하고 계속 실행했습니다. 요청이 끝나면 업데이트를 누르세요.
+Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+진행 중인 요청이 있어 Token Manager를 인계하지 못하고 계속 실행했습니다. 요청이 끝나면 업데이트를 누르세요.
 
-Token Pool couldn’t be opened: {}
-Token Pool을 열 수 없습니다: {}
+Token Manager couldn’t be opened: {}
+Token Manager를 열 수 없습니다: {}
 
-Token Pool couldn’t start again just now; it is still running.
-지금은 Token Pool을 재시작할 수 없습니다. 계속 실행 중입니다.
+Token Manager couldn’t start again just now; it is still running.
+지금은 Token Manager를 재시작할 수 없습니다. 계속 실행 중입니다.
 
-Token Pool gave nothing to sync.
-Token Pool이 동기화할 것을 주지 않았습니다.
+Token Manager gave nothing to sync.
+Token Manager가 동기화할 것을 주지 않았습니다.
 
-Token Pool has this sign-in now. You can close this tab.
-이제 Token Pool이 이 로그인을 갖고 있습니다. 이 탭을 닫아도 됩니다.
+Token Manager has this sign-in now. You can close this tab.
+이제 Token Manager가 이 로그인을 갖고 있습니다. 이 탭을 닫아도 됩니다.
 
-Token Pool is off: clients use their own sign-ins from their next request.
-Token Pool이 꺼져 있습니다. 클라이언트는 다음 요청부터 자체 로그인을 사용합니다.
+Token Manager is off: clients use their own sign-ins from their next request.
+Token Manager가 꺼져 있습니다. 클라이언트는 다음 요청부터 자체 로그인을 사용합니다.
 
-Token Pool is on.
-Token Pool이 켜져 있습니다.
+Token Manager is on.
+Token Manager가 켜져 있습니다.
 
-Token Pool is running on “{}”, with 1 account. Click to open it.
-‘{}’에서 Token Pool이 실행 중입니다(계정 1개). 클릭하여 엽니다.
+Token Manager is running on “{}”, with 1 account. Click to open it.
+‘{}’에서 Token Manager가 실행 중입니다(계정 1개). 클릭하여 엽니다.
 
-Token Pool is running on “{}”, with {} accounts. Click to open it.
-‘{}’에서 Token Pool이 실행 중입니다(계정 {}개). 클릭하여 엽니다.
+Token Manager is running on “{}”, with {} accounts. Click to open it.
+‘{}’에서 Token Manager가 실행 중입니다(계정 {}개). 클릭하여 엽니다.
 
-Token Pool is running on “{}”. Click to open it.
-‘{}’에서 Token Pool이 실행 중입니다. 클릭하여 엽니다.
+Token Manager is running on “{}”. Click to open it.
+‘{}’에서 Token Manager가 실행 중입니다. 클릭하여 엽니다.
 
-Token Pool isn't running: its quotas are listed once it is.
-Token Pool이 실행 중이지 않습니다. 시작되면 사용 한도가 표시됩니다.
+Token Manager isn’t running: its quotas are listed once it is.
+Token Manager가 실행 중이지 않습니다. 시작되면 사용 한도가 표시됩니다.
 
-Token Pool isn’t on “{}”. Click to set it up.
-‘{}’에 Token Pool이 없습니다. 클릭하여 설정하세요.
+Token Manager isn’t on “{}”. Click to set it up.
+‘{}’에 Token Manager가 없습니다. 클릭하여 설정하세요.
 
-Token Pool isn’t running on this computer
-이 컴퓨터에서 Token Pool이 실행 중이 아닙니다
+Token Manager isn’t running on this computer
+이 컴퓨터에서 Token Manager가 실행 중이 아닙니다
 
-Token Pool isn’t running on this computer.
-이 컴퓨터에서 Token Pool이 실행 중이 아닙니다.
+Token Manager isn’t running on this computer.
+이 컴퓨터에서 Token Manager가 실행 중이 아닙니다.
 
-Token Pool isn’t running on this computer. Open it, then try again.
-이 컴퓨터에서 Token Pool이 실행 중이 아닙니다. 연 다음 다시 시도하세요.
+Token Manager isn’t running on this computer. Open it, then try again.
+이 컴퓨터에서 Token Manager가 실행 중이 아닙니다. 연 다음 다시 시도하세요.
 
-Token Pool on {}
-{}의 Token Pool
+Token Manager on {}
+{}의 Token Manager
 
-Token Pool on “{}” couldn’t be asked: {}
-‘{}’의 Token Pool에 물어볼 수 없습니다: {}
+Token Manager on “{}” couldn’t be asked: {}
+‘{}’의 Token Manager에 물어볼 수 없습니다: {}
 
-Token Pool on “{}” is stopped. Click to open it.
-‘{}’의 Token Pool이 중지되었습니다. 클릭하여 엽니다.
+Token Manager on “{}” is stopped. Click to open it.
+‘{}’의 Token Manager가 중지되었습니다. 클릭하여 엽니다.
 
-Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-‘{}’의 Token Pool이 꺼져 있습니다. 그곳의 에이전트는 각자의 로그인을 사용합니다. 클릭하여 엽니다.
+Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
+‘{}’의 Token Manager가 꺼져 있습니다. 그곳의 에이전트는 각자의 로그인을 사용합니다. 클릭하여 엽니다.
 
-Token Pool · {} · {}
-Token Pool · {} · {}
+Token Manager · {} · {}
+Token Manager · {} · {}
 
-Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
-Token Pool: 계정을 일시 정지 상태로 가져왔습니다. 다른 컴퓨터의 풀이 계정을 사용하지 않을 때 여기서 켜세요. 로그인 정보는 자동 갱신되며 두 컴퓨터가 같은 정보를 갱신하면 서로 로그아웃됩니다.
+Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
+Token Manager: 계정을 일시 정지 상태로 가져왔습니다. 다른 컴퓨터의 Token Manager가 계정을 사용하지 않을 때 여기서 켜세요. 로그인 정보는 자동 갱신되며 두 컴퓨터가 같은 정보를 갱신하면 서로 로그아웃됩니다.
 
-Token Pool’s service started again; what it had under way finishes first.
-Token Pool 서비스를 다시 시작했습니다. 진행 중이던 작업은 먼저 마칩니다.
+Token Manager’s service started again; what it had under way finishes first.
+Token Manager 서비스를 다시 시작했습니다. 진행 중이던 작업은 먼저 마칩니다.
 
-Token Pool…
-Token Pool…
+Token Manager…
+Token Manager…
 
 Token:
 토큰:
@@ -20038,8 +20074,8 @@ Update Skills
 Update These {}…
 이 {}개 업데이트…
 
-Update Token Pool
-Token Pool 업데이트
+Update Token Manager
+Token Manager 업데이트
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 업데이트를 누르면 Rex 저장소에서 새 버전을 확인하고 있으면 설치합니다.
@@ -20098,14 +20134,14 @@ Updates Agent Screens in ~/.local/share/olo/desktop as {} (checked against its c
 Updates Agent Screens to {} in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 에이전트 화면을 {}로 ~/.local/share/olo/desktop에 {} 계정으로 업데이트합니다(체크섬 검증, 배경화면 및 Chrome 제외). 실행 중인 화면이 있으면 교체하지 않습니다.
 
-Updates Token Pool on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-이 호스트의 Token Pool({} → {})을 {} 계정으로 무중단 인계 방식으로 업데이트해 진행 중인 요청이 끊기지 않고 완료됩니다. 계정과 로그인은 유지됩니다.
+Updates Token Manager on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+이 호스트의 Token Manager({} → {})를 {} 계정으로 무중단 인계 방식으로 업데이트해 진행 중인 요청이 끊기지 않고 완료됩니다. 계정과 로그인은 유지됩니다.
 
-Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-이 호스트의 Token Pool을 {} 계정으로 무중단 인계 방식으로 업데이트해 진행 중인 요청이 끊기지 않고 완료됩니다. 계정과 로그인은 유지됩니다.
+Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+이 호스트의 Token Manager를 {} 계정으로 무중단 인계 방식으로 업데이트해 진행 중인 요청이 끊기지 않고 완료됩니다. 계정과 로그인은 유지됩니다.
 
-Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-이 호스트의 Token Pool을 {}로 {} 계정으로 무중단 인계 방식으로 업데이트해 진행 중인 요청이 끊기지 않고 완료됩니다. 계정과 로그인은 유지됩니다.
+Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+이 호스트의 Token Manager를 {}로 {} 계정으로 무중단 인계 방식으로 업데이트해 진행 중인 요청이 끊기지 않고 완료됩니다. 계정과 로그인은 유지됩니다.
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 업데이트를 다운로드한 뒤 컴퓨터를 재시작하면 설치합니다.
@@ -20191,8 +20227,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 업로드를 중지했습니다. 호스트에 남은 것은 없습니다.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-{} 폴더에 업로드했습니다(지금은 다른 에이전트가 표시되어 있어 아무것도 입력하지 않았습니다): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+업로드됨, 입력 없음: 지금은 다른 에이전트가 표시되어 있습니다. {} 폴더: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+업로드됨, 입력 없음: 그 터미널이 종료되었습니다. {} 폴더: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+업로드됨, 입력 없음: 지금은 터미널에서 텍스트를 받을 수 없습니다. {} 폴더: {}
 
 Uploading Olo’s host helper failed.
 Olo 호스트 도우미 업로드에 실패했습니다.
@@ -20206,11 +20248,11 @@ Olo 화면 도우미 업로드에 실패했습니다.
 Uploading Olo’s screen helper…
 Olo 화면 도우미 업로드 중…
 
-Uploading Token Pool failed.
-Token Pool 업로드에 실패했습니다.
+Uploading Token Manager failed.
+Token Manager 업로드에 실패했습니다.
 
-Uploading Token Pool…
-Token Pool 업로드 중…
+Uploading Token Manager…
+Token Manager 업로드 중…
 
 Uploading binary over SSH failed.
 SSH로 바이너리를 업로드하지 못했습니다.
@@ -20299,11 +20341,11 @@ Use Suggested
 Use This Setting
 이 설정 사용
 
-Use Token Pool
-Token Pool 사용
+Use Token Manager
+Token Manager 사용
 
-Use Token Pool turns off.
-Token Pool 사용이 꺼집니다.
+Use Token Manager turns off.
+Token Manager 사용이 꺼집니다.
 
 Use a Folder Instead…
 대신 폴더 사용…
@@ -20349,9 +20391,6 @@ Use the Usual Order
 
 Use the kyber I/O scheduler on NVMe drives
 NVMe 드라이브에서 kyber I/O 스케줄러 사용
-
-Use the pool
-풀 사용
 
 Use this account
 이 계정 사용
@@ -20676,6 +20715,9 @@ Waiting for {} and {}
 
 Waiting for {} and {} more
 {} 외 {}개 기다리는 중
+
+Waiting for {} in Terminal…
+Terminal에서 {} 대기 중…
 
 Waiting for {} sign-in URL from host…
 호스트에서 {} 로그인 URL을 기다리는 중…
@@ -21712,6 +21754,9 @@ and {} more
 another action replaced the quit
 다른 작업이 종료를 대체했습니다.
 
+another program is preventing it
+다른 프로그램에서 막고 있습니다
+
 another program set the fans’ curves
 다른 프로그램이 팬 곡선을 설정함
 
@@ -21814,8 +21859,8 @@ by {}, of {}
 by {}, {}
 {} · {}
 
-bypassing pool
-풀을 우회하는 중
+bypassing Token Manager
+Token Manager를 우회하는 중
 
 cancelled
 취소됨
@@ -22114,8 +22159,8 @@ is cut off at line {} column {}
 isn’t JSON at line {} column {}
 {}행 {}열이 JSON이 아님
 
-isn’t a record the Token Pool keeps, at line {} column {}
-{}행 {}열이 Token Pool의 기록 형식이 아님
+isn’t a record Token Manager keeps, at line {} column {}
+{}행 {}열이 Token Manager의 기록 형식이 아님
 
 isn’t text at line {} column {}
 {}행 {}열이 텍스트가 아님
@@ -22564,11 +22609,11 @@ one an hour for ever
 one an hour for {n} hours
 other: {n}시간 동안 한 시간에 하나씩
 
-only folder and Find windows move
-폴더 창과 찾기 창만 이동
+Only folder and Find windows can be moved.
+폴더 창과 찾기 창만 이동할 수 있습니다.
 
-only terminal windows move
-터미널 창만 이동
+Only terminal windows can be moved.
+터미널 창만 이동할 수 있습니다.
 
 op added “{}” to {}.
 op가 ‘{}’을(를) {}에 추가했습니다.
@@ -22927,6 +22972,9 @@ other: 지난 {n}분
 the last {n} seconds
 other: 지난 {n}초
 
+the login service didn’t answer in time
+로그인 서비스가 제시간에 응답하지 않았습니다
+
 the newest {}
 최신 {}
 
@@ -23272,8 +23320,8 @@ other: SSH 키 {n}개
 {n} Screens Selected
 other: 화면 {n}개 선택됨
 
-{n} Token Pool accounts can’t serve
-other: Token Pool 계정 {n}개를 쓸 수 없습니다
+{n} Token Manager accounts can’t serve
+other: Token Manager 계정 {n}개를 쓸 수 없습니다
 
 {n} account programs
 other: 계정 프로그램 {n}개
@@ -24136,8 +24184,8 @@ Armada가 읽은 뒤 {}이(가) 바뀌었습니다. 읽으려면 Armada를 다�
 {} has had this since {}.
 {}이(가) {}부터 받았습니다.
 
-{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.
-{}에는 아직 자체 Token Pool이 없습니다. 설치하면 그곳에 하나를 둡니다. 계정은 그 호스트 자체의 것입니다.
+{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
+{}에는 아직 자체 Token Manager가 없습니다. 설치하면 그곳에 하나를 둡니다. 계정은 그 호스트 자체의 것입니다.
 
 {} has no releases for {}.
 {}에 {}용 릴리스가 없습니다.
@@ -24256,6 +24304,15 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 {} is back to its own sign-in from its next request.
 {}은(는) 다음 요청부터 다시 자체 로그인을 사용합니다.
 
+{} is back to its own sign-in from its next start.
+{}은(는) 다음 시작부터 다시 자체 로그인을 사용합니다.
+
+{} is back to its own sign-in now (its service restarted).
+{}은(는) 이제 다시 자체 로그인을 사용합니다(서비스가 재시작됨).
+
+{} is back to its own sign-in now.
+{}은(는) 이제 다시 자체 로그인을 사용합니다.
+
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 {} 설치 중({}, {}%). 완료되면 Olo가 새 버전으로 전환하며 열린 창은 유지됩니다.
 
@@ -24298,8 +24355,14 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 {} is no longer in this project: nothing can be sent to it.
 {}은(는) 더 이상 이 프로젝트에 없습니다. 아무것도 보낼 수 없습니다.
 
-{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
-{}의 할당량이 소진되었고, Token Pool에는 대신 쓸 같은 종류의 다른 계정이 없습니다: 계정을 추가하세요(“{}”).
+{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
+{}의 할당량이 소진되었고, Token Manager에는 대신 쓸 같은 종류의 다른 계정이 없습니다: 계정을 추가하세요(“{}”).
+
+{} is preventing it
+{}에서 막고 있습니다
+
+{} is preventing it ({})
+{}에서 막고 있습니다 ({})
 
 {} is protected by a password.
 {} 항목은 암호로 보호되어 있습니다.
@@ -24325,11 +24388,14 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 {} is running: these take effect at its next start.
 {}이(가) 실행 중입니다. 다음 시작 시 적용됩니다.
 
+{} is signed in again.
+{}은(는) 다시 로그인되었습니다.
+
 {} is signed in again; {} still isn’t.
 {}은(는) 다시 로그인되었습니다. {}은(는) 아직입니다.
 
-{} is signed out of the Token Pool: sign in to it again ({}).
-{}이(가) Token Pool에서 로그아웃되었습니다: 다시 로그인하세요(“{}”).
+{} is signed out of Token Manager: sign in to it again ({}).
+{}이(가) Token Manager에서 로그아웃되었습니다: 다시 로그인하세요(“{}”).
 
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 자동 모드가 {}을(를) 멈췄습니다. 메시지로는 계속 진행되지 않습니다. 터미널에 허락을 입력하세요.
@@ -24451,8 +24517,14 @@ Olo가 {}의 이전 설정을 복원하지 못했습니다. 디스플레이 설�
 {} items in it, {} unpacked
 항목 {}개, 압축 해제 후 {}
 
-{} joined the pool; {} still isn’t signed in.
-{}이(가) 풀에 들어왔습니다. {}은(는) 아직 로그인되지 않았습니다.
+{} joined Token Manager.
+{}이(가) Token Manager에 들어왔습니다.
+
+{} joined Token Manager; {} still isn’t signed in.
+{}이(가) Token Manager에 들어왔습니다. {}은(는) 아직 로그인되지 않았습니다.
+
+{} joined. Quit agy now.
+{}이(가) 들어왔습니다. 지금 agy를 종료하세요.
 
 {} keeps its mail at {}. These are that provider’s servers.
 {}의 메일은 {}에 있습니다. 이 제공업체의 서버입니다.
@@ -24484,8 +24556,8 @@ Olo가 {}의 이전 설정을 복원하지 못했습니다. 디스플레이 설�
 {} left
 {} 남음
 
-{} left the pool.
-{}이(가) 풀에서 나갔습니다.
+{} left Token Manager.
+{}이(가) Token Manager에서 나갔습니다.
 
 {} likely from {}
 {1}부터 {0} 예상
@@ -24763,11 +24835,14 @@ Olo 문구 {1}개 중 {0}개가 {2}(으)로 제공됩니다. 나머지는 영어
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {}이(가) 시스템이 신뢰하지 않는 인증서를 보여 줍니다. 인증서가 이 서버의 것임을 아는 경우에만(예: 서버를 직접 운영하는 경우) 신뢰하십시오.
 
-{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
-{}은(는) Token Pool로 로그인하지만 {} 계정이 없습니다: 계정을 추가하거나(“{}”) “자체 로그인”을 선택하세요.
+{} signed in. Quit agy now.
+{}이(가) 로그인되었습니다. 지금 agy를 종료하세요.
 
-{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
-{}은(는) Token Pool로 로그인하지만 {} 계정이 모두 일시 중지되어 있습니다: 하나를 켜거나(“{}”) “자체 로그인”을 선택하세요.
+{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.
+{}은(는) Token Manager로 로그인하지만 {} 계정이 없습니다: 계정을 추가하거나(“{}”) “자체 로그인”을 선택하세요.
+
+{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
+{}은(는) Token Manager로 로그인하지만 {} 계정이 모두 일시 중지되어 있습니다: 하나를 켜거나(“{}”) “자체 로그인”을 선택하세요.
 
 {} signs in with:
 {}의 로그인 방법:
@@ -24877,23 +24952,29 @@ Olo 문구 {1}개 중 {0}개가 {2}(으)로 제공됩니다. 나머지는 영어
 {} upload names are already taken.
 업로드할 이름 {}개가 이미 사용 중입니다.
 
-{} used its own sign-in. It was paused in Token Pool.
-{}에서 자체 로그인 정보를 사용했습니다. Token Pool에서 이 클라이언트의 사용을 일시 중지한 상태였습니다.
+{} used its own sign-in. It was paused in Token Manager.
+{}에서 자체 로그인 정보를 사용했습니다. Token Manager에서 이 클라이언트의 사용을 일시 중지한 상태였습니다.
 
 {} used its own sign-in. Its accounts were on {}.
 {}에서 자체 로그인 정보를 사용했습니다. 계정은 {}에 있었습니다.
 
-{} used its own sign-in. Token Pool had no account for it.
-{}에서 자체 로그인 정보를 사용했습니다. Token Pool에 이 클라이언트의 계정이 없었습니다.
+{} used its own sign-in. Token Manager had no account for it.
+{}에서 자체 로그인 정보를 사용했습니다. Token Manager에 이 클라이언트의 계정이 없었습니다.
 
-{} used its own sign-in. Token Pool was off.
-{}에서 자체 로그인 정보를 사용했습니다. Token Pool이 꺼져 있었습니다.
+{} used its own sign-in. Token Manager was off.
+{}에서 자체 로그인 정보를 사용했습니다. Token Manager가 꺼져 있었습니다.
 
-{} uses the Token Pool from its next request.
-{}은(는) 다음 요청부터 Token Pool을 사용합니다.
+{} uses Token Manager from its next request.
+{}은(는) 다음 요청부터 Token Manager를 사용합니다.
 
-{} uses the pool from its next request.
-{}은(는) 다음 요청부터 풀을 사용합니다.
+{} uses Token Manager from its next start.
+{}은(는) 다음 시작부터 Token Manager를 사용합니다.
+
+{} uses Token Manager now (its service restarted).
+{}은(는) 이제 Token Manager를 사용합니다(서비스가 재시작됨).
+
+{} uses Token Manager now.
+{}은(는) 이제 Token Manager를 사용합니다.
 
 {} waiting in {}
 {1}에서 {0}개 대기 중
@@ -24979,8 +25060,8 @@ Olo 문구 {1}개 중 {0}개가 {2}(으)로 제공됩니다. 나머지는 영어
 {}, {} there
 현지 시각: {} {}
 
-{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
-{}: {}. 읽을 수 있을 때까지 풀은 어떤 클라이언트 설정도 바꾸거나 되돌리지 않으며, 꺼 둔 클라이언트를 포함해 모든 클라이언트를 처리합니다.
+{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
+{}: {}. 읽을 수 있을 때까지 Token Manager는 어떤 클라이언트 설정도 바꾸거나 되돌리지 않으며, 꺼 둔 클라이언트를 포함해 모든 클라이언트를 처리합니다.
 
 {} µs a report typically, the longest {} µs
 보통 보고당 {}µs, 최장 {}µs
@@ -25189,8 +25270,8 @@ RAM의 {}%
 {}. Try again in a moment.
 {}. 잠시 후 다시 시도하세요.
 
-{}. Until then Token Pool asks {} to wait.
-{}. 그때까지 Token Pool이 {}에 대기를 요청합니다.
+{}. Until then Token Manager asks {} to wait.
+{}. 그때까지 Token Manager가 {}에 대기를 요청합니다.
 
 {}: 1 application. Click to show it.
 {}: 앱 1개. 클릭해 표시하세요.
@@ -25303,11 +25384,11 @@ RAM의 {}%
 {}’s Screens Can’t Be Reached
 {}의 화면에 연결할 수 없습니다
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here.
-{}의 Token Pool은 이전 Olo의 것입니다. 여기서 보고 관리하려면 업데이트하세요.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here.
+{}의 Token Manager는 이전 Olo의 것입니다. 여기서 보고 관리하려면 업데이트하세요.
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
-{}의 Token Pool은 이전 Olo의 것입니다. 여기서 보고 관리하려면 업데이트하세요. 계정은 그대로 남고, 응답 중인 것은 끊기지 않습니다.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+{}의 Token Manager는 이전 Olo의 것입니다. 여기서 보고 관리하려면 업데이트하세요. 계정은 그대로 남고, 응답 중인 것은 끊기지 않습니다.
 
 {}’s certificate isn’t one your system trusts.
 시스템이 {}의 인증서를 신뢰하지 않습니다.
@@ -26872,8 +26953,8 @@ the account’s MCP servers
 the section “{}” of “{}”
 ‘{1}’의 ‘{0}’
 
-use of the Token Pool
-Token Pool 사용
+use of Token Manager
+Token Manager 사용
 
 {n} sections
 other: 섹션 {n}개
@@ -27286,11 +27367,11 @@ Only each mailbox's newest mail is kept here: search on the server for the rest,
 {} cannot start because pool.accounts is missing. Restore the file from backup.
 pool.accounts 파일이 없어 {}을(를) 시작할 수 없습니다. 백업에서 파일을 복원하세요.
 
-{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
-풀이 소유권 기록을 읽을 수 없어 {}을(를) 시작할 수 없습니다. 백업에서 기록과 키를 복원하세요.
+{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.
+Token Manager가 소유권 기록을 읽을 수 없어 {}을(를) 시작할 수 없습니다. 백업에서 기록과 키를 복원하세요.
 
-{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
-이 풀이 소유권 기록을 인식하지 못해 {}을(를) 시작할 수 없습니다. 해당 기록과 호환되는 Olo 버전을 설치하세요.
+{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.
+이 Token Manager가 소유권 기록을 인식하지 못해 {}을(를) 시작할 수 없습니다. 해당 기록과 호환되는 Olo 버전을 설치하세요.
 
 {} cannot start because an account change is unfinished. Resume the change in Providers.
 계정 변경이 끝나지 않아 {}을(를) 시작할 수 없습니다. 제공자에서 변경을 재개하세요.
@@ -27466,11 +27547,11 @@ Wireless Routers
 {} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
 이 서비스는 Account Pool 에이전트를 지원하지 않아 {}을(를) 시작할 수 없습니다. 호스트의 Olo Agent Armada를 업데이트하세요.
 
-{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
-풀 서비스에서 할당을 확인할 수 없어 {}을(를) 시작할 수 없습니다. 풀 서비스를 다시 시작하세요.
+{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.
+호스트의 Token Manager에서 할당을 확인할 수 없어 {}을(를) 시작할 수 없습니다. 다시 시작하세요.
 
-{} cannot start because the pool host cannot report ownership. Update the pool host.
-풀 서비스에서 할당을 알려 줄 수 없어 {}을(를) 시작할 수 없습니다. 풀 서비스를 업데이트하세요.
+{} cannot start because Token Manager on the host cannot report ownership. Update it.
+호스트의 Token Manager에서 할당을 알려 줄 수 없어 {}을(를) 시작할 수 없습니다. 업데이트하세요.
 
 Restore pool.accounts
 pool.accounts 복원
@@ -27499,11 +27580,8 @@ Restore status line
 Update Armada for Account Pool
 Account Pool용 Armada 업데이트
 
-Pool offline. Restart it.
-풀 오프라인. 다시 시작하세요.
-
-Update the pool host
-풀 서비스 업데이트
+Token Manager is offline. Restart it.
+Token Manager가 오프라인입니다. 다시 시작하세요.
 
 Passwords couldn’t reopen the vault after the update.
 업데이트 후 Passwords에서 보관함을 다시 열 수 없었습니다.
@@ -27544,8 +27622,8 @@ Cannot open this port
 {} stopped forwarding port {} for {}.
 {0} 님이 {2} 님에게 {1}번 포트 전달을 중지했습니다.
 
-Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
-1024에서 65535 사이에서 SSH, Armada, Token Pool이 사용하지 않는 포트를 선택하세요.
+Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use.
+1024에서 65535 사이에서 SSH, Armada, Token Manager가 사용하지 않는 포트를 선택하세요.
 
 This project already forwards that port to that person.
 이 프로젝트에서 해당 사용자에게 이미 이 포트를 전달하고 있습니다.
@@ -30436,6 +30514,15 @@ Browser 및 서비스
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser는 파일마다 저장할 위치를 묻습니다. 파일 패널은 다운로드 폴더에서 열립니다.
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+비공개 창과 다른 프로필의 창을 닫으면 Browser를 이동할 수 있습니다.
+
+Browser can be moved once its private windows are closed.
+비공개 창을 닫으면 Browser를 이동할 수 있습니다.
+
+Browser can be moved once the windows of its other profiles are closed.
+다른 프로필의 창을 닫으면 Browser를 이동할 수 있습니다.
+
 Browser cancelled the request because the window was not visible.
 창이 보이지 않아 Browser가 요청을 취소했습니다.
 
@@ -30643,6 +30730,15 @@ DNS {} · 연결 {} · 대기 {} · 수신 {}ms
 DOM
 DOM
 
+Dark Pages
+어두운 페이지
+
+Darken light pages when the desktop is dark
+데스크톱이 어두울 때 밝은 페이지도 어둡게 표시
+
+Darken This Site
+이 사이트를 어둡게 표시
+
 Default camera
 기본 카메라
 
@@ -30741,6 +30837,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 고해상도 · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+어둡게 표시한 사이트가 이상해 보이면 Browser의 보기 메뉴에서 ‘이 사이트를 어둡게 표시’를 끄세요. 해당 사이트가 이 목록에 표시됩니다.
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 페이지가 이보다 많은 메모리를 쓰면 Browser가 페이지를 중지합니다. 페이지를 다시 불러올 수 있습니다. 최댓값을 선택해도 다른 앱이 쓸 메모리가 남습니다.
@@ -30841,6 +30940,9 @@ No renderer
 No saved account has a one-time code for this site.
 이 사이트에 저장한 계정 중 일회용 코드가 있는 계정이 없습니다.
 
+No sites yet.
+아직 사이트가 없습니다.
+
 Node
 노드
 
@@ -30927,6 +31029,9 @@ Page unavailable
 
 Pages
 페이지
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+자체 어두운 버전이 있는 페이지는 해당 버전으로 표시됩니다. Browser는 나머지 페이지를 어둡게 표시하고 사진과 동영상은 그대로 둡니다.
 
 Parent
 상위 항목
@@ -31167,6 +31272,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 사이트 권한
+
+Sites left as they are
+원래대로 표시하는 사이트
 
 Sleep Tab
 탭 절전 모드
@@ -31861,8 +31969,8 @@ Missing handoff
 Pinned account
 고정된 계정
 
-Pool disabled for this agent
-이 에이전트는 풀을 사용하지 않음
+Token Manager is off for this agent
+이 에이전트는 Token Manager가 꺼져 있습니다
 
 Check program settings and API keys
 프로그램 설정과 API 키 확인
@@ -32818,8 +32926,8 @@ Olo는 가장 오래된 프레임과 작업부터 삭제합니다.
 Olo tells you when it fills a matching code and asks if the match is uncertain.
 일치하는 코드를 입력하면 Olo가 알리고 확실하지 않으면 확인을 요청합니다.
 
-Olo uses the Codex accounts in Token Pool order.
-Olo는 Token Pool 순서대로 Codex 계정을 사용합니다.
+Olo uses the Codex accounts in Token Manager’s order.
+Olo는 Token Manager 순서대로 Codex 계정을 사용합니다.
 
 Other tasks
 기타 작업
@@ -34587,3 +34695,804 @@ Switch Project…
 
 Status Views
 상태 보기
+
+{n} bytes
+other: {n}바이트
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Olo의 커널 모듈(olo_gpu_pages)이 작동 중입니다. Intel 그래픽 드라이버(xe)는 비어 있는 2 MB 블록이 없으면 더 작은 블록을 써서 화면을 그릴 때 기다릴 필요가 없습니다. 모듈을 불러온 뒤 큰 블록을 1번 요청했고 한 번도 기다리지 않았습니다.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olo의 커널 모듈(olo_gpu_pages)이 작동 중입니다. Intel 그래픽 드라이버(xe)는 비어 있는 2 MB 블록이 없으면 더 작은 블록을 써서 화면을 그릴 때 기다릴 필요가 없습니다. 모듈을 불러온 뒤 큰 블록을 1번 요청했고 한 번도 기다리지 않았습니다. 수동으로 불러온 모듈이므로 다음 부팅 때는 작동하지 않습니다.
+
+{} of {n} items
+other: 항목 {n}개 중 {}개
+
+Broken Link
+끊어진 링크
+
+Downloading, {}
+다운로드 중, {}
+
+Executable
+실행 파일
+
+File Archive
+압축 파일
+
+File Downloading
+다운로드 중
+
+Loading… {}
+불러오는 중… {}
+
+Olo Settings Backup
+Olo 설정 백업
+
+PDF Document
+PDF 문서
+
+Spreadsheet
+스프레드시트
+
+Word Document
+Word 문서
+
+{} free
+{} 사용 가능
+
+About Olo Agent Armada
+Olo Agent Armada 정보
+
+Active Projects Only
+활성 프로젝트만
+
+Advanced
+고급
+
+Back in Folder
+폴더에서 뒤로
+
+Change Harness or Model
+프로그램 또는 모델 변경
+
+Choose Attachment to Remove
+제거할 첨부 파일 선택
+
+Choose Attachment to Remove…
+제거할 첨부 파일 선택…
+
+Choose Host
+호스트 선택
+
+Choose Host…
+호스트 선택…
+
+Choose Leads
+리드 선택
+
+Collapse Needs You
+요청 접기
+
+Collapse Group
+그룹 접기
+
+Colors…
+색상…
+
+Effort…
+노력 수준…
+
+Expand Needs You
+요청 펼치기
+
+Expand or Collapse Needs You
+요청 펼치기 또는 접기
+
+Filter History
+기록 필터링
+
+Filter Options
+필터 옵션
+
+Filter Options…
+필터 옵션…
+
+Find Agents
+에이전트 찾기
+
+Focus Agent Tree
+에이전트 트리에 초점 맞추기
+
+Focus Main View
+기본 보기에 초점 맞추기
+
+Forward in Folder
+폴더에서 앞으로
+
+Import from Passwords
+Passwords에서 가져오기
+
+Load Earlier Runs
+이전 실행 불러오기
+
+New Terminal in Folder
+폴더에서 새 터미널
+
+New…
+새로 만들기…
+
+Next Lead
+다음 리드
+
+Open Screen
+화면 열기
+
+Play or Pause
+재생 또는 일시 정지
+
+Previous Lead
+이전 리드
+
+Project Folder
+프로젝트 폴더
+
+Refresh Folder
+폴더 새로 고침
+
+Search History
+기록 검색
+
+Section 1
+섹션 1
+
+Section 2
+섹션 2
+
+Section 3
+섹션 3
+
+Section 4
+섹션 4
+
+Send Key…
+키 보내기…
+
+Set Up New Host
+새 호스트 설정
+
+Set Up This Host Again
+이 호스트 다시 설정
+
+Show All Runs
+모든 실행 보기
+
+Show or Hide Runs
+실행 표시 또는 숨기기
+
+Stop Auto Answer
+자동 응답 중지
+
+Switch Project
+프로젝트 전환
+
+Waiting on You
+응답 대기 중
+
+Who’s Here…
+여기 있는 사람…
+
+With Open Requests
+미처리 요청 있음
+
+Clear Agent Filters
+에이전트 필터 지우기
+
+Clear History Filters
+기록 필터 지우기
+
+Clear Job Filters
+작업 필터 지우기
+
+Clear Screen Filters
+화면 필터 지우기
+
+Show Stopped Agents
+중지된 에이전트 표시
+
+Show Stopped Screens
+중지된 화면 표시
+
+Show Available Runs
+사용 가능한 실행 보기
+
+Playback Speed…
+재생 속도…
+
+Search History…
+기록 검색…
+
+Filter History…
+기록 필터링…
+
+Agent Screens isn’t installed.
+에이전트 화면이 설치되어 있지 않습니다.
+
+Couldn’t move to an agent screen
+에이전트 화면으로 이동할 수 없습니다
+
+Group All Windows
+모든 창 그룹화
+
+Ungroup All Windows
+모든 창 그룹 해제
+
+{} couldn’t find that window.
+{}에서 해당 창을 찾지 못했습니다.
+
+{} can’t move one window on its own. Move all its windows together.
+{}에서는 창 하나만 옮길 수 없습니다. 모든 창을 함께 옮기세요.
+
+A copy of {} couldn’t start on the other screen.
+다른 화면에서 {}의 복사본을 시작할 수 없습니다.
+
+{} stays on this desktop.
+{} 앱은 이 데스크톱에 남습니다.
+
+{} stays on this desktop. Move its windows one at a time.
+{} 앱은 이 데스크톱에 남습니다. 창을 하나씩 옮기세요.
+
+{} couldn’t restart on the other screen.
+다른 화면에서 {} 앱을 다시 시작할 수 없습니다.
+
+This app
+이 앱
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{}의 현재 실행 방식으로는 옮길 수 없습니다. 앱을 종료하고 Deskbar에서 다시 여세요.
+
+{} didn’t answer. Try again, or quit it and open it again.
+{}에서 응답이 없습니다. 다시 시도하거나 앱을 종료하고 다시 여세요.
+
+Agent Screens couldn’t tell which app that window belongs to.
+에이전트 화면에서 해당 창이 어느 앱에 속하는지 확인할 수 없습니다.
+
+{} refused the move and gave no reason.
+{}에서 이유를 밝히지 않고 이동을 거부했습니다.
+
+{} needs a restart. After that you can move the window on its own.
+{}을(를) 다시 시작하면 창 하나만 옮길 수 있습니다.
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{}의 이동 대상은 에이전트 화면이지만 아직 그곳에 창이 열리지 않았습니다.
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{}의 이동 대상은 데스크톱이지만 아직 그곳에 창이 열리지 않았습니다.
+
+Some windows stayed on the agent screen.
+일부 창이 에이전트 화면에 남았습니다.
+
+The windows couldn’t be moved.
+창을 옮길 수 없습니다.
+
+Account Details
+계정 세부 정보
+
+Actions…
+동작…
+
+Archive or Unarchive Activity
+활동 보관 또는 보관 해제
+
+Archive or Unarchive Jobs
+작업 보관 또는 보관 해제
+
+Choose Fleet Destination
+플릿 대상 선택
+
+Choose Fleet Destination…
+플릿 대상 선택…
+
+Collapse or Expand Pin
+핀 접기 또는 펼치기
+
+Copy Block
+블록 복사
+
+Focus Menu Bar
+메뉴 막대에 초점 맞추기
+
+Focus Pin Controls
+핀 컨트롤에 초점 맞추기
+
+Install Token Manager
+Token Manager 설치
+
+Install or Customize Program
+프로그램 설치 또는 사용자화
+
+Its Own Sign-In
+자체 로그인
+
+Open Activity File
+활동 파일 열기
+
+Open Picture
+그림 열기
+
+Open Pin File
+핀 파일 열기
+
+Open Selected Activity
+선택한 활동 열기
+
+Program…
+프로그램…
+
+Remove Files…
+파일 제거…
+
+Review Notice
+알림 검토
+
+Review Notice…
+알림 검토…
+
+Save Activity File
+활동 파일 저장
+
+Save All Activity Files
+모든 활동 파일 저장
+
+Save All Pin Files
+모든 핀 파일 저장
+
+Save Log As
+로그를 다른 이름으로 저장
+
+Save Pin File
+핀 파일 저장
+
+Scope…
+범위…
+
+Share Until Tomorrow
+내일까지 공유
+
+Share Until…
+공유 기한 설정…
+
+Share for 1 Hour
+1시간 동안 공유
+
+Share for 15 Minutes
+15분 동안 공유
+
+Share for 4 Hours
+4시간 동안 공유
+
+Share…
+공유…
+
+Show Activity File in Folder
+활동 파일을 폴더에서 보기
+
+Show Holder
+보유자 보기
+
+Show Output
+출력 보기
+
+Show Pin File in Folder
+핀 파일을 폴더에서 보기
+
+Show Selected Items
+선택한 항목 보기
+
+Sign In to Program
+프로그램에 로그인
+
+Sign-In Mode
+로그인 모드
+
+Sign-In Mode…
+로그인 모드…
+
+Sort by Column
+열 기준 정렬
+
+Sort by Column…
+열 기준 정렬…
+
+Start Token Manager
+Token Manager 시작
+
+Stop Forwarding
+전달 중지
+
+Stop Installing
+설치 중지
+
+Try Installing Again…
+설치 다시 시도…
+
+Retry Account Change
+계정 전환 다시 시도
+
+Collapse Pin
+핀 접기
+
+Expand Pin
+핀 펼치기
+
+Collapse Section
+섹션 접기
+
+Expand Section
+섹션 펼치기
+
+Save All Files
+모든 파일 저장
+
+Open File
+파일 열기
+
+Show File in Folder
+폴더에서 파일 보기
+
+Account Details…
+계정 세부 정보…
+
+Stop Agents and Jobs…
+에이전트 및 작업 중지…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Olo의 설정 폴더와 상태 폴더가 같은 위치({})여서 백업이 파일을 구분할 수 없습니다. 어떤 파일도 읽거나 쓰지 않았습니다.
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Olo의 설정 폴더와 상태 폴더가 겹칩니다({1} 안에 {0}). 백업이 파일을 구분할 수 없어 어떤 파일도 읽거나 쓰지 않았습니다.
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+두 경로가 같은 보호 대상 파일이나 폴더로 이어져({} 및 {}) 백업이 이를 구분할 수 없습니다. 아무것도 쓰지 않았습니다.
+
+“{}” can’t be saved here with its styles.
+‘{}’을(를) 스타일과 함께 여기에 저장할 수 없습니다.
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+이 디스크에는 문서의 글꼴, 색상, 이미지를 저장할 수 없어 아무것도 저장되지 않았습니다. 이를 유지하려면 파일 ▸ 내보내기에서 OpenDocument 같은 형식을 선택하거나 다른 디스크에 문서를 저장하세요.
+
+The styles of “{}” couldn’t be read.
+‘{}’의 스타일을 읽을 수 없습니다.
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+스타일이 불완전하거나 손상되어 문서가 일반 텍스트로 표시되며 여기서는 변경할 수 없습니다. 작업하려면 파일 ▸ 다른 이름으로 저장…을 선택해 사본을 저장하세요.
+
+Styles unreadable
+스타일 읽을 수 없음
+
+Browser couldn’t save the change for this site.
+Browser가 이 사이트의 변경 사항을 저장하지 못했습니다.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser가 아직 사이트 목록을 변경하고 있습니다. 사이트는 목록에 그대로 남습니다. 잠시 후 다시 시도하세요.
+
+Preferences couldn’t remove this site.
+환경설정에서 이 사이트를 제거하지 못했습니다.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+환경설정이나 Browser의 다른 복사본이 아직 사이트 목록을 변경하고 있습니다. 사이트는 원래대로 유지됩니다. 잠시 후 다시 시도하세요.
+
+The site list couldn’t be written to disk. The site stays as it was.
+사이트 목록을 디스크에 쓰지 못했습니다. 사이트는 원래대로 유지됩니다.
+
+The site list couldn’t be written to disk. The site stays in the list.
+사이트 목록을 디스크에 쓰지 못했습니다. 사이트는 목록에 그대로 남습니다.
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+백업이 먼저 ‘{}’ 파일의 사본을 저장하지 못했습니다. 가져오기를 되돌릴 수 없으므로 아무것도 변경하지 않았습니다.
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+로그인 키 모음: 이 백업에 들어 있는 키 모음 자체 파일은 가져오지 않았으므로 이 컴퓨터의 로그인 키 모음은 그대로 유지됩니다. 암호로 보호된 백업에서는 Olo 자체의 암호와 로그인 정보를 여전히 키 모음을 통해 가져옵니다.
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: 백업이 먼저 로그인 키 모음에서 사본을 저장하지 못했습니다. 가져오기를 되돌릴 수 없으므로 아무것도 변경하지 않았습니다.
+
+Another import is already running. Wait for it to finish, then try again.
+다른 가져오기가 이미 진행 중입니다. 끝난 뒤 다시 시도하세요.
+
+Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Token Manager: 로컬 파일이 하나도 없으면 이 컴퓨터의 키 교체를 백업으로 되돌릴 수 없습니다. 아무것도 변경하지 않았습니다. 먼저 로컬 파일을 복원하거나 Token Manager 선택을 해제하세요.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: 로그인 키 모음에 쓰지 못했고 값이 바뀌었는지 백업이 확인하지 못했습니다. 이전 상태로 복원하려면 “{}” 항목을 가져오세요.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: 로그인 키 모음에 쓰지 못했고 값이 저장되었는지 백업이 확인하지 못했습니다. 로그인 키 모음이 응답하면 백업을 다시 가져오세요.
+
+Tokens
+토큰
+
+Token Manager: left as it is here.
+Token Manager: 그대로 두었습니다.
+
+Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).
+Token Manager: 키를 로그인 키 모음에 저장할 수 없어 그대로 두었습니다({}).
+
+Token Manager: “{}” couldn’t be written: {}
+Token Manager: ‘{}’ 항목을 쓸 수 없습니다: {}
+
+Token Manager: “{}” couldn’t be taken away: {}
+Token Manager: ‘{}’ 항목을 제거할 수 없습니다: {}
+
+This sign-in belongs to Token Manager and won’t disturb your other sessions.
+이 로그인은 Token Manager에 속하며 다른 세션에 영향을 주지 않습니다.
+
+This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+이 로그인은 {}의 Token Manager에 속하며 다른 세션에 영향을 주지 않습니다.
+
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit가 문서를 아직 읽거나 저장하는 중이어서 사본이 저장되지 않았습니다.
+
+The document closed before the copy could be saved.
+사본을 저장하기 전에 문서가 닫혔습니다.
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+문서 파일을 읽을 수 없어 사본이 저장되지 않았습니다.
+
+The document’s file couldn’t be read, so nothing was exported.
+문서 파일을 읽을 수 없어 아무것도 내보내지 않았습니다.
+
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit가 문서를 아직 읽는 중이었거나 창이 닫혀서 아무것도 내보내지 않았습니다.
+
+Import stopped part-way
+가져오기가 중간에 중단되었습니다
+
+Import stopped part-way.
+가져오기가 중간에 중단되었습니다.
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+백업이 Token Manager 파일을 쓰는 동안 로그인 키 모음의 Token Manager 키가 변경되었습니다.
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+백업이 Token Manager 파일을 쓴 후 로그인 키 모음에 Token Manager 키가 없었습니다.
+
+Token Manager’s accounts here are the backup’s.
+여기의 Token Manager의 계정은 백업의 내용입니다.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+여기의 Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택은 백업의 내용입니다.
+
+Token Manager’s key in the login keyring here is the backup’s.
+여기의 로그인 키 모음의 Token Manager 키는 백업의 내용입니다.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+여기의 Token Manager의 계정, Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택은 백업의 내용입니다.
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+여기의 Token Manager의 계정과 로그인 키 모음의 키는 백업의 내용입니다.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+여기의 Token Manager의 Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키는 백업의 내용입니다.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+여기의 Token Manager의 계정, Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키는 백업의 내용입니다.
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+백업이 Token Manager 키가 저장되었는지 확인하지 못했습니다.
+
+Token Manager’s accounts aren’t here, and the backup has none.
+Token Manager의 계정이 여기에 없으며 백업에도 없습니다.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택이 여기에 없으며 백업에도 없습니다.
+
+Token Manager’s accounts are missing.
+Token Manager의 계정이 없습니다.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택이 없습니다.
+
+Token Manager’s key is missing from the login keyring.
+로그인 키 모음에 Token Manager 키가 없습니다.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager의 계정, Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택이 없습니다.
+
+Token Manager’s accounts and its key in the login keyring are missing.
+Token Manager의 계정과 로그인 키 모음의 키가 없습니다.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager의 Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키가 없습니다.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager의 계정, Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키가 없습니다.
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 계정을 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택을 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+백업이 로그인 키 모음의 Token Manager 키를 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 계정, Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택을 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 계정과 로그인 키 모음의 키를 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키를 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 계정, Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키를 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup couldn’t check Token Manager’s accounts.
+백업이 Token Manager의 계정을 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+백업이 Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택을 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+백업이 로그인 키 모음의 Token Manager 키를 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+백업이 Token Manager의 계정, Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택을 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+백업이 Token Manager의 계정과 로그인 키 모음의 키를 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+백업이 Token Manager의 Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키를 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+백업이 Token Manager의 계정, Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키를 확인하지 못했습니다.
+
+The rest of Token Manager is as it was.
+Token Manager의 나머지 부분은 이전 그대로입니다.
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager는 다른 세트의 키로 계정을 열 수 없습니다.
+
+Token Manager’s saved Antigravity accounts came in paused.
+Token Manager에 저장된 Antigravity 계정을 일시 정지 상태로 가져왔습니다.
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager는 다음에 계정을 열 때 계정을 일시 정지합니다. Token Manager에서 켜세요.
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager는 다음에 열 때 저장된 Antigravity 계정을 일시 정지합니다.
+
+1 of the backup’s files was already written here.
+백업의 파일 1개가 이미 여기에 쓰였습니다.
+
+{} of the backup’s files were already written here.
+백업의 파일 {}개가 이미 여기에 쓰였습니다.
+
+It was new here.
+이 파일은 여기에 새로 추가된 것입니다.
+
+All of them were new here.
+모두 여기에 새로 추가된 파일입니다.
+
+1 of them was new here.
+그중 1개는 여기에 새로 추가된 것입니다.
+
+{} of them were new here.
+그중 {}개는 여기에 새로 추가된 것입니다.
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+백업의 데스크톱 설정이 디스크에 저장되었으며, 실행 중인 데스크톱이 자체 설정으로 덮어쓸 수 있습니다.
+
+A backup made before the import is saved in “{}”.
+가져오기 전에 만든 백업이 ‘{}’에 저장되어 있습니다.
+
+Import it to put Token Manager back as it was.
+그 파일을 가져오면 Token Manager를 이전 상태로 되돌릴 수 있습니다.
+
+Import it to put back the file that was replaced.
+그 파일을 가져오면 교체된 파일을 되돌릴 수 있습니다.
+
+Import it to put back the {} files that were replaced.
+그 파일을 가져오면 교체된 파일 {}개를 되돌릴 수 있습니다.
+
+Import it to put back Token Manager and the file that was replaced.
+그 파일을 가져오면 Token Manager와 교체된 파일을 되돌릴 수 있습니다.
+
+Import it to put back Token Manager and the {} files that were replaced.
+그 파일을 가져오면 Token Manager와 교체된 파일 {}개를 되돌릴 수 있습니다.
+
+The file that was new here stays.
+여기에 새로 추가된 파일은 그대로 남습니다.
+
+The files that were new here stay.
+여기에 새로 추가된 파일들은 그대로 남습니다.
+
+Import “{}” again once the file can be written.
+파일에 쓸 수 있게 되면 ‘{}’ 파일을 다시 가져오세요.
+
+Import “{}” again once the file can be removed.
+파일을 제거할 수 있게 되면 ‘{}’ 파일을 다시 가져오세요.
+
+Import “{}” again once the login keyring answers.
+로그인 키 모음이 응답하면 ‘{}’ 파일을 다시 가져오세요.
+
+Or import “{}” again once the file can be written.
+또는 파일에 쓸 수 있게 되면 ‘{}’ 파일을 다시 가져오세요.
+
+Or import “{}” again once the file can be removed.
+또는 파일을 제거할 수 있게 되면 ‘{}’ 파일을 다시 가져오세요.
+
+Or import “{}” again once the login keyring answers.
+또는 로그인 키 모음이 응답하면 ‘{}’ 파일을 다시 가져오세요.
+
+Import “{}” again.
+‘{}’ 파일을 다시 가져오세요.
+
+Or import “{}” again.
+또는 ‘{}’ 파일을 다시 가져오세요.
+
+Backup couldn’t lock Token Manager’s files: {}
+백업이 Token Manager 파일을 잠그지 못했습니다: {}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager: ‘{}’ 항목은 백업이 읽을 수 있는 일반 파일이 아닙니다.
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+백업이 작업하는 동안 Token Manager의 파일이 변경되었습니다. 백업을 다시 가져오세요.
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager: 백업이 확인했을 때 로그인 키 모음에 이미 백업의 키가 들어 있어 그대로 두었습니다.
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager: 백업이 확인했을 때 로그인 키 모음에 다른 키가 들어 있어 그대로 두었습니다.
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager: 백업이 확인했을 때 로그인 키 모음에 이전 키가 없어 그대로 두었습니다.
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager: 로그인 키 모음을 읽을 수 없어 그대로 두었습니다.
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+백업이 Token Manager 파일을 쓴 후 로그인 키 모음을 읽을 수 없었습니다.
+
+The login keyring reported an error while saving Token Manager’s key.
+Token Manager 키를 저장하는 동안 로그인 키 모음에서 오류가 보고되었습니다.
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+실행 중인 Token Manager는 다음번에 저장하는 대신 파일을 다시 불러옵니다. 마지막 저장 이후 갱신된 계정은 다시 로그인해야 할 수 있습니다.
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+백업이 Token Manager가 계정을 일시 정지할지, 아니면 다시 로그인하도록 요청할지 확인하지 못했습니다.
+
+Import it to put back Token Manager’s files and key.
+그 파일을 가져오면 Token Manager의 파일과 키를 되돌릴 수 있습니다.
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager가 다음에 열릴 때 계정을 여전히 일시 정지할 수 있습니다. 거기서 다시 켜세요.
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager가 다음에 열릴 때 저장된 Antigravity 계정을 여전히 일시 정지할 수 있습니다.
+
+The login keyring isn’t running.
+로그인 키 모음이 실행되고 있지 않습니다.
+
+The login keyring is locked.
+로그인 키 모음이 잠겨 있습니다.
+
+The login keyring didn’t answer.
+로그인 키 모음이 응답하지 않았습니다.
+
+There is no login keyring.
+로그인 키 모음이 없습니다.
+
+The login keyring reported an error.
+로그인 키 모음에서 오류가 보고되었습니다.
+
+Backup couldn’t read your passwords and sign-ins. {}
+백업이 비밀번호 및 로그인 정보를 읽지 못했습니다. {}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}: 저장하지 못했습니다. {} 로그인 키 모음이 준비되면 백업을 다시 가져오세요.

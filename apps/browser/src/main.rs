@@ -11,7 +11,9 @@ mod events;
 mod favicon;
 mod fullscreen;
 mod inspector;
+mod launch;
 mod location;
+mod lost;
 mod media;
 mod memory;
 mod notices;
@@ -35,10 +37,10 @@ mod ui;
 mod upload;
 mod watchdog;
 
+use olo_browser::profiles::{Folder, Home, Id};
 use olo_browser_engine::{Action, Event, HistoryEntry, Identity, Viewport};
 use olo_kit::{
     Child, Cx, Element, ExternalMemory, SightEvent, TimerId, View, WindowHandle, WindowOptions,
-    instance::{self, Launch},
     widgets::{TextField, TextFieldEvent, text_field},
     words::tr,
 };
@@ -79,18 +81,17 @@ enum Open {
 
 enum AppEvent {
     Preferences,
+    Theme(Option<u64>, bool),
     StopCapture(Option<u64>),
     Video(Weak<Profile>, u64, media::Event),
     PlayerDone(Identity, u64, bool),
     DisplayEnded(Identity, u64, u64),
     Pressure(watchdog::Pressure),
     Open(Arc<Profile>, Open),
-    Private,
+    Private(Arc<Folder>),
     Tasks(Arc<Profile>),
     Task(Identity, u64, tasks::Task),
     Closed(u64, u64, bool),
-    Library(Arc<Library>),
-    LibraryStopped,
     Quit(closing::Exit),
 }
 
@@ -101,36 +102,33 @@ fn app(event: AppEvent) {
 struct Application {
     videos: media::Scheduler,
     watch: Arc<watchdog::Watch>,
-    ordinary: Option<Arc<Profile>>,
-    private: Weak<Profile>,
+    profiles: BTreeMap<(Id, bool), Weak<Profile>>,
+    downloads: Arc<downloads::Reports>,
+    writers: session::Writers,
+    moves: launch::Moves,
     windows: BTreeMap<u64, WindowHandle<Browser>>,
     managers: BTreeMap<u64, WindowHandle<tasks::Manager>>,
-    library: Arc<Library>,
-    home: profile::Home,
 }
 
 impl Application {
-    fn profile(&mut self, private: bool) -> Arc<Profile> {
-        if private {
-            if let Some(profile) = self.private.upgrade() {
-                return profile;
-            }
-            let profile = Profile::new(true, &self.home, None, self.watch.clone());
-            self.private = Arc::downgrade(&profile);
-            return profile;
-        }
-        self.ordinary
-            .get_or_insert_with(|| {
-                let root = self.home.root.clone();
-                Profile::new(false, &self.home, Some(Store::open(root)), self.watch.clone())
-            })
-            .clone()
+    fn owners(&self) -> impl Iterator<Item = Arc<Profile>> + '_ {
+        self.profiles.values().filter_map(Weak::upgrade)
     }
 
-    fn launch(launch: Launch) -> (bool, Open) {
-        let private = launch.args.iter().any(|s| s == "--private");
-        let urls = launch.args.iter().filter(|s| !s.starts_with('-')).filter_map(|s| session::launch_address(s, launch.cwd.as_deref())).collect();
-        (private, Open::New(urls, None))
+    fn profile(&mut self, folder: Arc<Folder>, private: bool) -> Arc<Profile> {
+        self.profiles.retain(|_, owner| owner.strong_count() != 0);
+        let slot = self.profiles.entry((folder.id.clone(), private)).or_default();
+        if let Some(owner) = slot.upgrade() {
+            return owner;
+        }
+        let owner = Profile::new(private, folder, &mut self.writers, self.watch.clone(), self.downloads.clone());
+        *slot = Arc::downgrade(&owner);
+        owner
+    }
+
+    fn start(&mut self, start: launch::Start) {
+        let profile = self.profile(Arc::new(start.folder), start.private);
+        self.open(profile, start.open);
     }
 
     fn open(&mut self, profile: Arc<Profile>, open: Open) {
@@ -138,21 +136,22 @@ impl Application {
             Open::Restore(w) if !self.windows.contains_key(&w.window) => w.window,
             _ => next_id(),
         };
-        let library = if profile.private { Arc::default() } else { self.library.clone() };
         let title = if profile.private { tr("Browser (Private)") } else { tr("Browser") };
         // The title changes with navigation. Only the ordinary session
         // restores an ID. A new private window gets a fresh key.
         let options = WindowOptions::new(title, 1024., 692.).min_size(320., 184.).restore_key(format!("window-{id}"));
-        let window = olo_kit::open_window(options, move |cx| Browser::new(id, profile, open, library, cx));
+        self.moves.opened(id, &profile.folder, profile.private);
+        let window = olo_kit::open_window(options, move |cx| Browser::new(id, profile, open, cx));
         self.windows.insert(id, window);
     }
 
     fn message(&mut self, message: Box<dyn std::any::Any + Send>) {
-        let message = match message.downcast::<Launch>() {
-            Ok(launch) => {
-                let (private, open) = Self::launch(*launch);
-                let profile = self.profile(private);
-                return self.open(profile, open);
+        let message = match message.downcast::<launch::Forwarded>() {
+            Ok(request) => {
+                if !olo_kit::is_quitting() && self.windows.values().any(|w| w.is_open()) && request.0.take() {
+                    self.start(request.1);
+                }
+                return;
             }
             Err(other) => other,
         };
@@ -161,6 +160,13 @@ impl Application {
             AppEvent::Preferences => {
                 for handle in self.windows.values() {
                     handle.messenger().send(Msg::Preferences);
+                }
+            }
+            AppEvent::Theme(profile, first) => {
+                for owner in self.owners() {
+                    if profile.is_none_or(|number| number == owner.number) {
+                        owner.update_theme(first);
+                    }
                 }
             }
             AppEvent::DisplayEnded(id, generation, ticket) => {
@@ -182,9 +188,9 @@ impl Application {
             AppEvent::Open(profile, open) => self.open(profile, open),
             AppEvent::Pressure(action) => {
                 if action == watchdog::Pressure::Trim {
-                    for owner in self.ordinary.iter().cloned().chain(self.private.upgrade()) {
-                        let _ = owner.send(None, 0, next_id(), Action::Processes);
-                        let _ = owner.send(None, 0, next_id(), Action::Trim);
+                    for owner in self.owners() {
+                        owner.ask(Action::Processes);
+                        owner.ask(Action::Trim);
                     }
                 }
                 for (&id, handle) in &self.windows {
@@ -193,8 +199,8 @@ impl Application {
                     }
                 }
             }
-            AppEvent::Private => {
-                let profile = self.profile(true);
+            AppEvent::Private(folder) => {
+                let profile = self.profile(folder, true);
                 self.open(profile, Open::New(Vec::new(), None));
             }
             AppEvent::Tasks(profile) => {
@@ -213,6 +219,7 @@ impl Application {
             }
             AppEvent::Closed(id, number, quitting) => {
                 self.windows.remove(&id);
+                self.moves.closed(id);
                 if !self.watch.has_windows(number)
                     && let Some(manager) = self.managers.remove(&number)
                 {
@@ -220,27 +227,10 @@ impl Application {
                 }
                 if !quitting
                     && self.watch.has_windows(number)
-                    && let Some(profile) = &self.ordinary
-                    && profile.number == number
+                    && let Some(profile) = self.owners().find(|p| p.number == number)
                     && let Some(store) = &profile.store
                 {
                     store.checkpoint(id, None);
-                }
-            }
-            AppEvent::Library(library) => {
-                self.library = library;
-                for handle in self.windows.values() {
-                    handle.messenger().send(Msg::Library(self.library.clone()));
-                }
-            }
-            AppEvent::LibraryStopped => {
-                for handle in self.windows.values() {
-                    handle.update(|browser, cx| {
-                        if !browser.profile.private {
-                            browser.status.clear();
-                            cx.invalidate();
-                        }
-                    });
                 }
             }
             AppEvent::Quit(exit) => {
@@ -268,6 +258,7 @@ enum Msg {
     EngineCheck(Weak<()>, about::Status),
     Accessibility(u64, accessibility::Event),
     Preferences,
+    Theme(bool),
     VideoBudget,
     Inspect(Identity, u64, Box<inspector::Event>),
     InspectorClosed(u64),
@@ -293,15 +284,19 @@ enum Msg {
     OpenFile(url::Url),
     Display(Identity, u64, u64, share::Choice),
     Clipboard(Identity, u64, u64, String),
-    ChooseDownload(u64, String, std::path::PathBuf),
-    Geometry(u64, Viewport, bool),
+    ChooseDownload(u64, u64, String, std::path::PathBuf),
+    Geometry(u64, Viewport),
     Present(Identity, u64, Presentation),
     Rejected(Identity, u64, ExternalMemory, Viewport),
     Checking(u8),
     Ready,
-    Event(Box<Event>),
-    Lost(String),
-    Library(Arc<Library>),
+    /// An event from the engine run of the given number.
+    Event(u64, Box<Event>),
+    /// The engine run of the given number has gone, with the reason.
+    Lost(u64, String),
+    Library(Option<Arc<Library>>),
+    /// Darken This Site could not save its change to the site list.
+    SiteUnsaved(olo_kit::settings::light_sites::Unsaved),
     StoreError(String),
     DownloadsChanged(bool),
     Sight(u64, SightEvent),
@@ -335,12 +330,16 @@ struct Browser {
     scroll: olo_kit::ScrollHandle,
     failure_scroll: olo_kit::ScrollHandle,
     status: String,
+    /// The alert for a site's change that was not saved, while it is open.
+    site_alert: Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>>,
     checking: Option<u8>,
     library: Arc<Library>,
-    downloads: downloads::List,
+    downloads: downloads::Seen,
     prompt: Option<Prompt>,
     credentials: Option<passwords::Popup>,
     files: Option<olo_kit::LocalWindow<olo_kit::file_panel::PanelView>>,
+    /// The engine run whose download the Save Download panel in `files` asks about.
+    saving: Option<u64>,
     upload: Option<upload::Upload>,
     preview: Option<printing::Preview>,
     timer: Option<(Instant, TimerId)>,
@@ -348,7 +347,7 @@ struct Browser {
 }
 
 impl Browser {
-    fn new(id: u64, profile: Arc<Profile>, open: Open, library: Arc<Library>, cx: &mut Cx<Self>) -> Self {
+    fn new(id: u64, profile: Arc<Profile>, open: Open, cx: &mut Cx<Self>) -> Self {
         let (mut tabs, selected) = match open {
             Open::Restore(window) => {
                 if let Some(store) = &profile.store {
@@ -399,8 +398,15 @@ impl Browser {
         olo_kit::app_menu::on_about(cx, move |_| {
             target.send(Msg::Command("about-engine".into()));
         });
-        profile.register(id, cx.messenger());
-        let downloads = profile.transfers.snapshot();
+        let (library, downloads) = profile.register(id, cx.messenger());
+        // A tab can arrive from another window on an engine run that ended while the tab was
+        // in transit. This window was not registered yet to receive Msg::Lost, so compare the
+        // tab's run with the profile's current downloads run.
+        for tab in &mut tabs {
+            if tab.requested && tab.run != downloads.run() {
+                tab.lost(tab.run, tr("The process showing this page stopped."));
+            }
+        }
         let shown = cx.is_window_shown();
         for (i, tab) in tabs.iter_mut().enumerate() {
             tab.visibility(&profile, i == selected && shown);
@@ -463,12 +469,14 @@ impl Browser {
             scroll: Default::default(),
             failure_scroll: Default::default(),
             status: String::new(),
+            site_alert: None,
             checking: None,
             library,
             downloads,
             prompt: None,
             credentials: None,
             files: None,
+            saving: None,
             upload: None,
             preview: None,
             timer: None,
@@ -539,6 +547,12 @@ impl Browser {
         if let Some(panel) = self.files.take() {
             panel.close(cx);
         }
+        self.saving = None;
+        self.close_page_panels(cx);
+    }
+
+    // The upload and the print that the page on show asked for.
+    fn close_page_panels(&mut self, cx: &mut Cx<Self>) {
         self.cancel_upload(cx);
         self.cancel_print(cx);
         if self.panel == Some(Panel::Print) {
@@ -681,14 +695,13 @@ impl Browser {
         }
     }
 
-    fn geometry(&mut self, tab: u64, viewport: Viewport, dark: bool, cx: &mut Cx<Self>) {
+    fn geometry(&mut self, tab: u64, viewport: Viewport, cx: &mut Cx<Self>) {
         if !self.showing_page() || self.tab().id.tab != tab {
             return;
         }
         let hz = cx.display_refresh_hz().unwrap_or(60.);
         let moved = std::mem::replace(&mut self.page.hz, hz) != hz;
         let resized = self.page.viewport.replace(viewport) != Some(viewport);
-        let recolor = std::mem::replace(&mut self.page.dark, dark) != dark;
         if self.tab().requested {
             if moved {
                 self.action(Action::Display { hz }, cx);
@@ -699,15 +712,12 @@ impl Browser {
                 // document even if focus stays put and the page is static.
                 self.reader_after_draw(cx);
             }
-            if recolor {
-                self.action(Action::Theme { dark }, cx);
-            }
             if std::mem::take(&mut self.page.redisplay) {
                 self.action(Action::Visibility { visible: true }, cx);
             }
             return;
         }
-        self.tabs[self.selected].open(&self.profile, viewport, dark, hz, true);
+        self.tabs[self.selected].open(&self.profile, viewport, hz, true);
         self.reschedule(cx);
         cx.invalidate();
     }
@@ -766,6 +776,15 @@ impl View for Browser {
             Msg::Upload(tab, request, result) => self.upload_ready(tab, request, result, cx),
             Msg::Accessibility(session, event) => self.reader_event(session, event, cx),
             Msg::Preferences => self.preferences_changed(cx),
+            Msg::Theme(first) => {
+                if first
+                    && !self.tab().requested
+                    && let Some(viewport) = self.page.viewport
+                {
+                    self.geometry(self.tab().id.tab, viewport, cx);
+                }
+                cx.invalidate();
+            }
             Msg::VideoBudget => cx.invalidate(),
             Msg::StopCapture(target) => self.stop_capture(target, cx),
             Msg::Display(id, generation, ticket, choice) => self.display_choice(id, generation, ticket, Some(choice), cx),
@@ -802,7 +821,7 @@ impl View for Browser {
                             && self.showing_page()
                             && let Some(viewport) = self.page.viewport
                         {
-                            self.tabs[self.selected].open(&self.profile, viewport, self.page.dark, self.page.hz, false);
+                            self.tabs[self.selected].open(&self.profile, viewport, self.page.hz, false);
                             cx.invalidate();
                         }
                     }
@@ -834,13 +853,13 @@ impl View for Browser {
                     let _ = tab.post(&self.profile, request, Action::Clipboard { text });
                 }
             }
-            Msg::ChooseDownload(request, name, folder) => self.download_path(request, name, folder, cx),
+            Msg::ChooseDownload(run, request, name, folder) => self.download_path(run, request, name, folder, cx),
             Msg::OpenFile(url) => self.navigate(url.to_string(), cx),
             Msg::Command(command) => {
                 self.command(&command, cx);
             }
-            Msg::Geometry(tab, viewport, dark) => self.geometry(tab, viewport, dark, cx),
-            Msg::Event(event) => self.event(*event, cx),
+            Msg::Geometry(tab, viewport) => self.geometry(tab, viewport, cx),
+            Msg::Event(run, event) => self.event(run, *event, cx),
             Msg::Present(id, view, presentation) => {
                 if self.tab().id != id || self.tab().view != view || !self.showing_page() {
                     return;
@@ -885,22 +904,29 @@ impl View for Browser {
                 self.tab_mut().bitmap = !self.profile.gpu.load(Ordering::Acquire);
                 cx.invalidate();
             }
-            Msg::Lost(error) => {
-                self.close_file_panels(cx);
-                self.checking = None;
-                self.clear_surface(cx);
-                self.dismiss_prompt(cx);
-                for tab in &mut self.tabs {
-                    if tab.requested {
-                        let address = tab.url().to_owned();
-                        tab.retire(&self.profile);
-                        tab.pending_url = Some(address);
-                        tab.error = Some(tabs::PageError::Failed(error.clone()));
+            Msg::Lost(run, error) => {
+                // A window can open a page on the next engine run before it hears that the
+                // last one has gone. It then puts away only what belonged to the lost run.
+                // An Open Page panel belongs to no run and stays.
+                let loss = lost::Loss::of(&self.tabs, self.selected, self.closing.as_ref(), self.saving, run);
+                if loss.save {
+                    if let Some(panel) = self.files.take() {
+                        panel.close(cx);
                     }
+                    self.saving = None;
                 }
+                if loss.page {
+                    self.close_page_panels(cx);
+                    self.checking = None;
+                    self.clear_surface(cx);
+                    self.dismiss_prompt(cx);
+                }
+                lost::retire(&mut self.tabs, self.closing.as_mut(), run, &error);
                 // The engine can disconnect while its close check is in
                 // flight. No document remains to answer that request.
-                if let Some(exit) = self.closing.take().and_then(|batch| batch.exit) {
+                if loss.close
+                    && let Some(exit) = self.closing.take().and_then(|batch| batch.exit)
+                {
                     self.finish_exit(exit, cx);
                     return;
                 }
@@ -908,12 +934,15 @@ impl View for Browser {
                 self.watch_input(cx);
                 cx.invalidate();
             }
-            Msg::Library(library) => {
-                if !self.profile.private {
+            Msg::Library(update) => {
+                if let Some(library) = update {
                     self.library = library;
-                    cx.invalidate();
+                } else {
+                    self.status.clear();
                 }
+                cx.invalidate();
             }
+            Msg::SiteUnsaved(why) => self.site_unsaved(why, cx),
             Msg::StoreError(error) => {
                 if !self.profile.private {
                     self.status = error;
@@ -921,13 +950,10 @@ impl View for Browser {
                 }
             }
             Msg::DownloadsChanged(status_changed) => {
-                let previous = std::mem::replace(&mut self.downloads, self.profile.transfers.snapshot());
-                if status_changed
-                    && self.showing_page()
-                    && cx.is_window_active()
-                    && preferences::options().show_downloads
-                    && self.downloads.iter().any(|(key, item)| !item.restored && item.status <= 1 && !previous.contains_key(key))
-                {
+                // The window may handle this after later changes to the list. Its own copy
+                // says whether a transfer has started since it last looked.
+                let started = self.downloads.refresh(&self.profile.transfers);
+                if started && self.showing_page() && cx.is_window_active() && preferences::options().show_downloads {
                     self.show_panel(Some(Panel::Downloads), cx);
                 } else if self.panel == Some(Panel::Downloads) || status_changed || matches!(self.prompt.as_ref().map(|p| &p.question), Some(prompt::Question::QuitDownloads(_))) {
                     cx.invalidate();
@@ -1006,62 +1032,61 @@ impl View for Browser {
         if self.profile.private {
             return None;
         }
-        serde_json::to_string(&self.snapshot()).ok()
+        launch::save(&self.profile.folder, self.snapshot())
     }
 }
 
-fn main() {
+fn main() -> std::process::ExitCode {
     olo_crash::install();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let home = match profile::Home::current() {
-        Ok(home) => home,
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("Browser could not open the screen profile. {e}");
-            return;
+            eprintln!("Browser could not open the profile. {e}");
+            std::process::ExitCode::FAILURE
         }
-    };
-    if instance::forward(APP, &args) {
-        return;
     }
+}
+
+fn run() -> std::io::Result<()> {
+    let home = Home::current()?;
+    let mut starts = launch::initial(&home)?;
+    if starts.is_empty() {
+        return Ok(());
+    }
+    // An older Browser can't restore named profiles. Don't give it
+    // a launch URL that belonged to one of them.
+    olo_kit::omit_args_on_restart();
     let _version = profile::pin_engine();
-    let (private, mut open) = Application::launch(Launch::new(args, std::env::current_dir().ok()));
     // Check the package while the kit sets up the first window. A blank
-    // Start Page reads no engine files. The selected tab still needs a
-    // viewport and a memory reservation before it can start a worker.
-    if let Open::New(urls, check) = &mut open
+    // Start Page reads no engine files. A named profile acquires its
+    // format marker under the engine worker's lease.
+    if let [start] = starts.as_mut_slice()
+        && let Open::New(urls, check) = &mut start.open
         && !urls.is_empty()
         && let Ok(root) = profile::engine_directory()
     {
-        *check = olo_browser_engine::Verification::begin(root, (!private).then(|| home.root.join("Profile"))).ok();
+        let prepare = !start.private && start.folder.id == Id::original();
+        *check = olo_browser_engine::Verification::begin(root, prepare.then(|| start.folder.root.join("Profile"))).ok();
     }
     olo_kit::run(APP, move |cx| {
-        instance::listen(APP, olo_kit::proxy());
+        launch::listen(home);
         preferences::listen();
         capture::watch_lock();
-        olo_kit::on_upgrade(|windows| {
-            let saved = windows.iter().filter_map(|s| serde_json::from_str::<Window>(s).ok()).filter(Window::valid).collect::<Vec<_>>();
-            serde_json::to_string(&saved).ok()
-        });
+        olo_kit::on_upgrade(launch::collect);
         let mut application = Application {
             videos: media::Scheduler::default(),
             watch: Arc::default(),
-            ordinary: None,
-            private: Weak::new(),
+            profiles: BTreeMap::new(),
+            downloads: Arc::default(),
+            writers: session::Writers::default(),
+            moves: launch::Moves::watch(),
             windows: BTreeMap::new(),
             managers: BTreeMap::new(),
-            library: Arc::default(),
-            home,
         };
-        if let Some(saved) = olo_kit::restored_state().and_then(|text| serde_json::from_str::<Vec<Window>>(&text).ok()) {
-            for window in saved.into_iter().filter(Window::valid).take(64) {
-                let profile = application.profile(false);
-                application.open(profile, Open::Restore(window));
-            }
-        }
-        if application.windows.is_empty() {
-            let profile = application.profile(private);
-            application.open(profile, open);
+        for start in starts {
+            application.start(start);
         }
         olo_kit::message_handler(cx, move |message, _| application.message(message));
     });
+    Ok(())
 }

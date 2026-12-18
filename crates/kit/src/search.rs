@@ -312,6 +312,12 @@ impl SearchField {
         let has_text = has_text && self.enabled;
         // (Not to be searched with now: the panel's ground, as a text
         // field that can't be typed in.)
+        // (The field is seen by its well, as a text field is: the review
+        // measures the gaps beside it from there. By its text alone, which
+        // starts past the glass and stops short of the clear button, a
+        // field set evenly between two buttons read as 33 and 30 points
+        // from them: Agent Armada's filter beside New.)
+        crate::review::frame(g, b);
         style::fill_rect(g, style::inset(g, b, 2.0), c(if self.enabled { p.document_background } else { p.panel_background }));
         style::sunken(g, b, &p, self.focused);
         let dim = style::disabled_text(&p);
@@ -549,6 +555,7 @@ type OnChange = Rc<dyn Fn(&String, &mut WindowCx)>;
 /// out, as they were (OS Updates' Severity cut, its Repository and
 /// Chosen gone, 2026-11-19).
 pub struct FilterBar {
+    first: Option<olo_interface::FocusHandle>,
     id: SharedString,
     text: String,
     facets: Rc<Vec<Facet>>,
@@ -560,8 +567,14 @@ pub struct FilterBar {
 }
 
 impl FilterBar {
+    /// Let a shortcut focus the first filter. Left and Right move between filters.
+    pub fn focus_first(mut self, first: &olo_interface::FocusHandle) -> Self {
+        self.first = Some(first.clone());
+        self
+    }
+
     pub fn new(id: impl Into<SharedString>, text: impl Into<String>, facets: Rc<Vec<Facet>>) -> FilterBar {
-        FilterBar { id: id.into(), text: text.into(), facets, clear: true, max_width: None, fill: false, on_change: None }
+        FilterBar { first: None, id: id.into(), text: text.into(), facets, clear: true, max_width: None, fill: false, on_change: None }
     }
 
     /// No Clear button (the app has its own).
@@ -652,6 +665,7 @@ fn pill_around(text: f32) -> f32 {
 /// and what the search keeps (`count`, "12 of 340") at the end of the
 /// field's row. The menus write the field's text ([`FilterBar::drives`]).
 pub struct Header {
+    first: Option<olo_interface::FocusHandle>,
     field: Element,
     drives: ViewRef<SearchField>,
     text: String,
@@ -692,10 +706,28 @@ pub fn header_width(cx: &mut WindowCx, id: &str) -> Option<f32> {
 
 /// [`Header`] for `field`, its menus `facets`, in `width` points.
 pub fn header(cx: &WindowCx, field: &Child<SearchField>, id: impl Into<SharedString>, facets: Rc<Vec<Facet>>, width: f32) -> Header {
-    Header { field: field.element(), drives: field.downgrade(), text: field.read(cx).text(cx).to_owned(), id: id.into(), facets, width, count: None, clear: true, min_field: 240.0, indent: 0.0 }
+    Header {
+        first: None,
+        field: field.element(),
+        drives: field.downgrade(),
+        text: field.read(cx).text(cx).to_owned(),
+        id: id.into(),
+        facets,
+        width,
+        count: None,
+        clear: true,
+        min_field: 240.0,
+        indent: 0.0,
+    }
 }
 
 impl Header {
+    /// Let a shortcut focus the first filter. Left and Right move between filters.
+    pub fn focus_first(mut self, first: &olo_interface::FocusHandle) -> Self {
+        self.first = Some(first.clone());
+        self
+    }
+
     /// What the search keeps, at the end of the field's row.
     pub fn count(mut self, count: impl Into<SharedString>) -> Self {
         self.count = Some(count.into());
@@ -763,6 +795,7 @@ impl IntoElement for Header {
             let text = text.clone();
             drives.update(cx, move |s, cx| s.choose(text, cx));
         });
+        bar.first = self.first;
         if !self.clear {
             bar = bar.no_clear();
         }
@@ -796,19 +829,6 @@ impl IntoElement for Header {
             }
         })
     }
-}
-
-/// A number with thousands set apart ("12,345"), as counts in menus are.
-fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
 }
 
 impl IntoElement for FilterBar {
@@ -878,7 +898,7 @@ impl IntoElement for FilterBar {
                     menu = menu.item(v.label.clone(), format!("v:{}", v.value)).checked(chosen.iter().any(|c| c.eq_ignore_ascii_case(&v.value)));
                     // How many have it, where a shortcut would be.
                     if let Some(n) = v.count {
-                        menu = menu.keys(thousands(n));
+                        menu = menu.keys(style::thousands(n));
                     }
                 }
                 let (facet, text, keys, on_change) = (facet.clone(), text.clone(), keys.clone(), on_change.clone());
@@ -907,7 +927,26 @@ impl IntoElement for FilterBar {
                     }
                 });
             });
-            cells[at].push(pill.into_element());
+            let mut pill = pill.into_element();
+            if let Some(first) = &self.first {
+                if i == 0 {
+                    pill = pill.track_focus(first);
+                }
+                let last = i + 1 == bar.len();
+                pill = pill.on_key_down(move |e, cx| {
+                    if e.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let back = match e.keystroke.key.as_str() {
+                        "left" if i > 0 => true,
+                        "right" if !last => false,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    cx.focus_next(back);
+                });
+            }
+            cells[at].push(pill);
         }
         if clear_w.is_some()
             && let Some(&(at, w)) = placed.last()
@@ -979,6 +1018,36 @@ fn rows_of(widths: &[(f32, bool)], most: f32, fill: bool) -> Vec<(usize, f32)> {
 mod tests {
     use super::*;
 
+    /// A search field with words in it, set evenly between two buttons,
+    /// is spaced evenly to the review too: it measures the field by its
+    /// well, not by its text between the glass and the clear button.
+    #[test]
+    fn the_review_measures_a_search_field_by_its_well() {
+        use crate::widgets::Button;
+        use olo_interface::{Element, IntoElement as _, ParentElement as _, Styled as _, View, div};
+        struct Row(Child<SearchField>);
+        impl View for Row {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let field = div().w(px(96.0)).h(px(m::CONTROL_HEIGHT)).child(&self.0);
+                div().size_full().p(px(m::WINDOW_INSET)).flex().flex_row().items_start().gap(px(m::TIGHT)).child(Button::new("New")).child(field).child(Button::new("Show")).into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Filter", 320.0, 80.0), |cx| {
+            let field = search_field(cx, "Filter…");
+            field.update(cx, |s, cx| s.set_text("docs", cx));
+            Row(field)
+        });
+        // (Once its first frame is drawn: before it, there is nothing to review.)
+        let (review, _) = crate::lint::drawn(&window, |cx| crate::review::review_window(cx, false));
+        assert!(crate::lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some("Clear Search")), "the field shows no clear button");
+        let uneven: Vec<String> = review.findings.iter().filter(|f| f.kind == "uneven-gaps").map(|f| f.text.clone()).collect();
+        window.close();
+        assert!(uneven.is_empty(), "{uneven:?}");
+    }
+
     #[test]
     fn runs_colour_and_mark() {
         let font = style::ui_font(FontWeight::NORMAL);
@@ -988,8 +1057,6 @@ mod tests {
         let got: Vec<(usize, bool, bool)> = r.iter().map(|r| (r.len, r.color == red, r.background_color.is_some())).collect();
         assert_eq!(got, vec![(2, true, false), (2, true, true), (4, false, true), (7, false, false)]);
         assert_eq!(r.iter().map(|r| r.len).sum::<usize>(), text.len());
-        assert_eq!(thousands(1234567), "1,234,567");
-        assert_eq!(thousands(12), "12");
     }
 
     /// In room for them, in one row as they are; wrapped, each row's last

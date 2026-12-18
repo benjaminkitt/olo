@@ -32,7 +32,7 @@
 //! around stands for all of it: words of something inside it don't take
 //! its place, showing or waiting. And when the pointer leaves the inner
 //! thing while still on the outer, the outer's tip waits to show again
-//! (`resume`). It didn't: Deskbar's Token Pool widgets, whose names are
+//! (`resume`). It didn't: Deskbar's Token Manager widgets, whose names are
 //! cut short, showed no card when the pointer came down across the name
 //! (the name's tip took the card's wait, the pointer moved off the name
 //! onto the bars under it, and nothing was waiting any more: Ben,
@@ -90,7 +90,7 @@ const PAD_Y: f32 = 2.0;
 /// descenders' under its baseline, and centred so, its words sat low
 /// ("the clearance between the bottom border and the descenders … about
 /// 2–3pt" against 5–6 over them: Opus 5.5 and Gemini 4 Neon's looks at
-/// Token Pool's footer, 2026-11-27).
+/// Token Manager's footer, 2026-11-27).
 const LIFT_Y: f32 = 1.0;
 
 /// What a tip shows: words, or a card.
@@ -731,7 +731,7 @@ pub fn paragraph_height(text: &str, width: f32) -> f32 {
 
 /// The size, in points, of the tip a text tip saying `text` opens as:
 /// for what lays something out beside where it will be (a footer whose
-/// note's tip runs over a list's end: Token Pool's).
+/// note's tip runs over a list's end: Token Manager's).
 pub fn text_size(text: &str) -> (f32, f32) {
     tip_size(&clipped(SharedString::from(text.to_owned())))
 }

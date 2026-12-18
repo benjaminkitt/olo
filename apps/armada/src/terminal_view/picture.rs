@@ -1,0 +1,249 @@
+//! A picture has no input path or terminal state. Turn its runs into the
+//! same rows Rex paints and keep any typing until the live screen arrives.
+use super::*;
+use olo_armada_proto::{PtyKey, helm_preview::{Frame as Picture, Ink}};
+use olo_rex_vt::{CellStyle, CellWide, CursorInfo, CursorStyle, RenderCell, RenderColors, RenderRow, Rgb, RowId, UnderlineStyle};
+
+#[derive(Default)]
+pub(crate) struct Held {
+    pub pty: String,
+    started: Option<Instant>,
+    pub bytes: Vec<u8>,
+    pub keys: Vec<PtyKey>,
+    pastes: Vec<std::ops::Range<usize>>,
+    discarded: bool,
+}
+
+impl Held {
+    pub(super) fn clear(&mut self) {
+        self.bytes.clear();
+        self.keys.clear();
+        self.pastes.clear();
+        self.started = None;
+    }
+
+    pub(super) fn discard(&mut self) {
+        self.clear();
+        self.discarded = true;
+    }
+
+    pub(super) fn paste(&mut self, text: String, now: Instant) {
+        let start = self.bytes.len();
+        self.push(text.into_bytes(), None, now);
+        if self.bytes.len() > start {
+            self.pastes.push(start..self.bytes.len());
+        }
+    }
+
+    // Both cursor mode and paste brackets belong to the live shell.
+    // Keep raw text in between and move each named key with its bytes.
+    pub(crate) fn encode(&mut self, view: &mut TerminalView) -> bool {
+        let ok = self.encode_for(view);
+        if !ok {
+            view.pastes.clear();
+        }
+        ok
+    }
+
+    fn encode_for(&mut self, view: &TerminalView) -> bool {
+        let drawn = view.drawn.borrow();
+        let bracketed = drawn.term.bracketed_paste_mode();
+        let modes = view.key_modes();
+        let raw = std::mem::take(&mut self.bytes);
+        let mut keys = self.keys.iter_mut().peekable();
+        let mut start = 0;
+        for range in self.pastes.drain(..).chain(std::iter::once(raw.len()..raw.len())) {
+            while let Some(key) = keys.next_if(|k| (k.at as usize) < range.start) {
+                self.bytes.extend_from_slice(&raw[start..key.at as usize]);
+                start = key.at as usize + key.len as usize;
+                let k = term_keys::Key { name: &key.key, ctrl: key.ctrl, alt: key.alt, shift: key.shift };
+                let Some(bytes) = term_keys::bytes(k, modes) else { return false };
+                key.at = self.bytes.len() as u32;
+                key.len = bytes.len() as u32;
+                self.bytes.extend(bytes);
+            }
+            self.bytes.extend_from_slice(&raw[start..range.start]);
+            if !range.is_empty() {
+                let text = std::str::from_utf8(&raw[range.clone()]).unwrap();
+                let Ok(bytes) = olo_rex_vt::encode_paste(text, bracketed) else { return false };
+                self.bytes.extend(bytes);
+            }
+            start = range.end;
+        }
+        self.bytes.len() <= 64 * 1024
+    }
+
+    pub(super) fn include_time(&mut self, at: Instant) {
+        if !self.discarded {
+            self.started = Some(self.started.map_or(at, |start| start.min(at)));
+        }
+    }
+
+    pub(super) fn push(&mut self, bytes: Vec<u8>, key: Option<PtyKey>, now: Instant) {
+        // Never send the beginning of a command if the rest did not fit.
+        if self.discarded {
+            return;
+        }
+        if now.saturating_duration_since(*self.started.get_or_insert(now)) >= Duration::from_secs(2) || self.bytes.len() + bytes.len() > 64 * 1024 {
+            self.discard();
+            return;
+        }
+        if let Some(mut key) = key {
+            key.at += self.bytes.len() as u32;
+            self.keys.push(key);
+        }
+        self.bytes.extend(bytes);
+    }
+}
+
+impl TerminalView {
+    pub(crate) fn end_visit(&mut self) {
+        self.pastes.leave();
+    }
+
+    /// Whether the app knows the run attached has ended. As it ends, the text asked of the
+    /// clipboard for it and the keys queued behind that text are let go, and what was drawn
+    /// ahead of an echo is taken away: nothing typed reaches the run, and its last screen
+    /// shows only what it wrote.
+    pub(crate) fn set_run_over(&mut self, over: bool, cx: &mut Cx<Self>) {
+        if over && !self.run_over {
+            self.end_visit();
+            self.forget_predictions();
+            cx.invalidate();
+        }
+        self.run_over = over;
+    }
+
+    pub(crate) fn abandon_attach(&mut self, cx: &mut Cx<Self>) -> bool {
+        self.pastes.leave();
+        if self.held.take().is_none() || !self.blank {
+            return false;
+        }
+        self.empty(cx);
+        true
+    }
+
+    pub(crate) fn hold_input(&mut self, pty: Option<&str>, continuing: bool) {
+        if self.held.is_none() {
+            if !continuing {
+                self.end_visit();
+            }
+            self.held = Some(Held { pty: pty.unwrap_or_default().to_owned(), discarded: pty.is_none(), ..Default::default() });
+        }
+    }
+
+    pub(crate) fn begin_attach(&mut self, pty: Option<&str>, picture: Option<&Picture>, cx: &mut Cx<Self>) {
+        self.empty(cx);
+        self.hold_input(pty, true);
+        let Some(picture) = picture else { return };
+        let theme = themes::resolve_theme(&self.look, &theme::palette());
+        let Some(frame) = rows(picture, &theme) else { return };
+        self.drawn.get_mut().frame = frame;
+        self.cols = picture.cols;
+        self.rows = picture.rows;
+        cx.invalidate();
+    }
+
+    // A busy PTY may have printed many lines since the picture. Only a
+    // different run changes the destination. Inspect the deadline here
+    // and on input so a quiet pane never needs a timer.
+    pub(crate) fn finish_picture(&mut self, dos: &[crate::term_sync::Do], pty: Option<&str>, cx: &mut Cx<Self>) -> Option<Held> {
+        let allowed = self.may_send(Sent::Typed);
+        let held = self.held.take()?;
+        if !matches!(dos.first(), Some(crate::term_sync::Do::Load { .. })) {
+            if self.blank {
+                self.empty(cx);
+            } else {
+                self.pastes.leave();
+            }
+            return None;
+        }
+        if pty != Some(&held.pty) {
+            self.pastes.leave();
+            return None;
+        }
+        if held.discarded || held.started.is_some_and(|start| self.redraw_now().saturating_duration_since(start) >= Duration::from_secs(2)) {
+            self.pastes.clear();
+            return None;
+        }
+        (allowed && !held.bytes.is_empty()).then_some(held)
+    }
+}
+
+fn rgb([r, g, b]: [u8; 3]) -> Rgb {
+    Rgb::new(r, g, b)
+}
+
+fn rows(picture: &Picture, theme: &TerminalTheme) -> Option<Frame> {
+    let layout = picture.layout.as_ref()?;
+    let appearance = layout.appearance.as_ref()?;
+    let colors = RenderColors {
+        background: theme.background,
+        foreground: theme.foreground,
+        cursor: appearance.cursor.map(rgb).or(theme.cursor),
+        palette: theme.palette_256(),
+    };
+    let cursor = CursorInfo {
+        viewport_pos: layout.cursor,
+        visible: layout.cursor.is_some(),
+        wide_tail: appearance.wide,
+        blinking: appearance.blinking,
+        password_input: appearance.password,
+        style: match appearance.shape {
+            1 => CursorStyle::Bar,
+            2 => CursorStyle::Block,
+            3 => CursorStyle::Underline,
+            4 => CursorStyle::BlockHollow,
+            _ => return None,
+        },
+    };
+    let blank = RenderCell {
+        codepoint: 0, grapheme: String::new(), wide: CellWide::Narrow, fg: None, bg: None, style: CellStyle::default(), hyperlink: false,
+    };
+    let mut previous = false;
+    let palette = colors.palette;
+    let rows = picture.changed.iter().map(|row| {
+        let mut cells = vec![blank.clone(); usize::from(picture.cols)];
+        for run in &row.runs {
+            let ink = run.ink;
+            let has = |flag| ink.marks & flag != 0;
+            let style = CellStyle {
+                bold: has(Ink::BOLD), italic: has(Ink::ITALIC), faint: has(Ink::FAINT), inverse: has(Ink::INVERSE),
+                strikethrough: has(Ink::STRIKE), overline: has(Ink::OVERLINE),
+                underline: match ink.underline {
+                    Some(2) => UnderlineStyle::Double,
+                    Some(3) => UnderlineStyle::Curly,
+                    Some(4) => UnderlineStyle::Dotted,
+                    Some(5) => UnderlineStyle::Dashed,
+                    _ if has(Ink::UNDERLINE) => UnderlineStyle::Single,
+                    _ => UnderlineStyle::None,
+                },
+                underline_color: ink.underline_color.map(rgb),
+                fg_palette_index: ink.palette,
+                ..Default::default()
+            };
+            let start = usize::from(run.x);
+            let fg = ink.palette.map(|i| palette[i as usize]).or_else(|| ink.fg.map(rgb));
+            let cell = RenderCell { style, fg, bg: ink.bg.map(rgb), ..blank.clone() };
+            if run.text.is_ascii() {
+                for (x, byte) in run.text.bytes().enumerate() {
+                    cells[start + x] = RenderCell { codepoint: byte.into(), ..cell.clone() };
+                }
+            } else {
+                let first = run.text.chars().next().unwrap();
+                let grapheme = if run.text.len() == first.len_utf8() { String::new() } else { run.text.clone() };
+                let wide = if run.width == 2 {
+                    cells[start + 1] = RenderCell { wide: CellWide::SpacerTail, ..cell.clone() };
+                    CellWide::Wide
+                } else { CellWide::Narrow };
+                cells[start] = RenderCell { codepoint: first as u32, grapheme, wide, ..cell };
+            }
+        }
+        let wrap = layout.wrapped.binary_search_by_key(&row.y, |&(y, _)| y).is_ok();
+        RenderRow {
+            id: RowId([u64::from(row.y) + 1, 1]), viewport_y: i32::from(row.y), dirty: true, wrap,
+            wrap_continuation: std::mem::replace(&mut previous, wrap), selection: None, cells, raw: Default::default(),
+        }
+    });
+    Some(Frame::from_rows((colors, cursor), rows))
+}

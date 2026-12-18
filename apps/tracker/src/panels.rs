@@ -98,15 +98,14 @@ impl InfoWin {
                 "—".into()
             } else {
                 match self.size {
-                    Some((b, 1)) => format!("{} (1 item)", fs::format_size(b)),
-                    Some((b, n)) => format!("{} ({n} items)", fs::format_size(b)),
+                    Some((b, n)) => format!("{} ({})", fs::format_size(b), olo_kit::words::grouped_count(n, "1 item", "{n} items")),
                     None => "Calculating…".into(),
                 }
             }
         } else if e.size < 1024 || e.downloading.is_some() {
             e.size_text()
         } else {
-            format!("{} ({} bytes)", fs::format_size(e.size), style::thousands(e.size as usize))
+            format!("{} ({})", fs::format_size(e.size), olo_kit::files::byte_count(e.size))
         };
         let location = fs::parent_of(&e.path).map(|p| fs::display_path(&p)).unwrap_or_default();
         let created = if remote { None } else { std::fs::metadata(&e.path).ok().and_then(|md| md.created().ok()) };
@@ -506,7 +505,7 @@ impl View for FindWin {
             cols.push(Column::new("Line", 44.0).right());
             cols.push(Column::new("Match", 300.0));
         } else {
-            cols.push(Column::new("Size", 70.0).right());
+            cols.push(Column::new("Size", olo_kit::file_panel::size_width().max(70.0)).right());
             cols.push(Column::new("Modified", olo_kit::file_panel::modified_width().max(170.0)));
         }
         let list = ColumnListView::new(cx, "find-results", &self.list, cols, self.results.len(), move |f: &FindWin, cell, g| {
@@ -538,10 +537,10 @@ impl View for FindWin {
         let status = if self.running {
             let scanned = self.progress.scanned.load(Ordering::Relaxed);
             let folder = self.progress.folder.lock().map(|f| fs::display_path(&f)).unwrap_or_default();
-            olo_kit::tr!("{} found · {} items searched · {}", self.results.len(), scanned, folder)
+            olo_kit::tr!("{} found · {} items searched · {}", style::thousands(self.results.len()), style::integer(scanned), folder)
         } else if self.generation > 0 {
-            let found = olo_kit::words::count(self.results.len() as u64, "1 item found", "{n} items found");
-            if self.stopped { olo_kit::tr!("Stopped · {}", found) } else { olo_kit::tr!("{} in {} s", found, format!("{:.1}", self.took.as_secs_f32())) }
+            let found = olo_kit::words::grouped_count(self.results.len() as u64, "1 item found", "{n} items found");
+            if self.stopped { olo_kit::tr!("Stopped · {}", found) } else { olo_kit::tr!("{} in {} s", found, style::decimal(self.took.as_secs_f64())) }
         } else {
             String::new()
         };
@@ -587,6 +586,32 @@ impl View for FindWin {
             .child(div().h(px(m::CONTROL_HEIGHT)).flex().items_center().child(StringView::new(status).dim(true)))
             .into_any_element()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn locale_figures_in_find_while_searching_and_when_finished() {
+    crate::test_language::in_language("de", || {
+        let mut lint = olo_kit::lint::Lint::new();
+        for (running, expected) in [(true, "1.206 gefunden · 2.345 Objekte durchsucht · ~/Projects"), (false, "1.206 Objekte gefunden in 0,3 s")] {
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Find", 680.0, 420.0),
+                |cx| FindWin::new(1, cx),
+                move |f, cx| {
+                    let entry = fs::entry(&Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
+                    f.results = vec![find::Hit { entry, line: None }; 1206];
+                    f.generation = 1;
+                    f.running = running;
+                    f.progress.scanned.store(2345, Ordering::Relaxed);
+                    *f.progress.folder.lock().unwrap() = fs::home().join("Projects");
+                    f.took = Duration::from_millis(300);
+                    cx.invalidate();
+                },
+            );
+            let status = nodes.iter().filter_map(|n| n.name.as_deref()).find(|text| text.contains("gefunden"));
+            assert_eq!(status, Some(expected));
+        }
+    });
 }
 
 // ---- Tracker Status ---------------------------------------------------------

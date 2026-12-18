@@ -237,6 +237,11 @@ fn keep_server_support(new: &mut Settings, before: &Settings) {
     p.unlock_with_screen_omitted = before.security.passwords.unlock_with_screen_omitted;
 }
 
+/// Separate backup paths from panel names in Preferences arguments.
+fn files_and_panels(args: &[String]) -> (Vec<&String>, Vec<&String>) {
+    args.iter().filter(|a| !a.starts_with('-')).partition(|a| backup::is_backup_name(a))
+}
+
 impl Prefs {
     /// Changes the settings: app_server is sent them, and every window
     /// showing them is drawn again. (Not connected yet: nothing to change.)
@@ -377,8 +382,7 @@ impl Prefs {
                 _ => rest.push(a.clone()),
             }
         }
-        let (files, panels): (Vec<&String>, Vec<&String>) =
-            rest.iter().filter(|a| !a.starts_with('-')).partition(|a| [backup::EXTENSION, backup::OLD_EXTENSION].iter().any(|x| a.ends_with(&format!(".{x}"))));
+        let (files, panels) = files_and_panels(&rest);
         if panels.is_empty() && files.is_empty() {
             self.open_launcher(None);
         }
@@ -508,6 +512,8 @@ pub enum PanelMsg {
     Redraw,
     RestorePower(power::Saved),
     RestoreRex(rex::Saved),
+    /// Browser's list of sites left as they are could not be saved.
+    SiteUnsaved(olo_kit::settings::light_sites::Unsaved),
     /// The code to scan for what Olo Rex Client's Remote Access says,
     /// made (off the window's thread): what it says, and the code.
     RexCode(String, Option<std::sync::Arc<qrcode::QrCode>>),
@@ -720,6 +726,7 @@ impl View for PanelView {
                     self.show_section(at, cx);
                 }
             }
+            PanelMsg::SiteUnsaved(why) => browser::site_unsaved(self, why, cx),
             PanelMsg::RexCode(said, code) => {
                 if let panel::State::Rex(st) = &mut self.state {
                     st.live.code_made(said, code);
@@ -1198,9 +1205,12 @@ fn backup_options(rest: &[String]) -> Option<(bool, Option<Vec<String>>)> {
 
 /// `--export FILE [--sealed]`, `--inspect FILE` or `--import FILE`: a
 /// backup without a window, for agents and scripts; the exit code, or
-/// None for other flags. A sealed export (passwords and sign-ins with
+/// None for other flags. The code is 0 when it worked and 1 when it
+/// didn't, with nothing changed; an import that stopped part-way, with
+/// something of the backup's here or a piece Backup couldn't check, exits
+/// 2 and says what it left. A sealed export (passwords and sign-ins with
 /// it), and an import of one, read the backup's password from stdin.
-/// `--only "Token Pool,Passwords"`: of an export or import, those parts
+/// `--only "Token Manager,Passwords"`: of an export or import, those parts
 /// alone (the rest left out, or left as they are here).
 fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec<String>>) -> Option<i32> {
     use std::sync::atomic::AtomicBool;
@@ -1209,12 +1219,12 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
         println!("made {}, {} {}, {}", m.created, m.files.len(), if m.files.len() == 1 { "file" } else { "files" }, backup::size_text(m.bytes()));
         for (part, files, bytes) in m.parts() {
             match files {
-                0 => println!("  {part}: sealed"),
-                _ => println!("  {part}: {files} {}, {}", if files == 1 { "file" } else { "files" }, backup::size_text(bytes)),
+                0 => println!("  {}: sealed", backup::part_name(&part)),
+                _ => println!("  {}: {files} {}, {}", backup::part_name(&part), if files == 1 { "file" } else { "files" }, backup::size_text(bytes)),
             }
         }
         if m.sealed.is_some() {
-            println!("sealed, with {}", if m.secrets.is_empty() { "no passwords or sign-ins".to_string() } else { m.secrets.join(", ") });
+            println!("sealed, with {}", if m.secrets.is_empty() { "no passwords or sign-ins".to_string() } else { m.secrets.iter().map(|s| backup::part_name(s)).collect::<Vec<_>>().join(", ") });
         }
     };
     let choose = |parts: Vec<(String, usize, u64)>| -> Result<backup::Choice, String> {
@@ -1234,16 +1244,20 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
     };
     let r = match flag {
         "--export" => (|| {
-            let choice = choose(backup::parts_here(&backup::roots(), &backup::Root))?;
+            let roots = backup::roots();
+            let choice = choose(backup::parts_checked(&roots, &backup::Root)?)?;
             let how = if sealed { backup::Seal::Passphrase(passphrase()?) } else { backup::Seal::Open };
-            backup::export_only(&backup::roots(), file, &how, &backup::Here::this(), &choice, &|_, _| {}, &no).map(|m| show(&m))
-        })(),
-        "--inspect" if !sealed && only.is_none() => backup::inspect(file).map(|m| show(&m)),
-        "--import" if !sealed => (|| {
+            backup::export_only(&roots, file, &how, &backup::Here::this(), &choice, &|_, _| {}, &no).map(|m| show(&m))
+        })()
+        .map_err(|e| (e, 1)),
+        "--inspect" if !sealed && only.is_none() => backup::inspect(file).map(|m| show(&m)).map_err(|e| (e, 1)),
+        "--import" if !sealed => (|| -> Result<(), backup::ImportError> {
+            let roots = backup::roots();
+            backup::check_roots(&roots)?;
             let manifest = backup::inspect(file)?;
             let choice = choose(manifest.parts())?;
             let words = if manifest.needs_passphrase() { Some(passphrase()?) } else { None };
-            backup::import_only(&backup::roots(), file, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
+            backup::import_only(&roots, file, words.as_deref().map(|w| w.as_str()), &backup::Here::this(), &choice, &|_, _| {}, &no).map(|i| {
                 show(&i.manifest);
                 println!("imported {} {}, {} {}", i.files, if i.files == 1 { "file" } else { "files" }, i.secrets, if i.secrets == 1 { "password or sign-in" } else { "passwords and sign-ins" });
                 for note in &i.notes {
@@ -1259,14 +1273,19 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
                     let _ = c.request(&olo_protocol::Request::SetSettings { settings });
                 }
             })
-        })(),
+        })()
+        // (Stopped part-way: 2, so a script tells it from nothing changed.)
+        .map_err(|e| {
+            let code = if matches!(e, backup::ImportError::Left(_)) { 2 } else { 1 };
+            (e.to_string(), code)
+        }),
         _ => return None,
     };
     Some(match r {
         Ok(()) => 0,
-        Err(e) => {
+        Err((e, code)) => {
             eprintln!("olo-preferences: {e}");
-            1
+            code
         }
     })
 }

@@ -770,14 +770,23 @@ pub fn mid_sentence(text: &str) -> String {
 /// `{n}` in whichever is used is the number. A language's forms are in
 /// its catalog under `other`.
 pub fn count(n: u64, one: &'static str, other: &'static str) -> String {
-    let out = count_in(n, one, other);
+    count_with_digits(n, one, other, &n.to_string())
+}
+
+/// Choose the plural form by value and show the count with local digit grouping.
+pub fn grouped_count(n: u64, one: &'static str, other: &'static str) -> String {
+    count_with_digits(n, one, other, &crate::numbers::integer(n))
+}
+
+fn count_with_digits(n: u64, one: &'static str, other: &'static str, digits: &str) -> String {
+    let out = count_in(n, one, other, digits);
     said(&out);
     out
 }
 
-fn count_in(n: u64, one: &'static str, other: &'static str) -> String {
+fn count_in(n: u64, one: &'static str, other: &'static str, digits: &str) -> String {
     seen(other);
-    let said = |pattern: &str| pattern.replace("{n}", &n.to_string());
+    let said = |pattern: &str| pattern.replace("{n}", digits);
     if !TRANSLATING.load(Ordering::Acquire) {
         return said(if n == 1 { one } else { other });
     }

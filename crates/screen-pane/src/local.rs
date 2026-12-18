@@ -14,6 +14,7 @@
 //! third, so the pane never waits on a screen or a disk.
 
 use std::{
+    collections::HashSet,
     os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -1057,7 +1058,9 @@ impl ScreenSource for LocalScreenSource {
     fn give_windows(&self, to: Option<(u32, String)>) -> Result<Vec<String>, String> {
         let screen = screens::get(&self.id.name)?;
         let (index, output) = to.map_or((None, None), |(i, o)| (Some(i), Some(o)));
-        moving::give(&screen, None, index, output).map(|o| o.stayed.into_iter().map(|s| format!("{}: {}", s.app_id, s.why)).collect())
+        let outcome = moving::give(&screen, None, index, output)?;
+        let mut seen = HashSet::new();
+        Ok(outcome.stayed.iter().filter(|s| seen.insert(&s.why)).map(|s| s.why.clone()).collect())
     }
 
     fn person_workspaces(&self) -> Result<Vec<(String, u32, String)>, String> {

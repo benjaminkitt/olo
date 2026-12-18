@@ -11,7 +11,7 @@
 //! its key bindings, and its folders of skills, agents, commands and
 //! prompts ([`gather`]). *What never is*: a sign-in (credentials, auth
 //! files), history, sessions, caches; in a settings file, the
-//! environment's entries that are this computer's Token Pool's or
+//! environment's entries that are this computer's Token Manager's or
 //! that look like a key or a token, and its hooks (each runs a program
 //! of this computer's: Olo Terminal's own were copied, and named a
 //! program the host hasn't, Ben, 2026-11-23: "it also gets hooks that
@@ -85,7 +85,7 @@ const MOST: usize = 2000;
 const MOST_BYTES: usize = 32 << 20;
 
 /// What the environment of Claude Code's settings is given by a Token
-/// Pool, which is each computer's own: never carried from this one.
+/// Manager, which is each computer's own: never carried from this one.
 const POOLS: [&str; 3] = ["HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "NO_PROXY"];
 
 /// What this computer has to carry, read from `home`; and whether it
@@ -280,7 +280,7 @@ fn secret(name: &str) -> bool {
 }
 
 /// A JSON settings file as it is carried: without the entries of its
-/// environment that are a Token Pool's, or that look like a secret,
+/// environment that are a Token Manager's, or that look like a secret,
 /// and without its hooks, which are given back beside it (each runs a
 /// program of this computer's). None: it isn't JSON, and is left where
 /// it is.
@@ -362,7 +362,7 @@ fn strip_taken_back(put: &mut Value, taken_back: Option<&str>) -> bool {
 
 /// Claude Code's settings as they are put on a host that has `theirs`
 /// already: the host's with ours over them. What only the host has
-/// stays (what its own Token Pool put in the environment, a hook Rex's
+/// stays (what its own Token Manager put in the environment, a hook Rex's
 /// skill set-up wrote there: copied over, each came back at the next
 /// look as a file to copy, for ever); where both say something, ours
 /// is what is said; a list is ours and then what the host's has

@@ -17,6 +17,15 @@ pub const CONTROL_BUS: &str = "org.freedesktop.Notifications";
 pub const CONTROL_PATH: &str = "/com/olodesktop/Notifications";
 pub const CONTROL: &str = "com.olodesktop.Notifications1";
 
+/// Older releases stored mute rules and history under this sender name.
+pub const TOKEN_MANAGER_SENDER: &str = "Token Pool";
+
+/// A sender's name as a person reads it: Token Manager for the name its
+/// notifications are still sent and filed under, any other name as it is.
+pub fn shown_sender(stored: &str) -> &str {
+    if stored == TOKEN_MANAGER_SENDER { "Token Manager" } else { stored }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationSettings {
@@ -243,6 +252,14 @@ pub mod hint {
     /// itself), which no drag offers as itself.
     pub const SHOWN_ONLY: &str = "x-olo-shown-only";
 }
+
+/// The action of a Browser download notice that shows the saved file in
+/// Tracker, and the word its entry in `hint::RUNS` starts with. The
+/// file's whole path follows that word. Notifications shows the file
+/// itself, so these two words are not arguments for Browser's program
+/// as every other entry's are.
+pub const REVEAL_ACTION: &str = "reveal";
+pub const REVEAL: &str = "--reveal";
 
 /// A file as it was when it was found: its device, its number there and
 /// when it was made, in nanoseconds (where the file system doesn't say,

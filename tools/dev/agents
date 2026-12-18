@@ -1810,7 +1810,7 @@ REVIEW_TOOLS = "Read,Write,Edit,Grep,Glob,Bash"
 
 
 def pool_env():
-    """The Token Pool's routing for Claude Code (its proxy, the pool's
+    """Token Manager's routing for Claude Code (its proxy, the pool's
     certificate, what goes round it), as this process has it: the pool puts
     it in the person's `~/.claude/settings.json` (`env`), which a
     `--restricted` helper does not read, so a look or a code review went by

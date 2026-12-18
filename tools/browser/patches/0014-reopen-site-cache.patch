@@ -1,0 +1,625 @@
+diff --git a/Libraries/LibHTTP/Rust/src/disk_cache/index.rs b/Libraries/LibHTTP/Rust/src/disk_cache/index.rs
+index 587dd9b0ee7feccfe3a03589206f136edd871762..2e5ee5f87539b3d62d93079db57995bfc6175456 100644
+--- a/Libraries/LibHTTP/Rust/src/disk_cache/index.rs
++++ b/Libraries/LibHTTP/Rust/src/disk_cache/index.rs
+@@ -492,7 +492,7 @@ impl CacheIndex {
+         }
+     }
+ 
+-    pub fn remove_entries_accessed_since(&mut self, since: UnixDateTime, on_entry_removed: OnEntryRemoved<'_>) {
++    pub fn remove_entries_accessed_since(&mut self, since: UnixDateTime, on_entry_removed: OnEntryRemoved<'_>) -> bool {
+         // Removing every entry must not depend on what their rows contain.
+         if since == UnixDateTime::EARLIEST {
+             let result = self.statements.remove_all_entries.execute(&[], |row| {
+@@ -504,7 +504,7 @@ impl CacheIndex {
+             });
+             // The entries stay, as their rows do.
+             if result.is_err() {
+-                return;
++                return false;
+             }
+ 
+             self.entries.clear();
+@@ -512,11 +512,11 @@ impl CacheIndex {
+             if let Some(on_total_estimated_size_change) = &mut self.on_total_estimated_size_change {
+                 on_total_estimated_size_change();
+             }
+-            return;
++            return true;
+         }
+ 
+         let statement = Rc::clone(&self.statements.remove_entries_accessed_since);
+-        self.remove_entries_with_statement(&statement, since.milliseconds_since_epoch(), on_entry_removed);
++        self.remove_entries_with_statement(&statement, since.milliseconds_since_epoch(), on_entry_removed)
+     }
+ 
+     pub fn remove_entries_accessed_before(&mut self, before: UnixDateTime, on_entry_removed: OnEntryRemoved<'_>) {
+@@ -531,17 +531,19 @@ impl CacheIndex {
+         statement: &Statement,
+         placeholder_value: i64,
+         on_entry_removed: OnEntryRemoved<'_>,
+-    ) {
+-        let _ = statement.execute(&[Value::Integer(placeholder_value)], |row| {
+-            let removed_size = row.integer(2);
+-            self.adjust_total_estimated_size(removed_size.saturating_neg());
+-            let (Some(cache_key), Some(vary_key)) = removed_keys(row) else {
+-                return;
+-            };
+-            self.delete_entry(&cache_key, &vary_key);
++    ) -> bool {
++        statement
++            .execute(&[Value::Integer(placeholder_value)], |row| {
++                let removed_size = row.integer(2);
++                self.adjust_total_estimated_size(removed_size.saturating_neg());
++                let (Some(cache_key), Some(vary_key)) = removed_keys(row) else {
++                    return;
++                };
++                self.delete_entry(&cache_key, &vary_key);
+ 
+-            on_entry_removed(&cache_key, &vary_key);
+-        });
++                on_entry_removed(&cache_key, &vary_key);
++            })
++            .is_ok()
+     }
+ 
+     pub fn remove_entries_for_cache_key(&mut self, cache_key: &CacheDigest, on_entry_removed: OnEntryRemoved<'_>) {
+diff --git a/Libraries/LibHTTP/Rust/src/disk_cache/mod.rs b/Libraries/LibHTTP/Rust/src/disk_cache/mod.rs
+index 317e94036944f05fac37c3f5fd2fe0039dd5fd3a..9b0313ac16bb01f7b9682067425bfe2fdeb3fc9d 100644
+--- a/Libraries/LibHTTP/Rust/src/disk_cache/mod.rs
++++ b/Libraries/LibHTTP/Rust/src/disk_cache/mod.rs
+@@ -188,8 +188,41 @@ fn cache_directory_for_mode(mode: Mode) -> &'static str {
+     }
+ }
+ 
+-fn remove_entry_files(cache_directory: &Path, cache_key: &CacheDigest, vary_key: &CacheDigest) {
+-    let _ = std::fs::remove_file(path_for_cache_entry(cache_directory, cache_key, vary_key));
++fn remove_body(path: PathBuf) -> bool {
++    match std::fs::remove_file(path) {
++        Ok(()) => true,
++        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
++    }
++}
++
++fn remove_entry_files(cache_directory: &Path, cache_key: &CacheDigest, vary_key: &CacheDigest) -> bool {
++    remove_body(path_for_cache_entry(cache_directory, cache_key, vary_key))
++}
++
++// A failed unlink can leave a body after its index row is gone. On a full clear, remove every
++// published body by its cache_entry_file_name. SQLite owns the index files. Writers discard their
++// temporary files when they close.
++fn remove_all_bodies(cache_directory: &Path) -> bool {
++    let Ok(entries) = std::fs::read_dir(cache_directory) else {
++        return false;
++    };
++    let mut success = true;
++    for entry in entries {
++        let Ok(entry) = entry else {
++            success = false;
++            continue;
++        };
++        let name = entry.file_name();
++        let bytes = name.as_encoded_bytes();
++        if bytes.len() == 32
++            && bytes
++                .iter()
++                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
++        {
++            success &= remove_body(entry.path());
++        }
++    }
++    success
+ }
+ 
+ fn mark_open_entries_for_deletion(
+@@ -227,6 +260,15 @@ impl DiskCache {
+         mode: Mode,
+         cache_root: &Path,
+         deferred_invoke: impl Fn(Box<dyn FnOnce()>) + 'static,
++    ) -> Result<Option<Self>, Error> {
++        Self::create_with_open_timeout(mode, cache_root, 0, deferred_invoke)
++    }
++
++    pub fn create_with_open_timeout(
++        mode: Mode,
++        cache_root: &Path,
++        open_timeout_ms: i32,
++        deferred_invoke: impl Fn(Box<dyn FnOnce()>) + 'static,
+     ) -> Result<Option<Self>, Error> {
+         let cache_directory = Self::directory_for(mode, cache_root);
+ 
+@@ -249,7 +291,7 @@ impl DiskCache {
+         std::fs::create_dir_all(&cache_directory)?;
+ 
+         let database = match mode {
+-            Mode::Normal => Database::create(&cache_directory, INDEX_DATABASE)?,
++            Mode::Normal => Database::create(&cache_directory, INDEX_DATABASE, open_timeout_ms)?,
+             Mode::Testing => Database::create_memory_backed()?,
+         };
+ 
+@@ -644,7 +686,7 @@ impl DiskCache {
+         self.with_state(|state| state.index.estimate_cache_size_accessed_since(since))
+     }
+ 
+-    pub fn remove_entries_accessed_since(&self, since: UnixDateTime) {
++    pub fn remove_entries_accessed_since(&self, since: UnixDateTime) -> bool {
+         self.with_state(|state| {
+             let State {
+                 index,
+@@ -659,10 +701,16 @@ impl DiskCache {
+                 }
+             }
+ 
+-            index.remove_entries_accessed_since(since, &mut |cache_key, vary_key| {
+-                delete_entry(open_cache_entries, &self.shared.cache_directory, cache_key, vary_key);
++            let full = since == UnixDateTime::EARLIEST;
++            let mut removed = true;
++            let deleted = index.remove_entries_accessed_since(since, &mut |cache_key, vary_key| {
++                mark_open_entries_for_deletion(open_cache_entries, cache_key);
++                if !full {
++                    removed &= remove_entry_files(&self.shared.cache_directory, cache_key, vary_key);
++                }
+             });
+-        });
++            deleted && removed && (!full || remove_all_bodies(&self.shared.cache_directory))
++        })
+     }
+ 
+     /// Supports least-recently-used eviction across disk caches sharing one size limit.
+diff --git a/Libraries/LibHTTP/Rust/src/disk_cache/sqlite.rs b/Libraries/LibHTTP/Rust/src/disk_cache/sqlite.rs
+index 695fef47581e02c9ab5344f6fbb1b8a70460d9b0..2f7f49026685381f6762b8af272b9af8f6cfd2c3 100644
+--- a/Libraries/LibHTTP/Rust/src/disk_cache/sqlite.rs
++++ b/Libraries/LibHTTP/Rust/src/disk_cache/sqlite.rs
+@@ -36,6 +36,7 @@ const SQLITE_TRANSIENT: isize = -1;
+ #[cfg_attr(test, link(name = "sqlite3"))]
+ unsafe extern "C" {
+     fn sqlite3_open(filename: *const c_char, database: *mut *mut Sqlite3) -> c_int;
++    fn sqlite3_busy_timeout(database: *mut Sqlite3, milliseconds: c_int) -> c_int;
+     fn sqlite3_close(database: *mut Sqlite3) -> c_int;
+     fn sqlite3_errstr(error_code: c_int) -> *const c_char;
+     fn sqlite3_exec(
+@@ -138,11 +139,11 @@ pub struct Database {
+ 
+ impl Database {
+     pub fn create_memory_backed() -> Result<Self, Error> {
+-        Self::open(c":memory:", None)
++        Self::open(c":memory:", None, 0)
+     }
+ 
+     /// Opens the database `name` of a directory, creating either if it is not there.
+-    pub fn create(directory: &Path, name: &str) -> Result<Self, Error> {
++    pub fn create(directory: &Path, name: &str, open_timeout_ms: i32) -> Result<Self, Error> {
+         std::fs::create_dir_all(directory)?;
+         let database_path = directory.join(format!("{name}.db"));
+ 
+@@ -152,10 +153,10 @@ impl Database {
+         let path_bytes = database_path.to_string_lossy().into_owned().into_bytes();
+         let path = CString::new(path_bytes).map_err(|_| Error::Message("Database path contains an embedded NUL"))?;
+ 
+-        Self::open(&path, Some(database_path))
++        Self::open(&path, Some(database_path), open_timeout_ms)
+     }
+ 
+-    fn open(filename: &CStr, database_path: Option<PathBuf>) -> Result<Self, Error> {
++    fn open(filename: &CStr, database_path: Option<PathBuf>, open_timeout_ms: i32) -> Result<Self, Error> {
+         let mut sql_database = ptr::null_mut();
+         // SAFETY: The file name is a C string, and SQLite stores the connection through the pointer.
+         let result = unsafe { sqlite3_open(filename.as_ptr(), &raw mut sql_database) };
+@@ -170,6 +171,16 @@ impl Database {
+         };
+         sql_try(result)?;
+ 
++        // The retiring service can still hold the exclusive lock during its last WAL checkpoint.
++        // Let SQLite wait for that lock on the first read only. Ordinary traffic never waits on a writer.
++        if open_timeout_ms > 0 {
++            // SAFETY: The connection is open. SQLite owns the handler until we remove it or close the connection.
++            sql_try(unsafe { sqlite3_busy_timeout(sql_database, open_timeout_ms) })?;
++            database.execute_raw("PRAGMA schema_version;")?;
++            // SAFETY: This is the same open connection.
++            sql_try(unsafe { sqlite3_busy_timeout(sql_database, 0) })?;
++        }
++
+         // Each network process opens its own HTTP index. Ask SQLite to keep
+         // at most 256 KiB of pages hot per connection.
+         database.execute_raw("PRAGMA cache_size=-256;")?;
+diff --git a/Libraries/LibRequests/RequestControlClient.cpp b/Libraries/LibRequests/RequestControlClient.cpp
+index 8c3482154eafe066d6ce7b7c1498c98e98d2cfbb..8601da14ead2d5ea91ccd5e8622ed3638938caeb 100644
+--- a/Libraries/LibRequests/RequestControlClient.cpp
++++ b/Libraries/LibRequests/RequestControlClient.cpp
+@@ -154,10 +154,15 @@ NonnullRefPtr<Core::Promise<Empty>> RequestControlClient::clear_cache(UnixDateTi
+     return promise;
+ }
+ 
+-void RequestControlClient::removed_cache_entries(u64 clear_cache_request_id)
++void RequestControlClient::removed_cache_entries(u64 clear_cache_request_id, bool success)
+ {
+-    if (auto promise = m_pending_clear_cache_requests.take(clear_cache_request_id); promise.has_value())
++    auto promise = m_pending_clear_cache_requests.take(clear_cache_request_id);
++    if (!promise.has_value())
++        return;
++    if (success)
+         (*promise)->resolve({});
++    else
++        (*promise)->reject(Error::from_string_literal("RequestServer could not clear the HTTP cache"));
+ }
+ 
+ NonnullRefPtr<Core::Promise<Vector<CacheAccessBucket>>> RequestControlClient::retrieve_cache_access_profile(AK::Duration granularity)
+diff --git a/Libraries/LibRequests/RequestControlClient.h b/Libraries/LibRequests/RequestControlClient.h
+index b513a4fbd557a827a4e39bfa4a7df3b662d70678..9eec782b1c368e63298dff2432b880ea5d3e88d0 100644
+--- a/Libraries/LibRequests/RequestControlClient.h
++++ b/Libraries/LibRequests/RequestControlClient.h
+@@ -62,7 +62,7 @@ private:
+     virtual void look_up_known_hsts_host(int client_id, u64 lookup_id, String host) override;
+     virtual void store_response_cookies_and_hsts_policy(int client_id, u64 request_id, u64 store_request_id, URL::URL url, Optional<HTTP::Cookie::PartitionContext> partition_context, HTTP::Cookie::SameSiteContext same_site_context, Vector<HTTP::Cookie::ParsedCookie> cookies, Optional<HTTP::HSTS::ParsedHSTSPolicy> hsts_policy) override;
+     virtual void estimated_cache_size(u64 cache_size_estimation_id, CacheSizes sizes) override;
+-    virtual void removed_cache_entries(u64 clear_cache_request_id) override;
++    virtual void removed_cache_entries(u64 clear_cache_request_id, bool success) override;
+     virtual void disk_cache_size_changed(u64 size) override;
+     virtual void retrieved_cache_access_profile(u64 access_profile_request_id, Vector<CacheAccessBucket> buckets) override;
+     virtual void request_adopter_designated(u64 designation_id) override;
+diff --git a/Services/RequestServer/RequestServerControlClient.ipc b/Services/RequestServer/RequestServerControlClient.ipc
+index 2885443a1a762006266a5a5237168e81f95a18eb..83310ddbe161462f63394a7933a6e2f1a0d88ee5 100644
+--- a/Services/RequestServer/RequestServerControlClient.ipc
++++ b/Services/RequestServer/RequestServerControlClient.ipc
+@@ -25,7 +25,7 @@ endpoint RequestServerControlClient
+     network_usage(Vector<Requests::NetworkUsage> usage, u64 interval_microseconds) =|
+ 
+     estimated_cache_size(u64 cache_size_estimation_id, Requests::CacheSizes sizes) =|
+-    removed_cache_entries(u64 clear_cache_request_id) =|
++    removed_cache_entries(u64 clear_cache_request_id, bool success) =|
+ 
+     // Sent once the disk cache's size settles after changing.
+     disk_cache_size_changed(u64 size) =|
+diff --git a/Services/RequestServer/Rust/src/ipc_types.rs b/Services/RequestServer/Rust/src/ipc_types.rs
+index 55560d0fd84c5daa48558c0389f12adc69591f4f..b1f489ca391deac3c5220b511120dc7eb4ae8cd8 100644
+--- a/Services/RequestServer/Rust/src/ipc_types.rs
++++ b/Services/RequestServer/Rust/src/ipc_types.rs
+@@ -52,6 +52,25 @@ impl Decode for AK_Duration {
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct UnixDateTime(pub Time);
+ 
++impl UnixDateTime {
++    fn from_nanoseconds(nanoseconds: i64) -> Self {
++        Self(Time::from_parts(
++            nanoseconds.div_euclid(NANOSECONDS_PER_SECOND),
++            nanoseconds.rem_euclid(NANOSECONDS_PER_SECOND) as u32,
++        ))
++    }
++
++    // Hub asks for a full clear with UnixDateTime::earliest(). IPC clamps that value to i64::MIN
++    // nanoseconds. Restore the full range here so even a body without an index row is removed.
++    pub fn cache_cutoff(self) -> Time {
++        if self == Self::from_nanoseconds(i64::MIN) {
++            Time::EARLIEST
++        } else {
++            self.0
++        }
++    }
++}
++
+ impl Encode for UnixDateTime {
+     fn encode(&self, encoder: &mut Encoder) -> Result<(), EncodeError> {
+         // NB: A time too far from the epoch to count in nanoseconds is clamped to the nearest one that is not.
+@@ -68,11 +87,7 @@ impl Decode for UnixDateTime {
+     const MIN_ENCODED_SIZE: usize = size_of::<i64>();
+ 
+     fn decode(decoder: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+-        let nanoseconds = decoder.decode::<i64>()?;
+-        Ok(Self(Time::from_parts(
+-            nanoseconds.div_euclid(NANOSECONDS_PER_SECOND),
+-            nanoseconds.rem_euclid(NANOSECONDS_PER_SECOND) as u32,
+-        )))
++        Ok(Self::from_nanoseconds(decoder.decode::<i64>()?))
+     }
+ }
+ 
+diff --git a/Services/RequestServer/Rust/src/lib.rs b/Services/RequestServer/Rust/src/lib.rs
+index b527b083fc4ee9ead1003aeda374b9e47f820e52..ea465715908993a839dc68172968ef00ab1c8525 100644
+--- a/Services/RequestServer/Rust/src/lib.rs
++++ b/Services/RequestServer/Rust/src/lib.rs
+@@ -56,7 +56,7 @@ mod entry {
+ 
+     use crate::curl_sys::{CURL_GLOBAL_DEFAULT, CURLE_OK, curl_global_init};
+     use crate::resource_substitution::ResourceSubstitutionMap;
+-    use crate::server::{self, Options};
++    use crate::server::{self, CACHE_OPEN_TIMEOUT_MS, Options, UnopenedDiskCache};
+     use crate::stats_log::{SampleAllocators, StatsLog};
+     use crate::tls;
+ 
+@@ -282,19 +282,30 @@ mod entry {
+             "testing" => Some(DiskCacheMode::Testing),
+             _ => return Err("Unrecognized disk cache mode".to_owned()),
+         };
+-        let disk_cache = disk_cache_mode.and_then(|mode| {
+-            // NB: The cache only defers work once the service is running, which is inside the runtime.
+-            let deferred_invoke = |function: Box<dyn FnOnce()>| {
+-                tokio::task::spawn_local(async move { function() });
+-            };
+-            DiskCache::create(mode, &cache_path, deferred_invoke)
+-                .inspect_err(|error| ak::warnln!("Unable to create disk cache: {error}"))
+-                .ok()
+-                .flatten()
+-        });
+-        let disk_cache_directory = disk_cache
+-            .as_ref()
+-            .map(|disk_cache| path_bytes(disk_cache.cache_directory()));
++        let mut disk_cache = None;
++        let mut unopened_disk_cache = None;
++        let mut disk_cache_directory = None;
++        if let Some(mode) = disk_cache_mode {
++            match server::open_disk_cache(mode, &cache_path, CACHE_OPEN_TIMEOUT_MS) {
++                Ok(Some(cache)) => {
++                    disk_cache_directory = Some(path_bytes(cache.cache_directory()));
++                    disk_cache = Some(cache);
++                }
++                Ok(None) => unopened_disk_cache = Some(UnopenedDiskCache::Unavailable),
++                Err(error) => {
++                    ak::warnln!("Unable to create disk cache: {error}");
++                    // A locked index still needs the same sandbox rule when we retry. Grant access
++                    // only to the existing cache directory for this service.
++                    let directory = DiskCache::directory_for(mode, &cache_path);
++                    if mode == DiskCacheMode::Normal && directory.is_dir() {
++                        disk_cache_directory = Some(path_bytes(&directory));
++                        unopened_disk_cache = Some(UnopenedDiskCache::Retry(cache_path.clone()));
++                    } else {
++                        unopened_disk_cache = Some(UnopenedDiskCache::Unavailable);
++                    }
++                }
++            }
++        }
+ 
+         // Alternative services are no longer persisted, so remove the file that older versions left behind.
+         if !cache_path.as_os_str().is_empty() {
+@@ -309,6 +320,7 @@ mod entry {
+         let options = Options {
+             stats_log,
+             disk_cache,
++            unopened_disk_cache,
+             certificate_path: (!certificate_path.is_empty())
+                 .then(|| CString::new(certificate_path).ok())
+                 .flatten(),
+diff --git a/Services/RequestServer/Rust/src/request.rs b/Services/RequestServer/Rust/src/request.rs
+index 6434a046a629d21468706b675defb2a127bf749f..5cd67bda4b8d560a4c60d9c4490bc7115da87abe 100644
+--- a/Services/RequestServer/Rust/src/request.rs
++++ b/Services/RequestServer/Rust/src/request.rs
+@@ -792,7 +792,7 @@ impl Request {
+                     && !client.is_private
+                     && server.process_keeps_responses_under(&key.top_level_site)
+             })
+-            .and_then(|_| server.options.disk_cache.clone());
++            .and_then(|_| server.disk_cache_or_reopen(0).cloned());
+         let disk_cache_partition = parameters.network_isolation_key.as_ref().and_then(disk_cache_partition);
+ 
+         Rc::new_cyclic(|this| {
+diff --git a/Services/RequestServer/Rust/src/server.rs b/Services/RequestServer/Rust/src/server.rs
+index 4a9b385a57248e72b813e4a16b6df725f68a148f..acf77dc82f0a182959090d81418a60185df4c12f 100644
+--- a/Services/RequestServer/Rust/src/server.rs
++++ b/Services/RequestServer/Rust/src/server.rs
+@@ -8,15 +8,16 @@
+ //! make requests through it.
+ 
+ use core::ffi::{c_int, c_long};
+-use std::cell::{Cell, RefCell};
++use std::cell::{Cell, OnceCell, RefCell};
+ use std::collections::{HashMap, HashSet, VecDeque};
+ use std::ffi::CString;
+ use std::net::IpAddr;
++use std::path::{Path, PathBuf};
+ use std::rc::{Rc, Weak};
+ use std::sync::Arc;
+ 
+ use libdns_rust::resolver::LookupOptions;
+-use libhttp_rust::disk_cache::DiskCache;
++use libhttp_rust::disk_cache::{DiskCache, Error as CacheError, Mode as DiskCacheMode};
+ use libhttp_rust::header::Header;
+ use libhttp_rust::http::{is_forbidden_method, is_header_name, is_header_value, is_method};
+ use libhttp_rust::port::is_bad_port;
+@@ -63,11 +64,28 @@ const MAX_WEBSOCKETS_PER_CLIENT: usize = 256;
+ const MAX_WEBSOCKETS: usize = 1024;
+ const MAXIMUM_CONNECTIONS_PER_HOST: c_long = 6;
+ 
++// Only startup and an explicit clear wait for the last service to finish closing its index.
++pub const CACHE_OPEN_TIMEOUT_MS: i32 = 500;
++
++pub enum UnopenedDiskCache {
++    Retry(PathBuf),
++    Unavailable,
++}
++
++pub fn open_disk_cache(mode: DiskCacheMode, root: &Path, timeout_ms: i32) -> Result<Option<DiskCache>, CacheError> {
++    // The cache only defers work once the service is running inside the runtime.
++    DiskCache::create_with_open_timeout(mode, root, timeout_ms, |function| {
++        tokio::task::spawn_local(async move { function() });
++    })
++}
++
+ pub struct Options {
+     /// Where statistics about the process are logged, if anywhere.
+     pub stats_log: Option<StatsLog>,
+     /// Where responses are stored for later, if anywhere.
+     pub disk_cache: Option<DiskCache>,
++    /// An enabled cache that did not open. Disabled caches have neither field set.
++    pub unopened_disk_cache: Option<UnopenedDiskCache>,
+     /// A file of certificates to trust in place of the system's.
+     pub certificate_path: Option<CString>,
+     /// Whether names under the "test" top-level domain are this machine.
+@@ -173,6 +191,9 @@ pub struct Server {
+ 
+     /// The top-level site that the process serves, if it serves only one.
+     process_top_level_site: RefCell<Option<Utf16String>>,
++    disk_cache: OnceCell<DiskCache>,
++    unopened_disk_cache: RefCell<Option<UnopenedDiskCache>>,
++    disk_cache_limit: Cell<Option<u64>>,
+     disk_cache_size_report_timer: RefCell<Option<tokio::task::JoinHandle<()>>>,
+     pub network_usage: NetworkUsageMonitor,
+     performance_timer: RefCell<Option<tokio::task::JoinHandle<()>>>,
+@@ -342,6 +363,44 @@ impl Server {
+         *self.performance_timer.borrow_mut() = Some(timer);
+     }
+ 
++    fn install_disk_cache(&self, cache: DiskCache) -> &DiskCache {
++        let cache = self.disk_cache.get_or_init(|| cache);
++        if let Some(limit) = self.disk_cache_limit.take() {
++            cache.set_maximum_disk_cache_size(limit);
++        }
++        let weak_server = self.this.clone();
++        cache.set_on_estimated_size_change(Some(Box::new(move || {
++            if let Some(server) = weak_server.upgrade() {
++                server.report_disk_cache_size_later();
++            }
++        })));
++        self.report_disk_cache_size_later();
++        cache
++    }
++
++    // Retry on demand. A plain request passes zero and can still use the network if the index is busy.
++    pub fn disk_cache_or_reopen(&self, timeout_ms: i32) -> Option<&DiskCache> {
++        if let Some(cache) = self.disk_cache.get() {
++            return Some(cache);
++        }
++        let mut pending = self.unopened_disk_cache.borrow_mut();
++        let Some(UnopenedDiskCache::Retry(root)) = &*pending else {
++            return None;
++        };
++        match open_disk_cache(DiskCacheMode::Normal, root, timeout_ms) {
++            Ok(Some(cache)) => {
++                *pending = None;
++                Some(self.install_disk_cache(cache))
++            }
++            Ok(None) => {
++                // A newer engine owns this index. Leave it untouched.
++                *pending = Some(UnopenedDiskCache::Unavailable);
++                None
++            }
++            Err(_) => None,
++        }
++    }
++
+     /// Tells the UI process how large the disk cache is, a while after its size changes.
+     fn report_disk_cache_size_later(&self) {
+         if self.disk_cache_size_report_timer.borrow().is_some() {
+@@ -354,7 +413,7 @@ impl Server {
+                 return;
+             };
+             drop(this.disk_cache_size_report_timer.borrow_mut().take());
+-            if let Some(disk_cache) = &this.options.disk_cache {
++            if let Some(disk_cache) = this.disk_cache.get() {
+                 this.post_to_control(request_server_control_client::messages::DiskCacheSizeChanged {
+                     size: disk_cache.estimated_size(),
+                 });
+@@ -689,9 +748,10 @@ impl Server {
+                 });
+             }
+             Message::RemoveCacheEntriesAccessedSince(message) => {
+-                if let Some(disk_cache) = &self.options.disk_cache {
+-                    disk_cache.remove_entries_accessed_since(message.since.0);
+-                }
++                let success = match self.disk_cache_or_reopen(CACHE_OPEN_TIMEOUT_MS) {
++                    Some(cache) => cache.remove_entries_accessed_since(message.since.cache_cutoff()),
++                    None => self.unopened_disk_cache.borrow().is_none(),
++                };
+                 self.alternative_services
+                     .borrow_mut()
+                     .remove_entries_received_since(message.since.0);
+@@ -704,18 +764,21 @@ impl Server {
+                 }
+                 self.post_to_control(request_server_control_client::messages::RemovedCacheEntries {
+                     clear_cache_request_id: message.clear_cache_request_id,
++                    success,
+                 });
+             }
+             Message::SetDiskCacheSettings(message) => {
+-                if let Some(disk_cache) = &self.options.disk_cache {
++                if let Some(disk_cache) = self.disk_cache.get() {
+                     disk_cache.set_maximum_disk_cache_size(message.disk_cache_settings.maximum_size);
++                } else {
++                    self.disk_cache_limit
++                        .set(Some(message.disk_cache_settings.maximum_size));
+                 }
+             }
+             Message::EstimateCacheSizeAccessedSince(message) => {
+                 let sizes = self
+-                    .options
+                     .disk_cache
+-                    .as_ref()
++                    .get()
+                     .map(|disk_cache| disk_cache.estimate_cache_size_accessed_since(message.since.0))
+                     .unwrap_or_default();
+                 self.post_to_control(request_server_control_client::messages::EstimatedCacheSize {
+@@ -728,9 +791,8 @@ impl Server {
+             }
+             Message::RetrieveCacheAccessProfile(message) => {
+                 let buckets = self
+-                    .options
+                     .disk_cache
+-                    .as_ref()
++                    .get()
+                     .map(|disk_cache| disk_cache.access_profile(message.granularity.0))
+                     .unwrap_or_default();
+                 self.post_to_control(request_server_control_client::messages::RetrievedCacheAccessProfile {
+@@ -745,7 +807,7 @@ impl Server {
+                 });
+             }
+             Message::RemoveCacheEntriesAccessedBefore(message) => {
+-                if let Some(disk_cache) = &self.options.disk_cache {
++                if let Some(disk_cache) = self.disk_cache.get() {
+                     disk_cache.remove_entries_accessed_before(message.before.0);
+                 }
+             }
+@@ -1466,7 +1528,7 @@ async fn wait_until_asked_to_quit() {
+ }
+ 
+ /// Serves the UI process at the other end of `control`, and the clients it connects, until all of them are gone.
+-pub async fn run(control: Transport, options: Options) {
++pub async fn run(control: Transport, mut options: Options) {
+     // NB: A transport handle travels as attachments, all of which have to fit in one message.
+     const _: () = assert!(MAX_MESSAGE_ATTACHMENT_COUNT > 2);
+ 
+@@ -1479,6 +1541,8 @@ pub async fn run(control: Transport, options: Options) {
+         dns_settings.loopback_domains.push("test".to_owned());
+     }
+ 
++    let initial_cache = options.disk_cache.take();
++    let unopened_disk_cache = RefCell::new(options.unopened_disk_cache.take());
+     let server = Rc::new_cyclic(|this| Server {
+         control,
+         is_control_open: Cell::new(true),
+@@ -1486,6 +1550,9 @@ pub async fn run(control: Transport, options: Options) {
+         options,
+         this: this.clone(),
+         process_top_level_site: RefCell::default(),
++        disk_cache: OnceCell::new(),
++        unopened_disk_cache,
++        disk_cache_limit: Cell::new(None),
+         disk_cache_size_report_timer: RefCell::default(),
+         network_usage: NetworkUsageMonitor::default(),
+         performance_timer: RefCell::default(),
+@@ -1509,14 +1576,8 @@ pub async fn run(control: Transport, options: Options) {
+         next_system_resolution_id: Cell::new(0),
+     });
+ 
+-    if let Some(disk_cache) = &server.options.disk_cache {
+-        let weak_server = Rc::downgrade(&server);
+-        disk_cache.set_on_estimated_size_change(Some(Box::new(move || {
+-            if let Some(server) = weak_server.upgrade() {
+-                server.report_disk_cache_size_later();
+-            }
+-        })));
+-        server.report_disk_cache_size_later();
++    if let Some(cache) = initial_cache {
++        server.install_disk_cache(cache);
+     }
+ 
+     if server.options.stats_log.is_some() {
+diff --git a/Services/RequestServer/Rust/src/tests/harness.rs b/Services/RequestServer/Rust/src/tests/harness.rs
+index 1410e43a104e7a474db088cb7196d77fd8653184..17f56a003114f8f3ab91814e842116489f85b998 100644
+--- a/Services/RequestServer/Rust/src/tests/harness.rs
++++ b/Services/RequestServer/Rust/src/tests/harness.rs
+@@ -44,6 +44,7 @@ pub fn default_options() -> Options {
+     Options {
+         stats_log: None,
+         disk_cache: None,
++        unopened_disk_cache: None,
+         certificate_path: None,
+         is_test_mode: false,
+         resource_substitutions: None,

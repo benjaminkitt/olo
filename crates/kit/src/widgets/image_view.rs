@@ -64,11 +64,16 @@ const CHECK: f32 = 8.0;
 /// where it was last drawn (where it stands in for the next picture
 /// until that one's is made: stepping through pictures doesn't flash).
 struct Exact {
-    generation: u64,
+    picture_id: u64,
+    revision: u64,
     size: (u32, u32),
     image: Arc<RenderImage>,
     bounds: Bounds<Pixels>,
 }
+
+/// A command or gesture changed the zoom. Read the scale and fit mode
+/// from the view so the controls follow both.
+pub struct ZoomChanged;
 
 /// What its drawing found it lacks, or a worker made.
 pub enum Msg {
@@ -90,8 +95,10 @@ pub struct ImageView {
     full: Size<f32>,
     /// Counts pictures shown, so what was made for one isn't shown for
     /// another.
-    generation: u64,
+    revision: u64,
+    picture_id: u64,
     zoomable: bool,
+    double_click_zoom: bool,
     /// Pan and zoom by dragging are paused (a tool over it takes them).
     still: bool,
     /// The text read in the picture (`set_text`: lines in the pixels of
@@ -135,14 +142,15 @@ pub struct ImageView {
     name: SharedString,
 }
 
-/// A view of no picture yet; `zoomable` for the Viewer (Quick Look's
-/// only fits).
+/// A picture view with optional pointer zoom and pan.
 pub fn image_view<V: View>(cx: &mut Cx<V>, zoomable: bool) -> Child<ImageView> {
     cx.new_view(|cx| ImageView {
         picture: None,
         full: size(1.0, 1.0),
-        generation: 0,
+        revision: 0,
+        picture_id: 0,
         zoomable,
+        double_click_zoom: zoomable,
         still: false,
         text: Vec::new(),
         text_of: size(1.0, 1.0),
@@ -186,7 +194,8 @@ impl ImageView {
         }
         self.full = full;
         self.picture = Some(picture);
-        self.generation += 1;
+        self.revision += 1;
+        self.picture_id += 1;
         self.forget();
         self.forget_text();
         cx.invalidate();
@@ -195,7 +204,8 @@ impl ImageView {
     /// Show nothing.
     pub fn clear(&mut self, cx: &mut Cx<Self>) {
         self.picture = None;
-        self.generation += 1;
+        self.revision += 1;
+        self.picture_id += 1;
         self.forget();
         self.forget_text();
         cx.invalidate();
@@ -204,7 +214,7 @@ impl ImageView {
     /// Which picture is shown, counted: what's made for one (its text
     /// read on a worker) is for that one alone.
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.picture_id
     }
 
     /// The text read in the picture shown (olo-ocr's, by whoever shows
@@ -318,20 +328,83 @@ impl ImageView {
         self.shown.get().map(|s| (s, self.view.get()))
     }
 
-    /// Zoom a step in (`Some(true)`) or out, or (`None`) back to fitting.
-    pub fn zoom(&mut self, step: Option<bool>, cx: &mut Cx<Self>) {
-        let cur = self.scale();
-        self.zoom = match step {
-            None => None,
-            Some(true) => Some(ZOOM_STEPS.iter().copied().find(|s| *s > cur + 1e-3).unwrap_or(MAX_ZOOM)),
-            Some(false) => Some(ZOOM_STEPS.iter().rev().copied().find(|s| *s < cur - 1e-3).unwrap_or(MIN_ZOOM)),
-        };
+    /// Longest side needed in device pixels at the current zoom.
+    pub fn wanted_pixels(&self, scale: f32) -> usize {
+        (self.full.width.max(self.full.height) * self.scale() * scale).round() as usize
+    }
+
+    /// Quick Look keeps double clicks for selecting words.
+    pub fn enable_pan_and_zoom(&mut self) {
+        self.zoomable = true;
+    }
+
+    /// Keep the visible centre, selection and recognized words when a
+    /// higher resolution copy of this same picture arrives.
+    pub fn sharpen(&mut self, picture: Arc<dyn Rgba>, cx: &mut Cx<Self>) {
+        self.picture = Some(picture);
+        self.revision += 1;
+        self.forget();
         cx.invalidate();
+    }
+
+    pub fn actual_size(&self) -> bool {
+        self.zoom == Some(1.0)
+    }
+
+    pub fn percent(&self) -> String {
+        format!("{:.0}%", self.scale() * 100.0)
+    }
+
+    fn next_step(&self, bigger: bool) -> Option<f32> {
+        let cur = self.scale();
+        if bigger { ZOOM_STEPS.iter().copied().find(|s| *s > cur) } else { ZOOM_STEPS.iter().rev().copied().find(|s| *s < cur) }
+    }
+
+    /// Quick Look and Armada offer the same commands on a picture.
+    pub fn zoom_menu(&self) -> crate::Menu {
+        crate::Menu::new("View")
+            .item("Zoom In", "zoom-in")
+            .enabled(self.next_step(true).is_some())
+            .item("Zoom Out", "zoom-out")
+            .enabled(self.next_step(false).is_some())
+            .separator()
+            .item("Actual Size", "zoom-100")
+            .checked(self.actual_size())
+            .item("Zoom to Fit", "zoom-fit")
+            .checked(self.fitted())
+    }
+
+    pub fn zoom_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        match command {
+            "zoom-in" => self.zoom(Some(true), cx),
+            "zoom-out" => self.zoom(Some(false), cx),
+            "zoom-100" => self.set_scale(1.0, cx),
+            "zoom-fit" => self.zoom(None, cx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Zoom about the visible centre or return to fitting the window.
+    pub fn zoom(&mut self, step: Option<bool>, cx: &mut Cx<Self>) {
+        if let Some(bigger) = step {
+            let Some(k) = self.next_step(bigger) else { return };
+            self.set_scale(k, cx);
+        } else {
+            self.zoom = None;
+            self.zoom_changed(cx);
+        }
     }
 
     /// Show it at `k` points a pixel (1: Actual Size).
     pub fn set_scale(&mut self, k: f32, cx: &mut Cx<Self>) {
         self.zoom = Some(k.clamp(MIN_ZOOM, MAX_ZOOM));
+        self.zoom_changed(cx);
+    }
+
+    fn zoom_changed(&self, cx: &mut Cx<Self>) {
+        self.keep_in();
+        cx.emit(ZoomChanged);
         cx.invalidate();
     }
 
@@ -383,7 +456,11 @@ impl ImageView {
         };
         if e.modifiers.control || e.modifiers.platform {
             let k = self.scale();
+            if k < MIN_ZOOM && d.y <= 0.0 {
+                return;
+            }
             self.rescale(k * 1.0025f32.powf(d.y), e.position);
+            cx.emit(ZoomChanged);
         } else if self.bigger() {
             let (k, c) = (self.scale(), self.center.get());
             self.center.set(point(c.x - d.x / k, c.y - d.y / k));
@@ -401,7 +478,11 @@ impl ImageView {
             return;
         }
         let k = self.scale();
+        if k < MIN_ZOOM && e.step <= 1.0 {
+            return;
+        }
         self.rescale(k * e.step, e.position);
+        cx.emit(ZoomChanged);
         self.keep_in();
         cx.stop_propagation();
         cx.invalidate();
@@ -435,14 +516,13 @@ impl ImageView {
             self.text_changed(cx);
             cx.invalidate();
         }
-        if self.zoomable && !self.still && e.click_count == 2 {
+        if self.double_click_zoom && !self.still && e.click_count == 2 {
             if (self.zoom.is_some_and(|z| (z - 1.0).abs() < 1e-3)) || (self.fit.get() >= 1.0 && self.zoom.is_some()) {
                 self.zoom = None;
             } else {
                 self.rescale(1.0, e.position);
             }
-            self.keep_in();
-            cx.invalidate();
+            self.zoom_changed(cx);
             return;
         }
         self.drag = Some(e.position);
@@ -494,7 +574,7 @@ impl ImageView {
     /// The resampling for device size `want` of this picture: asked of a
     /// worker unless it's being made (then it's next).
     fn want_exact(&mut self, want: (u32, u32), cx: &mut Cx<Self>) {
-        let key = (self.generation, want);
+        let key = (self.revision, want);
         if self.making == Some(key) {
             return;
         }
@@ -512,7 +592,7 @@ impl ImageView {
             return;
         }
         let Some(src) = self.picture.clone() else { return };
-        let generation = self.generation;
+        let generation = self.revision;
         cx.work(move || tile(&*src, at), move |made| Msg::Tile(generation, at, made));
     }
 
@@ -566,7 +646,8 @@ impl ImageView {
         let shown = Bounds::new(point(px(x0), px(y0)), size(px(dw / s), px(dh / s)));
         self.shown.set(Some(shown));
         let visible = shown.intersect(&b);
-        agent::record(g, agent::Node { role: "Image", name: Some(self.name.clone()), bounds: visible, enabled: true, ..Default::default() });
+        let value = self.zoomable.then(|| if self.fitted() { format!("{} (fit)", self.percent()) } else { self.percent() }.into());
+        agent::record(g, agent::Node { role: "Image", name: Some(self.name.clone()), value, bounds: visible, enabled: true, ..Default::default() });
         // A small picture (an icon, 16 × 16) floats in the panel with no
         // edge to say where it ends (a white one on the light panel isn't
         // seen at all): a hairline round it, just outside it, covering
@@ -588,12 +669,12 @@ impl ImageView {
             let view_area = vw * vh * s * s;
             if d <= 1.0 + 1e-3 && dw * dh <= 2.0 * view_area.max(1.0) {
                 let mut exact = self.exact.borrow_mut();
-                if exact.as_ref().is_none_or(|e| e.generation != self.generation || e.size != whole) {
+                if exact.as_ref().is_none_or(|e| e.revision != self.revision || e.size != whole) {
                     self.ask(Ask::Exact(whole));
                 }
                 if let Some(e) = exact.as_mut() {
                     // The last picture's where it was, until this one's.
-                    let at = if e.generation == self.generation { shown } else { e.bounds };
+                    let at = if e.picture_id == self.picture_id { shown } else { e.bounds };
                     e.bounds = at;
                     let _ = g.paint_image(at, Corners::default(), e.image.clone(), 0, false);
                 }
@@ -601,8 +682,10 @@ impl ImageView {
             }
             // Magnified (or minified past what a resampling is made for):
             // the tiles in view, the resampling under them meanwhile.
+            // A sharper copy needs new tiles. Keep the fitted copy of
+            // this picture underneath until those tiles arrive.
             if let Some(e) = self.exact.borrow().as_ref()
-                && e.generation == self.generation
+                && e.picture_id == self.picture_id
             {
                 let _ = g.paint_image(shown, Corners::default(), e.image.clone(), 0, false);
             }
@@ -743,19 +826,19 @@ impl View for ImageView {
             }
             Msg::Exact(key, made) => {
                 if let Some(image) = made
-                    && self.generation == key.0
+                    && self.revision == key.0
                 {
-                    *self.exact.borrow_mut() = Some(Exact { generation: key.0, size: key.1, image, bounds: Bounds::default() });
+                    *self.exact.borrow_mut() = Some(Exact { picture_id: self.picture_id, revision: key.0, size: key.1, image, bounds: Bounds::default() });
                 }
                 self.making = None;
                 if let Some((generation, next)) = self.wanted.take()
-                    && generation == self.generation
+                    && generation == self.revision
                 {
                     self.want_exact(next, cx);
                 }
             }
             Msg::Tile(generation, at, made) => {
-                if generation != self.generation {
+                if generation != self.revision {
                     return;
                 }
                 self.tiles_making.remove(&at);
@@ -809,6 +892,66 @@ impl View for ImageView {
                 }),
             )
     }
+}
+
+#[cfg(all(test, feature = "lint"))]
+#[test]
+fn the_controls_and_menu_follow_a_pinch_and_the_next_zoom_command() {
+    use crate::lint::{DRAWN_GUARD, Lint, drawn};
+
+    struct Pixel;
+    impl Rgba for Pixel {
+        fn size(&self) -> [usize; 2] {
+            [1, 1]
+        }
+        fn rgba(&self) -> &[u8] {
+            &[255; 4]
+        }
+    }
+    struct Window(Child<ImageView>);
+    impl View for Window {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            self.0.element()
+        }
+    }
+
+    let _lint = Lint::new();
+    let (send, changed) = std::sync::mpsc::channel();
+    let window = crate::open_window(crate::WindowOptions::new("Picture", 320.0, 240.0), move |cx| {
+        let image = image_view(cx, true);
+        image.update(cx, |v, cx| v.set_picture(Arc::new(Pixel), [1., 1.], cx));
+        cx.subscribe(&image, move |w: &mut Window, _: &ZoomChanged, cx| {
+            let v = w.0.read(cx);
+            let menu = v.zoom_menu();
+            let action = |name: &str| menu.find_action(name).unwrap();
+            let _ = send.send((
+                v.percent(), v.fitted(), v.actual_size(),
+                action("zoom-fit").checked, action("zoom-100").checked,
+                action("zoom-in").enabled, action("zoom-out").enabled,
+            ));
+        });
+        Window(image)
+    });
+    drawn(&window, |_| ());
+    let check = |percent: &str, fit, actual, bigger, smaller| {
+        assert_eq!(changed.recv_timeout(DRAWN_GUARD).unwrap(), (percent.to_owned(), fit, actual, fit, actual, bigger, smaller));
+    };
+    window.update(|w, cx| {
+        let pinch = PinchEvent { position: point(px(160.), px(120.)), step: 1.5, scale: 1.5, phase: TouchPhase::Moved, modifiers: Default::default() };
+        w.0.update(cx, |v, cx| v.pinch(&pinch, cx));
+    });
+    check("150%", false, false, true, true);
+    window.update(|w, cx| w.0.update(cx, |v, cx| { v.zoom_command("zoom-out", cx); }));
+    check("100%", false, true, true, true);
+    window.update(|w, cx| w.0.update(cx, |v, cx| { v.zoom_command("zoom-fit", cx); }));
+    check("100%", true, false, true, true);
+    window.update(|w, cx| w.0.update(cx, |v, cx| v.set_scale(MAX_ZOOM, cx)));
+    check("1600%", false, false, false, true);
+    window.update(|w, cx| w.0.update(cx, |v, cx| v.set_scale(MIN_ZOOM, cx)));
+    check("5%", false, false, true, false);
+    window.close();
 }
 
 /// How long each filter takes to resample a screen (`cargo test -p

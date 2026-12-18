@@ -1,11 +1,15 @@
 """Drive the installed Browser set in a disposable Olo session."""
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import runpy
+import shutil
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -212,6 +216,11 @@ class Desktop:
         until(lambda: self.measure["ask"](window["pid"], {"window_picture": window["surface"]}).get("ready"))
         return window
 
+    def acted(self, window=None):
+        """Wait for Browser to take the input sent so far and draw what it changed."""
+        self.ask(tree_after_input=True)
+        return self.drawn(window)
+
     def still(self, path, *, window=None):
         self.shot(path, window=self.drawn(window))
 
@@ -220,6 +229,19 @@ class Desktop:
         bounds = (frame["x"] - 6, frame["y"] - 6, frame["width"] + 12, frame["height"] + 12)
         self.ts["shot"](self.name, str(path), bounds)
 
+    def bus(self):
+        """Connect to this desktop's own session bus. One thread, started at the first call, delivers what arrives."""
+        from gi.repository import Gio, GLib
+        address = self.ts["client_env"](self.name)["DBUS_SESSION_BUS_ADDRESS"]
+        if address != f"unix:path={self.directory / 'bus'}":
+            raise RuntimeError("The check needs a session bus of its own")
+        if not hasattr(self, "delivery"):
+            self.delivery = threading.Thread(target=GLib.MainLoop().run, daemon=True)
+            self.delivery.start()
+        return Gio.DBusConnection.new_for_address_sync(
+            address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+            Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
     def sample(self, pid):
         tree = self.measure["sample"](pid)
         if pid not in tree:
@@ -227,6 +249,131 @@ class Desktop:
         total = self.measure["total"]
         return dict(pss_kib=total(tree, "pss"), rss_kib=total(tree, "rss"), fds=total(tree, "fds"),
                     processes=len(tree), tree=tree)
+
+
+NOTIFICATIONS = "org.freedesktop.Notifications"
+NOTICE_CALLS = f"""<node><interface name="{NOTIFICATIONS}">
+<method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/>
+<arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="as" direction="in"/><arg type="a{{sv}}" direction="in"/><arg type="i" direction="in"/>
+<arg type="u" direction="out"/></method>
+<signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+</interface></node>"""
+
+
+class Notices:
+    """Stand in for a notifications service that sends a chosen action to the app, as an older Olo's does."""
+
+    path = "/org/freedesktop/Notifications"
+
+    def __init__(self, desk):
+        from gi.repository import Gio, GLib
+        self.bus, self.variant = desk.bus(), GLib.Variant
+        reply = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                   "RequestName", GLib.Variant("(su)", (NOTIFICATIONS, 4)), None, 0, 3000, None)
+        assert reply.unpack() == (1,), "The test desktop has a notifications service of its own"
+        self.shown = []
+        self.bus.register_object(self.path, Gio.DBusNodeInfo.new_for_xml(NOTICE_CALLS).interfaces[0], self.notify)
+
+    def notify(self, bus, sender, path, interface, method, params, reply):
+        _, _, _, summary, _, actions, hints, _ = params.unpack()
+        self.shown.append(dict(number=len(self.shown) + 1, summary=summary, actions=actions[::2],
+                               runs=hints.get("x-olo-runs", {})))
+        reply.return_value(self.variant("(u)", (len(self.shown),)))
+
+    def choose(self, notice, key):
+        """Send NOTICE's sender action KEY, as a service does when a person chooses it."""
+        self.bus.emit_signal(None, self.path, NOTIFICATIONS, "ActionInvoked", self.variant("(us)", (notice["number"], key)))
+
+
+class RunningTracker:
+    """Stand in for a Tracker that is already running. Keep what it is asked to show, in the order asked.
+
+    A program asks the running Tracker before it starts one, and waits for its answer before it goes on.
+    The list is therefore in the order the program asked."""
+
+    def __init__(self, desk):
+        env = desk.ts["client_env"](desk.name)
+        self.asked = []
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(str(Path(env["XDG_RUNTIME_DIR"]) / f"olo.tracker-{env['WAYLAND_DISPLAY']}.sock"))
+        self.listener.listen()
+        threading.Thread(target=self.answer, daemon=True).start()
+
+    def answer(self):
+        while True:
+            peer, _ = self.listener.accept()
+            with peer, peer.makefile("rwb") as lines:
+                self.asked.append(json.loads(lines.readline())["args"])
+                lines.write(b"olo-instance 2\nok\n")
+                lines.flush()
+
+
+class Centre:
+    """Run Olo's own Notifications on this desktop's bus, with a Tracker beside it that writes down what it is asked."""
+
+    def __init__(self, desk, folder):
+        from gi.repository import GLib
+        built = Path(desk.ts["TARGET"]) / desk.ts["PROFILE"] / "olo-notifications"
+        program = Path(folder) / "olo-notifications"
+        # Notifications looks for Tracker beside itself before PATH, so the two share a folder.
+        # A link keeps that folder as the program's own, where a symbolic link would not.
+        try:
+            os.link(built, program)
+        except OSError:
+            shutil.copy2(built, program)
+        self.asked = tracker(folder)
+        self.desk, self.bus, self.variant = desk, desk.bus(), GLib.Variant
+        desk.command("run", program, "--bus", desk.ts["client_env"](desk.name)["DBUS_SESSION_BUS_ADDRESS"])
+        until(self.serving, 30)
+
+    def serving(self):
+        from gi.repository import GLib
+        try:
+            # Notifications answers an empty string until it has made its first list.
+            return bool(self.call("List").unpack()[0])
+        except GLib.Error:
+            return False
+
+    def call(self, method, params=None):
+        return self.bus.call_sync(NOTIFICATIONS, "/com/olodesktop/Notifications", "com.olodesktop.Notifications1",
+                                  method, params, None, 0, 5000, None)
+
+    def notices(self):
+        """What Notifications lists, oldest first."""
+        return json.loads(self.call("List").unpack()[0])["notifications"]
+
+    def notice(self, summary, guard):
+        return until(lambda: next((n for n in self.notices() if n["summary"] == summary), None), guard)
+
+    def listed(self):
+        """Its list and its Cleared list, as it gives them to an agent."""
+        return self.call("List").unpack()[0] + self.call("ListArchived").unpack()[0]
+
+    def stored(self):
+        """The files it has written on this desktop."""
+        state = Path(self.desk.ts["client_env"](self.desk.name)["XDG_STATE_HOME"])
+        return "\n".join(path.read_text() for path in sorted(state.rglob("notifications/*.json")))
+
+    def reveal(self, notice, guard):
+        """Choose Show in Tracker on NOTICE as an agent does. Return what Tracker was asked for."""
+        self.asked.unlink(missing_ok=True)
+        self.call("Invoke", self.variant("(us)", (notice["id"], "reveal")))
+        try:
+            return until(lambda: self.asked.read_text().splitlines() if self.asked.exists() else None, guard)
+        except TimeoutError:
+            raise AssertionError("Notifications asked Tracker for nothing after Show in Tracker.") from None
+
+
+def tracker(folder):
+    """Put a program named olo-tracker in FOLDER that writes down what it is asked. Return the file it writes."""
+    program = Path(folder) / "olo-tracker"
+    # The script finds its folder from its own name, so that no path is quoted into it.
+    program.write_text("""#!/bin/sh
+printf '%s\\n' "$@" > "${0%/*}/asked.part" && mv "${0%/*}/asked.part" "${0%/*}/asked"
+""")
+    program.chmod(0o700)
+    return Path(folder) / "asked"
 
 
 @contextmanager

@@ -16,7 +16,6 @@ pub(super) struct Connections {
 struct Host {
     entry: HostEntry,
     book: helm::Book,
-    helm_only: bool,
     user: LocalUserConfig,
     generation: u64,
     sign_in: Arc<transport::SignIn>,
@@ -45,9 +44,115 @@ struct Live {
     ports: Option<Box<ServerPush>>,
     dirty: bool,
     unread: bool,
+    projects: HashMap<String, FullSnapshot>,
+    loading: HashMap<String, HashMap<Part, Box<ServerPush>>>,
+    terminals: HashMap<String, ProjectTerminals>,
+    #[cfg(test)]
+    watch_counts: (usize, usize),
+    pictures: Option<helm::stream::Lease>,
+    recent: Vec<olo_armada_proto::helm_preview::Tile>,
+    screens: screens_tab::Feed,
+    pool: PoolPane,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum Part {
+    Agent(String),
+    Board,
+    Pins,
+    Vault,
+}
+
+use olo_armada_proto::helm_preview::Tile;
+
+struct Member {
+    handle: String,
+    parent: Option<String>,
+    pty: Option<String>,
+    live: bool,
+}
+
+struct ProjectTerminals {
+    members: HashMap<String, Member>,
+    keys: Vec<Tile>,
+}
+
+impl ProjectTerminals {
+    fn matches(&self, a: &AgentView) -> bool {
+        self.members.get(&a.agent_id).is_some_and(|m| {
+            m.handle == a.handle && m.parent == a.parent_handle && m.pty == a.pty_id && m.live == a.state.is_live()
+        })
+    }
+
+    fn new(agents: &[AgentView]) -> Self {
+        let handles: HashSet<_> = agents.iter().map(|a| a.handle.as_str()).collect();
+        let mut children = HashMap::<_, Vec<_>>::new();
+        let mut members = HashMap::new();
+        for a in agents {
+            let parent = a.parent_handle.as_deref().filter(|p| handles.contains(p));
+            children.entry(parent).or_default().push(a);
+            members.insert(a.agent_id.clone(), Member {
+                handle: a.handle.clone(), parent: a.parent_handle.clone(), pty: a.pty_id.clone(), live: a.state.is_live(),
+            });
+        }
+        // Pushes can arrive in a different order from a fresh listing.
+        for siblings in children.values_mut() {
+            siblings.sort_unstable_by(|a, b| olo_kit_base::files::natural_cmp(&a.handle, &b.handle));
+        }
+        // Remove a branch as we visit it so a malformed tree cannot send us around a cycle.
+        let mut keys = Vec::new();
+        let mut stack = children.remove(&None).unwrap_or_default();
+        stack.reverse();
+        while let Some(a) = stack.pop() {
+            if let Some(tile) = terminal(a) {
+                keys.push(tile);
+            }
+            if let Some(branch) = children.remove(&Some(a.handle.as_str())) {
+                stack.extend(branch.into_iter().rev());
+            }
+        }
+        Self { members, keys }
+    }
 }
 
 impl Connections {
+    #[cfg(test)]
+    pub(super) fn watch_counts(&self, id: &str) -> (usize, usize) {
+        let State::Live(live) = &self.hosts[id].state else { panic!("host disconnected") };
+        live.watch_counts
+    }
+
+    pub(super) fn listing_changed(&mut self, id: &str, tree: &str, agents: &[AgentView]) -> bool {
+        let Some(Host { state: State::Live(live), .. }) = self.hosts.get_mut(id) else { return false };
+        if live.terminals.get(tree).is_some_and(|t| t.members.len() == agents.len() && agents.iter().all(|a| t.matches(a))) {
+            return false;
+        }
+        live.terminals.remove(tree);
+        true
+    }
+
+    pub(super) fn feeds(&mut self) -> impl Iterator<Item = &mut screens_tab::Feed> {
+        self.hosts.values_mut().filter_map(|slot| match &mut slot.state {
+            State::Live(live) => Some(&mut live.screens),
+            _ => None,
+        })
+    }
+
+    pub(super) fn parked_pool(&mut self, id: &str) -> Option<&mut PoolPane> {
+        let State::Live(live) = &mut self.hosts.get_mut(id)?.state else { return None };
+        Some(&mut live.pool)
+    }
+
+    pub(super) fn remember_project(&mut self, host: &str, tree: &str, left: &ProjectLeft) {
+        let Some(slot) = self.hosts.get_mut(host) else { return };
+        let State::Live(live) = &mut slot.state else { return };
+        live.loading.remove(tree);
+        live.projects.insert(tree.to_owned(), FullSnapshot {
+            agents: left.agents.clone(), board: left.board.clone(), pins: left.pins.clone(),
+            jobs: left.jobs.clone(), vault: left.vault.clone(), ..Default::default()
+        });
+    }
+
     pub(super) fn listing(&self, id: &str) -> Option<&FullSnapshot> {
         let State::Live(live) = &self.hosts.get(id)?.state else { return None };
         Some(&live.payload.snapshot)
@@ -83,28 +188,15 @@ impl Connections {
         (host.book.live && version > 0).then_some((&host.entry, &live.payload.conn, &host.book.epoch, host.generation, version))
     }
 
-    pub(super) fn helm_only(&self, id: &str) -> bool {
-        self.hosts.get(id).is_some_and(|h| h.helm_only)
-    }
-
-    // A jump has already read the first full listing. Give that listing to
-    // show_connected so it never brings up a different project on the way.
-    pub(super) fn first_listing(&mut self, id: &str, listing: &mut Option<FullSnapshot>) {
-        if let Some(host) = self.hosts.get_mut(id).filter(|h| h.helm_only)
-            && let State::Live(live) = &mut host.state
-            && let Some(snapshot) = listing.take()
-        {
-            live.payload.snapshot = snapshot;
-            host.helm_only = false;
-        }
-    }
-
-    pub(super) fn take_helm(&mut self, id: &str, generation: u64) -> bool {
-        let Some(host) = self.hosts.get_mut(id).filter(|h| h.generation == generation) else { return false };
-        let State::Live(live) = &host.state else { return false };
-        let Some(watch) = &live.helm else { return false };
+    // Only a new subscription or a change of host epoch affects pictures.
+    pub(super) fn take_helm(&mut self, id: &str, generation: u64) -> Option<bool> {
+        let host = self.hosts.get_mut(id).filter(|h| h.generation == generation)?;
+        let State::Live(live) = &host.state else { return None };
+        let watch = live.helm.as_ref()?;
+        let was_live = host.book.live;
+        let epoch = host.book.epoch.clone();
         watch.take(&mut host.book);
-        true
+        Some(was_live != host.book.live || epoch != host.book.epoch)
     }
 
     pub(super) fn states(&self) -> HashMap<String, HostState> {
@@ -140,6 +232,55 @@ impl Host {
 }
 
 impl Live {
+    fn update_project(&mut self, push: &ServerPush) {
+        let (tree, part) = match push {
+            ServerPush::TreesUpdated(trees) => {
+                let keep = |id: &String| trees.iter().any(|t| &t.tree_id == id);
+                self.projects.retain(|id, _| keep(id));
+                self.loading.retain(|id, _| keep(id));
+                self.terminals.retain(|id, _| keep(id));
+                return;
+            }
+            ServerPush::AgentUpdated(a) => (&a.tree_id, Part::Agent(a.agent_id.clone())),
+            ServerPush::AgentRemoved { tree_id, agent_id, .. } => (tree_id, Part::Agent(agent_id.clone())),
+            ServerPush::BoardUpdated { tree_id, .. } => (tree_id, Part::Board),
+            ServerPush::PinsUpdated { tree_id, .. } => (tree_id, Part::Pins),
+            ServerPush::VaultUpdated(v) => (&v.tree_id, Part::Vault),
+            _ => return,
+        };
+        let ordered = self.payload.status.ordered_views;
+        if let Some(snap) = self.projects.get_mut(tree) {
+            Self::apply(snap, push, ordered);
+        } else if let Some(pending) = self.loading.get_mut(tree) {
+            if ordered && let ServerPush::AgentUpdated(a) = push
+                && let Some(ServerPush::AgentUpdated(old)) = pending.get(&part).map(Box::as_ref)
+                && a.older_than(old)
+            {
+                return;
+            }
+            pending.insert(part, Box::new(push.clone()));
+        }
+    }
+
+    fn apply(snap: &mut FullSnapshot, push: &ServerPush, ordered: bool) {
+        match push {
+            ServerPush::AgentUpdated(a) => {
+                if let Some(old) = snap.agents.iter_mut().find(|old| old.agent_id == a.agent_id) {
+                    if !ordered || !a.older_than(old) {
+                        old.clone_from(a);
+                    }
+                } else {
+                    snap.agents.push(a.clone());
+                }
+            }
+            ServerPush::AgentRemoved { agent_id, .. } => snap.agents.retain(|a| &a.agent_id != agent_id),
+            ServerPush::BoardUpdated { entries, .. } => snap.board.clone_from(entries),
+            ServerPush::PinsUpdated { pins, .. } => snap.pins.clone_from(pins),
+            ServerPush::VaultUpdated(v) => snap.vault.clone_from(v),
+            _ => {}
+        }
+    }
+
     fn remember(&mut self, push: &ServerPush) {
         match push {
             ServerPush::Ports { .. } => self.ports = Some(Box::new(push.clone())),
@@ -195,6 +336,15 @@ impl Live {
 fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, active_tree: Option<String>, replaces: Option<u64>, helm_only: bool) -> Result<Box<ConnectedPayload>, String> {
     let deadline = Instant::now() + transport::CONNECT_WAIT;
     let conn = Arc::new(ArmadaConn::connect_until(&host, &user, sign_in, deadline)?);
+    // A local daemon counts an accepted socket as a request until its
+    // first reply. Use both streams even when Helm opens without a pane.
+    let local = if host.is_local() {
+        let line = conn.open_navigation()?;
+        sign_in.listing(&line)?;
+        Some(line)
+    } else {
+        None
+    };
     // Hello drains this person's queued notifications. A background dial
     // only reads the protocol version and the authenticated user's profile.
     let (status, profile) = if helm_only || sign_in.background.load(std::sync::atomic::Ordering::Acquire) {
@@ -202,17 +352,42 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
         if status.protocol_version != olo_armada_proto::PROTOCOL_VERSION {
             return Err(format!("expected protocol {}, got {}", olo_armada_proto::PROTOCOL_VERSION, status.protocol_version));
         }
-        let handle = conn.user().handle.clone();
-        let ResponseData::Profile(profile) = conn.read_until(Request::ProfileGet { handle }, sign_in, deadline)? else { return Err("expected user profile".into()) };
-        (status, profile)
+        (status, None)
     } else {
         let ResponseData::Hello { status, profile, .. } = conn.hello(sign_in, deadline)? else { return Err("unexpected Hello response from olo-armadad".into()) };
-        (status, profile)
+        (status, Some(profile))
+    };
+    let line = if let Some(line) = local {
+        line
+    } else {
+        let line = conn.open_navigation()?;
+        sign_in.listing(&line)?;
+        line
     };
     // Listen first so changes during the listing arrive on top of it.
     let hearing = conn.hear_until(status.presence_channel, replaces, transport::remaining(deadline)?, sign_in)?;
+    // The profile and pending questions need no answers from the lists.
+    let mut requests = Vec::from(host_requests());
+    if status.vault_pending {
+        requests.push(Request::VaultPending);
+    }
+    if profile.is_none() {
+        requests.push(Request::ProfileGet { handle: conn.user().handle.clone() });
+    }
+    let mut replies = line.batch(requests, transport::remaining(deadline)?)?;
+    let mut last = || {
+        let reply = replies.pop().unwrap();
+        if reply.ok { Ok(reply.data.unwrap_or(ResponseData::Ok)) } else { Err(reply.error.unwrap_or_else(|| olo_kit::en!("daemon error").into())) }
+    };
+    let profile = match profile {
+        Some(profile) => profile,
+        None => {
+            let ResponseData::Profile(profile) = last()? else { return Err("expected user profile".into()) };
+            profile
+        }
+    };
     let pending = if status.vault_pending {
-        match conn.read_until(Request::VaultPending, sign_in, deadline)? {
+        match last()? {
             ResponseData::VaultPending { now_ms, questions } if questions.len() <= 32 => Some(vault_signing::Initial {
                 offset: olo_armada_proto::now_ms().saturating_sub(now_ms),
                 questions,
@@ -223,19 +398,105 @@ fn dial(host: HostEntry, user: LocalUserConfig, sign_in: &transport::SignIn, act
         None
     };
     let requested = active_tree.or(profile.active_tree.clone());
-    let snapshot = if helm_only {
-        // Back needs the tree IDs. The project, Vault and providers can
-        // wait until someone visits this host in Project.
-        let ResponseData::Trees(trees) = conn.read_until(Request::TreeList, sign_in, deadline)? else { return Err("expected project list".into()) };
-        FullSnapshot { trees, status: Some(status.clone()), asked_for: requested, ..Default::default() }
-    } else {
-        fetch_snapshot_until(&conn, requested, None, deadline, Some(sign_in))?
-    };
+    let snapshot = snapshot_from_host(&conn, requested, None, deadline, Some(sign_in), replies)?;
     let daemon_behind = crate::host_setup::daemon_is_behind(&status);
-    Ok(Box::new(ConnectedPayload { host_id: host.id.clone(), host, conn, status, daemon_behind, profile, snapshot, pending, hearing }))
+    Ok(Box::new(ConnectedPayload { host_id: host.id.clone(), host, conn, status, daemon_behind, profile, snapshot, pending, hearing, navigation_line: Some(line) }))
+}
+
+fn terminal(agent: &AgentView) -> Option<olo_armada_proto::helm_preview::Tile> {
+    if !agent.state.is_live() {
+        return None;
+    }
+    Some(olo_armada_proto::helm_preview::Terminal {
+        tree_id: agent.tree_id.clone(), agent_id: agent.agent_id.clone(), pty_id: agent.pty_id.clone()?,
+    }.whole())
 }
 
 impl ArmadaApp {
+    pub(super) fn hide_preview(&self) {
+        if let Some(host) = self.connected_host_id.as_ref().and_then(|id| self.connections.hosts.get(id))
+            && let State::Live(live) = &host.state
+            && let Some(pictures) = &live.pictures
+        {
+            pictures.hide();
+        }
+    }
+
+    pub(super) fn picture(&self, agent: &AgentView) -> Option<Arc<olo_armada_proto::helm_preview::Frame>> {
+        let host = self.connections.hosts.get(self.connected_host_id.as_ref()?)?;
+        let State::Live(live) = &host.state else { return None };
+        live.pictures.as_ref()?.screen(&terminal(agent)?).ok()?
+    }
+
+    pub(super) fn sync_previews(&mut self, id: &str, cx: &mut Cx<Self>) {
+        use olo_armada_proto::helm_preview::{MAX_TILES, VERSION};
+        let Some((_, _, _, _, version)) = self.connections.preview(id) else {
+            if let Some(Host { state: State::Live(live), .. }) = self.connections.hosts.get_mut(id) {
+                live.pictures = None;
+            }
+            return;
+        };
+        if version < VERSION {
+            return;
+        }
+        let front = self.connected_host_id.as_deref() == Some(id);
+        let shown = if front { self.agent_in_front().and_then(|_| terminal(self.current_agent_ref()?)) } else { None };
+        let host = self.connections.hosts.get_mut(id).unwrap();
+        let State::Live(live) = &mut host.state else { return };
+        let (agents, trees, active) = if front {
+            (&self.agents, &self.trees, &self.active_tree)
+        } else {
+            let snap = &live.payload.snapshot;
+            (&snap.agents, &snap.trees, &snap.active_tree)
+        };
+        let mut order = Vec::new();
+        let mut add = |tree: &str, agents: &[AgentView]| {
+            if !live.terminals.contains_key(tree) {
+                live.terminals.insert(tree.to_owned(), ProjectTerminals::new(agents));
+                #[cfg(test)]
+                { live.watch_counts.0 += 1; }
+            }
+            order.push(tree.to_owned());
+        };
+        if let Some(tree) = active {
+            add(tree, agents);
+        }
+        for tree in trees {
+            if active.as_ref() != Some(&tree.tree_id) && let Some(snap) = live.projects.get(&tree.tree_id) {
+                add(&tree.tree_id, &snap.agents);
+            }
+        }
+        let available = || order.iter().flat_map(|tree| live.terminals[tree].keys.iter());
+        live.recent.retain(|t| {
+            Some(t) != shown.as_ref()
+                && live.terminals.get(&t.tree_id).and_then(|p| p.members.get(&t.lead_id))
+                    .is_some_and(|a| a.live && a.pty.as_ref() == Some(&t.pty_id))
+        });
+        if let Some(key) = &shown {
+            live.recent.insert(0, key.clone());
+            live.recent.truncate(MAX_TILES);
+        }
+        let mut keys = live.recent.clone();
+        for key in available() {
+            if keys.len() == MAX_TILES {
+                break;
+            }
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        if keys.is_empty() {
+            live.pictures = None;
+            return;
+        }
+        if live.pictures.as_ref().is_none_or(|p| !p.matches(&host.book.epoch, host.generation)) {
+            live.pictures = Some(helm::stream::Lease::background(&host.entry, live.payload.conn.clone(), &host.book.epoch, host.generation, cx.messenger()));
+        }
+        #[cfg(test)]
+        { live.watch_counts.1 += 1; }
+        live.pictures.as_ref().unwrap().watch(keys, shown, live.present);
+    }
+
     pub(super) fn reconcile_hosts(&mut self, cx: &mut Cx<Self>) {
         self.helm.check_host(&self.config.hosts);
         let changed: Vec<_> =
@@ -248,7 +509,6 @@ impl ArmadaApp {
             let slot = self.connections.hosts.entry(entry.id.clone()).or_insert_with(|| Host {
                 entry: entry.clone(),
                 book: Default::default(),
-                helm_only: false,
                 user: self.config.user.clone(),
                 project: None,
                 replaces: None,
@@ -284,7 +544,6 @@ impl ArmadaApp {
             slot.moved = false;
             slot.sign_in = Arc::new(slot.sign_in.next(&host));
             let helm_only = self.helm.active;
-            slot.helm_only = helm_only;
             slot.sign_in.background.store(helm_only || chosen != Some(id.as_str()), std::sync::atomic::Ordering::Release);
             let sign_in = slot.sign_in.clone();
             let user = slot.user.clone();
@@ -315,9 +574,45 @@ impl ArmadaApp {
                         end.send(Msg::HostLost(lost, generation));
                     },
                 );
+                if let Some(line) = &payload.navigation_line {
+                    let end = cx.messenger();
+                    let lost = id.clone();
+                    line.lost(move || { end.send(Msg::HostLost(lost, generation)); });
+                }
                 let out = payload.hearing.take_out();
                 let helm = helm::Watch::start(id.clone(), generation, payload.conn.clone(), payload.status.helm, cx.messenger());
-                let mut live = Box::new(Live { helm, payload: *payload, out, present: None, ready: None, ports: None, dirty: false, unread: false });
+                let screens = {
+                    #[cfg(test)]
+                    let enabled = !payload.host.is_local() || transport::test_roads::answers_shell(&payload.host);
+                    #[cfg(not(test))]
+                    let enabled = true;
+                    if enabled { screens_tab::Feed::start(&payload.conn, cx) } else { Default::default() }
+                };
+                let mut pool = PoolPane::default();
+                pool.probe_host(&payload.host, &payload.conn, crate::providers::Asked::WithListing, cx);
+                let mut live = Box::new(Live {
+                    loading: HashMap::new(), terminals: HashMap::new(),
+                    #[cfg(test)]
+                    watch_counts: (0, 0),
+                    pictures: None, recent: Vec::new(), helm, screens, pool, payload: *payload, out, present: None, ready: None, ports: None, dirty: false, unread: false, projects: HashMap::new() });
+                let listing = &live.payload.snapshot;
+                let others: Vec<_> = projects::shown(&listing.trees, live.payload.status.projects)
+                    .filter(|tree| Some(&tree.tree_id) != listing.active_tree.as_ref())
+                    .map(|tree| tree.tree_id.clone())
+                    .collect();
+                if !others.is_empty() {
+                    live.loading.extend(others.iter().map(|id| (id.clone(), HashMap::new())));
+                    let conn = Arc::downgrade(&live.payload.conn);
+                    let host = id.clone();
+                    let to = cx.messenger();
+                    olo_kit::app_kit::pool::run(move || {
+                        for tree in others {
+                            let Some(conn) = conn.upgrade() else { break };
+                            let snap = fetch_project(&conn, tree.clone(), None).ok().map(Box::new);
+                            to.send(Msg::Preloaded(host.clone(), generation, tree, snap));
+                        }
+                    }).detach();
+                }
                 crate::file_manager::connected(&id, live.payload.conn.clone());
                 let home = live.payload.status.home.clone();
                 let probe = slot.moved;
@@ -327,6 +622,7 @@ impl ArmadaApp {
                     for push in &heard {
                         self.signing.observe(&id, &live.payload.conn, push, cx);
                         live.remember(push);
+                        live.update_project(push);
                     }
                     slot.state = State::Live(live);
                     self.foreground(&id, Some(heard), cx);
@@ -347,11 +643,69 @@ impl ArmadaApp {
         }
     }
 
+    pub(super) fn preloaded(&mut self, id: &str, generation: u64, tree: String, snap: Option<Box<FullSnapshot>>, cx: &mut Cx<Self>) {
+        let Some(slot) = self.connections.hosts.get_mut(id).filter(|s| s.generation == generation) else { return };
+        let State::Live(live) = &mut slot.state else { return };
+        let Some(pending) = live.loading.remove(&tree) else { return };
+        let Some(mut snap) = snap else { return };
+        for push in pending.into_values() {
+            Live::apply(&mut snap, &push, live.payload.status.ordered_views);
+        }
+        let (trees, active) = if self.connected_host_id.as_deref() == Some(id) {
+            (&self.trees, &self.active_tree)
+        } else {
+            (&live.payload.snapshot.trees, &live.payload.snapshot.active_tree)
+        };
+        if Some(&tree) != active.as_ref() && trees.iter().any(|t| t.tree_id == tree) {
+            live.projects.entry(tree).or_insert(*snap);
+            self.sync_previews(id, cx);
+        }
+    }
+
+    pub(super) fn held_project(&self, id: &str, tree: &str) -> Option<FullSnapshot> {
+        let slot = self.connections.hosts.get(id)?;
+        let State::Live(live) = &slot.state else { return None };
+        let front = self.connected_host_id.as_deref() == Some(id);
+        let listing = &live.payload.snapshot;
+        let (trees, active) = if front { (&self.trees, &self.active_tree) } else { (&listing.trees, &listing.active_tree) };
+        let info = trees.iter().find(|t| t.tree_id == tree)?;
+        let mut snap = if active.as_deref() == Some(tree) {
+            if front {
+                FullSnapshot {
+                    agents: self.agents.clone(), board: self.board.clone(), pins: self.pins.clone(),
+                    jobs: self.jobs.clone(), vault: self.vault.clone(), ..Default::default()
+                }
+            } else {
+                listing.clone()
+            }
+        } else {
+            live.projects.get(tree)?.clone()
+        };
+        snap.active_tree = Some(tree.to_owned());
+        snap.asked_for = snap.active_tree.clone();
+        snap.trees = vec![info.clone()];
+        snap.project_only = true;
+        Some(snap)
+    }
+
     pub(super) fn host_push(&mut self, id: &str, generation: u64, push: Box<ServerPush>, cx: &mut Cx<Self>) {
         let Some(slot) = self.connections.hosts.get_mut(id).filter(|s| s.generation == generation) else { return };
         let State::Live(live) = &mut slot.state else { return };
         self.signing.observe(id, &live.payload.conn, &push, cx);
         live.remember(&push);
+        live.update_project(&push);
+        let watch = match &*push {
+            ServerPush::AgentUpdated(a) if live.terminals.get(&a.tree_id).is_some_and(|t| !t.matches(a)) => {
+                live.terminals.remove(&a.tree_id);
+                true
+            }
+            ServerPush::AgentRemoved { tree_id, agent_id, .. } if live.terminals.get(tree_id).is_some_and(|t| t.members.contains_key(agent_id)) => {
+                live.terminals.remove(tree_id);
+                true
+            }
+            ServerPush::TreesUpdated(_) | ServerPush::Present { .. } => true,
+            _ => false,
+        };
         if self.connected_host_id.as_deref() == Some(id)
             && let Some(conn) = &self.conn
         {
@@ -362,6 +716,9 @@ impl ArmadaApp {
             self.pin_draw_on(conn, ask, pin, owner, cx);
         } else {
             live.background(*push);
+        }
+        if watch {
+            self.sync_previews(id, cx);
         }
     }
 
@@ -379,21 +736,17 @@ impl ArmadaApp {
         };
         let heard =
             first.unwrap_or_else(|| live.present.map(|conn| ServerPush::Present { conn }).into_iter().chain(live.ready.clone().map(ServerPush::Quick)).chain(live.ports.as_deref().cloned()).collect());
-        let first = std::mem::take(&mut slot.helm_only);
-        let refresh = first | std::mem::take(&mut live.dirty) | std::mem::take(&mut live.unread);
+        let refresh = std::mem::take(&mut live.dirty) | std::mem::take(&mut live.unread);
         self.presence_out = live.out.clone();
-        let mut snapshot = std::mem::take(&mut live.payload.snapshot);
-        if first {
-            // Switching to Project without a history destination, including
-            // switching while the initial connection is still opening.
-            snapshot.active_tree = snapshot.asked_for.take().filter(|tree| projects::is_shown(&snapshot.trees, tree, live.payload.status.projects));
-        }
+        let snapshot = std::mem::take(&mut live.payload.snapshot);
         let mut payload = live.payload.clone();
         payload.snapshot = snapshot;
         payload.host = slot.entry.clone();
         // A distinct weak identity for each visit rejects delayed A/B/A replies.
         // All visits share the underlying transport, runtime and RPC sequence.
         payload.conn = Arc::new((*payload.conn).clone());
+        self.screens_pane.resume(id.to_owned(), std::mem::take(&mut live.screens), cx);
+        self.pool_pane = std::mem::take(&mut live.pool);
         self.show_connected(payload, heard, cx);
         if refresh {
             self.refresh_live(cx);
@@ -406,12 +759,15 @@ impl ArmadaApp {
         }
         self.stopped_typing(cx);
         self.jobs_pane.let_go();
-        self.detach_agent_pty();
+        self.hide_agent_terminal(cx);
         if let Some(id) = &self.connected_host_id
             && let Some(host) = self.connections.hosts.get_mut(id)
         {
             host.project = self.active_tree.clone();
             if let State::Live(live) = &mut host.state {
+                live.screens = self.screens_pane.park();
+                live.pool.stands = self.pool_pane.stands.take();
+                live.pool.probe = self.pool_pane.probe.take();
                 live.payload.snapshot = FullSnapshot {
                     active_tree: host.project.clone(),
                     trees: std::mem::take(&mut self.trees),
@@ -484,6 +840,9 @@ impl ArmadaApp {
             return;
         }
         if self.helm.active {
+            if self.connected_host_id.as_deref().is_some_and(|front| front != id) {
+                self.leave_host(cx);
+            }
             self.config.active_host_id = Some(id.to_owned());
             self.reconcile_hosts(cx);
             return;
@@ -589,7 +948,7 @@ impl ArmadaApp {
         self.visit_failed(id, cx);
         if self.helm.active { cx.invalidate(); }
         let slot = self.connections.hosts.get_mut(id).unwrap();
-        let active = !self.helm.active && self.config.active_host_id.as_deref() == Some(id);
+        let active = self.connected_host_id.as_deref() == Some(id) || (!self.helm.active && self.config.active_host_id.as_deref() == Some(id));
         let live = matches!(slot.state, State::Live(_));
         slot.stop(cx);
         if !live && slot.sign_in.needs_person() {
@@ -619,12 +978,15 @@ impl ArmadaApp {
         if live {
             self.file_managers_reconnecting(id, cx);
         }
-        if active {
+        if active && self.helm.active {
+            self.leave_host(cx);
+        } else if active {
             self.connection_gone(tries, Some(why), cx);
         }
     }
 
     pub(super) fn connection_gone(&mut self, tries: u32, why: Option<String>, cx: &mut Cx<Self>) {
+        self.abandon_pending_terminal(cx);
         if self.conn.take().is_some() {
             self.connect_generation += 1;
             self.forget_accounts(cx);

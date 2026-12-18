@@ -427,11 +427,11 @@ A Disk or Folder
 A GPU's encoder takes a 4K screen in about 15 ms a frame, the processor about 110: recordings of a lot of motion keep every frame on the GPU, about nine a second on the processor.
 编码一帧 4K 画面，GPU 约需 15 毫秒，CPU 约需 110 毫秒。录制快速运动的画面时，GPU 能保留每一帧，CPU 每秒约能录下 9 帧。
 
-A Rex host can have a Token Pool of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
-Rex 主机可以拥有自己的 Token Pool 并使用这些账户：即使本机关机，远程主机上的 Claude Code 和 Codex 仍可继续工作。
+A Rex host can have a Token Manager of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
+Rex 主机可以拥有自己的 Token Manager 并使用这些账户：即使本机关机，远程主机上的 Claude Code 和 Codex 仍可继续工作。
 
-A Token Pool of the host’s own: agents there use its accounts, with this computer off.
-主机自己的 Token Pool：即使这台电脑关机，那里的代理也能使用它的账户。
+A Token Manager of the host’s own: agents there use its accounts, with this computer off.
+主机自己的 Token Manager：即使这台电脑关机，那里的代理也能使用它的账户。
 
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 保险库属于某个项目。启动一个主导代理，为此主机创建第一个项目。
@@ -589,8 +589,8 @@ A new name for the session “{}”:
 A new name for the tab “{}”:
 标签页“{}”的新名称：
 
-A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.
-此版 Olo 附带了更新的 Token Pool。“更新”会把工作交给它；正在应答的请求不会中断。
+A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.
+此版 Olo 附带了更新的 Token Manager。“更新”会把工作交给它；正在应答的请求不会中断。
 
 A newer release
 较新版本
@@ -679,8 +679,8 @@ Shell，在原文件夹中
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
 Olo Rex Client 会在每台主机上放置一个 Olo 小程序，按顺序立即发送您键入的内容。“主机”中每台主机的页面会显示它是否已有该程序。
 
-A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.
-同步后，账户的登录会移到 {}：此后由它的 Token Pool 保管并续期，这台电脑的 Token Pool 不再使用它，因为一个登录只能由一个池续期。要在这里再次使用账户，请在这里重新登录。
+A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
+同步后，账户的登录会移到 {}：此后由它的 Token Manager 保管并续期，这台电脑的 Token Manager 不再使用它，因为一个登录只能由一个 Token Manager 续期。要在这里再次使用账户，请在这里重新登录。
 
 A temporary upload item changed.
 上传暂存项目已更改。
@@ -724,8 +724,8 @@ A word back or on
 AI
 AI
 
-AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
-AI 功能通过 Token Pool 中的 Codex 账户使用 OpenAI 模型，按池中顺序使用各账户的额度。
+AI features use OpenAI’s models through Token Manager’s Codex accounts, spent in its order.
+AI 功能通过 Token Manager 中的 Codex 账户使用 OpenAI 模型，按其中顺序使用各账户的额度。
 
 API Credential
 API 凭据
@@ -967,8 +967,8 @@ Add an IMAP Account…
 Add an account in Preferences
 在偏好设置中添加账户
 
-Add an account to the pool
-请向池中添加一个账户
+Add an account to Token Manager
+向 Token Manager 添加一个账户
 
 Add items for yourself or share them with this project’s agents.
 添加供自己使用的条目，或与项目智能体共享。
@@ -1638,6 +1638,9 @@ Another Window
 
 Another account
 其他账户
+
+Another app is using port {}, so Claude Code and Codex can’t reach Token Manager.
+其他应用正在使用端口 {}，因此 Claude Code 和 Codex 无法连接到 Token Manager。
 
 Another program asked Camera for a photo with {}. It will be saved to {}.
 另一个程序请求“相机”用 {} 拍照。照片将存储到 {}。
@@ -2605,8 +2608,8 @@ Because
 Before
 修改前
 
-Before import {}.{}
-导入前 {}。{}
+Before import {}
+导入前 {}
 
 Before the first action.
 第一项操作之前。
@@ -3337,8 +3340,8 @@ Choose Another Folder…
 Choose Conversation…
 选择对话…
 
-Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-选择 管理 Token Pool… 登录 Claude 或 ChatGPT 账户。设为使用该池的程序会共享它。
+Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+选择“打开 Token Manager…”登录 Claude 或 ChatGPT 账户。设为使用 Token Manager 的程序会共享它。
 
 Choose None
 取消全选
@@ -3433,8 +3436,8 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 选择单个项目以在此预览。
 
-Choose the accounts of this computer’s Token Pool to sync.
-选择这台电脑 Token Pool 中要同步的账户。
+Choose the accounts of this computer’s Token Manager to sync.
+选择这台电脑 Token Manager 中要同步的账户。
 
 Choose the files or folders to upload.
 选择要上传的文件或文件夹。
@@ -4233,6 +4236,9 @@ Copy Password
 
 Copy Path
 复制路径
+
+Copy Picture
+复制图片
 
 Copy Reference
 复制引用
@@ -5323,6 +5329,9 @@ Display {}: {}. Click to go to another display.
 Displays
 显示器
 
+Displays:
+显示器：
+
 Divider
 分隔线
 
@@ -5686,8 +5695,8 @@ Each repository gets a folder in there: olo’s worktree fix-tabs goes in {}/olo
 Each setting tried shows here.
 试用过的各项设置会显示在这里。
 
-Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Pool or the app it’s from.
-各项数值会在 Deskbar 中实时显示。点击可打开相应的应用，如活动监视器或 Token Pool。
+Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Manager or the app it’s from.
+各项数值会在 Deskbar 中实时显示。点击可打开相应的应用，如活动监视器或 Token Manager。
 
 Each window takes half of the room left, round in a spiral.
 每个窗口占用剩余空间的一半，呈螺旋排列。
@@ -6090,6 +6099,9 @@ Every day at set times
 
 Every disk
 所有磁盘
+
+Every display
+所有显示器
 
 Every frame on time this last minute
 过去一分钟每帧都按时显示
@@ -6616,9 +6628,6 @@ Fit Page Width
 Fit Width
 适合宽度
 
-Fit in Window
-适合窗口
-
 Fix
 修复
 
@@ -6937,17 +6946,17 @@ From Your Password Store
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
 来自较旧的 Olo。请更新它以便在这里管理：它的账户会保留，它正在应答的内容也不会中断。
 
-From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
-从下次启动起，{} 的请求会经过这台电脑的 Token Pool 及其账户。
+From its next start, {}’s requests go through this computer’s Token Manager and its accounts.
+从下次启动起，{} 的请求会经过这台电脑的 Token Manager 及其账户。
 
-From its next start, {}’s requests go through {}’s Token Pool and its accounts.
-从下次启动起，{} 的请求会经过 {} 的 Token Pool 及其账户。
+From its next start, {}’s requests go through {}’s Token Manager and its accounts.
+从下次启动起，{} 的请求会经过 {} 的 Token Manager 及其账户。
 
-From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-从下次启动起，{} 的请求会发往这台电脑的 Token Pool，但那里没有启用的 {} 账户：在有一个之前，这些请求都会失败。
+From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+从下次启动起，{} 的请求会发往这台电脑的 Token Manager，但那里没有启用的 {} 账户：在有一个之前，这些请求都会失败。
 
-From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-从下次启动起，{} 的请求会发往 {} 的 Token Pool，但那里没有启用的 {} 账户：在有一个之前，这些请求都会失败。
+From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+从下次启动起，{} 的请求会发往 {} 的 Token Manager，但那里没有启用的 {} 账户：在有一个之前，这些请求都会失败。
 
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
 从现在起，~/tmp 中超过 {} 天未使用的文件都会被移除，无论属于谁。
@@ -7024,6 +7033,9 @@ Game saves
 Gaps
 间距
 
+Gateway stopped
+网关已停止
+
 General
 通用
 
@@ -7081,8 +7093,8 @@ GitHub 拒绝了令牌。令牌可能已过期或被撤销。
 Give Now
 立即提供
 
-Give a Rex host a Token Pool of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
-为 Rex 主机配置独立的 Token Pool 并同步相同账户，这样即使本机关机，远程的 Claude Code 和 Codex 也能继续工作。
+Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
+为 Rex 主机配置独立的 Token Manager 并同步相同账户，这样即使本机关机，远程的 Claude Code 和 Codex 也能继续工作。
 
 Give a new key
 提供新密钥
@@ -8422,6 +8434,9 @@ Mail 没有退出：有一封回复未发送（卡片上写明了原因）。
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail 没有退出：无法通知服务（{}）。
 
+Main display only
+仅主显示器
+
 Mirror Preview
 镜像预览
 
@@ -8791,17 +8806,17 @@ Its program is stopped where it runs, or, waiting for its turn, it waits no more
 Its release packages are installed: they add its repositories and keys.
 已安装其发行配置包，相关软件源和密钥也已添加。
 
-Its requests go through this computer’s Token Pool and its accounts.
-它的请求会经过这台电脑的 Token Pool 及其账户。
+Its requests go through this computer’s Token Manager and its accounts.
+它的请求会经过这台电脑的 Token Manager 及其账户。
 
-Its requests go through {}’s Token Pool and its accounts.
-它的请求会经过 {} 的 Token Pool 及其账户。
+Its requests go through {}’s Token Manager and its accounts.
+它的请求会经过 {} 的 Token Manager 及其账户。
 
-Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-它的请求会发往这台电脑的 Token Pool，但那里没有启用的 {} 账户：在有一个之前，这些请求都会失败。
+Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+它的请求会发往这台电脑的 Token Manager，但那里没有启用的 {} 账户：在有一个之前，这些请求都会失败。
 
-Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-它的请求会发往 {} 的 Token Pool，但那里没有启用的 {} 账户：在有一个之前，这些请求都会失败。
+Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+它的请求会发往 {} 的 Token Manager，但那里没有启用的 {} 账户：在有一个之前，这些请求都会失败。
 
 Its secret reference, as Passwords’ Copy Secret Reference gives it. Passwords asks once, while it runs, whether Weather may have it.
 在 Passwords 中选择“复制密钥引用”获取此引用。每次运行 Passwords 时，只会询问一次是否允许 Weather 访问。
@@ -8820,6 +8835,9 @@ Its sessions may:
 
 Its sign-in isn’t in the keyring: sign in again.
 密钥环中没有登录信息，请重新登录。
+
+Its sign-in stored here is deleted; the subscription account itself isn’t touched.
+此处保存的登录信息会被删除；订阅账户本身不受影响。
 
 Its skills couldn’t be installed: {}
 无法安装其技能：{}
@@ -8848,8 +8866,8 @@ It’s Different
 It’s archived in 1Password, which doesn’t let other apps read archived items.
 此项已在 1Password 中归档。1Password 不允许其他应用读取已归档的项目。
 
-It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
-它会原样保留，在旁边改名（{}）。池在 Claude Code 和 Codex 设置中写入的内容会保留；它在那里替换掉的内容之后只能手动恢复。
+It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
+它会原样保留，在旁边改名（{}）。Token Manager 在 Claude Code 和 Codex 设置中写入的内容会保留；它在那里替换掉的内容之后只能手动恢复。
 
 It’s kept in Passwords as “{}”, and nowhere else.
 仅存放在 Passwords 中，名称为“{}”。
@@ -9520,8 +9538,8 @@ Let your other devices reach this computer’s sessions over Tailscale
 Let {} run containers
 允许 {} 运行容器
 
-Let {} use the Token Pool?
-允许 {} 使用 Token Pool？
+Let {} use Token Manager?
+允许 {} 使用 Token Manager？
 
 Lets a build’s many small writes reach the disk together.
 让构建产生的大量小写入合并写入磁盘。
@@ -10099,8 +10117,8 @@ Manage Host…
 Manage Rex Server…
 管理 Rex 服务器…
 
-Manage Token Pool…
-管理 Token Pool…
+Open Token Manager…
+打开 Token Manager…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 在它的窗口中管理账户和服务。那里的“从桌面同步…”可把您的账户移过去。
@@ -10636,11 +10654,11 @@ Moved to Up Next
 Moved to {}
 已迁移到 {}
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-已移到 {}，现在由它的 Token Pool 保管此登录。要在 {} 上也使用该账户，请选取“重新登录”。
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
+已移到 {}，现在由它的 Token Manager 保管此登录。要在 {} 上也使用该账户，请选取“重新登录”。
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
-已移到 {}，现在由它的 Token Pool 保管此登录。要在 {} 上也使用该账户，请在那里重新登录 {}，然后选取“重新登录”。
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
+已移到 {}，现在由它的 Token Manager 保管此登录。要在 {} 上也使用该账户，请在那里重新登录 {}，然后选取“重新登录”。
 
 Moved “{}” to the Archive.
 已将“{}”移至归档。
@@ -11062,9 +11080,6 @@ Nix
 No
 否
 
-No Accounts in the Pool
-池中没有账户
-
 No Agent Matches
 没有匹配的智能体
 
@@ -11215,11 +11230,11 @@ No account
 No account is listed: nobody can sign in through the login server.
 名单为空，没有人能通过登录服务器登录。
 
-No accounts in the pool. Choose Manage Token Pool… to sign in to one.
-池中没有账户。选择“管理 Token Pool…”登录一个账户。
+No accounts yet. Choose Open Token Manager… to sign in to one.
+尚无账户。选择“打开 Token Manager…”登录一个账户。
 
-No accounts in the pool. Open Token Pool to add one.
-池中没有账户。打开 Token Pool 添加一个。
+No accounts yet. Open Token Manager to add one.
+尚无账户。打开 Token Manager 添加一个。
 
 No accounts yet.
 还没有账户。
@@ -11403,9 +11418,6 @@ No phone paired
 
 No picture from then
 没有该时刻的画面
-
-No pool
-未配置 Token Pool
 
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 电源配置服务未运行（power-profiles-daemon，Fedora 也可用 tuned-ppd）。Olo 需要通过此服务设置电源模式。
@@ -11857,8 +11869,8 @@ Nothing can be removed from a read-only disk.
 Nothing changed: Olo's own model is still in use.
 未作更改，仍在使用 Olo 自带的模型。
 
-Nothing changed: Token Pool can’t read its record of your clients’ settings.
-未作更改：Token Pool 无法读取它记录的客户端设置。
+Nothing changed: Token Manager can’t read its record of your clients’ settings.
+未作更改：Token Manager 无法读取它记录的客户端设置。
 
 Nothing coming up
 暂无即将开始的日程
@@ -12361,11 +12373,11 @@ Olo 无法登录发件服务器。
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 这台电脑上没有 {} 的专属应用。请填入客户端 ID 和密钥（Google Cloud ▸ 对应的 Olo 项目 ▸ 客户端），或取消并选择“添加 Google 账户…”，让智能体代为设置。
 
-Olo has no Token Pool for that host.
-Olo 没有适用于该主机的 Token Pool。
+Olo has no Token Manager for that host.
+Olo 没有适用于该主机的 Token Manager。
 
-Olo has no Token Pool for {}.
-Olo 没有适用于 {} 的 Token Pool。
+Olo has no Token Manager for {}.
+Olo 没有适用于 {} 的 Token Manager。
 
 Olo has no releases yet.
 Olo 尚无发布版本。
@@ -12835,11 +12847,11 @@ Open Telegram
 Open There
 在那里打开
 
-Open Token Pool
-打开 Token Pool
+Open Token Manager
+打开 Token Manager
 
-Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-打开 Token Pool 登录 Claude 或 ChatGPT 账户。设为使用该池的程序会共享它。
+Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+打开 Token Manager 登录 Claude 或 ChatGPT 账户。设为使用 Token Manager 的程序会共享它。
 
 Open Weather to set up its data provider
 打开 Weather 设置数据提供方
@@ -12928,14 +12940,17 @@ Opening programs’ secrets…
 Opening session…
 正在打开会话…
 
+Opening the accounts to add it…
+正在打开账户以添加此项…
+
 Opening the backup in {}
 正在打开 {} 中的备份
 
 Opening the backup…
 正在打开备份…
 
-Opening the pool’s accounts…
-正在打开池的账户…
+Opening the accounts…
+正在打开账户…
 
 Opening {}…
 正在打开 {}…
@@ -12949,11 +12964,11 @@ Opens in:
 Opens with this computer’s app for its kind; a program is never opened.
 用这台电脑上对应类型的应用打开；从不打开程序。
 
-Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.
-在浏览器中打开 {} 的登录页面。登录将交给 {} 的 Token Pool。
+Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
+在浏览器中打开 {} 的登录页面。登录将交给 {} 的 Token Manager。
 
-Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.
-在浏览器中打开 {} 的登录页面。此登录只属于这个 Token Pool。
+Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
+在浏览器中打开 {} 的登录页面。此登录只属于这个 Token Manager。
 
 Open…
 打开…
@@ -14209,6 +14224,9 @@ Reading this computer’s accounts…
 Reading your logins in Passwords…
 正在读取 Passwords 中的登录项…
 
+Reading {} sign-in…
+正在读取 {} 登录信息…
+
 Reading {}’s sessions
 正在读取 {} 的会话
 
@@ -14524,9 +14542,6 @@ Remove Pin
 Remove Place
 移除地点
 
-Remove Pool
-移除 Token Pool
-
 Remove Reminder
 移除提醒
 
@@ -14542,8 +14557,8 @@ Remove Tab
 Remove Tab from Group
 从组中移除标签页
 
-Remove Token Pool from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
-要从 {} 移除 Token Pool 吗？它的服务会停止，那里的 Claude Code 和 Codex 会回到各自的登录。
+Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
+要从 {} 移除 Token Manager 吗？它的服务会停止，那里的 Claude Code 和 Codex 会回到各自的登录。
 
 Remove Worktree…
 移除工作树…
@@ -14557,20 +14572,20 @@ Remove files unused for {} days from ~/tmp
 Remove from Group
 从组中移除
 
-Remove from Pool…
-从池中移除…
+Remove Account…
+移除账户…
 
 Remove from {}…
 从 {} 移除…
 
-Remove it from the pool? Its sign-in here is deleted; the account itself isn’t touched.
-从池中移除此账户吗？本机的登录信息会被删除，账户本身会保留。
+Remove it from Token Manager? Its sign-in here is deleted; the account itself isn’t touched.
+从 Token Manager 中移除此账户吗？本机的登录信息会被删除，账户本身会保留。
 
-Remove the Token Pool from {}?
-要从 {} 移除 Token Pool 吗？
+Remove Token Manager from {}?
+要从 {} 移除 Token Manager 吗？
 
-Remove the Token Pool from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
-要从 {} 移除 Token Pool 吗？远程主机上的 Claude Code 和 Codex 将恢复使用各自的登录状态。其账户登录信息会先取回本机。
+Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
+要从 {} 移除 Token Manager 吗？远程主机上的 Claude Code 和 Codex 将恢复使用各自的登录状态。其账户登录信息会先取回本机。
 
 Remove the VPN “{}”? Its settings and keys go with it.
 移除 VPN“{}”吗？其设置和密钥也将移除。
@@ -14595,6 +14610,9 @@ Remove {}
 
 Remove {} for good?
 永久移除 {}？
+
+Remove {} from Token Manager?
+从 Token Manager 中移除 {} 吗？
 
 Remove {} from the Collector
 从收集器中移除{}
@@ -15493,8 +15511,8 @@ Scheduler now
 Scientific Keypad
 科学计算键盘
 
-Score {} of 2000
-得分 {}，满分 2000
+Score {} of {}
+得分 {}，满分 {}
 
 Screen
 屏幕
@@ -15796,8 +15814,8 @@ Service
 Service Order
 服务顺序
 
-Service bypassing pool · restart recommended
-服务绕过了池 · 建议重启
+Service bypassing Token Manager · restart recommended
+服务绕过了 Token Manager · 建议重启
 
 Services
 服务
@@ -15940,11 +15958,11 @@ Set Up’s records on this host ({}) couldn’t be read, so Deprovision undoes n
 Set Up…
 设置…
 
-Set aside as {}, beside it: the pool keeps a new record from now.
-已在旁边保存为 {}：池从现在起使用新记录。
+Set aside as {}, beside it: Token Manager keeps a new record from now.
+已在旁边保存为 {}：Token Manager 从现在起使用新记录。
 
-Set aside the Token Pool’s record and start a new one?
-将 Token Pool 的记录移到一旁并开始新记录？
+Set aside Token Manager’s record and start a new one?
+将 Token Manager 的记录移到一旁并开始新记录？
 
 Set before Olo kept who set them.
 在 Olo 记录设置者之前设置。
@@ -15988,8 +16006,8 @@ Set up {} as a shared Rex server
 Set-up installed brush as the dedicated account’s shell. It is taken off again unless an account still signs in to it.
 设置时把 brush 安装为专用账户的 shell。除非仍有账户使用它登录，否则会再将其移除。
 
-Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or the Token Pool runs as that account.
-设置时为智能体账户开启了 lingering，该账户会被保留；把它重新关闭即可恢复原状，除非 Olo Rex 或 Token Pool 以该账户运行。
+Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or Token Manager runs as that account.
+设置时为智能体账户开启了 lingering，该账户会被保留；把它重新关闭即可恢复原状，除非 Olo Rex 或 Token Manager 以该账户运行。
 
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
 将 olo-agent-armada 的程序（olo-armadad 及其启动的一切：智能体、作业、终端）的打开文件数限制设为 {}，并将内核的文件监视限制提高到最大值。设置会写入自己的文件，使这些限制在重启后依然有效。不会重启任何东西。内核和正在运行的 olo-armadad 现在就获得新的限制，此后 olo-armadad 启动的一切也是如此。已在运行的程序在下次启动前保持原有限制。以 olo-agent-armada 登录从下一次登录起获得，该账户的容器在主机下次重启后获得。
@@ -16322,6 +16340,9 @@ Show the phone’s other notifications
 显示手机的其他通知
 
 Show the places a window can go
+显示窗口可以放置的位置
+
+Show the places the window can go
 显示窗口可以放置的位置
 
 Show the time
@@ -16837,8 +16858,8 @@ Started
 Started a new conversation
 已开始新对话
 
-Started before pool settings changed · restart recommended
-在池设置更改前启动 · 建议重启
+Started before Token Manager’s settings changed · restart recommended
+在 Token Manager 设置更改前启动 · 建议重启
 
 Started without Olo Agent Armada’s hooks, so its messages are typed and its boxes read from its screen
 启动时没有 Olo Agent Armada 的钩子，因此其消息靠键入发送，其框从屏幕读取
@@ -17305,11 +17326,11 @@ Sync from Desktop…
 Sync {} Accounts
 同步 {} 个账户
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.
-已同步到 {}，现在由它的 Token Pool 保管此登录。要在这里也使用该账户，请选取“重新登录”。
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
+已同步到 {}，现在由它的 Token Manager 保管此登录。要在这里也使用该账户，请选取“重新登录”。
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
-已同步到 {}，现在由它的 Token Pool 保管此登录。要在这里也使用该账户，请在这台电脑上重新登录 {}，然后选取“重新登录”。
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
+已同步到 {}，现在由它的 Token Manager 保管此登录。要在这里也使用该账户，请在这台电脑上重新登录 {}，然后选取“重新登录”。
 
 Synced to {}.
 已同步到 {}。
@@ -17722,59 +17743,59 @@ The SSH keys that sign in to {} will sign in to {} too.
 The Theme’s Own
 主题默认值
 
-The Token Pool couldn’t be put there: {}
-无法把 Token Pool 放到那里：{}
+Token Manager couldn’t be put there: {}
+无法把 Token Manager 放到那里：{}
 
-The Token Pool doesn’t serve {}: {} starts with its own sign-in.
-Token Pool 不支持 {}：{} 使用它自己的登录启动。
+Token Manager doesn’t serve {}: {} starts with its own sign-in.
+Token Manager 不支持 {}：{} 使用它自己的登录启动。
 
-The Token Pool has no account to serve it with yet.
-Token Pool 还没有可以为它提供服务的账户。
+Token Manager has no account to serve it with yet.
+Token Manager 还没有可以为它提供服务的账户。
 
-The Token Pool no longer supports Antigravity
-Token Pool 不再支持 Antigravity
+Token Manager no longer supports Antigravity
+Token Manager 不再支持 Antigravity
 
-The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
-这台电脑上的 Token Pool 已对 {} 关闭（Providers）：{} 使用它自己的登录启动。
+Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.
+这台电脑上的 Token Manager 已对 {} 关闭（Providers）：{} 使用它自己的登录启动。
 
-The Token Pool on this computer isn’t running: {} starts with its own sign-in.
-这台电脑上的 Token Pool 未运行：{} 使用它自己的登录启动。
+Token Manager on this computer isn’t running: {} starts with its own sign-in.
+这台电脑上的 Token Manager 未运行：{} 使用它自己的登录启动。
 
-The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
-{} 上的 Token Pool 已对 {} 关闭（Providers）：{} 使用它自己的登录启动。
+Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.
+{} 上的 Token Manager 已对 {} 关闭（Providers）：{} 使用它自己的登录启动。
 
-The Token Pool on {} isn’t running: {} starts with its own sign-in.
-{} 上的 Token Pool 未运行：{} 使用它自己的登录启动。
+Token Manager on {} isn’t running: {} starts with its own sign-in.
+{} 上的 Token Manager 未运行：{} 使用它自己的登录启动。
 
-The Token Pool running on this computer is older: upgrade it first.
-本机运行的 Token Pool 版本较旧，请先升级。
+Token Manager running on this computer is older: upgrade it first.
+本机运行的 Token Manager 版本较旧，请先升级。
 
-The Token Pool serves Claude Code and Codex.
-Token Pool 为 Claude Code 和 Codex 提供服务。
+Token Manager serves Claude Code and Codex.
+Token Manager 为 Claude Code 和 Codex 提供服务。
 
-The Token Pool there answered more than an answer is.
-那里的 Token Pool 应答超出了应答的长度。
+Token Manager there answered more than an answer is.
+那里的 Token Manager 应答超出了应答的长度。
 
-The Token Pool there answered something else.
-那里的 Token Pool 给出了别的应答。
+Token Manager there answered something else.
+那里的 Token Manager 给出了别的应答。
 
-The Token Pool there didn’t answer.
-那里的 Token Pool 没有应答。
+Token Manager there didn’t answer.
+那里的 Token Manager 没有应答。
 
-The Token Pool’s accounts are in {}’s Token Pool now.
-Token Pool 的账户现在位于 {} 的 Token Pool 中。
+Token Manager’s accounts are in {}’s Token Manager now.
+Token Manager 的账户现在位于 {} 的 Token Manager 中。
 
-The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.
-Token Pool 的账户仍在 {} 上（{}）。请在那里打开 {} 的 Token Pool 来使用它们，或在 {} 上重新登录。
+Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
+Token Manager 的账户仍在 {} 上（{}）。请在那里打开 {} 的 Token Manager 来使用它们，或在 {} 上重新登录。
 
-The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
-Token Pool 的账户仍在 {} 上：两台主机都必须在 Olo Rex Client 中，才能把它们取回。
+Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
+Token Manager 的账户仍在 {} 上：两台主机都必须在 Olo Rex Client 中，才能把它们取回。
 
-The Token Pool’s accounts couldn’t be moved
-无法移动 Token Pool 的账户
+Token Manager’s accounts couldn’t be moved
+无法移动 Token Manager 的账户
 
-The Token Pool’s service couldn’t be started there: {}
-无法在那里启动 Token Pool 的服务：{}
+Token Manager’s service couldn’t be started there: {}
+无法在那里启动 Token Manager 的服务：{}
 
 The VPN couldn't be saved.
 无法保存 VPN。
@@ -17791,11 +17812,14 @@ The account answering now
 The account couldn’t be saved ({}).
 无法保存账户（{}）。
 
+The accounts couldn’t be opened.
+无法打开账户。
+
 The accounts file couldn’t be read.
 无法读取账户文件。
 
-The accounts in {}’s Token Pool move to {}’s.
-{} 的 Token Pool 中的账户会移到 {} 的 Token Pool。
+The accounts in {}’s Token Manager move to {}’s.
+{} 的 Token Manager 中的账户会移到 {} 的 Token Manager。
 
 The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.
 账户已发送，但 {} 没有确认已收到（{}）。请再同步一次：不会丢失任何东西。
@@ -17893,7 +17917,13 @@ The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
 克隆完成后会在新目录中运行一次此命令，留空则不运行。
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+无法使电脑进入睡眠状态：{}
+
+The computer couldn’t be shut down: {}
+无法关闭电脑：{}
+
+The computer couldn’t be restarted: {}
 无法重启电脑：{}
 
 The connection to the host ended first.
@@ -18310,6 +18340,9 @@ The phone’s messages stopped ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 选择{}时显示的桌面图片。之后可在“桌面背景”中为各工作区分别更换。
 
+The picture couldn’t be saved.
+无法保存图片。
+
 The picture couldn’t be saved to attach it ({}).
 无法保存图片以作为附件（{}）。
 
@@ -18327,9 +18360,6 @@ The place’s time zone can’t be looked up: {}
 
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
 桌面忙碌时，例如某一帧绘制较慢，或图形驱动在高负载下等待，指针仍会跟随每一个动作。这是试用中的新功能。如果启用后鼠标、触控板或键盘出现异常，请关闭它。
-
-The pool
-资源池
 
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 电源模式（省电、平衡或性能）可在“电源”中设置。
@@ -18700,8 +18730,8 @@ This Olo upgrades from the build it came from, not from releases.
 This Olo was built from source: it upgrades from its build, not from releases.
 此 Olo 从源码构建，从本地构建升级，而不从发布版本升级。
 
-This Olo was built without the Token Pool for hosts, so none can be installed.
-此 Olo 构建时未包含主机版 Token Pool，因此无法安装。
+This Olo was built without Token Manager for hosts, so none can be installed.
+此 Olo 构建时未包含主机版 Token Manager，因此无法安装。
 
 This PDF can't be edited, so it can't be saved.
 此 PDF 无法编辑，因此无法保存。
@@ -18739,8 +18769,8 @@ This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 此构建不包含 Armada 的提权文件。请使用正式发布的版本。
 
-This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).
-此版本 Olo Agent Armada 不包含适用于此类主机（{}）的 Token Pool。
+This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
+此版本 Olo Agent Armada 不包含适用于此类主机（{}）的 Token Manager。
 
 This build of Olo Agent Armada carries no helper for a host of this kind ({}).
 此版本的 Olo Agent Armada 没有适用于这类主机（{}）的辅助程序。
@@ -18769,11 +18799,11 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 本机的传感器可以检测电脑前是否有人。
 
-This computer’s Token Pool
-此电脑的 Token Pool
+This computer’s Token Manager
+此电脑的 Token Manager
 
-This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.
-这台电脑的 Token Pool 没有可同步的账户。请先在 Token Pool 中添加。
+This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
+这台电脑的 Token Manager 没有可同步的账户。请先在 Token Manager 中添加。
 
 This computer’s account: the name is their own word
 这台电脑的账户：名字由本人自称
@@ -18970,11 +19000,14 @@ This keyboard has no backlight.
 This message had {n} files attached; only its words are filled in.
 other: 此消息附带了 {n} 个文件；仅填入文字内容。
 
-This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
-此页面属于一次已不再等待的登录。请关闭它，然后在 Token Pool 中重新开始。
+This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
+此页面属于一次已不再等待的登录。请关闭它，然后在 Token Manager 中重新开始。
 
 This page shows a one-time code for {}. Add it to which login?
 此页显示了 {} 的一次性验证码。要将它添加到哪个登录项？
+
+This picture can’t be copied: {}.
+无法复制此图片：{}。
 
 This picture can’t be shown: {}.
 无法显示此图片：{}。
@@ -18987,6 +19020,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 此图片大小为 {}（超出此处预览限制）。请保存后打开。
+
+This picture wasn’t copied. Close this window and open the picture again.
+未能复制此图片。请关闭此窗口，然后重新打开图片。
 
 This pin is no longer pinned in this project.
 此置顶已不再固定在此项目中。
@@ -19234,89 +19270,89 @@ Today {}
 Today: {}
 今天：{}
 
-Token Pool
-Token Pool
+Token Manager
+Token Manager
 
-Token Pool Service
-Token Pool 服务
+Token Manager Service
+Token Manager 服务
 
-Token Pool answered something else.
-Token Pool 返回了意外响应。
+Token Manager answered something else.
+Token Manager 返回了意外响应。
 
-Token Pool asks {} to wait until one resets.
-Token Pool 已请 {} 等待，直至有额度重置。
+Token Manager asks {} to wait until one resets.
+Token Manager 已请 {} 等待，直至有额度重置。
 
-Token Pool can’t read its record of your clients’ settings
-Token Pool 无法读取它记录的客户端设置
+Token Manager can’t read its record of your clients’ settings
+Token Manager 无法读取它记录的客户端设置
 
-Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-有请求正在处理，Token Pool 未能交接并保持运行。请在请求完成后点击更新。
+Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+有请求正在处理，Token Manager 未能交接并保持运行。请在请求完成后点击更新。
 
-Token Pool couldn’t be opened: {}
-无法打开 Token Pool：{}
+Token Manager couldn’t be opened: {}
+无法打开 Token Manager：{}
 
-Token Pool couldn’t start again just now; it is still running.
-Token Pool 目前无法重启；它仍在运行。
+Token Manager couldn’t start again just now; it is still running.
+Token Manager 目前无法重启；它仍在运行。
 
-Token Pool gave nothing to sync.
-Token Pool 没有交出可同步的内容。
+Token Manager gave nothing to sync.
+Token Manager 没有交出可同步的内容。
 
-Token Pool has this sign-in now. You can close this tab.
-Token Pool 已收到此登录。您可以关闭此标签页。
+Token Manager has this sign-in now. You can close this tab.
+Token Manager 已收到此登录。您可以关闭此标签页。
 
-Token Pool is off: clients use their own sign-ins from their next request.
-Token Pool 已关闭：客户端从下一个请求起使用各自的登录。
+Token Manager is off: clients use their own sign-ins from their next request.
+Token Manager 已关闭：客户端从下一个请求起使用各自的登录。
 
-Token Pool is on.
-Token Pool 已开启。
+Token Manager is on.
+Token Manager 已开启。
 
-Token Pool is running on “{}”, with 1 account. Click to open it.
-Token Pool 正在“{}”上运行，有 1 个账户。点按以打开。
+Token Manager is running on “{}”, with 1 account. Click to open it.
+Token Manager 正在“{}”上运行，有 1 个账户。点按以打开。
 
-Token Pool is running on “{}”, with {} accounts. Click to open it.
-Token Pool 正在“{}”上运行，有 {} 个账户。点按以打开。
+Token Manager is running on “{}”, with {} accounts. Click to open it.
+Token Manager 正在“{}”上运行，有 {} 个账户。点按以打开。
 
-Token Pool is running on “{}”. Click to open it.
-Token Pool 正在“{}”上运行。点按以打开。
+Token Manager is running on “{}”. Click to open it.
+Token Manager 正在“{}”上运行。点按以打开。
 
-Token Pool isn't running: its quotas are listed once it is.
-Token Pool 未运行，启动后即可查看额度。
+Token Manager isn’t running: its quotas are listed once it is.
+Token Manager 未运行，启动后即可查看额度。
 
-Token Pool isn’t on “{}”. Click to set it up.
-“{}”上没有 Token Pool。点按以设置。
+Token Manager isn’t on “{}”. Click to set it up.
+“{}”上没有 Token Manager。点按以设置。
 
-Token Pool isn’t running on this computer
-本机未运行 Token Pool
+Token Manager isn’t running on this computer
+本机未运行 Token Manager
 
-Token Pool isn’t running on this computer.
-本机未运行 Token Pool。
+Token Manager isn’t running on this computer.
+本机未运行 Token Manager。
 
-Token Pool isn’t running on this computer. Open it, then try again.
-这台电脑上没有运行 Token Pool。请打开它，然后再试一次。
+Token Manager isn’t running on this computer. Open it, then try again.
+这台电脑上没有运行 Token Manager。请打开它，然后再试一次。
 
-Token Pool on {}
-{} 上的 Token Pool
+Token Manager on {}
+{} 上的 Token Manager
 
-Token Pool on “{}” couldn’t be asked: {}
-无法询问“{}”上的 Token Pool：{}
+Token Manager on “{}” couldn’t be asked: {}
+无法询问“{}”上的 Token Manager：{}
 
-Token Pool on “{}” is stopped. Click to open it.
-“{}”上的 Token Pool 已停止。点按以打开。
+Token Manager on “{}” is stopped. Click to open it.
+“{}”上的 Token Manager 已停止。点按以打开。
 
-Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-“{}”上的 Token Pool 已关闭：那里的智能体使用各自的登录。点按以打开。
+Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
+“{}”上的 Token Manager 已关闭：那里的智能体使用各自的登录。点按以打开。
 
-Token Pool · {} · {}
-Token Pool · {} · {}
+Token Manager · {} · {}
+Token Manager · {} · {}
 
-Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
-Token Pool：导入的账户已暂停使用。请在另一台电脑的池不再使用它们后，再在这里启用。登录凭据会自动续期；两台电脑若同时续期同一份凭据，会导致彼此退出登录。
+Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
+Token Manager：导入的账户已暂停使用。请在另一台电脑的 Token Manager 不再使用它们后，再在这里启用。登录凭据会自动续期；两台电脑若同时续期同一份凭据，会导致彼此退出登录。
 
-Token Pool’s service started again; what it had under way finishes first.
-Token Pool 的服务已重新启动；进行中的工作会先完成。
+Token Manager’s service started again; what it had under way finishes first.
+Token Manager 的服务已重新启动；进行中的工作会先完成。
 
-Token Pool…
-Token Pool…
+Token Manager…
+Token Manager…
 
 Token:
 令牌：
@@ -20038,8 +20074,8 @@ Update Skills
 Update These {}…
 更新这 {} 项…
 
-Update Token Pool
-更新 Token Pool
+Update Token Manager
+更新 Token Manager
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 更新会向 Rex 软件源查询新版本，如有则自动安装。
@@ -20098,14 +20134,14 @@ Updates Agent Screens in ~/.local/share/olo/desktop as {} (checked against its c
 Updates Agent Screens to {} in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 将智能体屏幕更新至 {} 到 ~/.local/share/olo/desktop（账号：{}，已校验校验和，不含壁纸和 Chrome）。有屏幕运行时不会替换文件。
 
-Updates Token Pool on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-通过原地交接更新此主机上的 Token Pool（{} → {}，账号：{}），使进行中的请求不中断完成。账号和登录状态保持不变。
+Updates Token Manager on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+通过原地交接更新此主机上的 Token Manager（{} → {}，账号：{}），使进行中的请求不中断完成。账号和登录状态保持不变。
 
-Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-通过原地交接更新此主机上的 Token Pool（账号：{}），使进行中的请求不中断完成。账号和登录状态保持不变。
+Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+通过原地交接更新此主机上的 Token Manager（账号：{}），使进行中的请求不中断完成。账号和登录状态保持不变。
 
-Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-通过原地交接将此主机上的 Token Pool 更新至 {}（账号：{}），使进行中的请求不中断完成。账号和登录状态保持不变。
+Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+通过原地交接将此主机上的 Token Manager 更新至 {}（账号：{}），使进行中的请求不中断完成。账号和登录状态保持不变。
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 更新会先下载，等电脑重启时安装。
@@ -20191,8 +20227,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 上传已停止：主机上没有留下任何内容。
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-已上传到 {} 的文件夹（现在显示的是另一个智能体，因此没有输入任何内容）：{}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+已上传，未输入内容：现在显示的是另一个智能体。位于 {} 的文件夹：{}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+已上传，未输入内容：那个终端已结束。位于 {} 的文件夹：{}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+已上传，未输入内容：终端现在不接收文本。位于 {} 的文件夹：{}
 
 Uploading Olo’s host helper failed.
 上传 Olo 主机辅助程序失败。
@@ -20206,11 +20248,11 @@ Uploading Olo’s screen helper failed.
 Uploading Olo’s screen helper…
 正在上传 Olo 屏幕助手…
 
-Uploading Token Pool failed.
-上传 Token Pool 失败。
+Uploading Token Manager failed.
+上传 Token Manager 失败。
 
-Uploading Token Pool…
-正在上传 Token Pool…
+Uploading Token Manager…
+正在上传 Token Manager…
 
 Uploading binary over SSH failed.
 通过 SSH 上传二进制文件失败。
@@ -20299,11 +20341,11 @@ Use Suggested
 Use This Setting
 使用此设置
 
-Use Token Pool
-使用 Token Pool
+Use Token Manager
+使用 Token Manager
 
-Use Token Pool turns off.
-Token Pool 将停用。
+Use Token Manager turns off.
+Token Manager 将停用。
 
 Use a Folder Instead…
 改用文件夹…
@@ -20349,9 +20391,6 @@ Use the Usual Order
 
 Use the kyber I/O scheduler on NVMe drives
 对 NVMe 硬盘使用 kyber I/O 调度器
-
-Use the pool
-使用池
 
 Use this account
 使用此账户
@@ -20676,6 +20715,9 @@ Waiting for {} and {}
 
 Waiting for {} and {} more
 正在等待 {} 及另外 {} 个
+
+Waiting for {} in Terminal…
+正在 Terminal 中等待 {}…
 
 Waiting for {} sign-in URL from host…
 正在等待主机发来 {} 的登录 URL…
@@ -21712,6 +21754,9 @@ and {} more
 another action replaced the quit
 另一项操作取代了退出。
 
+another program is preventing it
+另一个程序正在阻止此操作
+
 another program set the fans’ curves
 另一个程序设置了风扇曲线
 
@@ -21814,8 +21859,8 @@ by {}, of {}
 by {}, {}
 {}，{}
 
-bypassing pool
-绕过池
+bypassing Token Manager
+绕过 Token Manager
 
 cancelled
 已取消
@@ -22114,8 +22159,8 @@ is cut off at line {} column {}
 isn’t JSON at line {} column {}
 在第 {} 行第 {} 列不是 JSON
 
-isn’t a record the Token Pool keeps, at line {} column {}
-在第 {} 行第 {} 列不是 Token Pool 保存的记录
+isn’t a record Token Manager keeps, at line {} column {}
+在第 {} 行第 {} 列不是 Token Manager 保存的记录
 
 isn’t text at line {} column {}
 在第 {} 行第 {} 列不是文本
@@ -22564,11 +22609,11 @@ one an hour for ever
 one an hour for {n} hours
 other: 每小时保留一份，保留 {n} 小时
 
-only folder and Find windows move
-仅移动文件夹窗口和查找窗口
+Only folder and Find windows can be moved.
+只能移动文件夹窗口和查找窗口。
 
-only terminal windows move
-仅移动终端窗口
+Only terminal windows can be moved.
+只能移动终端窗口。
 
 op added “{}” to {}.
 op 已将“{}”添加到{}。
@@ -22927,6 +22972,9 @@ other: 过去 {n} 分钟
 the last {n} seconds
 other: 过去 {n} 秒
 
+the login service didn’t answer in time
+登录服务未及时响应
+
 the newest {}
 最新的 {}
 
@@ -23272,8 +23320,8 @@ other: {n} 个 SSH 密钥
 {n} Screens Selected
 other: 已选 {n} 个屏幕
 
-{n} Token Pool accounts can’t serve
-other: Token Pool 中有 {n} 个账户无法使用
+{n} Token Manager accounts can’t serve
+other: Token Manager 中有 {n} 个账户无法使用
 
 {n} account programs
 other: {n} 个账户程序
@@ -24136,8 +24184,8 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} has had this since {}.
 {} 自 {} 起已收到。
 
-{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.
-{} 还没有自己的 Token Pool。“安装”会在那里放一个；它的账户归它自己所有。
+{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
+{} 还没有自己的 Token Manager。“安装”会在那里放一个；它的账户归它自己所有。
 
 {} has no releases for {}.
 {} 没有适用于 {} 的发布版本。
@@ -24256,6 +24304,15 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is back to its own sign-in from its next request.
 {} 从下一个请求起恢复使用自己的登录。
 
+{} is back to its own sign-in from its next start.
+{} 从下次启动起恢复使用自己的登录。
+
+{} is back to its own sign-in now (its service restarted).
+{} 现已恢复使用自己的登录（其服务已重启）。
+
+{} is back to its own sign-in now.
+{} 现已恢复使用自己的登录。
+
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 正在安装 {}（{}，{}%）。完成后 Olo 会切换到新版本，打开的窗口会保留。
 
@@ -24298,8 +24355,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is no longer in this project: nothing can be sent to it.
 {} 已不在此项目中：无法向它发送任何内容。
 
-{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
-{} 的配额已用完，Token Pool 中也没有同类的其他账户可以接替：请添加一个（“{}”）。
+{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
+{} 的配额已用完，Token Manager 中也没有同类的其他账户可以接替：请添加一个（“{}”）。
+
+{} is preventing it
+{} 正在阻止此操作
+
+{} is preventing it ({})
+{} 正在阻止此操作（{}）
 
 {} is protected by a password.
 {} 受密码保护。
@@ -24325,11 +24388,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is running: these take effect at its next start.
 {} 正在运行：这些设置将在下次启动时生效。
 
+{} is signed in again.
+{} 已重新登录。
+
 {} is signed in again; {} still isn’t.
 {} 已重新登录；{} 仍未登录。
 
-{} is signed out of the Token Pool: sign in to it again ({}).
-{} 已从 Token Pool 退出登录：请重新登录（“{}”）。
+{} is signed out of Token Manager: sign in to it again ({}).
+{} 已从 Token Manager 退出登录：请重新登录（“{}”）。
 
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 自动模式已让 {} 停下：发消息不能让它继续。请在它的终端里输入你的许可。
@@ -24451,8 +24517,14 @@ Olo 无法恢复 {} 之前的设置。请检查显示器设置。
 {} items in it, {} unpacked
 包含 {} 项，解压后为 {}
 
-{} joined the pool; {} still isn’t signed in.
-{} 已加入池；{} 仍未登录。
+{} joined Token Manager.
+{} 已加入 Token Manager。
+
+{} joined Token Manager; {} still isn’t signed in.
+{} 已加入 Token Manager；{} 仍未登录。
+
+{} joined. Quit agy now.
+{} 已加入。请立即退出 agy。
 
 {} keeps its mail at {}. These are that provider’s servers.
 {} 的邮件托管在 {}。这些是该服务商的服务器。
@@ -24484,8 +24556,8 @@ Olo 无法恢复 {} 之前的设置。请检查显示器设置。
 {} left
 剩余 {}
 
-{} left the pool.
-{} 已离开池。
+{} left Token Manager.
+{} 已离开 Token Manager。
 
 {} likely from {}
 预计从 {1} 开始{0}
@@ -24763,11 +24835,14 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {} 出示了一个你的系统不信任的证书。只有在你确定该证书属于这台服务器时（例如服务器由你自己运行）才信任它。
 
-{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
-{} 通过 Token Pool 登录，但其中没有 {} 账户：请添加一个（“{}”），或选择“其自己的登录”。
+{} signed in. Quit agy now.
+{} 已登录。请立即退出 agy。
 
-{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
-{} 通过 Token Pool 登录，但它的 {} 账户都已暂停：请启用一个（“{}”），或选择“其自己的登录”。
+{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.
+{} 通过 Token Manager 登录，但其中没有 {} 账户：请添加一个（“{}”），或选择“其自己的登录”。
+
+{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
+{} 通过 Token Manager 登录，但它的 {} 账户都已暂停：请启用一个（“{}”），或选择“其自己的登录”。
 
 {} signs in with:
 {} 的登录方式：
@@ -24877,23 +24952,29 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {} upload names are already taken.
 有 {} 个上传名称已被占用。
 
-{} used its own sign-in. It was paused in Token Pool.
-{} 使用了自己的登录信息。此客户端已在 Token Pool 中暂停。
+{} used its own sign-in. It was paused in Token Manager.
+{} 使用了自己的登录信息。此客户端已在 Token Manager 中暂停。
 
 {} used its own sign-in. Its accounts were on {}.
 {} 使用了自己的登录信息。其帐户位于 {} 上。
 
-{} used its own sign-in. Token Pool had no account for it.
-{} 使用了自己的登录信息。Token Pool 中没有此客户端的帐户。
+{} used its own sign-in. Token Manager had no account for it.
+{} 使用了自己的登录信息。Token Manager 中没有此客户端的帐户。
 
-{} used its own sign-in. Token Pool was off.
-{} 使用了自己的登录信息。Token Pool 已关闭。
+{} used its own sign-in. Token Manager was off.
+{} 使用了自己的登录信息。Token Manager 已关闭。
 
-{} uses the Token Pool from its next request.
-{} 从下一次请求起使用 Token Pool。
+{} uses Token Manager from its next request.
+{} 从下一次请求起使用 Token Manager。
 
-{} uses the pool from its next request.
-{} 从下一个请求起使用池。
+{} uses Token Manager from its next start.
+{} 从下次启动起使用 Token Manager。
+
+{} uses Token Manager now (its service restarted).
+{} 现已使用 Token Manager（其服务已重启）。
+
+{} uses Token Manager now.
+{} 现已使用 Token Manager。
 
 {} waiting in {}
 {1} 中有 {0} 项待处理
@@ -24979,8 +25060,8 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {}, {} there
 当地时间：{} {}
 
-{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
-{} {}。在能读取之前，池不会更改或恢复任何客户端的设置，并为所有客户端提供服务，包括已关闭的。
+{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
+{} {}。在能读取之前，Token Manager 不会更改或恢复任何客户端的设置，并为所有客户端提供服务，包括已关闭的。
 
 {} µs a report typically, the longest {} µs
 通常每份报告 {} 微秒，最长 {} 微秒
@@ -25189,8 +25270,8 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {}. Try again in a moment.
 {}。请稍后重试。
 
-{}. Until then Token Pool asks {} to wait.
-{}。在此之前 Token Pool 会请 {} 等待。
+{}. Until then Token Manager asks {} to wait.
+{}。在此之前 Token Manager 会请 {} 等待。
 
 {}: 1 application. Click to show it.
 {}：1 个应用。点击显示。
@@ -25303,11 +25384,11 @@ Olo 的 {1} 条文案中，已有 {0} 条译为{2}，其余仍以英语显示。
 {}’s Screens Can’t Be Reached
 无法访问 {} 的屏幕
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here.
-{} 的 Token Pool 来自较旧的 Olo。请更新它，以便在这里查看和管理。
+{}’s Token Manager is from an older Olo. Update it to see and manage it here.
+{} 的 Token Manager 来自较旧的 Olo。请更新它，以便在这里查看和管理。
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
-{} 的 Token Pool 来自较旧的 Olo。请更新它，以便在这里查看和管理：它的账户会保留，正在应答的请求不会中断。
+{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+{} 的 Token Manager 来自较旧的 Olo。请更新它，以便在这里查看和管理：它的账户会保留，正在应答的请求不会中断。
 
 {}’s certificate isn’t one your system trusts.
 你的系统不信任 {} 的证书。
@@ -26872,8 +26953,8 @@ the account’s MCP servers
 the section “{}” of “{}”
 “{1}”中的“{0}”
 
-use of the Token Pool
-使用 Token Pool
+use of Token Manager
+使用 Token Manager
 
 {n} sections
 other: {n} 个分区
@@ -27286,11 +27367,11 @@ Only each mailbox's newest mail is kept here: search on the server for the rest,
 {} cannot start because pool.accounts is missing. Restore the file from backup.
 缺少 pool.accounts，无法启动 {}。请从备份中恢复此文件。
 
-{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
-池无法读取归属记录，无法启动 {}。请从备份中恢复记录及其密钥。
+{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.
+Token Manager 无法读取归属记录，无法启动 {}。请从备份中恢复记录及其密钥。
 
-{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
-此池无法识别归属记录，无法启动 {}。请安装匹配的 Olo 版本。
+{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.
+此 Token Manager 无法识别归属记录，无法启动 {}。请安装匹配的 Olo 版本。
 
 {} cannot start because an account change is unfinished. Resume the change in Providers.
 账号切换尚未完成，无法启动 {}。请在“提供商”中继续切换。
@@ -27466,11 +27547,11 @@ Wireless Routers
 {} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
 此服务无法启动 Account Pool 智能体，因此无法启动 {}。请更新主机上的 Olo Agent Armada。
 
-{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
-池服务无法确认归属，因此无法启动 {}。请重启池服务。
+{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.
+主机上的 Token Manager 无法确认归属，因此无法启动 {}。请重启它。
 
-{} cannot start because the pool host cannot report ownership. Update the pool host.
-池服务无法报告归属，因此无法启动 {}。请更新池服务。
+{} cannot start because Token Manager on the host cannot report ownership. Update it.
+主机上的 Token Manager 无法报告归属，因此无法启动 {}。请更新它。
 
 Restore pool.accounts
 恢复 pool.accounts
@@ -27499,11 +27580,8 @@ Restore status line
 Update Armada for Account Pool
 更新 Armada 以支持 Account Pool
 
-Pool offline. Restart it.
-池已离线。请重启。
-
-Update the pool host
-更新池服务
+Token Manager is offline. Restart it.
+Token Manager 已离线。请重启。
 
 Passwords couldn’t reopen the vault after the update.
 更新后，Passwords 无法重新打开保险库。
@@ -27544,8 +27622,8 @@ Cannot open this port
 {} stopped forwarding port {} for {}.
 {0} 停止了为 {2} 转发端口 {1}。
 
-Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
-请在 1024 到 65535 之间选择 SSH、Armada 和 Token Pool 都未使用的端口。
+Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use.
+请在 1024 到 65535 之间选择 SSH、Armada 和 Token Manager 都未使用的端口。
 
 This project already forwards that port to that person.
 此项目已为该用户转发了该端口。
@@ -30436,6 +30514,15 @@ Browser 和服务
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser 会询问每个文件的保存位置。文件面板默认打开下载文件夹。
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+关闭隐私窗口和其他配置文件的窗口后即可移动 Browser。
+
+Browser can be moved once its private windows are closed.
+关闭隐私窗口后即可移动 Browser。
+
+Browser can be moved once the windows of its other profiles are closed.
+关闭其他配置文件的窗口后即可移动 Browser。
+
 Browser cancelled the request because the window was not visible.
 由于窗口不可见，Browser 已取消请求。
 
@@ -30643,6 +30730,15 @@ DNS {} · 连接 {} · 等待 {} · 接收 {} 毫秒
 DOM
 DOM
 
+Dark Pages
+深色页面
+
+Darken light pages when the desktop is dark
+桌面为深色时，将浅色页面调暗
+
+Darken This Site
+调暗此网站
+
 Default camera
 默认摄像头
 
@@ -30741,6 +30837,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 高分辨率 · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+如果网站调暗后显示不正常，请在 Browser 的“视图”菜单中取消勾选“调暗此网站”。该网站就会出现在此列表中。
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 如果网页使用的内存超出上限，Browser 会停止该网页。你可以重新加载网页。即使选择最高上限，也会为其他应用留出内存。
@@ -30841,6 +30940,9 @@ No renderer
 No saved account has a one-time code for this site.
 已存账号中没有为此网站设置一次性验证码的账号。
 
+No sites yet.
+还没有网站。
+
 Node
 节点
 
@@ -30927,6 +31029,9 @@ Page unavailable
 
 Pages
 页面
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+有深色版本的页面会使用自己的深色版本。Browser 会调暗其他页面，照片和视频保持原样。
 
 Parent
 父节点
@@ -31167,6 +31272,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 网站权限
+
+Sites left as they are
+保持原样的网站
 
 Sleep Tab
 让标签页休眠
@@ -31861,8 +31969,8 @@ Missing handoff
 Pinned account
 已固定的账户
 
-Pool disabled for this agent
-此智能体已停用账户池
+Token Manager is off for this agent
+此智能体已关闭 Token Manager
 
 Check program settings and API keys
 检查程序设置和 API 密钥
@@ -32818,8 +32926,8 @@ Olo 会先移除最早的画面和操作。
 Olo tells you when it fills a matching code and asks if the match is uncertain.
 Olo 填入匹配的验证码后会通知你，不确定时会先询问。
 
-Olo uses the Codex accounts in Token Pool order.
-Olo 按 Token Pool 中的顺序使用 Codex 账户。
+Olo uses the Codex accounts in Token Manager’s order.
+Olo 按 Token Manager 中的顺序使用 Codex 账户。
 
 Other tasks
 其他任务
@@ -34587,3 +34695,804 @@ Switch Project…
 
 Status Views
 状态视图
+
+{n} bytes
+other: {n} 字节
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Olo 内核模块（olo_gpu_pages）已生效。Intel 图形驱动程序（xe）会使用空闲的 2 MB 内存块，如果没有就改用小块，程序绘制时无需等待。模块加载后，驱动程序共请求了 1 次大块内存，从未等待。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Olo 内核模块（olo_gpu_pages）已生效。Intel 图形驱动程序（xe）会使用空闲的 2 MB 内存块，如果没有就改用小块，程序绘制时无需等待。模块加载后，驱动程序共请求了 1 次大块内存，从未等待。此模块是手动加载的，下次启动时将不再生效。
+
+{} of {n} items
+other: {} / {n} 项
+
+Broken Link
+失效链接
+
+Downloading, {}
+正在下载，{}
+
+Executable
+可执行文件
+
+File Archive
+压缩包
+
+File Downloading
+正在下载
+
+Loading… {}
+正在加载… {}
+
+Olo Settings Backup
+Olo 设置备份
+
+PDF Document
+PDF 文档
+
+Spreadsheet
+电子表格
+
+Word Document
+Word 文档
+
+{} free
+可用 {}
+
+About Olo Agent Armada
+关于 Olo Agent Armada
+
+Active Projects Only
+仅活跃项目
+
+Advanced
+高级
+
+Back in Folder
+在文件夹中后退
+
+Change Harness or Model
+更换程序或模型
+
+Choose Attachment to Remove
+选择要移除的附件
+
+Choose Attachment to Remove…
+选择要移除的附件…
+
+Choose Host
+选择主机
+
+Choose Host…
+选择主机…
+
+Choose Leads
+选择负责人
+
+Collapse Needs You
+折叠待处理项
+
+Collapse Group
+折叠组
+
+Colors…
+颜色…
+
+Effort…
+推理强度…
+
+Expand Needs You
+展开待处理项
+
+Expand or Collapse Needs You
+展开或折叠待处理项
+
+Filter History
+筛选历史记录
+
+Filter Options
+筛选选项
+
+Filter Options…
+筛选选项…
+
+Find Agents
+查找智能体
+
+Focus Agent Tree
+聚焦智能体树
+
+Focus Main View
+聚焦主视图
+
+Forward in Folder
+在文件夹中前进
+
+Import from Passwords
+从 Passwords 导入
+
+Load Earlier Runs
+加载更早的运行记录
+
+New Terminal in Folder
+在文件夹中新建终端
+
+New…
+新建…
+
+Next Lead
+下一位负责人
+
+Open Screen
+打开屏幕
+
+Play or Pause
+播放或暂停
+
+Previous Lead
+上一位负责人
+
+Project Folder
+项目文件夹
+
+Refresh Folder
+刷新文件夹
+
+Search History
+搜索历史记录
+
+Section 1
+分区 1
+
+Section 2
+分区 2
+
+Section 3
+分区 3
+
+Section 4
+分区 4
+
+Send Key…
+发送按键…
+
+Set Up New Host
+设置新主机
+
+Set Up This Host Again
+重新设置此主机
+
+Show All Runs
+显示全部记录
+
+Show or Hide Runs
+显示或隐藏运行记录
+
+Stop Auto Answer
+停止自动回答
+
+Switch Project
+切换项目
+
+Waiting on You
+等待您的操作
+
+Who’s Here…
+谁在这里…
+
+With Open Requests
+有待处理请求
+
+Clear Agent Filters
+清除智能体筛选条件
+
+Clear History Filters
+清除历史记录筛选条件
+
+Clear Job Filters
+清除作业筛选条件
+
+Clear Screen Filters
+清除屏幕筛选条件
+
+Show Stopped Agents
+显示已停止的智能体
+
+Show Stopped Screens
+显示已停止的屏幕
+
+Show Available Runs
+显示可用记录
+
+Playback Speed…
+播放速度…
+
+Search History…
+搜索历史记录…
+
+Filter History…
+筛选历史记录…
+
+Agent Screens isn’t installed.
+未安装“智能体屏幕”。
+
+Couldn’t move to an agent screen
+无法移到智能体屏幕
+
+Group All Windows
+将所有窗口分组
+
+Ungroup All Windows
+取消所有窗口的分组
+
+{} couldn’t find that window.
+{} 找不到该窗口。
+
+{} can’t move one window on its own. Move all its windows together.
+{} 无法单独移动一个窗口。请一起移动它的所有窗口。
+
+A copy of {} couldn’t start on the other screen.
+无法在另一块屏幕上启动 {} 的副本。
+
+{} stays on this desktop.
+{} 会留在此桌面上。
+
+{} stays on this desktop. Move its windows one at a time.
+{} 会留在此桌面上。请逐个移动它的窗口。
+
+{} couldn’t restart on the other screen.
+无法在另一块屏幕上重新启动 {}。
+
+This app
+此应用
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} 目前无法移动。请退出应用，再从 Deskbar 重新打开。
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} 没有响应。请重试，或退出应用后重新打开。
+
+Agent Screens couldn’t tell which app that window belongs to.
+智能体屏幕无法确定该窗口属于哪个应用。
+
+{} refused the move and gave no reason.
+{} 拒绝了移动请求，未说明原因。
+
+{} needs a restart. After that you can move the window on its own.
+{} 需要重新启动。之后就可以单独移动窗口。
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} 已发送到智能体屏幕，但尚未在那里打开窗口。
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} 已发送到桌面，但尚未在那里打开窗口。
+
+Some windows stayed on the agent screen.
+部分窗口仍在智能体屏幕上。
+
+The windows couldn’t be moved.
+无法移动窗口。
+
+Account Details
+账户详情
+
+Actions…
+操作…
+
+Archive or Unarchive Activity
+归档或取消归档活动
+
+Archive or Unarchive Jobs
+归档或取消归档作业
+
+Choose Fleet Destination
+选择舰队目标
+
+Choose Fleet Destination…
+选择舰队目标…
+
+Collapse or Expand Pin
+折叠或展开置顶项
+
+Copy Block
+复制块
+
+Focus Menu Bar
+聚焦菜单栏
+
+Focus Pin Controls
+聚焦置顶项控件
+
+Install Token Manager
+安装 Token Manager
+
+Install or Customize Program
+安装或自定义程序
+
+Its Own Sign-In
+其自己的登录
+
+Open Activity File
+打开活动文件
+
+Open Picture
+打开图片
+
+Open Pin File
+打开置顶项文件
+
+Open Selected Activity
+打开所选活动
+
+Program…
+程序…
+
+Remove Files…
+移除文件…
+
+Review Notice
+查看通知
+
+Review Notice…
+查看通知…
+
+Save Activity File
+保存活动文件
+
+Save All Activity Files
+保存所有活动文件
+
+Save All Pin Files
+保存置顶项的所有文件
+
+Save Log As
+将日志存储为
+
+Save Pin File
+保存置顶项文件
+
+Scope…
+范围…
+
+Share Until Tomorrow
+共享到明天
+
+Share Until…
+共享到…
+
+Share for 1 Hour
+共享 1 小时
+
+Share for 15 Minutes
+共享 15 分钟
+
+Share for 4 Hours
+共享 4 小时
+
+Share…
+共享…
+
+Show Activity File in Folder
+在文件夹中显示活动文件
+
+Show Holder
+显示持有者
+
+Show Output
+显示输出
+
+Show Pin File in Folder
+在文件夹中显示置顶项文件
+
+Show Selected Items
+显示所选项目
+
+Sign In to Program
+登录程序
+
+Sign-In Mode
+登录模式
+
+Sign-In Mode…
+登录模式…
+
+Sort by Column
+按列排序
+
+Sort by Column…
+按列排序…
+
+Start Token Manager
+启动 Token Manager
+
+Stop Forwarding
+停止转发
+
+Stop Installing
+停止安装
+
+Try Installing Again…
+重试安装…
+
+Retry Account Change
+重试切换账户
+
+Collapse Pin
+折叠固定项
+
+Expand Pin
+展开固定项
+
+Collapse Section
+折叠节
+
+Expand Section
+展开节
+
+Save All Files
+保存所有文件
+
+Open File
+打开文件
+
+Show File in Folder
+在文件夹中显示文件
+
+Account Details…
+账户详情…
+
+Stop Agents and Jobs…
+停止智能体和作业…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Olo 的设置文件夹和状态文件夹指向同一位置（{}），备份无法区分它们的文件。未读取或写入任何文件。
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Olo 的设置文件夹和状态文件夹重叠（{} 位于 {} 内），备份无法区分它们的文件。未读取或写入任何文件。
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+两个路径指向同一个受保护的文件或文件夹（{} 与 {} 相同），备份无法区分它们。未写入任何内容。
+
+“{}” can’t be saved here with its styles.
+无法在此处保留“{}”的样式并保存。
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+此磁盘无法保存文档的字体、颜色和图片，因此未保存任何内容。要保留它们，请选择 文件 ▸ 导出 以使用 OpenDocument 等格式，或将文档保存到另一块磁盘。
+
+The styles of “{}” couldn’t be read.
+无法读取“{}”的样式。
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+这些样式不完整或已损坏，因此文档以纯文本显示且无法在此处修改。要继续编辑，请选择 文件 ▸ 另存为… 并保存一份副本。
+
+Styles unreadable
+样式无法读取
+
+Browser couldn’t save the change for this site.
+Browser 无法保存对此网站的更改。
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser 仍在更改网站列表。该网站仍留在列表中。请稍后重试。
+
+Preferences couldn’t remove this site.
+偏好设置无法移除此网站。
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+偏好设置或另一个 Browser 副本仍在更改网站列表。该网站保持原样。请稍后重试。
+
+The site list couldn’t be written to disk. The site stays as it was.
+无法将网站列表写入磁盘。该网站保持原样。
+
+The site list couldn’t be written to disk. The site stays in the list.
+无法将网站列表写入磁盘。该网站仍留在列表中。
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+备份无法先保存“{}”的副本。由于无法撤销此次导入，未作任何更改。
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+登录密钥环：未导入此备份中属于密钥环本身的文件，因此这台电脑的登录密钥环保持不变。使用密码加密的备份仍会通过密钥环导入 Olo 自身的密码和登录信息。
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}：备份无法先从登录密钥环保存副本。由于无法撤销此次导入，未作任何更改。
+
+Another import is already running. Wait for it to finish, then try again.
+另一个导入正在运行。请等待其完成后再重试。
+
+Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Token Manager：本地缺少相关文件时，备份无法撤销替换此计算机密钥的操作。未作任何更改。请先恢复本地文件，或取消勾选 Token Manager。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}：写入登录密钥环失败，且备份无法确认该值是否已更改。请导入“{}”以恢复原有内容。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}：写入登录密钥环失败，且备份无法确认该值是否已保存。请在登录密钥环响应后重新导入备份。
+
+Tokens
+令牌
+
+Token Manager: left as it is here.
+Token Manager：已保留原状。
+
+Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).
+Token Manager：无法将密钥存入登录密钥环（{}），因此已保留原状。
+
+Token Manager: “{}” couldn’t be written: {}
+Token Manager：无法写入“{}”：{}
+
+Token Manager: “{}” couldn’t be taken away: {}
+Token Manager：无法移除“{}”：{}
+
+This sign-in belongs to Token Manager and won’t disturb your other sessions.
+此登录属于 Token Manager，不会影响你的其他会话。
+
+This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+此登录属于 {} 上的 Token Manager，不会影响你的其他会话。
+
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit 当时仍在读取或保存文档，因此未能保存副本。
+
+The document closed before the copy could be saved.
+在保存副本之前，文档已关闭。
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+未能读取文档文件，因此未能保存副本。
+
+The document’s file couldn’t be read, so nothing was exported.
+未能读取文档文件，因此未导出任何内容。
+
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit 当时仍在读取文档，或文档窗口已关闭，因此未导出任何内容。
+
+Import stopped part-way
+导入中途停止
+
+Import stopped part-way.
+导入中途停止。
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+备份写入 Token Manager 的文件期间，登录密钥环中 Token Manager 的密钥发生了变化。
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+备份写入 Token Manager 的文件后，登录密钥环中缺少 Token Manager 的密钥。
+
+Token Manager’s accounts here are the backup’s.
+这里的 Token Manager 的账户 来自该备份。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+这里的 Token Manager 的 Antigravity 账户和“永不使用用量额度”选项 来自该备份。
+
+Token Manager’s key in the login keyring here is the backup’s.
+这里的 登录密钥环中 Token Manager 的密钥 来自该备份。
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+这里的 Token Manager 的账户、Antigravity 账户和“永不使用用量额度”选项 来自该备份。
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+这里的 Token Manager 的账户和登录密钥环中的密钥 来自该备份。
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+这里的 Token Manager 的 Antigravity 账户、“永不使用用量额度”选项和登录密钥环中的密钥 来自该备份。
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+这里的 Token Manager 的账户、Antigravity 账户、“永不使用用量额度”选项和登录密钥环中的密钥 来自该备份。
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+备份未能确认 Token Manager 的密钥是否已保存。
+
+Token Manager’s accounts aren’t here, and the backup has none.
+此处没有 Token Manager 的账户，且该备份中也没有。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+此处没有 Token Manager 的 Antigravity 账户和“永不使用用量额度”选项，且该备份中也没有。
+
+Token Manager’s accounts are missing.
+缺少 Token Manager 的账户。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+缺少 Token Manager 的 Antigravity 账户和“永不使用用量额度”选项。
+
+Token Manager’s key is missing from the login keyring.
+登录密钥环中缺少 Token Manager 的密钥。
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+缺少 Token Manager 的账户、Antigravity 账户和“永不使用用量额度”选项。
+
+Token Manager’s accounts and its key in the login keyring are missing.
+缺少 Token Manager 的账户和登录密钥环中的密钥。
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+缺少 Token Manager 的 Antigravity 账户、“永不使用用量额度”选项和登录密钥环中的密钥。
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+缺少 Token Manager 的账户、Antigravity 账户、“永不使用用量额度”选项和登录密钥环中的密钥。
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+备份读取到 Token Manager 的账户 既不属于此电脑也不属于该备份，因此保留了原状。
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+备份读取到 Token Manager 的 Antigravity 账户和“永不使用用量额度”选项 既不属于此电脑也不属于该备份，因此保留了原状。
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+备份读取到 登录密钥环中 Token Manager 的密钥 既不属于此电脑也不属于该备份，因此保留了原状。
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+备份读取到 Token Manager 的账户、Antigravity 账户和“永不使用用量额度”选项 既不属于此电脑也不属于该备份，因此保留了原状。
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+备份读取到 Token Manager 的账户和登录密钥环中的密钥 既不属于此电脑也不属于该备份，因此保留了原状。
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+备份读取到 Token Manager 的 Antigravity 账户、“永不使用用量额度”选项和登录密钥环中的密钥 既不属于此电脑也不属于该备份，因此保留了原状。
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+备份读取到 Token Manager 的账户、Antigravity 账户、“永不使用用量额度”选项和登录密钥环中的密钥 既不属于此电脑也不属于该备份，因此保留了原状。
+
+Backup couldn’t check Token Manager’s accounts.
+备份未能检查 Token Manager 的账户。
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+备份未能检查 Token Manager 的 Antigravity 账户和“永不使用用量额度”选项。
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+备份未能检查 登录密钥环中 Token Manager 的密钥。
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+备份未能检查 Token Manager 的账户、Antigravity 账户和“永不使用用量额度”选项。
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+备份未能检查 Token Manager 的账户和登录密钥环中的密钥。
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+备份未能检查 Token Manager 的 Antigravity 账户、“永不使用用量额度”选项和登录密钥环中的密钥。
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+备份未能检查 Token Manager 的账户、Antigravity 账户、“永不使用用量额度”选项和登录密钥环中的密钥。
+
+The rest of Token Manager is as it was.
+Token Manager 的其余部分保持原状。
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager 无法用另一套密钥打开账户。
+
+Token Manager’s saved Antigravity accounts came in paused.
+Token Manager 中保存的 Antigravity 账户导入后处于暂停状态。
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager 下次打开账户时会将其暂停。请在 Token Manager 中启用。
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager 下次打开时会暂停保存的 Antigravity 账户。
+
+1 of the backup’s files was already written here.
+备份中有 1 个文件已写入此处。
+
+{} of the backup’s files were already written here.
+备份中有 {} 个文件已写入此处。
+
+It was new here.
+它是这里新增的文件。
+
+All of them were new here.
+它们全都是这里新增的文件。
+
+1 of them was new here.
+其中 1 个是这里新增的。
+
+{} of them were new here.
+其中 {} 个是这里新增的。
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+备份中的桌面设置已保存到磁盘，但正在运行的桌面可能会用自己的设置将其覆盖。
+
+A backup made before the import is saved in “{}”.
+导入前创建的备份已保存在“{}”中。
+
+Import it to put Token Manager back as it was.
+导入该文件可将 Token Manager 恢复原状。
+
+Import it to put back the file that was replaced.
+导入该文件可恢复被替换的文件。
+
+Import it to put back the {} files that were replaced.
+导入该文件可恢复被替换的 {} 个文件。
+
+Import it to put back Token Manager and the file that was replaced.
+导入该文件可恢复 Token Manager 和被替换的文件。
+
+Import it to put back Token Manager and the {} files that were replaced.
+导入该文件可恢复 Token Manager 和被替换的 {} 个文件。
+
+The file that was new here stays.
+此处新增的文件会保留。
+
+The files that were new here stay.
+此处新增的文件会保留。
+
+Import “{}” again once the file can be written.
+待文件可写入后，请再次导入“{}”。
+
+Import “{}” again once the file can be removed.
+待文件可移除后，请再次导入“{}”。
+
+Import “{}” again once the login keyring answers.
+请在登录密钥环响应后再次导入“{}”。
+
+Or import “{}” again once the file can be written.
+或者待文件可写入后，再次导入“{}”。
+
+Or import “{}” again once the file can be removed.
+或者待文件可移除后，再次导入“{}”。
+
+Or import “{}” again once the login keyring answers.
+或者在登录密钥环响应后再次导入“{}”。
+
+Import “{}” again.
+请再次导入“{}”。
+
+Or import “{}” again.
+或者再次导入“{}”。
+
+Backup couldn’t lock Token Manager’s files: {}
+备份未能锁定 Token Manager 的文件：{}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager：“{}”不是备份可读取的普通文件。
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+备份运行时 Token Manager 的文件发生了变化。请再次导入该备份。
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager：检查时登录密钥环中已有该备份的密钥，因此此处保持原状。
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager：检查时登录密钥环中存有不同的密钥，因此此处保持原状。
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager：检查时登录密钥环中已没有原先的密钥，因此此处保持原状。
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager：无法读取登录密钥环，因此此处保持原状。
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+备份写入 Token Manager 的文件后，无法读取登录密钥环。
+
+The login keyring reported an error while saving Token Manager’s key.
+保存 Token Manager 的密钥时登录密钥环报告了错误。
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+正在运行的 Token Manager 下次会重新加载文件而不是保存。自上次保存以来续签的账户可能需要重新登录。
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+备份无法检查 Token Manager 是会暂停账户，还是会要求重新登录账户。
+
+Import it to put back Token Manager’s files and key.
+导入该文件可恢复 Token Manager 的文件和密钥。
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager 下次打开时仍可能会暂停账户。届时请在其中重新启用。
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager 下次打开时仍可能会暂停保存的 Antigravity 账户。
+
+The login keyring isn’t running.
+登录密钥环未运行。
+
+The login keyring is locked.
+登录密钥环已锁定。
+
+The login keyring didn’t answer.
+登录密钥环未响应。
+
+There is no login keyring.
+没有登录密钥环。
+
+The login keyring reported an error.
+登录密钥环报告了错误。
+
+Backup couldn’t read your passwords and sign-ins. {}
+备份无法读取您的密码和登录信息。{}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}：无法保存。{} 请在登录密钥环准备就绪后再次导入该备份。

@@ -1567,7 +1567,7 @@ pub struct QueuedNotification {
     pub urgent: bool,
 }
 
-/// One provider account inside the remote host's Token Pool.
+/// One provider account inside the remote host's Token Manager.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PoolAccountInfo {
     pub id: String,
@@ -1592,7 +1592,7 @@ pub struct PoolAccountInfo {
     pub last_error: Option<String>,
 }
 
-/// Snapshot of the remote host's Token Pool state for management UI and `oa pool`.
+/// Snapshot of the remote host's Token Manager state for management UI and `oa pool`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PoolStatus {
     pub running: bool,
@@ -1635,7 +1635,7 @@ pub struct RemoteScreenInfo {
     pub tree_id: Option<String>,
 }
 
-/// Host Antigravity (`agy`) direct sign-in status (outside Token Pool; never exposes raw OAuth tokens).
+/// Host Antigravity (`agy`) direct sign-in status (outside Token Manager; never exposes raw OAuth tokens).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgyAuthStatus {
     pub cli_available: bool,
@@ -1701,7 +1701,7 @@ pub enum QuotaIssue {
     Unavailable,
 }
 
-/// Per-harness provider configuration on the host (Token Pool toggle + direct host sign-in state).
+/// Per-harness provider configuration on the host (Token Manager toggle + direct host sign-in state).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderConfigInfo {
     pub cli: crate::CliKind,

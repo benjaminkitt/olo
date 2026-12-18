@@ -117,7 +117,7 @@ pub enum SetupMode {
     /// Dedicated isolated Linux account (`olo-agent-armada`) with system systemd unit.
     DedicatedUser,
     /// Reuse the login/local user in place with a lingering systemd user unit
-    /// (preserves existing repos, CLIs, SSH keys, and Token Pool without touching Olo Rex).
+    /// (preserves existing repos, CLIs, SSH keys, and Token Manager without touching Olo Rex).
     LoginUser,
 }
 
@@ -260,7 +260,7 @@ pub struct HostProbe {
     /// regular file (a FIFO), or longer than [`KEYS_MOST`]. Set Up then can't add the key.
     pub dedicated_keys_unread: bool,
     /// The dedicated account's own services run with nobody signed in to it (systemd
-    /// lingering): what keeps its Token Pool serving its agents.
+    /// lingering): what keeps its Token Manager serving its agents.
     pub dedicated_linger: bool,
     pub quic_wrapper_ready: bool,
     pub linger_enabled: bool,
@@ -305,7 +305,7 @@ pub struct HostProbe {
     /// Highest release name reported by an installed `olo-rex-link` helper's `screen --protocol`,
     /// if any.
     pub helper_release: Option<String>,
-    /// What the probe found of the target account's Token Pool (`~/.local/share/olo/pool`).
+    /// What the probe found of the target account's Token Manager (`~/.local/share/olo/pool`).
     pub host_pool: HostPoolProbe,
     /// The host's limits on open files and file watches, as found ([`LimitsProbe`]).
     pub limits: LimitsProbe,
@@ -398,7 +398,7 @@ impl AgentScreensDesktop {
     }
 }
 
-/// What the probe found of the account's Token Pool (`~/.local/share/olo/pool/olo-pool-host`).
+/// What the probe found of the account's Token Manager (`~/.local/share/olo/pool/olo-pool-host`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostPoolProbe {
     pub installed: bool,
@@ -1094,7 +1094,7 @@ pub enum StepAction {
         as_dedicated: bool,
         arch: String,
     },
-    /// Update an already-installed Token Pool (`~/.local/share/olo/pool/olo-pool-host`) to
+    /// Update an already-installed Token Manager (`~/.local/share/olo/pool/olo-pool-host`) to
     /// the carried build using safe in-place handover (`{"do":"upgrade"}`), never stopping or
     /// restarting a running pool on handover error or deferral, and keeping all accounts and
     /// sign-ins intact.
@@ -1146,7 +1146,7 @@ pub struct SetupSuccess {
     pub limits: Option<LimitsDone>,
     /// Running screens that held the Agent Screens update (never interrupted; auto-updates when they stop).
     pub screens_held: Vec<String>,
-    /// Non-fatal deferred notes for pieces left running (for example Token Pool with in-flight requests).
+    /// Non-fatal deferred notes for pieces left running (for example Token Manager with in-flight requests).
     pub deferred_notes: Vec<String>,
 }
 
@@ -1485,8 +1485,8 @@ pub(crate) fn plan_setup_for_release(
         });
     }
 
-    // 5c. Keep an already-installed Token Pool in step with this build using zero-downtime
-    //     in-place handover (`{"do":"upgrade"}`). Never installs Token Pool on a host that
+    // 5c. Keep an already-installed Token Manager in step with this build using zero-downtime
+    //     in-place handover (`{"do":"upgrade"}`). Never installs Token Manager on a host that
     //     does not have it, never downgrades a newer release pool, and preserves all accounts,
     //     sign-ins, and settings.
     let pool_needs_update = probe.host_pool.installed
@@ -1503,24 +1503,24 @@ pub(crate) fn plan_setup_for_release(
         };
         let detail = match (&probe.host_pool.release, &target_label) {
             (Some(from), Some(to)) if from != to => olo_kit::tr!(
-                "Updates Token Pool on this host ({} \u{2192} {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.",
+                "Updates Token Manager on this host ({} \u{2192} {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.",
                 from,
                 to,
                 target_user
             ),
             (None, Some(to)) => olo_kit::tr!(
-                "Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.",
+                "Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.",
                 to,
                 target_user
             ),
             _ => olo_kit::tr!(
-                "Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.",
+                "Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.",
                 target_user
             ),
         };
         steps.push(SetupStep {
             id: "update-token-pool",
-            title: olo_kit::words::tr("Update Token Pool").into(),
+            title: olo_kit::words::tr("Update Token Manager").into(),
             detail,
             needs_root: as_dedicated,
             preview_cmd: render_step_script(&action, probe.is_local, true),
@@ -3331,7 +3331,7 @@ pub fn execute_setup(
             }
         }
         // Running screens holding `UpdateAgentScreens` (exit 4 / `"held":[...]`) or in-flight
-        // Token Pool requests deferring handover (exit 6 / `"Deferred:"`) leave the running
+        // Token Manager requests deferring handover (exit 6 / `"Deferred:"`) leave the running
         // service untouched rather than failing the completed daemon upgrade: surface the exact
         // reason once on the Done page so the user knows what waits.
         let ran = match ran {
@@ -3345,7 +3345,7 @@ pub fn execute_setup(
                 Ok(())
             }
             Err((ref reason, ref output)) if matches!(step.action, StepAction::UpdateTokenPool { .. }) && (output.contains("Deferred:") || reason.contains("status 6")) => {
-                let note = olo_kit::words::tr("Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.").to_owned();
+                let note = olo_kit::words::tr("Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.").to_owned();
                 on_progress(SetupProgress::OutputLine { line: note.clone() });
                 deferred_notes.push(note);
                 Ok(())
@@ -3829,7 +3829,7 @@ pub fn render_step_script(action: &StepAction, is_local: bool, preview: bool) ->
                 cmds.push("set -eu".to_owned());
             }
             cmds.push(format!("id -u '{u}' >/dev/null 2>&1 \\\n  || useradd -m -d '/home/{u}' -s /bin/bash '{u}'"));
-            // (Its own services, the Token Pool's among them, and its agents' daemon run with
+            // (Its own services, Token Manager's among them, and its agents' daemon run with
             // nobody signed in to it; checked, since the daemon's agents live by it.)
             cmds.push(if preview { format!("loginctl enable-linger '{u}'") } else { linger_on_script(user, SYSTEMD_BOOTED, LINGER_DIR) });
             cmds.push(mend_local_sh(user));
@@ -4256,7 +4256,7 @@ t=\".local/share/olo/pool/.new.$$\"\n\
 trap 'rm -f \"$t\"' EXIT\n\
 cp -- \"$1\" \"$t\"\n\
 chmod 0755 \"$t\"\n\
-if ! \"$t\" --version >/dev/null 2>&1; then echo 'The Token Pool binary does not run on this host' >&2; exit 4; fi\n\
+if ! \"$t\" --version >/dev/null 2>&1; then echo 'Token Manager binary does not run on this host' >&2; exit 4; fi\n\
 {check}\n\
 mv -f \"$t\" \".local/share/olo/pool/{prog_q}\"\n\
 {handover}\n\
@@ -4265,7 +4265,7 @@ find .local/share/olo/pool -type f -name 'olo-pool-host-*' ! -name '{prog_q}' -m
             if *as_dedicated {
                 let mut cmds = Vec::new();
                 if preview {
-                    cmds.push("# Upload Token Pool into a private temporary folder, verify SHA-256, and hand over in place as the account".into());
+                    cmds.push("# Upload Token Manager into a private temporary folder, verify SHA-256, and hand over in place as the account".into());
                 } else {
                     cmds.push("set -eu".into());
                 }
@@ -4289,7 +4289,7 @@ find .local/share/olo/pool -type f -name 'olo-pool-host-*' ! -name '{prog_q}' -m
             } else {
                 let mut cmds = Vec::new();
                 if preview {
-                    cmds.push("# Upload Token Pool into a private temporary folder, verify SHA-256, and hand over in place".into());
+                    cmds.push("# Upload Token Manager into a private temporary folder, verify SHA-256, and hand over in place".into());
                 } else {
                     cmds.push("set -eu".into());
                 }
@@ -4406,17 +4406,17 @@ fn run_step(runner: &Runner, probe: &HostProbe, action: &StepAction, sudo_pw: Op
     if let StepAction::UpdateTokenPool { arch, .. } = action {
         let Some(bytes) = olo_pool_ui::host_builds::for_machine(arch) else {
             return Err((
-                olo_kit::tr!("This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).", arch),
+                olo_kit::tr!("This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).", arch),
                 String::new(),
             ));
         };
-        emit(olo_kit::words::tr("Uploading Token Pool…"));
+        emit(olo_kit::words::tr("Uploading Token Manager…"));
         let mut h = Sha256::new();
         h.update(bytes);
         let sha: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         let up = runner
             .exec(&pool_upload_script(), Some(bytes), Duration::from_secs(120), |_| {})
-            .map_err(|e| (olo_kit::words::tr("Uploading Token Pool failed.").into(), olo_kit::words::of_said(&e)))?;
+            .map_err(|e| (olo_kit::words::tr("Uploading Token Manager failed.").into(), olo_kit::words::of_said(&e)))?;
         let printed = up.stdout.clone();
         check_ok(up)?;
         script = update_pool_from_upload(&printed, &sha, bytes.len() as u64, &script)
@@ -4433,7 +4433,7 @@ fn run_step(runner: &Runner, probe: &HostProbe, action: &StepAction, sudo_pw: Op
         // (podman and what it needs: some 100 MB on a host with none.)
         StepAction::LetRunContainers { .. } => Duration::from_secs(600),
         StepAction::InstallBinaryFromRelease { .. } | StepAction::InstallShell { .. } => Duration::from_secs(180),
-        // (Token Pool handover waits up to 30 s for any in-flight reset claim plus startup.)
+        // (Token Manager handover waits up to 30 s for any in-flight reset claim plus startup.)
         StepAction::UpdateTokenPool { .. } => Duration::from_secs(120),
         StepAction::UpdateHelper { .. } => Duration::from_secs(60),
         StepAction::InstallDedicatedService { .. } | StepAction::InstallLoginUserService { .. } | StepAction::VerifyDaemon { .. } => DAEMON_STEP_HANG_GUARD,
@@ -5020,7 +5020,7 @@ pub fn plan_deprovision(probe: &DeprovisionProbe, req: &DeprovisionRequest) -> R
         steps.push(DeprovisionStep {
             id: "disable-dedicated-linger",
             title: olo_kit::words::tr("Restore systemd lingering to off for olo-agent-armada").into(),
-            detail: olo_kit::words::tr("Set-up turned lingering on for the agents\u{2019} account, which is kept; turning it back off restores the original state, unless Olo\u{00a0}Rex or the Token Pool runs as that account.").into(),
+            detail: olo_kit::words::tr("Set-up turned lingering on for the agents\u{2019} account, which is kept; turning it back off restores the original state, unless Olo\u{00a0}Rex or Token Manager runs as that account.").into(),
             needs_root: true,
             preview_cmd: render_deprovision_script(&action, true),
             action,
@@ -5386,13 +5386,13 @@ pub fn render_deprovision_script(action: &DeprovisionAction, preview: bool) -> S
             cmds.push("systemctl --user reset-failed olo-armadad.service \\\n  2>/dev/null || true".into());
             cmds.join("\n")
         }
-        // (Kept where Olo Rex's or the Token Pool's own services run as the account, which
+        // (Kept where Olo Rex's or Token Manager's own services run as the account, which
         // live by it, as the login's is where its probe finds Rex: asked as the step runs, as
         // root, of that account's own services.)
         DeprovisionAction::DisableUserLinger { user } => {
             let u = sh_escape(user);
             format!(
-                "if systemctl --user -M '{u}@' is-active rex.service olo-pool.service >/dev/null 2>&1; then\n  echo 'Lingering kept: Olo Rex or the Token Pool runs as this account.'\nelse\n  loginctl disable-linger '{u}'\nfi"
+                "if systemctl --user -M '{u}@' is-active rex.service olo-pool.service >/dev/null 2>&1; then\n  echo 'Lingering kept: Olo Rex or Token Manager runs as this account.'\nelse\n  loginctl disable-linger '{u}'\nfi"
             )
         }
         DeprovisionAction::DisablePodmanSocket { user, .. } => {
@@ -5502,7 +5502,7 @@ fi"##
                 cmds.push(format!("daemon_user='{u}'"));
                 cmds.push(include_str!("vault_remove.sh").into());
             }
-            // (Its lingering first: its own services, its Token Pool among them, end with it.)
+            // (Its lingering first: its own services, its Token Manager among them, end with it.)
             cmds.push(format!("loginctl disable-linger '{u}' 2>/dev/null || true"));
             cmds.push(format!("pkill -TERM -u '{u}' 2>/dev/null || true"));
             cmds.push("sleep 0.5".into());
@@ -6456,7 +6456,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         assert!(!planned(AgentsSudo::SetUps, true, SetupMode::LoginUser));
     }
 
-    /// Host piece steps ("Update Olo host helper", "Update Token Pool", "Update Agent Screens")
+    /// Host piece steps ("Update Olo host helper", "Update Token Manager", "Update Agent Screens")
     /// follow release `X` when installed and behind, pass `--tag X --no-chrome` (never `--under-screens`
     /// and never `latest` on release builds), and are never planned for absent or current pieces.
     #[test]
@@ -6551,7 +6551,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             let s_idx = behind.iter().position(|s| s.id == "update-agent-screens").expect("screens step planned");
             assert!(h_idx < s_idx, "helper must be installed before UpdateAgentScreens runs it");
             let pool_step = &behind[p_idx];
-            assert_eq!(pool_step.title, "Update Token Pool");
+            assert_eq!(pool_step.title, "Update Token Manager");
             assert!(pool_step.detail.contains("v2026.12.07") && pool_step.detail.contains("v2026.12.10.3"), "{}", pool_step.detail);
             assert!(pool_step.preview_cmd.contains("{\"do\":\"upgrade\"}"), "pool step must hand over in place");
             assert!(!pool_step.preview_cmd.contains("{\"do\":\"stop\"}"), "pool step must never stop running pool");
@@ -6590,7 +6590,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             let req_newer = sample_req(remote(), mode);
             let newer_steps = plan_setup_for_release(&probe_newer, &req_newer, Some("v2026.12.10.3"), None, None, true).unwrap();
             assert!(!newer_steps.iter().any(|s| s.id == "update-helper"), "must never downgrade newer host helper");
-            assert!(!newer_steps.iter().any(|s| s.id == "update-token-pool"), "must never downgrade newer host token pool");
+            assert!(!newer_steps.iter().any(|s| s.id == "update-token-pool"), "must never downgrade a newer Token Manager on the host");
             assert!(!newer_steps.iter().any(|s| s.id == "update-agent-screens"), "must never downgrade newer host Agent Screens");
             // Where install-binary would replace a newer daemon with this older app's daemon, Confirm warns plainly.
             let warn = probe_newer.older_daemon_warning(&newer_steps, Some("v2026.12.10.3"));
@@ -7892,6 +7892,31 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         vm: bool,
     }
 
+    /// The platform of every test host and every image a test runs: a name shared with
+    /// another project can point at an image of another architecture, and a container of
+    /// it runs anyway, emulated (podman only warns, even told `--platform`).
+    const PLATFORM: &str = "linux/amd64";
+
+    /// TAG@DIGEST, TAG's pin in tools/image-pins.
+    fn pinned(tag: &str) -> String {
+        include_str!("../../../tools/image-pins")
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .find_map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
+                [t, digest] if t == tag => Some(format!("{t}@{digest}")),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("tools/image-pins has no pin for {tag}"))
+    }
+
+    /// What podman prints on stdout, where it succeeds; else all it said, stderr too.
+    /// (Read apart from stderr, where a warning would spoil an id or a platform.)
+    fn podman_stdout(args: &[&str]) -> Result<String, String> {
+        let out = Command::new("podman").args(args).stdin(Stdio::null()).output().expect("podman is needed for the live host tests");
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        if out.status.success() { Ok(stdout) } else { Err(format!("{}: {stdout}{}", out.status, String::from_utf8_lossy(&out.stderr))) }
+    }
+
     fn podman(args: &[&str], stdin: Option<&[u8]>) -> (bool, String) {
         let mut child = Command::new("podman")
             .args(args)
@@ -8116,13 +8141,24 @@ PROBE"#);
                 Image::Fedora => ("Containerfile", "localhost/olo-armada-host-test"),
                 Image::Debian12 => ("Containerfile.debian", "localhost/olo-armada-host-test-debian"),
             };
-            let (built, said) = podman(&["build", "-q", "--http-proxy=false", "-f", context.join(file).to_str().unwrap(), "-t", named, context.to_str().unwrap()], None);
-            assert!(built, "the test host's image did not build:\n{said}");
+            let said = podman_stdout(&["build", "-q", "--http-proxy=false", "--platform", PLATFORM, "-f", context.join(file).to_str().unwrap(), "-t", named, context.to_str().unwrap()])
+                .unwrap_or_else(|said| panic!("the test host's image did not build: {said}"));
+            // (Run by the id this build printed, once its metadata says PLATFORM: every
+            // checkout's tests build to this name, and another's build can point it elsewhere.)
+            let image = said
+                .lines()
+                .map(str::trim)
+                .rfind(|l| l.len() == 64 && l.bytes().all(|b| b.is_ascii_hexdigit()))
+                .unwrap_or_else(|| panic!("the test host's build printed no image id:\n{said}"))
+                .to_owned();
+            let platform = podman_stdout(&["image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", &image])
+                .unwrap_or_else(|said| panic!("the test host's image {image} has no platform podman can read: {said}"));
+            assert_eq!(platform.trim(), PLATFORM, "the test host's image {image} is not of {PLATFORM}");
 
             let dir = crate::test_dir::TestDir::new(tag);
             let key = dir.join("key");
             let unmask: &[&str] = if own_proc { &["--security-opt", "unmask=ALL"] } else { &[] };
-            let args = [&["--systemd=always", "-p", "127.0.0.1::22"][..], unmask, &[named]].concat();
+            let args = [&["--systemd=always", "-p", "127.0.0.1::22"][..], unmask, &["--platform", PLATFORM, "--pull=never", &image]].concat();
             let container = test_container::Container::start(dir.file_name().unwrap().to_str().unwrap(), &args);
             let name = container.id.clone();
             let mut host = Self { roads: None, _container: Some(container), name, port: 0, dir, known: Self::known_hosts(), login: "admin", key, vm: false };
@@ -10190,8 +10226,8 @@ chown -R {who}: .local .config .bashrc"
     /// host Set Up in login mode as its account, which signs in to bash, then fish, then tcsh.
     /// Each time, every road the app takes there: its connection by QUIC's bridge and by
     /// SSH's, each with the daemon's version; the line its typing goes on; a file read from
-    /// the home; Olo's helper for screens put there (sent on the command's input); the Token
-    /// Pool's program looked for. Once the app lets go of each, nothing of it is left running
+    /// the home; Olo's helper for screens put there (sent on the command's input); Token
+    /// Manager's program looked for. Once the app lets go of each, nothing of it is left running
     /// as the account (the lead's A: the shells a line is carried through end with it). (Each
     /// line went to the account's shell as written, and fish and tcsh read none of them.)
     #[test]
@@ -10312,9 +10348,9 @@ printf 'made-up words' > /home/{who}/greeting && chown {who}: /home/{who}/greeti
             }
             left("Olo's helper put", &mut failed);
             if let Err(e) = crate::transport::shell_runtime().block_on(olo_pool_ui::remote::probe(&shell_there)) {
-                failed.push(format!("the Token Pool's program looked for: {e}"));
+                failed.push(format!("Token Manager's program looked for: {e}"));
             }
-            left("the Token Pool's look", &mut failed);
+            left("Token Manager's look", &mut failed);
             drop((shell_there, conn));
             left("the connection by SSH", &mut failed);
             eprintln!("under {shell}: {}", if failed.is_empty() { "every road".to_owned() } else { failed.join("; ") });
@@ -10378,27 +10414,41 @@ printf 'made-up words' > /home/{who}/greeting && chown {who}: /home/{who}/greeti
         assert_eq!(recorded.installed_container_packages, missing, "the record names other packages than Set Up installed");
 
         // (Each run's words, to a log of its own: every step's exit, and what it was given.)
+        // (Alpine by its pin, pulled for PLATFORM and taken by its metadata: on another
+        // platform the log ends there with a failing step, as every step's failure is said,
+        // and nothing more is run.)
         let run = r#"name=$1
 dir=/home/olo-agent-armada/ctr
 log=$dir/$name.log
-img=docker.io/library/alpine:latest
+img=@ALPINE@
+platform=@PLATFORM@
 step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; [ $code = 0 ] || printf '%s\n' "$out" | tail -n 6 | sed 's/^/    /'; }
 {
   echo "CONTAINER_HOST=${CONTAINER_HOST:-none}"
-  step "run" podman run --rm $img true
+  step "pull" podman pull -q --platform $platform $img
+  found=$(podman image inspect --format '{{.Os}}/{{.Architecture}}' $img 2>/dev/null) || found=
+  if [ "$found" != "$platform" ]; then
+    echo "platform: exit 1"
+    echo "    $img is ${found:-not known}, not $platform"
+    echo "== end"
+    exit 1
+  fi
+  step "run" podman run --rm --platform $platform --pull=never $img true
   mkdir -p $dir/ctx-$name && printf 'FROM %s\nRUN echo %s > /made\n' $img $name > $dir/ctx-$name/Containerfile
-  step "build" podman build -q -t localhost/ctr-$(echo $name | tr A-Z a-z) $dir/ctx-$name
-  step "no network" podman run --rm --network none $img true
-  step "a memory limit" podman run --rm --memory 64m $img true
+  step "build" podman build -q --platform $platform -t localhost/ctr-$(echo $name | tr A-Z a-z) $dir/ctx-$name
+  step "no network" podman run --rm --platform $platform --pull=never --network none $img true
+  step "a memory limit" podman run --rm --platform $platform --pull=never --memory 64m $img true
   case $name in
-    A|B) step "left running" podman run -d --name keep-$name $img sleep 600 ;;
+    A|B) step "left running" podman run -d --platform $platform --pull=never --name keep-$name $img sleep 600 ;;
     C) step "stopped A's" podman stop -t 2 keep-A ;;
     S) step "stopped B's" podman stop -t 2 keep-B ;;
   esac
   echo "images: $(podman images --format '{{.Repository}}' 2>&1 | sort | tr '\n' ' ')"
   echo "== end"
 } > $log 2>&1
-"#;
+"#
+        .replace("@ALPINE@", &pinned("docker.io/library/alpine:latest"))
+        .replace("@PLATFORM@", PLATFORM);
         let (ok, out) = host.sh_in("mkdir -p /home/olo-agent-armada/ctr && cat > /home/olo-agent-armada/ctr/run.sh && chown -R olo-agent-armada: /home/olo-agent-armada/ctr", Some(run.as_bytes()));
         assert!(ok, "{out}");
         host.project("ctr");
@@ -10844,7 +10894,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
     }
 
     /// The removal's lingering step leaves an account's lingering on where Olo Rex's or the
-    /// Token Pool's own services run as it (they would end with its last login), and turns
+    /// Token Manager's own services run as it (they would end with its last login), and turns
     /// it off where none does. (The agents' account's, kept, was turned off whatever ran as
     /// it, where the login's was kept for Rex.)
     #[test]
@@ -10857,7 +10907,7 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
             let calls = fakes.calls();
             assert!(calls.iter().any(|c| c.starts_with("systemctl --user -M olo-agent-armada@ is-active rex.service olo-pool.service")), "{calls:?}");
             assert_eq!(calls.iter().any(|c| c == "loginctl disable-linger olo-agent-armada"), !kept, "Rex running: {kept}; {calls:?}");
-            assert_eq!(String::from_utf8_lossy(&out.stdout).contains("Lingering kept: Olo Rex or the Token Pool runs as this account."), kept);
+            assert_eq!(String::from_utf8_lossy(&out.stdout).contains("Lingering kept: Olo Rex or Token Manager runs as this account."), kept);
         }
     }
 

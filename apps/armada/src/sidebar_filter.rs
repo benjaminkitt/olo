@@ -30,6 +30,16 @@ pub(crate) const SIDEBAR_KEYS: &[&str] = &["state", "harness", "tag"];
 /// Width reserved for the disclosure latch at the start of rows that have children.
 pub(crate) const LATCH_W: f32 = 14.0;
 
+/// Where a tree row's first column starts from the list's left edge: a
+/// latch or a state mark there is centred where a page's icon is in the
+/// kit's sidebar rows over the tree (a 16 point icon from the window's
+/// inset), and the name beside a mark starts where a page's name does.
+pub(crate) const TREE_INSET: f32 = m::WINDOW_INSET + 3.0;
+/// From a column's start to the centre of the latch or mark in it.
+pub(crate) const TREE_MARK: f32 = 5.0;
+/// From a column's start to the words beside its mark.
+pub(crate) const TREE_TEXT: f32 = 19.0;
+
 /// Width of the compact Filter menu button beside the search field.
 const FILTER_BTN_W: f32 = 32.0;
 
@@ -856,9 +866,6 @@ pub(crate) fn filter_row(
 
     let on_toggle_stopped = Rc::new(on_toggle_stopped);
     let on_set_query = Rc::new(on_set_query);
-    let query_click = query_text.clone();
-    let facets_click = facets.clone();
-
     let btn = control(SharedString::from(format!("{id}-filter")), FILTER_BTN_W, m::CONTROL_HEIGHT, move |g, r, s| {
         let p = theme::palette();
         let base = if active { olo_theme::mix(p.keyboard_navigation, p.menu_background, 0.82) } else { p.menu_background };
@@ -910,19 +917,16 @@ pub(crate) fn filter_row(
     .agent_value("ComboBox", "Filter", summary)
     .on_click(move |_, cx| {
         let anchor = cx.listener_bounds();
-        let popup = build_filter_menu(&query_click, &facets_click, show_stopped, stopped_count);
-        let query_cmd = query_click.clone();
-        let facets_cmd = facets_click.clone();
         let on_toggle = on_toggle_stopped.clone();
         let on_query = on_set_query.clone();
-        menu::popup(cx, popup, anchor, Corner::BottomLeft, move |cmd, wcx| {
-            if let Some(choice) = apply_filter_menu_command(cmd, &query_cmd, &facets_cmd) {
-                match choice {
-                    FilterChoice::ToggleStopped => on_toggle(wcx),
-                    FilterChoice::SetQuery(next) => on_query(next, wcx),
-                }
-            }
+        open_filter(cx, anchor, false, query_text.clone(), facets.clone(), show_stopped, stopped_count, move |choice, cx| match choice {
+            FilterChoice::ToggleStopped => on_toggle(cx),
+            FilterChoice::SetQuery(next) => on_query(next, cx),
         });
+    })
+    .into_element()
+    .on_bounds_changed(move |bounds, cx| {
+        cx.window_state::<Anchors>().0[usize::from(id == "screens")] = Some(*bounds);
     });
 
     // `SearchField` intercepts `down` in `capture_key_down` while its suggestion list is open;
@@ -939,6 +943,53 @@ pub(crate) fn filter_row(
         .child(search);
 
     div().flex().flex_row().items_center().gap(px(m::TIGHT)).w_full().flex_shrink_0().child(field_wrap).child(btn).into_element()
+}
+
+#[derive(Default)]
+struct Anchors([Option<Bounds<Pixels>>; 2]);
+
+#[allow(clippy::too_many_arguments)]
+fn open_filter(cx: &mut WindowCx, anchor: Bounds<Pixels>, keyboard: bool, text: String, facets: Rc<Vec<Facet>>, stopped: bool, count: usize, choose: impl Fn(FilterChoice, &mut WindowCx) + 'static) {
+    let popup = build_filter_menu(&text, &facets, stopped, count);
+    let window = menu::popup(cx, popup, anchor, Corner::BottomLeft, move |cmd, cx| {
+        if let Some(choice) = apply_filter_menu_command(cmd, &text, &facets) {
+            choose(choice, cx);
+        }
+    });
+    if keyboard && let Some(window) = window {
+        window.update(cx, |menu, cx| menu.select_first(cx));
+    }
+}
+
+impl crate::ArmadaApp {
+    pub(super) fn open_filter_options(&self, screens: bool, cx: &mut olo_kit::Cx<Self>) {
+        use crate::{Msg, screens_tab::ScreensMsg};
+        let Some(anchor) = cx.window_state::<Anchors>().0[usize::from(screens)] else { return };
+        let (text, facets, stopped, total) = if screens {
+            let pane = &self.screens_pane;
+            (pane.query().to_owned(), Rc::default(), pane.show_stopped(), pane.stopped_total)
+        } else {
+            let ids = self
+                .side_inputs
+                .iter()
+                .filter_map(|row| match &row.key {
+                    RowKey::Screen(id) => self.screens_pane.project_screen(id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            (self.sidebar_query.clone(), sidebar_facets(&self.agents, &ids), self.sidebar_show_stopped, self.side_inputs.iter().filter(|row| row.is_stopped).count())
+        };
+        let view = cx.view_ref();
+        open_filter(cx, anchor, true, text, facets, stopped, total, move |choice, cx| {
+            let msg = match (screens, choice) {
+                (true, FilterChoice::ToggleStopped) => Msg::Screens(ScreensMsg::ShowStopped(!stopped)),
+                (true, FilterChoice::SetQuery(next)) => Msg::Screens(ScreensMsg::Filtered(next)),
+                (false, FilterChoice::ToggleStopped) => Msg::SidebarShowStopped(!stopped),
+                (false, FilterChoice::SetQuery(next)) => Msg::SidebarFiltered(next),
+            };
+            view.send(cx, msg);
+        });
+    }
 }
 
 /// The footer under the agent list. Keep both boxes as tall as Dismiss Item.
@@ -967,7 +1018,7 @@ pub(crate) fn stopped_hidden_strip(hidden_stopped: usize, on_show: impl Fn(&Clic
 /// zone for a row at `depth`.
 pub(crate) fn in_latch_hit_zone(row_left: Pixels, click_x: Pixels, depth: usize) -> bool {
     let indent = (depth as f32) * 14.0;
-    let x0 = f32::from(row_left) + m::CELL_INSET + indent;
+    let x0 = f32::from(row_left) + TREE_INSET + indent;
     let cx = f32::from(click_x);
     cx >= x0 - 4.0 && cx <= x0 + LATCH_W + 2.0
 }
@@ -1307,7 +1358,7 @@ mod tests {
         // Search opens folded b-mid to show matching b-work, then clearing restores the fold.
         ask(&window, |app, cx| app.message(Msg::SidebarFiltered("b-work".into()), cx));
         assert_eq!(tree_row_handles(&window), vec!["lead", "b-mid", "b-work"]);
-        let waiting = || olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Waiting on you"));
+        let waiting = || olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some("Waiting on you"));
         let shortcut = waiting().expect("the filter hid a pending approval");
         assert_eq!(shortcut.value.as_deref(), Some("1"));
         let at = point(px(shortcut.x + 12.), px(shortcut.y + shortcut.height / 2.));
@@ -1373,7 +1424,7 @@ mod tests {
             .into_iter()
             .find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("b-mid")))
             .expect("b-mid row must be drawn");
-        let latch_x = b_mid_row.x + m::CELL_INSET + 14.0 + 5.0;
+        let latch_x = b_mid_row.x + TREE_INSET + 14.0 + TREE_MARK;
         let latch_y = b_mid_row.y + 13.0;
         let at = point(px(latch_x), px(latch_y));
         ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();

@@ -53,6 +53,46 @@ use crate::{
 /// A good window size for a panel.
 pub const PANEL_SIZE: (f32, f32) = (560.0, 420.0);
 
+/// A grouped byte count can be wider than a scaled size. Try all
+/// three Russian byte forms and the last whole MB before a GB.
+pub fn size_width() -> f32 {
+    thread_local! {
+        static SAVED: std::cell::Cell<Option<(&'static str, f32)>> = const { std::cell::Cell::new(None) };
+    }
+    let language = crate::words::current().code;
+    if let Some((code, width)) = SAVED.get()
+        && code == language
+    {
+        return width;
+    }
+    let width = [1020, 1021, 1022, 1023, 1023 << 20]
+        .into_iter()
+        .map(|n| f32::from(style::text_width(files::format_size(n), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))))
+        .fold(0.0, f32::max)
+        .ceil()
+        + 2.0 * m::CELL_INSET;
+    SAVED.set(Some((language, width)));
+    width
+}
+
+/// Measure every kind once per language so opening a different folder
+/// leaves the columns in place. A longer name still has its tip.
+fn kind_width() -> f32 {
+    thread_local! {
+        static SAVED: std::cell::Cell<Option<(&'static str, f32)>> = const { std::cell::Cell::new(None) };
+    }
+    let language = crate::words::current().code;
+    if let Some((code, width)) = SAVED.get()
+        && code == language
+    {
+        return width;
+    }
+    let widest = Kind::ALL.into_iter().map(|kind| f32::from(style::text_width(kind.display_name(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)))).fold(0.0, f32::max);
+    let width = (widest.ceil() + 2.0 * m::CELL_INSET).clamp(96.0, 132.0);
+    SAVED.set(Some((language, width)));
+    width
+}
+
 /// Width in points for a Modified column, including the cell insets.
 /// Measure once per language on this looper. Keep the column still
 /// when the clock switches between 12 and 24 hours.
@@ -358,6 +398,7 @@ pub struct PanelView {
     all: Vec<Item>,
     /// Those shown (they match), sorted.
     items: Rc<Vec<Item>>,
+    language: &'static str,
     error: Option<String>,
     loading: bool,
     list: ListModel,
@@ -461,6 +502,7 @@ impl PanelView {
             panel,
             all: Vec::new(),
             items: Rc::default(),
+            language: crate::words::current().code,
             error: None,
             loading: false,
             list,
@@ -500,9 +542,10 @@ impl PanelView {
         // Folders first, then by the column chosen (by name until one
         // is): Name, Kind, Size, Modified.
         let (col, asc) = sort.unwrap_or((0, true));
+        let mut kind_name = files::kind_names();
         items.sort_by(|a, b| {
             let by = match col {
-                1 => a.kind.name().cmp(b.kind.name()),
+                1 => kind_name(a.kind).cmp(kind_name(b.kind)),
                 2 => a.size.cmp(&b.size),
                 3 => a.modified.cmp(&b.modified),
                 _ => std::cmp::Ordering::Equal,
@@ -991,6 +1034,13 @@ impl View for PanelView {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let language = crate::words::current().code;
+        if self.language != language {
+            self.language = language;
+            if matches!(self.list.state().sort, Some((1, _))) {
+                self.refilter(cx);
+            }
+        }
         let width = f32::from(cx.viewport_size().width) - 2.0 * m::WINDOW_INSET;
 
         // Top: where we are (a pop-up of the enclosing folders) and Home.
@@ -1028,10 +1078,11 @@ impl View for PanelView {
         let top =
             div().flex().gap(px(m::SPACING)).child(div().relative().child(path_button).child(path_face)).child(Button::new("Home").min_width(home_w).on_click(cx.msg::<ClickEvent>(PanelMsg::Home)));
 
-        // The list: Name takes what the others leave (no sideways
-        // scrolling).
-        let (kind_w, size_w, modified_w) = (96.0, 72.0, modified_width());
-        let name_w = (width - kind_w - size_w - modified_w - SCROLL_BAR - 6.0).floor().max(120.0);
+        // Give Name at least 120 pt. Kind gives up its extra room first.
+        let (size_w, modified_w) = (size_width().max(72.0), modified_width());
+        let room = (width - size_w - modified_w - SCROLL_BAR - 6.0).floor();
+        let kind_w = kind_width().min((room - 120.0).max(96.0));
+        let name_w = (room - kind_w).max(120.0);
         let columns = [Column::new(COLUMNS[0], name_w), Column::new(COLUMNS[1], kind_w), Column::new(COLUMNS[2], size_w).right(), Column::new(COLUMNS[3], modified_w)];
         let message = match (&self.error, self.loading) {
             (Some(e), _) => e.clone(),
@@ -1062,7 +1113,7 @@ impl View for PanelView {
                     );
                     cell.say(text);
                 }
-                1 => cell.text(g, if it.is_dir { "Folder" } else { it.kind.name() }),
+                1 => cell.text(g, it.kind.display_name()),
                 2 if !it.is_dir => cell.text(g, files::format_size(it.size)),
                 2 => cell.text(g, "—"),
                 _ => cell.text(g, files::format_time(it.modified)),
@@ -1253,5 +1304,34 @@ mod tests {
         let mut names = vec!["file10", "File2", "file1", "a", "B", "file2b"];
         names.sort_by(|a, b| natural(a, b));
         assert_eq!(names, ["a", "B", "file1", "File2", "file2b", "file10"]);
+    }
+
+    #[test]
+    fn german_folder_kinds_in_the_open_panel() {
+        crate::test_language::in_language("en", || {
+            let mut lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-kinds-");
+            for file in ["a.bin", "b.png", "c.zip"] {
+                std::fs::write(dir.path().join(file), [0; 16]).unwrap();
+            }
+            let panel = FilePanel::open(dir.path());
+            let listing = read(dir.path(), &[]).unwrap();
+            let nodes = lint.tree_after(
+                &window_options("Open"),
+                move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx),
+                move |view, cx| {
+                    view.all = listing;
+                    view.list.state_mut().sort = Some((1, true));
+                    view.refilter(cx);
+                    crate::words::set("de");
+                    cx.invalidate();
+                },
+            );
+            let rows = nodes.iter().filter(|node| node.role == "Row").filter_map(|node| node.name.as_deref()).collect::<Vec<_>>();
+            assert_eq!(rows.len(), 3);
+            for (row, kind) in rows.iter().zip(["Archiv", "Bild", "Dokument"]) {
+                assert!(row.contains(kind), "expected {kind} in {row}");
+            }
+        });
     }
 }

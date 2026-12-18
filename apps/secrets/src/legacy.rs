@@ -43,29 +43,67 @@ pub enum Opened {
     WrongPassword,
 }
 
+/// Result of scanning GNOME Keyring's folder.
+pub struct Scan {
+    /// The keyrings the password opens.
+    pub keyrings: Vec<Keyring>,
+    /// The names of those it doesn't (another password, or not a keyring
+    /// file), lossy where a name isn't UTF-8.
+    pub unopened: Vec<String>,
+    /// Whether the folder was listed and every entry read, or isn't there
+    /// at all. A failed listing would otherwise look like an empty folder.
+    pub complete: bool,
+}
+
 /// Every keyring in GNOME Keyring's folder (`$XDG_DATA_HOME/keyrings`),
-/// as `password` opens each: those it opens, and the names of those it
-/// doesn't (another password, or not a keyring file).
-pub fn open_all(password: &str) -> (Vec<Keyring>, Vec<String>) {
+/// as `password` opens each.
+pub fn open_all(password: &str) -> Scan {
     open_all_in(&folder(), password)
 }
 
-pub fn open_all_in(dir: &Path, password: &str) -> (Vec<Keyring>, Vec<String>) {
-    let (mut opened, mut not) = (Vec::new(), Vec::new());
-    let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "keyring")).collect();
+pub fn open_all_in(dir: &Path, password: &str) -> Scan {
+    let mut scan = Scan { keyrings: Vec::new(), unopened: Vec::new(), complete: true };
+    let mut files = Vec::new();
+    match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(e) => files.push(e.path()),
+                    Err(e) => {
+                        tracing::info!("secrets: couldn't finish reading GNOME Keyring's folder {}: {e}", dir.display());
+                        scan.complete = false;
+                    }
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            tracing::info!("secrets: couldn't read GNOME Keyring's folder {}: {e}", dir.display());
+            scan.complete = false;
+        }
+    }
+    files.retain(|p| p.extension().is_some_and(|x| x == "keyring"));
     files.sort();
     for path in files {
-        let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let stem = path.file_stem().unwrap_or_default();
+        let id = stem.to_string_lossy();
         match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| open(&id, &b, password)) {
-            Ok(Opened::Keyring(k)) => opened.push(k),
-            Ok(Opened::WrongPassword) => not.push(id),
+            Ok(Opened::Keyring(mut k)) => {
+                // A file name cannot contain a null byte. Use it to mark a stem encoded in hex.
+                if stem.to_str().is_none() {
+                    use std::os::unix::ffi::OsStrExt;
+                    k.id = format!("\0{}", crate::store::stem_hex(stem.as_bytes()));
+                }
+                scan.keyrings.push(k);
+            }
+            Ok(Opened::WrongPassword) => scan.unopened.push(id.into_owned()),
             Err(e) => {
                 tracing::info!("secrets: GNOME Keyring's {} not read: {e}", path.display());
-                not.push(id);
+                scan.unopened.push(id.into_owned());
             }
         }
     }
-    (opened, not)
+    scan
 }
 
 /// Where GNOME Keyring keeps its keyrings (`$XDG_DATA_HOME/keyrings`).
@@ -287,8 +325,8 @@ mod tests {
         std::fs::write(dir.join("login.keyring"), FIXTURE).unwrap();
         std::fs::write(dir.join("Other.keyring"), b"GnomeKeyring\n\r\0\nbroken").unwrap();
         std::fs::write(dir.join("user.keystore"), b"an old one, left alone").unwrap();
-        let (opened, not) = open_all_in(dir, "fixture password");
-        assert_eq!((opened.len(), not), (1, vec!["Other".to_owned()]));
-        assert_eq!(opened[0].items.len(), 3);
+        let scan = open_all_in(dir, "fixture password");
+        assert_eq!((scan.keyrings.len(), scan.unopened), (1, vec!["Other".to_owned()]));
+        assert_eq!(scan.keyrings[0].items.len(), 3);
     }
 }

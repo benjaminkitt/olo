@@ -215,7 +215,7 @@ impl Menu {
     }
 
     /// The first menu's start: About in a group of its own (what the app
-    /// is, apart from how it is set up: Opus 5.5's look at Token Pool's
+    /// is, apart from how it is set up: Opus 5.5's look at Token Manager's
     /// menus, 2026-11-25; BeOS's and the Mac's way too), then
     /// Preferences… where the app has a `pane` in Olo Preferences ("rex",
     /// "mail": `olo-preferences PANE`; an app with nothing to set has no

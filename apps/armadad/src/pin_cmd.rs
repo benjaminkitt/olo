@@ -832,17 +832,57 @@ mod tests {
     /// A daemon older than files sent with a press (its `DaemonStatus::pin_attach` 0) is
     /// put none and sent no press: it would give the owner the press alone, the person's
     /// files left in its folder unnamed. `oa pin press --attach` asks its status first and
-    /// refuses in words.
+    /// refuses in words. Each caller's press runs in a child process with a cleared
+    /// environment, so the result doesn't depend on whether an agent runs the test: an
+    /// agent's `oa` is refused before it asks the daemon anything, and a person's asks only
+    /// for its status.
     #[test]
     fn an_older_daemon_is_put_no_files_for_a_press() {
+        const TEST: &str = "pin_cmd::tests::an_older_daemon_is_put_no_files_for_a_press";
+        const CHILD: &str = "OLO_TEST_PRESS_FOLDER";
+        const PRESS_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+        if let Some(dir) = std::env::var_os(CHILD).map(std::path::PathBuf::from) {
+            let args: Vec<String> = ["pin", "press", "t", "bug", "send", "--attach", &format!("shot={}", dir.join("shot.png").display())].iter().map(|a| a.to_string()).collect();
+            let Ok(Request::PinAction { tree_id, name, attached: Some(asked), .. }) = crate::cli::parse_request(&args) else { panic!("not a press with files") };
+            assert_eq!(asked.files.keys().collect::<Vec<_>>(), ["shot"], "its block named");
+            let said = put_for_press(&dir.join("d.sock"), None, &tree_id, &name, asked).expect_err("refused");
+            std::fs::write(dir.join("said"), said).unwrap();
+            return;
+        }
         let dir = crate::test_dir::TestDir::new("pin-older-attach");
         std::fs::write(dir.join("shot.png"), b"png").unwrap();
-        let sock = dir.join("d.sock");
-        let heard = older_daemon(&sock, olo_armada_proto::PINS_LEVEL);
-        let args: Vec<String> = ["pin", "press", "t", "bug", "send", "--attach", &format!("shot={}", dir.join("shot.png").display())].iter().map(|a| a.to_string()).collect();
-        let Ok(Request::PinAction { tree_id, name, attached: Some(asked), .. }) = crate::cli::parse_request(&args) else { panic!("not a press with files") };
-        assert_eq!(asked.files.keys().collect::<Vec<_>>(), ["shot"], "its block named");
-        let said = put_for_press(&sock, None, &tree_id, &name, asked).expect_err("refused");
+        let heard = older_daemon(&dir.join("d.sock"), olo_armada_proto::PINS_LEVEL);
+        // (The child's output ends when it exits; a press that hangs is ended by its PID.)
+        let press_as = |agent: Option<&str>| -> String {
+            let who = agent.map_or("a person".to_owned(), |a| format!("agent {a}"));
+            let _ = std::fs::remove_file(dir.join("said"));
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child.args(["--exact", TEST, "--test-threads=1"]).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &*dir).env("TMPDIR", &*dir).env(CHILD, &*dir);
+            if let Some(agent) = agent {
+                child.env(olo_armada_proto::ENV_AGENT, agent);
+            }
+            let mut child = child.stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let mut output = child.stdout.take().unwrap();
+            let (done, ended) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut log = String::new();
+                let _ = std::io::Read::read_to_string(&mut output, &mut log);
+                let _ = done.send(log);
+            });
+            let Ok(log) = ended.recv_timeout(PRESS_HANG_GUARD) else {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the press hang guard expired: {who}'s press ran past {} s", PRESS_HANG_GUARD.as_secs());
+            };
+            let ran = child.wait().unwrap();
+            assert!(ran.success() && log.contains("1 passed"), "{who}'s press: {log}");
+            std::fs::read_to_string(dir.join("said")).unwrap_or_else(|e| panic!("{who}'s press said nothing ({e}): {log}"))
+        };
+        let refused = press_as(Some("site/builder"));
+        assert!(refused.contains("an agent presses none"), "{refused}");
+        let asked: Vec<String> = heard.try_iter().collect();
+        assert!(asked.is_empty(), "an agent's press asked the daemon: {asked:?}");
+        let said = press_as(None);
         assert!(said.contains("older than files sent with a pin’s press") && said.contains("Nothing was sent"), "{said}");
         let asked: Vec<String> = heard.try_iter().collect();
         assert_eq!(asked.len(), 1, "only its status asked: {asked:?}");

@@ -408,6 +408,7 @@ pub struct FolderWin {
     pub list: ListState,
     /// Its folder's order (`sorts`: the one chosen for it, else Olo's).
     pub sort: Order,
+    language: &'static str,
     /// Changed on disk while being listed: list again when it lands.
     pub dirty: bool,
     pub error: Option<String>,
@@ -568,6 +569,7 @@ impl FolderWin {
             view,
             list: ListState { multiple: true, ..Default::default() },
             sort,
+            language: olo_kit::words::current().code,
             dirty: false,
             error: None,
             editing: None,
@@ -2646,15 +2648,16 @@ impl FolderWin {
         let is_connecting = matches!(self.remote_state, Some(crate::remote::HostState::Connecting | crate::remote::HostState::Reconnecting));
         let path_error = self.path_edit.as_ref().and_then(|pe| pe.error.clone());
         let path_pending = self.path_edit.as_ref().is_some_and(|pe| pe.pending_shown);
+        let items = |n| olo_kit::words::grouped_count(n, "1 item", "{n} items");
         let (count, muted_count, error_count) = if let Some(err) = path_error {
             (err, false, true)
         } else if path_pending {
             (olo_kit::tr!("Opening…").to_owned(), true, false)
         } else if self.error.is_some() {
             let status = if is_connecting {
-                "Connecting…".to_owned()
+                olo_kit::tr!("Connecting…").to_owned()
             } else if fs::is_remote(&self.path) {
-                "Not connected".to_owned()
+                olo_kit::tr!("Not connected").to_owned()
             } else {
                 String::new()
             };
@@ -2662,18 +2665,17 @@ impl FolderWin {
         } else if loading {
             let found = self.listed.load(std::sync::atomic::Ordering::Relaxed);
             let label = if is_connecting {
-                "Connecting…".to_owned()
+                olo_kit::tr!("Connecting…").to_owned()
             } else if found == 0 {
-                "Loading…".to_owned()
+                olo_kit::tr!("Loading…").to_owned()
             } else {
-                format!("Loading… {found} items")
+                olo_kit::tr!("Loading… {}", items(found))
             };
             (label, true, false)
         } else {
             let text = match (n, list.selected.len()) {
-                (1, 0) => "1 item".to_owned(),
-                (n, 0) => format!("{n} items"),
-                (n, s) => olo_kit::tr!("{} of {} selected", s, n),
+                (n, 0) => items(n as u64),
+                (n, s) => olo_kit::tr!("{} of {} selected", style::integer(s as u64), style::integer(n as u64)),
             };
             (text, false, false)
         };
@@ -2716,7 +2718,7 @@ impl FolderWin {
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(count.clone(), at));
             }
             if let Some(free) = free {
-                let text = format!("{} free", fs::format_size(free));
+                let text = olo_kit::tr!("{} free", fs::format_size(free));
                 let at = style::label(g, b.right() - px(m::CELL_INSET), cy, Align::Right, text.clone(), style::SMALL_SIZE, font, quiet_ink);
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(text, at));
             }
@@ -3628,6 +3630,17 @@ impl View for FolderWin {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let language = olo_kit::words::current().code;
+        if self.language != language {
+            self.language = language;
+            // The cached sizes and kinds belong to the previous language.
+            for entry in self.entries.iter_mut().chain(self.panes.iter_mut().flat_map(|pane| &mut pane.entries)) {
+                entry.shown = Default::default();
+            }
+            if matches!(self.sort, Some((SortKey::Kind, _))) {
+                self.resort();
+            }
+        }
         self.surface = cx.surface_id().or(self.surface);
         let vs = cx.viewport_size();
         self.size = (f32::from(vs.width).round() as u32, f32::from(vs.height).round() as u32);
@@ -4058,19 +4071,14 @@ pub fn open_with_kind(entries: &[Entry]) -> Option<String> {
     olo_kit::open_with::kind_of(entries.iter().map(|e| (e.name.as_str(), e.is_dir)))
 }
 
-/// The list view's columns as they first are, together a few points
-/// narrower than a new window's list (560 points less its frame and
-/// scroll bar), so they don't scroll sideways there and Kind, the last,
-/// fills what's left: at 580 together, "PDF Document" was cut off under
-/// the scroll bar (QA, 2026-11-28). Modified holds the widest date
-/// ("Nov 28, 2026, 12:59 PM"), Size the widest size ("1023.9 MB"; a
-/// download's progress where it fits, `Entry::size_text_within`), Kind
-/// in a new window every kind, "Olo Settings Backup" and "Downloading,
-/// 99%" the widest (at 106, a review found them cut;
-/// `list_columns_fit_a_new_window`).
+/// A new 560 pt folder window has 538 pt for its columns after
+/// the frame, scroll bar and a little slack. Name gives Size and
+/// Modified room for the current language. Kind needs its full
+/// width for “Olo Settings Backup” and “Downloading, 99%”.
 pub fn list_columns() -> [Column; 4] {
     let modified = olo_kit::file_panel::modified_width();
-    [Column::new("Name", 342.0 - modified), Column::new("Size", 74.0).right(), Column::new("Modified", modified), Column::new("Kind", 122.0)]
+    let size = olo_kit::file_panel::size_width().max(74.0);
+    [Column::new("Name", 416.0 - modified - size), Column::new("Size", size).right(), Column::new("Modified", modified), Column::new("Kind", 122.0)]
 }
 
 #[cfg(test)]
@@ -4189,6 +4197,24 @@ mod tests {
         }
         assert_eq!(download(3_250_000, 10_485_760).size_text_within(room(1)), "3.1 MB");
         assert_eq!(download(3_250_000, 10_485_760).size_text_within(200.0), "3.1 of 10 MB");
+    }
+
+    #[test]
+    fn locale_figures_fit_the_size_column() {
+        crate::test_language::in_language("en", || {
+            for language in &olo_kit::words::LANGUAGES {
+                olo_kit::words::set(language.code);
+                let cols = list_columns();
+                let room = cols[1].width - 2.0 * m::CELL_INSET;
+                let total: f32 = cols.iter().map(|c| c.width).sum();
+                assert!(total + 4.0 <= 560.0 - 4.0 - SCROLL_BAR, "{}", language.code);
+                for n in [1, 999, 1000, 1021, 1022, 1023, 1023 << 20, (1024 << 20) - 1] {
+                    let text = crate::fs::format_size(n);
+                    let width = f32::from(style::text_width(text.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)));
+                    assert!(width <= room, "{}: {text} needs {width}, had {room}", language.code);
+                }
+            }
+        });
     }
 
     #[test]

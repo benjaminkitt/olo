@@ -74,6 +74,7 @@ pub(super) struct Navigation {
     anchor: Option<String>,
     pending: Option<Pending>,
     serial: u64,
+    refresh: Option<(u64, u64, u64, olo_kit::TimerId)>,
 }
 
 struct Pending {
@@ -155,9 +156,6 @@ impl ArmadaApp {
         if !k.is_ime_in_progress() && self.screen_key(event, cx) {
             return;
         }
-        if self.picker_key(k, cx) {
-            return;
-        }
         if self.helm.active && self.helm.sidebar && k.key == "escape" && !k.is_ime_in_progress() {
             self.helm_message(helm::Message::Sidebar(false), cx);
             cx.stop_propagation();
@@ -179,9 +177,6 @@ impl ArmadaApp {
             cx.stop_propagation();
             if !event.is_held {
                 self.navigation.held = Some(k.key.clone());
-                if command != "edit.find" && command != "project.switch" {
-                    self.close_picker(cx);
-                }
                 self.command(&command, cx);
             }
             return;
@@ -398,6 +393,7 @@ impl ArmadaApp {
 // this attempt, on this subscription, with the starting place unchanged.
 #[derive(Clone, Default)]
 pub(super) struct Loaded {
+    held: bool,
     project: Option<FullSnapshot>,
     activity: Option<olo_armada_proto::activity::ActivityPage>,
     job: Option<JobRecord>,
@@ -448,24 +444,36 @@ impl ArmadaApp {
         let front = self.connected_host_id.as_ref() == Some(&d.host);
         let listed = if front { self.active_tree.as_ref() } else { self.connections.listing(&d.host).and_then(|s| s.active_tree.as_ref()) };
         let tree = d.tree.as_ref().filter(|tree| p.source.is_some() || Some(*tree) != listed).cloned();
-        let activity = d.activity.filter(|seq| !front || tree.is_some() || self.activity.filter != p.activity_filter || !self.activity.items.iter().any(|i| i.seq == *seq || i.seqs.contains(seq)));
+        let activity = d.activity.filter(|seq| !front || listed != d.tree.as_ref() || self.activity.filter != p.activity_filter || !self.activity.items.iter().any(|i| i.seq == *seq || i.seqs.contains(seq)));
         let job = d.job.clone().filter(|id| !self.listed_jobs(&d.host).iter().any(|j| j.job_id == *id) || tree.is_some());
         if tree.is_none() && activity.is_none() && job.is_none() {
             self.arrive(pending, Loaded::default(), cx);
             return;
         }
+        // A Helm link names a particular lead, run or request. Validate
+        // that identity against the held listing before showing the page.
+        if activity.is_none()
+            && let Some(tree) = tree.as_deref()
+            && let Some(project) = self.held_project(&d.host, tree)
+            && d.exists(&project.agents, &project.pins)
+        {
+            let detail = d.job.as_ref().and_then(|id| project.jobs.iter().find(|j| j.job_id == *id)).cloned();
+            if (d.job.is_none() || detail.is_some()) && p.source.as_ref().is_none_or(|key| self.confirm_jump(key, Some(&project), detail.as_ref())) {
+                self.arrive(pending, Loaded { held: true, project: Some(project), job: detail, ..Loaded::default() }, cx);
+                return;
+            }
+        }
         let filter = p.activity_filter;
         let order = self.activity_order();
         let project = d.tree.clone();
         let check_lead = matches!(p.source.as_ref().map(|s| &s.link), Some(helm::Link::Project(_)));
-        let first = self.connections.helm_only(&d.host);
         let from = Arc::downgrade(&conn);
         self.navigation.pending = Some(pending);
         cx.work(
             move || {
                 let mut loaded = Loaded::default();
                 if let Some(tree) = tree {
-                    let mut project = if first { fetch_snapshot(&conn, Some(tree), None) } else { fetch_project(&conn, tree, None) }.map_err(|_| ())?;
+                    let mut project = fetch_project(&conn, tree, None).map_err(|_| ())?;
                     if check_lead {
                         let reply = conn.call_reply(Request::TreeList).map_err(|_| ())?;
                         let Some(ResponseData::Trees(trees)) = reply.data else { return Err(()) };
@@ -548,7 +556,7 @@ impl ArmadaApp {
         if self.connected_host_id.as_deref() == Some(host) { &self.jobs } else { self.connections.listing(host).map_or(&[], |s| &s.jobs) }
     }
 
-    fn arrive(&mut self, pending: Pending, mut loaded: Loaded, cx: &mut Cx<Self>) {
+    fn arrive(&mut self, pending: Pending, loaded: Loaded, cx: &mut Cx<Self>) {
         let p = pending.visits.here();
         let d = &p.to;
         if !self.available(p) || loaded.project.as_ref().is_some_and(|s| s.active_tree != d.tree || !d.exists(&s.agents, &s.pins)) {
@@ -573,28 +581,49 @@ impl ArmadaApp {
         }
         if self.helm.active {
             self.navigation.leaving_mode(true);
-            self.tab = MainTab::Agent;
             self.helm.active = false;
+            self.keep_counting(cx);
         }
         let host = d.host.clone();
         self.selected_files = None;
         self.navigation.installing = Some(d.clone());
         let changed_host = self.connected_host_id.as_ref() != Some(&host);
-        let listed = loaded.project.is_some();
         if changed_host {
-            self.connections.first_listing(&host, &mut loaded.project);
             self.connect_host(&host, cx);
         }
-        if let Some(snap) = loaded.project {
+        if let Some(snap) = loaded.project
+            && (!loaded.held || self.active_tree != snap.active_tree)
+        {
             self.apply_snapshot(snap, false, cx);
-        }
-        if listed {
             self.persist_profile();
         }
         self.navigation.installing = None;
         if self.landed(d) {
             self.restore_visit(p.clone(), loaded.activity, loaded.job, cx);
+            if loaded.held {
+                // Leave room for the first agent click from Status. On a slow
+                // link the whole job list could get ahead of the terminal.
+                if let Some((.., timer)) = self.navigation.refresh.take() {
+                    cx.cancel(timer);
+                }
+                let timer = cx.after_do(std::time::Duration::from_millis(400), |app, cx| {
+                    if app.term_sync.asking(app.term_sync.attachment()) && let Some((.., timer)) = &mut app.navigation.refresh {
+                        *timer = cx.after_do(std::time::Duration::from_millis(1600), Self::refresh_visited_project);
+                    } else {
+                        app.refresh_visited_project(cx);
+                    }
+                });
+                self.navigation.refresh = Some((self.navigation.serial, self.connect_generation, self.project_generation, timer));
+            }
             self.navigation.visits = Some(pending.visits);
+        }
+    }
+
+    pub(super) fn refresh_visited_project(&mut self, cx: &mut Cx<Self>) {
+        let Some((serial, host, project, timer)) = self.navigation.refresh.take() else { return };
+        cx.cancel(timer);
+        if !self.helm.active && serial == self.navigation.serial && host == self.connect_generation && project == self.project_generation {
+            self.refresh_project(cx);
         }
     }
 
@@ -631,6 +660,10 @@ impl ArmadaApp {
         self.navigation.installing.as_ref().is_some_and(|d| d.activity.is_some())
     }
 
+    pub(super) fn installing_visit(&self) -> bool {
+        self.navigation.installing.is_some()
+    }
+
     fn landed(&self, d: &Destination) -> bool {
         self.conn.is_some() && self.connected_host.as_ref().is_some_and(|h| d.matches(h, &self.config.user.handle)) && self.active_tree == d.tree && d.exists(&self.agents, &self.pins)
     }
@@ -643,7 +676,7 @@ impl ArmadaApp {
         self.sidebar_folds.insert(self.active_fold_key(), p.folds.into_iter().map(RowKey::Agent).collect());
         self.navigation.anchor = p.anchor;
         self.selected_agent = self.agents.iter().find(|a| Some(&a.agent_id) == d.agent.as_ref()).map(|a| a.handle.clone());
-        self.sync_terminal_for_selected(cx);
+
         self.side_pane.show_rest();
         if let Some(view) = d.status {
             self.board_pane.view = BoardView::from_index(view);

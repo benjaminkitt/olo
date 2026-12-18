@@ -152,7 +152,7 @@ pub struct DirEntryInfo {
 }
 
 /// The pool socket and Armada advertise this capability separately.
-/// A peer that omits it can serve an ordinary Token Pool.
+/// A peer that omits it can serve an ordinary Token Manager.
 pub const ACCOUNT_POOL_REVISION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,15 +203,15 @@ impl AccountHold {
         match self.reason {
             AccountReason::CheckRepair if self.repair.is_some() => "{} cannot start. The file {file} for account {account} changed during a quota check. Restore {file} from {file}.before-check in the same folder and try again.",
             AccountReason::Missing => "{} cannot start because pool.accounts is missing. Restore the file from backup.",
-            AccountReason::Unreadable => "{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.",
-            AccountReason::CheckRepair | AccountReason::Unknown => "{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.",
+            AccountReason::Unreadable => "{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.",
+            AccountReason::CheckRepair | AccountReason::Unknown => "{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.",
             AccountReason::Unfinished => "{} cannot start because an account change is unfinished. Resume the change in Providers.",
             AccountReason::Managed => "{} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.",
             AccountReason::CodexStatus => "{} cannot start. Armada’s settings in config.toml changed. Restore the previous tui.status_line list with five-hour-limit and weekly-limit first.",
             AccountReason::ClaudeStatus => "{} cannot start. Armada’s settings in settings.json changed. Restore statusLine.type and statusLine.command to the values Armada set.",
             AccountReason::AgyStatus => "{} cannot start. Armada’s settings in .gemini/antigravity-cli/settings.json changed. Restore statusLine.command and usageIndicators to the values Armada set.",
-            AccountReason::Unreachable => "{} cannot start because the pool host cannot confirm ownership. Restart the pool host.",
-            AccountReason::Incompatible => "{} cannot start because the pool host cannot report ownership. Update the pool host.",
+            AccountReason::Unreachable => "{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.",
+            AccountReason::Incompatible => "{} cannot start because Token Manager on the host cannot report ownership. Update it.",
         }
     }
 
@@ -471,7 +471,7 @@ pub struct DaemonStatus {
     /// without the stamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_repo: Option<String>,
-    /// Status of every piece Armada puts on this host (Agent Screens, Token Pool, Helper,
+    /// Status of every piece Armada puts on this host (Agent Screens, Token Manager, Helper,
     /// Skills) and any pending, held, or failed updates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_pieces: Option<HostPiecesStatus>,
@@ -512,7 +512,7 @@ pub enum PieceSyncState {
 /// One piece Armada installs on a host, as the daemon inspects it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostPieceInfo {
-    /// Human-readable piece name (`Agent Screens`, `Token Pool`, `Helper`, `Skills`).
+    /// Older clients expect `Token Pool` here even when the window calls it Token Manager.
     pub name: String,
     /// Whether this piece is installed on the host.
     pub installed: bool,
@@ -535,7 +535,7 @@ pub struct HostPieceInfo {
 pub struct PendingPieceUpdate {
     /// Piece key (`screens`, `pool`, `helper`, `skills`).
     pub piece: String,
-    /// Human-readable piece name (`Agent Screens`, `Token Pool`, `Helper`, `Skills`).
+    /// Older clients expect `Token Pool` here even when the window calls it Token Manager.
     pub name: String,
     /// Human-readable installed release (`v2026.12.07`), if known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -574,7 +574,7 @@ pub struct HostPiecesStatus {
     /// Whether the installed `olo-screen` isolates each agent's screens (`OLO_SCREENS_STATE`).
     #[serde(default)]
     pub screens_isolate: bool,
-    /// Token Pool under `~/.local/share/olo/pool`.
+    /// Token Manager under `~/.local/share/olo/pool`.
     pub pool: HostPieceInfo,
     /// Host helper (`olo-rex-link`) under `~/.local/share/olo/rex-link`.
     pub helper: HostPieceInfo,
@@ -876,7 +876,7 @@ pub struct PinPictureSet {
 /// can enforce fork read-only guards and attribute actions accurately.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallerContext {
-    /// Include the live Token Pool switches in DaemonStatus. Connection
+    /// Include the live Token Manager switches in DaemonStatus. Connection
     /// checks and version probes can skip the extra socket request.
     #[serde(default, skip_serializing_if = "is_false")]
     pub include_token_pool: bool,
@@ -1475,9 +1475,9 @@ pub enum Request {
     },
     /// An agent's own settings that take effect without a restart: Keep It Going's words
     /// (`Some("")`: the default), and for its next start its model (`Some("")`: the
-    /// harness's default) and the Token Pool. Never restarts a running agent: its view
+    /// harness's default) and Token Manager. Never restarts a running agent: its view
     /// says `restart_pending` until it starts again. A person's; an agent's on an agent it
-    /// may act on, never itself, and never turning the Token Pool on.
+    /// may act on, never itself, and never turning Token Manager on.
     ///
     /// Keep It Going's wait and its most in a row, Auto Approve's countdown and its answer
     /// to a box the harness keeps (`AgentPolicy`) are set here too, each within its bounds,
@@ -2089,6 +2089,15 @@ pub enum Request {
     },
 
     // --- PTY Control & Screen Secrets ---
+    /// Same access checks and sequence as PtyAttach. Offered with preview v3.
+    PtyAttachPacked {
+        tree_id: String,
+        handle: String,
+        cols: u16,
+        rows: u16,
+        present: Option<u64>,
+        view_seq: Option<u64>,
+    },
     PtyAttach {
         tree_id: String,
         handle: String,
@@ -2187,7 +2196,7 @@ pub enum Request {
         secret_value: Option<String>,
     },
 
-    // --- Remote Host Token Pool Management (all client platforms) ---
+    // --- Remote Host Token Manager (all client platforms) ---
     PoolStatus,
     PoolAccountUpsert {
         account: PoolAccountInfo,
@@ -2599,6 +2608,16 @@ pub enum ResponseData {
     /// [`Request::PeopleHere`]'s.
     PeopleHere(Vec<crate::presence::PersonHere>),
     Notifications(Vec<QueuedNotification>),
+    PtyPacked {
+        pty_id: String,
+        snapshot: String,
+        cols: u16,
+        rows: u16,
+        seq: u64,
+        /// [`Self::PtyAttached`]'s `ended`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        ended: bool,
+    },
     PtyAttached {
         pty_id: String,
         /// Initial lossless GHOSTSNP or ANSI screen replay bytes.
@@ -2610,6 +2629,11 @@ pub enum ResponseData {
         /// [`ServerPush::PtyResized`]'s). None from a daemon that doesn't number them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seq: Option<u64>,
+        /// Its program had ended when the viewer was attached: the snapshot is its last
+        /// screen, and nothing typed there is read. An end after that is pushed to the
+        /// viewer ([`ServerPush::PtyExited`]). False from an older daemon.
+        #[serde(default, skip_serializing_if = "is_false")]
+        ended: bool,
     },
     /// A program's copy ([`Request::PtyCopyTake`]): its text, in base64 (any bytes the
     /// program gave, a third more on the wire, however many of them a JSON string would
@@ -2790,6 +2814,10 @@ pub enum ServerPush {
         tree_id: String,
         handle: String,
         code: i32,
+        /// The terminal that ended (its `pty_id`); the agent's next run has another. None
+        /// from an older daemon.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pty_id: Option<String>,
     },
     /// A program copied something in terminal `pty_id` (OSC 52): offered, never sent, to
     /// the app of a person whose terminal it may be ([`Request::PtyCopyTake`] `id`). Its

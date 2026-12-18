@@ -16,7 +16,7 @@ pub const MAX_ADDRESS: usize = 8192;
 pub const MAX_SPELLING_GUESS: usize = 256;
 pub const VERSION: &str = "2026.50.2";
 const REVISION: &str = "d43b0f6e43e4be440db2fd6a34e4b9d38c64eaf4";
-const HUB_PROTOCOL: &str = "de9afe85611192dc2f8167044c5e18600c44d21c406fb1905475c8bb090600ac";
+const HUB_PROTOCOL: &str = "8576571d9a8bdc8c7e1832c5a7d70a3382f6c1d39fe1ab6cc728cde12e8f0861";
 
 #[derive(Serialize, Deserialize)]
 pub struct Launch {
@@ -46,6 +46,15 @@ pub struct Viewport {
     pub width: u32,
     pub height: u32,
     pub scale: f64,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct PageTheme {
+    pub dark: bool,
+    pub force_dark: bool,
+    // The writer sends the list in bounded packets before this command.
+    #[serde(skip)]
+    pub exceptions: std::sync::Arc<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -101,7 +110,6 @@ pub enum Action {
         visible: bool,
         passwords: bool,
         reading: u8,
-        dark: bool,
         hz: f64,
         entries: Vec<HistoryEntry>,
         at: usize,
@@ -180,9 +188,7 @@ pub enum Action {
     Transfer {
         window: u64,
     },
-    Theme {
-        dark: bool,
-    },
+    Theme(PageTheme),
     Focus {
         focused: bool,
     },

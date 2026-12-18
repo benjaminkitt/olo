@@ -3,7 +3,7 @@
 //! Stores project-owned trees, agent manifests & live states, monotonic event
 //! log, role-bound watch cursors, per-agent durable inboxes (with pinned items),
 //! status boards, daemon jobs, resource slots, per-user view profiles, offline
-//! notification queues, audit records, Token Pool accounts, and remote screens.
+//! notification queues, audit records, Token Manager accounts, and remote screens.
 
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::PermissionsExt;

@@ -1,0 +1,59 @@
+#!/usr/bin/python3
+"""Run Ladybird's HTTP and RequestServer tests against Olo's patched checkout."""
+
+import os
+from pathlib import Path
+import re
+import runpy
+import shlex
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+
+
+def link_group(build):
+    # RequestServer's test asks for -lcurl. The static curl in Olo's build
+    # needs the same archives and shared libraries that ladybird-net links.
+    command = subprocess.check_output(
+        ["ninja", "-C", build, "-t", "commands", "-s", "libexec/ladybird-net"], text=True)
+    libraries = sorted({build / word for word in shlex.split(command)
+                        if re.fullmatch(r"(?:lib64|lib|vcpkg_installed/x64-linux/lib)/lib[^/]+\.(?:a|so(?:\.\d+)*)", word)})
+    if not any(lib.name == "libcurl.a" for lib in libraries) or not all(lib.is_file() for lib in libraries):
+        raise SystemExit("Build ladybird-net with tools/browser/build-engine before running engine-check")
+    return "GROUP ( " + " ".join(f'"{lib}"' for lib in libraries) + " -lstdc++ -latomic )\n"
+
+
+def main():
+    if not os.environ.get("TMPDIR"):
+        raise SystemExit("Set TMPDIR to a build folder")
+    source = os.environ.get("OLO_LADYBIRD_SRC")
+    src = Path(source) if source else Path(os.environ["TMPDIR"]) / "ladybird"
+    if not src.is_absolute():
+        raise SystemExit("Use an absolute path for the Ladybird checkout")
+    build = src / "Build/olo"
+    stage = runpy.run_path(str(HERE / "stage-engine"))
+    pins = dict(re.findall(r"^(\w+)=(\S+)$", (HERE / "revisions").read_text(), re.M))
+    stage["checkout"](src, pins["LADYBIRD_COMMIT"])
+    stage["verify_tree"](src, pins["LADYBIRD_COMMIT"], sorted((HERE / "patches").glob("*.patch")))
+
+    target = Path(os.environ.get("CARGO_TARGET_DIR", HERE.parent.parent / "target")).resolve()
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target), LADYBIRD_SOURCE_DIR=str(src),
+               VCPKG_ROOT=str(src / "Build/vcpkg"), JATO_CACHE_TESTS="0")
+    env.setdefault("CC", "clang")
+    env.setdefault("CXX", "clang++")
+    with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as links:
+        (Path(links) / "libcurl.so").write_text(link_group(build))
+        for key, path in [("LIBRARY_PATH", links), ("LD_LIBRARY_PATH", build / "vcpkg_installed/x64-linux/lib")]:
+            env[key] = os.pathsep.join(filter(None, [str(path), env.get(key)]))
+
+        tool = "jato" if shutil.which("jato") else "cargo"
+        result = subprocess.run([tool, "test", "--locked", "--release", "--target", "x86_64-unknown-linux-gnu",
+                                 "--no-fail-fast", "--lib", "-p", "libhttp_rust", "-p", "requestserver_service"],
+                                cwd=src, env=env)
+        raise SystemExit(result.returncode)
+
+
+if __name__ == "__main__":
+    main()

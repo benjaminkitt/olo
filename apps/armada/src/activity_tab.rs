@@ -55,6 +55,8 @@ pub enum Filter {
     Archived,
 }
 
+const FILTER_COMMANDS: [&str; 7] = ["activity.all", "activity.files", "activity.pins", "activity.wants", "activity.jobs", "activity.people", "activity.archived"];
+
 impl Filter {
     const ALL: [Filter; 7] = [Filter::All, Filter::Files, Filter::Pins, Filter::WantsYou, Filter::AgentsAndJobs, Filter::People, Filter::Archived];
 
@@ -206,6 +208,9 @@ pub struct Asked {
 
 /// Items being saved: how far, and the way to stop.
 pub struct Saving {
+    host: String,
+    tree: String,
+    pub(crate) picture: Option<olo_kit::Messenger<crate::picture_window::PictureMsg>>,
     pub stop: Arc<AtomicBool>,
     pub progress: Progress,
 }
@@ -584,7 +589,7 @@ fn setting_name(key: &str) -> Option<&'static str> {
     Some(match key {
         "model" => tr!("model"),
         "effort" => tr!("effort"),
-        "allow_token_pool" => tr!("use of the Token Pool"),
+        "allow_token_pool" => tr!("use of Token Manager"),
         "keep_going_message" => tr!("Keep It Going’s words"),
         "keep_going_after_minutes" => tr!("Keep It Going’s wait"),
         "keep_going_in_a_row" => tr!("Keep It Going’s most in a row"),
@@ -709,6 +714,70 @@ fn translated_activity(item: &ActivityItem) -> Option<String> {
 }
 
 impl ArmadaApp {
+    pub(super) fn activity_actions(&self, mut menu: Menu) -> Menu {
+        let a = &self.activity;
+        let archived = a.filter == Filter::Archived;
+        let idle = a.saving.is_none() && a.confirm.is_none() && self.conn.is_some();
+        for (filter, command) in Filter::ALL.into_iter().zip(FILTER_COMMANDS) {
+            menu = menu.item(filter.label(), command).checked(a.filter == filter).enabled(!a.older && a.saving.is_none() && a.confirm.is_none());
+        }
+        // The saved index suffices for the menu. The action checks the file
+        // again before opening it.
+        let mut files = 0;
+        let mut saved = 0;
+        let mut unsaved = false;
+        for item in &a.items {
+            let Some(file) = &item.file else { continue };
+            let here = a.tree_id.as_ref().is_some_and(|tree| a.saved.get(&a.host, tree, &file.item_id).is_some());
+            unsaved |= !here;
+            if a.selected.contains(&item.seq) {
+                files += 1;
+                saved += usize::from(here);
+            }
+        }
+        menu.separator()
+            .item("Open Selected Activity", "activity.visit")
+            .enabled(idle && a.selected.len() == 1)
+            .separator()
+            .item("Save File", "activity.save")
+            .enabled(idle && files > saved)
+            .item("Save All Files", "activity.save_all")
+            .enabled(idle && unsaved)
+            .item("Open File", "activity.open")
+            .enabled(idle && saved > 0)
+            .item("Show File in Folder", "activity.show")
+            .enabled(idle && saved > 0)
+            .item("Stop Saving", "activity.stop")
+            .enabled(a.saving.is_some())
+            .separator()
+            .item(if archived { "Unarchive" } else { "Archive" }, "activity.archive")
+            .enabled(idle && !a.older && !a.selected.is_empty())
+            .item(if files > 1 { "Remove Files…" } else { "Remove File…" }, "activity.remove")
+            .enabled(idle && files > 0)
+    }
+
+    pub(super) fn activity_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        let msg = match command {
+            "activity.visit" => {
+                let Some(row) = self.activity.list.selected_row() else { return false };
+                ActivityMsg::Opened(row)
+            }
+            "activity.save" => ActivityMsg::Save,
+            "activity.save_all" => ActivityMsg::SaveAll,
+            "activity.open" => ActivityMsg::Open,
+            "activity.show" => ActivityMsg::ShowInFolder,
+            "activity.stop" => ActivityMsg::Stop,
+            "activity.archive" => ActivityMsg::Archive(self.activity.filter != Filter::Archived),
+            "activity.remove" => ActivityMsg::RemoveFiles,
+            _ => {
+                let Some(i) = FILTER_COMMANDS.iter().position(|&id| id == command) else { return false };
+                ActivityMsg::Filter(i)
+            }
+        };
+        self.activity_message(msg, cx);
+        true
+    }
+
     /// The tree shown changed, or the host: its list asked for, the last one's let go.
     pub(crate) fn activity_tree(&mut self, cx: &mut Cx<Self>) {
         let host = self.host_key();
@@ -808,7 +877,7 @@ impl ArmadaApp {
 
     /// Whether the host sorts its Activity as the person chooses (an older one lists newest
     /// first whatever is asked: its headers sort nothing).
-    fn activity_sorts(&self) -> bool {
+    pub(super) fn activity_sorts(&self) -> bool {
         self.status.as_ref().is_some_and(|s| s.activity && s.activity_sort)
     }
 
@@ -1018,7 +1087,7 @@ impl ArmadaApp {
     /// The tab in front, in the window the person is using: what it lists is seen now,
     /// and kept new on the rows until the tab is left.
     pub(crate) fn activity_looked(&mut self, cx: &mut Cx<Self>) {
-        if self.tab != MainTab::Activity || !cx.is_window_active() || self.activity.older {
+        if self.helm.active || self.tab != MainTab::Activity || !cx.is_window_active() || self.activity.older {
             return;
         }
         let unseen: Vec<&ActivityItem> = self.activity.items.iter().filter(|i| !i.seen && !i.archived).collect();
@@ -1084,11 +1153,11 @@ impl ArmadaApp {
         let saved = files.iter().filter(|f| self.activity_saved(&f.item_id).is_some()).count();
         let (unsaved, files) = (files.len() - saved, files.len());
         let menu = Menu::new("Item")
-            .item("Save", "save")
+            .item("Save File", "save")
             .enabled(unsaved > 0 && idle)
-            .item("Open", "open")
+            .item("Open File", "open")
             .enabled(saved > 0 && idle)
-            .item("Show in Folder", "show")
+            .item("Show File in Folder", "show")
             .enabled(saved > 0 && idle)
             .separator()
             .item(if archived { "Unarchive" } else { "Archive" }, "archive")
@@ -1352,15 +1421,21 @@ impl ArmadaApp {
                 }
             }
             ActivityMsg::Saved(id, path) => {
-                if let Some(tree) = self.activity.tree_id.clone() {
-                    let host = self.activity.host.clone();
-                    self.activity.saved.put(&host, &tree, &id, path);
+                if let Some(saving) = &self.activity.saving {
+                    self.activity.saved.put(&saving.host, &saving.tree, &id, path);
+                    self.update_picture_windows();
                 }
                 cx.invalidate();
             }
             ActivityMsg::SavingEnded(failed, stopped) => {
-                self.activity.saving = None;
+                let picture = self.activity.saving.take().and_then(|s| s.picture);
+                self.update_picture_windows();
                 if let Some(why) = failed {
+                    if let Some(window) = picture {
+                        window.send(crate::picture_window::PictureMsg::Failed(why));
+                        cx.invalidate();
+                        return;
+                    }
                     say(self, why, true, cx);
                 } else if stopped {
                     say(self, olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx);
@@ -1382,7 +1457,7 @@ impl ArmadaApp {
     }
 
     /// `files` saved from the host, one after another, on a thread of their own.
-    fn activity_save(&mut self, files: Vec<Delivery>, cx: &mut Cx<Self>) {
+    pub(crate) fn activity_save(&mut self, files: Vec<Delivery>, cx: &mut Cx<Self>) {
         let files: Vec<Delivery> = files.into_iter().filter(|f| f.kind == DeliveryKind::File).collect();
         let Some(conn) = self.conn.clone() else { return };
         if files.is_empty() || self.activity.saving.is_some() {
@@ -1390,10 +1465,17 @@ impl ArmadaApp {
         }
         let stop = Arc::new(AtomicBool::new(false));
         let first = files[0].name.clone();
-        self.activity.saving = Some(Saving { stop: stop.clone(), progress: Progress { name: first, index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() } });
+        self.activity.saving = Some(Saving {
+            host: self.activity.host.clone(),
+            tree: files[0].tree_id.clone(),
+            picture: None,
+            stop: stop.clone(),
+            progress: Progress { name: first, index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() },
+        });
         let folder = save_folder(&self.saves_under());
         let to = cx.messenger();
-        let _ = std::thread::Builder::new().name("armada-save".into()).spawn(move || {
+        self.update_picture_windows();
+        let worker = std::thread::Builder::new().name("armada-save".into()).spawn(move || {
             let (told, saved_to) = (to.clone(), to.clone());
             let failed = save_items(
                 &conn,
@@ -1409,6 +1491,9 @@ impl ArmadaApp {
             );
             to.send(Msg::Activity(ActivityMsg::SavingEnded(failed, stop.load(Ordering::Relaxed))));
         });
+        if let Err(e) = worker {
+            cx.send(Msg::Activity(ActivityMsg::SavingEnded(Some(e.to_string()), false)));
+        }
         cx.invalidate();
     }
 
@@ -1943,7 +2028,7 @@ mod tests {
             ("dana changed studio’s model and effort", settings(&["model", "effort"])),
             ("dana changed studio’s environment, denied tools and flags", settings(&["environment", "denied tools", "flags"])),
             ("dana changed studio’s tags", settings(&["tags"])),
-            ("dana changed studio’s use of the Token Pool, Keep It Going’s wait and Keep It Going’s most in a row",
+            ("dana changed studio’s use of Token Manager, Keep It Going’s wait and Keep It Going’s most in a row",
                 settings(&["allow_token_pool", "keep_going_after_minutes", "keep_going_in_a_row"])),
             ("dana changed studio’s Auto Approve’s countdown and kept prompt", settings(&["auto_approve_after_secs", "kept_prompt"])),
             ("dana stopped Auto Approve’s countdown on studio", W::HeldCountdown { handle: agent() }),

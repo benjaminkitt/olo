@@ -48,6 +48,7 @@ mod session;
 mod store;
 
 use std::{
+    collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     sync::{Arc, mpsc},
 };
@@ -350,7 +351,7 @@ const NOT_GIVEN: &str = "the secrets stay locked: the login password wasn't give
 /// The store's key as an earlier version kept it in GNOME Keyring's login
 /// keyring, its files opened natively with `password`.
 fn moved_key(password: &str) -> Result<Zeroizing<[u8; 32]>, String> {
-    let (keyrings, _) = legacy::open_all(password);
+    let keyrings = legacy::open_all(password).keyrings;
     if keyrings.is_empty() {
         return Err(format!("the key to the secrets programs keep was in GNOME Keyring's keyrings ({}), and your login password opens none of them", legacy::folder().display()));
     }
@@ -390,9 +391,21 @@ fn keyfile_key(file: &std::path::Path) -> Result<Zeroizing<[u8; 32]>, String> {
 /// Olo answered) is kept. How many came.
 fn import(store: &mut Store, found: Vec<gnome::Found>) -> usize {
     let mut n = 0;
+    let found = newest(found);
+    let ids = store.data.import_ids(&found.iter().map(|f| (f.collection.as_str(), &f.item)).collect::<Vec<_>>());
     for mut f in found {
+        let kept = store.data.kept_for(&f.collection);
+        if let Some(id) = ids.get(&f.collection) {
+            f.collection.clone_from(id);
+        }
         let identity = store::identity(&f.collection, &f.item.label, &f.item.attributes);
         if store.data.imported.get(&identity) == Some(&f.item.modified) {
+            continue;
+        }
+        // An item deleted here from a collection kept from this file's
+        // lossy name stays deleted (`Data::repair_ids`).
+        if deleted_from(store, &kept, &f.item) {
+            store.data.imported.insert(identity, f.item.modified);
             continue;
         }
         // (GNOME Keyring's second login keyring, "Login", is ours: one.)
@@ -407,13 +420,38 @@ fn import(store: &mut Store, found: Vec<gnome::Found>) -> usize {
         let modified = f.item.modified;
         if ours.is_none_or(|m| m <= modified) {
             tracing::debug!("secrets: copying “{}” of {} (modified {modified}; copied before at {:?})", f.item.label, f.collection, store.data.imported.get(&identity));
+            store.data.copied(&f.collection, &f.item);
             store.put_copy(&f.collection, f.item);
             n += 1;
         }
         store.data.imported.insert(identity, modified);
     }
-    store.data.imported_at = Some(store::now());
+    store.data.claim(ids.values());
     n
+}
+
+/// Keeps each item of a file once, in file order: among copies with the
+/// same label and attributes, keeps the first at the latest time. An
+/// older copy read after a newer one would set the record back, and the
+/// next read would restore an item deleted here.
+fn newest(found: Vec<gnome::Found>) -> Vec<gnome::Found> {
+    let mut first = BTreeMap::new();
+    for (n, f) in found.iter().enumerate() {
+        let at = first.entry((f.collection.as_str(), f.item.label.as_str(), store::core(&f.item.attributes))).or_insert((f.item.modified, n));
+        if f.item.modified > at.0 {
+            *at = (f.item.modified, n);
+        }
+    }
+    let kept: BTreeSet<usize> = first.into_values().map(|(_, n)| n).collect();
+    found.into_iter().enumerate().filter(|(n, _)| kept.contains(n)).map(|(_, f)| f).collect()
+}
+
+/// Whether one of the `kept` collections recorded a copy of `item` at its
+/// time and none of them holds it now.
+fn deleted_from(store: &Store, kept: &[String], item: &store::Item) -> bool {
+    let wanted = store::core(&item.attributes);
+    let recorded = kept.iter().any(|id| store.data.imported.get(&store::identity(id, &item.label, &item.attributes)) == Some(&item.modified));
+    recorded && !kept.iter().filter_map(|id| store.collection(id)).flat_map(|c| &c.items).any(|i| i.label == item.label && store::core(&i.attributes) == wanted)
 }
 
 /// The status of a store.
@@ -437,6 +475,34 @@ struct Serving {
     state: Arc<service::State>,
 }
 
+fn import_keyrings(store: &mut Store, status: &mut Status, folder: &std::path::Path, password: &str) {
+    // GNOME Keyring's items copied in, read natively from its files with
+    // the login password when it was typed (the move, or asked for) and
+    // they changed since the last copy (or were never copied). Nothing of
+    // GNOME's runs for it.
+    // Older versions marked session.keyring as imported but dropped its items on save.
+    let session = |name: &str| name.starts_with("session\n");
+    let retry = store.data.imported.range("session\n".to_owned()..).next().is_some_and(|(key, _)| session(key));
+    // A collection kept from a lossy name has its files read again.
+    if gnome::changed_since(folder, store.data.imported_at) || (retry && folder.join("session.keyring").is_file()) || store.data.lossy_pending() {
+        let scan = legacy::open_all_in(folder, password);
+        if retry && scan.keyrings.iter().any(|k| k.id == store::SESSION) {
+            store.data.imported.retain(|name, _| !session(name));
+        }
+        let found = scan.keyrings.into_iter().flat_map(|k| k.items.into_iter().map(move |item| gnome::Found { collection: k.id.clone(), collection_label: k.label.clone(), item }));
+        status.imported = import(store, found.collect());
+        // After a failed listing the folder is read again at the next start.
+        if scan.complete {
+            store.data.imported_at = Some(store::now());
+            store.data.retire_lossy(&scan.unopened);
+        }
+        if !scan.unopened.is_empty() {
+            tracing::info!("secrets: GNOME Keyring's {} don't open with the login password; not copied", scan.unopened.join(", "));
+        }
+        status.skipped = scan.unopened;
+    }
+}
+
 /// Take over from GNOME Keyring (see the top).
 fn take_over(status: &mut Status) -> Result<Serving, String> {
     let conn = zbus::blocking::Connection::session().map_err(|e| format!("the session bus: {e}"))?;
@@ -445,18 +511,8 @@ fn take_over(status: &mut Status) -> Result<Serving, String> {
         seal_if_unsealed(&key);
     }
     let mut store = Store::open(&store_path(), key)?;
-    // GNOME Keyring's items copied in, read natively from its files with
-    // the login password when it was typed (the move, or asked for) and
-    // they changed since the last copy (or were never copied). Nothing of
-    // GNOME's runs for it.
-    if let Some(password) = typed.as_deref().filter(|_| gnome::changed_since(store.data.imported_at)) {
-        let (keyrings, unopened) = legacy::open_all(password);
-        let found = keyrings.into_iter().flat_map(|k| k.items.into_iter().map(move |item| gnome::Found { collection: k.id.clone(), collection_label: k.label.clone(), item }));
-        status.imported = import(&mut store, found.collect());
-        if !unopened.is_empty() {
-            tracing::info!("secrets: GNOME Keyring's {} don't open with the login password; not copied", unopened.join(", "));
-        }
-        status.skipped = unopened;
+    if let Some(password) = typed {
+        import_keyrings(&mut store, status, &legacy::folder(), &password);
     }
     // What earlier versions left, mended (an upgrade starts it again).
     let healed = store.heal();
@@ -589,7 +645,7 @@ fn main() -> std::process::ExitCode {
                 }
             }
             // Asked meanwhile, as the password was (a program's request
-            // through the stand-in, Token Pool's import, the
+            // through the stand-in, Token Manager's import, the
             // notification's Unlock): the same answer, Not Now included,
             // never a second prompt right after the first (Astra's review,
             // 2026-11-28: a vault's retry prompted, an import asked as it

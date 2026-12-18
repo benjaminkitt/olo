@@ -74,19 +74,25 @@ pub fn receive(item: &Delivery, answer: &FileAnswer, bytes: &mut dyn Read, folde
     if answer.size != item.size || answer.sha256.as_deref() != Some(item.sha256.as_str()) {
         return Err(olo_kit::tr!("the host’s copy isn’t what was sent (its size or its SHA-256 differs)").to_owned());
     }
+    write_checked(&item.name, item.size, &item.sha256, bytes, folder, stop, progress)
+}
+
+/// A picture’s original bytes and an incoming file use the same checks
+/// and the same no-overwrite rename.
+pub(crate) fn write_checked(name: &str, size: u64, sha256: &str, bytes: &mut dyn Read, folder: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, String> {
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    let name = f::safe_name(&item.name);
+    let name = f::safe_name(name);
     let part = folder.join(format!(".{}.olo-part-{}", name.chars().take(40).collect::<String>(), olo_armada_proto::new_id()));
     let kept = (|| -> Result<PathBuf, String> {
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode_0644().open(&part).map_err(|e| e.to_string())?;
         let mut hash = sha2::Sha256::new();
         let mut buf = vec![0u8; 64 * 1024];
         let (mut got, mut heard) = (0u64, Instant::now());
-        while got < item.size {
+        while got < size {
             if stop.load(Ordering::Relaxed) {
                 return Err(String::new());
             }
-            let want = usize::try_from((item.size - got).min(buf.len() as u64)).unwrap_or(buf.len());
+            let want = usize::try_from((size - got).min(buf.len() as u64)).unwrap_or(buf.len());
             // (Read a little at a time where the stream says so: a host that sends nothing
             // mustn't keep Stop from being heard.)
             let n = match bytes.read(&mut buf[..want]) {
@@ -108,11 +114,11 @@ pub fn receive(item: &Delivery, answer: &FileAnswer, bytes: &mut dyn Read, folde
             got += n as u64;
             progress(got);
         }
-        if got != item.size {
-            return Err(olo_kit::tr!("the host stopped sending it ({} of {})", size_said(got), size_said(item.size)));
+        if got != size {
+            return Err(olo_kit::tr!("the host stopped sending it ({} of {})", size_said(got), size_said(size)));
         }
         let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        if digest != item.sha256 {
+        if digest != sha256 {
             return Err(olo_kit::tr!("what came isn’t what was sent (its SHA-256 differs)").to_owned());
         }
         file.sync_all().map_err(|e| e.to_string())?;

@@ -46,6 +46,7 @@ struct OloEngine {
 
     ErrorOr<int> drive();
     OloLaunch const& options;
+    Hub::UIInfo info {};
     Core::EventLoop loop;
 };
 
@@ -119,6 +120,8 @@ private:
     u64 m_next_related { 0 };
     HashMap<u64, Related> m_related;
     OloEngine& m_engine;
+    Core::AnonymousBuffer m_system_theme;
+    Vector<String> m_theme_exceptions;
     HashMap<u64, NonnullOwnPtr<Page>> m_pages;
     u64 m_installation { 0 };
     struct Lease {
@@ -196,7 +199,6 @@ ErrorOr<int> OloEngine::drive()
     auto hub_paths = TRY(WebView::get_paths_for_helper_process("ladybird-hub"sv));
     auto const& path = hub_paths.first();
     TRY(Core::System::access(path, X_OK));
-    Hub::UIInfo info {};
     info.interface_color_scheme = options.dark ? Web::CSS::PreferredColorScheme::Dark : Web::CSS::PreferredColorScheme::Light;
     info.has_location_source = true;
     info.has_spell_checker = options.spelling && !options.private_session;

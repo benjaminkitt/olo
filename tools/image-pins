@@ -1,0 +1,17 @@
+# The base images that Olo's release and its checks build on or run, each
+# pinned to the digest its tag named for linux/amd64 when it was pinned. A
+# digest names one image for one platform, so an image of another
+# architecture under the same tag (an arm64 fedora:44 in a store shared
+# with another project) is never taken. Each Containerfile's FROM names its
+# image as TAG@DIGEST from this list, and the release's test
+# every_base_image_is_pinned checks that they agree.
+#
+# tools/dev/image-pins fresh says which pin differs from the digest its
+# registry gives for that tag now; HACKING ("The Installer") says how to
+# move a pin.
+#
+# Tag, then its linux/amd64 digest:
+registry.fedoraproject.org/fedora:44 sha256:8e2256e118f77df3d5bda908af7ea84b5e45551af6864dc06288a80245468514
+registry.fedoraproject.org/fedora:45 sha256:57d4f87ae32f4a6a5c6bbde6968ec40e5a1d1d853f03b0d6fc6788198410634b
+docker.io/library/debian:12 sha256:bcaa875e17c4f1b71b5713e1ae5ae9ae71d1c4613ddd356fce7a6f5c27b6a82e
+docker.io/library/alpine:latest sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1

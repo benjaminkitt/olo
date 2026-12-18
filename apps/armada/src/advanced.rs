@@ -11,7 +11,7 @@
 //! - **Auto Approve**: whether its boxes are answered (also in Settings), after how long a
 //!   countdown, and, for Claude Code, what is answered to a command Claude Code keeps for a
 //!   person after Auto Approve allowed it.
-//! - **At Next Start**: its model and the Token Pool, which take effect when it starts
+//! - **At Next Start**: its model and Token Manager, which take effect when it starts
 //!   again: it is never restarted for them, and says so until it is.
 //! - **Conversation**: which of its conversations its next start resumes, a person's to
 //!   choose ([`conversation_pane`]).
@@ -201,7 +201,7 @@ pub enum Failure {
 
 #[derive(Clone)]
 pub enum AdvancedMsg {
-    /// The host's Token Pool and programs, as the main window was told them again.
+    /// The host's Token Manager and programs, as the main window was told them again.
     PoolChanged(Box<(PoolStatus, Vec<ProviderConfigInfo>)>),
     /// The agent as the main window was last told it.
     Agent(Box<AgentView>),
@@ -251,8 +251,8 @@ pub struct AdvancedWindow {
     conn: Arc<ArmadaConn>,
     host_label: crate::HostName,
     agent: AgentView,
-    /// The host's Token Pool and its programs, as the main window was last told them: what
-    /// the agent's next start does with Use Token Pool ([`pool_standing`]).
+    /// The host's Token Manager and its programs, as the main window was last told them: what
+    /// the agent's next start does with Use Token Manager ([`pool_standing`]).
     pool: PoolStatus,
     providers: Vec<ProviderConfigInfo>,
     section: Section,
@@ -894,7 +894,7 @@ impl AdvancedWindow {
                 .flex_col()
                 .gap(px(2.0))
                 .w_full()
-                .child(CheckBox::new(olo_kit::tr!("Use Token Pool"), self.agent.allow_token_pool).height(m::CONTROL_HEIGHT).enabled(can).on_toggle(cx.msg_with(|on: &bool| AdvancedMsg::Pool(*on))))
+                .child(CheckBox::new(olo_kit::tr!("Use Token Manager"), self.agent.allow_token_pool).height(m::CONTROL_HEIGHT).enabled(can).on_toggle(cx.msg_with(|on: &bool| AdvancedMsg::Pool(*on))))
                 .child(div().pl(px(m::MARK_SIZE + m::MARK_GAP)).child(StringView::new(pool_said).size(style::SMALL_SIZE).dim(true).wrap(true))),
         );
         let note = if self.agent.restart_pending {
@@ -913,35 +913,35 @@ impl AdvancedWindow {
         let handle = &self.agent.handle;
         match pool_standing(self.agent.cli, &self.pool, &self.providers) {
             PoolStanding::Serves if confirming => match host {
-                Some(host) => olo_kit::tr!("From its next start, {}’s requests go through {}’s Token Pool and its accounts.", handle, host),
-                None => olo_kit::tr!("From its next start, {}’s requests go through this computer’s Token Pool and its accounts.", handle),
+                Some(host) => olo_kit::tr!("From its next start, {}’s requests go through {}’s Token Manager and its accounts.", handle, host),
+                None => olo_kit::tr!("From its next start, {}’s requests go through this computer’s Token Manager and its accounts.", handle),
             },
             PoolStanding::Serves => match host {
-                Some(host) => olo_kit::tr!("Its requests go through {}’s Token Pool and its accounts.", host),
-                None => olo_kit::tr!("Its requests go through this computer’s Token Pool and its accounts.").to_owned(),
+                Some(host) => olo_kit::tr!("Its requests go through {}’s Token Manager and its accounts.", host),
+                None => olo_kit::tr!("Its requests go through this computer’s Token Manager and its accounts.").to_owned(),
             },
             PoolStanding::NoAccount { kind } if confirming => match host {
-                Some(host) => olo_kit::tr!("From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.", handle, host, kind),
-                None => olo_kit::tr!("From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.", handle, kind),
+                Some(host) => olo_kit::tr!("From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.", handle, host, kind),
+                None => olo_kit::tr!("From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.", handle, kind),
             },
             PoolStanding::NoAccount { kind } => match host {
-                Some(host) => olo_kit::tr!("Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.", host, kind),
-                None => olo_kit::tr!("Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.", kind),
+                Some(host) => olo_kit::tr!("Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.", host, kind),
+                None => olo_kit::tr!("Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.", kind),
             },
             PoolStanding::NotRunning => match host {
-                Some(host) => olo_kit::tr!("The Token Pool on {} isn’t running: {} starts with its own sign-in.", host, handle),
-                None => olo_kit::tr!("The Token Pool on this computer isn’t running: {} starts with its own sign-in.", handle),
+                Some(host) => olo_kit::tr!("Token Manager on {} isn’t running: {} starts with its own sign-in.", host, handle),
+                None => olo_kit::tr!("Token Manager on this computer isn’t running: {} starts with its own sign-in.", handle),
             },
             PoolStanding::Off { program } => match host {
-                Some(host) => olo_kit::tr!("The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.", host, program, handle),
-                None => olo_kit::tr!("The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.", program, handle),
+                Some(host) => olo_kit::tr!("Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.", host, program, handle),
+                None => olo_kit::tr!("Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.", program, handle),
             },
-            PoolStanding::NotItsHarness { program } => olo_kit::tr!("The Token Pool doesn’t serve {}: {} starts with its own sign-in.", program, handle),
+            PoolStanding::NotItsHarness { program } => olo_kit::tr!("Token Manager doesn’t serve {}: {} starts with its own sign-in.", program, handle),
         }
     }
 }
 
-/// What a host's Token Pool does for a harness's agent at its next start, where the agent
+/// What a host's Token Manager does for a harness's agent at its next start, where the agent
 /// may use it: as the daemon decides it (the pool answers and isn't off, and the harness's
 /// own switch in Providers is on), and whether an account there serves it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1197,7 +1197,7 @@ impl View for AdvancedWindow {
                     self.set_advanced(Asked::Setting, Set { kept_prompt: Some(v), ..Set::default() }, cx);
                     return;
                 }
-                // (Asked first, Cancel the default, as Use Token Pool is: one slip of a menu,
+                // (Asked first, Cancel the default, as Use Token Manager is: one slip of a menu,
                 // and every command Claude Code keeps for a person ran for it, nobody asked.
                 // Meanwhile the menu shows what stands.)
                 let handle = self.agent.handle.clone();
@@ -1262,9 +1262,9 @@ impl View for AdvancedWindow {
                 // (Asked first, Cancel the default: the host's accounts are a person's to lend.)
                 let handle = self.agent.handle.clone();
                 let then = self.pool_message(true);
-                let message = format!("{}\n\n{then}", olo_kit::tr!("Let {} use the Token Pool?", handle));
+                let message = format!("{}\n\n{then}", olo_kit::tr!("Let {} use Token Manager?", handle));
                 let view = cx.view_ref();
-                let _ = olo_kit::widgets::open_alert(cx, olo_kit::tr!("Olo Agent Armada"), "warning", &message, &[olo_kit::tr!("Use Token Pool"), olo_kit::tr!("Cancel")], move |choice, wcx| {
+                let _ = olo_kit::widgets::open_alert(cx, olo_kit::tr!("Olo Agent Armada"), "warning", &message, &[olo_kit::tr!("Use Token Manager"), olo_kit::tr!("Cancel")], move |choice, wcx| {
                     view.send(wcx, AdvancedMsg::PoolChosen(*choice == Some(0)));
                 });
             }

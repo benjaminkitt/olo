@@ -74,7 +74,7 @@ const SHELL: &[&[&str]] = &[&["olo-deskbar"], &["olo-tracker", "--desktop"]];
 /// Services only the real (logged-in) session runs: the polkit agent
 /// answers for the login session and the notification centre and the
 /// portal backend (screen sharing) serve the session bus, which a nested
-/// or headless one must never take over; Token Pool's gateway listens on
+/// or headless one must never take over; Token Manager's gateway listens on
 /// the computer's one loopback port; the supervisor (Preferences ▸
 /// Performance) looks after the person's own processes; Olo Doctor tells
 /// of problems at login and of the Wi-Fi healer's resets; the AirPods
@@ -1392,7 +1392,7 @@ impl Session {
             !bus
         });
         // A program finishing what it has under way before it becomes the
-        // new version (olo_kit_base::restore::mark_waiting: Token Pool
+        // new version (olo_kit_base::restore::mark_waiting: Token Manager
         // streaming an answer) is left to it.
         stale.retain(|(pid, name)| {
             let waits = runtime_dir().join("olo-upgrade-waits").join(pid.to_string()).exists();

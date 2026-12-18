@@ -36,8 +36,8 @@ pub struct Found {
 
 /// Whether one of GNOME Keyring's keyrings changed since `at` (seconds
 /// since 1970; None: never copied, so any there is new).
-pub fn changed_since(at: Option<u64>) -> bool {
-    std::fs::read_dir(crate::legacy::folder()).into_iter().flatten().flatten().any(|e| {
+pub fn changed_since(folder: &std::path::Path, at: Option<u64>) -> bool {
+    std::fs::read_dir(folder).into_iter().flatten().flatten().any(|e| {
         e.path().extension().is_some_and(|x| x == "keyring")
             && e.metadata().and_then(|m| m.modified()).is_ok_and(|t| at.is_none_or(|at| t.duration_since(std::time::UNIX_EPOCH).is_ok_and(|d| d.as_secs() > at)))
     })

@@ -1,5 +1,5 @@
 //! Top-level Update bar always visible in the main window whenever the connected host has
-//! a piece behind this app's release `X` (Daemon, Token Pool, Agent Screens, Helper, Skills)
+//! a piece behind this app's release `X` (Daemon, Token Manager, Agent Screens, Helper, Skills)
 //! or when the desktop's session `Heard` file reports a newer Olo release `Y > X`.
 //!
 //! Hidden when disconnected or when every installed piece is current. Placed directly under
@@ -226,7 +226,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         add_piece("Agent Screens", screens_from.as_deref(), screens_target.or(target_for_host));
     }
 
-    // 3. Token Pool: never mark a pool newer than the target release as behind.
+    // 3. Token Manager: never mark a pool newer than the target release as behind.
     let mut pool_behind = false;
     let mut pool_from: Option<String> = None;
     if let Some(hp) = host_pieces
@@ -253,7 +253,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
     }
     if pool_behind {
         needs_wizard = true;
-        add_piece("Token Pool", pool_from.as_deref(), target_for_host);
+        add_piece("Token Manager", pool_from.as_deref(), target_for_host);
     }
 
     // 4. Host Helper
@@ -539,12 +539,11 @@ impl ArmadaApp {
         .h(px(m::LABEL_ROW))
         .flex_shrink_0();
 
-        let btn = banner.button_label.as_ref().zip(banner.action).map(|(label, action)| {
-            Button::new(label.clone())
-                .small()
-                .tip(banner.detail.clone())
-                .on_click(cx.msg(Msg::RunUpdateAction(action)))
-        });
+        let btn = banner
+            .button_label
+            .as_ref()
+            .zip(banner.action)
+            .map(|(label, action)| self.notice_target(Button::new(label.clone()).small().tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action)))));
 
         div()
             .relative()
@@ -601,14 +600,11 @@ impl ArmadaApp {
         .h(px(olo_kit::menu::BAR_HEIGHT))
         .flex_shrink_0();
 
-        let btn = banner.button_label.as_ref().zip(banner.action).map(|(label, action)| {
-            div().flex_shrink_0().child(
-                Button::new(label.clone())
-                    .small()
-                    .tip(banner.detail.clone())
-                    .on_click(cx.msg(Msg::RunUpdateAction(action))),
-            )
-        });
+        let btn = banner
+            .button_label
+            .as_ref()
+            .zip(banner.action)
+            .map(|(label, action)| div().flex_shrink_0().child(self.notice_target(Button::new(label.clone()).small().tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action))))));
 
         div()
             .size_full()
@@ -668,7 +664,7 @@ mod tests {
             is_release: true,
             screens: HostPieceInfo { name: "Agent Screens".into(), installed: true, release: Some(rel.into()), version: None, target_release: Some(rel.into()), sync: PieceSyncState::Current },
             screens_isolate: true,
-            pool: HostPieceInfo { name: "Token Pool".into(), installed: true, release: Some(rel.into()), version: None, target_release: Some(rel.into()), sync: PieceSyncState::Current },
+            pool: HostPieceInfo { name: "Token Manager".into(), installed: true, release: Some(rel.into()), version: None, target_release: Some(rel.into()), sync: PieceSyncState::Current },
             helper: HostPieceInfo { name: "Helper".into(), installed: true, release: Some(rel.into()), version: None, target_release: Some(rel.into()), sync: PieceSyncState::Current },
             skills: HostPieceInfo { name: "Skills".into(), installed: true, release: Some(rel.into()), version: None, target_release: Some(rel.into()), sync: PieceSyncState::Current },
             pending_updates: Vec::new(),
@@ -759,7 +755,7 @@ mod tests {
         assert_eq!(b.button_label.as_deref(), Some("View Screens"));
         assert!(b.summary.contains("qa@r1"), "{}", b.summary);
 
-        // 6. Token Pool + Agent Screens both behind: lists both from → to, opens Set Up Again….
+        // 6. Token Manager + Agent Screens both behind: lists both from → to, opens Set Up Again….
         let mut hp_both = current_pieces("v2026.12.10.3");
         hp_both.screens.release = Some("v2026.12.07".into());
         hp_both.screens.sync = PieceSyncState::Pending { reason: "behind".into() };
@@ -769,7 +765,7 @@ mod tests {
         let b = compute_host_update(&UpdateCheck { connected: true, status: Some(&st_both), app_release: Some("v2026.12.10.3"), ..Default::default() }).unwrap();
         assert_eq!(b.action, Some(UpdateAction::OpenSetupWizard));
         assert!(b.summary.contains("Agent Screens v2026.12.07 → v2026.12.10.3"), "{}", b.summary);
-        assert!(b.summary.contains("Token Pool v2026.12.07 → v2026.12.10.3"), "{}", b.summary);
+        assert!(b.summary.contains("Token Manager v2026.12.07 → v2026.12.10.3"), "{}", b.summary);
 
         // 7. Host current + desktop Heard reports newer Y > X: opens Software Update, never installs.
         let b = compute_host_update(&UpdateCheck {
@@ -903,7 +899,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(b.action, Some(UpdateAction::OpenSetupWizard));
-        assert!(b.summary.contains("Daemon") && b.summary.contains("Token Pool"), "{}", b.summary);
+        assert!(b.summary.contains("Daemon") && b.summary.contains("Token Manager"), "{}", b.summary);
     }
 
     #[test]

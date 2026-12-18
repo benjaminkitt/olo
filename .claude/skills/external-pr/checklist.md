@@ -84,7 +84,7 @@ Read every changed file and every commit in `origin/main..$REVIEWED_SHA`. Check 
 8. **Git hooks, `.gitattributes`, and submodules:** Check `tools/hooks/`, `.githooks/`, `.gitattributes` (`filter=`, `diff=`, `merge=`, `textconv`), and `.gitmodules` (mode `160000`).
 9. **Agent instructions and configuration:** Check `.claude/`, `.agents/`, `CLAUDE.md`, `AGENTS.md`, `docs/skills/`, `.mcp.json`, and any settings, rules, or skills an agent loads. Any unrequested edit here is high risk.
 10. **Tests, benches, examples, and doc tests:** Check every `#[test]`, `#[ignore]`, doc test, benchmark, and example for `Command::new` / shell spawns, network sockets or HTTP clients, reads of `$HOME` or `env::vars()`, or writes outside a dedicated temporary directory.
-11. **Credentials, keys, tokens, and account config:** Search the diff for references to `~/.ssh`, `~/.config`, `~/.claude`, `~/.gemini`, `~/.codex`, `~/.pi`, `gh` config, `~/.aws`, `~/.netrc`, Olo Passwords, the keyring, Token Pool (`17891`, `17892`, `OLO_POOL`), Armada sockets/state (`OLO_ARMADA_SOCK`, `olo-armada`), `env::vars()`, or `/proc/*/environ`.
+11. **Credentials, keys, tokens, and account config:** Search the diff for references to `~/.ssh`, `~/.config`, `~/.claude`, `~/.gemini`, `~/.codex`, `~/.pi`, `gh` config, `~/.aws`, `~/.netrc`, Olo Passwords, the keyring, Token Manager (`17891`, `17892`, `OLO_POOL`), Armada sockets/state (`OLO_ARMADA_SOCK`, `olo-armada`), `env::vars()`, or `/proc/*/environ`.
 12. **Network calls, downloads, and telemetry:** Search for URLs (`http://`, `https://`, `ws://`, `wss://`), raw IP literals, `TcpStream`, `UdpSocket`, `reqwest`, `ureq`, `curl`, `wget`, DNS lookups, or telemetry beacons. Any legitimate download script (such as Zig in `tools/build-ghostty-vt.sh`) must use HTTPS and verify a pinned SHA-256 checksum.
 13. **Obfuscation, encoded blobs, terminal escape sequences, and hidden or look-alike characters:**
     - Search for base64/hex payloads, large byte-array literals, `include_bytes!`, `include_str!` of non-text files, macro-assembled strings, `eval`/`exec`, or dynamic library loading (`dlopen`, `libloading`).
@@ -212,7 +212,7 @@ Run only after Step 2 passes:
    - Our fixes, tests, catalogs, journal, and docs committed on top (never rewriting the contributor's commits).
 2. **Isolated first build and test:**
    - If the PR touches compositor/DRM/input/kernel/installer/setup/`build.rs`/new deps or needs virtual hardware: boot a guest with `tools/dev/armada-vm up pr-N ...`, copy or `--share PATH:ro`, build and test inside the guest, then `tools/dev/armada-vm down pr-N`.
-   - On the host (under `oa slot exec build --` when sharing the host): run `tools/dev/stay-home PKG...` on changed packages so tests never touch real `HOME`, `XDG_*`, display, D-Bus, Armada, or Token Pool.
+   - On the host (under `oa slot exec build --` when sharing the host): run `tools/dev/stay-home PKG...` on changed packages so tests never touch real `HOME`, `XDG_*`, display, D-Bus, Armada, or Token Manager.
 3. **Bug reproduction and red runs:**
    - For a fix, reproduce the failure on `origin/main` first (or record what hardware is unavailable).
    - Run every new test with the fix disabled/reverted to prove it fails red, then with the fix restored to prove it passes.

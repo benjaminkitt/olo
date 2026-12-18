@@ -29,7 +29,10 @@ impl Card {
             return None;
         }
         let (_, _, _, _, version) = connections.preview(&self.key.host)?;
-        let (max_cols, max_rows) = if version >= VERSION { WHOLE } else { LEGACY };
+        let (max_cols, max_rows) = if version >= olo_armada_proto::helm_preview::WHOLE_VERSION { WHOLE } else { LEGACY };
+        if version >= VERSION {
+            return Some(olo_armada_proto::helm_preview::Terminal { tree_id: self.key.tree.clone(), agent_id: lead.id.clone(), pty_id: lead.run.clone()? }.whole());
+        }
         let tile = Tile { tree_id: self.key.tree.clone(), lead_id: lead.id.clone(), run: lead.spawn?, pty_id: lead.run.clone()?, max_cols, max_rows };
         tile.valid().then_some(tile)
     }
@@ -182,7 +185,25 @@ impl Deck {
         }
     }
 
-    fn jump(&mut self, index: usize, cx: &mut Cx<ArmadaApp>) {
+    pub(super) fn step(&self, by: isize, cx: &Cx<ArmadaApp>) -> Option<usize> {
+        let grid = self.grid?;
+        let i = match self.keys.iter().position(|k| self.focus[k].is_focused(cx)) {
+            Some(i) => i.checked_add_signed(by)?,
+            None => grid.visible(self.left).start,
+        };
+        (i < self.keys.len()).then_some(i)
+    }
+
+    pub(super) fn paused(&self, cx: &Cx<ArmadaApp>) -> Option<&Key> {
+        self.keys.iter().find(|k| self.focus[*k].is_focused(cx) && self.readers.get(*k).is_some_and(|r| r.paused))
+    }
+
+    pub(super) fn resume(&mut self, key: &Key, cx: &mut Cx<ArmadaApp>) {
+        self.readers.remove(key);
+        cx.invalidate();
+    }
+
+    pub(super) fn jump(&mut self, index: usize, cx: &mut Cx<ArmadaApp>) {
         let Some(g) = self.grid else { return };
         let Some(key) = self.keys.get(index) else { return };
         self.focus[key].focus(cx);
@@ -411,8 +432,7 @@ impl Deck {
             let k = key.clone();
             head = head
                 .child(Button::new("Go Live").id(format!("resume-{}", style::key(&key))).on_click(cx.listener(move |app: &mut ArmadaApp, _, cx| {
-                    app.helm.deck.readers.remove(&k);
-                    cx.invalidate();
+                    app.helm.deck.resume(&k, cx);
                 })))
                 .child(div().w(px(m::TIGHT)));
         }

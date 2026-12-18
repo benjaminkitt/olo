@@ -35,6 +35,8 @@ pub mod go_to;
 pub mod history;
 pub mod icons;
 mod kept;
+mod chord;
+pub mod chord_panel;
 pub mod keys;
 pub mod links;
 #[cfg(feature = "lint")]
@@ -103,6 +105,8 @@ pub use olo_kit_base::{Proxy, airplay, app_names, clock, commands, files, instan
 pub use olo_kit_base::{en, tr};
 pub use olo_theme as palette;
 pub use olo_xdg::{config_dir, state_dir};
-pub use upgrade::{UpgradeReason, WindowMove, on_move_window, on_upgrade, on_upgrade_check, on_upgrade_due, on_upgrade_reader, refuse_moves_while, restored_state, upgrade_waits_while};
+pub use upgrade::{
+    UpgradeReason, WindowMove, omit_args_on_restart, on_move_window, on_upgrade, on_upgrade_check, on_upgrade_due, on_upgrade_reader, refuse_moves_while, restored_state, upgrade_waits_while,
+};
 
 pub mod timed_approval;

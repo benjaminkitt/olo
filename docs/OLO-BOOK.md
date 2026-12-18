@@ -888,7 +888,7 @@ lets the user accept the checked substitute.
 | `BCheckBox`, `BRadioButton` | `CheckBox::new(label, on).on_toggle(..)`, `RadioButton::new(label, on).on_select(..)` | `.mixed(true)` |
 | `BTextControl` | `TextControl::new(cx, &field).label("Name:")` | the field is a `Child<TextField>` from `text_field(cx, ..)` |
 | `BTextView` | `text_view`, `olo_kit::editor` | the editor: documents, undo, find, spelling, source code |
-| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes |
+| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it; `.opener(&opener)` for a command that opens the field's menu where a press does; `.said_short(..)` for what a narrow field says whole |
 | the Installer's "More Options" latch | `PaneSwitch::new("More Options", open).id("more").on_toggle(..)` | you keep `open` and put the pane under it; the window follows its content |
 | `BSlider` | `Slider::new(id, value, range).on_change(..)` | `.step`, `.limits`, `.value_text` |
 | `BStatusBar` | `StatusBar::new(fraction).label(..).trailing(..)` | |
@@ -900,6 +900,7 @@ lets the user accept the checked substitute.
 | `BTabView` | `TabView::new(id, tabs, chosen).on_select(..).child(..)` | Use `.whole_width()` to make room for the names. Where that cannot fit, `.fit_names()` allows an ellipsis and keeps the full name in the tip and agent tree. For document tabs, see Terminal's `TabStrip`, with groups marked in the look's `Palette::group_colors`. |
 | `BMenuBar`, `BMenu`, `BPopUpMenu` | `MenuBar::of(self, cx, \|v, cx\| v.menus(cx))`, `Menu::new("File").item(label, command).key("s")`, `menu::context_menu` | commands arrive in `View::command`; titles that don't fit a narrow window go under a » at the bar's end |
 | `BAlert` | `open_alert(cx, title, icon, message, buttons, on_choose)` | the last button is Return's, the first Escape's |
+| `BAlert`, set into a view | `alert_card(tone, title, detail, actions)`; `alert_card_plain(tone, title, detail)` with nothing to press | a question or an outcome beside what it's about: the tone's 32-point mark (a failure's is the alerts' stop icon), an empty line in `detail` between paragraphs; agents read an Alert named by the title, with `detail` as its value |
 | `BFilePanel` | `file_panel::show(..)` | open, save, a folder |
 | Haiku's `BToolTip` | `tip::on(element, key, text)`, `tip::hover_card(cx, key, Rc<Card>, anchor, hovered)` | a popup of its own; a `card::Card` for more than a sentence (Deskbar's widgets): drawings, rows with bars, notes |
 | `BColorControl` | `ColorControl::new(id, rgb).on_change(..).build(cx)` | |
@@ -939,13 +940,19 @@ asked for it.
 
 In **Olo Agent Armada**, hold Command on Mac, Ctrl+Shift on Windows
 or Alt on BeOS. Press 9 to switch between Helm and Project. In Project,
-1 through 8 follow the sidebar, with the selected agent on 4. When the
-file manager is in front, 1 through 4 change folder views. In Helm,
-1 through 5 select Overview, Needs You, Job History, Table and Tiles.
-Press P to switch projects. The View and Go menus show the keys for
+1 through 8 follow the sidebar from its top, even in Files: 1 to 7 are
+its pages and 8 is the agent last shown. In Helm, 1 through 5
+select Overview, Needs You, Job History, Table and Tiles.
+Press P to open the location field's menu, which lists the Helm and
+each host's projects. The View and Go menus show the keys for
 the current window.
 
-With the same modifier, E focuses Message, U attaches a file and J
+In Files, press Alt+Command+G on Mac or BeOS, or Ctrl+Alt+G on
+Windows. Then press 1 for Icon View, 2 for Mini Icon View, 3 for
+List View or 4 for Column View. Pause after G to see the choices.
+Escape cancels the first key.
+
+With the modifier for your profile, E focuses Message, U attaches a file and J
 opens a request for review without answering it. L locks the visible
 agent or job terminal. Press it again to ask to unlock the terminal.
 Cancel is the default. Plain Ctrl+L still goes to the terminal program.
@@ -953,6 +960,17 @@ Cancel is the default. Plain Ctrl+L still goes to the terminal program.
 To jump to List, Board, Fleet, Jobs or Ports in Status, press 1 through
 5 with Option+Command on Mac, Ctrl+Alt on Windows or Alt+Opt on BeOS.
 The View ▸ Status Views menu shows these shortcuts.
+
+Press D with Command on Mac, Ctrl+Shift on Windows or Alt on BeOS.
+Then press M to open the menu bar, K for the current page’s actions,
+Q to choose a column to sort by or J to move to a notice. On an
+unknown host warning, J focuses Back and leaves the fingerprint in
+view. Check it before you decide whether to trust the host.
+
+In Jobs, press Option+Command+J on Mac, Ctrl+Alt+J on Windows or
+Alt+Opt+J on BeOS. Pause to see the choices. Press O for output or
+L for the list. The Job menu also has Cancel Job… and Run Again.
+Those two commands take a separate menu choice.
 
 Armada’s **Change Harness or Model…** opens a sheet from the Agent menu
 or the agent’s row menu. It reads the host’s preview on a worker and
@@ -1042,9 +1060,14 @@ review holds the wording for every bar's submenus
 the window menu's does). Items' keys are drawn in a straight column,
 the last key in a cell (`style::key_combo_column`), and a command can
 have keys of two parts, the first pressed, then the second ("⌃⌥⌘Z  V":
-HACKING, "Shortcuts of two parts"): the person gives them in
-Preferences, app_server takes both and chooses your command from your
-menus, so your code does nothing for them.
+HACKING, "Shortcuts of two parts"). By default app_server takes both
+presses and chooses the menu item. In apps listed in
+`app_keys::LOCAL_CHORDS`, the kit handles those presses before the
+focused view. In the menu builder call
+`menu::chord_context(cx, Some(destination), top)` if a change of
+destination should cancel a group. Use a stable ID for the destination
+and the bottom of the head row for `top`. Pass `None` for the
+destination to send the keys through to a remote screen.
 
 **A window's menus are asked of its view** (`MenuBar::of(self, cx,
 |v, cx| v.menus(cx))`; with no bar, `menu::offer`), at every body and
@@ -1066,6 +1089,18 @@ keeps its windows' state itself (Terminal, Passwords) answers with
 `MenuBar::asked`. Find's items are `Menu::find_items(again)` (Find…,
 Find Again, Find Previous) and `find_selection`; ⇧Return in a find bar
 is the bar's own.
+
+A command can open the first title with `menu::focus_menu_bar(cx)` or
+a particular menu with `menu::open_menu_by_key(cx, title)`. Pass the
+title as it appears in the window's language. The kit opens More Menus
+first if the title has folded into it. The first enabled item lights
+up. Return chooses it. Right opens a submenu or moves along the bar.
+Left backs out of a submenu or moves to the previous title.
+
+For a Sort by Column… command, call `list.focus_header(cx)` on the
+`ListModel` of the visible table. Left and Right move between sortable
+titles. Space or Return sorts, and a second press reverses the order.
+Down or Escape returns to the rows. Tab still visits the list once.
 
 A window says its menus at every body and at every key nothing else
 took (30 to 90 µs, measured: Viewer 29, Tracker 72, StyledEdit 92),

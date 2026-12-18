@@ -77,6 +77,7 @@ pub(crate) struct SignIn {
     cancelled: AtomicBool,
     wake: tokio::sync::Notify,
     socket: std::sync::Mutex<Option<std::os::unix::net::UnixStream>>,
+    listing: std::sync::OnceLock<std::sync::Weak<NavigationLine>>,
     opening: std::sync::OnceLock<std::sync::Weak<Heard>>,
 }
 
@@ -94,12 +95,20 @@ impl SignIn {
     pub(super) fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
         self.wake.notify_one();
+        if let Some(line) = self.listing.get().and_then(std::sync::Weak::upgrade) {
+            line.cancel();
+        }
         if let Some(stream) = self.socket.lock().unwrap().take() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         if let Some(heard) = self.opening.get().and_then(std::sync::Weak::upgrade) {
             heard.end();
         }
+    }
+
+    pub(super) fn listing(&self, line: &Arc<NavigationLine>) -> Result<(), String> {
+        let _ = self.listing.set(Arc::downgrade(line));
+        self.check()
     }
 
     pub(super) fn check(&self) -> Result<(), String> {
@@ -136,6 +145,22 @@ async fn during_dial<T>(dial: Option<&SignIn>, work: impl Future<Output = Result
     }
 }
 
+// Clones for separate visits share the numbering and the host's navigation
+// pipes. Only the live host owns them. Each pipe keeps a connection.
+pub struct Calls {
+    sequence: AtomicU64,
+    line: std::sync::OnceLock<std::sync::Weak<NavigationLine>>,
+}
+
+impl Default for Calls {
+    fn default() -> Self {
+        Self { sequence: AtomicU64::new(1), line: Default::default() }
+    }
+}
+
+mod navigation_line;
+pub(super) use navigation_line::NavigationLine;
+
 /// Live connection handle usable from the client's worker thread.
 #[derive(Clone)]
 pub enum ArmadaConn {
@@ -143,7 +168,7 @@ pub enum ArmadaConn {
     LocalUnix {
         sock_path: PathBuf,
         user: UserIdentity,
-        next_id: Arc<AtomicU64>,
+        next_id: Arc<Calls>,
         /// [`ANSWER_WAIT`]; a test's own, shorter.
         wait: Duration,
     },
@@ -155,7 +180,7 @@ pub enum ArmadaConn {
         ssh: Arc<russh::client::Handle<SshClientHandler>>,
         token: String,
         user: UserIdentity,
-        next_id: Arc<AtomicU64>,
+        next_id: Arc<Calls>,
         /// Its bridge was started with the person in its flags, the host's daemon older
         /// than `bridge` ([`ArmadaConn::person_on_command_line`]).
         older: bool,
@@ -165,7 +190,7 @@ pub enum ArmadaConn {
         ssh: Arc<russh::client::Handle<SshClientHandler>>,
         user: UserIdentity,
         key_fp: Option<String>,
-        next_id: Arc<AtomicU64>,
+        next_id: Arc<Calls>,
         /// The host's daemon is older than `bridge`, as the first bridge started found:
         /// its bridges are started with the person in their flags.
         older: Arc<AtomicBool>,
@@ -288,7 +313,12 @@ impl ArmadaConn {
     }
 
     pub(super) fn read_until(&self, request: Request, dial: &SignIn, deadline: Instant) -> Result<ResponseData, String> {
-        let reply = self.call_reply_until(request, Some(deadline), Some(dial))?;
+        let reply = if let Some(line) = self.navigation_line() {
+            dial.check()?;
+            line.call(request, remaining(deadline)?)?
+        } else {
+            self.call_reply_until(request, Some(deadline), Some(dial))?
+        };
         if !reply.ok {
             return Err(reply.error.unwrap_or_else(|| olo_kit::en!("daemon error").into()));
         }
@@ -313,7 +343,7 @@ impl ArmadaConn {
                 };
                 let user =
                     UserIdentity { handle: local_user.handle.clone(), email: local_user.email.clone(), display_name: local_user.display_name.clone(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
-                return Ok(Self::LocalUnix { sock_path, user, next_id: Arc::new(AtomicU64::new(1)), wait: ANSWER_WAIT });
+                return Ok(Self::LocalUnix { sock_path, user, next_id: Arc::default(), wait: ANSWER_WAIT });
             }
             #[cfg(not(unix))]
             return Err("local unix socket not supported on this OS".into());
@@ -368,8 +398,8 @@ impl ArmadaConn {
         };
 
         Ok(match connected {
-            Connected::Quic { conn, ssh, token, user } => Self::RemoteQuic { rt: Arc::new(rt), conn, ssh, token, user, next_id: Arc::new(AtomicU64::new(1)), older: older.into_inner() },
-            Connected::SshStdio { ssh, user, key_fp, rtt } => Self::RemoteSshStdio { rt: Arc::new(rt), ssh, user, key_fp, next_id: Arc::new(AtomicU64::new(1)), older: Arc::new(older), rtt },
+            Connected::Quic { conn, ssh, token, user } => Self::RemoteQuic { rt: Arc::new(rt), conn, ssh, token, user, next_id: Arc::default(), older: older.into_inner() },
+            Connected::SshStdio { ssh, user, key_fp, rtt } => Self::RemoteSshStdio { rt: Arc::new(rt), ssh, user, key_fp, next_id: Arc::default(), older: Arc::new(older), rtt },
         })
     }
 
@@ -427,6 +457,24 @@ impl ArmadaConn {
     /// (`ok` false, with its words and code). `Err` is for an answer that never came: the
     /// connection, the bridge on the host, the daemon not there to ask.
     pub fn call_reply(&self, request: Request) -> Result<RpcReply, String> {
+        if matches!(
+            request,
+            Request::PtyAttach { .. } | Request::PtyAttachPacked { .. }
+                | Request::PtyDetach { .. }
+                | Request::PtyColors { .. }
+                | Request::PtyResize { .. }
+                | Request::MessageHistory { .. }
+                | Request::ActivityList { .. }
+                | Request::ActivityMark { .. }
+                | Request::DeliveryList { .. }
+                | Request::ProfileSave { .. }
+                | Request::ProviderAccounts(olo_armada_proto::provider_accounts::Command::List { .. })
+                | Request::TreeList
+                | Request::JobShow { .. }
+        ) && let Some(line) = self.navigation_line()
+        {
+            return line.call(request, ANSWER_WAIT);
+        }
         self.call_reply_until(request, None, None)
     }
 
@@ -439,7 +487,7 @@ impl ArmadaConn {
             #[cfg(unix)]
             Self::LocalUnix { sock_path, user, next_id, wait } => {
                 use std::os::unix::net::UnixStream;
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
+                let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
                 let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
                 #[cfg(test)]
                 test_roads::socket(sock_path, "a call to the daemon");
@@ -456,7 +504,7 @@ impl ArmadaConn {
                 Ok(reply)
             }
             Self::RemoteQuic { rt, conn, token, user, next_id, .. } => {
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
+                let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
                 let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
                 rt.block_on(during_dial(
                     dial,
@@ -475,7 +523,7 @@ impl ArmadaConn {
                 ))
             }
             Self::RemoteSshStdio { rt, ssh, user, key_fp, next_id, older, .. } => {
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
+                let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
                 let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
                 let body = env.line().map_err(|e| e.to_string())?;
                 let out = loop {
@@ -1447,7 +1495,7 @@ impl RpcPipe {
             ArmadaConn::LocalUnix { user, next_id, .. } => (user, next_id),
             ArmadaConn::RemoteQuic { user, next_id, .. } | ArmadaConn::RemoteSshStdio { user, next_id, .. } => (user, next_id),
         };
-        let id = next_id.fetch_add(1, Ordering::Relaxed);
+        let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
         let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
         let mut body = env.line().map_err(|e| e.to_string())?;
         body.push('\n');
@@ -1540,11 +1588,14 @@ impl OrderedLink {
         if let Some(dial) = dial {
             dial.check()?;
         }
+        if let Some(line) = self.conn.navigation_line() {
+            return line.call(request, wait);
+        }
         match &*self.conn {
             #[cfg(unix)]
             ArmadaConn::LocalUnix { sock_path, user, next_id, .. } => {
                 use std::os::unix::net::UnixStream;
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
+                let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
                 let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
                 #[cfg(test)]
                 test_roads::socket(sock_path, "an ordered call to the daemon");
@@ -1561,7 +1612,7 @@ impl OrderedLink {
                 serde_json::from_str::<RpcReply>(&resp_line).map_err(|e| e.to_string())
             }
             ArmadaConn::RemoteQuic { rt, conn, token, user, next_id, .. } => {
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
+                let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
                 let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
                 let body = env.line().map_err(|e| e.to_string())?;
                 let quic = &mut self.quic;
@@ -1598,7 +1649,7 @@ impl OrderedLink {
                 asked
             }
             ArmadaConn::RemoteSshStdio { rt, ssh, user, key_fp, next_id, older, .. } => {
-                let id = next_id.fetch_add(1, Ordering::Relaxed);
+                let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
                 let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
                 let body = env.line().map_err(|e| e.to_string())?;
                 let (channel, pending) = (&mut self.channel, &mut self.pending);
@@ -1737,7 +1788,7 @@ pub(crate) static TEST_KNOWN_HOSTS: std::sync::Mutex<std::sync::Weak<crate::test
 /// run a command on this computer as its account: the shell of a host on this computer
 /// answers what its test gave ([`test_roads::shell_answers`]), and a test that gave none
 /// fails where it asked for it. (A window connecting to a made-up host on this computer
-/// asked the account's own Token Pool how it stood, through `/bin/sh`, wherever `olo-pool`
+/// asked the account's own Token Manager how it stood, through `/bin/sh`, wherever `olo-pool`
 /// wasn't on PATH, and its answer listed the host again under the test's asserts.)
 #[cfg(test)]
 pub(crate) mod test_roads {
@@ -2495,7 +2546,7 @@ pub(crate) fn one_argument(what: &str, line: String) -> Result<String, String> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LinePath {
     /// The account's own, as its shell made it: every road of the app's, so a line finds the
-    /// `olo-armadad` (or `sh`, or the Token Pool's program) it found before it was carried.
+    /// `olo-armadad` (or `sh`, or Token Manager's program) it found before it was carried.
     Account,
     /// The system's folders first ([`SYSTEM_PATH`]), the account's after them, `base64` too:
     /// Set Up's and Deprovision's, and no other's.
@@ -2519,7 +2570,7 @@ pub(crate) fn by_sh(cmd: &str, path: LinePath) -> String {
 }
 
 /// The one road of every line the app gives a host over SSH (its bridges, QUIC's start, its
-/// helpers', the Token Pool's, Set Up's and Deprovision's): [`by_sh`]'s, so it is read by sh
+/// helpers', Token Manager's, Set Up's and Deprovision's): [`by_sh`]'s, so it is read by sh
 /// whatever shell the account signs in to (ARMADA-HOST-9 S-3: under fish or tcsh none of them
 /// was, and the app reached no daemon there). One too long for a shell is refused here, by
 /// the name of the road (`what`), never its words: an older daemon's bridge is started with the
@@ -2568,8 +2619,8 @@ impl ServerCertVerifier for Sha384PinVerifier {
     }
 }
 
-/// How commands are run as a host's account, outside the daemon: what puts the Token
-/// Pool's own program there and asks it (`olo_pool_ui::remote`, as Olo Rex Client does
+/// How commands are run as a host's account, outside the daemon: what puts Token
+/// Manager's own program there and asks it (`olo_pool_ui::remote`, as Olo Rex Client does
 /// over its SSH connections).
 #[derive(Clone)]
 pub enum HostShell {
@@ -2728,7 +2779,7 @@ mod tests {
     /// it. A test that gave answers gets them, and nothing is run. (Without the guard a test
     /// window given a host dialled it as it opened, and one given `local` dialled the live
     /// daemon of the agent running the tests: found-9. A window connecting to a test's host
-    /// on this computer asked the account's Token Pool how it stood, through `/bin/sh`,
+    /// on this computer asked the account's Token Manager how it stood, through `/bin/sh`,
     /// wherever `olo-pool` wasn't on PATH: heard-left-test.)
     #[test]
     fn a_test_reaches_nothing_but_its_own() {
@@ -2827,7 +2878,7 @@ mod tests {
     /// account there reads it (`ps`): neither their handle, email or name, their key's
     /// fingerprint, nor their keys channel's writer. The bridges of every mode, QUIC's and
     /// the SSH fallback's, are told them in their first line of input; the screens' relay,
-    /// a job's log's and the Token Pool's commands are given none of them. (Only a daemon older than
+    /// a job's log's and Token Manager's commands are given none of them. (Only a daemon older than
     /// `bridge` is started with the flags, as `person_on_command_line` says, in the
     /// sidebar.) Set Up's step that writes the person's key is builder-4's (9 S), and is
     /// left to it.
@@ -2856,7 +2907,7 @@ mod tests {
         }
         commands.push(crate::screens_host::relay_command("run-1", &["list"], true));
         commands.push(job_log_command());
-        // (The Token Pool's, as it runs them on the host: every command it asks.)
+        // (Token Manager's, as it runs them on the host: every command it asks.)
         #[derive(Clone, Default)]
         struct Recorded(Arc<std::sync::Mutex<Vec<String>>>);
         impl olo_pool_ui::remote::Reach for Recorded {
@@ -3044,8 +3095,8 @@ mod tests {
     /// Carrying a line to a host ([`by_sh`]) changes which shell reads it, and nothing else
     /// (ARMADA-HOST-9 S-3): what it is given arrives byte for byte; what it writes and its exit
     /// are its own (an older daemon is known by "exit 2 and nothing written"); the app's roads
-    /// keep the account's PATH, where Set Up's alone put the system's folders first; the Token
-    /// Pool's `sh -c '…'` lines give their `sh` the very words, and write the very same, as
+    /// keep the account's PATH, where Set Up's alone put the system's folders first; Token
+    /// Manager's `sh -c '…'` lines give their `sh` the very words, and write the very same, as
     /// they do uncarried; and a line too long for a shell is refused by the road's name, its
     /// words (a person's name, on an older daemon's bridge's) never said. found-1's two ways
     /// through it hold carried: a bridge's hello, on its input, reaches the daemon unchanged
@@ -3207,6 +3258,8 @@ pub(crate) mod test_rpc {
     #[derive(Default)]
     pub(crate) struct MockRpcController {
         pub(crate) streams_opened: AtomicUsize,
+        pub(crate) envelopes: AtomicUsize,
+        pub(crate) routes: std::sync::Mutex<Vec<usize>>,
         stdout: std::sync::Mutex<Option<Vec<Vec<u8>>>>,
         pub(crate) requests: std::sync::Mutex<Vec<ReceivedReq>>,
         pub(crate) pty_written: std::sync::Mutex<Vec<u8>>,
@@ -3242,6 +3295,12 @@ pub(crate) mod test_rpc {
         }
 
         pub(crate) fn record_envelope(&self, stream_no: usize, env: RpcEnvelope) -> RpcReply {
+            self.routes.lock().unwrap().push(stream_no);
+            {
+                let _g = self.changed_mu.lock().unwrap();
+                self.envelopes.fetch_add(1, Ordering::SeqCst);
+                self.changed_cv.notify_all();
+            }
             if let Request::PtyInput { bytes, writer, seq, .. } = env.request {
                 self.requests.lock().unwrap_or_else(|e| e.into_inner()).push(ReceivedReq { stream_no, seq, bytes: bytes.clone() });
                 let key = (writer.unwrap_or_default(), seq);
@@ -3358,7 +3417,7 @@ pub(crate) mod test_rpc {
                 });
             }
         });
-        Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user: dana_user(), next_id: Arc::new(AtomicU64::new(1)), wait: ANSWER_WAIT })
+        Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user: dana_user(), next_id: Arc::default(), wait: ANSWER_WAIT })
     }
 
     #[test]
@@ -3521,7 +3580,7 @@ pub(crate) mod test_rpc {
             assert!(handle.authenticate_none("dana").await.unwrap().success());
             (Arc::new(handle), rtt)
         });
-        Arc::new(ArmadaConn::RemoteSshStdio { rt: Arc::new(rt), ssh, user: dana_user(), key_fp: None, next_id: Arc::new(AtomicU64::new(1)), older: Arc::default(), rtt })
+        Arc::new(ArmadaConn::RemoteSshStdio { rt: Arc::new(rt), ssh, user: dana_user(), key_fp: None, next_id: Arc::default(), older: Arc::default(), rtt })
     }
 
     /// Starts an in-process CNSA 2.0 `quinn` QUIC server driven by `ctrl` (matching
@@ -3667,6 +3726,6 @@ pub(crate) mod test_rpc {
             let quic = cli_ep.connect(quic_addr, "olo-armadad").unwrap().await.unwrap();
             (quic, Arc::new(ssh), token)
         });
-        Arc::new(ArmadaConn::RemoteQuic { rt: Arc::new(rt), conn: quic, ssh, token, user: dana_user(), next_id: Arc::new(AtomicU64::new(1)), older: false })
+        Arc::new(ArmadaConn::RemoteQuic { rt: Arc::new(rt), conn: quic, ssh, token, user: dana_user(), next_id: Arc::default(), older: false })
     }
 }

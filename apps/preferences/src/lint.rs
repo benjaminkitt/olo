@@ -597,7 +597,7 @@ fn ui_lint_terminal_appearance() {
 
 /// Deskbar's widget editor for each kind of widget, chosen (the panel
 /// lint sees the list alone, none chosen): the made-up machine's devices
-/// as long as real ones' names, and a Token Pool widget of each look
+/// as long as real ones' names, and a Token Manager widget of each look
 /// with every quota real pools have said, as many and as long (Ben,
 /// 2026-11-13: his ran out of the window as a row of check boxes, which
 /// no lint had drawn).

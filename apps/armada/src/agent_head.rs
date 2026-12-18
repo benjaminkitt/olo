@@ -1,7 +1,7 @@
 //! The selected agent above its terminal. Agent Details keeps the facts a narrow tab leaves out.
 
 use super::*;
-use olo_kit::widgets::{LOCK_BUTTON_WIDTH, MENU_MARK_ROOM, PaneSwitch, button_width, lock_button};
+use olo_kit::widgets::{MENU_MARK_ROOM, PaneSwitch, SMALL_BUTTON_HEIGHT, button_width, small_lock_button};
 
 fn label_width(s: &str, size: f32, weight: FontWeight) -> f32 {
     f32::from(style::text_width(s.to_owned(), size, style::ui_font(weight))).ceil() + 1.0
@@ -124,7 +124,7 @@ impl ArmadaApp {
             _ => return None,
         };
         let reason = self.lock_refusal(agent, locked);
-        let button = lock_button(format!("terminal-lock-{}", agent.agent_id), locked);
+        let button = small_lock_button(format!("terminal-lock-{}", agent.agent_id), locked);
         Some(match reason {
             Some(why) => {
                 // Disabled controls get no hover events. Let the space
@@ -159,7 +159,7 @@ impl ArmadaApp {
             left -= button_width("Answer…", true) + m::TIGHT;
         }
         if lock.is_some() {
-            left -= LOCK_BUTTON_WIDTH + m::TIGHT;
+            left -= SMALL_BUTTON_HEIGHT + m::TIGHT;
         }
         let mut below = Vec::new();
         let mut beside = Vec::new();
@@ -724,7 +724,7 @@ impl ArmadaApp {
             room -= button_width("Answer…", true) + m::TIGHT;
         }
         if lock.is_some() {
-            room -= LOCK_BUTTON_WIDTH + m::TIGHT;
+            room -= SMALL_BUTTON_HEIGHT + m::TIGHT;
         }
         if self.back_in_page() {
             row = row.child(ArrowButton::back("Show Agents").on_click(cx.msg(Msg::ShowSidebar)));

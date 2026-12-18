@@ -1,0 +1,200 @@
+//! A window arms a group only on a first press the desktop delivered.
+//! An older server that takes a group keeps both presses.
+
+use std::time::Instant;
+
+use olo_kit_base::keys::{self, Choice, Groups, Shortcut};
+use olo_protocol::{
+    ChordInfo, ChordOption, app_keys,
+    shortcuts::{CHORD_SHOW_AFTER, CHORD_WAIT},
+};
+
+use crate::{
+    Element, Frame, KeyDownEvent, LocalWindow, SharedString, WindowCx,
+    app::FrameMessage,
+    app_kit::TimerId,
+    chord_panel::Panel,
+    menu::{self, Menu, MenuItem},
+    metrics as m,
+};
+
+pub(crate) fn local() -> bool {
+    app_keys::LOCAL_CHORDS.contains(&keys::app_id())
+}
+
+struct Item {
+    choice: Choice,
+    command: SharedString,
+    title: SharedString,
+    enabled: bool,
+}
+
+struct Pending {
+    items: Vec<Item>,
+    generation: u64,
+    started: Instant,
+    hint: Option<TimerId>,
+    timeout: TimerId,
+    layer: Option<LocalWindow<Panel>>,
+    inline: Option<Panel>,
+}
+
+#[derive(Default)]
+struct State {
+    groups: Groups,
+    pending: Option<Pending>,
+    context: Option<u64>,
+    remote: bool,
+    top: f32,
+}
+
+pub(crate) fn context(cx: &mut WindowCx, destination: Option<u64>, top: f32) {
+    let state = cx.window_state::<State>();
+    state.top = top;
+    state.remote = destination.is_none();
+    if state.context != destination {
+        state.context = destination;
+        cancel(cx);
+    }
+}
+
+pub(crate) fn waiting(cx: &mut WindowCx) -> bool {
+    cx.window_state::<State>().pending.is_some()
+}
+
+pub(crate) fn inline(cx: &mut WindowCx) -> Option<Element> {
+    let room = cx.viewport_size();
+    let state = cx.window_state::<State>();
+    let panel = state.pending.as_ref()?.inline.as_ref()?;
+    let top = if state.top > 0.0 { state.top } else { m::MENU_BAR_HEIGHT + m::TOOLBAR_HEIGHT + m::SPACING };
+    panel.inline(room, top)
+}
+
+fn finish(cx: &mut WindowCx) -> Option<Pending> {
+    let mut pending = cx.window_state::<State>().pending.take()?;
+    cx.on_key_cancel(None);
+    cx.cancel(pending.timeout);
+    if let Some(hint) = pending.hint {
+        cx.cancel(hint);
+    }
+    if let Some(layer) = pending.layer.take() {
+        layer.close(cx);
+    }
+    if pending.inline.is_some() {
+        cx.send_root::<Frame>(FrameMessage::BarChanged);
+    }
+    Some(pending)
+}
+
+pub(crate) fn cancel(cx: &mut WindowCx) {
+    finish(cx);
+}
+
+fn show(cx: &mut WindowCx) {
+    let Some(pending) = cx.window_state::<State>().pending.as_mut() else { return };
+    pending.hint = None;
+    if pending.generation != keys::generation() || pending.started.elapsed() >= CHORD_WAIT {
+        cancel(cx);
+        return;
+    }
+    let platform = keys::platform();
+    let first = pending.items[0].choice.first;
+    let panel = Panel::new(ChordInfo {
+        first: Some(first.to_string()),
+        label: first.label(platform),
+        name: None,
+        waiting: true,
+        options: pending
+            .items
+            .iter()
+            .map(|item| ChordOption {
+                keys: item.choice.then.to_string(),
+                label: item.choice.then.label(platform),
+                id: item.choice.entry.id.to_owned(),
+                title: item.title.to_string(),
+                current: false,
+                checked: false,
+            })
+            .collect(),
+    })
+    .disabled(pending.items.iter().map(|item| !item.enabled));
+    if crate::theme::is_standalone() {
+        pending.inline = Some(panel);
+        cx.send_root::<Frame>(FrameMessage::BarChanged);
+    } else {
+        let output = cx.display_bounds().and_then(|here| crate::displays().into_iter().zip(crate::display_names()).find(|(b, _)| *b == here)?.1);
+        let layer = crate::open_window_here(cx, panel.options(output), move |_| panel);
+        if let Some(pending) = &mut cx.window_state::<State>().pending {
+            pending.layer = layer;
+        }
+    }
+}
+
+fn action(menu: &Menu, choice: Choice) -> Option<Item> {
+    let command = choice.entry.command;
+    menu.items.iter().find_map(|item| match item {
+        MenuItem::Action(a) if !a.informational && crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)) == command => {
+            Some(Item { choice, command: a.command.clone(), title: a.label.clone(), enabled: a.enabled })
+        }
+        MenuItem::Submenu(m) => match m.opening(command) {
+            Some((label, enabled)) => Some(Item { choice, command: command.into(), title: label.clone(), enabled }),
+            None => action(m, choice),
+        },
+        _ => None,
+    })
+}
+
+pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
+    let k = &event.keystroke;
+    let (name, shifted) = crate::keys::unshifted(&k.key);
+    let code = cx.physical_keycode().unwrap_or_else(|| crate::keys::evdev(name));
+    let m = &k.modifiers;
+    let key = Shortcut { key: code, command: m.control, shift: m.shift || shifted, alt: m.alt };
+    if let Some(pending) = finish(cx) {
+        if pending.started.elapsed() >= CHORD_WAIT {
+            return false;
+        }
+        cx.capture_press(event);
+        // A disabled or missing command still owns the second press.
+        if code != 1
+            && !m.platform
+            && pending.generation == keys::generation()
+            && let Some(item) = pending.items.iter().find(|i| i.choice.alone == key || i.choice.held == key)
+            && item.enabled
+            && let Some((menus, _, choose)) = menu::chord_bar(cx)
+            && menus.iter().find_map(|menu| action(menu, item.choice)).is_some_and(|a| a.enabled && a.command == item.command)
+        {
+            let choose = choose.clone();
+            choose(&item.command, cx);
+        }
+        return true;
+    }
+    if event.is_held || m.platform || cx.window_state::<State>().remote {
+        return false;
+    }
+    let Some((_, raw, _)) = menu::chord_bar(cx) else { return false };
+    if raw && keys::command_key() && m.control && !crate::right_control_held() {
+        return false;
+    }
+    let choices = cx.window_state::<State>().groups.choices(key, raw);
+    if choices.is_empty() {
+        return false;
+    }
+    let choices = choices.to_vec();
+    let Some((menus, _, _)) = menu::chord_bar(cx) else { return false };
+    let items = choices.into_iter().filter_map(|choice| menus.iter().find_map(|menu| action(menu, choice))).collect::<Vec<_>>();
+    if items.is_empty() {
+        return false;
+    }
+    cx.capture_press(event);
+    let window = cx.window_id();
+    let hint = cx.looper().after(CHORD_SHOW_AFTER, move |l| {
+        crate::with_window_on(l, window, show);
+    });
+    let timeout = cx.looper().after(CHORD_WAIT, move |l| {
+        crate::with_window_on(l, window, cancel);
+    });
+    cx.window_state::<State>().pending = Some(Pending { items, generation: keys::generation(), started: Instant::now(), hint: Some(hint), timeout, layer: None, inline: None });
+    cx.on_key_cancel(Some(cancel));
+    true
+}

@@ -55,7 +55,7 @@ AN AGENT'S RULES (there is no sandbox):
     A command a refusal or `oa --help` names for what you may do is yours to use: that is no way round.
 
 DAEMON & IDENTITY:
-  oa status                                      Show daemon status, Token Pool switches, hold, projects & users
+  oa status                                      Show daemon status, Token Manager switches, hold, projects & users
   oa whoami                                      Resolve live agent identity & fork status
   oa who TREE                                    The people connected now, and what each has in front of
                                                  them in TREE (an agent's terminal; typing in it or in its
@@ -102,8 +102,8 @@ PERSISTENT AGENT TREE (a project by its manifest):
   defaults to Claude and the folder to `.`. Model, effort, parent, role,
   kind and account start unset. Tags, environment, denied tools and flags
   after -- start empty. Full Permissions, Auto Approve, Keep It Going and
-  account connectors start off. The Token Pool starts on except for
-  Antigravity. If the Token Pool is off for an existing agent, only a
+  account connectors start off. Token Manager starts on except for
+  Antigravity. If Token Manager is off for an existing agent, only a
   person can turn it back on. Keep the existing agent's CLI. Changing
   harnesses needs a conversation handover. Kind defaults and the caller's
   limits still apply. Keep --parent for a child. Use oa agent set or
@@ -129,7 +129,7 @@ AGENTS:
   oa agent show TREE HANDLE | TREE/HANDLE | ID   One agent whole: what auto mode refused it this turn too
   oa agent add TREE HANDLE --cli CLI --cwd DIR [--model M] [--effort E] [--parent P] [--role R]
                [--kind K] [--account A] [--tag T]… [--env KEY=VALUE]… [--deny-tool NAME]…
-               [--token-pool on|off] [--full-permissions] [--auto-approve] [--keep-going] [--start]
+               [--token-manager on|off] [--full-permissions] [--auto-approve] [--keep-going] [--start]
                [-- FLAG…]
                                                  Add --start to start the agent. Each --tag,
                                                  --env and --deny-tool given is kept. An env value is never
@@ -137,9 +137,9 @@ AGENTS:
                                                  -- is given to its harness as written, after the daemon's
                                                  own flags. A variable that is the daemon's to give each
                                                  run (OLO_ARMADA_*, TMPDIR, HOME, SSH_AUTH_SOCK, CONTAINER_HOST,
-                                                 the Token Pool's) is refused by name; so is an option it
+                                                 Token Manager's) is refused by name; so is an option it
                                                  doesn't take. An agent's entry for another holds no more
-                                                 than its own: no Token Pool, Full Permissions or permission
+                                                 than its own: no Token Manager, Full Permissions or permission
                                                  flag it lacks, and each tool it is denied is denied there
   oa agent set TREE HANDLE [--env KEY=VALUE]… [--unset-env KEY]… [--deny-tool NAME]…
                [--allow-tool NAME]… [--tag T]… [--untag T]… [-- FLAG…]
@@ -167,12 +167,12 @@ AGENTS:
                                                  Pi has none.
   oa assist TREE HANDLE [--account-mcp on|off]   The account's MCP connectors (Slack, Calendar, its servers), from
                                                  its next start: off by default; on is a person's alone
-  oa assist TREE HANDLE [--message TEXT] [--model ID|default] [--effort LEVEL|default] [--token-pool on|off]
+  oa assist TREE HANDLE [--message TEXT] [--model ID|default] [--effort LEVEL|default] [--token-manager on|off]
              [--keep-going-after MINUTES] [--keep-going-row N]
              [--auto-approve-after SECONDS] [--kept-prompt no|yes|leave]
                                                  Keep It Going's words (empty: the default) and, at its next
-                                                 start, its model, effort and Token Pool. Leaves it running
-                                                 (the Token Pool turned on by a person alone)
+                                                 start, its model, effort and Token Manager. Leaves it running
+                                                 (Token Manager turned on by a person alone)
   oa start TREE HANDLE                           Start or verified-resume an agent
   oa stop TREE HANDLE [--tree]                   Stop agent (never auto-prunes)
   oa prune TREE HANDLE [--yes]                   Remove a stopped agent and all the host keeps of it, for good:
@@ -414,7 +414,7 @@ FILES BOTH WAYS (send a file to the person; a file the person pasted):
                                                  A person's: what was pasted into an agent (name,
         size, when), and removing it (the folder holds 4 GB)
 
-REMOTE TOKEN POOL & AGENT SCREENS:
+REMOTE TOKEN MANAGER & AGENT SCREENS:
   oa pool status                                 Show accounts, quota and usage (people only)
   oa pool enable ID | oa pool disable ID | oa pool rm ID
   oa screen list [--tree TREE] | oa screen start NAME [--width W] [--height H] [--assign HANDLE] [-- CMD...]
@@ -461,9 +461,9 @@ A PROJECT'S VAULT (AGENTS CAN USE SHARED ITEMS):
                                                  git sign with it through the agent's SSH agent)
   oa vault rm TREE ITEM_ID                       Remove an item: a person, or the agent that added it
 
-PROVIDERS, SKILLS, TOKEN POOL & DIRECT ACCOUNT SIGN-IN:
+PROVIDERS, SKILLS, TOKEN MANAGER & DIRECT ACCOUNT SIGN-IN:
 {PROVIDERS}
-  oa provider pool <claude|codex|pi> on|off      Toggle Token Pool for a harness (auto-restarts & resumes live agents)
+  oa provider pool <claude|codex|pi> on|off      Toggle Token Manager for a harness (auto-restarts & resumes live agents)
   oa provider login <claude|codex|agy>           Interactive direct sign-in / switch account (auto-restarts & resumes)
   oa provider skills <claude|codex|agy|pi>       Install Olo's skills where it reads them, as the Providers tab does
                                                  (a person's; the account's own daemon puts them at each agent's start)
@@ -1889,7 +1889,8 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             let handle = a(2).ok_or("missing HANDLE")?.to_owned();
             // (The settings that take effect without a restart, through the request the app's
             // Advanced… window uses: `--message` alone with them.)
-            let (model, token_pool) = (flag_val(args, "--model"), flag_val(args, "--token-pool"));
+            let model = flag_val(args, "--model");
+            let allow_token_pool = token_manager_switch(&args[3..])?;
             let effort = flag_val(args, "--effort");
             if args.iter().any(|a| a == "--effort") && effort.is_none() {
                 return Err("oa assist --effort needs a level or default".into());
@@ -1903,15 +1904,11 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             let (after, row, approve_after) = (number("--keep-going-after", "m")?, number("--keep-going-row", "")?, number("--auto-approve-after", "s")?);
             let kept_prompt = flag_val(args, "--kept-prompt").map(|v| olo_armada_proto::KeptPrompt::parse(&v).ok_or("--kept-prompt takes no, yes or leave")).transpose()?;
             let switches = ["--auto-approve", "--keep-going", "--full-permissions", "--account-mcp"].iter().any(|f| args.iter().any(|x| x == f));
-            let settings = model.is_some() || effort.is_some() || token_pool.is_some() || after.is_some() || row.is_some() || approve_after.is_some() || kept_prompt.is_some();
+            let settings = model.is_some() || effort.is_some() || allow_token_pool.is_some() || after.is_some() || row.is_some() || approve_after.is_some() || kept_prompt.is_some();
             if settings || (!switches && flag_val(args, "--message").is_some()) {
                 if switches {
-                    return Err("give --model, --effort, --token-pool, --keep-going-after, --keep-going-row, --auto-approve-after and --kept-prompt apart from --auto-approve, --keep-going, --full-permissions and --account-mcp: one `oa assist` each".into());
+                    return Err("give --model, --effort, --token-manager, --keep-going-after, --keep-going-row, --auto-approve-after and --kept-prompt apart from --auto-approve, --keep-going, --full-permissions and --account-mcp: one `oa assist` each".into());
                 }
-                let allow_token_pool = match token_pool.as_deref() {
-                    None => None,
-                    Some(v) => Some(parse_on_off(v).ok_or("--token-pool takes on or off")?),
-                };
                 return Ok(Request::AgentSetAdvanced {
                     tree_id,
                     handle,
@@ -2460,7 +2457,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             Some("enable") => Ok(Request::PoolAccountSetEnabled { account_id: a(2).ok_or("missing ID")?.into(), enabled: true }),
             Some("disable") => Ok(Request::PoolAccountSetEnabled { account_id: a(2).ok_or("missing ID")?.into(), enabled: false }),
             Some("rm") => Ok(Request::PoolAccountRemove { account_id: a(2).ok_or("missing ID")?.into() }),
-            _ => Err("usage: oa pool status|enable ID|disable ID|rm ID (accounts are added by signing in, from Olo Agent Armada’s Token Pool window)".into()),
+            _ => Err("usage: oa pool status|enable ID|disable ID|rm ID (accounts are added by signing in, from Olo Agent Armada’s Token Manager window)".into()),
         },
         Some("screen") => match a(1) {
             Some("list") => Ok(Request::ScreenList),
@@ -2686,7 +2683,7 @@ fn showing_said(s: &olo_armada_proto::presence::Showing) -> String {
         (Some(PlaceTab::Board), ..) => "the Status tab".into(),
         (Some(PlaceTab::Pins), ..) => "the Agent Pins".into(),
         (Some(PlaceTab::Vault), ..) => "the Vault".into(),
-        (Some(PlaceTab::TokenPool), ..) => "the Token Pool".into(),
+        (Some(PlaceTab::TokenPool), ..) => "Token Manager".into(),
         (Some(PlaceTab::Screens), ..) => "the Agent Screens".into(),
         _ => "this tree".into(),
     }
@@ -2822,6 +2819,29 @@ fn parse_effort(value: &str) -> Result<Effort, String> {
     Effort::parse(value).ok_or_else(|| format!("Unknown effort `{value}`. Choose low, medium, high, xhigh, persistent, max or ultra."))
 }
 
+/// Both spellings set the same policy. The flags after `oa agent add`'s
+/// separator belong to the agent's program and never reach this parser.
+fn token_manager_switch(options: &[String]) -> Result<Option<bool>, String> {
+    let mut setting = None;
+    let mut words = options.iter().map(String::as_str);
+    while let Some(word) = words.next() {
+        let (flag, value) = word.split_once('=').map_or((word, None), |(k, v)| (k, Some(v)));
+        if matches!(flag, "--token-manager" | "--token-pool") {
+            if setting.is_some() {
+                return Err("--token-manager is given twice".into());
+            }
+            setting = Some(value.or_else(|| words.next()).and_then(parse_on_off).ok_or("--token-manager takes on or off")?);
+        } else if value.is_none()
+            && matches!(flag, "--message" | "--model" | "--effort")
+            && let Some(next) = words.next()
+            && matches!(next.split('=').next(), Some("--token-manager" | "--token-pool"))
+        {
+            return Err(format!("{flag} needs a value"));
+        }
+    }
+    Ok(setting)
+}
+
 /// `oa agent add TREE HANDLE [OPTION…] [-- FLAG…]` (`args` from TREE on): an agent's whole
 /// entry. Each `--tag`, `--env` and `--deny-tool` is kept (a second `--tag` was dropped
 /// without a word), an option it doesn't take is refused by name, and what follows `--` is
@@ -2835,7 +2855,7 @@ fn agent_add(args: &[String]) -> Result<Request, String> {
     }
     let given = options_given(
         options,
-        &["--cli", "--cwd", "--model", "--effort", "--parent", "--role", "--kind", "--account", "--token-pool"],
+        &["--cli", "--cwd", "--model", "--effort", "--parent", "--role", "--kind", "--account", "--token-manager", "--token-pool"],
         &["--tag", "--env", "--deny-tool"],
         &["--full-permissions", "--auto-approve", "--keep-going", "--start"],
     )?;
@@ -2855,8 +2875,8 @@ fn agent_add(args: &[String]) -> Result<Request, String> {
     m.tags = many("--tag");
     m.env = env_given(&many("--env"))?;
     m.policy.deny_tools = many("--deny-tool");
-    if let Some(on) = once("--token-pool") {
-        m.policy.allow_token_pool = parse_on_off(&on).ok_or("--token-pool takes on or off")?;
+    if let Some(on) = token_manager_switch(options)? {
+        m.policy.allow_token_pool = on;
     }
     m.policy.full_permissions = given.once.contains_key("--full-permissions");
     m.policy.auto_approve = given.once.contains_key("--auto-approve");
@@ -2932,6 +2952,19 @@ fn release_role(name: &str) -> Result<olo_armada_proto::VaultReleaseRole, String
     }
 }
 
+fn pending_piece(p: &olo_armada_proto::PendingPieceUpdate) -> (&str, &str) {
+    if p.piece != "pool" {
+        return (&p.name, &p.reason);
+    }
+    let reason = match p.reason.as_str() {
+        "Token Pool on this host is behind the daemon release. Update this host in Olo Agent Armada." => {
+            "Token Manager on this host is behind the daemon release. Update this host in Olo Agent Armada."
+        }
+        other => other,
+    };
+    ("Token Manager", reason)
+}
+
 fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_past: Option<u32>) {
     match data {
         ResponseData::Ok => println!("ok"),
@@ -2959,11 +2992,11 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                     let source = if *hosted { "host service" } else { "desktop" };
                     let switch = |on: bool| if on { "on" } else { "off" };
                     let proxy = if *proxy_port == 0 { String::new() } else { format!(", proxy 127.0.0.1:{proxy_port}") };
-                    println!("  token pool: {source} {}{proxy}, Claude {}, Codex {}", switch(*on), switch(*claude), switch(*codex));
+                    println!("  Token Manager: {source} {}{proxy}, Claude {}, Codex {}", switch(*on), switch(*claude), switch(*codex));
                 }
-                Some(TokenPool::Isolated) => println!("  token pool: isolated daemon, no pool configured"),
-                Some(TokenPool::Unavailable) => println!("  token pool: no usable reply"),
-                None => println!("  token pool: this daemon did not report its switches"),
+                Some(TokenPool::Isolated) => println!("  Token Manager: isolated daemon, no service configured"),
+                Some(TokenPool::Unavailable) => println!("  Token Manager: no usable reply"),
+                None => println!("  Token Manager: this daemon did not report its switches"),
             }
             if let Some(hp) = &st.host_pieces {
                 let sc = if hp.screens.installed {
@@ -2983,7 +3016,8 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                         (None, Some(t)) => format!(" → {t}"),
                         _ => String::new(),
                     };
-                    println!("  pending update: {}{span} ({})", p.name, p.reason);
+                    let (name, reason) = pending_piece(p);
+                    println!("  pending update: {name}{span} ({reason})");
                 }
             }
             if let Some(waits) = st.waits_held {
@@ -3205,7 +3239,8 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
                 println!("host pieces current");
             } else {
                 for p in &hp.pending_updates {
-                    println!("{}: {}", p.name, p.reason);
+                    let (name, reason) = pending_piece(p);
+                    println!("{name}: {reason}");
                 }
             }
         }
@@ -3463,7 +3498,7 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             }
         }
         ResponseData::PoolStatus(p) => {
-            println!("Token Pool: running={} addr={} req/hr={} tokens/day={}", p.running, p.listen_addr, p.total_requests_hour, p.total_tokens_today);
+            println!("Token Manager: running={} addr={} req/hr={} tokens/day={}", p.running, p.listen_addr, p.total_requests_hour, p.total_tokens_today);
             for a in &p.accounts {
                 println!(
                     "  {:<12} {:<10} {:<18} enabled={} status={} quota={}",
@@ -3497,7 +3532,7 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
         ResponseData::ScreenFillTarget(_) => {}
         ResponseData::AgyAuthStatus(st) => {
             if st.signed_in {
-                println!("Antigravity: signed in as {} (method={}, direct — outside Token Pool)", st.email.as_deref().unwrap_or("authenticated"), st.auth_method.as_deref().unwrap_or("oauth"));
+                println!("Antigravity: signed in as {} (method={}, direct, outside Token Manager)", st.email.as_deref().unwrap_or("authenticated"), st.auth_method.as_deref().unwrap_or("oauth"));
             } else {
                 println!("Antigravity: not signed in ({})", st.detail.as_deref().unwrap_or("run `oa agy login`"));
             }
@@ -3505,9 +3540,9 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
         ResponseData::Providers(list) => {
             for p in list {
                 let mode = if !p.supports_pool {
-                    "direct (no pool)"
+                    "direct only"
                 } else if p.use_token_pool {
-                    "token pool"
+                    "Token Manager"
                 } else {
                     "direct"
                 };
@@ -4052,6 +4087,24 @@ mod tests {
         assert!(parse(&["pin", "answer", "site", "release", "Shipped", "--working", "Building"]).is_err(), "an answer and words of work at once");
     }
 
+    #[test]
+    fn old_and_new_token_manager_switches_set_the_same_policy() {
+        for flag in ["--token-pool", "--token-manager"] {
+            let request = parse(&["agent", "add", "site", "b", flag, "off", "--", "--token-manager", "on"]).unwrap();
+            let Request::AgentUpsert { manifest, .. } = request else { panic!() };
+            assert!(!manifest.policy.allow_token_pool);
+            assert_eq!(manifest.flags, ["--token-manager", "on"]);
+            let change = parse(&["assist", "site", "b", flag, "on"]).unwrap();
+            assert!(matches!(change, Request::AgentSetAdvanced { allow_token_pool: Some(true), .. }));
+            for missing in ["--message", "--model"] {
+                assert!(parse(&["assist", "site", "b", missing, flag, "off"]).is_err());
+            }
+        }
+        assert!(parse(&["agent", "add", "site", "b", "--token-manager=on", "--token-pool", "off"]).is_err());
+        assert!(parse(&["assist", "site", "b", "--token-pool", "on", "--token-manager", "off"]).is_err());
+        assert!(parse(&["assist", "site", "b", "--token-manager"]).is_err());
+    }
+
     /// `oa agent add` keeps each `--tag` given: the second was dropped without a word.
     #[test]
     fn oa_agent_add_keeps_each_tag() {
@@ -4090,7 +4143,7 @@ mod tests {
             (&["--cli", "codx"], "--cli takes claude, codex, agy, pi or command, not `codx`"),
             (&["--env", "TMPDIR=/var/tmp/x"], "`TMPDIR` is the daemon’s to give each run"),
             (&["--env", "OLO_ARMADA_TREE=billing"], "`OLO_ARMADA_TREE` is the daemon’s to give each run"),
-            (&["--env", "ANTHROPIC_BASE_URL=http://127.0.0.1:9"], "the Token Pool’s"),
+            (&["--env", "ANTHROPIC_BASE_URL=http://127.0.0.1:9"], "Token Manager’s"),
             (&["--env", "REGION"], "--env takes KEY=VALUE"),
             (&["--env", "9LIVES=x"], "`9LIVES` isn’t a variable’s name"),
         ] {

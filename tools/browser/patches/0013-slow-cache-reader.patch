@@ -1,0 +1,363 @@
+diff --git a/Libraries/LibHTTP/Rust/src/disk_cache/entry.rs b/Libraries/LibHTTP/Rust/src/disk_cache/entry.rs
+index a6612406b8efa0010a3c0a6b53f1d80c0ff24ab8..26380f434938662ba9b09faebcc028a870b0c2f4 100644
+--- a/Libraries/LibHTTP/Rust/src/disk_cache/entry.rs
++++ b/Libraries/LibHTTP/Rust/src/disk_cache/entry.rs
+@@ -402,7 +402,7 @@ impl CacheEntryWriter {
+         let _ = std::fs::remove_file(&temporary_path);
+ 
+         let mut options = File::options();
+-        options.write(true).create_new(true);
++        options.read(true).write(true).create_new(true);
+         #[cfg(unix)]
+         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+         let mut file = BufWriter::new(options.open(&temporary_path)?);
+@@ -454,6 +454,35 @@ impl CacheEntryWriter {
+         Ok(())
+     }
+ 
++    /// Flushes the body so far without publishing the entry. Pass the same slot for this writer until the pipe
++    /// catches up. The server reads at explicit offsets and keeps the descriptor even if the cache unlinks the file.
++    pub fn flush_body_for_delivery(&mut self, body: &mut Option<CacheEntryBodyFile>) -> Result<(), Error> {
++        if !self.entry.is_open() {
++            return Err(ENTRY_IS_CLOSED);
++        }
++        if self.entry.is_marked_for_deletion() {
++            return Err(ENTRY_HAS_BEEN_DELETED);
++        }
++
++        let writer = self.file.as_mut().ok_or(Error::Message("Cache entry has no status"))?;
++        writer.flush()?;
++        if let Some(body) = body {
++            body.size = self.body_size();
++        } else {
++            // On Windows seek_read moves the cursor, so it needs a separate file position.
++            #[cfg(windows)]
++            let file = File::open(self.temporary_path.as_ref().ok_or(ENTRY_IS_CLOSED)?)?;
++            #[cfg(unix)]
++            let file = writer.get_ref().try_clone()?;
++            *body = Some(CacheEntryBodyFile {
++                file,
++                offset: self.data_offset,
++                size: self.body_size(),
++            });
++        }
++        Ok(())
++    }
++
+     /// Finishes the entry, which makes it one that requests find, and closes it.
+     pub fn flush(&mut self, request_headers: &HeaderList) -> Result<(), Error> {
+         self.flush_impl(request_headers, false).map(|_| ())
+diff --git a/Services/RequestServer/Rust/src/request.rs b/Services/RequestServer/Rust/src/request.rs
+index eb39081824de9189371af77073fada3c5cd381a4..6434a046a629d21468706b675defb2a127bf749f 100644
+--- a/Services/RequestServer/Rust/src/request.rs
++++ b/Services/RequestServer/Rust/src/request.rs
+@@ -64,8 +64,7 @@ pub const MAXIMUM_WAIT_FOR_CACHE: Duration = Duration::from_secs(30);
+ /// How long a background revalidation may go without receiving anything.
+ pub const REVALIDATION_STALL_TIMEOUT: Duration = Duration::from_secs(30);
+ const MAXIMUM_RESPONSE_HEADER_COUNT: usize = 1000;
+-/// How much of a response body is kept for a client that reads slower than the server sends, before the transfer is
+-/// paused until the client has caught up with half of it.
++/// How much of a response body the queue holds before the cache file takes over or curl pauses.
+ // Leave room for curl's next chunk, the pipe and Hub's pending write.
+ const MAXIMUM_BUFFERED_RESPONSE_BODY_SIZE: usize = 224 * 1024;
+ 
+@@ -441,6 +440,8 @@ pub struct Request {
+     response_headers: HeaderList,
+     sent_response_headers_to_client: bool,
+ 
++    /// The pipe takes bytes from bytes_transferred_to_client up to this body's size, then from response_buffer.
++    pending_body_file: Option<CacheEntryBodyFile>,
+     response_buffer: ByteQueue,
+     client_request_pipe: Option<RequestPipe>,
+     is_waiting_for_client_to_read: bool,
+@@ -707,11 +708,11 @@ unsafe extern "C" fn on_data_received(buffer: *mut c_char, size: usize, count: u
+         return CURL_WRITEFUNC_PAUSE;
+     }
+ 
+-    // The client has yet to read what was received before, so leave the rest with the server for now. This only
+-    // happens while something waits for the client to read, which is what unpauses the transfer.
+-    // The cache writer shares this allowance. Otherwise a slow disk on
+-    // the receiving end could queue the entire response in RequestServer.
+-    if request.is_waiting_for_client_to_read && request.response_buffer.len() >= MAXIMUM_BUFFERED_RESPONSE_BODY_SIZE {
++    // Pausing a cache writer here would also stall every request waiting for its entry.
++    if request.is_waiting_for_client_to_read
++        && request.response_buffer.len() + total_size > MAXIMUM_BUFFERED_RESPONSE_BODY_SIZE
++        && !request.flush_queued_body_to_file()
++    {
+         request.is_transfer_paused_for_client = true;
+         return CURL_WRITEFUNC_PAUSE;
+     }
+@@ -861,6 +862,7 @@ impl Request {
+                 http_version: Vec::new(),
+                 response_headers: HeaderList::new(),
+                 sent_response_headers_to_client: false,
++                pending_body_file: None,
+                 response_buffer: ByteQueue::default(),
+                 client_request_pipe: None,
+                 is_waiting_for_client_to_read: false,
+@@ -1769,7 +1771,7 @@ impl Request {
+ 
+         self.curl_result_code = Some(result_code);
+ 
+-        if self.response_buffer.is_empty() {
++        if self.pending_body_file.is_none() && self.response_buffer.is_empty() {
+             self.transition_to_state(State::Complete);
+             return;
+         }
+@@ -3342,8 +3344,38 @@ impl Request {
+         });
+     }
+ 
++    /// The cache writer and pipe take the same slice after any content decoding. The body starts at a fixed
++    /// offset in the entry, so the count already sent tells us exactly where to resume. The cache limits each
++    /// entry to the smaller of an eighth of its budget and 256 MiB. If we lose the writer, we can still drain
++    /// the flushed bytes through our descriptor. Further bytes go through the bounded queue with curl paused
++    /// whenever they would exceed 224 KiB.
++    fn flush_queued_body_to_file(&mut self) -> bool {
++        let Some(writer) = &mut self.cache_entry_writer else {
++            return false;
++        };
++        let queued_from = self
++            .pending_body_file
++            .as_ref()
++            .map_or(self.bytes_transferred_to_client, |body| body.size);
++        if writer.body_size() != queued_from + self.response_buffer.len() as u64
++            || writer.flush_body_for_delivery(&mut self.pending_body_file).is_err()
++        {
++            self.close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
++            return false;
++        }
++        self.response_buffer = ByteQueue::default();
++        true
++    }
++
+     /// Writes as much of the response as the client has room for, and the rest once the client has read some of it.
+     fn write_queued_bytes_without_blocking(&mut self) -> std::io::Result<()> {
++        if self.is_waiting_for_client_to_read {
++            // The writable event resumes delivery. Keep counting new arrivals while the pipe is full.
++            if let Some(wire_stats) = &mut self.wire_stats {
++                wire_stats.pipe_is_full(&self.method, self.url.as_str(), self.response_buffer.len());
++            }
++            return Ok(());
++        }
+         let Some(pipe) = &self.client_request_pipe else {
+             return Ok(());
+         };
+@@ -3352,6 +3384,26 @@ impl Request {
+             wire_stats.pipe_takes_bytes(&self.method, self.url.as_str());
+         }
+ 
++        if let Some(body) = &self.pending_body_file {
++            while self.bytes_transferred_to_client < body.size {
++                let sent = self.bytes_transferred_to_client;
++                match pipe
++                    .writer
++                    .transfer_file(&body.file, body.offset + sent, body.size - sent)
++                {
++                    Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
++                    Ok(written) => self.bytes_transferred_to_client += written,
++                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
++                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
++                        self.wait_for_client_to_read();
++                        return Ok(());
++                    }
++                    Err(error) => return Err(error),
++                }
++            }
++            self.pending_body_file = None;
++        }
++
+         while !self.response_buffer.is_empty() {
+             let bytes = self.response_buffer.front();
+             let byte_count = bytes.len();
+@@ -3374,9 +3426,6 @@ impl Request {
+ 
+             // NB: A short write means the pipe is full.
+             if written < byte_count {
+-                if let Some(wire_stats) = &mut self.wire_stats {
+-                    wire_stats.pipe_is_full(&self.method, self.url.as_str(), self.response_buffer.len());
+-                }
+                 self.wait_for_client_to_read();
+                 return Ok(());
+             }
+@@ -3390,6 +3439,9 @@ impl Request {
+ 
+     /// Writes the rest of the response once the client has made room for some of it.
+     fn wait_for_client_to_read(&mut self) {
++        if let Some(wire_stats) = &mut self.wire_stats {
++            wire_stats.pipe_is_full(&self.method, self.url.as_str(), self.response_buffer.len());
++        }
+         if std::mem::replace(&mut self.is_waiting_for_client_to_read, true) {
+             return;
+         }
+@@ -3408,13 +3460,13 @@ impl Request {
+             };
+             let mut request = this.borrow_mut();
+             request.is_waiting_for_client_to_read = false;
+-            // NB: A failed write here means the client has gone away, and the request is torn down along with it.
+-            if let Err(error) = request.write_queued_bytes_without_blocking()
+-                && REQUESTSERVER_DEBUG
+-            {
+-                ak::dbgln!(
+-                    "Warning: Failed to write buffered request data (it's likely the client disappeared): {error}"
+-                );
++            if let Err(error) = request.write_queued_bytes_without_blocking() {
++                if REQUESTSERVER_DEBUG {
++                    ak::dbgln!("Warning: Failed to write buffered request data: {error}");
++                }
++                if request.pending_body_file.is_some() {
++                    request.fail_with(Requests_NetworkError::CacheReadFailed);
++                }
+             }
+         });
+     }
+@@ -3497,7 +3549,7 @@ impl Request {
+ 
+ impl Drop for Request {
+     fn drop(&mut self) {
+-        if REQUESTSERVER_DEBUG && !self.response_buffer.is_empty() {
++        if REQUESTSERVER_DEBUG && (self.pending_body_file.is_some() || !self.response_buffer.is_empty()) {
+             ak::dbgln!(
+                 "Warning: Request destroyed with buffered data (it's likely that the client disappeared or the request was cancelled)"
+             );
+diff --git a/Services/RequestServer/Rust/src/tests/disk_cache_waiters.rs b/Services/RequestServer/Rust/src/tests/disk_cache_waiters.rs
+index 6ed2240e869947f67b19d0feb75315721fbeec40..715641a41d02b16819fb12e22818011dc288ce1e 100644
+--- a/Services/RequestServer/Rust/src/tests/disk_cache_waiters.rs
++++ b/Services/RequestServer/Rust/src/tests/disk_cache_waiters.rs
+@@ -343,6 +343,136 @@ fn request_waiting_on_a_cache_entry_is_not_held_up_by_a_failed_transfer_nobody_r
+     });
+ }
+ 
++/// Stall and catch up twice, then leave the reader behind when the cache entry changes hands or disappears.
++#[test]
++fn a_stalled_reader_gets_each_byte_once_even_if_the_cache_loses_the_entry() {
++    use libhttp_rust::time::UnixDateTime;
++    use tokio::io::{AsyncReadExt, AsyncWriteExt};
++
++    use crate::ipc_types::request_client;
++
++    #[derive(Debug, PartialEq)]
++    enum End {
++        Complete,
++        Clear,
++        Evict,
++        Oversize,
++        Truncated,
++        Disconnect,
++        ClearAndDisconnect,
++    }
++
++    // Each block exceeds the pipe and the queue together. Odd lengths split the four-byte counters across reads.
++    const BLOCK: usize = 2 * 1024 * 1024 + 103;
++    let body: Vec<u8> = (0_u32..)
++        .flat_map(u32::to_le_bytes)
++        .take(3 * BLOCK + 512 * 1024)
++        .collect();
++    let directory = TemporaryDirectory::new("slow-reader");
++    let cache = create_test_disk_cache(&directory);
++    let options = Options {
++        disk_cache: Some(cache.clone()),
++        ..default_options()
++    };
++
++    run_test(options, async move |mut service| {
++        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
++        let files = || std::fs::read_dir(cache.cache_directory()).unwrap();
++        for end in [
++            End::Complete,
++            End::Clear,
++            End::Evict,
++            End::Oversize,
++            End::Truncated,
++            End::Disconnect,
++            End::ClearAndDisconnect,
++        ] {
++            cache.set_maximum_disk_cache_size(128 * 1024 * 1024);
++            let mut client = service.connect_client(RequestServer_SiteBinding::Unrestricted).await;
++            client.never_read_response_of(1);
++            start(
++                &client,
++                1,
++                &format!("http://{}/{end:?}", listener.local_addr().unwrap()),
++            );
++            let (mut socket, _) = listener.accept().await.unwrap();
++            let mut head = Vec::new();
++            while !head.ends_with(b"\r\n\r\n") {
++                head.push(socket.read_u8().await.unwrap());
++            }
++            socket
++                .write_all(http_response_head("max-age=60", body.len()).as_bytes())
++                .await
++                .unwrap();
++            socket.write_all(&body[..BLOCK]).await.unwrap();
++            let fd = client
++                .wait_for(|message| match message {
++                    request_client::Message::RequestStarted(started) => Some(started.fd.0),
++                    _ => None,
++                })
++                .await;
++            let mut pipe = tokio::net::UnixStream::from_std(fd.into()).unwrap();
++            let mut received = vec![0; 2 * BLOCK];
++            for i in 0..3 {
++                let sent = (i + 1) * BLOCK;
++                if i != 0 {
++                    socket.write_all(&body[i * BLOCK..sent]).await.unwrap();
++                }
++                // Leave room for BufWriter's last partial write. The service must get this far before we read.
++                while !files().any(|file| file.unwrap().metadata().unwrap().len() >= (sent - 32 * 1024) as u64) {
++                    service.wait_until_messages_are_handled().await;
++                }
++                if i < 2 {
++                    pipe.read_exact(&mut received[i * BLOCK..sent]).await.unwrap();
++                    assert!(received[..sent] == body[..sent], "{end:?} at {sent}");
++                }
++            }
++
++            if matches!(end, End::Clear | End::ClearAndDisconnect) {
++                cache.remove_entries_accessed_since(UnixDateTime::EARLIEST);
++            }
++            if matches!(end, End::Disconnect | End::ClearAndDisconnect) {
++                drop(pipe);
++                drop(client);
++                while files().next().is_some() {
++                    service.wait_until_messages_are_handled().await;
++                }
++                assert_eq!(cache.estimated_size(), 0, "{end:?}");
++                continue;
++            }
++            if end == End::Oversize {
++                cache.set_maximum_disk_cache_size(8 * (3 * BLOCK) as u64);
++            }
++            if end != End::Truncated {
++                socket.write_all(&body[3 * BLOCK..]).await.unwrap();
++            }
++            drop(socket);
++            if matches!(end, End::Complete | End::Evict) {
++                while cache.estimated_size() == 0 {
++                    service.wait_until_messages_are_handled().await;
++                }
++                if end == End::Evict {
++                    cache.set_maximum_disk_cache_size(1);
++                }
++            } else {
++                while files().next().is_some() {
++                    service.wait_until_messages_are_handled().await;
++                }
++            }
++
++            let (read, finished) = tokio::join!(pipe.read_to_end(&mut received), client.wait_for_request_to_finish(1));
++            read.unwrap();
++            let expected = if end == End::Truncated { 3 * BLOCK } else { body.len() };
++            assert_eq!(finished.network_error.is_some(), end == End::Truncated, "{end:?}");
++            assert_eq!(finished.total_size, expected as u64, "{end:?}");
++            assert_eq!(received.len(), expected, "{end:?}");
++            assert!(received == body[..expected], "{end:?}");
++            assert_eq!(files().count(), usize::from(end == End::Complete), "{end:?}");
++            cache.remove_entries_accessed_since(UnixDateTime::EARLIEST);
++        }
++    });
++}
++
+ #[test]
+ fn not_modified_response_that_changes_vary_fails_revalidation() {
+     run_cache_test(with_timeouts(UNHURRIED), async |_service, mut client| {

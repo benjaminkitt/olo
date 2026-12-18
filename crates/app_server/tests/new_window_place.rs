@@ -9,7 +9,10 @@
 //!   right of it, whether it has the same size (the same top left) or
 //!   another (the same middle).
 //! - A dialog still opens over its window, a quarter of the way down.
-//! - A window that sizes itself after it shows keeps its middle.
+//! - A window that sizes itself after it shows keeps its middle, or a
+//!   dialog its place over its window, until a press lands on it or a key
+//!   goes to it. From then on it keeps its top and its middle across, held
+//!   inside the display.
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
@@ -26,19 +29,27 @@ use std::{
     time::{Duration, Instant},
 };
 
-use olo_protocol::{Frame, NewWindowPlace, Reply, Request};
+use olo_protocol::{Frame, NewWindowPlace, Reply, Request, SyntheticEvent};
 use tempfile::TempDir;
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
-    protocol::{wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
+    backend::ObjectId,
+    delegate_noop,
+    protocol::{wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface},
 };
 use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1;
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 
 const SERVER_HANG_GUARD: Duration = Duration::from_secs(75);
 const CONFIGURE_HANG_GUARD: Duration = Duration::from_secs(75);
 /// The cascade's step (app_server's `tiling::CASCADE`).
 const STEP: i32 = 24;
+/// How far app_server keeps a window that changed its size from the
+/// display's right and bottom edges (`shell::ON_SCREEN_MARGIN`).
+const MARGIN: i32 = 8;
+/// evdev's left button and A key.
+const BTN_LEFT: u32 = 0x110;
+const KEY_A: u32 = 30;
 
 struct Server {
     child: Child,
@@ -130,6 +141,33 @@ impl Server {
         scale as i32
     }
 
+    fn id(&self, app_id: &str) -> u64 {
+        let Reply::Windows { windows } = self.request(&Request::ListWindows) else { panic!("no windows") };
+        windows.into_iter().find(|w| w.app_id == app_id).unwrap_or_else(|| panic!("no window {app_id}")).id
+    }
+
+    /// Input as the person's, through app_server's own input path.
+    fn input(&self, events: Vec<SyntheticEvent>) {
+        let reply = self.request(&Request::Synthetic { events });
+        assert!(matches!(reply, Reply::Ok), "input refused: {reply:?}");
+    }
+
+    /// A click at `x`, `y` in window `app_id`'s content.
+    fn click(&self, app_id: &str, (x, y): (f64, f64)) {
+        let window = self.id(app_id);
+        self.input(vec![
+            SyntheticEvent::MoveOn { window, x, y },
+            SyntheticEvent::Button { button: BTN_LEFT, pressed: true },
+            SyntheticEvent::Button { button: BTN_LEFT, pressed: false },
+        ]);
+    }
+
+    /// Window `app_id` moved to `x`, `y`, as by hand or by an agent.
+    fn place(&self, app_id: &str, (x, y): (i32, i32)) {
+        let frame = Frame { x, y, ..self.frame(app_id) };
+        assert!(matches!(self.request(&Request::Place { id: self.id(app_id), frame }), Reply::Ok));
+    }
+
     /// Window `app_id`'s frame (tab and border included), once it has
     /// stopped settling.
     fn frame(&self, app_id: &str) -> Frame {
@@ -160,9 +198,17 @@ struct Client {
     shm: Option<wl_shm::WlShm>,
     activation: Option<xdg_activation_v1::XdgActivationV1>,
     wm: Option<xdg_wm_base::XdgWmBase>,
+    seat: Option<wl_seat::WlSeat>,
     /// Configures received, by the window's number, not yet answered.
     configures: Vec<(usize, u32)>,
     synced: usize,
+    /// The surfaces the pointer and the keyboard are on.
+    pointer_on: Option<ObjectId>,
+    keyboard_on: Option<ObjectId>,
+    /// Each button press as it came: its serial and the surface it was on.
+    pressed: Vec<(u32, Option<ObjectId>)>,
+    /// The surface each key press went to.
+    keyed: Vec<Option<ObjectId>>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -173,6 +219,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_activation_v1" => c.activation = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => c.wm = Some(registry.bind(name, version.min(2), qh, ())),
+                "wl_seat" => c.seat = Some(registry.bind(name, version.min(5), qh, ())),
                 _ => {}
             }
         }
@@ -195,6 +242,28 @@ impl Dispatch<xdg_surface::XdgSurface, usize> for Client {
     }
 }
 
+impl Dispatch<wl_pointer::WlPointer, ()> for Client {
+    fn event(c: &mut Self, _: &wl_pointer::WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            wl_pointer::Event::Enter { surface, .. } => c.pointer_on = Some(surface.id()),
+            wl_pointer::Event::Leave { .. } => c.pointer_on = None,
+            wl_pointer::Event::Button { serial, state: WEnum::Value(wl_pointer::ButtonState::Pressed), .. } => c.pressed.push((serial, c.pointer_on.clone())),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
+    fn event(c: &mut Self, _: &wl_keyboard::WlKeyboard, event: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } => c.keyboard_on = Some(surface.id()),
+            wl_keyboard::Event::Leave { .. } => c.keyboard_on = None,
+            wl_keyboard::Event::Key { state: WEnum::Value(wl_keyboard::KeyState::Pressed), .. } => c.keyed.push(c.keyboard_on.clone()),
+            _ => {}
+        }
+    }
+}
+
 impl Dispatch<wl_callback::WlCallback, ()> for Client {
     fn event(c: &mut Self, _: &wl_callback::WlCallback, event: wl_callback::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         if let wl_callback::Event::Done { .. } = event {
@@ -207,6 +276,9 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
 // leaves it to them.)
 delegate_noop!(Client: ignore xdg_activation_v1::XdgActivationV1);
 delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
+delegate_noop!(Client: ignore xdg_popup::XdgPopup);
+delegate_noop!(Client: xdg_positioner::XdgPositioner);
+delegate_noop!(Client: ignore wl_seat::WlSeat);
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
@@ -217,6 +289,16 @@ struct Window {
     surface: wl_surface::WlSurface,
     xdg: xdg_surface::XdgSurface,
     toplevel: xdg_toplevel::XdgToplevel,
+    /// The size it last drew, in points.
+    size: (i32, i32),
+}
+
+/// A pop-up of a window, as a menu is.
+struct Popup {
+    _surface: wl_surface::WlSurface,
+    _xdg: xdg_surface::XdgSurface,
+    _popup: xdg_popup::XdgPopup,
+    _positioner: xdg_positioner::XdgPositioner,
 }
 
 struct App {
@@ -227,6 +309,8 @@ struct App {
     _file: File,
     scale: i32,
     windows: Vec<Window>,
+    popups: Vec<Popup>,
+    _input: Option<(wl_pointer::WlPointer, wl_keyboard::WlKeyboard)>,
 }
 
 /// Room for the largest buffer drawn here.
@@ -245,7 +329,10 @@ impl App {
         let file = OpenOptions::new().read(true).write(true).create(true).truncate(true).open(server.dir.path().join(format!("{name}.shm"))).unwrap();
         file.set_len(POOL as u64).unwrap();
         let pool = client.shm.as_ref().unwrap().create_pool(file.as_fd(), POOL as i32, &qh, ());
-        App { conn, queue, client, pool, _file: file, scale: server.scale(), windows: Vec::new() }
+        let input = client.seat.as_ref().map(|seat| (seat.get_pointer(&qh, ()), seat.get_keyboard(&qh, ())));
+        let mut app = App { conn, queue, client, pool, _file: file, scale: server.scale(), windows: Vec::new(), popups: Vec::new(), _input: input };
+        app.sync();
+        app
     }
 
     /// A window `app_id` (over window `parent` of this app, if any)
@@ -274,20 +361,65 @@ impl App {
         if let Some(token) = token {
             self.client.activation.as_ref().unwrap().activate(token, &surface);
         }
-        self.windows.push(Window { surface, xdg, toplevel });
+        self.windows.push(Window { surface, xdg, toplevel, size });
         self.draw(n, size);
         n
     }
 
-    /// Window `n` draws itself at `size` points, as an app sizing itself.
-    fn draw(&mut self, n: usize, (w, h): (i32, i32)) {
+    /// Window `n` closed.
+    fn close(&mut self, n: usize) {
+        let window = &self.windows[n];
+        window.toplevel.destroy();
+        window.xdg.destroy();
+        window.surface.destroy();
+        self.sync();
+    }
+
+    /// A pop-up of window `n`, `size` points over the middle of its
+    /// content. With `grab`, the serial of a press still held, it takes
+    /// the keyboard and the pointer as a menu does.
+    fn popup(&mut self, n: usize, (w, h): (i32, i32), grab: Option<u32>) -> ObjectId {
+        let qh = self.queue.handle();
+        let k = 1000 + self.popups.len();
+        let wm = self.client.wm.as_ref().unwrap();
+        let positioner = wm.create_positioner(&qh, ());
+        positioner.set_size(w, h);
+        // (No anchor or gravity: centred on the middle of this rectangle.)
+        let (pw, ph) = self.windows[n].size;
+        positioner.set_anchor_rect(0, 0, pw, ph);
+        let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let xdg = wm.get_xdg_surface(&surface, &qh, k);
+        let popup = xdg.get_popup(Some(&self.windows[n].xdg), &positioner, &qh, ());
+        if let Some(serial) = grab {
+            popup.grab(self.client.seat.as_ref().unwrap(), serial);
+        }
+        surface.set_buffer_scale(self.scale);
+        surface.commit();
+        pump_until(&mut self.queue, &mut self.client, "the pop-up's first configure", |c| c.configures.iter().any(|(p, _)| *p == k));
+        let serial = self.client.configures.iter().rev().find(|(p, _)| *p == k).unwrap().1;
+        self.client.configures.retain(|(p, _)| *p != k);
+        xdg.ack_configure(serial);
+        self.paint(&surface, (w, h));
+        self.sync();
+        let id = surface.id();
+        self.popups.push(Popup { _surface: surface, _xdg: xdg, _popup: popup, _positioner: positioner });
+        id
+    }
+
+    /// `surface` given a buffer of `size` points, committed.
+    fn paint(&self, surface: &wl_surface::WlSurface, (w, h): (i32, i32)) {
         let (bw, bh) = (w * self.scale, h * self.scale);
         assert!((bw * bh * 4) as usize <= POOL, "a buffer bigger than the pool");
         let buffer = self.pool.create_buffer(0, bw, bh, bw * 4, wl_shm::Format::Argb8888, &self.queue.handle(), ());
-        let surface = &self.windows[n].surface;
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
         buffer.destroy();
+    }
+
+    /// Window `n` draws itself at `size` points, as an app sizing itself.
+    fn draw(&mut self, n: usize, size: (i32, i32)) {
+        self.paint(&self.windows[n].surface, size);
+        self.windows[n].size = size;
         self.sync();
         // Moving to a different display can send another configure for
         // the size we just drew. Commit its acknowledgement before
@@ -451,11 +583,190 @@ fn a_dialog_without_its_parent_keeps_its_corner_when_it_grows() {
     let server = Server::start("2560x1600");
     let mut app = App::connect(&server, "dialog");
     let parent = app.open("parent", (480, 320), None);
-    let dialog = app.open("child", (160, 100), Some(parent));
-    let before = server.frame("child");
-    app.windows[dialog].toplevel.set_parent(None);
-    app.draw(dialog, (240, 140));
-    let after = server.frame("child");
-    assert!(after.width > before.width && after.height > before.height);
-    assert_eq!((after.x, after.y), (before.x, before.y));
+    // (One untouched, one pressed first: in use, it is still no longer
+    // placed by a parent it has lost.)
+    for (child, pressed) in [("child", false), ("pressed", true)] {
+        let dialog = app.open(child, (160, 100), Some(parent));
+        if pressed {
+            server.click(child, (80., 50.));
+        }
+        let before = server.frame(child);
+        app.windows[dialog].toplevel.set_parent(None);
+        app.draw(dialog, (240, 140));
+        let after = server.frame(child);
+        assert!(after.width > before.width && after.height > before.height);
+        assert_eq!((after.x, after.y), (before.x, before.y), "{child} keeps its corner: {before:?} to {after:?}");
+    }
+}
+
+/// Where a dialog of `size` opens over window `parent` now (`over_parent`):
+/// one opened at that size, read, and closed.
+fn placed_over(server: &Server, app: &mut App, parent: usize, size: (i32, i32)) -> Frame {
+    let n = app.open("olo.test.use.reference", size, Some(parent));
+    let frame = server.frame("olo.test.use.reference");
+    app.close(n);
+    frame
+}
+
+/// Twice a frame's middle across.
+fn across(f: &Frame) -> i32 {
+    2 * f.x + f.width
+}
+
+#[test]
+#[ignore = "live: headless app_server with Wayland clients"]
+fn a_dialog_keeps_its_top_once_it_is_in_use() {
+    // (Two displays side by side, the room the left one's: a dialog in use
+    // widened at its right edge stays on the display it was placed on.)
+    let server = Server::start("2560x1600,2560x1600");
+    let Reply::UsableAreas { areas } = server.request(&Request::UsableAreas) else { panic!("no usable areas") };
+    let room = areas.iter().map(|a| a.area).min_by_key(|a| a.x).expect("a display");
+    assert!(areas.iter().any(|a| a.area.x == room.x + room.width), "a display right of the room: {areas:?}");
+    let mut app = App::connect(&server, "use");
+    let parent = app.open("olo.test.use.parent", (640, 400), None);
+    let (size, short, tall) = ((200, 150), (200, 90), (200, 210));
+    let placed_short = placed_over(&server, &mut app, parent, short);
+    let frame = |app_id: &str| server.frame(&format!("olo.test.use.{app_id}"));
+
+    // Nobody has pressed on it or typed in it: placed over its window
+    // again at its new size, as today. (A look sized to its picture once
+    // loaded stays over its window this way.)
+    let untouched = app.open("olo.test.use.untouched", size, Some(parent));
+    let before = frame("untouched");
+    app.draw(untouched, short);
+    let after = frame("untouched");
+    assert_ne!(after.y, before.y, "the untouched dialog moved as it changed size: {before:?} to {after:?}");
+    assert_eq!(after, placed_short, "an untouched dialog is placed over its window again, as one opened at its new size");
+
+    // Pressed: shorter, taller and wider, its top kept, and its middle
+    // across.
+    let pressed = app.open("olo.test.use.pressed", size, Some(parent));
+    let before = frame("pressed");
+    server.click("olo.test.use.pressed", (100., 75.));
+    app.sync();
+    assert_eq!(app.client.pressed.last().and_then(|p| p.1.clone()), Some(app.windows[pressed].surface.id()), "the press reached the dialog");
+    for drawn in [short, tall, (260, 210)] {
+        app.draw(pressed, drawn);
+        let after = frame("pressed");
+        assert_eq!((after.y, across(&after)), (before.y, across(&before)), "a pressed dialog drawn at {drawn:?} keeps its top and middle across: {before:?} to {after:?}");
+    }
+
+    // Pressed on its pop-up, a menu over it: the same.
+    let menu = app.open("olo.test.use.menu", size, Some(parent));
+    let before = frame("menu");
+    let popup = app.popup(menu, (100, 50), None);
+    server.click("olo.test.use.menu", (100., 75.));
+    app.sync();
+    assert_eq!(app.client.pressed.last().and_then(|p| p.1.clone()), Some(popup), "the press reached the dialog's pop-up");
+    app.draw(menu, short);
+    let after = frame("menu");
+    assert_eq!((after.x, after.y), (before.x, before.y), "a dialog pressed on its pop-up keeps its top: {before:?} to {after:?}");
+
+    // A key let go of with no press types nothing; a key pressed with the
+    // keyboard in it does.
+    let typed = app.open("olo.test.use.typed", size, Some(parent));
+    app.sync();
+    assert_eq!(app.client.keyboard_on, Some(app.windows[typed].surface.id()), "the dialog has the keyboard as it opens");
+    server.input(vec![SyntheticEvent::Key { key: KEY_A, pressed: false }]);
+    app.draw(typed, short);
+    let before = frame("typed");
+    assert_eq!(before, placed_short, "a key let go of with no press leaves the dialog placed as today");
+    server.input(vec![SyntheticEvent::Key { key: KEY_A, pressed: true }, SyntheticEvent::Key { key: KEY_A, pressed: false }]);
+    app.sync();
+    assert_eq!(app.client.keyed.last(), Some(&Some(app.windows[typed].surface.id())), "the key went to the dialog");
+    app.draw(typed, tall);
+    let after = frame("typed");
+    assert_eq!((after.x, after.y), (before.x, before.y), "a dialog typed in keeps its top: {before:?} to {after:?}");
+
+    // A key typed in its menu, which took the keyboard with a press held
+    // on the window under it: the dialog itself never pressed.
+    let menu_typed = app.open("olo.test.use.menu-typed", size, Some(parent));
+    let before = frame("menu-typed");
+    let under = server.id("olo.test.use.parent");
+    server.input(vec![SyntheticEvent::MoveOn { window: under, x: 40., y: 380. }, SyntheticEvent::Button { button: BTN_LEFT, pressed: true }]);
+    app.sync();
+    let (serial, on) = app.client.pressed.last().cloned().expect("the press held on the window");
+    assert_eq!(on, Some(app.windows[parent].surface.id()), "the press held is on the dialog's window, not the dialog");
+    let popup = app.popup(menu_typed, (100, 50), Some(serial));
+    assert_eq!(app.client.keyboard_on, Some(popup.clone()), "the menu has the keyboard");
+    server.input(vec![SyntheticEvent::Key { key: KEY_A, pressed: true }, SyntheticEvent::Key { key: KEY_A, pressed: false }]);
+    app.sync();
+    assert_eq!(app.client.keyed.last(), Some(&Some(popup)), "the key went to the dialog's menu");
+    server.input(vec![SyntheticEvent::Button { button: BTN_LEFT, pressed: false }]);
+    app.draw(menu_typed, short);
+    let after = frame("menu-typed");
+    assert_eq!((after.x, after.y), (before.x, before.y), "a dialog typed in through its menu keeps its top: {before:?} to {after:?}");
+
+    // Moved by hand, then drawn at another size: where it was put, as today.
+    let moved = app.open("olo.test.use.moved", size, Some(parent));
+    let to = (room.x + 60, room.y + 90);
+    server.place("olo.test.use.moved", to);
+    // (Place sends a configure even when only the position changed.)
+    app.draw(moved, size);
+    app.draw(moved, short);
+    let after = frame("moved");
+    assert_eq!((after.x, after.y), to, "a dialog moved by hand stays where it was put: {after:?}");
+
+    // In use low on the screen, over a window in its corner: grown past the
+    // foot of the room, it moves up only as far as that needs, and stays up
+    // when it shrinks. Widened past the room's side it is held inside it,
+    // and narrowed it goes back to its middle. (Held 8 points inside, as
+    // app_server holds every window that changed its size.)
+    let low = app.open("olo.test.use.low", (300, 200), None);
+    let corner = frame("low");
+    server.place("olo.test.use.low", (room.x + room.width - corner.width, room.y + room.height - corner.height));
+    app.draw(low, (300, 200));
+
+    // Untouched, and first held against the room's foot or its side as it
+    // was placed: made smaller, placed over its window again, as anywhere
+    // else on the screen.
+    let at_foot = app.open("olo.test.use.at-foot", (150, 200), Some(low));
+    let held = frame("at-foot");
+    assert_eq!(held.y + held.height, room.y + room.height - MARGIN, "first held against the foot: {held:?}");
+    let placed_shorter = placed_over(&server, &mut app, low, (150, 100));
+    app.draw(at_foot, (150, 100));
+    assert_eq!(frame("at-foot"), placed_shorter, "an untouched dialog first held against the foot is placed over its window again");
+    let at_side = app.open("olo.test.use.at-side", (400, 60), Some(low));
+    let held = frame("at-side");
+    assert_eq!(held.x + held.width, room.x + room.width - MARGIN, "first held against the side: {held:?}");
+    let placed_narrower = placed_over(&server, &mut app, low, (200, 60));
+    app.draw(at_side, (200, 60));
+    assert_eq!(frame("at-side"), placed_narrower, "an untouched dialog first held against the side is placed over its window again");
+
+    let foot = app.open("olo.test.use.foot", (150, 100), Some(low));
+    let first = frame("foot");
+    server.click("olo.test.use.foot", (75., 50.));
+    app.draw(foot, (150, 350));
+    let grown = frame("foot");
+    assert!(grown.y < first.y, "grown past the foot, it moved up: {first:?} to {grown:?}");
+    assert_eq!(grown.y + grown.height, room.y + room.height - MARGIN, "its foot at the room's foot, less app_server's margin: {grown:?} in {room:?}");
+    assert!(grown.y >= room.y, "its top in the room: {grown:?} in {room:?}");
+    app.draw(foot, (150, 100));
+    let shrunk = frame("foot");
+    assert_eq!(shrunk.y, grown.y, "shrunk again, it stays where it was moved up to: {shrunk:?}");
+    app.draw(foot, (450, 100));
+    let wide = frame("foot");
+    assert_eq!(wide.x + wide.width, room.x + room.width - MARGIN, "widened past the room's side, held inside it: {wide:?} in {room:?}");
+    app.draw(foot, (150, 100));
+    let narrow = frame("foot");
+    assert_eq!(across(&narrow), across(&first), "narrowed again, back to its middle across: {first:?} to {narrow:?}");
+    assert_eq!(narrow.y, grown.y, "its top where it was: {narrow:?}");
+}
+
+#[test]
+#[ignore = "live: headless app_server with Wayland clients"]
+fn a_window_in_the_middle_keeps_its_top_once_it_is_in_use() {
+    let server = Server::start("2560x1600");
+    server.choose(NewWindowPlace::Center);
+    let mut app = App::connect(&server, "middle-use");
+    let window = app.open("olo.test.use.middle", (300, 200), None);
+    let first = server.frame("olo.test.use.middle");
+    app.draw(window, (300, 150));
+    let untouched = server.frame("olo.test.use.middle");
+    assert_ne!(untouched.y, first.y, "untouched, it moved as it changed size: {first:?} to {untouched:?}");
+    assert_eq!(middle(&untouched), middle(&first), "untouched, it keeps its middle, as today: {first:?} to {untouched:?}");
+    server.click("olo.test.use.middle", (150., 75.));
+    app.draw(window, (300, 250));
+    let pressed = server.frame("olo.test.use.middle");
+    assert_eq!((pressed.x, pressed.y), (untouched.x, untouched.y), "pressed, it keeps its top and middle across: {untouched:?} to {pressed:?}");
 }

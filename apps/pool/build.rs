@@ -1,6 +1,6 @@
-//! The Token Pool's program for Rex hosts (`olo-pool-host`,
+//! Token Manager's program for Rex hosts (`olo-pool-host`,
 //! `crates/pool/src/bin`) is carried in the app and put on the hosts by
-//! it (HACKING, Token Pool, "A pool of its own on a Rex host"): built
+//! it (HACKING, Token Manager, "A pool of its own on a Rex host"): built
 //! here for each kind of host, statically (musl: it runs on any Linux
 //! of its machine), whatever computer the app itself is built for.
 //!
@@ -50,7 +50,7 @@ fn main() {
     let target = profile.parent().unwrap_or(profile).join("pool-host");
     let zig = std::env::var_os("OLO_POOL_HOST_SKIP").is_none() && Command::new("zig").arg("version").output().is_ok_and(|o| o.status.success());
     if !zig && std::env::var_os("OLO_POOL_HOST_SKIP").is_none() {
-        println!("cargo:warning=zig isn't installed (`dnf install zig`): Token Pool is built without its program for Rex hosts");
+        println!("cargo:warning=zig isn't installed (`dnf install zig`): Token Manager is built without its program for Rex hosts");
     }
     let mut id = 0xcbf29ce484222325u64;
     for (triple, zig_target, name) in HOSTS {

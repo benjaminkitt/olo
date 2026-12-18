@@ -73,7 +73,7 @@ olo-palm = { path = "crates/palm" }
 olo-complete = { path = "crates/complete" }
 olo-images = { path = "crates/images" }
 olo-token-pool = { path = "crates/pool" }
-# (The Token Pool's window, for Olo Rex Client's of a host's pool.)
+# (Token Manager's window, for Olo Rex Client's of a host's pool.)
 olo-pool = { path = "apps/pool" }
 olo-airplay = { path = "crates/airplay", default-features = false }
 olo-ai = { path = "crates/ai" }

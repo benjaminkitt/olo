@@ -72,9 +72,19 @@ pub enum Centre {
 pub struct Centred {
     pub on: Centre,
     pub frame: Rectangle<i32, Logical>,
+    /// Twice its middle across, as placed before the display's edge held
+    /// it in: a window in use keeps this middle as its width changes
+    /// (`layout::keep_centred`), so narrowing again takes it back there.
+    pub middle2: i32,
 }
 
 impl Centred {
+    /// Placed at `frame`, whose left edge was `x` before the display's
+    /// edge held it in.
+    pub fn placed(on: Centre, frame: Rectangle<i32, Logical>, x: i32) -> Self {
+        Self { on, frame, middle2: 2 * x + frame.size.w }
+    }
+
     /// The new frame if the client changed its size. Looking up a
     /// location walks the windows in stacking order.
     pub fn resized(self, size: Size<i32, Logical>, locate: impl FnOnce() -> Option<Point<i32, Logical>>) -> Option<Rectangle<i32, Logical>> {
@@ -135,6 +145,10 @@ pub struct WindowMeta {
     pub pending_move: Cell<Option<smithay::utils::Serial>>,
     /// The last frame we chose, until the user moves or resizes it.
     pub centred: Cell<Option<Centred>>,
+    /// A press has landed on it (on its tab or frame too, or on one of its
+    /// pop-ups), or a key went to it: from then on a change of its own
+    /// size keeps its top (`layout::keep_centred`). Never cleared.
+    pub in_use: Cell<bool>,
     /// Being moved over another of its app's windows (`window_drop`):
     /// drawn see-through, so the place it would go into shows under it.
     pub ghost: Cell<bool>,
@@ -344,6 +358,7 @@ impl WindowElement {
             was: Cell::new(0),
             pending_move: Cell::new(None),
             centred: Cell::new(None),
+            in_use: Cell::new(false),
             ghost: Cell::new(false),
             restored_part: Cell::new(None),
             left_among: Default::default(),
@@ -670,6 +685,7 @@ fn pointer_theme_id(id: &str) -> &str {
 fn normalize_loaded_settings(settings: &mut Settings) {
     settings.security.never_lock_by_itself.get_or_insert(false);
     settings.browser.page_limit_mib.get_or_insert(0);
+    settings.browser.auto_dark.get_or_insert(true);
     settings.terminal.tint_chosen_tab.get_or_insert(true);
     settings.check_for_system_updates.get_or_insert(true);
     settings.hot_corners.get_or_insert_with(Default::default);
@@ -683,6 +699,7 @@ fn normalize_loaded_settings(settings: &mut Settings) {
     // and clear `folded` anywhere except TopRight.
     settings.deskbar.place = Some(settings.deskbar.spot());
     settings.deskbar.running_group_omitted.0 = false;
+    settings.deskbar.main_display_only_omitted.0 = false;
     settings.deskbar.normalize_folded();
     settings.deskbar.normalize_widgets();
     // A file from before the pointer could be chosen: Olo's own, said, so
@@ -917,6 +934,9 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.browser.page_limit_mib.is_none() {
         settings.browser.page_limit_mib = current.browser.page_limit_mib;
     }
+    if settings.browser.auto_dark.is_none() {
+        settings.browser.auto_dark = current.browser.auto_dark;
+    }
     // The key that drags windows from anywhere, from a client built before it.
     if settings.keyboard.drag_windows.is_none() {
         settings.keyboard.drag_windows = current.keyboard.drag_windows;
@@ -946,6 +966,12 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.deskbar.running_group_omitted.0 {
         settings.deskbar.running_group = current.deskbar.running_group;
         settings.deskbar.running_group_omitted.0 = false;
+    }
+    // Deskbar on the main display only, from a client built before it
+    // could choose.
+    if settings.deskbar.main_display_only_omitted.0 {
+        settings.deskbar.main_display_only = current.deskbar.main_display_only;
+        settings.deskbar.main_display_only_omitted.0 = false;
     }
     // Deskbar folds only at TopRight: moving a folded Deskbar elsewhere
     // unfolds it and saved state never keeps `folded = true` off TopRight.
@@ -1787,9 +1813,12 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// An app's windows brought forward together (Deskbar's row, as BeOS's
     /// roster activates an app; ⌘Tab's own is `twitch_show`): those on the
-    /// chosen one's workspace raised in their order without the keyboard,
+    /// chosen one's workspace, and those on the workspace each other
+    /// display shows, raised in their order without the keyboard,
     /// minimized ones there shown again, and the chosen one restored last,
-    /// in front, with the keyboard. Chosen: never a picture in picture
+    /// in front, with the keyboard. Only the chosen one's display changes
+    /// workspace; a window on a workspace another display isn't showing
+    /// stays there. Chosen: never a picture in picture
     /// where there is another, nor a tab behind its group's front; the one
     /// used last; where none has been since app_server started (`recent`
     /// is kept only while it runs), the one in front. (Each was restored
@@ -1818,8 +1847,12 @@ impl<B: Backend + 'static> AnvilState<B> {
         {
             self.switch_workspace_on(&o, self.workspace_of(&front));
         }
+        // Each display shows a workspace of its own. On the chosen one's
+        // display the rest are those on its workspace, just gone to; on
+        // any other, those on the workspace that display shows, which
+        // stays as it is.
         let (ws, display) = (self.workspace_of(&front), self.display_of(&front));
-        let others: Vec<WindowElement> = ranked.into_iter().map(|(_, w)| w).filter(|w| self.workspace_of(w) == ws && self.display_of(w) == display).collect();
+        let others: Vec<WindowElement> = ranked.into_iter().map(|(_, w)| w).filter(|w| if self.display_of(w) == display { self.workspace_of(w) == ws } else { self.shows(w) }).collect();
         for w in &others {
             if self.parked.0.borrow().contains(w) {
                 self.unpark(w);
@@ -1908,6 +1941,15 @@ impl<B: Backend + 'static> AnvilState<B> {
         let focus = self.seat.get_keyboard()?.current_focus()?;
         let surface = focus.wl_surface()?.into_owned();
         self.space.elements().find(|w| w.wl_surface().is_some_and(|s| *s == surface)).cloned()
+    }
+
+    /// Whether `window` has the keyboard: the window itself, or its frame
+    /// for a window in a group of tabs. False while a menu has the
+    /// keyboard, the window's own menu too. (Never asked from
+    /// `focus_changed`: the keyboard is locked while that runs, and it is
+    /// told where the keyboard went, `KeyboardFocusTarget::is_of`.)
+    pub fn has_keyboard(&self, window: &WindowElement) -> bool {
+        self.seat.get_keyboard().and_then(|k| k.current_focus()).is_some_and(|focus| focus.is_of(window))
     }
 
     /// Windows on the workspaces showing (each display's), front first,
@@ -2065,6 +2107,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             // A stationary swipe gets no more motion before the lift.
             // Take it now so it cannot change workspaces after Down.
             self.swipe_gives_way();
+            // (The guide its shortcut put up goes as the switcher opens.
+            // It would go with the keyboard, but a choice that is a tab
+            // of a group leaves the keyboard where it is.)
+            self.snap_put_away();
             self.twitch = Some(Twitch { apps, all, rows, displays, on, order, row, index, home, focus, stacks, unhidden: None });
         }
         let Some(t) = self.twitch.as_mut() else { return };
@@ -4298,7 +4344,7 @@ mod settings_tests {
         let frame = Rectangle::new((80, 60).into(), (640, 360).into());
         let mut lookups = 0;
         for on in [Centre::Display, Centre::Parent] {
-            let window = Centred { on, frame };
+            let window = Centred::placed(on, frame, frame.loc.x);
             let mut locate = || {
                 lookups += 1;
                 Some(frame.loc)
@@ -4530,19 +4576,23 @@ mod settings_tests {
     }
 
     #[test]
-    fn saving_an_old_browser_panel_preserves_the_page_limit_but_automatic_resets_it() {
+    fn saving_an_old_browser_panel_preserves_new_choices_but_defaults_resets_them() {
         let mut current = Settings::default();
         current.browser.page_limit_mib = Some(2048);
+        current.browser.auto_dark = Some(false);
         let mut wire = serde_json::to_value(&current).unwrap();
         wire["browser"].as_object_mut().unwrap().remove("page_limit_mib");
+        wire["browser"].as_object_mut().unwrap().remove("auto_dark");
         let mut old: Settings = serde_json::from_value(wire).unwrap();
         old.browser.visits = false;
         keep_omitted_rex_settings(&mut old, &current);
         assert_eq!(old.browser.page_limit_mib, Some(2048));
+        assert_eq!(old.browser.auto_dark, Some(false));
         assert!(!old.browser.visits);
         let mut reset = Settings::default();
         keep_omitted_rex_settings(&mut reset, &current);
         assert_eq!(reset.browser.page_limit_mib, Some(0));
+        assert_eq!(reset.browser.auto_dark, Some(true));
     }
 
     /// An older client's whole-settings save has no `running_group`:
@@ -4583,5 +4633,31 @@ mod settings_tests {
         let mut defaults = Settings::default();
         keep_omitted_rex_settings(&mut defaults, &current);
         assert!(!defaults.deskbar.running_group, "Defaults is an explicit false");
+    }
+
+    #[test]
+    fn an_older_clients_save_keeps_deskbar_on_the_main_display_only() {
+        use olo_protocol::Request;
+        let mut current = Settings::default();
+        current.deskbar.main_display_only = true;
+        // What app_server is sent, then what it makes of it.
+        let save = |settings: serde_json::Value| {
+            let Request::SetSettings { mut settings } = serde_json::from_value(serde_json::json!({ "type": "set_settings", "settings": settings })).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut settings, &current);
+            settings.deskbar.main_display_only
+        };
+        let wire = serde_json::to_value(&current).unwrap();
+        assert!(save(wire.clone()), "the choice didn't cross the wire");
+        let mut older = wire.clone();
+        older["deskbar"].as_object_mut().unwrap().remove("main_display_only");
+        assert!(save(older), "an older client's save put Deskbar back on every display");
+        let mut no_deskbar = wire.clone();
+        no_deskbar.as_object_mut().unwrap().remove("deskbar");
+        assert!(save(no_deskbar), "a save with no Deskbar settings put Deskbar back on every display");
+        let mut off = wire;
+        off["deskbar"]["main_display_only"] = serde_json::json!(false);
+        assert!(!save(off), "turning it off was not honoured");
     }
 }

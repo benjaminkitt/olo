@@ -10,6 +10,43 @@ use std::{
 
 use super::{LineWrapper, line_wrapper::Break};
 
+/// Keep a grouped number, decimal or percentage whole before an ellipsis.
+/// A unit joined by a no-break space belongs to the number too.
+/// Plain digits in a name keep the usual character cut.
+pub fn before_number(text: &str, cut: usize) -> usize {
+    let space = ['\u{a0}', '\u{202f}'];
+    let separator = |c: char| matches!(c, '.' | ',' | '\u{a0}' | '\u{202f}');
+    let part = |c: char| c.is_ascii_digit() || separator(c);
+    let left = &text[..cut];
+    // The cut can be in the unit itself, as in “120 M…”.
+    let stem = left.trim_end_matches(char::is_alphabetic);
+    if stem.len() < cut && !stem.ends_with(space) {
+        return cut;
+    }
+    let prefix = stem.trim_end_matches(part);
+    let rest = &text[prefix.len()..];
+    if !rest.starts_with(|c: char| c.is_ascii_digit()) || prefix.ends_with(char::is_alphanumeric) {
+        return cut;
+    }
+    let tail = rest.trim_start_matches(part);
+    let digits = rest[..rest.len() - tail.len()].trim_end_matches(separator);
+    let suffix = &rest[digits.len()..];
+    let unit = suffix.strip_prefix(space).unwrap_or(suffix);
+    let joined = if unit.starts_with('%') {
+        1
+    } else if unit.len() < suffix.len() {
+        unit.len() - unit.trim_start_matches(char::is_alphabetic).len()
+    } else {
+        0
+    };
+    let inside = cut < prefix.len() + digits.len();
+    if (joined > 0 && cut < text.len() - unit.len() + joined) || (inside && digits.contains(separator) && !suffix.starts_with(char::is_alphabetic)) {
+        prefix.trim_end_matches(['-', '−', '+']).len()
+    } else {
+        cut
+    }
+}
+
 /// A laid out and styled line of text
 #[derive(Default, Debug)]
 pub struct LineLayout {
@@ -669,6 +706,7 @@ impl LineLayoutCache {
                 .map(|(at, x, _)| (at, x)).last().unwrap_or((start, start_x))
         };
 
+        let cut = if keep.run_ix < line.runs.len() { before_number(text, line.glyph(keep).index) } else { text.len() };
         // Spaces can hang at a wrap. The ellipsis follows the last
         // visible character, without carrying those spaces with it.
         while keep > start {
@@ -679,7 +717,7 @@ impl LineLayoutCache {
                 WrapBoundary { run_ix, glyph_ix: run.glyphs.len() - 1 }
             };
             let glyph = line.glyph(previous);
-            if !text[glyph.index..].chars().next().is_some_and(char::is_whitespace) {
+            if glyph.index < cut && !text[glyph.index..].chars().next().is_some_and(char::is_whitespace) {
                 break;
             }
             keep = previous;

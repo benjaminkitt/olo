@@ -22,6 +22,7 @@ use olo_kit::{
     widgets::{Button, SMALL_BUTTON_HEIGHT, TextControl, TextField, TextFieldEvent, button_width, text_field},
 };
 use olo_protocol::NoteLook;
+use olo_protocol::notifications::shown_sender;
 
 use crate::{
     Card, GAP, SHOWN, Shared, WIDTH, look,
@@ -685,7 +686,7 @@ impl View for Banners {
                 let small = Bounds::new(point(head.left() + px(INSET - ICON_MARGIN), mid - px(8.0)), size(px(16.0), px(16.0)));
                 let names = crate::named_icons(group.icon.as_deref(), group.desktop_entry.as_deref(), &group.app);
                 paint_mark(g, small, &group.app, group.accent, group.via, &names);
-                let name = if group.app.is_empty() { "Notification" } else { group.app.as_str() };
+                let name = if group.app.is_empty() { "Notification" } else { shown_sender(&group.app) };
                 let mut close_room = look::CLOSE + 8.0;
                 let small_font = style::ui_font(FontWeight::NORMAL);
                 // Pinned (all of them): it says so, by the close box.
@@ -823,7 +824,7 @@ impl View for Banners {
             let head_mid = f32::from(g.frame.top()) + HEADER / 2.0;
             let all = Bounds::centered_at(point(px(WIDTH - INSET - look::CLOSE / 2.0), px(head_mid)), size(px(18.0), px(18.0)));
             let (first, members): (u32, Vec<(u32, bool)>) = (g.cards[0].id, g.cards.iter().map(|c| (c.id, c.pinned)).collect());
-            let name = if g.app.is_empty() { "Notification".to_owned() } else { g.app.clone() };
+            let name = if g.app.is_empty() { "Notification".to_owned() } else { shown_sender(&g.app).to_owned() };
             root = root.child(close_area(cx, format!("close-all-{first}"), all, if single { "Close".into() } else { olo_kit::tr!("Close All from {}", name) }, (first, false), move |b, cx| {
                 for &(id, pinned) in &members {
                     if single || !pinned {

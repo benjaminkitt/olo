@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 64 64">
-<!-- Token Pool: a square blue glass jar with a silver screw lid, full of gold coins; two more stacked in front. -->
+<!-- Token Manager: a square blue glass jar with a silver screw lid, full of gold coins; two more stacked in front. -->
 <style>.o{paint-order:stroke;stroke:#1b1b1f;stroke-width:1.2;stroke-linejoin:round}</style>
 <defs>
 <radialGradient id="shadow" cx="32" cy="60" r="27" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 52.2) scale(1 .13)"><stop offset="0" stop-opacity=".32"/><stop offset="1" stop-opacity="0"/></radialGradient>

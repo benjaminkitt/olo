@@ -30,8 +30,9 @@ fn player_size(width: i32, height: i32) -> (f32, f32) {
 impl Browser {
     pub fn pop_out(&mut self, index: usize, view: u64, width: i32, height: i32, cx: &mut Cx<Self>) {
         let owner = self.tabs[index].id;
+        let run = self.tabs[index].run;
         if self.selected != index || !self.showing_page() || !cx.is_window_active() || self.profile.agent {
-            let _ = self.profile.send(Some(owner), view, next_id(), Action::PipEnd { keep_playing: true });
+            let _ = self.profile.send(run, Some(owner), view, next_id(), Action::PipEnd { keep_playing: true });
             return;
         }
         let owner_view = self.tab().view;
@@ -45,6 +46,7 @@ impl Browser {
             profile.register_player(id.window, cx.messenger());
             Player {
                 profile,
+                run,
                 owner,
                 owner_view,
                 id,
@@ -85,6 +87,8 @@ impl Browser {
 
 struct Player {
     profile: Arc<Profile>,
+    // The engine run that plays the video.
+    run: u64,
     owner: Identity,
     owner_view: u64,
     id: Identity,
@@ -102,7 +106,7 @@ struct Player {
 
 impl Player {
     fn send(&self, action: Action) -> bool {
-        self.profile.send(Some(if self.bound { self.id } else { self.owner }), self.view, next_id(), action).is_ok()
+        self.profile.send(self.run, Some(if self.bound { self.id } else { self.owner }), self.view, next_id(), action).is_ok()
     }
 
     fn pointer(&self, kind: u8, at: Point<Pixels>) {
@@ -147,8 +151,8 @@ impl View for Player {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
-            Msg::Geometry(_, viewport, _) => self.resize(viewport, cx),
-            Msg::Event(event) if event.id == Some(self.id) && event.view == self.view => match event.change {
+            Msg::Geometry(_, viewport) => self.resize(viewport, cx),
+            Msg::Event(_, event) if event.id == Some(self.id) && event.view == self.view => match event.change {
                 Change::PipSize { width, height } => {
                     let (w, h) = player_size(width, height);
                     cx.resize_window(size(px(w), px(h)));
@@ -176,7 +180,8 @@ impl View for Player {
                     cx.close_window();
                 }
             }
-            Msg::Lost(_) => {
+            // The profile tells every player when any engine run ends. Ignore other runs.
+            Msg::Lost(run, _) if run == self.run => {
                 self.ended = true;
                 cx.close_window();
             }
@@ -237,7 +242,7 @@ impl View for Player {
             let pixels = |p: Pixels| (f32::from(p) * scale).round() as u32;
             let viewport = Viewport { width: pixels(bounds.size.width), height: pixels(bounds.size.height), scale: scale.into() };
             if v.measured.replace(Some((viewport, hz))) != Some((viewport, hz)) {
-                target.send(Msg::Geometry(v.id.tab, viewport, false));
+                target.send(Msg::Geometry(v.id.tab, viewport));
             }
             style::fill_rect(g, bounds, style::c(theme::palette().document_background));
             g.place_external(v.surface, place);

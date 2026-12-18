@@ -202,17 +202,53 @@ impl TypeSelect {
     /// `typed` came: the row to go to, of `rows` named by `name`, from
     /// the row the keyboard is on.
     pub fn typed<'n>(&mut self, typed: &str, rows: usize, from: Option<usize>, name: impl Fn(usize) -> &'n str) -> Option<usize> {
-        let now = Instant::now();
+        if !self.took(typed, rows, Instant::now()) {
+            return None;
+        }
+        type_match(&self.prefix, rows, from, name)
+    }
+
+    /// [`Self::typed`] for rows that aren't in name order (a menu's
+    /// items): only to a row whose name starts with what's typed. Where
+    /// none does, nowhere (the next in name order is no place in a
+    /// menu), and what was typed is let go: the name being typed stays
+    /// as it was, so a slip is forgiven and a space that goes on with no
+    /// name is the row's own key again. A miss puts back the letters
+    /// and the time of the last letter taken, also when the pause had
+    /// already ended that name: it comes back ended, and the next letter
+    /// starts a new name either way.
+    pub fn typed_start<'n>(&mut self, typed: &str, rows: usize, from: Option<usize>, name: impl Fn(usize) -> &'n str) -> Option<usize> {
+        self.typed_start_at(Instant::now(), typed, rows, from, name)
+    }
+
+    /// [`Self::typed_start`] for a key that came at `now`.
+    fn typed_start_at<'n>(&mut self, now: Instant, typed: &str, rows: usize, from: Option<usize>, name: impl Fn(usize) -> &'n str) -> Option<usize> {
+        // Keep the whole state, not the name's length. After a pause
+        // `took` starts the name again, so the old length is no position
+        // in the new name: truncating to it cut the one-letter name "é"
+        // inside the letter and panicked (2026-12-17).
+        let before = self.clone();
+        let to = if self.took(typed, rows, now) { type_start(&self.prefix, rows, from, name) } else { None };
+        if to.is_none() {
+            *self = before;
+        }
+        to
+    }
+
+    /// `typed`, which came at `now`, joined to the name being typed
+    /// (begun again after a pause). False where there's nothing to look
+    /// for.
+    fn took(&mut self, typed: &str, rows: usize, now: Instant) -> bool {
         if self.at.is_none_or(|at| now.duration_since(at).as_secs_f64() > TYPE_SELECT_PAUSE) {
             self.prefix.clear();
         }
         let typed = if self.prefix.is_empty() { typed.trim_start() } else { typed };
         if typed.is_empty() || rows == 0 {
-            return None;
+            return false;
         }
         self.prefix.push_str(&typed.to_lowercase());
         self.at = Some(now);
-        type_match(&self.prefix, rows, from, name)
+        true
     }
 
     /// A name is being typed (a space now is part of it).
@@ -227,6 +263,14 @@ impl TypeSelect {
 /// it in name order, as Finder does.
 pub fn type_match<'n>(prefix: &str, rows: usize, from: Option<usize>, name: impl Fn(usize) -> &'n str) -> Option<usize> {
     let lower = |i: usize| name(i).to_lowercase();
+    type_start(prefix, rows, from, &name).or_else(|| (0..rows).filter(|&i| lower(i).as_str() > prefix).min_by_key(|&i| lower(i)))
+}
+
+/// The row whose name starts with `prefix` (lower case): the first that
+/// does, else (the same letter typed again and again) the next starting
+/// with that letter after `from`.
+fn type_start<'n>(prefix: &str, rows: usize, from: Option<usize>, name: impl Fn(usize) -> &'n str) -> Option<usize> {
+    let lower = |i: usize| name(i).to_lowercase();
     let mut chars = prefix.chars();
     let first = chars.next()?;
     let repeated = prefix.chars().count() > 1 && chars.all(|c| c == first);
@@ -240,7 +284,7 @@ pub fn type_match<'n>(prefix: &str, rows: usize, from: Option<usize>, name: impl
             return Some(*next);
         }
     }
-    (0..rows).filter(|&i| lower(i).as_str() > prefix).min_by_key(|&i| lower(i))
+    None
 }
 
 /// How long a pause ends what's typed to select (seconds).
@@ -248,8 +292,9 @@ pub const TYPE_SELECT_PAUSE: f64 = 0.9;
 
 #[cfg(test)]
 mod tests {
-    use super::{ListState, Mods, type_match};
+    use super::{ListState, Mods, TYPE_SELECT_PAUSE, TypeSelect, type_match};
     use std::collections::BTreeSet;
+    use std::time::{Duration, Instant};
 
     fn list(selected: &[usize]) -> ListState {
         let mut l = ListState { multiple: true, ..Default::default() };
@@ -369,5 +414,67 @@ mod tests {
         // One letter again and again: through the names starting with it.
         assert_eq!(m("bb", Some(2)), Some(3));
         assert_eq!(m("bbb", Some(3)), Some(2));
+    }
+
+    /// A menu's items, in the order a menu has them, and keys typed in
+    /// it at the times given (seconds from the first).
+    struct Typed {
+        typing: TypeSelect,
+        began: Instant,
+    }
+
+    const ITEMS: [&str; 4] = ["Close", "Save", "Select All", "Send"];
+
+    impl Typed {
+        fn new() -> Self {
+            Typed { typing: TypeSelect::default(), began: Instant::now() }
+        }
+
+        fn key(&mut self, typed: &str, at: f64) -> Option<&'static str> {
+            let now = self.began + Duration::from_secs_f64(at);
+            self.typing.typed_start_at(now, typed, ITEMS.len(), None, |i| ITEMS[i]).map(|i| ITEMS[i])
+        }
+    }
+
+    #[test]
+    fn a_letter_no_menu_item_starts_with_leaves_the_name_as_it_was() {
+        let (soon, later) = (TYPE_SELECT_PAUSE / 3.0, TYPE_SELECT_PAUSE * 2.0);
+
+        // An accented letter after the pause. The name before it is one
+        // byte long and the letter is two: cut back to the old length,
+        // the new name was cut inside the letter and the menu's app
+        // went down.
+        let mut menu = Typed::new();
+        assert_eq!(menu.key("s", 0.0), Some("Save"));
+        assert_eq!(menu.key("é", later), None);
+        assert_eq!(menu.key("c", later + soon), Some("Close"), "the next letter starts a name");
+
+        // The same with a two letter name before the pause and a letter
+        // of three bytes after it.
+        let mut menu = Typed::new();
+        assert_eq!(menu.key("s", 0.0), Some("Save"));
+        assert_eq!(menu.key("e", soon), Some("Select All"));
+        assert_eq!(menu.key("日", later), None);
+        assert_eq!(menu.key("c", later + soon), Some("Close"));
+
+        // Inside the pause the slip is forgiven: the name goes on from
+        // the letters that were taken.
+        let mut menu = Typed::new();
+        assert_eq!(menu.key("s", 0.0), Some("Save"));
+        assert_eq!(menu.key("é", soon), None);
+        assert_eq!(menu.key("e", soon * 2.0), Some("Select All"), "s, a slip, then e is the name se");
+
+        // Two letters in one key, the second accented, miss as one.
+        let mut menu = Typed::new();
+        assert_eq!(menu.key("s", 0.0), Some("Save"));
+        assert_eq!(menu.key("xé", soon), None);
+        assert_eq!(menu.key("en", soon * 2.0), Some("Send"));
+
+        // A slip doesn't keep the name going: the pause is counted from
+        // the last letter taken.
+        let mut menu = Typed::new();
+        assert_eq!(menu.key("s", 0.0), Some("Save"));
+        assert_eq!(menu.key("é", soon * 2.0), None);
+        assert_eq!(menu.key("e", soon * 4.0), None, "over a pause since s, so e starts a name no item has");
     }
 }

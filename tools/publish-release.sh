@@ -195,6 +195,10 @@ VM="$REPO/tools/dev/armada-vm"
 # Where the release's containers run (above): DOCKER the command that runs
 # them here, or MACHINE the machine's name; CHOSEN says which in words, and
 # PASSED why each one tried before it was passed over, a line each.
+# (Every image is taken for OLO_PLATFORM, by what its own metadata says:
+# tools/release-image/platform.sh. The base image is named by its digest,
+# tools/image-pins's, as its tag then digest: FROM's second word.)
+. tools/release-image/platform.sh
 BASE_IMAGE=$(awk '/^FROM / { print $2; exit }' tools/release-image/Dockerfile)
 TRY_LIMIT=${OLO_RELEASE_TRY_LIMIT:-600}
 DOCKER=
@@ -202,6 +206,7 @@ MACHINE=
 CHOSEN=
 PASSED=()
 WHY=
+STOPPED=
 passed() { PASSED+=("$1: passed over: $2"); }
 last_words() { printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n 1; }
 # (Why a try failed, in a line: sudo's first where it is sudo that refused,
@@ -215,12 +220,36 @@ why_words() {
         *) last_words "$1" ;;
     esac
 }
-# (A real run of the image by COMMAND… (`docker`, `sudo -n docker`), bounded:
-# a daemon that never answers, or a pull that never ends, is passed over in
-# its time, never waited on. Why not, in WHY.)
+# (The image by COMMAND… (`docker`, `sudo -n docker`): found in its store
+# or pulled for OLO_PLATFORM, its platform read from its metadata, then a
+# real run of it, which proves this runner may start a container. All of it
+# in one TRY_LIMIT: a daemon that never answers, or a pull that never ends,
+# is passed over in its time, never waited on. Why not, in WHY. Exit 3: the
+# image is of another platform, which no other runner can mend either.
+# (Its metadata first: an arm64 image under emulation runs `true` too.))
 runs_image() {
-    local out rc=0 limit
-    out=$(timeout -k 5 "$TRY_LIMIT" "$@" run --rm "$BASE_IMAGE" true 2>&1 < /dev/null) || rc=$?
+    local out= rc=0 limit found deadline=$(( $(date +%s) + TRY_LIMIT ))
+    in_time() {
+        local left=$(( deadline - $(date +%s) ))
+        [ "$left" -gt 0 ] || return 124
+        timeout -k 5 "$left" "$@"
+    }
+    if ! found=$(image_platform "in_time $*" "$BASE_IMAGE"); then
+        out=$(in_time "$@" pull --platform "$OLO_PLATFORM" "$BASE_IMAGE" 2>&1 < /dev/null) || rc=$?
+        if [ $rc = 0 ] && ! found=$(image_platform "in_time $*" "$BASE_IMAGE"); then
+            # (Unread as its time ran out: said as the time.)
+            [ $(( deadline - $(date +%s) )) -gt 0 ] || rc=124
+            if [ $rc = 0 ]; then
+                WHY="the platform of $BASE_IMAGE couldn't be read from its metadata"
+                return 1
+            fi
+        fi
+    fi
+    if [ $rc = 0 ] && [ "$found" != "$OLO_PLATFORM" ]; then
+        WHY="$BASE_IMAGE is $found, not $OLO_PLATFORM"
+        return 3
+    fi
+    [ $rc = 0 ] && { out=$(in_time "$@" run --rm --platform "$OLO_PLATFORM" --pull=never "$BASE_IMAGE" true 2>&1 < /dev/null) || rc=$?; }
     [ $rc = 0 ] && return 0
     if [ $rc = 124 ] || [ $rc = 137 ]; then
         limit=$([ $((TRY_LIMIT % 60)) = 0 ] && echo "$((TRY_LIMIT / 60)) min" || echo "$TRY_LIMIT s")
@@ -244,6 +273,9 @@ choose_runner() {
     elif runs_image docker; then
         DOCKER=docker CHOSEN=docker
         return 0
+    elif [ $? = 3 ]; then
+        STOPPED="docker: $WHY"
+        return 3
     else
         passed docker "$WHY"
     fi
@@ -255,6 +287,9 @@ choose_runner() {
     elif runs_image podman; then
         DOCKER=podman CHOSEN="podman, rootless"
         return 0
+    elif [ $? = 3 ]; then
+        STOPPED="podman: $WHY"
+        return 3
     else
         passed podman "$WHY"
     fi
@@ -272,6 +307,9 @@ choose_runner() {
         elif runs_image sudo -n docker; then
             DOCKER="sudo docker" CHOSEN="sudo docker"
             return 0
+        elif [ $? = 3 ]; then
+            STOPPED="sudo docker: $WHY"
+            return 3
         else
             passed "sudo docker" "$WHY"
         fi
@@ -299,6 +337,8 @@ if [ "$CHOOSE_ONLY" = 1 ]; then
     for line in ${PASSED[@]+"${PASSED[@]}"}; do echo "publish-release: $line"; done
     if [ $rc = 0 ]; then
         echo "publish-release: chosen: $CHOSEN"
+    elif [ -n "$STOPPED" ]; then
+        echo "publish-release: $STOPPED: nothing is built on it"
     else
         echo "publish-release: nothing here can run the release's containers (above): no container, and no machine"
     fi
@@ -339,6 +379,30 @@ if [ $(( 8#$mode & 8#002 )) -ne 0 ] || { [ $(( 8#$mode & 8#020 )) -ne 0 ] && ! g
     echo "publish-release: $WORK can be written by others than this account, and what is uploaded is made in it: chmod go-w $WORK" >&2
     exit 1
 fi
+# (One run at a time in a work folder, held before anything is written in
+# it: each run writes its checkout, its log, its image's inputs and its
+# builds there, and a second run started meanwhile replaced what the first
+# had checked. The script runs itself again under flock, which alone holds
+# the lock (-o). A process the run leaves behind, such as podman's pause
+# process or a machine, holds none, and the lock goes when the run ends.)
+if [ "${OLO_RELEASE_LOCKED:-}" != "$WORK" ]; then
+    command -v flock > /dev/null || { echo "publish-release: flock (util-linux) is needed to keep one run at a time in $WORK" >&2; exit 1; }
+    if [ -L "$WORK/run.lock" ] || { [ -e "$WORK/run.lock" ] && [ ! -f "$WORK/run.lock" ]; }; then
+        echo "publish-release: $WORK/run.lock isn't a plain file, so the run can't be locked: nothing is built in $WORK" >&2
+        exit 1
+    fi
+    # (75 is flock's own, for a lock held: the script never exits with it.
+    # The flags are those checked above.)
+    locked_rc=0
+    OLO_RELEASE_LOCKED=$WORK flock -n -o -E 75 "$WORK/run.lock" "$BASH" "$REPO/tools/publish-release.sh" "$NOTES" "${@:2}" || locked_rc=$?
+    if [ "$locked_rc" = 75 ]; then
+        echo "publish-release: another run is using $WORK: wait for it to end, or give this run a work folder of its own with OLO_RELEASE_WORK" >&2
+        exit 1
+    fi
+    exit "$locked_rc"
+fi
+# (The lock's run: nothing it starts is told so.)
+unset OLO_RELEASE_LOCKED
 # (The registry as cargo takes it: CARGO_HOME's, else ~/.cargo's. It was
 # always ~/.cargo's, and a run with a HOME of its own gave the machine an
 # empty registry, its suite fetching every crate there, 2026-12-08.)
@@ -370,12 +434,45 @@ SUITE_JATO_GB=70
 RELEASE_JATO_GB=60
 IMAGE_DAYS=${OLO_RELEASE_IMAGE_DAYS:-7}
 case $IMAGE_DAYS in ''|*[!0-9]*) fail "OLO_RELEASE_IMAGE_DAYS is a whole number of days, not $IMAGE_DAYS" ;; esac
+# (The image's inputs, tools/release-image and tools/image-pins, copied once
+# to a folder of this run's own in the work folder, and every use reads that
+# copy: the base image probed below, the prepared image's key and files, the
+# build, and step 5's Fedoras. A release checks the copy against its commit
+# (step 1); a dry run of tools newer than its commit builds with the tools'
+# own, and says so. Read from the commit's checkout, a dry run of an older
+# commit probed one base image and built on another. Only that folder is
+# removed, when the run ends: a work folder a person names can hold
+# anything else.)
+IMAGE_DIR=$(mktemp -d "$WORK/image.XXXXXXXX") || fail "couldn't make a folder for the image's inputs in $WORK"
+# (Whenever the run ends: its machine put away, where one is up, and its
+# own folder removed.)
+run_end() { machine_end; rm -rf -- "$IMAGE_DIR"; }
+trap run_end EXIT
+IMAGE_INPUTS=$IMAGE_DIR/release-image
+PINS=$IMAGE_DIR/image-pins
+cp -R tools/release-image "$IMAGE_INPUTS" && cp tools/image-pins "$PINS" \
+    || fail "the image's inputs couldn't be copied to $IMAGE_DIR"
+BASE_IMAGE=$(awk '/^FROM / { print $2; exit }' "$IMAGE_INPUTS/Dockerfile")
 step "where its containers run"
 choose_runner_rc=0
 choose_runner || choose_runner_rc=$?
 for line in ${PASSED[@]+"${PASSED[@]}"}; do say "$line"; done
+[ -z "$STOPPED" ] || fail "$STOPPED: nothing is built on it"
 [ "$choose_runner_rc" = 0 ] || fail "nothing here can run the release's containers (above): no container, and no machine"
 say "chosen: $CHOSEN"
+# (Whether each pin still matches its registry, said and never failed on:
+# a pin is moved on purpose, as HACKING says. Its registries are asked
+# here, apart from the runner's probe, which asks none where its store has
+# the image. Each line is written as it is known, so a report the limit
+# ends keeps what it said, and the log says it was cut short.)
+fresh_rc=0
+fresh=$(timeout -k 5 60 /usr/bin/python3 -I -u tools/dev/image-pins fresh "$PINS" 2>&1 < /dev/null) || fresh_rc=$?
+[ -z "$fresh" ] || while IFS= read -r line; do say "$line"; done <<< "$fresh"
+case $fresh_rc in
+    0) ;;
+    124 | 137) say "image-pins: the report was cut short at 60 s" ;;
+    *) say "image-pins: the report ended with exit $fresh_rc" ;;
+esac
 lap "choosing"
 # (A command run in the machine, as its `sam`, each word quoted for its shell.)
 guest() { "$VM" ssh "$MACHINE" "$(printf '%q ' "$@")"; }
@@ -439,7 +536,7 @@ in_image() {
     $DOCKER run --rm "${USERNS[@]}" "${NOPROXY[@]}" "${CONTAINER_OPTS[@]}" --user "$(id -u):$(id -g)" \
         -v "$SRC_AT:$ROOT" -v "$TARGET_AT:$ROOT/target" -v "$GIT_DIR_OF_ALL:$GIT_DIR_OF_ALL:ro" ${GIT_OBJECTS[@]+"${GIT_OBJECTS[@]}"} -v "$REGISTRY_AT:/home/builder/.cargo/registry" \
         -v "$JATO_AT:/usr/local/bin/jato:ro" -v "$JATO_CACHE_AT:/jato" -e JATO_CACHE_DIR=/jato -e HOME=/home/builder ${JATO_BUDGET[@]+"${JATO_BUDGET[@]}"} \
-        "$@" -w "$ROOT" "$IMAGE" sh -c "git config --global --add safe.directory '$ROOT'; git config --global --add safe.directory '$REPO'; git config --global --add safe.directory '${GIT_DIR_OF_ALL%/.git}'; $IN"
+        --platform "$OLO_PLATFORM" --pull=never "$@" -w "$ROOT" "$IMAGE_ID" sh -c "git config --global --add safe.directory '$ROOT'; git config --global --add safe.directory '$REPO'; git config --global --add safe.directory '${GIT_DIR_OF_ALL%/.git}'; $IN"
 }
 
 step "1. the commit"
@@ -499,11 +596,34 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-rust tools/dev/release-upgrade)
-if ! git -C "$REPO" diff --quiet "$SHA" -- "${TOOLS[@]}"; then
-    changed=$(git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" | tr '\n' ' ')
+TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-rust tools/dev/release-upgrade)
+# (Untracked ones too: a tool here that the commit lacks isn't the commit's.)
+changed=$( { git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" && git -C "$REPO" ls-files --others --exclude-standard -- "${TOOLS[@]}"; } 2>> "$LOG" | tr '\n' ' ') \
+    || fail "the release's tools here couldn't be compared with the commit's (see $LOG)"
+if [ -n "$changed" ]; then
     [ "$DRY" = 1 ] || fail "the release's tools here aren't the commit's (${changed% }): commit them first, or try them with --dry-run"
     say "dry run: the release's tools run as they are here, not as the commit has them: ${changed% }"
+fi
+# (The image's inputs the release uses, the copy in this run's folder,
+# checked file by file against the commit's, extracted beside it: a release
+# is built on the image its commit names, and a dry run of newer tools says
+# it isn't.)
+image_commit=$IMAGE_DIR/commit
+mkdir -p "$image_commit/release-image" || fail "couldn't make $image_commit"
+image_same=1
+if git -C "$REPO" cat-file -e "$SHA:tools/release-image" 2> /dev/null; then
+    git -C "$REPO" archive "$SHA:tools/release-image" | tar -x -C "$image_commit/release-image" \
+        || fail "the commit's tools/release-image couldn't be read (see $LOG)"
+else
+    image_same=0
+fi
+git -C "$REPO" show "$SHA:tools/image-pins" > "$image_commit/image-pins" 2> /dev/null || image_same=0
+diff -r "$image_commit/release-image" "$IMAGE_INPUTS" >> "$LOG" 2>&1 || image_same=0
+cmp -s "$image_commit/image-pins" "$PINS" || image_same=0
+rm -rf "$image_commit"
+if [ "$image_same" = 0 ]; then
+    [ "$DRY" = 1 ] || fail "the image's inputs here (tools/release-image, tools/image-pins) aren't the commit's (see $LOG): commit them first, or try them with --dry-run"
+    say "dry run: the image is built from tools/release-image and tools/image-pins as they are here, not as the commit has them"
 fi
 cp "$REPO/tools/dev/test-budget" "$WORK/test-budget"
 # Choose VERSION and TAG before building so release binaries carry the exact
@@ -587,12 +707,13 @@ set -eu
 key=$1 uid=$2 gid=$3 files=$4 most=$5 queued=$6 filemax=$7
 shift 7
 sudo dnf -y install podman "$@"
-podman build -q --build-arg UID="$uid" --build-arg GID="$gid" -t olo-fedora44-build ~/olo-prepare/release-image
+. ~/olo-prepare/release-image/platform.sh
+id=$(image_build podman --build-arg UID="$uid" --build-arg GID="$gid" -t olo-fedora44-build ~/olo-prepare/release-image)
 # (The image's layers as the release's containers see them, this user's own
 # ids kept (in_image's --userns=keep-id --user): rootless podman copies them
 # so the first time a container runs, 531 s of dry run 1w, 2026-12-10, and
 # keeps the copy; made here, it is in the prepared image.)
-podman run --rm --userns=keep-id --user "$uid:$gid" olo-fedora44-build true
+podman run --rm --platform "$OLO_PLATFORM" --pull=never --userns=keep-id --user "$uid:$gid" "$id" true
 # (Last: the containers' open files it sets are more than this login's own
 # hard limit, from before them, lets podman give a container.)
 sudo sh ~/olo-prepare/machine-limits.sh "$files" "$most" "$queued" "$filemax"
@@ -601,7 +722,7 @@ echo "$key $(date -u +%s)" | sudo tee /etc/olo-release-image > /dev/null
 sudo dnf -q clean all
 sudo cloud-init clean --logs --seed --machine-id
 sudo fstrim -a > /dev/null 2>&1 || true
-echo "prepared: $(rpm -qa | wc -l) packages, the container image $(podman image inspect --format '{{.Id}}' olo-fedora44-build | cut -c1-12)"
+echo "prepared: $(rpm -qa | wc -l) packages, the container image $(printf '%s' "${id#sha256:}" | cut -c1-12)"
 EOF
 # The kept disk: a btrfs of its own (made where it has none, or won't
 # mount: then built from nothing, and said), mounted at OWN, a subvolume
@@ -717,7 +838,7 @@ prepare_image() {
     PREP=$STARTED
     # (Unpacked by its Python, which cloud-init is written in: the base
     # image may have no tar.)
-    tar -C "$WORK" -cf - machine-limits.sh -C "$ROOT/tools" release-image \
+    tar -C "$WORK" -cf - machine-limits.sh -C "$IMAGE_DIR" release-image \
         | "$VM" ssh "$PREP" "rm -rf ~/olo-prepare && mkdir ~/olo-prepare && python3 -c 'import sys, tarfile; tarfile.open(fileobj=sys.stdin.buffer, mode=\"r|\").extractall(sys.argv[1], filter=\"data\")' ~/olo-prepare" >> "$LOG" 2>&1 \
         || fail "the machine to prepare its image in couldn't take its files (see $LOG)"
     "$VM" ssh "$PREP" "sh -s -- $KEY $(id -u) $(id -g) $OPEN_FILES $INOTIFY_MOST $INOTIFY_QUEUED $FILE_MAX $(printf '%q ' "${NEEDS[@]}")" \
@@ -765,7 +886,7 @@ machine_up() {
         echo "olo-release-image 1"
         "$VM" images | awk -F'\t' '$1 == "fedora44" && $2 == "base" { print $3 }'
         printf '%s\n' podman "${NEEDS[@]}" | LC_ALL=C sort -u
-        (cd "$ROOT/tools/release-image" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+        (cd "$IMAGE_INPUTS" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
         echo "$(id -u):$(id -g) $OPEN_FILES $INOTIFY_MOST $INOTIFY_QUEUED $FILE_MAX"
         cat "$WORK/machine-limits.sh" "$WORK/machine-prepare.sh"
     } | sha256sum | cut -c1-16)
@@ -773,7 +894,6 @@ machine_up() {
     if "$VM" kept 2> /dev/null | awk -F'\t' '$1 == "release" && $5 == "in use"' | grep -q .; then
         fail "another release's machine has the kept disk ($("$VM" kept | awk -F'\t' '$1 == "release" { print $2 }')): one release at a time"
     fi
-    trap machine_end EXIT
     for tries in 1 2; do
         line=$("$VM" images | awk -F'\t' -v n="$PREPARED" '$1 == n && $2 == "prepared"')
         made=$(printf '%s' "$line" | cut -f3)
@@ -992,8 +1112,13 @@ elif [ -n "$MACHINE" ]; then
     CACHE_SAID=", with the kept cache in use (--from-nothing builds without it)"
 fi
 # (The image first: the release's build runs in it. In the machine's
-# prepared image it is made already, and this finds every layer.)
-$DOCKER build -q --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$IMAGE" "$SRC_AT/tools/release-image" >> "$LOG" 2>&1 || fail "the build image couldn't be made"
+# prepared image it is made already, and this finds every layer. Its
+# containers run the id this build printed, checked for OLO_PLATFORM: a
+# name another build points elsewhere meanwhile is never run.)
+IMAGE_ID=$(image_build "$DOCKER" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t "$IMAGE" "$IMAGE_INPUTS" 2> "$IMAGE_DIR/build.err") \
+    || { cat "$IMAGE_DIR/build.err" >> "$LOG"; fail "the build image couldn't be made: $(last_words "$(cat "$IMAGE_DIR/build.err")")"; }
+cat "$IMAGE_DIR/build.err" >> "$LOG"
+say "the build image: ${IMAGE_ID#sha256:}"
 if [ -n "$MACHINE" ]; then
     # (What a container there has: the open files it is given, and
     # inotify's limits as its own user namespace says them, a namespace of
@@ -1209,9 +1334,16 @@ for f in olo-armadad-linux-x86_64 oa-linux-x86_64; do
 done
 EOF
 for v in 44 45; do
+    # (Each Fedora by its pin (tools/image-pins), found or pulled for
+    # OLO_PLATFORM and checked by its metadata before it runs.)
+    pinned=$(image_pinned "$PINS" "registry.fedoraproject.org/fedora:$v") || fail "tools/image-pins has no pin for registry.fedoraproject.org/fedora:$v"
+    if ! image_platform "$DOCKER" "$pinned" > /dev/null; then
+        $DOCKER pull --platform "$OLO_PLATFORM" "$pinned" >> "$LOG" 2>&1 < /dev/null || fail "Fedora $v couldn't be pulled for its check: $pinned (see $LOG)"
+    fi
+    said=$(image_is_ours "$DOCKER" "$pinned" 2>&1) || fail "the check on Fedora $v can't run: $said"
     # (A check that couldn't run is said as that, not as a library missing,
     # and never ends the script unsaid.)
-    out=$($DOCKER run --rm "${NOPROXY[@]}" "${CONTAINER_OPTS[@]}" -e "ARCHIVE=$(basename "$ARCHIVE")" -v "$DIST:/dist:ro" -v "$WORK/ldd-check.sh:/c.sh:ro" "registry.fedoraproject.org/fedora:$v" sh /c.sh 2>&1 | tail -40) || true
+    out=$($DOCKER run --rm --platform "$OLO_PLATFORM" --pull=never "${NOPROXY[@]}" "${CONTAINER_OPTS[@]}" -e "ARCHIVE=$(basename "$ARCHIVE")" -v "$DIST:/dist:ro" -v "$WORK/ldd-check.sh:/c.sh:ro" "$pinned" sh /c.sh 2>&1 | tail -40) || true
     echo "$out" >> "$LOG"
     echo "$out" | grep -q "^missing: " || fail "the check on Fedora $v couldn't run: $(echo "$out" | tail -2 | tr '\n' ' ')"
     echo "$out" | grep -q "^missing: 0 of" || fail "on Fedora $v a program lacks a library: $(echo "$out" | grep -v '^missing' | head -3)"

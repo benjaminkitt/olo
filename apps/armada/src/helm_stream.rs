@@ -1,5 +1,5 @@
 //! Windows on the same account and daemon share a single watch. The socket
-//! threads only handle frames for the union of the visible terminal bodies.
+//! threads keep the latest screen. Only visible Helm tiles wake a window.
 use super::*;
 use olo_armada_proto::helm_preview::{Decoder, FRAME_LIMIT, Frame, MAX_TILES, Reply, Request, Tile};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -25,6 +25,10 @@ struct Window {
     tiles: Vec<Tile>,
     to: olo_kit::Messenger<Msg>,
     queued: bool,
+    // Background subscriptions keep images for the next switch.
+    background: bool,
+    shown: Option<Tile>,
+    presence: Option<u64>,
 }
 
 #[derive(Default)]
@@ -32,6 +36,8 @@ struct State {
     windows: BTreeMap<u64, Window>,
     watch: u64,
     ready: bool,
+    detailed: bool,
+    priority: (Vec<u16>, Vec<u64>),
     lost: bool,
     tiles: Vec<Tile>,
     screens: HashMap<Tile, Screen>,
@@ -49,7 +55,7 @@ struct Screen {
 impl State {
     fn notify(&mut self, tile: Option<&Tile>) {
         for (&id, window) in &mut self.windows {
-            if !window.queued && tile.is_none_or(|t| window.tiles.contains(t)) {
+            if !window.background && !window.queued && tile.is_none_or(|t| window.tiles.contains(t)) {
                 window.queued = true;
                 window.to.send(Msg::Helm(Message::Frames(id)));
             }
@@ -58,19 +64,44 @@ impl State {
 
     fn arrange(&mut self, write: &Condvar) {
         let mut tiles = Vec::new();
-        for tile in self.windows.values().flat_map(|w| &w.tiles) {
+        let windows = || self.windows.values();
+        let front = windows().filter_map(|w| w.shown.as_ref()).chain(windows().filter(|w| !w.background).flat_map(|w| &w.tiles));
+        for tile in front {
             if tiles.len() < MAX_TILES && !tiles.contains(tile) {
                 tiles.push(tile.clone());
             }
         }
-        if !self.windows.is_empty() && self.tiles.len() == tiles.len() && self.tiles.iter().all(|tile| tiles.contains(tile)) {
+        let visible = tiles.len();
+        for tile in windows().filter(|w| w.background).flat_map(|w| &w.tiles) {
+            if tiles.len() == MAX_TILES {
+                break;
+            }
+            if !tiles.contains(tile) {
+                tiles.push(tile.clone());
+            }
+        }
+        let channels: Vec<_> = windows().filter_map(|w| w.presence).take(MAX_TILES).collect();
+        let same = !self.windows.is_empty() && self.tiles.len() == tiles.len() && self.tiles.iter().all(|tile| tiles.contains(tile));
+        if !same {
+            self.watch += 1;
+            self.ready = false;
+            self.tiles.clone_from(&tiles);
+            self.screens.retain(|key, s| self.detailed && self.tiles.contains(key) && s.frame.is_some());
+            self.receipts.retain(|r| matches!(r, Request::Received));
+        }
+        if self.detailed {
+            let indices: Vec<_> = tiles[..visible].iter().map(|t| self.tiles.iter().position(|x| x == t).unwrap() as u16).collect();
+            if same && self.priority == (indices.clone(), channels.clone()) {
+                return;
+            }
+            self.priority = (indices, channels);
+            self.receipts.retain(|r| !matches!(r, Request::Priority { .. }));
+            if !self.tiles.is_empty() {
+                self.receipts.push(Request::Priority { watch: self.watch, visible: self.priority.0.clone(), channels: self.priority.1.clone() });
+            }
+        } else if same {
             return;
         }
-        self.watch += 1;
-        self.ready = false;
-        self.tiles = tiles;
-        self.screens.clear();
-        self.receipts.clear();
         write.notify_one();
     }
 
@@ -101,7 +132,12 @@ impl State {
                 return;
             }
             screen.too_dense = false;
-            screen.pending = true;
+            if self.detailed {
+                self.receipts.push(Request::Consumed { watch: self.watch, tile: index, revision, applied: true });
+                write.notify_one();
+            } else {
+                screen.pending = true;
+            }
         } else if matches!(reply, Reply::TooDense { .. }) {
             if screen.unavailable || !tile.whole() {
                 return;
@@ -129,6 +165,13 @@ impl Channel {
                             break;
                         }
                         let Ok(reply) = serde_json::from_slice(&line) else { break };
+                        if matches!(reply, Reply::Frame(_) | Reply::Part { .. }) {
+                            let mut state = self.state.lock().unwrap();
+                            if state.detailed {
+                                state.receipts.push(Request::Received);
+                                self.write.notify_one();
+                            }
+                        }
                         match decoder.accept(reply) {
                             Ok(Some(complete)) => self.state.lock().unwrap().receive(complete, &self.write),
                             Ok(None) => (),
@@ -164,7 +207,13 @@ impl Channel {
             let done = state.windows.is_empty();
             let commands = if sent != state.watch {
                 sent = state.watch;
-                vec![Request::Watch { watch: sent, tiles: state.tiles.clone() }]
+                if state.detailed {
+                    let mut batch = vec![Request::Terminals { watch: sent, terminals: state.tiles.iter().map(Into::into).collect() }];
+                    batch.append(&mut state.receipts);
+                    batch
+                } else {
+                    vec![Request::Watch { watch: sent, tiles: state.tiles.clone() }]
+                }
             } else {
                 std::mem::take(&mut state.receipts)
             };
@@ -183,7 +232,7 @@ impl Channel {
     }
 }
 
-pub(super) struct Lease {
+pub(crate) struct Lease {
     channel: Arc<Channel>,
     id: u64,
     generation: u64,
@@ -199,14 +248,40 @@ impl Drop for Lease {
 
 impl Lease {
     pub fn start(host: &HostEntry, conn: Arc<ArmadaConn>, epoch: &str, generation: u64, tiles: Vec<Tile>, to: olo_kit::Messenger<Msg>) -> Self {
+        Self::open(host, conn, epoch, generation, Window { tiles, to, queued: false, background: false, shown: None, presence: None })
+    }
+
+    pub fn background(host: &HostEntry, conn: Arc<ArmadaConn>, epoch: &str, generation: u64, to: olo_kit::Messenger<Msg>) -> Self {
+        Self::open(host, conn, epoch, generation, Window { tiles: vec![], to, queued: false, background: true, shown: None, presence: None })
+    }
+
+    pub fn hide(&self) {
+        let mut state = self.channel.state.lock().unwrap();
+        if state.windows.get_mut(&self.id).unwrap().shown.take().is_some() {
+            state.arrange(&self.channel.write);
+        }
+    }
+
+    pub fn watch(&self, tiles: Vec<Tile>, shown: Option<Tile>, presence: Option<u64>) {
+        let mut state = self.channel.state.lock().unwrap();
+        let window = state.windows.get_mut(&self.id).unwrap();
+        if window.tiles != tiles || window.shown != shown || window.presence != presence {
+            window.tiles = tiles;
+            window.shown = shown;
+            window.presence = presence;
+            state.arrange(&self.channel.write);
+        }
+    }
+
+    fn open(host: &HostEntry, conn: Arc<ArmadaConn>, epoch: &str, generation: u64, window: Window) -> Self {
         let mut pool = CHANNELS.lock().unwrap();
         pool.retain(|w| w.strong_count() > 0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let window = Window { tiles, to, queued: false };
+        let detailed = window.background || window.tiles.first().is_some_and(Tile::valid_terminal);
         for channel in pool.iter().filter_map(Weak::upgrade) {
             if channel.host == *host && channel.epoch == epoch && &channel.person == conn.user() {
                 let mut state = channel.state.lock().unwrap();
-                if !state.lost && !state.windows.is_empty() {
+                if state.detailed == detailed && !state.lost && !state.windows.is_empty() {
                     state.windows.insert(id, window);
                     state.arrange(&channel.write);
                     drop(state);
@@ -214,7 +289,7 @@ impl Lease {
                 }
             }
         }
-        let channel = Arc::new(Channel { host: host.clone(), epoch: epoch.to_owned(), person: conn.user().clone(), state: Mutex::default(), write: Condvar::new() });
+        let channel = Arc::new(Channel { host: host.clone(), epoch: epoch.to_owned(), person: conn.user().clone(), state: Mutex::new(State { detailed, ..Default::default() }), write: Condvar::new() });
         {
             let mut state = channel.state.lock().unwrap();
             state.windows.insert(id, window);
@@ -228,7 +303,7 @@ impl Lease {
     }
 
     pub fn matches(&self, epoch: &str, generation: u64) -> bool {
-        self.generation == generation && self.channel.epoch == epoch
+        self.generation == generation && self.channel.epoch == epoch && !self.channel.state.lock().unwrap().lost
     }
 
     pub fn replace(&self, tiles: &[Tile]) {

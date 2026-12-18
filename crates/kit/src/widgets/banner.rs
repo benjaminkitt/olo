@@ -249,15 +249,27 @@ impl Banner {
 
 /// A question asked in place, beside what it is about (a list's Remove
 /// Account, confirmed under the list): BeOS's alert set into the view.
-/// `tone`'s 32-point mark (a warning's "warning" icon, a failure's
-/// cross), a bold title, the consequence under it, and `actions` (a
-/// [`button_row`](super::button_row), the safe answer the default) on
-/// the right under them, on the panel lifted a step ([`Tone::fill`]) in
-/// a 1-point frame of the tone's ink. Its words wrap: it is as tall as
-/// they take. Agents read it as an "Alert" named by its title, the
-/// consequence its value.
+/// `tone`'s 32-point mark (a note's "info", a warning's "warning", a
+/// failure's "stop": the alerts' own icons), a bold title, the
+/// consequence under it, and `actions` (a [`button_row`](super::button_row),
+/// the safe answer the default) on the right under them, on the panel
+/// lifted a step ([`Tone::fill`]) in a 1-point frame of the tone's ink.
+/// Its words wrap: it is as tall as they take. An empty line in `detail`
+/// parts two paragraphs (a single line end stays a line break). Agents
+/// read it as an "Alert" named by its title, the whole of `detail` its
+/// value.
 pub fn alert_card(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>, actions: Element) -> Element {
-    let (title, detail): (SharedString, SharedString) = (title.into(), detail.into());
+    card(tone, title.into(), detail.into(), Some(actions))
+}
+
+/// [`alert_card`] with nothing to press (an import stopped part-way, with
+/// no undo backup to show): no button row, its words ending a margin
+/// (`m::SPACING`) above its lower edge.
+pub fn alert_card_plain(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Element {
+    card(tone, title.into(), detail.into(), None)
+}
+
+fn card(tone: Tone, title: SharedString, detail: SharedString, actions: Option<Element>) -> Element {
     let (name, value) = (title.clone(), detail.clone());
     let back = canvas(move |g, b| {
         let p = theme::palette();
@@ -268,17 +280,28 @@ pub fn alert_card(tone: Tone, title: impl Into<SharedString>, detail: impl Into<
     .paint_key(style::key(("alert-card", tone, &title, &detail)))
     .absolute()
     .inset_0();
-    let mark = canvas(move |g, b| verdict_mark(g, b, tone, MARK, &theme::palette())).paint_key(style::key(("alert-card-mark", tone))).w(px(MARK)).h(px(MARK)).flex_shrink_0();
+    // (A failure's is the alerts' stop icon here, never the banner's cross.)
+    let mark = canvas(move |g, b| match tone {
+        Tone::Failure => _ = icons::paint(g, Bounds::centered_at(b.center(), olo_interface::size(px(MARK), px(MARK))), "stop"),
+        _ => verdict_mark(g, b, tone, MARK, &theme::palette()),
+    })
+    .paint_key(style::key(("alert-card-mark", tone)))
+    .w(px(MARK))
+    .h(px(MARK))
+    .flex_shrink_0();
     let p = theme::palette();
-    let words = div()
-        .flex()
-        .flex_col()
-        .gap(px(m::TIGHT))
-        .flex_1()
-        .min_w_0()
-        .child(StringView::new(title).bold(true).wrap(true).color(style::c(tone.title_ink(&p))))
-        .child(StringView::new(detail).wrap(true).color(style::c(tone.words_ink(&p))))
-        .child(div().pt(px(m::TIGHT)).w_full().child(actions));
+    let ink = style::c(tone.words_ink(&p));
+    let mut words = div().flex().flex_col().gap(px(m::TIGHT)).flex_1().min_w_0().child(StringView::new(title).bold(true).wrap(true).color(style::c(tone.title_ink(&p))));
+    if detail.contains("\n\n") {
+        for paragraph in detail.split("\n\n") {
+            words = words.child(StringView::new(paragraph.to_string()).wrap(true).color(ink));
+        }
+    } else {
+        words = words.child(StringView::new(detail).wrap(true).color(ink));
+    }
+    if let Some(actions) = actions {
+        words = words.child(div().pt(px(m::TIGHT)).w_full().child(actions));
+    }
     let row = div().flex().flex_row().items_start().gap(px(m::SPACING)).w_full().p(px(m::SPACING)).child(mark).child(words);
     div().relative().w_full().child(back).child(row).into_element()
 }

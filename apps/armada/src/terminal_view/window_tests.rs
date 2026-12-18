@@ -110,6 +110,104 @@ fn a_key_goes_named_for_the_host_and_a_letter_as_typed() {
     window.close();
 }
 
+#[test]
+fn a_late_receipt_cannot_answer_the_new_screens_first_key() {
+    let _lint = olo_kit::lint::Lint::new();
+    let (tx, seq) = mpsc::channel();
+    let window = olo_kit::open_window(WindowOptions::new("Echo", 640.0, 400.0), move |cx| {
+        let term = cx.new_view(|_| TerminalView::new(Some(Rc::new(move |_, n, _| tx.send(n).unwrap())), None));
+        Place { term }
+    });
+    for c in ["a", "b"] {
+        ask(&window, move |t, cx| {
+            t.load_content(b"$ ", cx);
+            t.insert_text(c, cx);
+        });
+    }
+    let old = seq.recv_timeout(WAIT).unwrap();
+    let new = seq.recv_timeout(WAIT).unwrap();
+    ask(&window, move |t, cx| {
+        let later = std::time::Instant::now() + Duration::from_secs(60);
+        t.typing_went(old, cx);
+        assert!(t.predict.stalled(later).is_none());
+        t.typing_went(new, cx);
+        t.typing_answered(old, cx);
+        assert!(t.predict.stalled(later).is_some());
+        t.typing_answered(new, cx);
+        assert!(t.predict.stalled(later).is_none());
+    });
+    window.close();
+}
+
+#[test]
+fn typing_during_attach_belongs_only_to_the_screen_seen() {
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Switch", 640.0, 400.0), move |cx| {
+        let term = cx.new_view(|_| {
+            let mut t = TerminalView::new(Some(Rc::new(|_, _, _| panic!("typed before attach"))), None).lockable(say());
+            t.on_key(Rc::new(|_, _, _, _| panic!("named key escaped before attach")));
+            t
+        });
+        Place { term }
+    });
+    ask(&window, |t, cx| {
+        use olo_armada_proto::helm_preview::{Appearance, Frame, Layout, Row};
+        let frame = Frame {
+            watch: 1, tile: 0, revision: 1, seq: 42, frame_base: None,
+            source_cols: 80, source_rows: 1, top: 0, cols: 80, rows: 1, omitted_right: false,
+            layout: Some(Layout { cursor: Some((0, 0)), alternate: false, wrapped: vec![], appearance: Some(Appearance {
+                cursor: None, shape: 2, wide: false, blinking: false, password: false,
+            }) }),
+            changed: vec![Row { y: 0, runs: vec![] }],
+        };
+        t.redraw_time = Some(std::time::Instant::now());
+        t.set_lock(Lock::Unlocked(say()), cx);
+        use crate::term_sync::{Answer, TermSync};
+        let answer = |t: &mut TerminalView, reply, cx: &mut Cx<TerminalView>| {
+            let mut sync = TermSync::default();
+            sync.show(Some(("lab".into(), "agent".into())));
+            let n = sync.ask().unwrap();
+            let dos = sync.answered(n, reply);
+            t.finish_picture(&dos, sync.attached_pty(), cx)
+        };
+        let snapshot = |target: &str| Answer::Snapshot { pty_id: target.into(), seq: Some(43), bytes: vec![] };
+        for target in ["new", "original"] {
+            t.empty(cx);
+            t.begin_attach(Some("original"), Some(&frame), cx);
+            t.insert_text("a", cx);
+            t.paste_text("b".into(), cx);
+            t.key_down(&key("enter", true, false), cx);
+            let keys = answer(t, snapshot(target), cx);
+            if target == "original" {
+                let mut keys = keys.unwrap();
+                t.load_content(b"\x1b[?2004h", cx);
+                assert!(keys.encode(t));
+                assert_eq!(keys.bytes, b"a\x1b[200~b\x1b[201~\r");
+                assert_eq!(keys.keys[0].at, 14);
+            } else {
+                assert!(keys.is_none(), "a replacement PTY got the keys");
+            }
+        }
+        t.empty(cx);
+        t.begin_attach(Some("original"), Some(&frame), cx);
+        t.set_lock(Lock::Locked(say()), cx);
+        t.key_down(&key("enter", true, false), cx);
+        t.set_lock(Lock::Unlocked(say()), cx);
+        assert!(answer(t, snapshot("original"), cx).is_none());
+        for failure in [Answer::Failed, Answer::Refused] {
+            t.begin_attach(Some("original"), Some(&frame), cx);
+            t.insert_text("2", cx);
+            assert!(answer(t, failure, cx).is_none());
+            assert!(t.held.is_none() && t.blank, "failed attach kept the picture or its keys");
+        }
+        t.begin_attach(Some("original"), Some(&frame), cx);
+        t.insert_text(&"x".repeat(65537), cx);
+        t.insert_text("2", cx);
+        assert!(answer(t, snapshot("original"), cx).is_none(), "sent part of an oversized command");
+    });
+    window.close();
+}
+
 /// A paste goes as libghostty puts one: between the program's marks where it asked for
 /// them, with nothing in it that ends them early (a paste holding the end mark and a
 /// Return ran what followed it as typed), its lines Returns otherwise.

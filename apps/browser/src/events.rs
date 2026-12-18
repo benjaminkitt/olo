@@ -20,7 +20,9 @@ use std::{
 };
 
 impl Browser {
-    fn global(&mut self, change: Change, cx: &mut Cx<Self>) {
+    // `run` is the engine run that sent the event. Its tokens and request numbers mean
+    // something to that run alone.
+    fn global(&mut self, run: u64, change: Change, cx: &mut Cx<Self>) {
         match change {
             Change::OpenFromNotification { url }
                 if self.prompt.is_none() && !self.profile.private && !self.profile.agent && !crate::capture::locked() && !crate::preferences::blocked("notifications") =>
@@ -32,20 +34,20 @@ impl Browser {
             }
             Change::Related { token, active, window, url } => {
                 let mut tab = crate::tabs::Tab::blank(self.profile.number, self.id);
-                tab.related = Some(token);
+                tab.related = Some(crate::tabs::Related { run, token });
                 tab.pending_url = Some(url.filter(|url| url.len() <= olo_browser_engine::MAX_ADDRESS).unwrap_or_else(|| "about:blank".into()));
                 if window {
                     app(AppEvent::Open(self.profile.clone(), Open::Moved(Box::new(tab))));
                 } else {
                     if !active && let Some(viewport) = self.page.viewport {
                         tab.hidden = Some(std::time::Instant::now());
-                        tab.open(&self.profile, viewport, self.page.dark, self.page.hz, false);
+                        tab.open(&self.profile, viewport, self.page.hz, false);
                     }
                     self.insert_tab(tab, active, cx);
                 }
             }
             Change::AppOpenUrlInNewTab { url, activate_tab, source_view_id } => {
-                if source_view_id.is_some_and(|view| !self.tabs.iter().any(|t| t.view == view)) {
+                if source_view_id.is_some_and(|view| !self.tabs.iter().any(|t| t.on(run) && t.view == view)) {
                     return;
                 }
                 if let Some(url) = session::address(&url) {
@@ -73,7 +75,7 @@ impl Browser {
                     Path::new(&file).file_name().and_then(|p| p.to_str()).map(session::clean_title).filter(|s| !s.is_empty() && !s.starts_with('.')).unwrap_or_else(|| tr("Download").to_owned());
                 cx.work(
                     || olo_xdg::user_dir("DOWNLOAD").unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads")),
-                    move |folder| Msg::ChooseDownload(request_id, name, folder),
+                    move |folder| Msg::ChooseDownload(run, request_id, name, folder),
                 );
             }
             _ => {}
@@ -89,9 +91,14 @@ impl Browser {
         });
     }
 
-    pub fn download_path(&mut self, request: u64, name: String, folder: PathBuf, cx: &mut Cx<Self>) {
+    pub fn download_path(&mut self, run: u64, request: u64, name: String, folder: PathBuf, cx: &mut Cx<Self>) {
+        // The question can arrive after its engine run has gone. Nobody waits for that
+        // answer, and a panel for it would turn away the next run's own question.
+        if run != self.profile.transfers.run() {
+            return;
+        }
         if crate::capture::locked() || !self.showing_page() || !cx.is_window_active() || self.file_panel_open(cx) || self.upload.is_some() {
-            let _ = self.profile.send(None, 0, request, Action::DownloadPath { path: None });
+            let _ = self.profile.send(run, None, 0, request, Action::DownloadPath { path: None });
             return;
         }
         let owner = self.profile.clone();
@@ -101,14 +108,15 @@ impl Browser {
                 PanelResult::Chosen(path) => path.to_str().map(String::from),
                 _ => None,
             };
-            let _ = owner.send(None, 0, request, Action::DownloadPath { path });
+            let _ = owner.send(run, None, 0, request, Action::DownloadPath { path });
         });
+        self.saving = self.files.map(|_| run);
         if let Some(panel) = self.files {
             if self.profile.private || !self.profile.agent {
                 panel.with(cx, |window| olo_kit::agent::protect(window, true));
             }
         } else {
-            let _ = self.profile.send(None, 0, request, Action::DownloadPath { path: None });
+            let _ = self.profile.send(run, None, 0, request, Action::DownloadPath { path: None });
         }
     }
 
@@ -258,15 +266,15 @@ impl Browser {
         cx.invalidate();
     }
 
-    pub fn event(&mut self, event: Event, cx: &mut Cx<Self>) {
+    pub fn event(&mut self, run: u64, event: Event, cx: &mut Cx<Self>) {
         let Event { id, view, change } = event;
-        let Some(id) = id else { return self.global(change, cx) };
+        let Some(id) = id else { return self.global(run, change, cx) };
         let Some(i) = self.tabs.iter().position(|tab| tab.id == id && tab.requested) else {
             if let Change::PipOpen { player, .. } = change {
-                let _ = self.profile.send(Some(id), player, next_id(), Action::PipEnd { keep_playing: true });
+                let _ = self.profile.send(run, Some(id), player, next_id(), Action::PipEnd { keep_playing: true });
             }
             if let Change::Related { token, .. } = change {
-                let _ = self.profile.send(None, 0, next_id(), Action::ForgetRelated { token });
+                let _ = self.profile.send(run, None, 0, next_id(), Action::ForgetRelated { token });
             }
             return;
         };
@@ -278,7 +286,7 @@ impl Browser {
         }
         let active = self.selected == i;
         match change {
-            Change::Related { .. } | Change::AppOpenUrlInNewTab { .. } => return self.global(change, cx),
+            Change::Related { .. } | Change::AppOpenUrlInNewTab { .. } => return self.global(run, change, cx),
             Change::ViewDocumentCount { request, count } => return self.count_documents(id, request, count, cx),
             Change::FocusFromNotification if !self.profile.private && !self.profile.agent && !crate::capture::locked() && !crate::preferences::blocked("notifications") && self.prompt.is_none() => {
                 self.select(i, cx);
@@ -350,7 +358,7 @@ impl Browser {
             }
             Change::ViewTopLevelNavigationCommit => return self.commit(i, cx),
             Change::ViewLoadFinish { url } => {
-                let _ = self.profile.send(None, 0, next_id(), Action::Processes);
+                self.profile.ask(Action::Processes);
                 self.tabs[i].state.loading = false;
                 if self.tabs[i].committed.is_empty() && url != "about:blank" {
                     self.tabs[i].state.url = url;

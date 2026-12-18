@@ -207,7 +207,7 @@ impl Inspector {
 
     fn general(&self, me: &Me, d: &Details, proc: Option<&Proc>, width: f32) -> Element {
         let p = theme::palette();
-        let status = |k: &str| d.status.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
+        let status = |k: &str| d.status.iter().find(|(n, _)| n == k).map(|(_, v)| v.parse::<u64>().map(style::integer).unwrap_or_else(|_| v.clone())).unwrap_or_default();
         let parent = proc.map(|pr| pr.ppid).unwrap_or(0);
         let parent_name = if self.seen.parent.is_empty() { String::new() } else { format!("{} ", self.seen.parent) };
         let io = |k: &str| d.io.as_ref().and_then(|io| io.iter().find(|(n, _)| n == k).map(|(_, v)| *v));
@@ -227,7 +227,7 @@ impl Inspector {
         }
         rows.push(("Scheduling", of_text(&d.policy).to_string()));
         let cores = match &d.affinity {
-            Some(a) if a.len() >= self.seen.cores => olo_kit::tr!("Any of the {}", self.seen.cores),
+            Some(a) if a.len() >= self.seen.cores => olo_kit::tr!("Any of the {}", style::thousands(self.seen.cores)),
             Some(a) => a.iter().map(|c| (c + 1).to_string()).collect::<Vec<_>>().join(", "),
             None => "—".into(),
         };
@@ -301,7 +301,7 @@ impl Inspector {
         self.lists[0].state_mut().sort = Some((col, asc));
         let cells: Rc<Vec<[String; 6]>> = Rc::new(
             rows.iter()
-                .map(|t| [t.tid.to_string(), t.name.clone(), olo_kit::words::tr(state_name(t.state)).to_owned(), format!("{:.1}", cpu(t)), t.nice.to_string(), (t.core + 1).to_string()])
+                .map(|t| [t.tid.to_string(), t.name.clone(), olo_kit::words::tr(state_name(t.state)).to_owned(), style::decimal(cpu(t)), t.nice.to_string(), (t.core + 1).to_string()])
                 .collect(),
         );
         // (Sorted as it is drawn, from the list's sort: nothing to be told.)
@@ -371,7 +371,7 @@ impl Inspector {
         }
         let Some(regions) = &d.regions else { return out.child(div().flex_1().min_h_0().child(needs_access(me, self.shared.access, "What it maps can be seen with full access."))).into_any_element() };
         let columns = vec![Column::new("Mapped", 340.0), Column::new("Mappings", 70.0).right(), Column::new("Size", 80.0).right(), Column::new("Access", 60.0)];
-        let cells: Rc<Vec<[String; 4]>> = Rc::new(regions.iter().map(|r| [r.path.clone(), r.count.to_string(), format_size(r.size), r.perms.clone()]).collect());
+        let cells: Rc<Vec<[String; 4]>> = Rc::new(regions.iter().map(|r| [r.path.clone(), style::thousands(r.count), format_size(r.size), r.perms.clone()]).collect());
         out.child(list(ColumnListView::new(cx, format!("inspect-maps-{}", self.pid), &self.lists[2], columns, cells.len(), text_cells(cells)))).into_any_element()
     }
 
@@ -465,7 +465,7 @@ impl Inspector {
         let field = MenuField::new(SharedString::from(format!("inspect-oom-{pid}")), options, chosen).label("Out of memory:").divider(divider).on_change(move |i, cx| {
             Inspector::act_on(&oom_me, Action::OomAdjust { pid, value: OOM[*i].0 }, cx);
         });
-        let score: SharedString = d.oom_score.map(|s| olo_kit::tr!("Score {} of 2000", s)).unwrap_or_default().into();
+        let score: SharedString = d.oom_score.map(|s| olo_kit::tr!("Score {} of {}", style::integer(s), style::integer(2000u32))).unwrap_or_default().into();
         let dim = style::disabled_text(&p);
         let score_width = f32::from(style::text_width(score.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))).ceil();
         let stacked = field.natural_width() + m::SPACING + score_width > settings_width;
@@ -581,11 +581,12 @@ fn limit_unit(unit: &str) -> &str {
     }
 }
 
-/// A limit in bytes as a size ("8.0 MB"); others as they are.
+/// A limit in bytes as a size ("8.0 MB"); other counts grouped in the window language.
 fn limit_value(v: &str, units: &str) -> String {
     match (units, v.parse::<u64>()) {
         _ if v == "unlimited" => tr("unlimited").into(),
         ("bytes", Ok(n)) => format_size(n),
+        (_, Ok(n)) => style::integer(n),
         _ => v.to_owned(),
     }
 }
@@ -634,7 +635,7 @@ fn supervised(me: &Me, st: &olo_protocol::performance::SupervisorState, pid: i32
     let mut out = div().flex().flex_col().size_full();
     for f in &findings {
         let urgent = if f.urgent { format!(", {}", tr("Urgent")) } else { String::new() };
-        out = out.child(heading(format!("{} ({}{urgent})", tr(f.kind.title()), olo_kit::tr!("{}% sure", format!("{:.0}", f.confidence * 100.0))))).child(para(f.summary.clone(), text));
+        out = out.child(heading(format!("{} ({}{urgent})", tr(f.kind.title()), olo_kit::tr!("{}% sure", style::fixed(f64::from(f.confidence * 100.0), 0))))).child(para(f.summary.clone(), text));
         for e in &f.evidence {
             out = out.child(para(format!("•  {e}"), dim));
         }
@@ -716,7 +717,7 @@ impl View for Inspector {
         .into();
         let figs: Option<SharedString> = proc.as_ref().map(|pr| {
             let memory = if kernel(pr) { olo_kit::words::tr("a kernel thread").to_owned() } else { format_size(pr.memory) };
-            format!("{:.1}% CPU · {memory}", pr.cpu).into()
+            format!("{} CPU · {memory}", style::percent(pr.cpu, 1)).into()
         });
         let words = canvas(move |g, b| {
             let p = theme::palette();
@@ -743,7 +744,7 @@ impl View for Inspector {
             Graph::live(SharedString::from(format!("inspect-{pid}")), series, self.shared.graph_clock(self.last))
                 .span(self.shared.settings.span as f64)
                 .max(nice_ceiling(top))
-                .unit(|v| format!("{v:.1}%"))
+                .unit(|v| style::percent(v, 1))
                 .smooth(self.shared.settings.smooth)
                 .into_any_element()
         };

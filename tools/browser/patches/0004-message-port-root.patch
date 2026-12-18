@@ -1,0 +1,27 @@
+diff --git a/Libraries/LibWeb/Bindings/Rust/src/html/message_port.rs b/Libraries/LibWeb/Bindings/Rust/src/html/message_port.rs
+index 18be8c02..90b2b411 100644
+--- a/Libraries/LibWeb/Bindings/Rust/src/html/message_port.rs
++++ b/Libraries/LibWeb/Bindings/Rust/src/html/message_port.rs
+@@ -25,6 +25,7 @@ use libjs_rust::api::{
+ };
+ 
+ use crate::bindings::event_target::{CppEventTarget, GetTheParent, set_event_handler_attribute};
++use crate::bindings::global_object::window_from_global_object;
+ use crate::bindings::interface::{
+     Interface, Ref, Wrappable, Wrapped, allocate, implementation_if_wrapper, implementation_of,
+     with_temporary_execution_context,
+@@ -277,7 +278,13 @@ impl MessagePort {
+     //         of every channel that script ever transferred and dropped without close() for the life of the process.
+     fn update_keep_alive(this: Ref<Self>) {
+         let mut keep_alive = this.keep_alive.borrow_mut();
+-        if this.transport.borrow().is_some() && this.enabled.get() {
++        // Script can keep a removed frame's constructor and transfer a port after the document
++        // has already disentangled its ports. No later cleanup will release a new root there.
++        if this.transport.borrow().is_some()
++            && this.enabled.get()
++            && !window_from_global_object(this.realm.global_object())
++                .is_some_and(|window| window.associated_document().has_been_destroyed())
++        {
+             if keep_alive.is_none() {
+                 *keep_alive = Some(CellRoot::new(this));
+             }

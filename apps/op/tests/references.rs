@@ -1,0 +1,648 @@
+//! `op inject`, `op read`, `op run` and `op document get` as 1Password's
+//! pages describe them, run as built against a stand-in Passwords on a
+//! socket of the test's own (never a live Passwords).
+
+use std::{
+    collections::HashMap,
+    fs::File,
+    io::{BufRead, BufReader, Read, Seek, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::{
+            fs::PermissionsExt,
+            net::{UnixListener, UnixStream},
+            process::CommandExt,
+        },
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Output, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender},
+    },
+    thread::JoinHandle,
+    time::{Duration, Instant},
+};
+
+use base64::Engine;
+use olo_keychain::{CliQuery, Request, Response};
+
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+/// How long olo-op, or a wait for it to ask Passwords, may take before
+/// the test calls it hung.
+const HANG_GUARD: Duration = Duration::from_secs(75);
+
+/// What the stand-in sends for any document.
+const DOCUMENT: &str = "the document";
+
+/// A folder of this run's own, with room for its socket's name.
+fn scratch() -> tempfile::TempDir {
+    test_dir::with_limit("op-", 107 - "/k.sock".len())
+}
+
+/// Whether the file system of `dir` swaps two names in one step
+/// (RENAME_EXCHANGE), which `document get` needs to save over an empty
+/// file without --force.
+fn exchanges(dir: &Path) -> bool {
+    let (a, b) = (dir.join("probe-a"), dir.join("probe-b"));
+    std::fs::write(&a, "a").unwrap();
+    std::fs::write(&b, "b").unwrap();
+    let name = |path: &Path| std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    let (from, to) = (name(&a), name(&b));
+    // SAFETY: two NUL-terminated paths that outlive the call.
+    let swapped = unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_EXCHANGE) } == 0;
+    let error = std::io::Error::last_os_error();
+    assert!(swapped || matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)), "RENAME_EXCHANGE: {error}");
+    std::fs::remove_file(&a).unwrap();
+    std::fs::remove_file(&b).unwrap();
+    swapped
+}
+
+/// A hold on the stand-in's next answer: it says when op has asked, then
+/// waits for the word to answer.
+type Hold = Option<(Sender<()>, Receiver<()>)>;
+
+/// Passwords as op meets it. It answers each reference from `secrets`,
+/// else with the reference in brackets, and any document with
+/// `DOCUMENT`, and keeps what it was asked for. Its socket listens
+/// before op starts, so op never starts a Passwords of its own. When it
+/// is dropped, its thread ends.
+struct Passwords {
+    socket: PathBuf,
+    asked: Arc<Mutex<Vec<String>>>,
+    held: Arc<Mutex<Hold>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Passwords {
+    fn start(dir: &Path, secrets: &[(&str, &str)]) -> Passwords {
+        let socket = dir.join("k.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let secrets: HashMap<String, String> = secrets.iter().map(|(r, v)| (r.to_string(), v.to_string())).collect();
+        let (asked, held, stop) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::<Hold>::new(None)), Arc::new(AtomicBool::new(false)));
+        let (log, hold, stopped) = (asked.clone(), held.clone(), stop.clone());
+        let thread = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                if stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_err() {
+                    continue;
+                }
+                let reply = match serde_json::from_str(&line) {
+                    Ok(Request::Cli { query: CliQuery::Resolve { ref references } }) => {
+                        log.lock().unwrap().extend(references.iter().cloned());
+                        let values = references.iter().map(|r| serde_json::Value::String(secrets.get(r).cloned().unwrap_or_else(|| format!("[{r}]")))).collect();
+                        Response::Cli { json: serde_json::Value::Array(values) }
+                    }
+                    Ok(Request::Cli { query: CliQuery::DocumentGet { ref item, .. } }) => {
+                        log.lock().unwrap().push(format!("document {item}"));
+                        Response::Cli { json: serde_json::json!({ "content": base64::engine::general_purpose::STANDARD.encode(DOCUMENT) }) }
+                    }
+                    _ => Response::Error { message: "the stand-in answers references and documents only".into() },
+                };
+                if let Some((asked, go)) = hold.lock().unwrap().take() {
+                    let _ = asked.send(());
+                    let _ = go.recv_timeout(HANG_GUARD);
+                }
+                let _ = writeln!(stream, "{}", serde_json::to_string(&reply).unwrap());
+            }
+        });
+        Passwords { socket, asked, held, stop, thread: Some(thread) }
+    }
+
+    /// What it was asked for since the last call.
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut self.asked.lock().unwrap())
+    }
+
+    /// `olo-op ARGS` (as `op` runs it), with the stand-in holding its
+    /// answer to op's request while `meanwhile` runs.
+    fn holding(&self, dir: &Path, args: &[&str], meanwhile: impl FnOnce()) -> Output {
+        let (asked, waiting) = std::sync::mpsc::channel();
+        let (go, gone) = std::sync::mpsc::channel();
+        *self.held.lock().unwrap() = Some((asked, gone));
+        std::thread::scope(|s| {
+            let run = s.spawn(|| op(self, dir, &[], args, ""));
+            waiting.recv_timeout(HANG_GUARD).expect("op asked Passwords");
+            meanwhile();
+            go.send(()).unwrap();
+            run.join().unwrap()
+        })
+    }
+}
+
+impl Drop for Passwords {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = UnixStream::connect(&self.socket);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// What op reads on its standard input.
+enum Stdin<'a> {
+    Text(&'a str),
+    /// A terminal (the other side of a pseudo-terminal the test holds).
+    Terminal(OwnedFd),
+}
+
+/// Where op's standard output goes.
+#[derive(Clone, Copy)]
+enum Stdout {
+    File,
+    Pipe,
+}
+
+/// `olo-op ARGS` in `dir`, with only `env` and the stand-in's socket in its
+/// environment, `input` on its standard input and a umask of 077, in a
+/// process group of its own, its output taken in a file.
+fn op(passwords: &Passwords, dir: &Path, env: &[(&str, &str)], args: &[&str], input: &str) -> Output {
+    op_to(passwords, dir, env, args, Stdin::Text(input), Stdout::File)
+}
+
+/// `olo-op ARGS` in `dir` with a terminal as its standard input, on which
+/// `typed` was typed before it started.
+fn typing(passwords: &Passwords, dir: &Path, args: &[&str], typed: &str) -> Output {
+    let (mut master, mut slave) = (-1, -1);
+    // SAFETY: openpty fills in two new descriptors, which are then ours.
+    let opened = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), std::ptr::null()) };
+    assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
+    let (master, slave) = unsafe { (File::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    (&master).write_all(typed.as_bytes()).unwrap();
+    let output = op_to(passwords, dir, &[], args, Stdin::Terminal(slave), Stdout::File);
+    drop(master);
+    output
+}
+
+/// `op`, with its standard input text or a terminal, and its standard
+/// output a file or a pipe. What op wrote is read once it has ended,
+/// without waiting for more: a command op ran that still holds its
+/// output can't hold up the test.
+fn op_to(passwords: &Passwords, dir: &Path, env: &[(&str, &str)], args: &[&str], stdin: Stdin, stdout: Stdout) -> Output {
+    let file = |bytes: &[u8]| {
+        let mut file = tempfile::tempfile_in(dir).unwrap();
+        file.write_all(bytes).unwrap();
+        file.rewind().unwrap();
+        file
+    };
+    let stdin = match stdin {
+        Stdin::Text(input) => Stdio::from(file(input.as_bytes())),
+        Stdin::Terminal(terminal) => Stdio::from(terminal),
+    };
+    let stderr = file(b"");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_olo-op"));
+    command
+        .args(args)
+        .env_clear()
+        .envs(env.iter().copied())
+        .env("OLO_KEYCHAIN_SOCKET", &passwords.socket)
+        .env("HOME", dir)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .env("XDG_RUNTIME_DIR", dir)
+        .current_dir(dir)
+        .process_group(0)
+        .stdin(stdin)
+        .stderr(stderr.try_clone().unwrap());
+    let (out_file, out_pipe) = match stdout {
+        Stdout::File => {
+            let out = file(b"");
+            command.stdout(out.try_clone().unwrap());
+            (Some(out), None)
+        }
+        Stdout::Pipe => {
+            let (reader, writer) = std::io::pipe().unwrap();
+            command.stdout(writer);
+            (None, Some(reader))
+        }
+    };
+    // SAFETY: umask in the child before exec is async-signal-safe.
+    unsafe {
+        command.pre_exec(|| {
+            libc::umask(0o077);
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    let status = wait(&mut child, args);
+    let read = |mut from: File| {
+        let mut bytes = Vec::new();
+        from.rewind().unwrap();
+        from.read_to_end(&mut bytes).unwrap();
+        bytes
+    };
+    let stdout = match (out_file, out_pipe) {
+        (Some(out), _) => read(out),
+        (_, Some(mut reader)) => {
+            // SAFETY: fcntl on a descriptor of ours.
+            unsafe { libc::fcntl(reader.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+            let mut bytes = Vec::new();
+            if let Err(e) = reader.read_to_end(&mut bytes) {
+                assert_eq!(e.kind(), std::io::ErrorKind::WouldBlock, "{e}");
+            }
+            bytes
+        }
+        _ => unreachable!(),
+    };
+    Output { status, stdout, stderr: read(stderr) }
+}
+
+/// Waits for op's end on a pidfd, without reaping it before then: op's
+/// PID, which is also its group's id, stays ours until `child.wait`.
+/// When the hang guard ends the wait, op's whole group goes, with the
+/// command op run started.
+fn wait(child: &mut Child, args: &[&str]) -> ExitStatus {
+    // SAFETY: the child isn't reaped yet, and a descriptor pidfd_open
+    // returns is ours to own.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) } as i32;
+    assert!(raw >= 0, "pidfd_open: {}", std::io::Error::last_os_error());
+    let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+    let mut poll = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    let deadline = Instant::now() + HANG_GUARD;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        // SAFETY: one writable entry, and fd stays open.
+        let n = unsafe { libc::poll(&mut poll, 1, left.as_millis().try_into().unwrap_or(i32::MAX)) };
+        if n > 0 {
+            return child.wait().unwrap();
+        }
+        if n == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            break;
+        }
+    }
+    // SAFETY: op isn't reaped, so its group's id is still ours.
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    let _ = child.wait();
+    panic!("hang guard: olo-op {args:?} didn't end within {HANG_GUARD:?}");
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn mode(path: &Path) -> u32 {
+    std::fs::symlink_metadata(path).unwrap().permissions().mode() & 0o7777
+}
+
+/// Every form 1Password's template page gives, in one template. It checks
+/// what Passwords is asked for and what op prints: the rest as written,
+/// and the values as they came. `--no-warning` takes no value, and
+/// `--file-mode` counts only for a file. `op read` takes a default as
+/// inject does.
+#[test]
+fn inject_fills_a_template_as_1passwords_pages_describe() {
+    let dir = scratch();
+    let dir = dir.path();
+    // (A value holding a reference and variables goes in as it is.)
+    let value = "k op://dev/app/password $HOME ${VAULT:-x}";
+    let passwords = Passwords::start(dir, &[("op://prod/app/key", value)]);
+    let template = r#"a: {{ op://${VAULT:-dev}/app/password }}
+b: {{op://${EMPTY:-dev}/app/user}}
+c: {{ op://${ STAGE }/app/key }}
+d: op://$stage/db/password, op://dev/db/user?attribute=otp
+e: "op://dev/svc/token"
+f: xop://dev/app/password \op://dev/app/password
+g: {{ "{{ op://dev/app/password }}" }} {{ "say \"hi\"" }}
+h: {{ .Values.port }} $HOME ${PORT:-80} $2nd ${VAULT-dev}
+i: {{ op://dev/app/${FIELD}}}
+j: https://example.invalid/?user=op://dev/app/user&lang=en
+k: op://dev/ssh/key?attribute=value&ssh-format=openssh
+l: text {{ not closed
+m: {{ op://dev/db/password }}
+n: {{ op://dev/${ NOPE:-my app }/key }}
+o: {{ "text
+{{ op://dev/app/user }}
+" }}
+"#;
+    std::fs::write(dir.join("in.tpl"), template).unwrap();
+    let expected = format!(
+        r#"a: [op://dev/app/password]
+b: [op://dev/app/user]
+c: {value}
+d: [op://prod/db/password], [op://dev/db/user?attribute=otp]
+e: "[op://dev/svc/token]"
+f: xop://dev/app/password \op://dev/app/password
+g: {{{{ op://dev/app/password }}}} say "hi"
+h: {{{{ .Values.port }}}} $HOME ${{PORT:-80}} $2nd ${{VAULT-dev}}
+i: [op://dev/app/password]
+j: https://example.invalid/?user=[op://dev/app/user]&lang=en
+k: [op://dev/ssh/key?attribute=value&ssh-format=openssh]
+l: text {{{{ not closed
+m: [op://dev/db/password]
+n: [op://dev/my app /key]
+o: {{{{ "text
+[op://dev/app/user]
+" }}}}
+"#
+    );
+    let env = [("STAGE", "prod"), ("EMPTY", ""), ("FIELD", "password")];
+    let output = op(&passwords, dir, &env, &["inject", "--no-warning", "-i", "in.tpl", "--file-mode", "bogus"], "");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        passwords.asked(),
+        [
+            "op://dev/app/password",
+            "op://dev/app/user",
+            "op://prod/app/key",
+            "op://prod/db/password",
+            "op://dev/db/user?attribute=otp",
+            "op://dev/svc/token",
+            "op://dev/app/password",
+            "op://dev/app/user",
+            "op://dev/ssh/key?attribute=value&ssh-format=openssh",
+            "op://dev/db/password",
+            "op://dev/my app /key",
+            "op://dev/app/user"
+        ]
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+
+    let output = op(&passwords, dir, &[("VAULT", "")], &["read", "op://${VAULT:-dev}/app/password"], "");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(passwords.asked(), ["op://dev/app/password"]);
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "[op://dev/app/password]\n");
+}
+
+/// What op can't do as asked stops it with an error that says why,
+/// before Passwords is asked anything and before any file is touched:
+/// - a variable a reference needs, in a template, an argument or an env
+///   file, that isn't set and has no default, or whose name two
+///   variables have in different cases;
+/// - a file mode that is missing, not octal or above 0777;
+/// - `-o` or `-i` with no file name;
+/// - a file that is there already, without --force;
+/// - `--strict`, which Olo's op doesn't support yet.
+///
+/// A variable outside a reference is no error.
+#[test]
+fn what_op_cant_do_as_asked_stops_it_before_passwords_is_asked() {
+    let dir = scratch();
+    let dir = dir.path();
+    let passwords = Passwords::start(dir, &[]);
+    let fails = |env: &[(&str, &str)], args: &[&str], input: &str, message: &str| {
+        let output = op(&passwords, dir, env, args, input);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(stderr(&output).ends_with(&format!("{message}\n")), "{args:?}: {}", stderr(&output));
+        assert!(output.stdout.is_empty(), "{args:?}");
+    };
+
+    fails(&[], &["inject"], "port: $PORT\nuser: {{ op://$NOPE/app/user }}\n", "op://$NOPE/app/user: NOPE is not set. Set it or add a default such as ${NOPE:-name}.");
+    let twice = [("VAULT", "a"), ("vault", "b")];
+    fails(&twice, &["read", "op://${Vault:-dev}/app/password"], "", "op://${Vault:-dev}/app/password: Vault matches more than one environment variable.");
+    std::fs::write(dir.join("unset.env"), "KEY='op://dev/aws/Access Keys/access_key_id?attribute=$ATTR'\n").unwrap();
+    let unset = "op://dev/aws/Access Keys/access_key_id?attribute=$ATTR: ATTR is not set. Set it or add a default such as ${ATTR:-name}.";
+    fails(&[], &["run", "--env-file", "unset.env", "--", "/usr/bin/env"], "", unset);
+    std::fs::write(dir.join("twice.env"), "MULTI=\"x\n$Vault\"\n").unwrap();
+    fails(&twice, &["run", "--env-file", "twice.env", "--", "/usr/bin/env"], "", "twice.env: MULTI: Vault matches more than one environment variable.");
+
+    std::fs::write(dir.join("in.tpl"), "user: {{ op://dev/app/user }}\n").unwrap();
+    std::fs::write(dir.join("kept.env"), "keep").unwrap();
+    let inject = ["inject", "-i", "in.tpl", "-o", "kept.env", "-f", "--file-mode"];
+    fails(&[], &[&inject[..], &["bogus"][..]].concat(), "", "“bogus” isn’t a file mode (as 0600)");
+    fails(&[], &[&inject[..], &["10000"][..]].concat(), "", "“10000” isn’t a file mode (as 0600)");
+    fails(&[], &inject, "", "--file-mode needs a mode (as 0600)");
+    fails(&[], &["read", "op://dev/app/user", "-o"], "", "--out-file needs a file name");
+    fails(&[], &["inject", "-i", "in.tpl", "--out-file="], "", "--out-file needs a file name");
+    fails(&[], &["inject", "-i"], "user: {{ op://dev/app/user }}\n", "--in-file needs a file name");
+    fails(&[], &["read", "op://dev/app/user", "-o", "kept.env"], "", "kept.env already exists: use --force to replace it");
+    fails(&[], &["inject", "--strict", "-i", "in.tpl", "-o", "kept.env"], "", "op inject: --strict is not supported yet.");
+    assert_eq!(std::fs::read_to_string(dir.join("kept.env")).unwrap(), "keep");
+
+    assert_eq!(passwords.asked(), Vec::<String>::new());
+}
+
+/// An env file as 1Password's page describes it, run with and without
+/// masking. A secret that holds `op://` and `$` bytes comes through as it
+/// is, where its variable is used and where other lines use it, and is
+/// masked in each. A quote that isn't closed leaves its line as written
+/// and the lines after it as lines of their own, never read as its value.
+#[test]
+fn op_run_reads_env_files_as_1password_does_and_masks_what_it_put_in() {
+    let dir = scratch();
+    let dir = dir.path();
+    let secret = "s3cret op://dev/app/password $STAGE";
+    let passwords = Passwords::start(dir, &[("op://dev/db/password", secret)]);
+    std::fs::write(
+        dir.join(".env"),
+        r#"# A comment
+export PLAIN=plain value # a comment
+QUOTED="kept # in quotes" # a comment
+TRAILING="quoted" text
+SINGLE='$STAGE stays'
+SINGLE_REF='{{ op://$STAGE/app/password }}'
+QUERY='op://dev/aws/Access Keys/access_key_id?attribute=${ATTR:-value}'
+ESCAPED="\$STAGE stays, \"quoted\""
+EXPANDED=${STAGE}-$stage-${NOPE:-fallback}
+VAULT= # optional
+REF=op://${VAULT:-dev}/app/password
+HASH=#literal
+MULTI="line one
+line two"
+DB_PASS=op://dev/db/password
+URL=postgres://app:$DB_PASS@db/app
+PAIR=op://dev/app/user:op://dev/db/password
+TEMPLATE=key={{ op://${STAGE}/app/key }}
+SPACES = "op://dev/aws/Access Keys/access_key_id"
+LABEL="not closed
+# $Vault is a comment, never read
+OK=yes
+"#,
+    )
+    .unwrap();
+    let env = [("STAGE", "prod"), ("FROM_SHELL", "op://dev/shell/token"), ("VAULT", "a"), ("vault", "b")];
+    let run = |masking: bool| {
+        let mut args = vec!["run", "--env-file", ".env"];
+        if !masking {
+            args.push("--no-masking");
+        }
+        args.extend(["--", "/usr/bin/env", "-0"]);
+        let output = op(&passwords, dir, &env, &args, "");
+        assert!(output.status.success(), "{}", stderr(&output));
+        let printed = String::from_utf8(output.stdout).unwrap();
+        let vars: HashMap<String, String> = printed.split('\0').filter_map(|v| v.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        (printed, vars)
+    };
+
+    let (_, vars) = run(false);
+    let asked = [
+        "op://dev/shell/token",
+        "op://prod/app/password",
+        "op://dev/aws/Access Keys/access_key_id?attribute=value",
+        "op://dev/app/password",
+        "op://dev/db/password",
+        "op://dev/db/password",
+        "op://dev/app/user",
+        "op://dev/db/password",
+        "op://prod/app/key",
+        "op://dev/aws/Access Keys/access_key_id",
+    ];
+    assert_eq!(passwords.asked(), asked);
+    let url = format!("postgres://app:{secret}@db/app");
+    let pair = format!("[op://dev/app/user]:{secret}");
+    for (key, value) in [
+        ("PLAIN", "plain value"),
+        ("QUOTED", "kept # in quotes"),
+        ("TRAILING", "\"quoted\" text"),
+        ("SINGLE", "$STAGE stays"),
+        ("SINGLE_REF", "[op://prod/app/password]"),
+        ("QUERY", "[op://dev/aws/Access Keys/access_key_id?attribute=value]"),
+        ("ESCAPED", "$STAGE stays, \"quoted\""),
+        ("EXPANDED", "prod-prod-fallback"),
+        ("VAULT", ""),
+        ("REF", "[op://dev/app/password]"),
+        ("HASH", "#literal"),
+        ("MULTI", "line one\nline two"),
+        ("DB_PASS", secret),
+        ("URL", url.as_str()),
+        ("PAIR", pair.as_str()),
+        ("TEMPLATE", "key=[op://prod/app/key]"),
+        ("SPACES", "[op://dev/aws/Access Keys/access_key_id]"),
+        ("LABEL", "\"not closed"),
+        ("OK", "yes"),
+        ("FROM_SHELL", "[op://dev/shell/token]"),
+    ] {
+        assert_eq!(vars.get(key).map(String::as_str), Some(value), "{key}");
+    }
+
+    let (printed, vars) = run(true);
+    assert_eq!(passwords.asked(), asked);
+    let concealed = "<concealed by 1Password>";
+    assert_eq!(vars["DB_PASS"], concealed);
+    assert_eq!(vars["URL"], format!("postgres://app:{concealed}@db/app"));
+    assert_eq!(vars["PAIR"], format!("{concealed}:{concealed}"));
+    assert!(!printed.contains("s3cret"), "{printed}");
+}
+
+/// The files op writes (inject and read with --out-file, document get).
+/// Each has exactly the mode asked for, whether it is new, replaces a
+/// wider one or replaces a link, and whatever its name's length.
+/// `/dev/stdout` is op's output, as a file or a pipe, with nothing added.
+/// A file made at a free name while Passwords answers is kept, and so is
+/// one a document may replace only while it is empty and that gains
+/// bytes meanwhile, and one put where a pipe was: op fails and leaves no
+/// draft. --force is the control. On a terminal, op replaces a file only
+/// when the person says yes (Enter, y): not on n, and not on an unknown
+/// word followed by the end of input.
+#[test]
+fn op_writes_a_file_only_where_it_may() {
+    let dir = scratch();
+    let dir = dir.path();
+    let passwords = Passwords::start(dir, &[("op://dev/db/password", "s3cret")]);
+    std::fs::write(dir.join("in.tpl"), "x: {{ op://dev/db/password }}\n").unwrap();
+    let filled = "x: s3cret\n";
+    let writes = |args: &[&str], file: &str, wanted: u32| {
+        let output = op(&passwords, dir, &[], args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        assert_eq!(mode(&dir.join(file)), wanted, "{args:?}");
+        std::fs::read_to_string(dir.join(file)).unwrap()
+    };
+    let drafts = || std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n.starts_with(".op-")).collect::<Vec<_>>();
+    let refused = |output: &Output, message: &str| {
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr(output).ends_with(&format!("{message}\n")), "{}", stderr(output));
+        assert_eq!(drafts(), Vec::<String>::new());
+    };
+
+    // A new file, under a umask of 077; one in place of a file readable by
+    // everyone; one whose name is 250 bytes long.
+    assert_eq!(writes(&["inject", "-i", "in.tpl", "-o", "new.env", "--file-mode", "0640"], "new.env", 0o640), filled);
+    std::fs::write(dir.join("over.env"), "old").unwrap();
+    std::fs::set_permissions(dir.join("over.env"), std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(writes(&["inject", "-f", "-i", "in.tpl", "-o", "over.env"], "over.env", 0o600), filled);
+    let long = format!("{}.env", "l".repeat(246));
+    assert_eq!(writes(&["inject", "-i", "in.tpl", "-o", &long], &long, 0o600), filled);
+
+    // A link: replaced, and the file it led to left alone.
+    std::fs::write(dir.join("victim.txt"), "victim").unwrap();
+    std::os::unix::fs::symlink("victim.txt", dir.join("link.txt")).unwrap();
+    assert_eq!(writes(&["read", "op://dev/db/password", "-f", "-o", "link.txt"], "link.txt", 0o600), "s3cret");
+    assert!(std::fs::symlink_metadata(dir.join("link.txt")).unwrap().is_file());
+    assert_eq!(std::fs::read_to_string(dir.join("victim.txt")).unwrap(), "victim");
+
+    // Standard output, by its name.
+    for (args, stdout) in [
+        (&["inject", "-i", "in.tpl", "-o", "/dev/stdout"][..], Stdout::File),
+        (&["inject", "-f", "-i", "in.tpl", "-o", "/dev/stdout"], Stdout::File),
+        (&["inject", "-i", "in.tpl", "-o", "/dev/stdout"], Stdout::Pipe),
+        (&["read", "op://dev/db/password", "-o", "/dev/stdout"], Stdout::File),
+    ] {
+        let output = op_to(&passwords, dir, &[], args, Stdin::Text(""), stdout);
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+        let wanted = if args[0] == "read" { "s3cret" } else { filled };
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), wanted, "{args:?}");
+    }
+    passwords.asked();
+
+    // A file made at a free name while Passwords answers.
+    let theirs = |name: &'static str, bytes: &'static str| move || std::fs::write(dir.join(name), bytes).unwrap();
+    let output = passwords.holding(dir, &["inject", "-i", "in.tpl", "-o", "result.env"], theirs("result.env", "theirs"));
+    refused(&output, "result.env already exists: use --force to replace it");
+    assert_eq!(std::fs::read_to_string(dir.join("result.env")).unwrap(), "theirs");
+    std::fs::remove_file(dir.join("result.env")).unwrap();
+    let output = passwords.holding(dir, &["inject", "-f", "-i", "in.tpl", "-o", "result.env"], theirs("result.env", "theirs"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(std::fs::read_to_string(dir.join("result.env")).unwrap(), filled);
+
+    // The question on a terminal, before Passwords is asked.
+    let question = "File asked.env already exists, overwrite it? [Y/n] ";
+    for (typed, replaced, questions) in [("maybe\n\x04", false, 2), ("n\n", false, 1), ("\n", true, 1), ("y\n", true, 1)] {
+        std::fs::write(dir.join("asked.env"), "keep").unwrap();
+        let output = typing(&passwords, dir, &["inject", "-i", "in.tpl", "-o", "asked.env"], typed);
+        assert_eq!(stderr(&output).matches(question).count(), questions, "{typed:?}: {}", stderr(&output));
+        assert_eq!(output.status.success(), replaced, "{typed:?}: {}", stderr(&output));
+        if !replaced {
+            assert!(stderr(&output).ends_with("not replaced\n"), "{typed:?}: {}", stderr(&output));
+        }
+        assert_eq!(std::fs::read_to_string(dir.join("asked.env")).unwrap(), if replaced { filled } else { "keep" }, "{typed:?}");
+    }
+
+    // A document: over an empty file, not over one with bytes in it, and
+    // not over an empty one that gains bytes while Passwords answers.
+    // Where the file system can't swap two names in one step, op replaces
+    // no file without --force, an empty one included, and leaves it.
+    let not_empty = "doc.txt already exists and isn’t empty: the document isn’t saved over it (--force does)";
+    let exchanges = exchanges(dir);
+    let unsafe_here = "doc.txt can’t be replaced safely on this file system: use --force to replace it anyway";
+    std::fs::write(dir.join("doc.txt"), "").unwrap();
+    if exchanges {
+        assert_eq!(writes(&["document", "get", "notes", "-o", "doc.txt"], "doc.txt", 0o600), DOCUMENT);
+    } else {
+        refused(&op(&passwords, dir, &[], &["document", "get", "notes", "-o", "doc.txt"], ""), unsafe_here);
+        assert_eq!(std::fs::read_to_string(dir.join("doc.txt")).unwrap(), "");
+        std::fs::write(dir.join("doc.txt"), "theirs").unwrap();
+    }
+    refused(&op(&passwords, dir, &[], &["document", "get", "notes", "-o", "doc.txt"], ""), not_empty);
+    std::fs::write(dir.join("doc.txt"), "").unwrap();
+    refused(&passwords.holding(dir, &["document", "get", "notes", "-o", "doc.txt"], theirs("doc.txt", "theirs")), if exchanges { not_empty } else { unsafe_here });
+    assert_eq!(std::fs::read_to_string(dir.join("doc.txt")).unwrap(), "theirs");
+    let output = passwords.holding(dir, &["document", "get", "notes", "-f", "-o", "doc.txt"], theirs("doc.txt", "theirs again"));
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(std::fs::read_to_string(dir.join("doc.txt")).unwrap(), DOCUMENT);
+
+    // A pipe where the document goes, and a file in its place by the time
+    // Passwords answers.
+    let fifo = std::ffi::CString::new(dir.join("doc.fifo").into_os_string().into_encoded_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "mkfifo: {}", std::io::Error::last_os_error());
+    let swap = || {
+        std::fs::remove_file(dir.join("doc.fifo")).unwrap();
+        std::fs::write(dir.join("doc.fifo"), "theirs").unwrap();
+    };
+    refused(&passwords.holding(dir, &["document", "get", "notes", "-o", "doc.fifo"], swap), "doc.fifo changed while Passwords answered: nothing was written to it");
+    assert_eq!(std::fs::read_to_string(dir.join("doc.fifo")).unwrap(), "theirs");
+
+    let documents = ["document notes"; 4];
+    assert_eq!(passwords.asked(), [&["op://dev/db/password"; 4][..], &documents[..]].concat());
+}

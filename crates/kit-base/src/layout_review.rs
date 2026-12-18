@@ -199,6 +199,9 @@ pub struct Fill {
     /// Its top, bottom, left and right edges where a clip cut it (the
     /// clip's, not its own).
     pub cut: [bool; 4],
+    /// Its colour as drawn: hue, saturation, lightness and alpha. (For a
+    /// test that two things are filled alike; the review reads none.)
+    pub color: [f32; 4],
 }
 
 /// A picture drawn from a bitmap: where, its bitmap's size in pixels
@@ -236,6 +239,9 @@ pub struct Parts {
     pub bands: Vec<Rect>,
     /// Elements whose splitter grips take drags but draw nothing.
     pub undrawn_grips: Vec<u64>,
+    /// Side panes' dividers, from the pane's edge: what is across one is
+    /// another column of the window (a sidebar's rows beside a page).
+    pub side_dividers: Vec<Rect>,
     /// The controls (`Control`), from the agent tree.
     pub controls: Vec<Control>,
     /// Text a clip cut short.
@@ -1070,6 +1076,9 @@ fn section_of(p: &Parts, r: &Rect) -> Option<usize> {
     p.covers.iter().enumerate().filter(|(_, b)| b.contains(c) && b.expand(SAME).contains_rect(*r)).min_by(|(_, a), (_, b)| a.area().total_cmp(&b.area())).map(|(i, _)| i)
 }
 
+/// The controls a row is made of ([`uneven_gaps`]).
+const ROW_ROLES: [&str; 6] = ["Button", "CheckBox", "RadioButton", "ComboBox", "PopUpButton", "TextInput"];
+
 /// A row of controls one height (buttons along the bottom) spaced
 /// unevenly by a point or few.
 fn uneven_gaps(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
@@ -1084,7 +1093,7 @@ fn uneven_gaps(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
     };
     let rounding = 1.0 / ppp + 0.01;
     let mut rows: Vec<(Rect, Vec<Rect>)> = Vec::new();
-    for c in showing(p).filter(|c| matches!(c.role.as_str(), "Button" | "CheckBox" | "RadioButton" | "ComboBox" | "PopUpButton" | "TextInput")) {
+    for c in showing(p).filter(|c| ROW_ROLES.contains(&c.role.as_str())) {
         let painted = seen(c);
         let bounds = if c.role == "TextInput" { painted } else { c.shown() };
         match rows.iter_mut().find(|(first, _)| (first.min.y - bounds.min.y).abs() <= SAME && (first.height() - bounds.height()).abs() <= SAME) {
@@ -1092,18 +1101,28 @@ fn uneven_gaps(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
             None => rows.push((bounds, vec![painted])),
         }
     }
+    // (A dimmed control is not judged, but it stands in its row all the
+    // same: the stretch across it is no gap between neighbours, and the
+    // gaps either side of it are not set against each other. Armada's
+    // Back, 30 points from its location field across a dimmed Forward,
+    // read as uneven beside the 28 from the field to the page's pop-up.)
+    let dimmed: Vec<Rect> = p.controls.iter().filter(|c| !c.clickable && ROW_ROLES.contains(&c.role.as_str()) && c.shown().is_positive()).map(|c| c.shown()).collect();
+    let across = |a: &Rect, b: &Rect| dimmed.iter().any(|d| d.min.x >= a.max.x - SAME && d.max.x <= b.min.x + SAME && d.y_range().intersects(a.y_range()));
     for (_, mut row) in rows {
         row.sort_by(|a, b| a.min.x.total_cmp(&b.min.x));
-        let gaps: Vec<f32> = row.windows(2).map(|w| w[1].min.x - w[0].max.x).filter(|g| (0.0..=40.0).contains(g)).collect();
-        for w in gaps.windows(2) {
-            let d = (w[0] - w[1]).abs();
+        let gaps = row.chunk_by(|a, b| !across(a, b)).flat_map(|run| {
+            let gaps: Vec<f32> = run.windows(2).map(|w| w[1].min.x - w[0].max.x).filter(|g| (0.0..=40.0).contains(g)).collect();
+            gaps.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
+        });
+        for (first, second) in gaps {
+            let d = (first - second).abs();
             if d > rounding && d <= NEAR_EDGE {
                 push(
                     out,
                     finding(
                         Level::Error,
                         "uneven-gaps",
-                        format!("controls in a row at y {:.0} are {:.1} and {:.1} pt apart: space them evenly", row[0].min.y, w[0], w[1]),
+                        format!("controls in a row at y {:.0} are {first:.1} and {second:.1} pt apart: space them evenly", row[0].min.y),
                         row[0].union(*row.last().unwrap()),
                     ),
                 );
@@ -1145,8 +1164,12 @@ fn after_commit(p: &Parts, out: &mut Vec<Finding>) {
         // With the pane not counted, a footer straight in its pane had no
         // column, and a row of the list beside the pane, where it fell
         // just under the footer's Save, followed it: Armada's Activity,
-        // its agent tree beside it, in some tiles, B4.)
-        let column = p.containers.iter().filter(|b| b.contains_rect(r)).min_by(|a, b| a.area().total_cmp(&b.area())).map(|b| b.x_range());
+        // its agent tree beside it, in some tiles, B4. Armada's pages
+        // are in no tab view now, so with no box round the row its
+        // column is its side of a side pane's divider: in a horizontal
+        // third the sidebar's third agent, 3 points under Activity's
+        // Save, followed it.)
+        let column = p.containers.iter().filter(|b| b.contains_rect(r)).min_by(|a, b| a.area().total_cmp(&b.area())).map(|b| b.x_range()).or_else(|| side_of(p, r));
         let in_column = |o: &Rect| column.is_none_or(|c| o.min.x < c.max && o.max.x > c.min);
         // (Not a scroll bar's own parts: the arrow at the foot of the
         // bar beside a form scrolled to its end is the scroller's, not
@@ -1161,6 +1184,16 @@ fn after_commit(p: &Parts, out: &mut Vec<Finding>) {
             );
         }
     }
+}
+
+/// `r`'s side of the side panes' dividers that pass it, where one does:
+/// from the divider on its left to the one on its right, or the
+/// window's edge.
+fn side_of(p: &Parts, r: Rect) -> Option<Rangef> {
+    let passing = || p.side_dividers.iter().filter(|d| d.min.y <= r.min.y && d.max.y >= r.max.y);
+    let left = passing().filter(|d| d.min.x <= r.min.x).map(|d| d.min.x).max_by(f32::total_cmp);
+    let right = passing().filter(|d| d.min.x >= r.max.x).map(|d| d.min.x).min_by(f32::total_cmp);
+    (left.is_some() || right.is_some()).then(|| Rangef { min: left.unwrap_or(f32::NEG_INFINITY), max: right.unwrap_or(f32::INFINITY) })
 }
 
 fn finding(level: Level, kind: &str, text: String, at: Rect) -> Finding {
@@ -1629,6 +1662,30 @@ mod tests {
         Text { rect: Rect::from_min_max(pos2(x, 20.0), pos2(x + width, 52.0)), baseline: 44.0, middle: 36.0, left: x, label: label.into(), size: 26.0 }
     }
 
+    /// A dimmed control stands in its row: the stretch across it is no
+    /// gap. (Armada's head row: Back, a dimmed Forward against it, the
+    /// location field 6 points on, the page's pop-up 28 past the field.
+    /// With Forward left out, Back read as 30 from the field, uneven
+    /// beside the 28.) With nothing there, the same two gaps are found.
+    #[test]
+    fn a_dimmed_control_stands_in_its_row() {
+        let found = |p: &Parts| review(p, 400.0, 300.0, 2.0).into_iter().filter(|f| f.kind == "uneven-gaps").count();
+        let at = |name: &str, x0: f32, x1: f32, on: bool| {
+            let mut c = button(name, x0, "[row]");
+            c.rect = Rect::from_min_max(pos2(x0, 20.0), pos2(x1, 44.0));
+            c.clickable = on;
+            c
+        };
+        let row = |forward: Option<bool>| {
+            let mut controls = vec![at("Back", 12.0, 36.0, true), at("Switch project", 66.0, 232.0, true), at("Show", 260.0, 374.0, true)];
+            controls.extend(forward.map(|on| at("Forward", 36.0, 60.0, on)));
+            Parts { controls, ..Parts::default() }
+        };
+        assert_eq!(found(&row(Some(true))), 0);
+        assert_eq!(found(&row(Some(false))), 0, "the stretch across a dimmed button was taken for a gap");
+        assert_eq!(found(&row(None)), 1);
+    }
+
     #[test]
     fn a_disabled_button_may_contain_an_icon_but_must_not_cover_its_neighbour() {
         let mut shot = button("Take Screenshot…", 250.0, "[shot]");
@@ -1855,7 +1912,16 @@ mod tests {
         let in_pane = |controls: Vec<Control>| Parts { controls, containers: vec![tree, pane], panes: vec![pane], ..Parts::default() };
         assert_eq!(found(&in_pane(vec![save.clone(), at(10.0, 90.0)])), 0);
         assert_eq!(found(&in_pane(vec![save.clone(), at(220.0, 300.0)])), 1);
-        assert_eq!(found(&in_pane(vec![save, at(0.0, 400.0)])), 1);
+        assert_eq!(found(&in_pane(vec![save.clone(), at(0.0, 400.0)])), 1);
+        // The same footer with no pane or box round it, beside a side
+        // pane (Armada's pages, its agents in the sidebar): the side
+        // pane's row doesn't follow it; what is under it on its own side
+        // of the divider does, and a status line under both.
+        let divider = Rect::from_min_max(pos2(100.0, 0.0), pos2(106.0, 120.0));
+        let beside = |controls: Vec<Control>| Parts { controls, side_dividers: vec![divider], ..Parts::default() };
+        assert_eq!(found(&beside(vec![save.clone(), at(10.0, 90.0)])), 0);
+        assert_eq!(found(&beside(vec![save.clone(), at(220.0, 300.0)])), 1);
+        assert_eq!(found(&beside(vec![save, at(0.0, 400.0)])), 1);
     }
 
     /// A list's check box at the foot of the list, a point over the
@@ -1953,7 +2019,7 @@ mod tests {
     #[test]
     fn a_line_the_scroll_left_by_its_frame_is_no_seam() {
         let found = |p: &Parts| review(p, 400.0, 300.0, 2.0).into_iter().filter(|f| f.kind == "seam").count();
-        let fill = |x0: f32, y0: f32, x1: f32, y1: f32| Fill { rect: Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), cut: [false; 4] };
+        let fill = |x0: f32, y0: f32, x1: f32, y1: f32| Fill { rect: Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), cut: [false; 4], color: [0.0; 4] };
         let frame = fill(98.0, 200.0, 302.0, 201.0);
         let view = Rect::from_min_max(pos2(100.0, 100.0), pos2(300.0, 200.0));
         let p = Parts { fills: vec![fill(120.0, 198.5, 280.0, 199.5), frame], scrolls: vec![view], ..Parts::default() };
@@ -1973,7 +2039,7 @@ mod tests {
         let mut words = text("1.0 TB free", 20.0, 80.0);
         words.rect = Rect::from_min_max(pos2(20.0, 45.0), pos2(100.0, 60.0));
         (words.baseline, words.middle, words.size) = (58.0, 53.0, 11.0);
-        let line = |y0: f32, y1: f32| Fill { rect: Rect::from_min_max(pos2(0.0, y0), pos2(400.0, y1)), cut: [false; 4] };
+        let line = |y0: f32, y1: f32| Fill { rect: Rect::from_min_max(pos2(0.0, y0), pos2(400.0, y1)), cut: [false; 4], color: [0.0; 4] };
         let mut p = Parts { controls: vec![button("Scroll Down", 20.0, "[down]")], texts: vec![words], ..Parts::default() };
         assert_eq!(found(&p), 1, "crowded, nothing between");
         p.fills = vec![line(43.5, 44.0)];
@@ -2030,7 +2096,7 @@ mod tests {
     #[test]
     fn a_level_bar_is_not_crowded_lines() {
         let found = |p: &Parts| review(p, 400.0, 300.0, 2.0).into_iter().filter(|f| f.kind == "crowded-lines").count();
-        let line = |y: f32| Fill { rect: Rect::from_min_max(pos2(20.0, y), pos2(368.0, y + 1.0)), cut: [false; 4] };
+        let line = |y: f32| Fill { rect: Rect::from_min_max(pos2(20.0, y), pos2(368.0, y + 1.0)), cut: [false; 4], color: [0.0; 4] };
         let mut p = Parts { fills: vec![line(115.0), line(119.0)], ..Parts::default() };
         assert_eq!(found(&p), 1);
         let mut bar = button("Strong", 20.0, "[bar]");

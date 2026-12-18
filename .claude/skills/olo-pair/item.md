@@ -41,5 +41,8 @@ finding (its file), the `docs/TODO.md` entry, the HACKING.md section.>
   touches what they guard.>
 - <What is true at the end, seen from outside.>
 
-The lead reads every line and every picture, and is the only reviewer.
+The lead reads every line, picture, and piece of prose or copy (checking
+against the humanizer skill). On the Armada host `olo/code-review` reads
+the same package, and the designer looks at the pictures of any UX you
+built.
 Answer with `PLAN <CODE>`.

@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
 pub const HELM_PREVIEW_HEADER: &str = "HELM_PREVIEW";
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
+pub const WHOLE_VERSION: u8 = 2;
+pub const CREDIT: usize = 2;
 pub const FRAME_LIMIT: usize = 8 * 1024;
 pub const MAX_TILES: usize = 64;
 pub const LEGACY: (u16, u16) = (160, 60);
@@ -23,10 +25,14 @@ pub struct Tile {
 }
 
 impl Tile {
-    // Only v2 clients request the full Rex grid. A v1 client on a
+    // Starting with v2, clients request the full Rex grid. A v1 client on a
     // newer host still receives ordinary, single-line frames.
     pub fn whole(&self) -> bool {
         (self.max_cols, self.max_rows) == WHOLE
+    }
+
+    pub fn valid_terminal(&self) -> bool {
+        self.run == 0 && self.whole() && [&self.tree_id, &self.lead_id, &self.pty_id].iter().all(|id| (1..=256).contains(&id.len()))
     }
 
     pub fn valid(&self) -> bool {
@@ -36,10 +42,50 @@ impl Tile {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Terminal {
+    pub tree_id: String,
+    pub agent_id: String,
+    pub pty_id: String,
+}
+
+impl Terminal {
+    pub fn whole(self) -> Tile {
+        Tile { tree_id: self.tree_id, lead_id: self.agent_id, run: 0, pty_id: self.pty_id, max_cols: WHOLE.0, max_rows: WHOLE.1 }
+    }
+}
+
+impl From<&Tile> for Terminal {
+    fn from(t: &Tile) -> Self {
+        Self { tree_id: t.tree_id.clone(), agent_id: t.lead_id.clone(), pty_id: t.pty_id.clone() }
+    }
+}
+
+/// The daemon and client retain the Ghostty snapshot format inside this envelope.
+pub fn pack(snapshot: &[u8]) -> String {
+    STANDARD.encode(lz4_flex::block::compress_prepend_size(snapshot))
+}
+
+pub fn unpack(encoded: &str, limit: usize) -> Option<Vec<u8>> {
+    let bytes = STANDARD.decode(encoded).ok()?;
+    let (size, block) = lz4_flex::block::uncompressed_size(&bytes).ok()?;
+    if size > limit || size > block.len().saturating_mul(255) {
+        return None;
+    }
+    let mut out = vec![0; size];
+    (lz4_flex::block::decompress_into(block, &mut out).ok()? == size).then_some(out)
+}
+
 #[derive(Serialize, Deserialize)]
 pub enum Request {
     /// Replace the whole set. A watch starts at one and increases on this connection.
     Watch { watch: u64, tiles: Vec<Tile> },
+    /// v3 binds a PTY by project, agent ID and PTY ID. No lead or spawn is required.
+    Terminals { watch: u64, terminals: Vec<Terminal> },
+    /// Acknowledge one line, including an intermediate part. Credit spans watch changes.
+    Received,
+    /// Reorder an unchanged watch without taking all its snapshots again.
+    Priority { watch: u64, visible: Vec<u16>, channels: Vec<u64> },
     /// Send applied=false if the receiver lost the base and needs a full frame.
     Consumed { watch: u64, tile: u16, revision: u64, applied: bool },
 }
@@ -192,6 +238,12 @@ pub struct Ink {
     pub fg: Option<[u8; 3]>,
     pub bg: Option<[u8; 3]>,
     pub marks: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underline: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underline_color: Option<[u8; 3]>,
 }
 
 impl Ink {
@@ -228,6 +280,17 @@ pub struct Layout {
     pub wrapped: Vec<(u16, u16)>,
     pub cursor: Option<(u16, u16)>,
     pub alternate: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<Appearance>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Appearance {
+    pub cursor: Option<[u8; 3]>,
+    pub shape: u8,
+    pub wide: bool,
+    pub blinking: bool,
+    pub password: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

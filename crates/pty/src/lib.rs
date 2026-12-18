@@ -4,7 +4,7 @@
 //! kept the terminal open after its own program had ended, where it didn't close what it
 //! wasn't given: an agent's end went untold (Armada's terminals, d9e293127), and a capture's
 //! or a shell's would. Every Olo program that opens a terminal opens it here: Armada's
-//! agents (`olo-armada-pty`), the Token Pool's captures, Terminal's shells.
+//! agents (`olo-armada-pty`), Token Manager's captures, Terminal's shells.
 
 use std::{
     io,

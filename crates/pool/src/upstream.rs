@@ -961,7 +961,7 @@ pub async fn exchange(client: &Client, up: &Upstreams, p: Provider, code: &Code<
             url_encode(CODEX_CLIENT),
             url_encode(code.verifier)
         )),
-        Provider::Antigravity => return Err(Failure::NotSent("The Token Pool doesn’t serve Antigravity.".into())),
+        Provider::Antigravity => return Err(Failure::NotSent("Token Manager doesn’t serve Antigravity.".into())),
     };
     let r = asked.timeout(Duration::from_secs(30)).send().await.map_err(|e| Failure::Other(format!("{DOING}: {e}")))?;
     if !r.status().is_success() {
@@ -1674,7 +1674,7 @@ mod tests {
     }
 
     /// A window of no length is named by its place ("Primary"), never
-    /// "0-day" (Ben's Token Pool showed one, 2026-11-19).
+    /// "0-day" (Ben's Token Manager showed one, 2026-11-19).
     #[test]
     fn a_window_of_no_length_has_a_name() {
         assert_eq!(codex_label("primary", Some(0)), "Primary");

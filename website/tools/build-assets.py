@@ -27,7 +27,7 @@ from PIL import Image, ImageMath
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "website", "assets")
 # Pictures made for the website alone (readme-shots with OLO_SHOTS_OUT:
-# Rex, Agent Screens and Token Pool at the column's size, the looks in
+# Rex, Agent Screens and Token Manager at the column's size, the looks in
 # both modes), not kept in docs/img: WEBSITE_SHOTS=DIR, where they were
 # written. Without them, what was made from them is kept as it is.
 SHOTS = os.environ.get("WEBSITE_SHOTS")
@@ -133,7 +133,7 @@ ONE_TO_ONE = [
     ("olo-palette-dark.png", "palette-dark-1to1", (1320, 432, 652, 410)),
     ("olo-tracker.png", "tracker-1to1", (60, 60, 652, 410)),
     ("olo-tracker-dark.png", "tracker-dark-1to1", (60, 60, 652, 410)),
-    # Rex, Agent Screens and Token Pool made at the column's own size,
+    # Rex, Agent Screens and Token Manager made at the column's own size,
     # 688 x 431 points under their tabs (readme-shots with
     # OLO_SHOTS_WINDOW=688x452, both modes; cut at their frames).
     ("olo-site-rex-light.png", "rex-1to1", (0, 0, 1376, 862)),

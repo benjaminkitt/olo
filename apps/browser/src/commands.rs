@@ -8,8 +8,10 @@ use olo_browser_engine::Action;
 use olo_kit::{
     Cx, KeyDownEvent, Menu,
     file_panel::{self, FilePanel, PanelResult},
-    menu, point, px, style,
-    widgets::StripAction,
+    menu, point, px,
+    settings::light_sites::Unsaved,
+    style,
+    widgets::{StripAction, open_alert},
     words::tr,
 };
 use std::{path::PathBuf, time::Instant};
@@ -23,6 +25,34 @@ pub struct Suggestion {
 }
 
 impl Browser {
+    fn darkening_host(&self) -> Option<String> {
+        if !self.tab().requested || !self.showing_page() || !crate::preferences::options().auto_dark.unwrap_or(true) {
+            return None;
+        }
+        url::Url::parse(&self.tab().origin()).ok()?.host_str().map(String::from)
+    }
+
+    /// The page, the check mark and the list stay as they were, so the
+    /// window says why. The alert names no site: it can be read from an
+    /// Agent Screen too, and the person has the page in front of them.
+    pub fn site_unsaved(&mut self, why: Unsaved, cx: &mut Cx<Self>) {
+        if self.site_alert.as_ref().is_some_and(|alert| alert.is_open(cx)) {
+            return;
+        }
+        let reason = match why {
+            Unsaved::Busy => tr("Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment."),
+            Unsaved::Failed => tr("The site list couldn’t be written to disk. The site stays as it was."),
+        };
+        let text = format!("{}\n\n{reason}", tr("Browser couldn’t save the change for this site."));
+        self.site_alert = open_alert(cx, "Browser", "warning", &text, &["OK"], |_, _| {});
+    }
+
+    pub fn darkening_item(&self) -> (bool, bool) {
+        let Some(host) = self.darkening_host() else { return (false, false) };
+        let Some(hosts) = self.profile.light_sites.hosts() else { return (false, false) };
+        (hosts.binary_search(&host).is_err(), crate::preferences::dark_desktop())
+    }
+
     pub fn suggestions(&self, cx: &Cx<Self>) -> Vec<Suggestion> {
         let input = self.address.read(cx).text().trim();
         let query = input.to_lowercase();
@@ -109,7 +139,7 @@ impl Browser {
         // different tab, possibly before its title reaches the screen.
         if e.is_held
             && (k.modifiers.control || k.modifiers.platform || k.modifiers.alt)
-            && matches!(menu::shortcut_command(cx, k).as_deref(), Some("close" | "close-window" | "quit" | "window" | "private" | "new-tab" | "reopen"))
+            && matches!(menu::shortcut_command(cx, k).as_deref(), Some("close" | "close-window" | "quit" | "window" | "private" | "new-tab" | "reopen" | "darken-site"))
         {
             cx.stop_propagation();
             return;
@@ -314,7 +344,7 @@ impl Browser {
         if let Some(viewport) = viewport
             && self.showing_page()
         {
-            self.geometry(self.tab().id.tab, viewport, olo_kit::theme::palette().is_dark(), cx);
+            self.geometry(self.tab().id.tab, viewport, cx);
         }
     }
 
@@ -610,6 +640,9 @@ impl Browser {
             menu = menu.item("Select All", "select-all");
         } else {
             menu = menu.item("Back", "back").enabled(tab.state.back).item("Forward", "forward").enabled(tab.state.forward).item("Reload", "reload");
+            if let (checked, true) = self.darkening_item() {
+                menu = menu.separator().item("Darken This Site", "darken-site").checked(checked);
+            }
         }
         let at = cx.mouse_position();
         let expected = (tab.id, tab.generation);
@@ -703,17 +736,23 @@ impl Browser {
             return true;
         }
         let number = |p: &str| command.strip_prefix(p)?.parse::<u64>().ok();
+        // A download's button names the engine run that listed it, then the download.
+        let download = |p: &str| {
+            let (run, download) = command.strip_prefix(p)?.split_once(':')?;
+            Some((run.parse::<u64>().ok()?, download.parse::<u64>().ok()?))
+        };
         match command {
             "exit-fullscreen" => return self.exit_fullscreen(None, cx),
             "print" => self.open_print(cx),
             "print-now" | "pdf-save" | "pdf-view" | "print-next" | "print-previous" => self.print_command(command, cx),
             "window" => app(AppEvent::Open(self.profile.clone(), Open::New(vec![], None))),
-            "private" => app(AppEvent::Private),
+            "private" => app(AppEvent::Private(self.profile.folder.clone())),
             "quit" => self.quit(cx),
             "close-window" => cx.send(Msg::CloseWindow),
             "open" if !self.file_panel_open(cx) && self.upload.is_none() && self.preview.is_none() && !crate::capture::locked() => {
                 let target = cx.messenger();
                 let panel = FilePanel::open(olo_xdg::user_dir("DOCUMENTS").unwrap_or_default()).types(&["html", "htm", "xhtml"]);
+                self.saving = None;
                 self.files = file_panel::show_here(cx, "Open Page", panel, move |answer| {
                     if let PanelResult::Chosen(path) = answer.result
                         && let Ok(url) = url::Url::from_file_path(path)
@@ -841,6 +880,13 @@ impl Browser {
             "passwords" => self.open_logins(cx),
             "downloads" => self.show_panel(Some(Panel::Downloads), cx),
             "stop-capture" => self.stop_capture(Some(self.tab().id.tab), cx),
+            "darken-site" if crate::preferences::dark_desktop() => {
+                let Some(host) = self.darkening_host() else { return false };
+                let window = cx.messenger();
+                self.profile.light_sites.toggle(host, move |why| {
+                    window.send(Msg::SiteUnsaved(why));
+                });
+            }
             "clear-site-data" if !self.profile.agent && self.tab().requested && !self.tab().origin().is_empty() => {
                 self.show_panel(None, cx);
                 self.ask(Question::ClearSite(self.tab().origin()), cx);
@@ -932,17 +978,17 @@ impl Browser {
                     self.show_panel(None, cx);
                 }
             }
-            _ if let Some(download) = number("pause:") => {
-                let _ = self.profile.send(None, 0, next_id(), Action::Pause { download });
+            _ if let Some((run, download)) = download("pause:") => {
+                let _ = self.profile.send(run, None, 0, next_id(), Action::Pause { download });
             }
-            _ if let Some(download) = number("resume:") => {
-                let _ = self.profile.send(None, 0, next_id(), Action::Resume { download });
+            _ if let Some((run, download)) = download("resume:") => {
+                let _ = self.profile.send(run, None, 0, next_id(), Action::Resume { download });
             }
-            _ if let Some(download) = number("cancel:") => {
-                let _ = self.profile.send(None, 0, next_id(), Action::Cancel { download });
+            _ if let Some((run, download)) = download("cancel:") => {
+                let _ = self.profile.send(run, None, 0, next_id(), Action::Cancel { download });
             }
-            _ if let Some(id) = number("reveal:") => {
-                if let Some(item) = self.downloads.get(&id) {
+            _ if let Some((run, id)) = download("reveal:") => {
+                if let Some(item) = self.downloads.get(&id).filter(|_| self.downloads.run() == run) {
                     let file = PathBuf::from(&item.path);
                     if file.is_absolute() && item.status == 2 {
                         cx.work(

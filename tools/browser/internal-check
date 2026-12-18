@@ -1,0 +1,145 @@
+#!/usr/bin/python3
+"""Follow links to Ladybird's own pages on a private Browser desktop."""
+
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+import runpy
+import sqlite3
+import time
+
+cache = runpy.run_path(Path(__file__).with_name("cache-check"))
+desktop = cache["desktop"]
+until = desktop["until"]
+PAGES = "about bookmarks certificate crashes downloads history licenses newtab settings support version welcome"
+URLS = ["about:" + name for name in PAGES.split()]
+SETTINGS = "about:settings"
+RESOURCE = "resource://ladybird/about-pages/settings.html"
+
+
+def link(target, script=""):
+    return f"""<!doctype html><title>Trail</title>
+    <a style="position:fixed;inset:0;display:block;background:white"
+       href="{target}" onclick="{script}">Read</a>"""
+
+
+class Station(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", SETTINGS)
+            self.end_headers()
+            return
+        page = "<!doctype html><title>Notebook</title>"
+        if self.path == "/frames":
+            page = link("/notes") + """
+            <iframe src="about:blank"></iframe>
+            <iframe srcdoc="<p>Inline"></iframe>
+            <iframe src="/child"></iframe>
+            <script>
+            onload = () => {
+                const views = [window, frames[0], frames[1], frames[2]]
+                if (views.every(v => typeof v.ladybird === 'undefined') &&
+                    frames[1].document.body.innerText === 'Inline' &&
+                    frames[2].document.title === 'Notebook') document.title = 'Frames ready'
+            }
+            </script>"""
+        elif self.path[1:] in URLS:
+            page = link(self.path[1:])
+        elif self.path == "/script":
+            page = link("#", "location.href='about:settings'; return false")
+        elif self.path == "/popup":
+            page = link("#", "window.open('about:settings'); return false")
+        elif self.path == "/jump":
+            page = link("/redirect")
+        data = page.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def address(desk):
+    return next(node.get("value") for node in desk.nodes() if node.get("name") == "Address")
+
+
+def follow(desk, title="Trail"):
+    desk.wait_title(title)
+    desk.drawn()
+    desk.point(490, 340)
+
+
+def refused(desk, url, name=None):
+    desk.wait_title("Can’t reach " + (name or url))
+    assert address(desk) == url
+    print("Refused", url)
+
+
+def exercise(desk, base):
+    desk.launch("open", *URLS)
+    until(lambda: any(n.get("name") == "Start Page" for n in desk.nodes()))
+    assert len(desk.tabs()) == 1 and not address(desk)
+    desk.navigate(base + "/frames")
+    follow(desk, "Frames ready")
+    desk.wait_title("Notebook")
+    assert address(desk) == base + "/notes"
+    desk.navigate(SETTINGS)
+    until(lambda: any(n.get("name") == "Choose Search to send these words to the search provider."
+                      for n in desk.nodes()))
+    assert address(desk) == SETTINGS and desk.window()["title"] == "Notebook · Browser"
+    desk.key(1)
+    until(lambda: address(desk) == base + "/notes")
+
+    for url in URLS:
+        desk.navigate(base + "/" + url)
+        follow(desk)
+        refused(desk, url)
+    desk.navigate(base + "/script")
+    follow(desk)
+    refused(desk, SETTINGS)
+    assert not next(item["enabled"] for item in desk.ask(menus=True)["entries"] if item["command"] == "bookmark")
+    desk.button("Back")
+    desk.wait_title("Trail")
+    assert address(desk) == base + "/script"
+    desk.button("Forward")
+    refused(desk, SETTINGS)
+    desk.navigate(base + "/jump")
+    follow(desk)
+    refused(desk, base + "/redirect", base.removeprefix("http://"))
+    desk.navigate(base + "/popup")
+    follow(desk)
+    refused(desk, SETTINGS)
+    assert len(desk.tabs()) == 2
+    cache["close"](desk)
+
+    # A local file can link straight to a resource, skipping the about: loader.
+    file = desk.directory / "home/trail.html"
+    file.write_text(link(RESOURCE))
+    desk.launch(str(file))
+    follow(desk)
+    refused(desk, RESOURCE, "ladybird")
+    cache["close"](desk)
+
+    library = desk.directory / "home/.local/share/olo/Browser/Library.sqlite"
+    with closing(sqlite3.connect(library)) as db, db:
+        assert not db.execute("SELECT url FROM visits WHERE url LIKE 'about:%'").fetchall()
+        db.execute("INSERT INTO marks VALUES(?,?,?)", (base + "/notes", "My notebook", ""))
+        db.execute("INSERT INTO marks VALUES(?,?,?)", (SETTINGS, "Internal bookmark", ""))
+        db.execute("INSERT INTO visits VALUES(?,?,?,?)", (SETTINGS, "null", "Internal visit", int(time.time())))
+    desk.launch()
+    for panel, title in (("bookmarks", "My notebook"), ("history", "Notebook")):
+        assert desk.ask(invoke=panel)["ok"]
+        until(lambda: any(n["role"] == "Link" and n.get("name") == title for n in desk.nodes()))
+        assert not any((n.get("name") or "").startswith("Internal ") for n in desk.nodes())
+        desk.button("Close")
+    print("Browser kept ordinary pages in Bookmarks and History.")
+
+
+if __name__ == "__main__":
+    with cache["origins"](1, Station) as (site,), desktop["private"]("1600x1000") as desk:
+        exercise(desk, f"http://127.0.0.1:{site.server_port}")

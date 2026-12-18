@@ -1,8 +1,14 @@
 //! Browser reads its memory limits at startup. Other choices apply to
 //! open windows. A block here also ends an existing grant.
 
-use crate::form::Ui;
-use olo_kit::{style, words::tr};
+use crate::{PanelMsg, PanelView, form::Ui, panel};
+use olo_kit::{
+    Cx, FontWeight, InteractiveElement as _, LocalWindow, ParentElement as _, Styled as _, div, metrics as m, px,
+    settings::light_sites,
+    style,
+    widgets::{Alert, Button, Column, ColumnListView, ListModel, open_alert},
+    words::tr,
+};
 use olo_protocol::Settings;
 use olo_protocol::browser::{MemoryLimits, Search, Sleep};
 use olo_system::session_groups;
@@ -22,7 +28,29 @@ struct Memory {
     _watch: Option<olo_kit::watch::Watch>,
 }
 
-pub struct State(Arc<OnceLock<Memory>>);
+pub struct State {
+    memory: Arc<OnceLock<Memory>>,
+    sites: Option<Arc<light_sites::List>>,
+    rows: Arc<Vec<String>>,
+    list: ListModel,
+    /// The alert for a site that could not be removed, while it is open.
+    site_alert: Option<LocalWindow<Alert>>,
+}
+
+/// The row stays in the list, so the panel's window says why.
+pub fn site_unsaved(v: &mut PanelView, why: light_sites::Unsaved, cx: &mut Cx<PanelView>) {
+    let title = v.panel.window_title();
+    let panel::State::Browser(state) = &mut v.state else { return };
+    if state.site_alert.as_ref().is_some_and(|alert| alert.is_open(cx)) {
+        return;
+    }
+    let reason = match why {
+        light_sites::Unsaved::Busy => tr("Browser is still changing the site list. The site stays in the list. Try again in a moment."),
+        light_sites::Unsaved::Failed => tr("The site list couldn’t be written to disk. The site stays in the list."),
+    };
+    let text = format!("{}\n\n{reason}", tr("Preferences couldn’t remove this site."));
+    state.site_alert = open_alert(cx, &title, "warning", &text, &["OK"], |_, _| {});
+}
 
 fn running_limit(path: &Path) -> Option<u32> {
     let file = File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY).open(path).ok()?;
@@ -64,11 +92,11 @@ impl State {
                 })
                 .expect("thread");
         }
-        Self(memory)
+        Self { memory, sites: None, rows: Arc::default(), list: ListModel::new(false), site_alert: None }
     }
 
     fn memory(&self, ui: &mut Ui) {
-        let Some(state) = self.0.get() else {
+        let Some(state) = self.memory.get() else {
             ui.note("Reading memory use…");
             return;
         };
@@ -97,11 +125,66 @@ impl State {
         });
         ui.note("If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.");
     }
+
+    fn sites(&mut self, ui: &mut Ui) {
+        if !cfg!(test) && self.sites.is_none() {
+            let proxy = olo_kit::proxy();
+            self.sites = Some(light_sites::List::open(&olo_xdg::data_dir().join("Browser"), light_sites::Keeps::Desktop, move |_| {
+                proxy.send(crate::Msg::Redraw);
+            }));
+        }
+        if let Some(rows) = self.sites.as_ref().and_then(|s| s.hosts())
+            && !Arc::ptr_eq(&rows, &self.rows)
+        {
+            // Browser may have added a row above the selection. Keep the
+            // same site selected, or its neighbour if it went away.
+            if let Some(host) = self.list.selected_row().and_then(|i| self.rows.get(i)) {
+                if rows.is_empty() {
+                    self.list.state_mut().selected.clear();
+                } else {
+                    let next = rows.binary_search(host).unwrap_or_else(|i| i.min(rows.len() - 1));
+                    self.list.select_row(next);
+                    let list = self.list.clone();
+                    ui.cx.on_next_frame(move |cx| list.reveal(cx, next));
+                }
+            }
+            self.rows = rows;
+        }
+        let selected = self.list.selected_row().and_then(|i| self.rows.get(i)).cloned();
+        let enabled = selected.is_some();
+        let sites = self.sites.clone();
+        let window = ui.cx.messenger();
+        let remove = move || {
+            if let (Some(sites), Some(host)) = (&sites, &selected) {
+                let window = window.clone();
+                sites.remove(host.clone(), move |why| {
+                    window.send(PanelMsg::SiteUnsaved(why));
+                });
+            }
+        };
+        let rows = self.rows.clone();
+        let columns = vec![Column::new("Sites left as they are", 24.).no_sort().fits_title()];
+        let list = ColumnListView::new(ui.cx, "browser-light-sites", &self.list, columns, rows.len(), move |_: &PanelView, cell, g| {
+            cell.name_with(g, rows[cell.row].clone(), style::ui_font(FontWeight::NORMAL), cell.text_color);
+        })
+        .empty_text("No sites yet.")
+        .on_select(ui.on_view(|_, _: &(), cx| cx.notify()));
+        let delete = remove.clone();
+        ui.add(div().h(px(olo_kit::widgets::list_height(4, m::LIST_ROW, true))).child(list).capture_key_down(ui.on_view(move |_, e: &olo_kit::KeyDownEvent, cx| {
+            if matches!(e.keystroke.key.as_str(), "delete" | "backspace") {
+                delete();
+                cx.stop_propagation();
+            }
+        })));
+        ui.add(div().flex().child(Button::new("Remove").enabled(enabled).on_click(move |_, _| remove())));
+        ui.note("If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.");
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     General,
+    Appearance,
     Tabs,
     Privacy,
     Permissions,
@@ -109,13 +192,18 @@ pub enum Page {
 }
 
 impl Page {
-    pub fn ui(self, ui: &mut Ui, state: &State) {
+    pub fn ui(self, ui: &mut Ui, state: &mut State) {
         let b = ui.s.browser;
         match self {
             Self::General => ui.bbox("Address Bar", |ui| {
                 ui.choose("browser-provider", &Search::ALL.map(|p| (p, p.name())), &b.search, |f| f.label("Search provider"), |s, p| s.browser.search = p);
                 ui.note("Browser sends what you type to this provider only when you choose Search.");
                 ui.check_wrapped("Suggest tabs, bookmarks and history as I type", b.local_suggestions, |s, on| s.browser.local_suggestions = on);
+            }),
+            Self::Appearance => ui.bbox("Dark Pages", |ui| {
+                ui.check_wrapped("Darken light pages when the desktop is dark", b.auto_dark.unwrap_or(true), |s, on| s.browser.auto_dark = Some(on));
+                ui.note("Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.");
+                state.sites(ui);
             }),
             Self::Tabs => {
                 ui.bbox("Memory", |ui| state.memory(ui));
@@ -162,6 +250,7 @@ impl Page {
                 b.search = old.search;
                 b.local_suggestions = old.local_suggestions;
             }
+            Self::Appearance => b.auto_dark = old.auto_dark,
             Self::Tabs => {
                 b.page_limit_mib = old.page_limit_mib;
                 b.sleep = old.sleep;

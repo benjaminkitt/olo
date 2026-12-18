@@ -137,16 +137,57 @@ pub fn physical(s: &Shortcut, command: CommandKey) -> Chord {
     Chord { ctrl, alt, shift: s.shift, cmd, key: s.key }
 }
 
+/// The second press as written, and with the first modifiers still down.
+#[derive(Clone, Copy)]
+pub struct Choice {
+    pub entry: &'static app_keys::AppKey,
+    pub first: Chord,
+    pub then: Chord,
+    pub alone: Shortcut,
+    pub held: Shortcut,
+}
+
+/// The menu groups this window can start, indexed by the keys it receives.
+#[derive(Default)]
+pub struct Groups {
+    generation: Option<(u64, bool)>,
+    prefixes: HashMap<Shortcut, Vec<Choice>>,
+}
+
+impl Groups {
+    pub fn choices(&mut self, key: Shortcut, raw: bool) -> &[Choice] {
+        let stamp = (generation(), raw);
+        if self.generation != Some(stamp) {
+            self.generation = Some(stamp);
+            self.prefixes.clear();
+            let profile = profile();
+            let side = |c| app_side(&c, profile.command_key, raw);
+            for entry in app_keys::APP_KEYS.iter().filter(|e| e.app.is_none_or(|a| a == app_id())) {
+                if entry.app.is_none() && app_keys::app_key(app_id(), entry.command).is_some_and(|e| e.app.is_some()) {
+                    continue;
+                }
+                let Some(binding) = shortcuts::entry(entry.id) else { continue };
+                for keys in binding.keys(&profile) {
+                    let first = keys.first;
+                    let (Some(start), Some((then, together))) = (side(first), keys.seconds()) else { continue };
+                    if let (Some(alone), Some(held)) = (side(then), side(together)) {
+                        self.prefixes.entry(start).or_default().push(Choice { entry, first, then, alone, held });
+                    }
+                }
+            }
+        }
+        self.prefixes.get(&key).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// What the profile has for a command in this app.
 #[derive(Clone, Debug)]
 pub struct Known {
     /// The app's own entry, not every app's.
     pub own: bool,
     /// Its keys as the app presses them, and as the platform writes them
-    /// (None: it has none). Keys of two parts ("⌃⌥⌘Z V") aren't pressed
-    /// in the app at all: app_server takes both and chooses the command
-    /// from the app's menus (its `chord`), so there are only the words to
-    /// show. (Shared: menus look every item up at every body, and a copy
+    /// (None: it has none). For a group the label shows both steps.
+    /// The server or [`Groups`] handles the two presses. (Shared: menus look every item up at every body, and a copy
     /// of the words each time was an allocation an item.)
     pub keys: Option<(Option<Shortcut>, Arc<str>)>,
 }

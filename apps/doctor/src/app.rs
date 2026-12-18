@@ -714,6 +714,7 @@ impl Doctor {
     /// in a row under its words (a short, wide window: each card whole,
     /// with what does it, in the room there is).
     fn finding_card(&self, f: &Finding, ink: &style::CardInk, inline: bool, cx: &mut Cx<Self>) -> Element {
+        let title = self.report.as_ref().and_then(|r| r.shown_detail(&f.title)).unwrap_or_else(|| curled(&f.title));
         let p = theme::palette();
         let outcome = self.outcomes.get(&f.id);
         let (doing, done) = words(Some(f.severity));
@@ -739,7 +740,7 @@ impl Doctor {
         let choose = match &f.fix {
             Some(fix) if fix.batchable() => {
                 let id = f.id.clone();
-                CheckBox::new(curled(&f.title), self.chosen.is(&f.id, kind_of(f)))
+                CheckBox::new(title.clone(), self.chosen.is(&f.id, kind_of(f)))
                     .id(format!("choose-{}", f.id))
                     .mark_only()
                     .height(style::line_row(style::PLAIN_SIZE))
@@ -751,7 +752,7 @@ impl Doctor {
             // its mark is there, not to be checked, and says why. (Left
             // empty, the place read as a mark that had failed to draw:
             // Opus's look, 2026-11-21.)
-            Some(_) => CheckBox::new(curled(&f.title), false)
+            Some(_) => CheckBox::new(title.clone(), false)
                 .id(format!("choose-{}", f.id))
                 .mark_only()
                 .height(style::line_row(style::PLAIN_SIZE))
@@ -766,7 +767,7 @@ impl Doctor {
             .gap(px(m::MARK_GAP))
             .child(choose)
             .child(Tag::new(f.severity.label()).fill(tag_fill(f.severity, &p)).beside_paragraph(style::PLAIN_SIZE))
-            .child(div().flex_1().min_w_0().child(StringView::new(curled(&f.title)).bold(true).wrap(true).color(ink.text)));
+            .child(div().flex_1().min_w_0().child(StringView::new(title.clone()).bold(true).wrap(true).color(ink.text)));
         let mut buttons = div().flex().items_center().gap(px(m::SPACING));
         let status = if inline {
             status
@@ -807,12 +808,12 @@ impl Doctor {
             // (The title's first line on the buttons' middle, as a row of
             // controls reads.)
             let top = top.items_center().child(buttons.flex_shrink_0());
-            return card(Some(curled(&f.title))).gap(px(m::TIGHT)).child(top).child(detail).children(status).children(still).into_element();
+            return card(Some(title)).gap(px(m::TIGHT)).child(top).child(detail).children(status).children(still).into_element();
         }
         // (That a fix may never end is said on a line of its own, the
         // card's whole width, over the row of buttons: beside them it
         // wrapped to three short lines and pushed them off their row.)
-        card(Some(curled(&f.title))).gap(px(m::TIGHT)).child(top).child(detail).children(still).child(div().pt(px(m::TIGHT)).child(buttons))
+        card(Some(title)).gap(px(m::TIGHT)).child(top).child(detail).children(still).child(div().pt(px(m::TIGHT)).child(buttons))
     }
 }
 
@@ -1115,7 +1116,7 @@ impl View for Doctor {
                     let tags = r.ignored.iter().map(|f| style::tag_width(f.severity.label(), style::DETAIL_SIZE, &style::ui_font(olo_kit::FontWeight::BOLD))).fold(0.0, f32::max);
                     for f in &r.ignored {
                         let outcome = self.outcomes.get(&f.id);
-                        let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(curled(&f.title)).wrap(true).color(ink.dim));
+                        let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(r.shown_detail(&f.title).unwrap_or_else(|| curled(&f.title))).wrap(true).color(ink.dim));
                         match outcome {
                             Some(Outcome::Fixing) => {
                                 text = text.child(StringView::new(self.progress.get(&f.id).cloned().unwrap_or_else(|| olo_kit::words::tr(words(Some(f.severity)).0).to_owned())).wrap(true).color(ink.dim))

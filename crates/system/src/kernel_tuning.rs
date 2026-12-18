@@ -138,6 +138,7 @@ pub const SLOW_DISK_RULE: &str = include_str!("../../../data/udev/61-olo-slow-di
 pub struct Places {
     root: PathBuf,
     stand_in: bool,
+    page_bytes: u64,
 }
 
 impl Places {
@@ -145,14 +146,16 @@ impl Places {
     pub fn here() -> Places {
         match std::env::var_os("OLO_KERNEL_ROOT").filter(|r| !r.is_empty()) {
             Some(root) => Places::under(Path::new(&root)),
-            None => Places { root: "/".into(), stand_in: false },
+            None => Places::under(Path::new("/")),
         }
     }
 
     /// A tree of the caller's: a test's, or "/" itself (Olo Doctor's
     /// checks, whose roots are either).
     pub fn under(root: &Path) -> Places {
-        Places { root: root.to_owned(), stand_in: root != Path::new("/") }
+        // SAFETY: sysconf has no preconditions.
+        let page_bytes = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as u64;
+        Places { root: root.to_owned(), stand_in: root != Path::new("/"), page_bytes }
     }
 
     /// A made-up tree: nothing of the real system's is touched or asked.
@@ -472,9 +475,13 @@ pub fn turns(places: &Places) -> Option<Turns> {
     Some(Turns { built_ns, switched_ns, kept, live })
 }
 
-/// A line's number in a file of "name number" lines (/proc/vmstat).
-fn stat(text: &str, name: &str) -> Option<u64> {
-    text.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(' ')?.trim().parse().ok())
+/// The dirty and writeback counters in /proc/vmstat count kernel pages.
+fn vmstat_bytes(places: &Places) -> impl Fn(&str) -> u64 {
+    let text = read(&places.at("/proc/vmstat")).unwrap_or_default();
+    move |name| {
+        let pages = text.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(' ')?.trim().parse::<u64>().ok());
+        pages.unwrap_or(0) * places.page_bytes
+    }
 }
 
 /// A removable disk that's here.
@@ -553,9 +560,8 @@ pub fn slow_disks(places: &Places) -> SlowDisks {
         disks.push(SlowDisk { name, model, limit });
     }
     disks.sort_by(|a, b| a.name.cmp(&b.name));
-    let vmstat = read(&places.at("/proc/vmstat")).unwrap_or_default();
-    let pages = |name: &str| stat(&vmstat, name).unwrap_or(0) * 4096;
-    SlowDisks { can, kept, disks, may_wait: pages("nr_dirty_threshold"), waiting: pages("nr_dirty") + pages("nr_writeback") }
+    let bytes = vmstat_bytes(places);
+    SlowDisks { can, kept, disks, may_wait: bytes("nr_dirty_threshold"), waiting: bytes("nr_dirty") + bytes("nr_writeback") }
 }
 
 /// Byte caps on unwritten dirty pages in memory (`vm.dirty_background_bytes`,
@@ -611,19 +617,18 @@ pub fn dirty_writeback(places: &Places) -> Option<DirtyWriteback> {
     if !kept && ram_bytes < DIRTY_MIN_RAM_BYTES {
         return None;
     }
-    let vmstat = read(&places.at("/proc/vmstat")).unwrap_or_default();
-    let pages = |name: &str| stat(&vmstat, name).unwrap_or(0) * 4096;
-    let bg_now_bytes = match pages("nr_dirty_background_threshold") {
+    let bytes = vmstat_bytes(places);
+    let bg_now_bytes = match bytes("nr_dirty_background_threshold") {
         0 if bg_bytes > 0 => bg_bytes,
         0 => ram_bytes.saturating_mul(bg_ratio) / 100,
         n => n,
     };
-    let limit_now_bytes = match pages("nr_dirty_threshold") {
+    let limit_now_bytes = match bytes("nr_dirty_threshold") {
         0 if dirty_bytes > 0 => dirty_bytes,
         0 => ram_bytes.saturating_mul(dirty_ratio) / 100,
         n => n,
     };
-    Some(DirtyWriteback { ram_bytes, bg_bytes, dirty_bytes, bg_ratio, dirty_ratio, bg_now_bytes, limit_now_bytes, waiting_bytes: pages("nr_dirty") + pages("nr_writeback"), kept })
+    Some(DirtyWriteback { ram_bytes, bg_bytes, dirty_bytes, bg_ratio, dirty_ratio, bg_now_bytes, limit_now_bytes, waiting_bytes: bytes("nr_dirty") + bytes("nr_writeback"), kept })
 }
 
 /// An NVMe drive seen in `/sys/block`.
@@ -1130,7 +1135,8 @@ mod tests {
         put(&places, "sys/block/mmcblk0/device/name", "SD64G\n");
         let s = slow_disks(&places);
         assert_eq!(s.disks.iter().map(|d| (d.name.as_str(), d.model.as_str(), d.limit)).collect::<Vec<_>>(), [("mmcblk0", "SD64G", None), ("sdb", "Kingston DataTraveler 3.0", None)]);
-        assert_eq!((s.can, s.kept, s.on(), s.may_wait, s.waiting), (true, false, false, 3748981 * 4096, 128 * 4096));
+        assert_eq!((s.can, s.kept, s.on()), (true, false, false));
+        assert_eq!((s.may_wait, s.waiting), (3748981 * places.page_bytes, 128 * places.page_bytes));
         put(&places, "etc/udev/rules.d/61-olo-slow-disks.rules", SLOW_DISK_RULE);
         assert!(!slow_disks(&places).on(), "the rule, but the stick here isn't limited yet");
         for name in ["sdb", "mmcblk0"] {
@@ -1265,8 +1271,15 @@ mod tests {
         put(&places, "proc/vmstat", "nr_dirty 1000\nnr_writeback 200\nnr_dirty_background_threshold 708968\nnr_dirty_threshold 1419669\n");
         let d = dirty_writeback(&places).unwrap();
         assert!(!d.on() && !d.chosen_otherwise() && !d.kept);
-        assert_eq!(d.waiting_bytes, 1200 * 4096);
-        assert_eq!(d.limit_now_bytes, 1419669 * 4096);
+        for page_bytes in [4096, 16384] {
+            let kernel = Places { page_bytes, ..places.clone() };
+            let d = dirty_writeback(&kernel).unwrap();
+            assert_eq!(d.waiting_bytes, 1200 * page_bytes);
+            assert_eq!(d.bg_now_bytes, 708968 * page_bytes);
+            assert_eq!(d.limit_now_bytes, 1419669 * page_bytes);
+            let disks = slow_disks(&kernel);
+            assert_eq!((disks.waiting, disks.may_wait), (d.waiting_bytes, d.limit_now_bytes));
+        }
         // Someone's custom ratio: respected.
         put(&places, "proc/sys/vm/dirty_ratio", "15\n");
         assert!(dirty_writeback(&places).unwrap().chosen_otherwise());

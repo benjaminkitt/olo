@@ -49,7 +49,7 @@ use olo_kit::{
 use serde_json::Value;
 
 use super::*;
-use crate::pin_pictures::{self, Decoded, Failure, PictureWindow, PinPictures, Shown, Start};
+use crate::pin_pictures::{self, Failure, PinPictures, Shown, Start};
 
 // (A pin's files: their rows, their saving.)
 #[path = "pin_files.rs"]
@@ -67,6 +67,7 @@ pub(crate) mod pin_attach;
 /// controls, by pin and by the control's id, and each table's list.
 #[derive(Default)]
 pub struct PinsPane {
+    keys: Vec<PinKeys>,
     /// No pin's button is the window's default: the window asks something across it (the
     /// settings notice's Start Fresh?), whose answer is.
     pub(crate) defaults_held: bool,
@@ -352,6 +353,182 @@ const MOST_RUNS_SAID: usize = 56;
 /// How long a command's Copy says "Copied".
 const COPIED_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 
+// Only controls in the current drawing can receive a shortcut. A folded
+// section, for example, keeps its fields but cannot take the keyboard.
+#[derive(Default)]
+struct PinKeys {
+    name: String,
+    scope: olo_kit::FocusHandle,
+    first: Option<PinControl>,
+    sections: Vec<(olo_kit::FocusHandle, String, bool)>,
+    copies: Vec<(olo_kit::FocusHandle, PinsMsg)>,
+    pictures: Vec<(olo_kit::FocusHandle, PinsMsg)>,
+    files: Vec<(olo_kit::FocusHandle, String)>,
+}
+
+enum PinControl {
+    Field((String, String)),
+    Handle(olo_kit::FocusHandle),
+}
+
+impl PinsPane {
+    fn control(&mut self, element: impl IntoElement) -> Element {
+        let element = element.into_element();
+        if let Some(keys) = self.keys.last_mut()
+            && keys.first.is_none()
+        {
+            let handle = olo_kit::FocusHandle::new();
+            keys.first = Some(PinControl::Handle(handle.clone()));
+            return element.with_focus_handle(&handle).keeps_focus();
+        }
+        element
+    }
+
+    fn focused_pin(&self, cx: &Cx<ArmadaApp>) -> Option<&PinKeys> {
+        self.keys.iter().find(|k| k.scope.contains_focused(cx))
+    }
+}
+
+// A menu needs to know which actions are available. Wait for a choice
+// before copying any block text or collecting the files to save.
+#[derive(Default)]
+struct PinTarget<'a> {
+    control: Option<&'a PinControl>,
+    pin: Option<&'a PinInfo>,
+    section: Option<(&'a str, bool)>,
+    file: Option<&'a String>,
+    copy: Option<&'a PinsMsg>,
+    picture: Option<&'a PinsMsg>,
+}
+
+impl ArmadaApp {
+    pub(super) fn pin_sort_list(&self, cx: &Cx<Self>) -> Option<&ListModel> {
+        self.pins_pane.tables.values().find(|model| model.is_focused(cx))
+    }
+
+    fn pin_target(&self, cx: &Cx<Self>) -> PinTarget<'_> {
+        let pane = &self.pins_pane;
+        let keys = pane.focused_pin(cx);
+        let control = match keys {
+            Some(k) => k.first.as_ref(),
+            None => pane.keys.iter().find_map(|k| k.first.as_ref()),
+        };
+        let mut target = PinTarget { control, ..Default::default() };
+        if let Some(k) = keys
+            && let Some(pin) = self.pins.iter().find(|p| p.name == k.name)
+        {
+            target.pin = Some(pin);
+            target.section = k.sections.iter().rev().find(|(h, _, _)| h.contains_focused(cx)).map(|(_, id, folded)| (id.as_str(), *folded));
+            target.file = k.files.iter().find(|(h, _)| h.contains_focused(cx)).map(|(_, id)| id).filter(|id| pin.files.iter().any(|f| &f.item_id == *id));
+            target.copy = k.copies.iter().find(|(h, _)| h.contains_focused(cx)).map(|(_, m)| m);
+            target.picture = k.pictures.iter().find(|(h, _)| h.contains_focused(cx)).map(|(_, m)| m);
+        }
+        target
+    }
+
+    pub(super) fn pin_actions(&self, menu: Menu, cx: &Cx<Self>) -> Menu {
+        let t = self.pin_target(cx);
+        let files = &self.pins_pane.files;
+        let can_save = self.conn.is_some() && files.saving.is_none();
+        let saved = t.file.is_some_and(|id| files.saved.contains_key(id));
+        let source = t.pin.and_then(|p| p.source.as_ref());
+        let paused = source.is_some_and(|s| s.paused_by.is_some());
+        let menu = match t.pin {
+            Some(pin) => menu.heading(clean(&pin.title, 40)),
+            None => menu,
+        };
+        let fold = match t.section {
+            Some((_, true)) => "Expand Section",
+            Some((_, false)) => "Collapse Section",
+            None if t.pin.is_some_and(PinInfo::is_folded) => "Expand Pin",
+            None => "Collapse Pin",
+        };
+        let version = self.status.as_ref().map_or(0, |s| s.pins);
+        menu.item(fold, "pins.fold")
+            .enabled(t.section.is_some() || t.pin.is_some() && version >= olo_armada_proto::PINS_FOLD)
+            .item("Full Width", "pins.width")
+            .checked(t.pin.is_some_and(PinInfo::is_wide))
+            .enabled(t.pin.is_some() && version >= 1)
+            .separator()
+            .item("Focus Pin Controls", "pins.controls")
+            .enabled(t.control.is_some())
+            .item("Copy Block", "pins.copy")
+            .enabled(t.copy.is_some())
+            .item("Open Picture", "pins.picture")
+            .enabled(t.picture.is_some())
+            .separator()
+            .item("Save File", "pins.save")
+            .enabled(can_save && t.file.is_some() && !saved)
+            .item("Save All Files", "pins.save_all")
+            .enabled(can_save && t.pin.is_some_and(|p| p.files.iter().any(|f| !files.saved.contains_key(&f.item_id))))
+            .item("Open File", "pins.open")
+            .enabled(saved)
+            .item("Show File in Folder", "pins.show")
+            .enabled(saved)
+            .item("Stop Saving", "pins.stop_save")
+            .enabled(files.saving.is_some())
+            .separator()
+            .item("Update Now", "pins.update")
+            .enabled(source.is_some() && t.pin.is_some_and(|p| !self.pins_pane.updating.contains(&p.name)))
+            .item(if paused { "Resume Updates" } else { "Pause Updates" }, "pins.pause")
+            .enabled(source.is_some())
+            .item("Stop Updating…", "pins.stop")
+            .enabled(source.is_some())
+            .separator()
+            .item("Remove Pin", "pins.remove")
+            .enabled(t.pin.is_some())
+    }
+
+    pub(super) fn pin_action_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        let t = self.pin_target(cx);
+        if command == "pins.controls" {
+            match t.control {
+                Some(PinControl::Field(key)) => {
+                    if let Some(field) = self.pins_pane.fields.get(key) {
+                        field.focus(cx);
+                    }
+                }
+                Some(PinControl::Handle(handle)) => handle.focus(cx),
+                None => return false,
+            }
+            return true;
+        }
+        if command == "pins.stop_save" {
+            self.pins_message(PinsMsg::Files(FilesMsg::Stop), cx);
+            return true;
+        }
+        let Some(pin) = t.pin else { return false };
+        let name = pin.name.clone();
+        let msg = match command {
+            "pins.fold" => match t.section {
+                Some((id, folded)) => PinsMsg::FoldSection(name, id.to_owned(), !folded),
+                None => PinsMsg::Fold(vec![name], Some(!pin.is_folded())),
+            },
+            "pins.width" => PinsMsg::Place(name, !pin.is_wide()),
+            "pins.copy" | "pins.picture" => {
+                let Some(msg) = (if command == "pins.copy" { t.copy } else { t.picture }) else { return false };
+                msg.clone()
+            }
+            "pins.save" | "pins.open" | "pins.show" => {
+                let Some(id) = t.file.cloned() else { return false };
+                PinsMsg::Files(match command {
+                    "pins.save" => FilesMsg::Save(name, vec![id]),
+                    "pins.open" => FilesMsg::Open(id),
+                    _ => FilesMsg::Show(id),
+                })
+            }
+            "pins.save_all" => PinsMsg::Files(FilesMsg::Save(name, pin.files.iter().filter(|f| !self.pins_pane.files.saved.contains_key(&f.item_id)).map(|f| f.item_id.clone()).collect())),
+            "pins.update" => PinsMsg::Source(name, SourceAsk::Run),
+            "pins.pause" => PinsMsg::Source(name, if pin.source.as_ref().is_some_and(|s| s.paused_by.is_some()) { SourceAsk::Resume } else { SourceAsk::Pause }),
+            "pins.stop" => PinsMsg::StopUpdating(name),
+            "pins.remove" => PinsMsg::Remove(name),
+            _ => return false,
+        };
+        self.pins_message(msg, cx);
+        true
+    }
+}
+
 impl PinsPane {
     fn progress_bar(label: &str, figure: &str, fraction: Option<f32>) -> Element {
         let (named, read): (SharedString, SharedString) = (label.to_owned().into(), figure.to_owned().into());
@@ -484,9 +661,7 @@ pub enum PinsMsg {
     Made(String, (u32, u32), Result<Arc<olo_kit::RenderImage>, String>),
     /// A picture's size (by its SHA-256) has rested.
     Rested(String, (u32, u32)),
-    /// A picture opened whole (by its SHA-256), titled; and its window's, decoded.
-    OpenPicture(String, String),
-    Opened(String, Result<Arc<Decoded>, String>),
+    OpenPicture(Arc<olo_armada_proto::PinPicture>, String, String),
     /// A command block's Copy: its id, and its words.
     Copy(String, String),
     CopiedEnd(String),
@@ -860,16 +1035,11 @@ impl ArmadaApp {
                 self.pins_pane.pictures.rested(&sha256, device);
                 self.pins_pane.make_pictures(cx);
             }
-            PinsMsg::OpenPicture(sha256, title) => {
-                // (Decoded for its window on a worker; the window holds it while it is open.)
-                if let Some(bytes) = self.pins_pane.pictures.bytes(&sha256) {
-                    cx.work(move || pin_pictures::decode(&bytes).map(Arc::new), move |decoded| Msg::Pins(PinsMsg::Opened(title, decoded)));
+            PinsMsg::OpenPicture(pic, tree, title) => {
+                if let Some(bytes) = self.pins_pane.pictures.bytes(&pic.sha256) {
+                    self.open_pin_picture(pic, tree, title, bytes, cx);
                 }
             }
-            PinsMsg::Opened(title, decoded) => match decoded {
-                Ok(decoded) => PictureWindow::open(decoded, title),
-                Err(why) => self.say(olo_kit::tr!("This picture can’t be shown: {}.", why), true, cx),
-            },
             PinsMsg::Copy(id, words) => {
                 olo_kit::clipboard::write(ClipboardItem::new_string(words));
                 self.pins_pane.copied = Some(id.clone());
@@ -1082,7 +1252,7 @@ impl ArmadaApp {
     /// they hadn't seen as they are (`ActivityPage::pins_new`) are seen now, on the host,
     /// for every app of theirs; marked by their titles until the tab is left.
     pub(crate) fn pins_looked(&mut self, cx: &mut Cx<Self>) {
-        if self.tab != MainTab::Pins || !cx.is_window_active() {
+        if self.helm.active || self.tab != MainTab::Pins || !cx.is_window_active() {
             return;
         }
         let unseen = std::mem::take(&mut self.activity.pins_new);
@@ -1144,6 +1314,7 @@ impl ArmadaApp {
 
     pub(crate) fn build_pins_tab(&mut self, cx: &mut Cx<Self>, avail_w: f32, avail_h: f32) -> Element {
         // (Drawn for this person: a pause of theirs is "by you".)
+        self.pins_pane.keys.clear();
         self.pins_pane.me = Some(self.config.user.handle.clone());
         self.pins_pane.defaults_held = !self.page_default();
         self.pin_files_known();
@@ -1225,9 +1396,12 @@ impl ArmadaApp {
         self.pins_pane.acts_kept = self.status.as_ref().is_some_and(|s| s.pins >= olo_armada_proto::PINS_FEEDBACK);
         for pin in &pins {
             self.pins_pane.attach_why = self.attach_why(pin);
+            let scope = olo_kit::FocusHandle::new();
+            self.pins_pane.keys.push(PinKeys { name: pin.name.clone(), scope: scope.clone(), ..Default::default() });
             let boxed = self.pins_pane.pin_box(cx, pin, if pin.is_wide() { wide_w } else { box_w }, folds, pin.is_folded());
             let name = pin.name.clone();
             let mut held = div()
+                .with_focus_handle(&scope)
                 .w_full()
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this: &mut Self, e: &MouseDownEvent, cx| this.message(Msg::Pins(PinsMsg::Context(name.clone(), e.position)), cx)))
                 .child(boxed)
@@ -1268,6 +1442,7 @@ impl ArmadaApp {
 
     /// Render a single pin box as Agent Pins draws it, for Activity's preview pane.
     pub(crate) fn preview_pin_box(&mut self, cx: &mut Cx<Self>, pin: &PinInfo, box_w: f32) -> Element {
+        self.pins_pane.keys.clear();
         self.pins_pane.me = Some(self.config.user.handle.clone());
         self.pins_pane.defaults_held = !self.page_default();
         self.pin_files_known();
@@ -1330,9 +1505,10 @@ impl PinsPane {
     /// What a pin's agent asks of the person (`oa pin set … --attention`): an alert in the
     /// box, its why in the agent's words, and Got It, which ends it. "… asks you to look" to
     /// the person; in the picture drawn for its agent, "… asks the person to look".
-    fn pin_ask<H: PinHost>(&self, cx: &mut Cx<H>, pin: &PinInfo, ask: &olo_armada_proto::PinAttention) -> Element {
+    fn pin_ask<H: PinHost>(&mut self, cx: &mut Cx<H>, pin: &PinInfo, ask: &olo_armada_proto::PinAttention) -> Element {
         let name = pin.name.clone();
         let got_it = Button::new(olo_kit::tr!("Got It")).id(format!("pin {} got it", pin.name)).enabled(self.conn.is_some()).on_click(cx.msg(H::pin_msg(PinsMsg::GotIt(name))));
+        let got_it = if self.conn.is_some() { self.control(got_it) } else { got_it.into_element() };
         let why = StringView::new(clean(&ask.why, olo_armada_proto::PIN_WORDS_MOST)).small(true).wrap(true).into_element();
         let by = clean(&ask.by, olo_armada_proto::presence::HANDLE_MOST);
         // (Drawn for its agent, it names no "you", as its foot doesn't: the agent reads it.)
@@ -1841,6 +2017,11 @@ impl PinsPane {
                     col = col.child(label);
                 }
                 if let Some(field) = self.fields.get(&key) {
+                    if let Some(keys) = self.keys.last_mut()
+                        && keys.first.is_none()
+                    {
+                        keys.first = Some(PinControl::Field(key.clone()));
+                    }
                     col = col.child(TextControl::new(cx, field));
                     if self.enter_hint.as_ref() == Some(&key) {
                         col = col.child(note(olo_kit::tr!("Press a button to send").into()));
@@ -1854,10 +2035,9 @@ impl PinsPane {
                 let on = *self.checks.entry(key).or_insert_with(|| prop(block, data, "value").as_bool().unwrap_or(false));
                 let name = pin.name.clone();
                 // (Its label wraps beside its box: on one line it ran out of a narrow one.)
-                CheckBox::new(clean(&prop_text(block, data, "label"), MOST_LABEL), on)
-                    .wrap()
-                    .on_toggle(cx.msg_with(move |on: &bool| H::pin_msg(PinsMsg::Check(name.clone(), id.clone(), *on))))
-                    .into_element()
+                self.control(
+                    CheckBox::new(clean(&prop_text(block, data, "label"), MOST_LABEL), on).wrap().on_toggle(cx.msg_with(move |on: &bool| H::pin_msg(PinsMsg::Check(name.clone(), id.clone(), *on)))),
+                )
             }
             "select" => {
                 let id = block.get("id").and_then(Value::as_str).unwrap_or("select").to_owned();
@@ -1893,7 +2073,7 @@ impl PinsPane {
                     }
                     col = col.child(label);
                 }
-                col.child(menu).into_element()
+                col.child(self.control(menu)).into_element()
             }
             "button" => {
                 let (label, action) = button_words(block, data);
@@ -1943,6 +2123,7 @@ impl PinsPane {
                     self.buttons.entry(pin.name.clone()).or_default().push(press.clone());
                 }
                 let button = Button::new(label).id(id).default(default).enabled(enabled).max_width(width).on_click(cx.msg(H::pin_msg(press))).into_element();
+                let button = if enabled { self.control(button) } else { button };
                 if self.in_row_block || row.is_some() {
                     return button;
                 }
@@ -2303,7 +2484,7 @@ impl PinsPane {
         let box_h = if failed.is_some() { h.max(56.0) } else { h };
         let paint_key = style::key((&pic.sha256, device, img.as_ref().map(|(_, made)| *made), failed.is_some()));
         let (agent_name, waiting) = (name.clone(), !ready && failed.is_none());
-        let face = canvas(move |g, b| {
+        let mut face = olo_kit::control_canvas(move |g, b, state| {
             let p = theme::palette();
             let r = style::snap_centred(g, b.center(), f32::from(b.size.width), f32::from(b.size.height));
             match &img {
@@ -2333,21 +2514,44 @@ impl PinsPane {
             style::hline_above(g, r.left(), r.right(), r.bottom(), line);
             style::vline(g, r.left(), r.top(), r.bottom(), line);
             style::vline_left_of(g, r.right(), r.top(), r.bottom(), line);
-            g.agent(olo_kit::agent::Node { role: "Image", name: Some(agent_name.clone()), value: Some(value.clone()), bounds: r, enabled: true, clickable: ready, ..Default::default() });
+            if state.focused {
+                style::frame_rect(g, r, style::c(p.keyboard_navigation));
+            }
+            g.agent(olo_kit::agent::Node {
+                role: "Image",
+                name: Some(agent_name.clone()),
+                value: Some(value.clone()),
+                bounds: r,
+                enabled: true,
+                clickable: ready,
+                focused: state.focused,
+                ..Default::default()
+            });
         })
         .paint_key(paint_key)
         .absolute()
         .inset_0();
+        if ready {
+            let open = PinsMsg::OpenPicture(Arc::new(pic.clone()), pin.tree_id.clone(), name.to_string());
+            if let Some(keys) = self.keys.last_mut() {
+                let h = olo_kit::FocusHandle::new();
+                face = face.with_focus_handle(&h);
+                keys.pictures.push((h, open.clone()));
+            }
+            let click = open.clone();
+            face = face.tab_stop().keeps_focus().cursor(olo_kit::CursorStyle::PointingHand).on_mouse_down(MouseButton::Left, cx.msg(H::pin_msg(click))).on_key_down(cx.listener(
+                move |this: &mut H, e: &olo_kit::KeyDownEvent, cx| {
+                    if !e.keystroke.modifiers.modified() && matches!(e.keystroke.key.as_str(), "space" | "enter") {
+                        cx.stop_propagation();
+                        this.message(H::pin_msg(open.clone()), cx);
+                    }
+                },
+            ));
+        }
         let mut picture = div().relative().w(px(w)).h(px(box_h)).flex_shrink_0().child(face);
         if let Some(why) = failed {
             let said = olo_kit::tr!("This picture can’t be shown: {}.", why);
             picture = picture.flex().items_center().justify_center().p(px(m::TIGHT)).child(StringView::new(said).small(true).dim(true).wrap(true));
-        }
-        if ready {
-            let (sha256, title) = (pic.sha256.clone(), name.to_string());
-            picture = picture
-                .cursor(olo_kit::CursorStyle::PointingHand)
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this: &mut H, _: &MouseDownEvent, cx| this.message(H::pin_msg(PinsMsg::OpenPicture(sha256.clone(), title.clone())), cx)));
         }
         let mut col = div().flex().flex_col().gap(px(4.0)).w_full();
         if let Some(mark) = mark {
@@ -2468,12 +2672,10 @@ impl PinsPane {
         let offered = hidden.is_empty() && !turned && unshown == 0 && !copied_words.is_empty();
         let id = format!("{}-{at}", pin.name);
         let copied = self.copied.as_deref() == Some(id.as_str());
-        let copy = Button::new(if copied { "Copied" } else { "Copy" })
-            .id(format!("pin {} copy {at}", pin.name))
-            .small()
-            .min_width(64.0)
-            .enabled(offered)
-            .on_click(cx.msg(H::pin_msg(PinsMsg::Copy(id, copied_words))));
+        let copy_msg = PinsMsg::Copy(id, copied_words);
+        let copy =
+            Button::new(if copied { "Copied" } else { "Copy" }).id(format!("pin {} copy {at}", pin.name)).small().min_width(64.0).enabled(offered).on_click(cx.msg(H::pin_msg(copy_msg.clone())));
+        let copy = if offered { self.control(copy) } else { copy.into_element() };
         let label = prop_text(block, data, "label");
         let head = div()
             .flex()
@@ -2484,6 +2686,11 @@ impl PinsPane {
             .child(div().flex_1().min_w_0().child(StringView::new(label).small(true).dim(true).cut(true).height(m::LABEL_ROW)))
             .child(div().flex_shrink_0().child(copy));
         let mut col = div().flex().flex_col().gap(px(4.0)).w_full().child(head).child(well);
+        if offered && let Some(keys) = self.keys.last_mut() {
+            let h = olo_kit::FocusHandle::new();
+            col = col.with_focus_handle(&h);
+            keys.copies.push((h, copy_msg));
+        }
         if !hidden.is_empty() {
             let names = hidden.iter().map(|c| format!("U+{:04X}", u32::from(*c))).collect::<Vec<_>>().join(", ");
             let said = if hidden.len() == 1 {
@@ -4075,6 +4282,15 @@ mod tests {
             assert!(std::time::Instant::now() < until, "not shown at the size the drag rested at alone");
             std::thread::sleep(Duration::from_millis(20));
         }
+        // Only a picture that can open takes Tab. Its focus must be visible to agents too.
+        for _ in 0..80 {
+            if good(&olo_kit::lint::nodes(&window)).is_some_and(|n| n.focused) {
+                break;
+            }
+            ask(&window, |_, cx| cx.headless_key("tab")).recv_timeout(WAIT).expect("the display thread takes Tab");
+            ask(&window, |_, _| ());
+        }
+        assert!(good(&olo_kit::lint::nodes(&window)).is_some_and(|n| n.focused), "Tab never marked the ready picture");
         window.close();
     }
 
@@ -4310,6 +4526,14 @@ mod tests {
             ask(&window, |_, _| ());
             tabs += 1;
         }
+        // A click answers the first question once. Space still belongs to the second.
+        let nodes = olo_kit::lint::nodes(&window);
+        let first = named(&nodes, "Button", "Approve")[0];
+        assert!(!first.focused);
+        let at = point(px(first.x + first.width / 2.0), px(first.y + first.height / 2.0));
+        ask(&window, move |_, cx| cx.headless_click(at));
+        assert_eq!(actions(Duration::from_secs(1)), [serde_json::json!({ "row": "h1" })]);
+        assert!(second_approve(&olo_kit::lint::nodes(&window)).is_some_and(|b| b.focused), "the click moved the keyboard");
         ask(&window, |_, cx| cx.headless_key("space")).recv_timeout(WAIT).expect("the display thread takes the key");
         assert_eq!(actions(Duration::from_secs(1)), [serde_json::json!({ "row": "h2" })], "one press, of the second row");
         window.close();
@@ -4349,10 +4573,10 @@ mod tests {
         let words = "cd /var/tmp/olo-builder-2  \njato test -p olo-armada -- pins";
         let view = serde_json::json!({ "type": "command", "label": "To try it", "command": format!("{words}\n\n") });
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1200.0, 720.0), move |cx| on_pins(vec![pin("try", "Try It", false, view, Value::Null, 1)], None, cx));
-        let nodes = until_nodes(&window, "the command drawn", |nodes| !named(nodes, "Button", "Copy").is_empty());
-        let copy = named(&nodes, "Button", "Copy")[0].clone();
-        let at = point(px(copy.x + copy.width / 2.0), px(copy.y + copy.height / 2.0));
-        ask(&window, move |_, cx| cx.headless_click(at));
+        until_nodes(&window, "the command drawn", |nodes| !named(nodes, "Button", "Copy").is_empty());
+        ask(&window, |app, cx| app.command("pins.controls", cx));
+        until_nodes(&window, "the command's Copy button focused", |nodes| named(nodes, "Button", "Copy").iter().any(|n| n.focused));
+        assert!(ask(&window, |app, cx| app.command("pins.copy", cx)));
         until_nodes(&window, "Copy says Copied", |nodes| !named(nodes, "Button", "Copied").is_empty());
         let (tx, rx) = mpsc::channel();
         olo_kit::clipboard::paste_item(move |item| {

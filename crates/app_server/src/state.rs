@@ -206,6 +206,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub pointer_constrained: bool,
     /// Display and input route of each touch screen's active contacts.
     pub(crate) touch_screens: crate::touch_screens::TouchScreens,
+    /// The pens whose tips are down, each with its tablet's id. A pen's
+    /// tip takes no grab of the pointer, so this is the only record of it
+    /// (`press_held`).
+    pub(crate) pens_down: Vec<(String, smithay::backend::input::TabletToolDescriptor)>,
     /// Which way the fingers' scroll goes (natural or not), for clients.
     pub scroll_direction: (smithay::backend::input::AxisRelativeDirection, smithay::backend::input::AxisRelativeDirection),
     /// A finger scroll's stop held back from a Chromium window, and when
@@ -279,12 +283,13 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// is (`chord`); the app the keymap has them for; and a count that
     /// tells one group's wait from the next (its timers').
     pub app_chords: Vec<(olo_protocol::Keys, Option<&'static str>, &'static str)>,
-    pub chord_app: Option<String>,
+    pub chord_app: Option<(String, bool)>,
     pub chord_turn: u64,
-    /// A window being moved by its tab, and the places it can be let go
-    /// into (`shell::snap`); and the key that chose one, till it's let up.
+    /// A window being moved by its tab, or the one the guide's shortcut
+    /// was pressed for, and the places it can go (`shell::snap`); and the
+    /// keys the guide took, till they're let up.
     pub snap: Option<crate::shell::snap::Snap>,
-    pub snap_key_up: Option<u32>,
+    pub snap_keys_up: Vec<u32>,
     /// Windows on their way to a frame (`shell::glide`), and whether
     /// what puts a frame now (`set_frame`) is to glide it there.
     pub glides: Vec<crate::shell::glide::Glide>,
@@ -318,8 +323,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Idle, caffeinated mode, brightness (see `power`).
     pub power: crate::power::Power,
     pub saver: crate::saver::Saver,
-    /// Buttons still down, including presses taken by Overview or Twitcher.
-    pub(crate) corner_buttons: Vec<u32>,
+    /// Buttons still down, each with the device that pressed it, including
+    /// presses taken by Overview or Twitcher (`pointer_button`).
+    pub(crate) corner_buttons: Vec<(String, u32)>,
     /// The lock screen (see `lock`).
     pub lock: crate::lock::Lock,
     /// Approving requests without asking, for a while (see `approve`).
@@ -631,8 +637,12 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
+        self.keymap.cancel_forwarded();
         // A tab's tip goes when something else comes forward (`tabtip`).
         self.tab_tip_hide();
+        // So does the guide its shortcut put up (`snap`), unless the
+        // keyboard is still its window's.
+        self.snap_focus(target);
         // The keyboard taken by the Palette, a layer, a menu, the lock
         // screen or a window that inhibits shortcuts: a group of shortcuts
         // waiting for its second key is let go of, so that key, pressed
@@ -1823,6 +1833,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             touch_hides_pointer: false,
             pointer_constrained: false,
             touch_screens: Default::default(),
+            pens_down: Vec::new(),
             scroll_direction: (smithay::backend::input::AxisRelativeDirection::Identical, smithay::backend::input::AxisRelativeDirection::Identical),
             held_stop: None,
             repoint_queued: false,
@@ -1866,7 +1877,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             chord_app: None,
             chord_turn: 0,
             snap: None,
-            snap_key_up: None,
+            snap_keys_up: Vec::new(),
             glides: Vec::new(),
             glide_frames: false,
             glide_resizing: false,

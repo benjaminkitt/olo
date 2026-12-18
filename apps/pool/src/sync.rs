@@ -1,5 +1,5 @@
 //! Sync from Desktop…: the sheet over Olo Rex Client's window of a host's
-//! Token Pool (Ben, 2026-12-01: "a 'sync from desktop' button that when
+//! Token Manager (Ben, 2026-12-01: "a 'sync from desktop' button that when
 //! pressed lets you select the desktop accounts to sync and then press
 //! sync and it adds those accouts or updates them if already there on
 //! remote host"). It lists this computer's pool's accounts against the
@@ -227,7 +227,7 @@ impl View for SyncSheet {
         match (&self.stage, self.rows.is_empty()) {
             (Stage::Loading, _) => frame = frame.child(gap(m::TIGHT)).child(small(olo_kit::words::tr("Reading this computer’s accounts…").to_string()).color(sec)),
             (_, true) if self.failed.is_none() => {
-                frame = frame.child(gap(m::TIGHT)).child(small(olo_kit::words::tr("This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.").to_string()));
+                frame = frame.child(gap(m::TIGHT)).child(small(olo_kit::words::tr("This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.").to_string()));
             }
             (_, true) => {}
             (_, false) => {
@@ -258,7 +258,7 @@ impl View for SyncSheet {
                 let tall = (self.rows.len() as f32 * ROW + 4.0).min(LIST_MOST);
                 frame = frame
                     .child(gap(m::TIGHT))
-                    .child(small(olo_kit::words::tr("Choose the accounts of this computer’s Token Pool to sync.").to_string()))
+                    .child(small(olo_kit::words::tr("Choose the accounts of this computer’s Token Manager to sync.").to_string()))
                     .child(gap(m::SPACING))
                     .child(div().w_full().h(px(tall)).flex_shrink_0().child(ScrollView::new(&self.list).background(p.list_background).child(list)))
                     .child(gap(m::SPACING))
@@ -266,7 +266,7 @@ impl View for SyncSheet {
                     .child(
                         small(
                             olo_kit::tr!(
-                                "A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.",
+                                "A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.",
                                 host
                             )
                             .to_string(),

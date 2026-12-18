@@ -7664,6 +7664,7 @@ dependencies = [
  "async-channel",
  "async-io",
  "futures-lite",
+ "getrandom 0.4.3",
  "hayro",
  "image",
  "lopdf",
@@ -8841,6 +8842,7 @@ dependencies = [
  "olo-keychain",
  "olo-xdg",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -9657,6 +9659,7 @@ dependencies = [
 name = "olo-styled-edit"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "image",
  "libc",
  "olo-crash",
@@ -9673,8 +9676,10 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "tracing",
  "ureq",
+ "zstd 0.14.3",
 ]
 
 [[package]]

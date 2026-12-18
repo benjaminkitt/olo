@@ -429,11 +429,11 @@ Schijf of map
 A GPU's encoder takes a 4K screen in about 15 ms a frame, the processor about 110: recordings of a lot of motion keep every frame on the GPU, about nine a second on the processor.
 Bij een schermopname in 4K heeft de encoder van een GPU ongeveer 15 ms per beeld nodig, de processor ongeveer 110 ms. Bij veel beweging legt de GPU elk beeld vast en de processor ongeveer negen beelden per seconde.
 
-A Rex host can have a Token Pool of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
-Een Rex-host kan een eigen Token Pool hebben met deze accounts. Claude Code en Codex werken daar dan door als deze computer uit staat.
+A Rex host can have a Token Manager of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
+Een Rex-host kan een eigen Token Manager hebben met deze accounts. Claude Code en Codex werken daar dan door als deze computer uit staat.
 
-A Token Pool of the host’s own: agents there use its accounts, with this computer off.
-Een eigen Token Pool van de host: agents daar gebruiken zijn accounts, ook als deze computer uit staat.
+A Token Manager of the host’s own: agents there use its accounts, with this computer off.
+Een eigen Token Manager van de host: agents daar gebruiken zijn accounts, ook als deze computer uit staat.
 
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 Een kluis hoort bij een project. Start een hoofdagent om het eerste project van deze host te maken.
@@ -591,8 +591,8 @@ Een nieuwe naam voor de sessie ‘{}’:
 A new name for the tab “{}”:
 Een nieuwe naam voor het tabblad ‘{}’:
 
-A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.
-Met deze Olo kwam een nieuwere Token Pool. Bijwerken draagt het werk aan hem over; niets wat hij beantwoordt wordt afgebroken.
+A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.
+Met deze Olo kwam een nieuwere Token Manager. Bijwerken draagt het werk aan hem over; niets wat hij beantwoordt wordt afgebroken.
 
 A newer release
 Een nieuwere versie
@@ -681,8 +681,8 @@ Een shell, in zijn map
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
 Een klein programma van Olo, door Olo Rex Client op elke host gezet, verstuurt daar wat u typt, op volgorde en meteen. De pagina van een host onder Hosts toont of die het heeft.
 
-A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.
-De aanmelding van een gesynchroniseerd account verhuist naar {}: zijn Token Pool bewaart en vernieuwt die vanaf dan, en die van deze computer gebruikt haar niet meer, omdat een aanmelding maar door één pool vernieuwd kan worden. Meld u hier opnieuw aan om een account hier weer te gebruiken.
+A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
+De aanmelding van een gesynchroniseerd account verhuist naar {}: zijn Token Manager bewaart en vernieuwt die vanaf dan, en die van deze computer gebruikt haar niet meer, omdat maar één Token Manager een aanmelding kan vernieuwen. Meld u hier opnieuw aan om een account hier weer te gebruiken.
 
 A temporary upload item changed.
 Een tijdelijk uploaditem is gewijzigd.
@@ -726,8 +726,8 @@ Een woord terug of verder
 AI
 AI
 
-AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
-AI-functies gebruiken de modellen van OpenAI via de Codex-accounts in Token Pool, in de daar ingestelde volgorde.
+AI features use OpenAI’s models through Token Manager’s Codex accounts, spent in its order.
+AI-functies gebruiken de modellen van OpenAI via de Codex-accounts in Token Manager, in de daar ingestelde volgorde.
 
 API Credential
 API-inloggegevens
@@ -971,8 +971,8 @@ IMAP-account toevoegen…
 Add an account in Preferences
 Voeg een account toe in Voorkeuren
 
-Add an account to the pool
-Voeg een account toe aan de pool
+Add an account to Token Manager
+Voeg een account toe aan Token Manager
 
 Add items for yourself or share them with this project’s agents.
 Voeg items voor jezelf toe of deel ze met de projectagenten.
@@ -1645,6 +1645,9 @@ Ander venster
 
 Another account
 Een ander account
+
+Another app is using port {}, so Claude Code and Codex can’t reach Token Manager.
+Een andere app gebruikt poort {}, waardoor Claude Code en Codex Token Manager niet kunnen bereiken.
 
 Another program asked Camera for a photo with {}. It will be saved to {}.
 Een ander programma vroeg Camera om een foto met {}. Die wordt bewaard in {}.
@@ -2618,8 +2621,8 @@ Reden
 Before
 Voor
 
-Before import {}.{}
-Voor de import {}.{}
+Before import {}
+Voor de import {}
 
 Before the first action.
 Vóór de eerste actie.
@@ -3353,8 +3356,8 @@ Andere map kiezen…
 Choose Conversation…
 Gesprek kiezen…
 
-Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Kies Token Pool beheren… om u aan te melden bij een Claude- of ChatGPT-account. De programma’s die de pool gebruiken, delen het.
+Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Kies ‘Token Manager openen…’ om u aan te melden bij een Claude- of ChatGPT-account. De programma’s die Token Manager gebruiken, delen het.
 
 Choose None
 Niets kiezen
@@ -3451,8 +3454,8 @@ Stel uiterlijk en geluid in bij Meldingen.
 Choose one item alone to preview it.
 Kies één onderdeel voor een voorbeeld.
 
-Choose the accounts of this computer’s Token Pool to sync.
-Kies de accounts van de Token Pool van deze computer om te synchroniseren.
+Choose the accounts of this computer’s Token Manager to sync.
+Kies de accounts van de Token Manager van deze computer om te synchroniseren.
 
 Choose the files or folders to upload.
 Kies de bestanden of mappen om te uploaden.
@@ -4259,6 +4262,9 @@ Wachtwoord kopiëren
 
 Copy Path
 Pad kopiëren
+
+Copy Picture
+Afbeelding kopiëren
 
 Copy Reference
 Verwijzing kopiëren
@@ -5357,6 +5363,9 @@ Scherm {}: {}. Klik om naar een ander scherm te gaan.
 Displays
 Schermen
 
+Displays:
+Schermen:
+
 Divider
 Scheidingslijn
 
@@ -5721,8 +5730,8 @@ Elke repository krijgt daar een eigen map. De werkboom fix-tabs van olo komt in 
 Each setting tried shows here.
 Elke geteste instelling verschijnt hier.
 
-Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Pool or the app it’s from.
-De waarden in de Deskbar worden direct bijgewerkt. Klik op een waarde om de bijbehorende app te openen, bijvoorbeeld Activiteitenweergave of Token Pool.
+Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Manager or the app it’s from.
+De waarden in de Deskbar worden direct bijgewerkt. Klik op een waarde om de bijbehorende app te openen, bijvoorbeeld Activiteitenweergave of Token Manager.
 
 Each window takes half of the room left, round in a spiral.
 Elk venster neemt de helft van de resterende ruimte, rond in een spiraal.
@@ -6125,6 +6134,9 @@ Dagelijks op vaste tijden
 
 Every disk
 Elke schijf
+
+Every display
+Elk scherm
 
 Every frame on time this last minute
 Alle frames op tijd in de afgelopen minuut
@@ -6658,9 +6670,6 @@ Aanpassen aan paginabreedte
 Fit Width
 Aanpassen aan breedte
 
-Fit in Window
-Passend in venster
-
 Fix
 Verhelpen
 
@@ -6979,17 +6988,17 @@ Uit je wachtwoordopslag
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
 Van een oudere Olo. Werk het bij om het hier te beheren: de accounts blijven, en niets waarop het antwoordt wordt afgebroken.
 
-From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
-Vanaf de volgende start lopen de verzoeken van {} via de Token Pool van deze computer en de accounts daarvan.
+From its next start, {}’s requests go through this computer’s Token Manager and its accounts.
+Vanaf de volgende start lopen de verzoeken van {} via de Token Manager van deze computer en de accounts daarvan.
 
-From its next start, {}’s requests go through {}’s Token Pool and its accounts.
-Vanaf de volgende start lopen de verzoeken van {} via de Token Pool van {} en de accounts daarvan.
+From its next start, {}’s requests go through {}’s Token Manager and its accounts.
+Vanaf de volgende start lopen de verzoeken van {} via de Token Manager van {} en de accounts daarvan.
 
-From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-Vanaf de volgende start gaan de verzoeken van {} naar de Token Pool van deze computer, die geen ingeschakeld {}-account heeft: ze mislukken tot hij er een heeft.
+From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+Vanaf de volgende start gaan de verzoeken van {} naar de Token Manager van deze computer, die geen ingeschakeld {}-account heeft: ze mislukken tot hij er een heeft.
 
-From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-Vanaf de volgende start gaan de verzoeken van {} naar de Token Pool van {}, die geen ingeschakeld {}-account heeft: ze mislukken tot hij er een heeft.
+From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+Vanaf de volgende start gaan de verzoeken van {} naar de Token Manager van {}, die geen ingeschakeld {}-account heeft: ze mislukken tot hij er een heeft.
 
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
 Voortaan worden bestanden die {} dagen niet zijn gebruikt uit ~/tmp verwijderd, van wie ze ook zijn.
@@ -7066,6 +7075,9 @@ Opgeslagen spellen
 Gaps
 Tussenruimte
 
+Gateway stopped
+Gateway gestopt
+
 General
 Algemeen
 
@@ -7123,8 +7135,8 @@ GitHub heeft het token geweigerd. Mogelijk is het verlopen of ingetrokken.
 Give Now
 Nu geven
 
-Give a Rex host a Token Pool of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
-Geef een Rex-host een eigen Token Pool met dezelfde accounts, zodat Claude Code en Codex daar doorwerken als deze computer uit staat.
+Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
+Geef een Rex-host een eigen Token Manager met dezelfde accounts, zodat Claude Code en Codex daar doorwerken als deze computer uit staat.
 
 Give a new key
 Nieuwe toets toewijzen
@@ -8468,6 +8480,9 @@ Mail is niet gestopt: een antwoord is niet verstuurd (de kaart zegt waarom).
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail is niet gestopt: de service kon niet worden verwittigd ({}).
 
+Main display only
+Alleen hoofdscherm
+
 Mirror Preview
 Voorvertoning spiegelen
 
@@ -8839,17 +8854,17 @@ Het programma wordt gestopt waar het draait, of, als het op zijn beurt wacht, wa
 Its release packages are installed: they add its repositories and keys.
 De releasepakketten worden geïnstalleerd. Daarmee worden de pakketbronnen en sleutels toegevoegd.
 
-Its requests go through this computer’s Token Pool and its accounts.
-Zijn verzoeken lopen via de Token Pool van deze computer en de accounts daarvan.
+Its requests go through this computer’s Token Manager and its accounts.
+Zijn verzoeken lopen via de Token Manager van deze computer en de accounts daarvan.
 
-Its requests go through {}’s Token Pool and its accounts.
-Zijn verzoeken lopen via de Token Pool van {} en de accounts daarvan.
+Its requests go through {}’s Token Manager and its accounts.
+Zijn verzoeken lopen via de Token Manager van {} en de accounts daarvan.
 
-Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-Zijn verzoeken gaan naar de Token Pool van deze computer, die geen ingeschakeld {}-account heeft: ze mislukken tot hij er een heeft.
+Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+Zijn verzoeken gaan naar de Token Manager van deze computer, die geen ingeschakeld {}-account heeft: ze mislukken tot hij er een heeft.
 
-Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-Zijn verzoeken gaan naar de Token Pool van {}, die geen ingeschakeld {}-account heeft: ze mislukken tot hij er een heeft.
+Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+Zijn verzoeken gaan naar de Token Manager van {}, die geen ingeschakeld {}-account heeft: ze mislukken tot hij er een heeft.
 
 Its secret reference, as Passwords’ Copy Secret Reference gives it. Passwords asks once, while it runs, whether Weather may have it.
 Gebruik de verwijzing die Passwords geeft bij Geheimverwijzing kopiëren. Passwords vraagt eenmaal per sessie of Weather er toegang toe mag hebben.
@@ -8868,6 +8883,9 @@ Sessies op deze host mogen:
 
 Its sign-in isn’t in the keyring: sign in again.
 De inloggegevens staan niet in de sleutelbos. Meld u opnieuw aan.
+
+Its sign-in stored here is deleted; the subscription account itself isn’t touched.
+De hier opgeslagen aanmelding wordt verwijderd; het abonnementsaccount zelf blijft ongemoeid.
 
 Its skills couldn’t be installed: {}
 De skills konden niet worden geïnstalleerd: {}
@@ -8898,8 +8916,8 @@ Komt niet overeen
 It’s archived in 1Password, which doesn’t let other apps read archived items.
 Het onderdeel is gearchiveerd in 1Password. Andere apps mogen gearchiveerde onderdelen niet lezen.
 
-It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
-Het blijft zoals het is, ernaast hernoemd ({}). Wat de pool in de instellingen van Claude Code en Codex zette, blijft; wat hij daar verving, kan dan alleen met de hand worden teruggezet.
+It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
+Het blijft zoals het is, ernaast hernoemd ({}). Wat Token Manager in de instellingen van Claude Code en Codex zette, blijft; wat hij daar verving, kan dan alleen met de hand worden teruggezet.
 
 It’s kept in Passwords as “{}”, and nowhere else.
 Alleen bewaard in Passwords als ‘{}’.
@@ -9570,8 +9588,8 @@ Laat uw andere apparaten via Tailscale toegang krijgen tot de sessies op deze co
 Let {} run containers
 {} containers laten draaien
 
-Let {} use the Token Pool?
-{} de Token Pool laten gebruiken?
+Let {} use Token Manager?
+{} de Token Manager laten gebruiken?
 
 Lets a build’s many small writes reach the disk together.
 Bundelt veel kleine schrijfbewerkingen van builds richting de schijf.
@@ -10149,8 +10167,8 @@ Host beheren…
 Manage Rex Server…
 Rex-server beheren…
 
-Manage Token Pool…
-Token Pool beheren…
+Open Token Manager…
+Token Manager openen…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Beheer zijn accounts en dienst in zijn venster. Synchroniseren vanaf desktop… daar brengt de jouwe over.
@@ -10686,11 +10704,11 @@ Naar ‘Hierna’ verplaatst
 Moved to {}
 Verplaatst naar {}
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-Verplaatst naar {}, waarvan de Token Pool deze aanmelding nu bewaart. Kies Opnieuw aanmelden om het account ook op {} te gebruiken.
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
+Verplaatst naar {}, waarvan de Token Manager deze aanmelding nu bewaart. Kies Opnieuw aanmelden om het account ook op {} te gebruiken.
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
-Verhuisd naar {}, waarvan de Token Pool deze aanmelding nu bewaart. Om het account ook op {} te gebruiken, meldt u zich daar opnieuw aan bij {} en kiest u Opnieuw aanmelden.
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
+Verhuisd naar {}, waarvan de Token Manager deze aanmelding nu bewaart. Om het account ook op {} te gebruiken, meldt u zich daar opnieuw aan bij {} en kiest u Opnieuw aanmelden.
 
 Moved “{}” to the Archive.
 ‘{}’ naar het archief verplaatst.
@@ -11112,9 +11130,6 @@ Nix
 No
 Nee
 
-No Accounts in the Pool
-Geen accounts in de pool
-
 No Agent Matches
 Geen overeenkomende agent
 
@@ -11265,11 +11280,11 @@ Geen account
 No account is listed: nobody can sign in through the login server.
 Er staat geen account op de lijst: niemand kan zich via de aanmeldserver aanmelden.
 
-No accounts in the pool. Choose Manage Token Pool… to sign in to one.
-Geen accounts in de pool. Kies ‘Token Pool beheren…’ om je bij een ervan aan te melden.
+No accounts yet. Choose Open Token Manager… to sign in to one.
+Nog geen accounts. Kies ‘Token Manager openen…’ om u bij een ervan aan te melden.
 
-No accounts in the pool. Open Token Pool to add one.
-Geen accounts in de pool. Open Token Pool om er een toe te voegen.
+No accounts yet. Open Token Manager to add one.
+Nog geen accounts. Open Token Manager om er een toe te voegen.
 
 No accounts yet.
 Nog geen accounts.
@@ -11453,9 +11468,6 @@ Geen telefoon gekoppeld
 
 No picture from then
 Geen beeld van dat moment
-
-No pool
-Geen pool
 
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 De dienst voor energieprofielen is niet actief (power-profiles-daemon of op Fedora tuned-ppd). Olo gebruikt die dienst om de energiemodus in te stellen.
@@ -11907,8 +11919,8 @@ Van een alleen-lezen schijf kan niets worden verwijderd.
 Nothing changed: Olo's own model is still in use.
 Niets gewijzigd. Het model van Olo blijft in gebruik.
 
-Nothing changed: Token Pool can’t read its record of your clients’ settings.
-Niets gewijzigd: Token Pool kan zijn overzicht van de instellingen van je clients niet lezen.
+Nothing changed: Token Manager can’t read its record of your clients’ settings.
+Niets gewijzigd: Token Manager kan zijn overzicht van de instellingen van je clients niet lezen.
 
 Nothing coming up
 Geen komende afspraken
@@ -12411,11 +12423,11 @@ Olo kon niet inloggen op de uitgaande server.
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 Olo heeft de app voor {} niet op deze computer. Vul de client-ID en het geheim in (Google Cloud ▸ Olo-project ▸ Clients), of kies Annuleren en daarna Google-account toevoegen… om het aan de agent over te laten.
 
-Olo has no Token Pool for that host.
-Olo heeft geen Token Pool voor die host.
+Olo has no Token Manager for that host.
+Olo heeft geen Token Manager voor die host.
 
-Olo has no Token Pool for {}.
-Olo heeft geen Token Pool voor {}.
+Olo has no Token Manager for {}.
+Olo heeft geen Token Manager voor {}.
 
 Olo has no releases yet.
 Olo heeft nog geen versies.
@@ -12885,11 +12897,11 @@ Telegram openen
 Open There
 Daar openen
 
-Open Token Pool
-Token Pool openen
+Open Token Manager
+Token Manager openen
 
-Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Open Token Pool om u aan te melden bij een Claude- of ChatGPT-account. De programma’s die de pool gebruiken, delen het.
+Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Open Token Manager om u aan te melden bij een Claude- of ChatGPT-account. De programma’s die Token Manager gebruiken, delen het.
 
 Open Weather to set up its data provider
 Open Weather om de gegevensaanbieder in te stellen
@@ -12978,14 +12990,17 @@ Geheimen van programma’s openen…
 Opening session…
 Sessie openen…
 
+Opening the accounts to add it…
+Accounts openen om toe te voegen…
+
 Opening the backup in {}
 Back-up openen in {}
 
 Opening the backup…
 Back-up openen…
 
-Opening the pool’s accounts…
-De accounts van de pool worden geopend…
+Opening the accounts…
+Accounts worden geopend…
 
 Opening {}…
 {} openen…
@@ -12999,11 +13014,11 @@ Opent in:
 Opens with this computer’s app for its kind; a program is never opened.
 Opent met de app van deze computer voor dat soort bestand; een programma wordt nooit geopend.
 
-Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.
-Opent de aanmeldpagina van {} in uw browser. De aanmelding gaat naar de Token Pool van {}.
+Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
+Opent de aanmeldpagina van {} in uw browser. De aanmelding gaat naar de Token Manager van {}.
 
-Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.
-Opent de aanmeldpagina van {} in uw browser. De aanmelding is alleen van deze Token Pool.
+Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
+Opent de aanmeldpagina van {} in uw browser. De aanmelding is alleen van deze Token Manager.
 
 Open…
 Openen…
@@ -14262,6 +14277,9 @@ Accounts van deze computer lezen…
 Reading your logins in Passwords…
 Uw inloggegevens in Passwords lezen…
 
+Reading {} sign-in…
+Aanmelding van {} lezen…
+
 Reading {}’s sessions
 De sessies van {} lezen
 
@@ -14577,9 +14595,6 @@ Pin verwijderen
 Remove Place
 Locatie verwijderen
 
-Remove Pool
-Pool verwijderen
-
 Remove Reminder
 Herinnering verwijderen
 
@@ -14595,8 +14610,8 @@ Tabblad verwijderen
 Remove Tab from Group
 Tabblad uit groep halen
 
-Remove Token Pool from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
-Token Pool van {} verwijderen? Zijn dienst stopt, en Claude Code en Codex daar gaan terug naar hun eigen aanmeldingen.
+Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
+Token Manager van {} verwijderen? Zijn dienst stopt, en Claude Code en Codex daar gaan terug naar hun eigen aanmeldingen.
 
 Remove Worktree…
 Werkboom verwijderen…
@@ -14610,20 +14625,20 @@ Bestanden die {} dagen niet zijn gebruikt uit ~/tmp verwijderen
 Remove from Group
 Uit groep verwijderen
 
-Remove from Pool…
-Uit pool verwijderen…
+Remove Account…
+Account verwijderen…
 
 Remove from {}…
 Verwijderen van {}…
 
-Remove it from the pool? Its sign-in here is deleted; the account itself isn’t touched.
-Uit de pool verwijderen? De inloggegevens op deze computer worden gewist. Het account zelf blijft bestaan.
+Remove it from Token Manager? Its sign-in here is deleted; the account itself isn’t touched.
+Uit Token Manager verwijderen? De inloggegevens op deze computer worden gewist. Het account zelf blijft bestaan.
 
-Remove the Token Pool from {}?
-Token Pool van {} verwijderen?
+Remove Token Manager from {}?
+Token Manager van {} verwijderen?
 
-Remove the Token Pool from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
-Token Pool van {} verwijderen? Claude Code en Codex daar gebruiken weer hun eigen aanmeldingen. De aanmeldingen van de accounts worden eerst teruggehaald naar deze computer.
+Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
+Token Manager van {} verwijderen? Claude Code en Codex daar gebruiken weer hun eigen aanmeldingen. De aanmeldingen van de accounts worden eerst teruggehaald naar deze computer.
 
 Remove the VPN “{}”? Its settings and keys go with it.
 VPN ‘{}’ verwijderen? De instellingen en sleutels worden ook verwijderd.
@@ -14649,6 +14664,9 @@ Remove {}
 
 Remove {} for good?
 {} voorgoed verwijderen?
+
+Remove {} from Token Manager?
+{} uit Token Manager verwijderen?
 
 Remove {} from the Collector
 {} uit het verzamelvak verwijderen
@@ -15551,8 +15569,8 @@ Huidige scheduler
 Scientific Keypad
 Wetenschappelijk toetsenblok
 
-Score {} of 2000
-Score {} van 2000
+Score {} of {}
+Score {} van {}
 
 Screen
 Scherm
@@ -15855,8 +15873,8 @@ Dienst
 Service Order
 Volgorde van diensten
 
-Service bypassing pool · restart recommended
-Dienst gaat om de pool heen · herstart aanbevolen
+Service bypassing Token Manager · restart recommended
+Dienst gaat om Token Manager heen · herstart aanbevolen
 
 Services
 Diensten
@@ -15999,11 +16017,11 @@ De verslagen van Instellen op deze host ({}) konden niet worden gelezen, dus Dep
 Set Up…
 Instellen…
 
-Set aside as {}, beside it: the pool keeps a new record from now.
-Opzijgezet als {}, ernaast: de pool houdt vanaf nu een nieuw overzicht bij.
+Set aside as {}, beside it: Token Manager keeps a new record from now.
+Opzijgezet als {}, ernaast: Token Manager houdt vanaf nu een nieuw overzicht bij.
 
-Set aside the Token Pool’s record and start a new one?
-Het overzicht van Token Pool opzijzetten en een nieuw beginnen?
+Set aside Token Manager’s record and start a new one?
+Het overzicht van Token Manager opzijzetten en een nieuw beginnen?
 
 Set before Olo kept who set them.
 Ingesteld voordat Olo bijhield wie ze instelde.
@@ -16047,8 +16065,8 @@ Set up {} as a shared Rex server
 Set-up installed brush as the dedicated account’s shell. It is taken off again unless an account still signs in to it.
 Instellen heeft brush geïnstalleerd als shell van het aparte account. Het wordt weer verwijderd, tenzij een account zich er nog mee aanmeldt.
 
-Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or the Token Pool runs as that account.
-Instellen heeft lingering aangezet voor het account van de agents, dat wordt bewaard; het weer uitzetten herstelt de oorspronkelijke toestand, tenzij Olo Rex of de Token Pool als dat account draait.
+Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or Token Manager runs as that account.
+Instellen heeft lingering aangezet voor het account van de agents, dat wordt bewaard; het weer uitzetten herstelt de oorspronkelijke toestand, tenzij Olo Rex of de Token Manager als dat account draait.
 
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
 Zet de limiet voor geopende bestanden van de programma’s van olo-agent-armada (olo-armadad en alles wat het start: agents, taken, terminals) op {} en verhoogt de limieten van de kernel voor bestandsbewakingen tot hun maximum. De instelling schrijft eigen bestanden, zodat de limieten na herstarts blijven gelden. Er wordt niets herstart. De kernel en de draaiende olo-armadad krijgen de nieuwe limieten nu, net als alles wat olo-armadad vanaf nu start. Programma’s die al draaien, houden hun limieten tot hun volgende start. Aanmeldingen als olo-agent-armada krijgen ze vanaf de volgende aanmelding, en de containers van het account na de volgende herstart van de host.
@@ -16382,6 +16400,9 @@ Andere meldingen van de telefoon tonen
 
 Show the places a window can go
 Plekken tonen waar een venster heen kan
+
+Show the places the window can go
+Plekken voor het venster tonen
 
 Show the time
 Tijd tonen
@@ -16896,8 +16917,8 @@ Gestart
 Started a new conversation
 Nieuw gesprek gestart
 
-Started before pool settings changed · restart recommended
-Gestart voordat de poolinstellingen wijzigden · herstart aanbevolen
+Started before Token Manager’s settings changed · restart recommended
+Gestart voordat de instellingen van Token Manager wijzigden · herstart aanbevolen
 
 Started without Olo Agent Armada’s hooks, so its messages are typed and its boxes read from its screen
 Gestart zonder de hooks van Olo Agent Armada, dus zijn berichten worden getypt en zijn vensters van zijn scherm gelezen
@@ -17368,11 +17389,11 @@ Synchroniseren vanaf desktop…
 Sync {} Accounts
 {} accounts synchroniseren
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.
-Gesynchroniseerd met {}, waarvan de Token Pool deze aanmelding nu bewaart. Kies Opnieuw aanmelden om het account ook hier te gebruiken.
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
+Gesynchroniseerd met {}, waarvan de Token Manager deze aanmelding nu bewaart. Kies Opnieuw aanmelden om het account ook hier te gebruiken.
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
-Gesynchroniseerd met {}, waarvan de Token Pool deze aanmelding nu bewaart. Om het account ook hier te gebruiken, meldt u zich op deze computer opnieuw aan bij {} en kiest u Opnieuw aanmelden.
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
+Gesynchroniseerd met {}, waarvan de Token Manager deze aanmelding nu bewaart. Om het account ook hier te gebruiken, meldt u zich op deze computer opnieuw aan bij {} en kiest u Opnieuw aanmelden.
 
 Synced to {}.
 Gesynchroniseerd met {}.
@@ -17785,59 +17806,59 @@ De SSH-sleutels die zich aanmelden op {} melden zich ook aan op {}.
 The Theme’s Own
 Van het thema
 
-The Token Pool couldn’t be put there: {}
-De Token Pool kon daar niet worden geplaatst: {}
+Token Manager couldn’t be put there: {}
+De Token Manager kon daar niet worden geplaatst: {}
 
-The Token Pool doesn’t serve {}: {} starts with its own sign-in.
-De Token Pool bedient {} niet: {} start met zijn eigen aanmelding.
+Token Manager doesn’t serve {}: {} starts with its own sign-in.
+De Token Manager bedient {} niet: {} start met zijn eigen aanmelding.
 
-The Token Pool has no account to serve it with yet.
-De Token Pool heeft nog geen account om het mee te bedienen.
+Token Manager has no account to serve it with yet.
+De Token Manager heeft nog geen account om het mee te bedienen.
 
-The Token Pool no longer supports Antigravity
-De Token Pool ondersteunt Antigravity niet meer
+Token Manager no longer supports Antigravity
+De Token Manager ondersteunt Antigravity niet meer
 
-The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
-De Token Pool op deze computer staat uit voor {} (Providers): {} start met zijn eigen aanmelding.
+Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.
+De Token Manager op deze computer staat uit voor {} (Providers): {} start met zijn eigen aanmelding.
 
-The Token Pool on this computer isn’t running: {} starts with its own sign-in.
-De Token Pool op deze computer draait niet: {} start met zijn eigen aanmelding.
+Token Manager on this computer isn’t running: {} starts with its own sign-in.
+De Token Manager op deze computer draait niet: {} start met zijn eigen aanmelding.
 
-The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
-De Token Pool op {} staat uit voor {} (Providers): {} start met zijn eigen aanmelding.
+Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.
+De Token Manager op {} staat uit voor {} (Providers): {} start met zijn eigen aanmelding.
 
-The Token Pool on {} isn’t running: {} starts with its own sign-in.
-De Token Pool op {} draait niet: {} start met zijn eigen aanmelding.
+Token Manager on {} isn’t running: {} starts with its own sign-in.
+De Token Manager op {} draait niet: {} start met zijn eigen aanmelding.
 
-The Token Pool running on this computer is older: upgrade it first.
-De Token Pool op deze computer is ouder: upgrade deze eerst.
+Token Manager running on this computer is older: upgrade it first.
+De Token Manager op deze computer is ouder: upgrade deze eerst.
 
-The Token Pool serves Claude Code and Codex.
-De Token Pool bedient Claude Code en Codex.
+Token Manager serves Claude Code and Codex.
+De Token Manager bedient Claude Code en Codex.
 
-The Token Pool there answered more than an answer is.
-De Token Pool daar antwoordde meer dan een antwoord bevat.
+Token Manager there answered more than an answer is.
+De Token Manager daar antwoordde meer dan een antwoord bevat.
 
-The Token Pool there answered something else.
-De Token Pool daar antwoordde iets anders.
+Token Manager there answered something else.
+De Token Manager daar antwoordde iets anders.
 
-The Token Pool there didn’t answer.
-De Token Pool daar antwoordde niet.
+Token Manager there didn’t answer.
+De Token Manager daar antwoordde niet.
 
-The Token Pool’s accounts are in {}’s Token Pool now.
-De accounts van de Token Pool staan nu in de Token Pool van {}.
+Token Manager’s accounts are in {}’s Token Manager now.
+De accounts van de Token Manager staan nu in de Token Manager van {}.
 
-The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.
-De accounts van de Token Pool staan nog op {} ({}). Open daar de Token Pool van {} om ze te gebruiken, of meld u opnieuw aan op {}.
+Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
+De accounts van de Token Manager staan nog op {} ({}). Open daar de Token Manager van {} om ze te gebruiken, of meld u opnieuw aan op {}.
 
-The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
-De accounts van de Token Pool staan nog op {}: beide hosts moeten in Olo Rex Client staan om ze terug te halen.
+Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
+De accounts van de Token Manager staan nog op {}: beide hosts moeten in Olo Rex Client staan om ze terug te halen.
 
-The Token Pool’s accounts couldn’t be moved
-De accounts van de Token Pool konden niet worden verhuisd
+Token Manager’s accounts couldn’t be moved
+De accounts van de Token Manager konden niet worden verhuisd
 
-The Token Pool’s service couldn’t be started there: {}
-De dienst van de Token Pool kon daar niet worden gestart: {}
+Token Manager’s service couldn’t be started there: {}
+De dienst van de Token Manager kon daar niet worden gestart: {}
 
 The VPN couldn't be saved.
 VPN opslaan is mislukt.
@@ -17854,11 +17875,14 @@ Het account dat nu antwoordt
 The account couldn’t be saved ({}).
 Account opslaan is mislukt ({}).
 
+The accounts couldn’t be opened.
+De accounts konden niet worden geopend.
+
 The accounts file couldn’t be read.
 Het accountsbestand kon niet worden gelezen.
 
-The accounts in {}’s Token Pool move to {}’s.
-De accounts in de Token Pool van {} verhuizen naar die van {}.
+The accounts in {}’s Token Manager move to {}’s.
+De accounts in de Token Manager van {} verhuizen naar die van {}.
 
 The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.
 De accounts zijn verzonden, maar {} bevestigde niet dat het ze heeft ({}). Synchroniseer ze opnieuw: er gaat niets verloren.
@@ -17960,7 +17984,13 @@ De komende dagen met bewolking, minimum- en maximumtemperatuur.
 The command runs once, in the new clone. Leave it empty for none.
 De opdracht wordt eenmaal uitgevoerd in de nieuwe kloon. Laat leeg om niets uit te voeren.
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+De computer kon niet in de slaapstand worden gezet: {}
+
+The computer couldn’t be shut down: {}
+De computer kon niet worden afgesloten: {}
+
+The computer couldn’t be restarted: {}
 De computer herstarten is mislukt: {}
 
 The connection to the host ended first.
@@ -18378,6 +18408,9 @@ De berichtenstroom van de telefoon is gestopt ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 De bureaubladafbeelding als u {} kiest. In Achtergronden kunt u deze daarna per werkblad wijzigen.
 
+The picture couldn’t be saved.
+De afbeelding kon niet worden bewaard.
+
 The picture couldn’t be saved to attach it ({}).
 De afbeelding kon niet worden bewaard om bij te voegen ({}).
 
@@ -18395,9 +18428,6 @@ Tijdzone van de locatie opzoeken mislukt: {}
 
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
 De aanwijzer blijft bewegen zonder bewegingen over te slaan, ook als een frame traag is of het grafische stuurprogramma onder belasting moet wachten. Deze functie is experimenteel. Zet haar uit als uw muis, touchpad of toetsenbord niet goed reageert.
-
-The pool
-De pool
 
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 De energiemodus (Energiebesparing, Gebalanceerd of Prestaties) stelt u in onder Energie.
@@ -18768,8 +18798,8 @@ Deze Olo werkt bij vanuit de eigen build, niet via releases.
 This Olo was built from source: it upgrades from its build, not from releases.
 Deze Olo is vanuit broncode gebouwd en werkt bij vanuit die build, niet via releases.
 
-This Olo was built without the Token Pool for hosts, so none can be installed.
-Deze Olo is gebouwd zonder de Token Pool voor hosts en kan er daarom geen installeren.
+This Olo was built without Token Manager for hosts, so none can be installed.
+Deze Olo is gebouwd zonder de Token Manager voor hosts en kan er daarom geen installeren.
 
 This PDF can't be edited, so it can't be saved.
 Deze PDF kan niet worden bewerkt en daarom niet worden opgeslagen.
@@ -18807,8 +18837,8 @@ Deze back-up is gemaakt met een nieuwere versie van Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 Deze build bevat de bestanden voor rechtenverhoging van Armada niet. Gebruik een uitgebrachte versie.
 
-This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).
-Deze build van Olo Agent Armada bevat geen Token Pool voor dit soort host ({}).
+This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
+Deze build van Olo Agent Armada bevat geen Token Manager voor dit soort host ({}).
 
 This build of Olo Agent Armada carries no helper for a host of this kind ({}).
 Deze build van Olo Agent Armada heeft geen hulpprogramma voor een host van dit soort ({}).
@@ -18837,11 +18867,11 @@ Deze computer draait Fedora {}.
 This computer's sensor sees when someone is in front of it.
 De sensor van deze computer detecteert of er iemand voor het scherm zit.
 
-This computer’s Token Pool
-Token Pool van deze computer
+This computer’s Token Manager
+Token Manager van deze computer
 
-This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.
-De Token Pool van deze computer heeft geen accounts om te synchroniseren. Voeg ze eerst toe in Token Pool.
+This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
+De Token Manager van deze computer heeft geen accounts om te synchroniseren. Voeg ze eerst toe in Token Manager.
 
 This computer’s account: the name is their own word
 Account van deze computer: de naam is wat ze zelf zeggen
@@ -19050,11 +19080,14 @@ This message had {n} files attached; only its words are filled in.
 one: Dit bericht had {n} bijgevoegd bestand; alleen de tekst wordt ingevuld.
 other: Dit bericht had {n} bijgevoegde bestanden; alleen de tekst wordt ingevuld.
 
-This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
-Deze pagina hoort bij een aanmelding waarop niet meer wordt gewacht. Sluit haar en begin opnieuw in Token Pool.
+This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
+Deze pagina hoort bij een aanmelding waarop niet meer wordt gewacht. Sluit haar en begin opnieuw in Token Manager.
 
 This page shows a one-time code for {}. Add it to which login?
 Deze pagina toont een eenmalige code voor {}. Aan welke login wilt u die toevoegen?
+
+This picture can’t be copied: {}.
+Deze afbeelding kan niet worden gekopieerd: {}.
 
 This picture can’t be shown: {}.
 Deze afbeelding kan niet worden getoond: {}.
@@ -19067,6 +19100,9 @@ Deze afbeelding is te groot. De limiet is 8.192 pixels per zijde en 16.777.216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 Deze afbeelding is {} (te groot voor een voorbeeld hier). Sla deze op om te openen.
+
+This picture wasn’t copied. Close this window and open the picture again.
+Deze afbeelding is niet gekopieerd. Sluit dit venster en open de afbeelding opnieuw.
 
 This pin is no longer pinned in this project.
 Deze pin is niet meer vastgezet in dit project.
@@ -19314,89 +19350,89 @@ Vandaag {}
 Today: {}
 Vandaag: {}
 
-Token Pool
-Token Pool
+Token Manager
+Token Manager
 
-Token Pool Service
-Token Pool-dienst
+Token Manager Service
+Token Manager-dienst
 
-Token Pool answered something else.
-Token Pool gaf een onverwacht antwoord.
+Token Manager answered something else.
+Token Manager gaf een onverwacht antwoord.
 
-Token Pool asks {} to wait until one resets.
-Token Pool vraagt {} te wachten totdat er een quotum wordt vernieuwd.
+Token Manager asks {} to wait until one resets.
+Token Manager vraagt {} te wachten totdat er een quotum wordt vernieuwd.
 
-Token Pool can’t read its record of your clients’ settings
-Token Pool kan zijn overzicht van de instellingen van je clients niet lezen
+Token Manager can’t read its record of your clients’ settings
+Token Manager kan zijn overzicht van de instellingen van je clients niet lezen
 
-Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-Token Pool kon niet overdragen tijdens lopende verzoeken en bleef draaien. Klik op Bijwerken zodra deze klaar zijn.
+Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+Token Manager kon niet overdragen tijdens lopende verzoeken en bleef draaien. Klik op Bijwerken zodra deze klaar zijn.
 
-Token Pool couldn’t be opened: {}
-Token Pool kon niet worden geopend: {}
+Token Manager couldn’t be opened: {}
+Token Manager kon niet worden geopend: {}
 
-Token Pool couldn’t start again just now; it is still running.
-Token Pool kon zojuist niet herstarten; het draait nog.
+Token Manager couldn’t start again just now; it is still running.
+Token Manager kon zojuist niet herstarten; het draait nog.
 
-Token Pool gave nothing to sync.
-Token Pool gaf niets om te synchroniseren.
+Token Manager gave nothing to sync.
+Token Manager gaf niets om te synchroniseren.
 
-Token Pool has this sign-in now. You can close this tab.
-Token Pool heeft deze aanmelding nu. U kunt dit tabblad sluiten.
+Token Manager has this sign-in now. You can close this tab.
+Token Manager heeft deze aanmelding nu. U kunt dit tabblad sluiten.
 
-Token Pool is off: clients use their own sign-ins from their next request.
-Token Pool staat uit: clients gebruiken vanaf hun volgende verzoek hun eigen aanmeldingen.
+Token Manager is off: clients use their own sign-ins from their next request.
+Token Manager staat uit: clients gebruiken vanaf hun volgende verzoek hun eigen aanmeldingen.
 
-Token Pool is on.
-Token Pool staat aan.
+Token Manager is on.
+Token Manager staat aan.
 
-Token Pool is running on “{}”, with 1 account. Click to open it.
-Token Pool draait op ‘{}’, met 1 account. Klik om het te openen.
+Token Manager is running on “{}”, with 1 account. Click to open it.
+Token Manager draait op ‘{}’, met 1 account. Klik om het te openen.
 
-Token Pool is running on “{}”, with {} accounts. Click to open it.
-Token Pool draait op ‘{}’, met {} accounts. Klik om het te openen.
+Token Manager is running on “{}”, with {} accounts. Click to open it.
+Token Manager draait op ‘{}’, met {} accounts. Klik om het te openen.
 
-Token Pool is running on “{}”. Click to open it.
-Token Pool draait op ‘{}’. Klik om het te openen.
+Token Manager is running on “{}”. Click to open it.
+Token Manager draait op ‘{}’. Klik om het te openen.
 
-Token Pool isn't running: its quotas are listed once it is.
-Token Pool is niet actief. De quota verschijnen zodra de dienst start.
+Token Manager isn’t running: its quotas are listed once it is.
+Token Manager is niet actief. De quota verschijnen zodra de dienst start.
 
-Token Pool isn’t on “{}”. Click to set it up.
-Token Pool staat niet op ‘{}’. Klik om het in te stellen.
+Token Manager isn’t on “{}”. Click to set it up.
+Token Manager staat niet op ‘{}’. Klik om het in te stellen.
 
-Token Pool isn’t running on this computer
-Token Pool draait niet op deze computer
+Token Manager isn’t running on this computer
+Token Manager draait niet op deze computer
 
-Token Pool isn’t running on this computer.
-Token Pool draait niet op deze computer.
+Token Manager isn’t running on this computer.
+Token Manager draait niet op deze computer.
 
-Token Pool isn’t running on this computer. Open it, then try again.
-Token Pool draait niet op deze computer. Open hem en probeer het opnieuw.
+Token Manager isn’t running on this computer. Open it, then try again.
+Token Manager draait niet op deze computer. Open hem en probeer het opnieuw.
 
-Token Pool on {}
-Token Pool op {}
+Token Manager on {}
+Token Manager op {}
 
-Token Pool on “{}” couldn’t be asked: {}
-Token Pool op ‘{}’ kon niet worden gevraagd: {}
+Token Manager on “{}” couldn’t be asked: {}
+Token Manager op ‘{}’ kon niet worden gevraagd: {}
 
-Token Pool on “{}” is stopped. Click to open it.
-Token Pool op ‘{}’ is gestopt. Klik om het te openen.
+Token Manager on “{}” is stopped. Click to open it.
+Token Manager op ‘{}’ is gestopt. Klik om het te openen.
 
-Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-Token Pool op ‘{}’ is uitgeschakeld: de agents daar gebruiken hun eigen aanmeldingen. Klik om het te openen.
+Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
+Token Manager op ‘{}’ is uitgeschakeld: de agents daar gebruiken hun eigen aanmeldingen. Klik om het te openen.
 
-Token Pool · {} · {}
-Token Pool · {} · {}
+Token Manager · {} · {}
+Token Manager · {} · {}
 
-Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
-Token Pool: de accounts zijn gepauzeerd geïmporteerd. Schakel ze hier in zodra de pool op de andere computer ze niet meer gebruikt. Als twee computers dezelfde aanmelding vernieuwen, melden ze elkaar af.
+Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
+Token Manager: de accounts zijn gepauzeerd geïmporteerd. Schakel ze hier in zodra de Token Manager op de andere computer ze niet meer gebruikt. Als twee computers dezelfde aanmelding vernieuwen, melden ze elkaar af.
 
-Token Pool’s service started again; what it had under way finishes first.
-De dienst van Token Pool is opnieuw gestart; wat hij onder handen had, wordt eerst afgemaakt.
+Token Manager’s service started again; what it had under way finishes first.
+De dienst van Token Manager is opnieuw gestart; wat hij onder handen had, wordt eerst afgemaakt.
 
-Token Pool…
-Token Pool…
+Token Manager…
+Token Manager…
 
 Token:
 Token:
@@ -20118,8 +20154,8 @@ Skills bijwerken
 Update These {}…
 Deze {} bijwerken…
 
-Update Token Pool
-Token Pool bijwerken
+Update Token Manager
+Token Manager bijwerken
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Bijwerken vraagt bij de pakketbron van Rex om een nieuwere versie en installeert deze als die er is.
@@ -20178,14 +20214,14 @@ Werkt Agentschermen bij in ~/.local/share/olo/desktop als {} (gecontroleerd op c
 Updates Agent Screens to {} in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 Werkt Agentschermen bij naar {} in ~/.local/share/olo/desktop als {} (gecontroleerd op controlesom, zonder achtergronden of Chrome). Er wordt niets vervangen zolang een scherm draait.
 
-Updates Token Pool on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Werkt Token Pool op deze host ({} → {}) bij als {} met directe overdracht zodat lopende verzoeken zonder onderbreking afronden. Accounts en aanmeldingen blijven behouden.
+Updates Token Manager on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Werkt Token Manager op deze host ({} → {}) bij als {} met directe overdracht zodat lopende verzoeken zonder onderbreking afronden. Accounts en aanmeldingen blijven behouden.
 
-Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Werkt Token Pool op deze host bij als {} met directe overdracht zodat lopende verzoeken zonder onderbreking afronden. Accounts en aanmeldingen blijven behouden.
+Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Werkt Token Manager op deze host bij als {} met directe overdracht zodat lopende verzoeken zonder onderbreking afronden. Accounts en aanmeldingen blijven behouden.
 
-Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Werkt Token Pool op deze host bij naar {} als {} met directe overdracht zodat lopende verzoeken zonder onderbreking afronden. Accounts en aanmeldingen blijven behouden.
+Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Werkt Token Manager op deze host bij naar {} als {} met directe overdracht zodat lopende verzoeken zonder onderbreking afronden. Accounts en aanmeldingen blijven behouden.
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 De updates zijn gedownload en worden geïnstalleerd zodra u de computer herstart.
@@ -20271,8 +20307,14 @@ Upload gestopt.
 Upload stopped: nothing of it is left on the host.
 Upload gestopt: er blijft niets van over op de host.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-Geüpload naar de map van {} (er wordt nu een andere agent getoond, dus er is niets getypt): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Geüpload, niets getypt: er wordt nu een andere agent getoond. In de map van {}: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Geüpload, niets getypt: die terminal is gestopt. In de map van {}: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+Geüpload, niets getypt: de terminal accepteert nu geen tekst. In de map van {}: {}
 
 Uploading Olo’s host helper failed.
 Uploaden van Olo’s hosthulpprogramma mislukt.
@@ -20286,11 +20328,11 @@ Uploaden van Olo’s schermhulp is mislukt.
 Uploading Olo’s screen helper…
 Olo’s schermhulp uploaden…
 
-Uploading Token Pool failed.
-Uploaden van Token Pool mislukt.
+Uploading Token Manager failed.
+Uploaden van Token Manager mislukt.
 
-Uploading Token Pool…
-Token Pool uploaden…
+Uploading Token Manager…
+Token Manager uploaden…
 
 Uploading binary over SSH failed.
 Het uploaden van het binaire bestand via SSH is mislukt.
@@ -20379,11 +20421,11 @@ Advies gebruiken
 Use This Setting
 Deze instelling gebruiken
 
-Use Token Pool
-Token Pool gebruiken
+Use Token Manager
+Token Manager gebruiken
 
-Use Token Pool turns off.
-Gebruik van de Token Pool gaat uit.
+Use Token Manager turns off.
+Gebruik van de Token Manager gaat uit.
 
 Use a Folder Instead…
 In plaats daarvan een map gebruiken…
@@ -20429,9 +20471,6 @@ Gebruikelijke volgorde gebruiken
 
 Use the kyber I/O scheduler on NVMe drives
 De kyber I/O-scheduler gebruiken voor NVMe-schijven
-
-Use the pool
-De pool gebruiken
 
 Use this account
 Dit account gebruiken
@@ -20756,6 +20795,9 @@ Wacht op {} en {}
 
 Waiting for {} and {} more
 Wacht op {} en {} andere
+
+Waiting for {} in Terminal…
+Wachten op {} in Terminal…
 
 Waiting for {} sign-in URL from host…
 Wachten op de aanmeld-URL voor {} van de host…
@@ -21704,7 +21746,7 @@ a backup and the unfinished one
 een back-up en de onvoltooide back-up
 
 a crate's misses together, the last 24 hours
-cachemissers per crate in de afgelopen 24 uur
+cachemissers per crate, afgelopen 24 uur
 
 a day ago
 een dag geleden
@@ -21797,6 +21839,9 @@ en nog {}
 
 another action replaced the quit
 Een andere actie heeft het afsluiten vervangen.
+
+another program is preventing it
+een ander programma verhindert dit
 
 another program set the fans’ curves
 een ander programma heeft de ventilatorcurves ingesteld
@@ -21900,8 +21945,8 @@ door {}, van {}
 by {}, {}
 door {}, {}
 
-bypassing pool
-gaat buiten de pool om
+bypassing Token Manager
+gaat buiten Token Manager om
 
 cancelled
 geannuleerd
@@ -22205,8 +22250,8 @@ is afgebroken op regel {} kolom {}
 isn’t JSON at line {} column {}
 is geen JSON op regel {} kolom {}
 
-isn’t a record the Token Pool keeps, at line {} column {}
-is geen overzicht dat Token Pool bijhoudt, op regel {} kolom {}
+isn’t a record Token Manager keeps, at line {} column {}
+is geen overzicht dat Token Manager bijhoudt, op regel {} kolom {}
 
 isn’t text at line {} column {}
 is geen tekst op regel {} kolom {}
@@ -22660,11 +22705,11 @@ one an hour for {n} hours
 one: één per uur gedurende {n} uur
 other: één per uur gedurende {n} uur
 
-only folder and Find windows move
-alleen map- en zoekvensters verplaatsen
+Only folder and Find windows can be moved.
+Alleen map- en zoekvensters kunnen worden verplaatst.
 
-only terminal windows move
-alleen terminalvensters verplaatsen
+Only terminal windows can be moved.
+Alleen terminalvensters kunnen worden verplaatst.
 
 op added “{}” to {}.
 op heeft ‘{}’ toegevoegd aan {}.
@@ -23028,6 +23073,9 @@ the last {n} seconds
 one: de afgelopen {n} seconde
 other: de afgelopen {n} seconden
 
+the login service didn’t answer in time
+de aanmeldservice antwoordde niet op tijd
+
 the newest {}
 de nieuwste {}
 
@@ -23384,9 +23432,9 @@ other: {n} SSH-sleutels
 one: {n} scherm geselecteerd
 other: {n} schermen geselecteerd
 
-{n} Token Pool accounts can’t serve
-one: {n} account in de Token Pool is niet bruikbaar
-other: {n} accounts in de Token Pool zijn niet bruikbaar
+{n} Token Manager accounts can’t serve
+one: {n} account in de Token Manager is niet bruikbaar
+other: {n} accounts in de Token Manager zijn niet bruikbaar
 
 {n} account programs
 one: {n} accountprogramma
@@ -24375,8 +24423,8 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 {} has had this since {}.
 {} heeft dit sinds {}.
 
-{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.
-{} heeft nog geen eigen Token Pool. Installeren zet er daar een neer; zijn accounts zijn van hemzelf.
+{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
+{} heeft nog geen eigen Token Manager. Installeren zet er daar een neer; zijn accounts zijn van hemzelf.
 
 {} has no releases for {}.
 {} heeft geen versies voor {}.
@@ -24495,6 +24543,15 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 {} is back to its own sign-in from its next request.
 {} gebruikt vanaf het volgende verzoek weer de eigen aanmelding.
 
+{} is back to its own sign-in from its next start.
+{} gebruikt vanaf de volgende start weer de eigen aanmelding.
+
+{} is back to its own sign-in now (its service restarted).
+{} gebruikt nu weer de eigen aanmelding (dienst herstart).
+
+{} is back to its own sign-in now.
+{} gebruikt nu weer de eigen aanmelding.
+
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 {} wordt geïnstalleerd ({}, {}%). Olo schakelt na afloop over. Uw vensters blijven open.
 
@@ -24537,8 +24594,14 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 {} is no longer in this project: nothing can be sent to it.
 {} hoort niet meer bij dit project: er kan niets naartoe gestuurd worden.
 
-{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
-{} heeft geen quotum meer, en de Token Pool heeft geen ander account van die soort om het over te nemen: voeg er een toe (‘{}’).
+{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
+{} heeft geen quotum meer, en de Token Manager heeft geen ander account van die soort om het over te nemen: voeg er een toe (‘{}’).
+
+{} is preventing it
+{} verhindert dit
+
+{} is preventing it ({})
+{} verhindert dit ({})
 
 {} is protected by a password.
 {} is met een wachtwoord beveiligd.
@@ -24564,11 +24627,14 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 {} is running: these take effect at its next start.
 {} draait: dit gaat in bij de volgende start.
 
+{} is signed in again.
+{} is weer aangemeld.
+
 {} is signed in again; {} still isn’t.
 {} is weer aangemeld; {} nog niet.
 
-{} is signed out of the Token Pool: sign in to it again ({}).
-{} is afgemeld bij de Token Pool: meld het opnieuw aan (‘{}’).
+{} is signed out of Token Manager: sign in to it again ({}).
+{} is afgemeld bij de Token Manager: meld het opnieuw aan (‘{}’).
 
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 De automatische modus heeft {} gestopt: een bericht laat het niet verdergaan. Typ je akkoord in zijn terminal.
@@ -24690,8 +24756,14 @@ Het quotum voor {} is bij alle accounts op
 {} items in it, {} unpacked
 {} onderdelen, {} uitgepakt
 
-{} joined the pool; {} still isn’t signed in.
-{} is aan de pool toegevoegd; {} is nog steeds niet aangemeld.
+{} joined Token Manager.
+{} is aan Token Manager toegevoegd.
+
+{} joined Token Manager; {} still isn’t signed in.
+{} is aan Token Manager toegevoegd; {} is nog steeds niet aangemeld.
+
+{} joined. Quit agy now.
+{} toegevoegd. Sluit agy nu af.
 
 {} keeps its mail at {}. These are that provider’s servers.
 {} houdt zijn mail bij {}. Dit zijn de servers van die provider.
@@ -24723,8 +24795,8 @@ minimaal {}, nu {}
 {} left
 nog {}
 
-{} left the pool.
-{} heeft de pool verlaten.
+{} left Token Manager.
+{} heeft Token Manager verlaten.
 
 {} likely from {}
 {} waarschijnlijk vanaf {}
@@ -25002,11 +25074,14 @@ nog {}
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {} toont een certificaat dat je systeem niet vertrouwt. Vertrouw het alleen als je weet dat het certificaat bij deze server hoort, bijvoorbeeld omdat je de server zelf beheert.
 
-{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
-{} meldt zich aan via de Token Pool, die geen {}-account heeft: voeg er een toe (‘{}’) of kies ‘Eigen aanmelding’.
+{} signed in. Quit agy now.
+{} aangemeld. Sluit agy nu af.
 
-{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
-{} meldt zich aan via de Token Pool, waarvan alle {}-accounts gepauzeerd zijn: zet er een aan (‘{}’) of kies ‘Eigen aanmelding’.
+{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.
+{} meldt zich aan via de Token Manager, die geen {}-account heeft: voeg er een toe (‘{}’) of kies ‘Eigen aanmelding’.
+
+{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
+{} meldt zich aan via de Token Manager, waarvan alle {}-accounts gepauzeerd zijn: zet er een aan (‘{}’) of kies ‘Eigen aanmelding’.
 
 {} signs in with:
 {} meldt zich aan met:
@@ -25116,23 +25191,29 @@ meestal {}, {} op het 99e percentiel, langste {} ({} metingen in de afgelopen mi
 {} upload names are already taken.
 {} namen in deze upload zijn al in gebruik.
 
-{} used its own sign-in. It was paused in Token Pool.
-{} gebruikte de eigen aanmelding. Het gebruik van de Token Pool was hiervoor gepauzeerd.
+{} used its own sign-in. It was paused in Token Manager.
+{} gebruikte de eigen aanmelding. Het gebruik van de Token Manager was hiervoor gepauzeerd.
 
 {} used its own sign-in. Its accounts were on {}.
 {} gebruikte de eigen aanmelding. De bijbehorende accounts stonden op {}.
 
-{} used its own sign-in. Token Pool had no account for it.
-{} gebruikte de eigen aanmelding. De Token Pool had geen account voor deze client.
+{} used its own sign-in. Token Manager had no account for it.
+{} gebruikte de eigen aanmelding. De Token Manager had geen account voor deze client.
 
-{} used its own sign-in. Token Pool was off.
-{} gebruikte de eigen aanmelding. De Token Pool stond uit.
+{} used its own sign-in. Token Manager was off.
+{} gebruikte de eigen aanmelding. De Token Manager stond uit.
 
-{} uses the Token Pool from its next request.
-{} gebruikt de Token Pool vanaf zijn volgende verzoek.
+{} uses Token Manager from its next request.
+{} gebruikt de Token Manager vanaf zijn volgende verzoek.
 
-{} uses the pool from its next request.
-{} gebruikt de pool vanaf het volgende verzoek.
+{} uses Token Manager from its next start.
+{} gebruikt de Token Manager vanaf de volgende start.
+
+{} uses Token Manager now (its service restarted).
+{} gebruikt nu de Token Manager (dienst herstart).
+
+{} uses Token Manager now.
+{} gebruikt nu de Token Manager.
 
 {} waiting in {}
 {} in afwachting in {}
@@ -25218,8 +25299,8 @@ meestal {}, {} op het 99e percentiel, langste {} ({} metingen in de afgelopen mi
 {}, {} there
 {}, {} plaatselijke tijd
 
-{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
-{} {}. Tot het leesbaar is, wijzigt de pool de instellingen van geen enkele client, zet er geen terug en bedient elke client, ook wat is uitgeschakeld.
+{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
+{} {}. Tot het leesbaar is, wijzigt Token Manager de instellingen van geen enkele client, zet er geen terug en bedient elke client, ook wat is uitgeschakeld.
 
 {} µs a report typically, the longest {} µs
 doorgaans {} µs per meting, langste {} µs
@@ -25428,8 +25509,8 @@ quotum {1} van {0}
 {}. Try again in a moment.
 {}. Probeer het zo meteen opnieuw.
 
-{}. Until then Token Pool asks {} to wait.
-{}. Tot die tijd vraagt Token Pool {} te wachten.
+{}. Until then Token Manager asks {} to wait.
+{}. Tot die tijd vraagt Token Manager {} te wachten.
 
 {}: 1 application. Click to show it.
 {}: 1 app. Klik om die te tonen.
@@ -25542,11 +25623,11 @@ Prestatiebereik {}–{}%
 {}’s Screens Can’t Be Reached
 De schermen van {} zijn onbereikbaar
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here.
-De Token Pool van {} is van een oudere Olo. Werk hem bij om hem hier te zien en te beheren.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here.
+De Token Manager van {} is van een oudere Olo. Werk hem bij om hem hier te zien en te beheren.
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
-De Token Pool van {} is van een oudere Olo. Werk hem bij om hem hier te zien en te beheren: zijn accounts blijven, en niets wat hij beantwoordt wordt afgebroken.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+De Token Manager van {} is van een oudere Olo. Werk hem bij om hem hier te zien en te beheren: zijn accounts blijven, en niets wat hij beantwoordt wordt afgebroken.
 
 {}’s certificate isn’t one your system trusts.
 Je systeem vertrouwt het certificaat van {} niet.
@@ -27128,8 +27209,8 @@ MCP-servers van het account
 the section “{}” of “{}”
 ‘{}’ in ‘{}’
 
-use of the Token Pool
-Token Pool gebruiken
+use of Token Manager
+Token Manager gebruiken
 
 {n} sections
 one: {n} sectie
@@ -27543,11 +27624,11 @@ Hier staan alleen de nieuwste berichten van elk postvak. Zoek oudere berichten o
 {} cannot start because pool.accounts is missing. Restore the file from backup.
 {} kan niet starten omdat pool.accounts ontbreekt. Zet het bestand terug uit de reservekopie.
 
-{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
-{} kan niet starten omdat de pool de toewijzingen niet kan lezen. Zet het bestand met de toewijzingen en de sleutel terug uit de reservekopie.
+{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.
+{} kan niet starten omdat Token Manager de toewijzingen niet kan lezen. Zet het bestand met de toewijzingen en de sleutel terug uit de reservekopie.
 
-{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
-{} kan niet starten omdat deze pool de toewijzingen niet herkent. Installeer de bijbehorende versie van Olo.
+{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.
+{} kan niet starten omdat deze Token Manager de toewijzingen niet herkent. Installeer de bijbehorende versie van Olo.
 
 {} cannot start because an account change is unfinished. Resume the change in Providers.
 {} kan niet starten omdat een accountwijziging nog niet is voltooid. Hervat de wijziging bij Aanbieders.
@@ -27730,11 +27811,11 @@ Wifi-routers
 {} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
 {} kan niet starten omdat deze dienst geen Account Pool-agenten kan starten. Werk Olo Agent Armada op de host bij.
 
-{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
-{} kan niet starten omdat de pooldienst de toewijzing niet kan bevestigen. Start de pooldienst opnieuw.
+{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.
+{} kan niet starten omdat Token Manager op de host de toewijzing niet kan bevestigen. Start hem opnieuw.
 
-{} cannot start because the pool host cannot report ownership. Update the pool host.
-{} kan niet starten omdat de pooldienst de toewijzing niet kan doorgeven. Werk de pooldienst bij.
+{} cannot start because Token Manager on the host cannot report ownership. Update it.
+{} kan niet starten omdat Token Manager op de host de toewijzing niet kan doorgeven. Werk hem bij.
 
 Restore pool.accounts
 Herstel pool.accounts
@@ -27763,11 +27844,8 @@ Statusregel herstellen
 Update Armada for Account Pool
 Werk Armada bij voor Account Pool
 
-Pool offline. Restart it.
-Pool offline. Herstart de pool.
-
-Update the pool host
-Werk de pooldienst bij
+Token Manager is offline. Restart it.
+Token Manager is offline. Start hem opnieuw.
 
 Passwords couldn’t reopen the vault after the update.
 Passwords kon de kluis na de update niet opnieuw openen.
@@ -27808,8 +27886,8 @@ Kan poort niet openen
 {} stopped forwarding port {} for {}.
 {} is gestopt met het doorsturen van poort {} voor {}.
 
-Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
-Kies een poort van 1024 tot 65535 die SSH, Armada en Token Pool niet gebruiken.
+Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use.
+Kies een poort van 1024 tot 65535 die SSH, Armada en Token Manager niet gebruiken.
 
 This project already forwards that port to that person.
 Dit project stuurt die poort al door voor die persoon.
@@ -30717,6 +30795,15 @@ Browser en diensten
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser vraagt waar u elk bestand wilt bewaren. Het bestandsvenster opent in Downloads.
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Sluit de privévensters en de vensters van de andere profielen om Browser te verplaatsen.
+
+Browser can be moved once its private windows are closed.
+Sluit de privévensters om Browser te verplaatsen.
+
+Browser can be moved once the windows of its other profiles are closed.
+Sluit de vensters van de andere profielen om Browser te verplaatsen.
+
 Browser cancelled the request because the window was not visible.
 Browser heeft het verzoek geannuleerd omdat het venster niet zichtbaar was.
 
@@ -30924,6 +31011,15 @@ DNS {} · Verbinden {} · Wachten {} · Ontvangen {} ms
 DOM
 DOM
 
+Dark Pages
+Donkere pagina’s
+
+Darken light pages when the desktop is dark
+Lichte pagina’s donker maken als het bureaublad donker is
+
+Darken This Site
+Deze site donker maken
+
 Default camera
 Standaardcamera
 
@@ -31022,6 +31118,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 Hoge resolutie · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+Als een site er na het donker maken niet goed uitziet, schakelt u ‘Deze site donker maken’ uit in het menu Weergave van Browser. De site verschijnt in deze lijst.
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Als een pagina meer geheugen gebruikt, stopt Browser de pagina. U kunt de pagina opnieuw laden. Ook bij de hoogste limiet blijft er ruimte voor andere apps.
@@ -31122,6 +31221,9 @@ Geen renderproces
 No saved account has a one-time code for this site.
 Geen bewaard account heeft een eenmalige code voor deze site.
 
+No sites yet.
+Nog geen sites.
+
 Node
 Knooppunt
 
@@ -31208,6 +31310,9 @@ Pagina niet beschikbaar
 
 Pages
 Pagina’s
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+Pagina’s met een eigen donkere versie gebruiken die. Browser maakt de andere pagina’s donker en laat foto’s en video’s ongemoeid.
 
 Parent
 Bovenliggend
@@ -31448,6 +31553,9 @@ Inloggen met passkey ({})
 
 Site Permissions
 Sitemachtigingen
+
+Sites left as they are
+Ongewijzigde sites
 
 Sleep Tab
 Tabblad laten slapen
@@ -32147,8 +32255,8 @@ Overdracht ontbreekt
 Pinned account
 Vastgezet account
 
-Pool disabled for this agent
-Groep uitgeschakeld voor deze agent
+Token Manager is off for this agent
+Token Manager staat uit voor deze agent
 
 Check program settings and API keys
 Controleer de programma-instellingen en API-sleutels
@@ -33111,8 +33219,8 @@ Olo verwijdert eerst de oudste beelden en acties.
 Olo tells you when it fills a matching code and asks if the match is uncertain.
 Olo meldt wanneer het een passende code invult en vraagt bij twijfel om bevestiging.
 
-Olo uses the Codex accounts in Token Pool order.
-Olo gebruikt de Codex-accounts in de volgorde van Token Pool.
+Olo uses the Codex accounts in Token Manager’s order.
+Olo gebruikt de Codex-accounts in de volgorde van Token Manager.
 
 Other tasks
 Andere taken
@@ -34885,3 +34993,806 @@ Van project wisselen…
 
 Status Views
 Statusweergaven
+
+{n} bytes
+one: {n} byte
+other: {n} bytes
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+De kernelmodule van Olo (olo_gpu_pages) is actief. Het grafische stuurprogramma van Intel (xe) gebruikt vrije blokken van 2 MB of anders kleinere blokken. Geen enkel programma hoeft te wachten om te tekenen. Sinds het laden heeft het stuurprogramma eenmaal een groot blok aangevraagd zonder ooit te wachten.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+De kernelmodule van Olo (olo_gpu_pages) is actief. Het grafische stuurprogramma van Intel (xe) gebruikt vrije blokken van 2 MB of anders kleinere blokken. Geen enkel programma hoeft te wachten om te tekenen. Sinds het laden heeft het stuurprogramma eenmaal een groot blok aangevraagd zonder ooit te wachten. De module is handmatig geladen en is bij de volgende start niet meer actief.
+
+{} of {n} items
+one: {} van {n} onderdeel
+other: {} van {n} onderdelen
+
+Broken Link
+Verbroken koppeling
+
+Downloading, {}
+Wordt gedownload, {}
+
+Executable
+Uitvoerbaar bestand
+
+File Archive
+Archief
+
+File Downloading
+Wordt gedownload
+
+Loading… {}
+Laden… {}
+
+Olo Settings Backup
+Back-up van Olo-instellingen
+
+PDF Document
+PDF-document
+
+Spreadsheet
+Spreadsheet
+
+Word Document
+Word-document
+
+{} free
+{} vrij
+
+About Olo Agent Armada
+Over Olo Agent Armada
+
+Active Projects Only
+Alleen actieve projecten
+
+Advanced
+Geavanceerd
+
+Back in Folder
+Terug in map
+
+Change Harness or Model
+Programma of model wijzigen
+
+Choose Attachment to Remove
+Te verwijderen bijlage kiezen
+
+Choose Attachment to Remove…
+Te verwijderen bijlage kiezen…
+
+Choose Host
+Host kiezen
+
+Choose Host…
+Host kiezen…
+
+Choose Leads
+Leiders kiezen
+
+Collapse Needs You
+Verzoeken samenvouwen
+
+Collapse Group
+Groep samenvouwen
+
+Colors…
+Kleuren…
+
+Effort…
+Inspanning…
+
+Expand Needs You
+Verzoeken uitvouwen
+
+Expand or Collapse Needs You
+Verzoeken uit- of samenvouwen
+
+Filter History
+Geschiedenis filteren
+
+Filter Options
+Filteropties
+
+Filter Options…
+Filteropties…
+
+Find Agents
+Agents zoeken
+
+Focus Agent Tree
+Focus op agentenboom zetten
+
+Focus Main View
+Focus op hoofdweergave zetten
+
+Forward in Folder
+Vooruit in map
+
+Import from Passwords
+Importeren uit Passwords
+
+Load Earlier Runs
+Eerdere uitvoeringen laden
+
+New Terminal in Folder
+Nieuwe terminal in map
+
+New…
+Nieuw…
+
+Next Lead
+Volgende leider
+
+Open Screen
+Scherm openen
+
+Play or Pause
+Afspelen of pauzeren
+
+Previous Lead
+Vorige leider
+
+Project Folder
+Projectmap
+
+Refresh Folder
+Map verversen
+
+Search History
+Geschiedenis doorzoeken
+
+Section 1
+Onderdeel 1
+
+Section 2
+Onderdeel 2
+
+Section 3
+Onderdeel 3
+
+Section 4
+Onderdeel 4
+
+Send Key…
+Toets sturen…
+
+Set Up New Host
+Nieuwe host instellen
+
+Set Up This Host Again
+Deze host opnieuw instellen
+
+Show All Runs
+Alle uitvoeringen tonen
+
+Show or Hide Runs
+Uitvoeringen tonen of verbergen
+
+Stop Auto Answer
+Automatisch antwoorden stoppen
+
+Switch Project
+Van project wisselen
+
+Waiting on You
+Wacht op u
+
+Who’s Here…
+Wie is er…
+
+With Open Requests
+Met open verzoeken
+
+Clear Agent Filters
+Agentfilters wissen
+
+Clear History Filters
+Geschiedenisfilters wissen
+
+Clear Job Filters
+Jobfilters wissen
+
+Clear Screen Filters
+Schermfilters wissen
+
+Show Stopped Agents
+Gestopte agents tonen
+
+Show Stopped Screens
+Gestopte schermen tonen
+
+Show Available Runs
+Beschikbare uitvoeringen tonen
+
+Playback Speed…
+Afspeelsnelheid…
+
+Search History…
+Geschiedenis doorzoeken…
+
+Filter History…
+Geschiedenis filteren…
+
+Agent Screens isn’t installed.
+Agentschermen is niet geïnstalleerd.
+
+Couldn’t move to an agent screen
+Verplaatsen naar een agentscherm is mislukt
+
+Group All Windows
+Alle vensters groeperen
+
+Ungroup All Windows
+Groepering van alle vensters opheffen
+
+{} couldn’t find that window.
+{} kon dat venster niet vinden.
+
+{} can’t move one window on its own. Move all its windows together.
+{} kan geen los venster verplaatsen. Verplaats alle vensters tegelijk.
+
+A copy of {} couldn’t start on the other screen.
+Er kon geen kopie van {} worden gestart op het andere scherm.
+
+{} stays on this desktop.
+{} blijft op dit bureaublad.
+
+{} stays on this desktop. Move its windows one at a time.
+{} blijft op dit bureaublad. Verplaats de vensters een voor een.
+
+{} couldn’t restart on the other screen.
+{} kon niet opnieuw worden gestart op het andere scherm.
+
+This app
+Deze app
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} kan zo niet worden verplaatst. Sluit de app af en open deze opnieuw via Deskbar.
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} reageerde niet. Probeer het opnieuw of sluit de app af en open deze opnieuw.
+
+Agent Screens couldn’t tell which app that window belongs to.
+Agentschermen kon niet vaststellen bij welke app dat venster hoort.
+
+{} refused the move and gave no reason.
+{} heeft de verplaatsing zonder opgave van reden geweigerd.
+
+{} needs a restart. After that you can move the window on its own.
+{} moet opnieuw starten. Daarna kunt u het venster apart verplaatsen.
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} is naar het agentscherm gestuurd maar heeft daar nog geen venster geopend.
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} is naar het bureaublad gestuurd maar heeft daar nog geen venster geopend.
+
+Some windows stayed on the agent screen.
+Sommige vensters zijn op het agentscherm gebleven.
+
+The windows couldn’t be moved.
+De vensters konden niet worden verplaatst.
+
+Account Details
+Accountgegevens
+
+Actions…
+Acties…
+
+Archive or Unarchive Activity
+Activiteit archiveren of dearchiveren
+
+Archive or Unarchive Jobs
+Jobs archiveren of dearchiveren
+
+Choose Fleet Destination
+Vlootbestemming kiezen
+
+Choose Fleet Destination…
+Vlootbestemming kiezen…
+
+Collapse or Expand Pin
+Pin samen- of uitvouwen
+
+Copy Block
+Blok kopiëren
+
+Focus Menu Bar
+Focus op menubalk zetten
+
+Focus Pin Controls
+Focus op pinbediening zetten
+
+Install Token Manager
+Token Manager installeren
+
+Install or Customize Program
+Programma installeren of aanpassen
+
+Its Own Sign-In
+Eigen aanmelding
+
+Open Activity File
+Activiteitsbestand openen
+
+Open Picture
+Afbeelding openen
+
+Open Pin File
+Pinbestand openen
+
+Open Selected Activity
+Geselecteerde activiteit openen
+
+Program…
+Programma…
+
+Remove Files…
+Bestanden verwijderen…
+
+Review Notice
+Melding bekijken
+
+Review Notice…
+Melding bekijken…
+
+Save Activity File
+Activiteitsbestand opslaan
+
+Save All Activity Files
+Alle activiteitsbestanden opslaan
+
+Save All Pin Files
+Alle pinbestanden opslaan
+
+Save Log As
+Log bewaren als
+
+Save Pin File
+Pinbestand opslaan
+
+Scope…
+Bereik…
+
+Share Until Tomorrow
+Tot morgen delen
+
+Share Until…
+Delen tot…
+
+Share for 1 Hour
+1 uur delen
+
+Share for 15 Minutes
+15 minuten delen
+
+Share for 4 Hours
+4 uur delen
+
+Share…
+Delen…
+
+Show Activity File in Folder
+Activiteitsbestand in map tonen
+
+Show Holder
+Houder tonen
+
+Show Output
+Uitvoer tonen
+
+Show Pin File in Folder
+Pinbestand in map tonen
+
+Show Selected Items
+Geselecteerde onderdelen tonen
+
+Sign In to Program
+Aanmelden bij programma
+
+Sign-In Mode
+Aanmeldmodus
+
+Sign-In Mode…
+Aanmeldmodus…
+
+Sort by Column
+Sorteren op kolom
+
+Sort by Column…
+Sorteren op kolom…
+
+Start Token Manager
+Token Manager starten
+
+Stop Forwarding
+Doorsturen stoppen
+
+Stop Installing
+Installatie stoppen
+
+Try Installing Again…
+Installatie opnieuw proberen…
+
+Retry Account Change
+Opnieuw proberen van account te wisselen
+
+Collapse Pin
+Pin samenvouwen
+
+Expand Pin
+Pin uitvouwen
+
+Collapse Section
+Onderdeel samenvouwen
+
+Expand Section
+Onderdeel uitvouwen
+
+Save All Files
+Alle bestanden opslaan
+
+Open File
+Bestand openen
+
+Show File in Folder
+Bestand in map tonen
+
+Account Details…
+Accountgegevens…
+
+Stop Agents and Jobs…
+Agents en jobs stoppen…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+De instellingen- en statusmap van Olo zijn dezelfde plek ({}), zodat Back-up hun bestanden niet uit elkaar kan houden. Er zijn geen bestanden gelezen of geschreven.
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+De instellingen- en statusmap van Olo overlappen elkaar ({} ligt in {}), zodat Back-up hun bestanden niet uit elkaar kan houden. Er zijn geen bestanden gelezen of geschreven.
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+Twee paden leiden naar hetzelfde beveiligde bestand of dezelfde beveiligde map ({} is hetzelfde als {}), zodat Back-up ze niet uit elkaar kan houden. Er is niets geschreven.
+
+“{}” can’t be saved here with its styles.
+‘{}’ kan hier niet met zijn stijlen worden opgeslagen.
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+Deze schijf kan de lettertypen, kleuren en afbeeldingen van het document niet bewaren, dus er is niets opgeslagen. Kies Bestand ▸ Exporteren voor een indeling zoals OpenDocument om ze te behouden, of sla het document op een andere schijf op.
+
+The styles of “{}” couldn’t be read.
+De stijlen van ‘{}’ konden niet worden gelezen.
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+Ze zijn onvolledig of beschadigd, dus het document wordt als platte tekst getoond en kan hier niet worden gewijzigd. Kies Bestand ▸ Opslaan als… en sla een kopie op om eraan te werken.
+
+Styles unreadable
+Stijlen onleesbaar
+
+Browser couldn’t save the change for this site.
+Browser kon de wijziging voor deze site niet opslaan.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser is de sitelijst nog aan het wijzigen. De site blijft in de lijst. Probeer het zo meteen opnieuw.
+
+Preferences couldn’t remove this site.
+Voorkeuren kon deze site niet verwijderen.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+Voorkeuren of een andere kopie van Browser is de sitelijst nog aan het wijzigen. De site blijft ongewijzigd. Probeer het zo meteen opnieuw.
+
+The site list couldn’t be written to disk. The site stays as it was.
+De sitelijst kon niet naar schijf worden geschreven. De site blijft ongewijzigd.
+
+The site list couldn’t be written to disk. The site stays in the list.
+De sitelijst kon niet naar schijf worden geschreven. De site blijft in de lijst.
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Back-up kon niet eerst een kopie van ‘{}’ opslaan. Er is niets gewijzigd, omdat de import niet ongedaan kon worden gemaakt.
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+Aanmeldsleutelbos: de eigen bestanden ervan uit deze back-up zijn niet geïmporteerd, dus de aanmeldsleutelbos van deze computer blijft ongewijzigd. Back-ups met wachtwoordbeveiliging blijven Olo’s eigen wachtwoorden en logins via de sleutelbos importeren.
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: Back-up kon niet eerst een kopie uit de aanmeldsleutelbos opslaan. Er is niets gewijzigd, omdat de import niet ongedaan kon worden gemaakt.
+
+Another import is already running. Wait for it to finish, then try again.
+Er is al een andere import bezig. Wacht tot die klaar is en probeer het dan opnieuw.
+
+Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Token Manager: Back-up kan het vervangen van de sleutel van deze computer niet ongedaan maken zonder ten minste één lokaal bestand ervan hier. Er is niets gewijzigd. Zet eerst de lokale bestanden terug of laat Token Manager uitgevinkt.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: schrijven naar de aanmeldsleutelbos is mislukt en Back-up kon niet controleren of de waarde is gewijzigd. Importeer ‘{}’ om terug te zetten wat er eerder stond.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: schrijven naar de aanmeldsleutelbos is mislukt en Back-up kon niet controleren of de waarde is opgeslagen. Importeer de back-up opnieuw zodra de aanmeldsleutelbos reageert.
+
+Tokens
+Tokens
+
+Token Manager: left as it is here.
+Token Manager: lokaal behouden.
+
+Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).
+Token Manager: lokaal behouden omdat de sleutel niet in de aanmeldsleutelbos kon worden opgeslagen ({}).
+
+Token Manager: “{}” couldn’t be written: {}
+Token Manager: ‘{}’ schrijven mislukt: {}
+
+Token Manager: “{}” couldn’t be taken away: {}
+Token Manager: ‘{}’ verwijderen mislukt: {}
+
+This sign-in belongs to Token Manager and won’t disturb your other sessions.
+Deze aanmelding hoort bij Token Manager en verstoort uw andere sessies niet.
+
+This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+Deze aanmelding hoort bij Token Manager op {} en verstoort uw andere sessies niet.
+
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit was het document nog aan het lezen of opslaan, dus de kopie is niet opgeslagen.
+
+The document closed before the copy could be saved.
+Het document is gesloten voordat de kopie kon worden opgeslagen.
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+Het bestand van het document kon niet worden gelezen, dus de kopie is niet opgeslagen.
+
+The document’s file couldn’t be read, so nothing was exported.
+Het bestand van het document kon niet worden gelezen, dus er is niets geëxporteerd.
+
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit was het document nog aan het lezen of het venster is gesloten, dus er is niets geëxporteerd.
+
+Import stopped part-way
+Importeren halverwege gestopt
+
+Import stopped part-way.
+Importeren halverwege gestopt.
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+De sleutel van Token Manager in de aanmeldsleutelbos is gewijzigd terwijl Back-up de bestanden van Token Manager schreef.
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+De sleutel van Token Manager ontbrak in de aanmeldsleutelbos nadat Back-up de bestanden van Token Manager had geschreven.
+
+Token Manager’s accounts here are the backup’s.
+De accounts van Token Manager hier komen uit de back-up.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+De Antigravity-accounts en de keuze ‘Nooit gebruikstegoed gebruiken’ van Token Manager hier komen uit de back-up.
+
+Token Manager’s key in the login keyring here is the backup’s.
+De sleutel van Token Manager in de aanmeldsleutelbos hier komt uit de back-up.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+De accounts, de Antigravity-accounts en de keuze ‘Nooit gebruikstegoed gebruiken’ van Token Manager hier komen uit de back-up.
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+De accounts van Token Manager en de sleutel in de aanmeldsleutelbos hier komen uit de back-up.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+De Antigravity-accounts, de keuze ‘Nooit gebruikstegoed gebruiken’ en de sleutel van Token Manager in de aanmeldsleutelbos hier komen uit de back-up.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+De accounts, de Antigravity-accounts, de keuze ‘Nooit gebruikstegoed gebruiken’ en de sleutel van Token Manager in de aanmeldsleutelbos hier komen uit de back-up.
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+Back-up kon niet bevestigen of de sleutel van Token Manager is opgeslagen.
+
+Token Manager’s accounts aren’t here, and the backup has none.
+De accounts van Token Manager zijn hier niet, en de back-up heeft er geen.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+De Antigravity-accounts en de keuze ‘Nooit gebruikstegoed gebruiken’ van Token Manager zijn hier niet, en de back-up heeft er geen.
+
+Token Manager’s accounts are missing.
+De accounts van Token Manager ontbreken.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+De Antigravity-accounts en de keuze ‘Nooit gebruikstegoed gebruiken’ van Token Manager ontbreken.
+
+Token Manager’s key is missing from the login keyring.
+De sleutel van Token Manager ontbreekt in de aanmeldsleutelbos.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+De accounts, de Antigravity-accounts en de keuze ‘Nooit gebruikstegoed gebruiken’ van Token Manager ontbreken.
+
+Token Manager’s accounts and its key in the login keyring are missing.
+De accounts van Token Manager en de sleutel in de aanmeldsleutelbos ontbreken.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+De Antigravity-accounts, de keuze ‘Nooit gebruikstegoed gebruiken’ en de sleutel van Token Manager in de aanmeldsleutelbos ontbreken.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+De accounts, de Antigravity-accounts, de keuze ‘Nooit gebruikstegoed gebruiken’ en de sleutel van Token Manager in de aanmeldsleutelbos ontbreken.
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+Back-up zag bij de accounts van Token Manager een waarde die noch van deze computer noch uit de back-up is, en heeft ze ongewijzigd gelaten.
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+Back-up zag bij de Antigravity-accounts en de keuze ‘Nooit gebruikstegoed gebruiken’ van Token Manager een waarde die noch van deze computer noch uit de back-up is, en heeft ze ongewijzigd gelaten.
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+Back-up zag bij de sleutel van Token Manager in de aanmeldsleutelbos een waarde die noch van deze computer noch uit de back-up is, en heeft die ongewijzigd gelaten.
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+Back-up zag bij de accounts, de Antigravity-accounts en de keuze ‘Nooit gebruikstegoed gebruiken’ van Token Manager een waarde die noch van deze computer noch uit de back-up is, en heeft ze ongewijzigd gelaten.
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+Back-up zag bij de accounts van Token Manager en de sleutel in de aanmeldsleutelbos een waarde die noch van deze computer noch uit de back-up is, en heeft ze ongewijzigd gelaten.
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+Back-up zag bij de Antigravity-accounts, de keuze ‘Nooit gebruikstegoed gebruiken’ en de sleutel van Token Manager in de aanmeldsleutelbos een waarde die noch van deze computer noch uit de back-up is, en heeft ze ongewijzigd gelaten.
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+Back-up zag bij de accounts, de Antigravity-accounts, de keuze ‘Nooit gebruikstegoed gebruiken’ en de sleutel van Token Manager in de aanmeldsleutelbos een waarde die noch van deze computer noch uit de back-up is, en heeft ze ongewijzigd gelaten.
+
+Backup couldn’t check Token Manager’s accounts.
+Back-up kon de accounts van Token Manager niet controleren.
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+Back-up kon de Antigravity-accounts en de keuze ‘Nooit gebruikstegoed gebruiken’ van Token Manager niet controleren.
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+Back-up kon de sleutel van Token Manager in de aanmeldsleutelbos niet controleren.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+Back-up kon de accounts, de Antigravity-accounts en de keuze ‘Nooit gebruikstegoed gebruiken’ van Token Manager niet controleren.
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+Back-up kon de accounts van Token Manager en de sleutel in de aanmeldsleutelbos niet controleren.
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+Back-up kon de Antigravity-accounts, de keuze ‘Nooit gebruikstegoed gebruiken’ en de sleutel van Token Manager in de aanmeldsleutelbos niet controleren.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+Back-up kon de accounts, de Antigravity-accounts, de keuze ‘Nooit gebruikstegoed gebruiken’ en de sleutel van Token Manager in de aanmeldsleutelbos niet controleren.
+
+The rest of Token Manager is as it was.
+De rest van Token Manager is zoals het was.
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager kan geen accounts openen met een sleutel uit een andere set.
+
+Token Manager’s saved Antigravity accounts came in paused.
+De opgeslagen Antigravity-accounts van Token Manager zijn gepauzeerd geïmporteerd.
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager pauzeert zijn accounts wanneer het ze de volgende keer opent. Schakel ze in Token Manager in.
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager pauzeert zijn opgeslagen Antigravity-accounts wanneer het ze de volgende keer opent.
+
+1 of the backup’s files was already written here.
+1 bestand uit de back-up is hier al geschreven.
+
+{} of the backup’s files were already written here.
+{} bestanden uit de back-up zijn hier al geschreven.
+
+It was new here.
+Dat bestand was hier nieuw.
+
+All of them were new here.
+Ze waren hier allemaal nieuw.
+
+1 of them was new here.
+1 daarvan was hier nieuw.
+
+{} of them were new here.
+{} daarvan waren hier nieuw.
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+De bureaubladinstellingen uit de back-up staan op schijf, en het actieve bureaublad kan zijn eigen instellingen eroverheen opslaan.
+
+A backup made before the import is saved in “{}”.
+Een back-up van vóór het importeren is opgeslagen in ‘{}’.
+
+Import it to put Token Manager back as it was.
+Importeer dat bestand om Token Manager terug te zetten zoals het was.
+
+Import it to put back the file that was replaced.
+Importeer dat bestand om het vervangen bestand terug te zetten.
+
+Import it to put back the {} files that were replaced.
+Importeer dat bestand om de {} vervangen bestanden terug te zetten.
+
+Import it to put back Token Manager and the file that was replaced.
+Importeer dat bestand om Token Manager en het vervangen bestand terug te zetten.
+
+Import it to put back Token Manager and the {} files that were replaced.
+Importeer dat bestand om Token Manager en de {} vervangen bestanden terug te zetten.
+
+The file that was new here stays.
+Het bestand dat hier nieuw was, blijft staan.
+
+The files that were new here stay.
+De bestanden die hier nieuw waren, blijven staan.
+
+Import “{}” again once the file can be written.
+Importeer ‘{}’ opnieuw zodra het bestand kan worden geschreven.
+
+Import “{}” again once the file can be removed.
+Importeer ‘{}’ opnieuw zodra het bestand kan worden verwijderd.
+
+Import “{}” again once the login keyring answers.
+Importeer ‘{}’ opnieuw zodra de aanmeldsleutelbos reageert.
+
+Or import “{}” again once the file can be written.
+Of importeer ‘{}’ opnieuw zodra het bestand kan worden geschreven.
+
+Or import “{}” again once the file can be removed.
+Of importeer ‘{}’ opnieuw zodra het bestand kan worden verwijderd.
+
+Or import “{}” again once the login keyring answers.
+Of importeer ‘{}’ opnieuw zodra de aanmeldsleutelbos reageert.
+
+Import “{}” again.
+Importeer ‘{}’ opnieuw.
+
+Or import “{}” again.
+Of importeer ‘{}’ opnieuw.
+
+Backup couldn’t lock Token Manager’s files: {}
+Back-up kon de bestanden van Token Manager niet vergrendelen: {}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager: ‘{}’ is geen gewoon bestand dat Back-up kan lezen.
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+De bestanden van Token Manager zijn gewijzigd terwijl Back-up bezig was. Importeer de back-up opnieuw.
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager: hier ongewijzigd gelaten, omdat de aanmeldsleutelbos bij controle al de sleutel uit de back-up bevatte.
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager: hier ongewijzigd gelaten, omdat de aanmeldsleutelbos bij controle een andere sleutel bevatte.
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager: hier ongewijzigd gelaten, omdat de aanmeldsleutelbos bij controle de eerdere sleutel niet meer bevatte.
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager: hier ongewijzigd gelaten, omdat de aanmeldsleutelbos niet kon worden gelezen.
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+De aanmeldsleutelbos kon niet worden gelezen nadat Back-up de bestanden van Token Manager had geschreven.
+
+The login keyring reported an error while saving Token Manager’s key.
+De aanmeldsleutelbos meldde een fout bij het opslaan van de sleutel van Token Manager.
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+Een actieve Token Manager laadt de volgende keer zijn bestanden opnieuw in plaats van ze op te slaan. Een account dat sinds de laatste opslag is vernieuwd, moet mogelijk opnieuw worden aangemeld.
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+Back-up kon niet controleren of Token Manager zijn accounts pauzeert of vraagt een account opnieuw aan te melden.
+
+Import it to put back Token Manager’s files and key.
+Importeer dat bestand om de bestanden en sleutel van Token Manager terug te zetten.
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager pauzeert zijn accounts mogelijk nog bij het volgende openen. Schakel ze daar weer in.
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager pauzeert zijn opgeslagen Antigravity-accounts mogelijk nog bij het volgende openen.
+
+The login keyring isn’t running.
+De aanmeldsleutelbos draait niet.
+
+The login keyring is locked.
+De aanmeldsleutelbos is vergrendeld.
+
+The login keyring didn’t answer.
+De aanmeldsleutelbos reageerde niet.
+
+There is no login keyring.
+Er is geen aanmeldsleutelbos.
+
+The login keyring reported an error.
+De aanmeldsleutelbos meldde een fout.
+
+Backup couldn’t read your passwords and sign-ins. {}
+Back-up kon uw wachtwoorden en aanmeldgegevens niet lezen. {}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}: kon niet worden opgeslagen. {} Importeer de back-up opnieuw zodra de aanmeldsleutelbos klaar is.

@@ -67,6 +67,20 @@ impl ArmadaApp {
         self.ports.rows.iter().filter(|r| Some(&r.tree_id) == self.active_tree.as_ref())
     }
 
+    pub(super) fn port_actions(&self, menu: Menu) -> Menu {
+        let selected = self.selected_port();
+        let available = selected.and_then(|f| self.ports.addresses.get(&f.id)).is_some_and(Option::is_some);
+        menu.item("Forward Port…", "ports.forward")
+            .enabled(!self.ports.ticket.is_empty() && self.active_tree.is_some())
+            .item("Copy Address", "ports.copy")
+            .enabled(available)
+            .item("Open in Browser", "ports.open")
+            .enabled(available)
+            .separator()
+            .item("Stop Forwarding", "ports.stop")
+            .enabled(selected.is_some())
+    }
+
     fn selected_port(&self) -> Option<&Forward> {
         self.project_ports().find(|f| Some(&f.id) == self.ports.selected.as_ref())
     }
@@ -181,7 +195,8 @@ impl ArmadaApp {
                 .child(Button::new("Copy Address").enabled(available).on_click(cx.msg(Msg::Ports(Action::Copy))))
                 .child(Button::new("Open in Browser").enabled(available).on_click(cx.msg(Msg::Ports(Action::Open))));
         } else {
-            let actions = Menu::new("Actions").item("Open in Browser", "open").enabled(available).item("Copy Address", "copy").enabled(available).item("Stop", "stop").enabled(picked.is_some());
+            let actions =
+                Menu::new("Actions").item("Open in Browser", "open").enabled(available).item("Copy Address", "copy").enabled(available).item("Stop Forwarding", "stop").enabled(picked.is_some());
             let view = cx.view_ref();
             footer = footer.child(Button::new("Actions").id("port-actions").menu().enabled(picked.is_some()).on_click(move |_: &olo_kit::ClickEvent, wcx| {
                 let bounds = wcx.listener_bounds();

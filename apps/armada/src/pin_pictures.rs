@@ -16,7 +16,7 @@
 //! new size has rested [`RESIZE_REST`] (each size by itself), and is made then, if it is
 //! still drawn. A drag makes one a place when it rests, never one a step. A size no place
 //! drew at the last drawing is let go once another of the picture is made. A click opens it
-//! whole in a window of its own ([`PictureWindow`]), decoded for it on a worker.
+//! whole in a window of its own ([`crate::picture_window`]), decoded for it on a worker.
 //!
 //! What the app holds: the bytes of the pictures the shown tree's pins name (the daemon
 //! keeps a project's to 256 MB, twelve a pin), one made picture for each size drawn (a
@@ -30,10 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use olo_armada_proto::files::{FileAnswer, FileAsk, MAX_FILES_HEADER};
-use olo_kit::{
-    Child, Cx, Element, IntoElement as _, ParentElement as _, RenderImage, SharedString, Styled as _, View, WindowOptions, div, metrics as m, px,
-    widgets::{Button, ImageView, image_view, image_view::Rgba},
-};
+use olo_kit::{RenderImage, SharedString, widgets::image_view::Rgba};
 use sha2::Digest as _;
 
 use crate::transport::ArmadaConn;
@@ -401,63 +398,6 @@ pub(crate) fn make(bytes: &[u8], device: (u32, u32)) -> Result<Arc<RenderImage>,
         libc::malloc_trim(0);
     }
     made
-}
-
-/// A pin's picture whole, in a window of its own: fitted to it, or at its actual size.
-pub(crate) struct PictureWindow {
-    image: Child<ImageView>,
-    actual: bool,
-}
-
-#[derive(Clone)]
-pub(crate) enum PictureMsg {
-    Fit,
-    Actual,
-}
-
-impl PictureWindow {
-    /// `decoded`, `title` (its caption, or its file's name), in a window as big as it is
-    /// up to most of the smallest screen.
-    pub(crate) fn open(decoded: Arc<Decoded>, title: String) {
-        let [w, h] = decoded.size;
-        let bar = m::CONTROL_HEIGHT + 2.0 * m::WINDOW_INSET;
-        let k = (960.0 / w as f32).min((640.0 - bar) / h as f32).min(1.0);
-        let (ww, wh) = ((w as f32 * k).max(320.0), (h as f32 * k).max(200.0) + bar);
-        let opts = WindowOptions::new(title.clone(), ww.round(), wh.round()).min_size(320.0, 200.0 + bar).child();
-        olo_kit::open_window(opts, move |cx| {
-            let image = image_view(cx, true);
-            let full = [w as f32, h as f32];
-            image.update(cx, move |v, cx| {
-                v.set_name(title);
-                v.set_picture(decoded, full, cx);
-            });
-            PictureWindow { image, actual: false }
-        });
-    }
-}
-
-impl View for PictureWindow {
-    type Message = PictureMsg;
-
-    fn message(&mut self, msg: PictureMsg, cx: &mut Cx<Self>) {
-        self.actual = matches!(msg, PictureMsg::Actual);
-        let actual = self.actual;
-        self.image.update(cx, move |v, cx| if actual { v.set_scale(1.0, cx) } else { v.zoom(None, cx) });
-        cx.invalidate();
-    }
-
-    fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let buttons = div()
-            .flex()
-            .flex_row()
-            .justify_end()
-            .gap(px(m::SPACING))
-            .p(px(m::WINDOW_INSET))
-            .flex_shrink_0()
-            .child(Button::new("Fit in Window").pushed(!self.actual).on_click(cx.msg(PictureMsg::Fit)))
-            .child(Button::new("Actual Size").pushed(self.actual).on_click(cx.msg(PictureMsg::Actual)));
-        div().size_full().flex().flex_col().child(div().flex_1().min_h_0().w_full().child(&self.image)).child(buttons).into_element()
-    }
 }
 
 /// What a picture block shows of picture `size` pixels `width` points across at most, and

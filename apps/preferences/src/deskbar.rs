@@ -276,9 +276,19 @@ pub fn ui(ui: &mut Ui, st: &mut State, pool: bool) {
 
 fn layout(ui: &mut Ui) {
     let spot = ui.s.deskbar.spot();
+    // The two fields begin on one edge, in every language.
+    let divider = crate::form::divider_for(&["Deskbar:", "Displays:"]);
     ui.ruled_section("Position", |ui| {
         let choices: Vec<_> = Spot::ALL.iter().map(|&s| (s, s.name())).collect();
-        ui.choose("deskbar-place", &choices, &spot, |f| f.label("Deskbar:").width(EDITOR_WIDTH), |s, v| s.deskbar.place = Some(v));
+        ui.choose("deskbar-place", &choices, &spot, |f| f.label("Deskbar:").divider(divider).width(EDITOR_WIDTH), |s, v| s.deskbar.place = Some(v));
+        let main_only = ui.s.deskbar.main_display_only;
+        ui.choose(
+            "deskbar-displays",
+            &[(false, "Every display"), (true, "Main display only")],
+            &main_only,
+            |f| f.label("Displays:").divider(divider).width(EDITOR_WIDTH),
+            |s, v| s.deskbar.main_display_only = v,
+        );
         ui.note("In a corner, windows stop beside it. Along the top or the bottom, it keeps that edge from windows.");
         if !spot.can_fold() {
             ui.note("Deskbar folds only at the top right, where it covers no window.");
@@ -559,7 +569,7 @@ fn editor(ui: &mut Ui, w: &Widget, after: bool, sources: &Sources, mail: &[(Stri
         }
         let mut hues: Vec<(Option<Hue>, &str)> = vec![(None, "Accent")];
         hues.extend(Hue::ALL.iter().map(|h| (Some(*h), h.name())));
-        // (A Token Pool heatmap's cells are coloured by how used each
+        // (A Token Manager heatmap's cells are coloured by how used each
         // quota is, green to red: no colour of its own.)
         let by_use = w.look == Look::Heatmap && matches!(w.measure, Measure::Pool { .. });
         if !by_use {
@@ -747,7 +757,7 @@ fn app_options(ui: &mut Ui, id: u32, app: &str, glance: &str, options: &std::col
     }
 }
 
-/// A Token Pool widget's options: whose quotas, which (any of them:
+/// A Token Manager widget's options: whose quotas, which (any of them:
 /// Ben, 2026-11-13, "make the quota type a multi-select"), how they're
 /// shown, and whether it warns and tells.
 #[allow(clippy::too_many_arguments)]
@@ -816,6 +826,6 @@ fn pool_options(ui: &mut Ui, id: u32, provider: &str, chosen: &[String], view: P
     });
     ui.check("Tell me when it runs out, and when it's back", notify, move |s, v| set(id, move |_, _, _, b| *b[3] = v)(s));
     if sources.pool.is_empty() {
-        ui.note("Token Pool isn't running: its quotas are listed once it is.");
+        ui.note("Token Manager isn’t running: its quotas are listed once it is.");
     }
 }

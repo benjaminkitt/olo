@@ -129,18 +129,26 @@ impl PinsPane {
         let mut buttons = div().flex().flex_row().gap(px(m::TIGHT)).flex_shrink_0();
         if self.files.saved.contains_key(&file.item_id) {
             buttons = buttons
-                .child(Button::new("Open").id(format!("{id} open")).small().beside(size).tip("Opens with this computer’s app for its kind; a program is never opened.").on_click(cx.msg(H::pin_msg(PinsMsg::Files(FilesMsg::Open(file.item_id.clone()))))))
+                .child(
+                    self.control(
+                        Button::new("Open")
+                            .id(format!("{id} open"))
+                            .small()
+                            .beside(size)
+                            .tip("Opens with this computer’s app for its kind; a program is never opened.")
+                            .on_click(cx.msg(H::pin_msg(PinsMsg::Files(FilesMsg::Open(file.item_id.clone()))))),
+                    ),
+                )
                 .child(Button::new("Show in Folder").id(format!("{id} show")).small().beside(size).on_click(cx.msg(H::pin_msg(PinsMsg::Files(FilesMsg::Show(file.item_id.clone()))))));
         } else {
-            buttons = buttons.child(
-                Button::new("Save")
-                    .id(format!("{id} save"))
-                    .small()
-                    .beside(size)
-                    .enabled(idle)
-                    .tip("Save to Downloads ▸ Olo Agent Armada, checked against what the agent sent.")
-                    .on_click(cx.msg(H::pin_msg(PinsMsg::Files(FilesMsg::Save(pin.name.clone(), vec![file.item_id.clone()]))))),
-            );
+            let save = Button::new("Save")
+                .id(format!("{id} save"))
+                .small()
+                .beside(size)
+                .enabled(idle)
+                .tip("Save to Downloads ▸ Olo Agent Armada, checked against what the agent sent.")
+                .on_click(cx.msg(H::pin_msg(PinsMsg::Files(FilesMsg::Save(pin.name.clone(), vec![file.item_id.clone()])))));
+            buttons = buttons.child(if idle { self.control(save) } else { save.into_element() });
         }
         // (Its name as text, never a link: cut, its whole in its tip and to agents.)
         let name = div().flex_1().min_w_0().child(StringView::new(clean(&file.name, 255)).name(true).height(SMALL_BUTTON_HEIGHT));
@@ -160,6 +168,11 @@ impl PinsPane {
             // whose buttons go under a pin's name at wider pins, found-6 d.)
             let gap = if beside { 2.0 } else { m::TIGHT };
             row = row.child(div().pt(px(gap)).w_full().child(StringView::new(note).small(true).dim(true).wrap(true)));
+        }
+        if let Some(keys) = self.keys.last_mut() {
+            let h = olo_kit::FocusHandle::new();
+            row = row.with_focus_handle(&h);
+            keys.files.push((h, file.item_id.clone()));
         }
         row.into_element()
     }
@@ -276,7 +289,7 @@ impl ArmadaApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::tests::{WAIT, ask, conn_to, inside, named, on_pins, pin, pins_host, until_nodes};
     use super::*;
     use olo_kit_base::commands::UiNode;
@@ -294,7 +307,7 @@ mod tests {
     /// Test `name` run again in a process of its own, whose home (its Downloads, the app's
     /// state) is a folder of the test's: that home, there, where the test goes on; none
     /// here, once that run has passed.
-    fn in_a_home_of_its_own(name: &str) -> Option<std::path::PathBuf> {
+    pub(crate) fn in_a_home_of_its_own(name: &str) -> Option<std::path::PathBuf> {
         if let Some(home) = std::env::var_os(CHILD_HOME) {
             return Some(home.into());
         }

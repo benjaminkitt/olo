@@ -148,7 +148,7 @@ fn offered() -> (Desktop, u64, u64) {
 
 // Return to the same token so a change of token can't be what
 // protects the new visit from the old gesture.
-pub(super) fn hold_across_visit(d: &Desktop, visit: u64, seq: u64, reflow: bool) -> impl FnOnce(u64) + '_ {
+pub(super) fn hold_across_visit(d: &Desktop, visit: u64, seq: u64, reflow: bool) -> impl FnOnce(u64, u64) + '_ {
     d.offer(visit, seq, "same");
     let c = Control::new(d);
     if reflow {
@@ -161,8 +161,8 @@ pub(super) fn hold_across_visit(d: &Desktop, visit: u64, seq: u64, reflow: bool)
     c.focus();
     c.pointer(at, true);
     let old = ask(&c.0, |view, _| view.action.clone().unwrap());
-    move |back| {
-        d.offer(back, seq, "same");
+    move |back, current| {
+        d.offer(back, current, "same");
         if reflow {
             // The first Write rectangle after relock touches the row of
             // the last Next. The choice by itself would be clear.

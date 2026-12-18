@@ -259,7 +259,7 @@ impl WaitingApps {
                         .map(|x| {
                             // (Its app's name heads the card; the place
                             // under what waits, bare, cut short cleanly:
-                            // "In “Token Pool — capture cli…" opened a
+                            // "In “Token Manager — capture cli…" opened a
                             // quote it never closed, Codex's look.)
                             let detail = match x.waits.place.as_str() {
                                 "" => olo_kit::tr!("Open {} to see it.", w.name),

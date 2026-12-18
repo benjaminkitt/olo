@@ -124,7 +124,7 @@ impl Entry {
     pub fn shown(&self) -> &ShownTexts {
         self.shown.0.get_or_init(|| {
             let kind = match (self.downloading, self.broken) {
-                (None, false) if self.launcher.is_none() => SharedString::new_static(self.kind.name()),
+                (None, false) if self.launcher.is_none() && self.leads_out.is_none() => SharedString::new_static(self.kind.display_name()),
                 _ => self.kind_text().into(),
             };
             std::sync::Arc::new(ShownTexts { name: self.label().to_owned().into(), size: self.size_text().into(), modified: olo_sync::Mutex::new(None), kind })
@@ -201,9 +201,9 @@ impl Entry {
             return kind.into();
         }
         match (self.downloading, self.progress()) {
-            (Some(_), Some(p)) => format!("Downloading, {}%", (p * 100.0).floor() as u32),
-            (Some(_), None) => "Downloading".into(),
-            (None, _) => self.kind.name().into(),
+            (Some(_), Some(p)) => olo_kit::tr!("Downloading, {}", olo_kit::style::percent(f64::from((p * 100.0).floor()), 0)),
+            (Some(_), None) => olo_kit::words::tr_keyed("File Downloading", "Downloading").into(),
+            (None, _) => self.kind.display_name().into(),
         }
     }
 

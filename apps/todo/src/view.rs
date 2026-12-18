@@ -295,10 +295,12 @@ fn sidebar_column(v: &mut ToDoApp, alone: bool, cx: &mut Cx<ToDoApp>) -> Element
         style::fill_rect(g, b, sidebar::ground(&p));
         style::vline_left_of(g, b.right(), b.top(), b.bottom(), sidebar::edge(&p));
         let row = Bounds { origin: point(b.left(), b.center().y - px(sidebar::ROW / 2.0)), size: size(b.size.width - px(1.0), px(sidebar::ROW)) };
-        let ground = if state.hovered { style::shade(&p, p.panel_background, 1.1) } else { sidebar::ground(&p) };
-        if state.hovered {
-            style::fill_rect(g, row, ground);
+        // (Lit under the pointer as the rows over it are.)
+        let lit = sidebar::row_ground(&p, false, false, state.hovered);
+        if let Some(lit) = lit {
+            style::fill_rect(g, row, lit);
         }
+        let ground = lit.unwrap_or_else(|| sidebar::ground(&p));
         // (Its words as the rows over it: a thing to press, not one
         // turned off; its + quiet, in a ring as the new to-do's is: one
         // mark for making something new.)

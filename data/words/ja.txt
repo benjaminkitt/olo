@@ -427,11 +427,11 @@ A Disk or Folder
 A GPU's encoder takes a 4K screen in about 15 ms a frame, the processor about 110: recordings of a lot of motion keep every frame on the GPU, about nine a second on the processor.
 4K画面を録画するとき、GPUのエンコーダーは1フレームに約15 ms、CPUは約110 msかかります。動きが激しくてもGPUなら全フレームを記録できます。CPUでは毎秒約9フレームです。
 
-A Rex host can have a Token Pool of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
-Rexホストにもこれらのアカウントを持つ専用のToken Poolを置けます。このコンピューターの電源が切れていても、そのホストのClaude CodeとCodexが動き続けます。
+A Rex host can have a Token Manager of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
+Rexホストにもこれらのアカウントを持つ専用のToken Managerを置けます。このコンピューターの電源が切れていても、そのホストのClaude CodeとCodexが動き続けます。
 
-A Token Pool of the host’s own: agents there use its accounts, with this computer off.
-ホスト専用のToken Pool：このコンピューターの電源が切れていても、そこのエージェントはそのアカウントを使えます。
+A Token Manager of the host’s own: agents there use its accounts, with this computer off.
+ホスト専用のToken Manager：このコンピューターの電源が切れていても、そこのエージェントはそのアカウントを使えます。
 
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 保管庫はプロジェクトのものです。リードエージェントを起動して、このホストの最初のプロジェクトを作ってください。
@@ -589,8 +589,8 @@ A new name for the session “{}”:
 A new name for the tab “{}”:
 タブ「{}」の新しい名前：
 
-A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.
-このOloにはより新しいToken Poolが付属しています。「アップデート」で処理を引き継ぎます。応答中のものは途切れません。
+A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.
+このOloにはより新しいToken Managerが付属しています。「アップデート」で処理を引き継ぎます。応答中のものは途切れません。
 
 A newer release
 新しいリリース
@@ -679,8 +679,8 @@ A shell, in its folder
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
 Olo Rex ClientがOloの小さなプログラムを各ホストに置き、入力をその場で順番どおりに送ります。「ホスト」の各ホストのページに、そのホストにあるかどうかが表示されます。
 
-A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.
-同期したアカウントのサインインは{}に移ります。以後はそのToken Poolが保持・更新し、このコンピューターのToken Poolは使わなくなります（サインインを更新できるプールは1つだけです）。ここで再び使うには、ここでもう一度サインインしてください。
+A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
+同期したアカウントのサインインは{}に移ります。以後はその Token Manager が保持・更新し、このコンピューターの Token Manager は使わなくなります（サインインを更新できるのは 1 つの Token Manager だけです）。ここで再び使うには、ここでもう一度サインインしてください。
 
 A temporary upload item changed.
 アップロードの一時項目が変わりました。
@@ -724,8 +724,8 @@ A word back or on
 AI
 AI
 
-AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
-AI機能はToken Pool内のCodexアカウントを設定順に使い、OpenAIのモデルを利用します。
+AI features use OpenAI’s models through Token Manager’s Codex accounts, spent in its order.
+AI機能はToken Manager内のCodexアカウントを設定順に使い、OpenAIのモデルを利用します。
 
 API Credential
 API認証情報
@@ -967,8 +967,8 @@ IMAPアカウントを追加…
 Add an account in Preferences
 環境設定でアカウントを追加
 
-Add an account to the pool
-プールにアカウントを追加してください
+Add an account to Token Manager
+Token Manager にアカウントを追加してください
 
 Add items for yourself or share them with this project’s agents.
 自分用の項目を追加したり、プロジェクトのエージェントと共有したりできます。
@@ -1638,6 +1638,9 @@ Another Window
 
 Another account
 別のアカウント
+
+Another app is using port {}, so Claude Code and Codex can’t reach Token Manager.
+別のアプリがポート {} を使用しているため、Claude Code と Codex から Token Manager に接続できません。
 
 Another program asked Camera for a photo with {}. It will be saved to {}.
 ほかのプログラムが「カメラ」に{}での写真を求めました。{}に保存されます。
@@ -2605,8 +2608,8 @@ Because
 Before
 変更前
 
-Before import {}.{}
-インポート前 {}。{}
+Before import {}
+インポート前 {}
 
 Before the first action.
 最初の操作の前です。
@@ -3337,8 +3340,8 @@ Choose Another Folder…
 Choose Conversation…
 会話を選択…
 
-Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Token Pool を管理… を選んで Claude または ChatGPT のアカウントにサインインしてください。プールを使うよう設定したプログラムがそれを共有します。
+Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+「Token Manager を開く…」を選んで Claude または ChatGPT のアカウントにサインインしてください。Token Manager を使うよう設定したプログラムがそれを共有します。
 
 Choose None
 選択を解除
@@ -3433,8 +3436,8 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 プレビューするには項目を 1 つだけ選択してください。
 
-Choose the accounts of this computer’s Token Pool to sync.
-同期する、このコンピューターのToken Poolのアカウントを選んでください。
+Choose the accounts of this computer’s Token Manager to sync.
+同期する、このコンピューターのToken Managerのアカウントを選んでください。
 
 Choose the files or folders to upload.
 アップロードするファイルまたはフォルダを選択してください。
@@ -4233,6 +4236,9 @@ Copy Password
 
 Copy Path
 パスをコピー
+
+Copy Picture
+画像をコピー
 
 Copy Reference
 参照をコピー
@@ -5323,6 +5329,9 @@ Display {}: {}. Click to go to another display.
 Displays
 ディスプレイ
 
+Displays:
+ディスプレイ:
+
 Divider
 区切り線
 
@@ -5686,8 +5695,8 @@ Each repository gets a folder in there: olo’s worktree fix-tabs goes in {}/olo
 Each setting tried shows here.
 試した設定が順に表示されます。
 
-Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Pool or the app it’s from.
-値はDeskbarに随時反映されます。クリックするとアクティビティモニタ、Token Poolなどの提供元アプリが開きます。
+Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Manager or the app it’s from.
+値はDeskbarに随時反映されます。クリックするとアクティビティモニタ、Token Managerなどの提供元アプリが開きます。
 
 Each window takes half of the room left, round in a spiral.
 各ウィンドウが残りのスペースの半分を占め、らせん状に並びます。
@@ -6090,6 +6099,9 @@ Every day at set times
 
 Every disk
 すべてのディスク
+
+Every display
+すべてのディスプレイ
 
 Every frame on time this last minute
 直近1分はすべてのフレームが時間内に描画されました
@@ -6616,9 +6628,6 @@ Fit Page Width
 Fit Width
 幅に合わせる
 
-Fit in Window
-ウインドウに合わせる
-
 Fix
 修正
 
@@ -6937,17 +6946,17 @@ From Your Password Store
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
 古い Olo のものです。ここで管理するにはアップデートしてください。アカウントは残り、応答中のものも途切れません。
 
-From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
-次回の起動から、{}のリクエストはこのコンピューターの Token Pool とそのアカウントを経由します。
+From its next start, {}’s requests go through this computer’s Token Manager and its accounts.
+次回の起動から、{}のリクエストはこのコンピューターの Token Manager とそのアカウントを経由します。
 
-From its next start, {}’s requests go through {}’s Token Pool and its accounts.
-次回の起動から、{}のリクエストは{}の Token Pool とそのアカウントを経由します。
+From its next start, {}’s requests go through {}’s Token Manager and its accounts.
+次回の起動から、{}のリクエストは{}の Token Manager とそのアカウントを経由します。
 
-From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-次回の起動から、{}のリクエストはこのコンピューターの Token Pool に送られますが、有効な{}アカウントがありません。アカウントが有効になるまで失敗します。
+From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+次回の起動から、{}のリクエストはこのコンピューターの Token Manager に送られますが、有効な{}アカウントがありません。アカウントが有効になるまで失敗します。
 
-From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-次回の起動から、{}のリクエストは{}の Token Pool に送られますが、有効な{}アカウントがありません。アカウントが有効になるまで失敗します。
+From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+次回の起動から、{}のリクエストは{}の Token Manager に送られますが、有効な{}アカウントがありません。アカウントが有効になるまで失敗します。
 
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
 今後、{} 日間使われていないファイルは、誰のものであっても ~/tmp から削除されます。
@@ -7024,6 +7033,9 @@ Game saves
 Gaps
 間隔
 
+Gateway stopped
+ゲートウェイ停止中
+
 General
 一般
 
@@ -7081,8 +7093,8 @@ GitHubがトークンを拒否しました。有効期限が切れたか、取�
 Give Now
 今すぐ渡す
 
-Give a Rex host a Token Pool of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
-Rexホストにも同じアカウントを持つ専用のToken Poolを置きます。このコンピューターの電源が切れていても、そのホストのClaude CodeとCodexが動き続けます。
+Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
+Rexホストにも同じアカウントを持つ専用のToken Managerを置きます。このコンピューターの電源が切れていても、そのホストのClaude CodeとCodexが動き続けます。
 
 Give a new key
 新しいキーを割り当てる
@@ -8422,6 +8434,9 @@ Mailは終了しませんでした：返信が送信されませんでした（�
 Mail didn’t quit: the service couldn’t be told ({}).
 Mailは終了しませんでした：サービスに通知できませんでした（{}）。
 
+Main display only
+メインディスプレイのみ
+
 Mirror Preview
 プレビューを反転
 
@@ -8791,17 +8806,17 @@ Its program is stopped where it runs, or, waiting for its turn, it waits no more
 Its release packages are installed: they add its repositories and keys.
 配布元のリリースパッケージをインストールし、リポジトリと鍵を追加します。
 
-Its requests go through this computer’s Token Pool and its accounts.
-リクエストはこのコンピューターの Token Pool とそのアカウントを経由します。
+Its requests go through this computer’s Token Manager and its accounts.
+リクエストはこのコンピューターの Token Manager とそのアカウントを経由します。
 
-Its requests go through {}’s Token Pool and its accounts.
-リクエストは{}の Token Pool とそのアカウントを経由します。
+Its requests go through {}’s Token Manager and its accounts.
+リクエストは{}の Token Manager とそのアカウントを経由します。
 
-Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-リクエストはこのコンピューターの Token Pool に送られますが、有効な{}アカウントがありません。アカウントが有効になるまで失敗します。
+Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+リクエストはこのコンピューターの Token Manager に送られますが、有効な{}アカウントがありません。アカウントが有効になるまで失敗します。
 
-Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-リクエストは{}の Token Pool に送られますが、有効な{}アカウントがありません。アカウントが有効になるまで失敗します。
+Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+リクエストは{}の Token Manager に送られますが、有効な{}アカウントがありません。アカウントが有効になるまで失敗します。
 
 Its secret reference, as Passwords’ Copy Secret Reference gives it. Passwords asks once, while it runs, whether Weather may have it.
 Passwordsの「シークレット参照をコピー」で取得した参照を指定します。Weatherに渡してよいか、Passwordsの起動中に一度だけ確認します。
@@ -8820,6 +8835,9 @@ Its sessions may:
 
 Its sign-in isn’t in the keyring: sign in again.
 ログイン情報がキーリングにありません。再サインインしてください。
+
+Its sign-in stored here is deleted; the subscription account itself isn’t touched.
+ここに保存されたサインイン情報は削除されます。サブスクリプションアカウント自体は残ります。
 
 Its skills couldn’t be installed: {}
 スキルをインストールできませんでした：{}
@@ -8848,8 +8866,8 @@ It’s Different
 It’s archived in 1Password, which doesn’t let other apps read archived items.
 1Passwordでアーカイブされています。ほかのアプリからはアーカイブ済みの項目を読めません。
 
-It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
-そのままの内容で、同じ場所に名前を変えて保管されます（{}）。プールが Claude Code と Codex の設定に入れたものは残り、そこで置き換えたものは手作業でしか戻せなくなります。
+It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
+そのままの内容で、同じ場所に名前を変えて保管されます（{}）。Token Manager が Claude Code と Codex の設定に入れたものは残り、そこで置き換えたものは手作業でしか戻せなくなります。
 
 It’s kept in Passwords as “{}”, and nowhere else.
 Passwordsに「{}」としてのみ保存されます。
@@ -9520,8 +9538,8 @@ Tailscale経由で他のデバイスからこのコンピューターのセッ�
 Let {} run containers
 {} がコンテナを実行できるようにする
 
-Let {} use the Token Pool?
-{}に Token Pool を使わせますか？
+Let {} use Token Manager?
+{}に Token Manager を使わせますか？
 
 Lets a build’s many small writes reach the disk together.
 ビルド時の細かい書き込みをまとめてディスクへ反映します。
@@ -10099,8 +10117,8 @@ Manage Host…
 Manage Rex Server…
 Rexサーバーを管理…
 
-Manage Token Pool…
-Token Pool を管理…
+Open Token Manager…
+Token Manager を開く…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 アカウントとサービスはそのウインドウで管理します。そこの「デスクトップから同期…」であなたのアカウントを移せます。
@@ -10636,11 +10654,11 @@ Moved to Up Next
 Moved to {}
 {}に移動しました
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-{0}に移動しました。このサインインは現在そのToken Poolが保持しています。{1}でもこのアカウントを使うには、「再サインイン」を選んでください。
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
+{0}に移動しました。このサインインは現在そのToken Managerが保持しています。{1}でもこのアカウントを使うには、「再サインイン」を選んでください。
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
-{}に移動しました。現在はそのToken Poolがこのサインインを保持しています。{}でもこのアカウントを使うには、そこで{}にもう一度サインインしてから「再サインイン」を選んでください。
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
+{}に移動しました。現在はそのToken Managerがこのサインインを保持しています。{}でもこのアカウントを使うには、そこで{}にもう一度サインインしてから「再サインイン」を選んでください。
 
 Moved “{}” to the Archive.
 「{}」をアーカイブに移動しました。
@@ -11062,9 +11080,6 @@ Nix
 No
 いいえ
 
-No Accounts in the Pool
-プールにアカウントがありません
-
 No Agent Matches
 一致するエージェントなし
 
@@ -11215,11 +11230,11 @@ No account
 No account is listed: nobody can sign in through the login server.
 アカウントが登録されていないため、ログインサーバー経由でサインインできる人はいません。
 
-No accounts in the pool. Choose Manage Token Pool… to sign in to one.
-プールにアカウントがありません。「Token Pool を管理…」を選んでサインインしてください。
+No accounts yet. Choose Open Token Manager… to sign in to one.
+アカウントがありません。「Token Manager を開く…」を選んでサインインしてください。
 
-No accounts in the pool. Open Token Pool to add one.
-プールにアカウントがありません。追加するには Token Pool を開いてください。
+No accounts yet. Open Token Manager to add one.
+アカウントがありません。追加するには Token Manager を開いてください。
 
 No accounts yet.
 まだアカウントがありません。
@@ -11403,9 +11418,6 @@ No phone paired
 
 No picture from then
 その時点の画像はありません
-
-No pool
-プールなし
 
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 電源プロファイルサービス（power-profiles-daemon、Fedoraではtuned-ppdも可）が停止しています。Oloはこのサービス経由で電源モードを設定します。
@@ -11857,8 +11869,8 @@ Nothing can be removed from a read-only disk.
 Nothing changed: Olo's own model is still in use.
 変更はありません。引き続きOloの標準モデルを使います。
 
-Nothing changed: Token Pool can’t read its record of your clients’ settings.
-変更していません：Token Pool はクライアント設定の記録を読み取れません。
+Nothing changed: Token Manager can’t read its record of your clients’ settings.
+変更していません：Token Manager はクライアント設定の記録を読み取れません。
 
 Nothing coming up
 今後の予定はありません
@@ -12361,11 +12373,11 @@ Oloは送信サーバーにサインインできませんでした。
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 このコンピューターには{}用のアプリがありません。Google Cloud ▸ Oloのプロジェクト ▸ クライアントでIDとシークレットを確認して入力してください。エージェントに任せるには「キャンセル」の後に「Googleアカウントを追加…」を選びます。
 
-Olo has no Token Pool for that host.
-Oloにはそのホスト用のToken Poolがありません。
+Olo has no Token Manager for that host.
+Oloにはそのホスト用のToken Managerがありません。
 
-Olo has no Token Pool for {}.
-Oloには{}用のToken Poolがありません。
+Olo has no Token Manager for {}.
+Oloには{}用のToken Managerがありません。
 
 Olo has no releases yet.
 Oloのリリースはまだありません。
@@ -12835,11 +12847,11 @@ Telegramを開く
 Open There
 そこで開く
 
-Open Token Pool
-Token Pool を開く
+Open Token Manager
+Token Manager を開く
 
-Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Token Pool を開いて Claude または ChatGPT のアカウントにサインインしてください。プールを使うよう設定したプログラムがそれを共有します。
+Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Token Manager を開いて Claude または ChatGPT のアカウントにサインインしてください。Token Manager を使うよう設定したプログラムがそれを共有します。
 
 Open Weather to set up its data provider
 Weatherを開いてデータ提供元を設定
@@ -12928,14 +12940,17 @@ Opening programs’ secrets…
 Opening session…
 セッションを開いています…
 
+Opening the accounts to add it…
+追加のためアカウントを開いています…
+
 Opening the backup in {}
 {}にあるバックアップを開いています
 
 Opening the backup…
 バックアップを開いています…
 
-Opening the pool’s accounts…
-プールのアカウントを開いています…
+Opening the accounts…
+アカウントを開いています…
 
 Opening {}…
 {} を開いています…
@@ -12949,11 +12964,11 @@ Opens in:
 Opens with this computer’s app for its kind; a program is never opened.
 このコンピューターでその種類に対応するアプリで開きます。プログラムは開きません。
 
-Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.
-{0}のサインインページをブラウザで開きます。サインインは{1}のToken Poolに渡されます。
+Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
+{0}のサインインページをブラウザで開きます。サインインは{1}のToken Managerに渡されます。
 
-Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.
-{}のサインインページをブラウザで開きます。サインインはこのToken Poolだけのものになります。
+Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
+{}のサインインページをブラウザで開きます。サインインはこのToken Managerだけのものになります。
 
 Open…
 開く…
@@ -14209,6 +14224,9 @@ Reading this computer’s accounts…
 Reading your logins in Passwords…
 Passwordsのログイン情報を読み込み中…
 
+Reading {} sign-in…
+{} のサインインを読み込み中…
+
 Reading {}’s sessions
 {}のセッションを読み取り中
 
@@ -14524,9 +14542,6 @@ Remove Pin
 Remove Place
 場所を削除
 
-Remove Pool
-プールを削除
-
 Remove Reminder
 リマインダーを削除
 
@@ -14542,8 +14557,8 @@ Remove Tab
 Remove Tab from Group
 タブをグループから外す
 
-Remove Token Pool from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
-{}からToken Poolを削除しますか？サービスが停止し、そこのClaude CodeとCodexは自身のサインインに戻ります。
+Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
+{}からToken Managerを削除しますか？サービスが停止し、そこのClaude CodeとCodexは自身のサインインに戻ります。
 
 Remove Worktree…
 ワークツリーを削除…
@@ -14557,20 +14572,20 @@ Remove files unused for {} days from ~/tmp
 Remove from Group
 グループから外す
 
-Remove from Pool…
-プールから削除…
+Remove Account…
+アカウントを削除…
 
 Remove from {}…
 {}から削除…
 
-Remove it from the pool? Its sign-in here is deleted; the account itself isn’t touched.
-プールから削除しますか？ このコンピューターのログイン情報を削除します。アカウント自体は残ります。
+Remove it from Token Manager? Its sign-in here is deleted; the account itself isn’t touched.
+Token Manager から削除しますか？ このコンピューターのログイン情報を削除します。アカウント自体は残ります。
 
-Remove the Token Pool from {}?
-{}からToken Poolを削除しますか？
+Remove Token Manager from {}?
+{}からToken Managerを削除しますか？
 
-Remove the Token Pool from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
-{}からToken Poolを削除しますか？ リモートのClaude CodeとCodexは各自のサインインに戻ります。アカウントのサインイン情報は先にこのコンピューターへ回収します。
+Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
+{}からToken Managerを削除しますか？ リモートのClaude CodeとCodexは各自のサインインに戻ります。アカウントのサインイン情報は先にこのコンピューターへ回収します。
 
 Remove the VPN “{}”? Its settings and keys go with it.
 VPN「{}」を削除しますか？ 設定と鍵も削除します。
@@ -14595,6 +14610,9 @@ Remove {}
 
 Remove {} for good?
 {} を完全に削除しますか？
+
+Remove {} from Token Manager?
+{} を Token Manager から削除しますか？
 
 Remove {} from the Collector
 {}をコレクターから外す
@@ -15493,8 +15511,8 @@ Scheduler now
 Scientific Keypad
 関数キーパッド
 
-Score {} of 2000
-スコア：{} / 2000
+Score {} of {}
+スコア：{} / {}
 
 Screen
 画面
@@ -15796,8 +15814,8 @@ Service
 Service Order
 サービスの順序
 
-Service bypassing pool · restart recommended
-サービスがプールを経由していません · 再起動を推奨
+Service bypassing Token Manager · restart recommended
+サービスが Token Manager を経由していません · 再起動を推奨
 
 Services
 サービス
@@ -15940,11 +15958,11 @@ Set Up’s records on this host ({}) couldn’t be read, so Deprovision undoes n
 Set Up…
 設定する…
 
-Set aside as {}, beside it: the pool keeps a new record from now.
-{} として同じ場所に保管しました。プールはこれから新しい記録をつけます。
+Set aside as {}, beside it: Token Manager keeps a new record from now.
+{} として同じ場所に保管しました。Token Manager はこれから新しい記録をつけます。
 
-Set aside the Token Pool’s record and start a new one?
-Token Pool の記録を別に保管して、新しい記録を始めますか？
+Set aside Token Manager’s record and start a new one?
+Token Manager の記録を別に保管して、新しい記録を始めますか？
 
 Set before Olo kept who set them.
 Olo が設定者を記録する前に設定されました。
@@ -15988,8 +16006,8 @@ Set up {} as a shared Rex server
 Set-up installed brush as the dedicated account’s shell. It is taken off again unless an account still signs in to it.
 設定で brush を専用アカウントのシェルとしてインストールしました。brush をシェルとして使うアカウントが残っていなければ、再び取り除かれます。
 
-Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or the Token Pool runs as that account.
-設定で、残しておくエージェント用アカウントの lingering をオンにしました。オフに戻すと元の状態になります。ただし、Olo Rex または Token Pool がそのアカウントで動いている場合は除きます。
+Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or Token Manager runs as that account.
+設定で、残しておくエージェント用アカウントの lingering をオンにしました。オフに戻すと元の状態になります。ただし、Olo Rex または Token Manager がそのアカウントで動いている場合は除きます。
 
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
 olo-agent-armada のプログラム（olo-armadad と、それが起動するすべて：エージェント、ジョブ、ターミナル）のオープンファイル数の上限を {} 個にし、カーネルのファイル監視の上限を最大まで引き上げます。上限が再起動後も保たれるよう、設定は専用のファイルを書きます。何も再起動しません。カーネルと実行中の olo-armadad には新しい上限がすぐに適用され、olo-armadad がこれから起動するすべてにも適用されます。すでに実行中のプログラムは、次に起動するまで従来の上限のままです。olo-agent-armada としてのサインインには次回のサインインから、アカウントのコンテナーにはホストの次回の再起動後に適用されます。
@@ -16322,6 +16340,9 @@ Show the phone’s other notifications
 電話のその他の通知を表示
 
 Show the places a window can go
+ウィンドウを置ける場所を表示
+
+Show the places the window can go
 ウィンドウを置ける場所を表示
 
 Show the time
@@ -16837,8 +16858,8 @@ Started
 Started a new conversation
 新しい会話を開始しました
 
-Started before pool settings changed · restart recommended
-プール設定の変更前に開始 · 再起動を推奨
+Started before Token Manager’s settings changed · restart recommended
+Token Manager の設定変更前に開始 · 再起動を推奨
 
 Started without Olo Agent Armada’s hooks, so its messages are typed and its boxes read from its screen
 Olo Agent Armadaのフックなしで起動しました。そのため、メッセージは入力され、ボックスは画面から読み取られます
@@ -17305,11 +17326,11 @@ Sync from Desktop…
 Sync {} Accounts
 {}個のアカウントを同期
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.
-{}に同期しました。このサインインは現在そのToken Poolが保持しています。ここでもこのアカウントを使うには、「再サインイン」を選んでください。
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
+{}に同期しました。このサインインは現在そのToken Managerが保持しています。ここでもこのアカウントを使うには、「再サインイン」を選んでください。
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
-{}に同期しました。現在はそのToken Poolがこのサインインを保持しています。ここでもこのアカウントを使うには、このコンピューターで{}にもう一度サインインしてから「再サインイン」を選んでください。
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
+{}に同期しました。現在はそのToken Managerがこのサインインを保持しています。ここでもこのアカウントを使うには、このコンピューターで{}にもう一度サインインしてから「再サインイン」を選んでください。
 
 Synced to {}.
 {}に同期しました。
@@ -17722,59 +17743,59 @@ The SSH keys that sign in to {} will sign in to {} too.
 The Theme’s Own
 テーマの標準
 
-The Token Pool couldn’t be put there: {}
-Token Poolをそこに配置できませんでした：{}
+Token Manager couldn’t be put there: {}
+Token Managerをそこに配置できませんでした：{}
 
-The Token Pool doesn’t serve {}: {} starts with its own sign-in.
-Token Pool は{}に対応していません。{}は自身のサインインで起動します。
+Token Manager doesn’t serve {}: {} starts with its own sign-in.
+Token Manager は{}に対応していません。{}は自身のサインインで起動します。
 
-The Token Pool has no account to serve it with yet.
-Token Pool にはまだ対応できるアカウントがありません。
+Token Manager has no account to serve it with yet.
+Token Manager にはまだ対応できるアカウントがありません。
 
-The Token Pool no longer supports Antigravity
-Token Pool は Antigravity をサポートしなくなりました
+Token Manager no longer supports Antigravity
+Token Manager は Antigravity をサポートしなくなりました
 
-The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
-このコンピューターの Token Pool は{}に対してオフです（Providers）。{}は自身のサインインで起動します。
+Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.
+このコンピューターの Token Manager は{}に対してオフです（Providers）。{}は自身のサインインで起動します。
 
-The Token Pool on this computer isn’t running: {} starts with its own sign-in.
-このコンピューターの Token Pool は動作していません。{}は自身のサインインで起動します。
+Token Manager on this computer isn’t running: {} starts with its own sign-in.
+このコンピューターの Token Manager は動作していません。{}は自身のサインインで起動します。
 
-The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
-{}の Token Pool は{}に対してオフです（Providers）。{}は自身のサインインで起動します。
+Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.
+{}の Token Manager は{}に対してオフです（Providers）。{}は自身のサインインで起動します。
 
-The Token Pool on {} isn’t running: {} starts with its own sign-in.
-{}の Token Pool は動作していません。{}は自身のサインインで起動します。
+Token Manager on {} isn’t running: {} starts with its own sign-in.
+{}の Token Manager は動作していません。{}は自身のサインインで起動します。
 
-The Token Pool running on this computer is older: upgrade it first.
-このコンピューターで動いているToken Poolが古いため、先にアップグレードしてください。
+Token Manager running on this computer is older: upgrade it first.
+このコンピューターで動いているToken Managerが古いため、先にアップグレードしてください。
 
-The Token Pool serves Claude Code and Codex.
-Token Pool が対応するのは Claude Code と Codex です。
+Token Manager serves Claude Code and Codex.
+Token Manager が対応するのは Claude Code と Codex です。
 
-The Token Pool there answered more than an answer is.
-そこのToken Poolの応答が長すぎます。
+Token Manager there answered more than an answer is.
+そこのToken Managerの応答が長すぎます。
 
-The Token Pool there answered something else.
-そこのToken Poolが想定外の応答を返しました。
+Token Manager there answered something else.
+そこのToken Managerが想定外の応答を返しました。
 
-The Token Pool there didn’t answer.
-そこのToken Poolが応答しませんでした。
+Token Manager there didn’t answer.
+そこのToken Managerが応答しませんでした。
 
-The Token Pool’s accounts are in {}’s Token Pool now.
-Token Poolのアカウントは現在{}のToken Poolにあります。
+Token Manager’s accounts are in {}’s Token Manager now.
+Token Managerのアカウントは現在{}のToken Managerにあります。
 
-The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.
-Token Poolのアカウントはまだ{}にあります（{}）。使うにはそこで{}のToken Poolを開くか、{}でもう一度サインインしてください。
+Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
+Token Managerのアカウントはまだ{}にあります（{}）。使うにはそこで{}のToken Managerを開くか、{}でもう一度サインインしてください。
 
-The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
-Token Poolのアカウントはまだ{}にあります。戻すには両方のホストがOlo Rex Clientに登録されている必要があります。
+Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
+Token Managerのアカウントはまだ{}にあります。戻すには両方のホストがOlo Rex Clientに登録されている必要があります。
 
-The Token Pool’s accounts couldn’t be moved
-Token Poolのアカウントを移動できませんでした
+Token Manager’s accounts couldn’t be moved
+Token Managerのアカウントを移動できませんでした
 
-The Token Pool’s service couldn’t be started there: {}
-Token Poolのサービスをそこで開始できませんでした：{}
+Token Manager’s service couldn’t be started there: {}
+Token Managerのサービスをそこで開始できませんでした：{}
 
 The VPN couldn't be saved.
 VPNを保存できませんでした。
@@ -17791,11 +17812,14 @@ The account answering now
 The account couldn’t be saved ({}).
 アカウントを保存できませんでした（{}）。
 
+The accounts couldn’t be opened.
+アカウントを開けませんでした。
+
 The accounts file couldn’t be read.
 アカウントファイルを読み込めませんでした。
 
-The accounts in {}’s Token Pool move to {}’s.
-{}のToken Poolのアカウントは{}のToken Poolに移ります。
+The accounts in {}’s Token Manager move to {}’s.
+{}のToken Managerのアカウントは{}のToken Managerに移ります。
 
 The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.
 アカウントは送信されましたが、{}が受け取りを確認しませんでした（{}）。もう一度同期してください。何も失われません。
@@ -17893,7 +17917,13 @@ The coming days, each its sky, low and high.
 The command runs once, in the new clone. Leave it empty for none.
 新しくクローンしたフォルダー内で1回だけ実行します。不要な場合は空欄にしてください。
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+コンピューターをスリープにできませんでした：{}
+
+The computer couldn’t be shut down: {}
+コンピューターをシステム終了できませんでした：{}
+
+The computer couldn’t be restarted: {}
 コンピューターを再起動できませんでした：{}
 
 The connection to the host ended first.
@@ -18310,6 +18340,9 @@ The phone’s messages stopped ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 {}を選んだときのデスクトップ画像です。後から「デスクトップ背景」でワークスペースごとに変更できます。
 
+The picture couldn’t be saved.
+画像を保存できませんでした。
+
 The picture couldn’t be saved to attach it ({}).
 添付するための画像を保存できませんでした（{}）。
 
@@ -18327,9 +18360,6 @@ The place’s time zone can’t be looked up: {}
 
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
 デスクトップが高負荷で描画やグラフィックドライバーが遅れても、ポインターは動き続け、動きを取りこぼしません。試験中の機能です。マウス、タッチパッド、キーボードの調子が悪い場合はオフにしてください。
-
-The pool
-プール
 
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 電源モード（省電力、バランス、パフォーマンス）は「電源」で選びます。
@@ -18700,8 +18730,8 @@ This Olo upgrades from the build it came from, not from releases.
 This Olo was built from source: it upgrades from its build, not from releases.
 このOloはソースからビルドされているため、リリースではなくビルドから更新します。
 
-This Olo was built without the Token Pool for hosts, so none can be installed.
-このOloにはホスト用Token Poolが含まれていないため、インストールできません。
+This Olo was built without Token Manager for hosts, so none can be installed.
+このOloにはホスト用Token Managerが含まれていないため、インストールできません。
 
 This PDF can't be edited, so it can't be saved.
 このPDFは編集できないため保存できません。
@@ -18739,8 +18769,8 @@ This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 このビルドには Armada の権限昇格用ファイルが含まれていません。リリース版を使用してください。
 
-This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).
-この Olo Agent Armada ビルドにはこの種類のホスト（{}）向けの Token Pool が含まれていません。
+This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
+この Olo Agent Armada ビルドにはこの種類のホスト（{}）向けの Token Manager が含まれていません。
 
 This build of Olo Agent Armada carries no helper for a host of this kind ({}).
 この Olo Agent Armada のビルドには、この種類のホスト（{}）用のヘルパーがありません。
@@ -18769,11 +18799,11 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 このコンピューターのセンサーは、正面に人がいるかを検知します。
 
-This computer’s Token Pool
-このコンピュータの Token Pool
+This computer’s Token Manager
+このコンピュータの Token Manager
 
-This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.
-このコンピューターのToken Poolには同期するアカウントがありません。先にToken Poolで追加してください。
+This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
+このコンピューターのToken Managerには同期するアカウントがありません。先にToken Managerで追加してください。
 
 This computer’s account: the name is their own word
 このコンピュータのアカウント: 名前は本人の申告
@@ -18970,11 +19000,14 @@ This keyboard has no backlight.
 This message had {n} files attached; only its words are filled in.
 other: このメッセージには {n} 個のファイルが添付されていました。本文のみ入力されます。
 
-This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
-このページは、すでに待機されていないサインインのものです。閉じて、Token Poolでやり直してください。
+This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
+このページは、すでに待機されていないサインインのものです。閉じて、Token Managerでやり直してください。
 
 This page shows a one-time code for {}. Add it to which login?
 このページには{}のワンタイムコードがあります。どのログイン項目に追加しますか？
+
+This picture can’t be copied: {}.
+この画像はコピーできません：{}。
 
 This picture can’t be shown: {}.
 この画像は表示できません：{}。
@@ -18987,6 +19020,9 @@ This picture is too large. The limits are 8,192 pixels per side and 16,777,216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 この画像は {} です（プレビューの上限を超えています）。開くには保存してください。
+
+This picture wasn’t copied. Close this window and open the picture again.
+この画像はコピーされませんでした。このウインドウを閉じて、画像をもう一度開いてください。
 
 This pin is no longer pinned in this project.
 このピンはこのプロジェクトから削除されました。
@@ -19234,89 +19270,89 @@ Today {}
 Today: {}
 今日: {}
 
-Token Pool
-Token Pool
+Token Manager
+Token Manager
 
-Token Pool Service
-Token Poolサービス
+Token Manager Service
+Token Managerサービス
 
-Token Pool answered something else.
-Token Poolから想定外の応答がありました。
+Token Manager answered something else.
+Token Managerから想定外の応答がありました。
 
-Token Pool asks {} to wait until one resets.
-利用枠のいずれかが回復するまで、Token Poolは{}に待機を求めます。
+Token Manager asks {} to wait until one resets.
+利用枠のいずれかが回復するまで、Token Managerは{}に待機を求めます。
 
-Token Pool can’t read its record of your clients’ settings
-Token Pool はクライアント設定の記録を読み取れません
+Token Manager can’t read its record of your clients’ settings
+Token Manager はクライアント設定の記録を読み取れません
 
-Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-進行中のリクエストがあったため Token Pool を引き継げず、そのまま稼働を続けました。完了後にアップデートを押してください。
+Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+進行中のリクエストがあったため Token Manager を引き継げず、そのまま稼働を続けました。完了後にアップデートを押してください。
 
-Token Pool couldn’t be opened: {}
-Token Pool を開けませんでした: {}
+Token Manager couldn’t be opened: {}
+Token Manager を開けませんでした: {}
 
-Token Pool couldn’t start again just now; it is still running.
-Token Poolを今は再起動できませんでした。引き続き動作しています。
+Token Manager couldn’t start again just now; it is still running.
+Token Managerを今は再起動できませんでした。引き続き動作しています。
 
-Token Pool gave nothing to sync.
-Token Poolから同期するものが渡されませんでした。
+Token Manager gave nothing to sync.
+Token Managerから同期するものが渡されませんでした。
 
-Token Pool has this sign-in now. You can close this tab.
-Token Poolがこのサインインを受け取りました。このタブは閉じてかまいません。
+Token Manager has this sign-in now. You can close this tab.
+Token Managerがこのサインインを受け取りました。このタブは閉じてかまいません。
 
-Token Pool is off: clients use their own sign-ins from their next request.
-Token Poolはオフです。クライアントは次のリクエストから自身のサインインを使います。
+Token Manager is off: clients use their own sign-ins from their next request.
+Token Managerはオフです。クライアントは次のリクエストから自身のサインインを使います。
 
-Token Pool is on.
-Token Poolはオンです。
+Token Manager is on.
+Token Managerはオンです。
 
-Token Pool is running on “{}”, with 1 account. Click to open it.
-「{}」でToken Poolが動作中です（アカウント1件）。クリックして開きます。
+Token Manager is running on “{}”, with 1 account. Click to open it.
+「{}」でToken Managerが動作中です（アカウント1件）。クリックして開きます。
 
-Token Pool is running on “{}”, with {} accounts. Click to open it.
-「{}」でToken Poolが動作中です（アカウント{}件）。クリックして開きます。
+Token Manager is running on “{}”, with {} accounts. Click to open it.
+「{}」でToken Managerが動作中です（アカウント{}件）。クリックして開きます。
 
-Token Pool is running on “{}”. Click to open it.
-「{}」でToken Poolが動作中です。クリックして開きます。
+Token Manager is running on “{}”. Click to open it.
+「{}」でToken Managerが動作中です。クリックして開きます。
 
-Token Pool isn't running: its quotas are listed once it is.
-Token Poolは停止しています。起動すると利用枠が表示されます。
+Token Manager isn’t running: its quotas are listed once it is.
+Token Manager は停止しています。起動すると利用枠が表示されます。
 
-Token Pool isn’t on “{}”. Click to set it up.
-「{}」にToken Poolはありません。クリックして設定します。
+Token Manager isn’t on “{}”. Click to set it up.
+「{}」にToken Managerはありません。クリックして設定します。
 
-Token Pool isn’t running on this computer
-このコンピューターでToken Poolが動いていません
+Token Manager isn’t running on this computer
+このコンピューターでToken Managerが動いていません
 
-Token Pool isn’t running on this computer.
-このコンピューターでToken Poolが動いていません。
+Token Manager isn’t running on this computer.
+このコンピューターでToken Managerが動いていません。
 
-Token Pool isn’t running on this computer. Open it, then try again.
-このコンピューターでToken Poolが動いていません。開いてからもう一度お試しください。
+Token Manager isn’t running on this computer. Open it, then try again.
+このコンピューターでToken Managerが動いていません。開いてからもう一度お試しください。
 
-Token Pool on {}
-{}のToken Pool
+Token Manager on {}
+{}のToken Manager
 
-Token Pool on “{}” couldn’t be asked: {}
-「{}」のToken Poolに問い合わせできませんでした: {}
+Token Manager on “{}” couldn’t be asked: {}
+「{}」のToken Managerに問い合わせできませんでした: {}
 
-Token Pool on “{}” is stopped. Click to open it.
-「{}」のToken Poolは停止しています。クリックして開きます。
+Token Manager on “{}” is stopped. Click to open it.
+「{}」のToken Managerは停止しています。クリックして開きます。
 
-Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-「{}」のToken Poolはオフです。そちらのエージェントは各自のサインインを使います。クリックして開きます。
+Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
+「{}」のToken Managerはオフです。そちらのエージェントは各自のサインインを使います。クリックして開きます。
 
-Token Pool · {} · {}
-Token Pool · {} · {}
+Token Manager · {} · {}
+Token Manager · {} · {}
 
-Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
-Token Pool：アカウントは一時停止状態で取り込みました。もう一方のコンピューターで使わなくなったら、こちらで有効にしてください。2台で同じログイン情報を自動更新すると、互いにサインアウトしてしまいます。
+Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
+Token Manager：アカウントは一時停止状態で取り込みました。もう一方のコンピューターの Token Manager で使わなくなったら、こちらで有効にしてください。2台で同じログイン情報を自動更新すると、互いにサインアウトしてしまいます。
 
-Token Pool’s service started again; what it had under way finishes first.
-Token Poolのサービスを起動し直しました。処理中だったものは先に完了します。
+Token Manager’s service started again; what it had under way finishes first.
+Token Managerのサービスを起動し直しました。処理中だったものは先に完了します。
 
-Token Pool…
-Token Pool…
+Token Manager…
+Token Manager…
 
 Token:
 トークン:
@@ -20038,8 +20074,8 @@ Update Skills
 Update These {}…
 この{}件を更新…
 
-Update Token Pool
-Token Pool を更新
+Update Token Manager
+Token Manager を更新
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 「アップデート」を実行すると、Rexのリポジトリで新しいバージョンを確認し、あればインストールします。
@@ -20098,14 +20134,14 @@ Updates Agent Screens in ~/.local/share/olo/desktop as {} (checked against its c
 Updates Agent Screens to {} in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 エージェント画面を {} へ ~/.local/share/olo/desktop に {} として更新します（チェックサム検証済み、壁紙と Chrome を除く）。画面の実行中は置き換えません。
 
-Updates Token Pool on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-このホストの Token Pool（{} → {}）を {} としてインプレース引き継ぎで更新し、実行中のリクエストを中断せずに完了させます。アカウントとサインインは保持されます。
+Updates Token Manager on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+このホストの Token Manager（{} → {}）を {} としてインプレース引き継ぎで更新し、実行中のリクエストを中断せずに完了させます。アカウントとサインインは保持されます。
 
-Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-このホストの Token Pool を {} としてインプレース引き継ぎで更新し、実行中のリクエストを中断せずに完了させます。アカウントとサインインは保持されます。
+Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+このホストの Token Manager を {} としてインプレース引き継ぎで更新し、実行中のリクエストを中断せずに完了させます。アカウントとサインインは保持されます。
 
-Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-このホストの Token Pool を {} へ {} としてインプレース引き継ぎで更新し、実行中のリクエストを中断せずに完了させます。アカウントとサインインは保持されます。
+Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+このホストの Token Manager を {} へ {} としてインプレース引き継ぎで更新し、実行中のリクエストを中断せずに完了させます。アカウントとサインインは保持されます。
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 更新のダウンロードが完了しました。コンピューターを再起動するとインストールします。
@@ -20191,8 +20227,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 アップロードを停止しました。ホストには何も残っていません。
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-{} のフォルダーにアップロードしました（いまは別のエージェントが表示されているため、何も入力していません）：{}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+アップロード済み、入力なし：いまは別のエージェントが表示されています。{} のフォルダー内：{}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+アップロード済み、入力なし：そのターミナルは終了しました。{} のフォルダー内：{}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+アップロード済み、入力なし：いまはターミナルがテキストを受け付けていません。{} のフォルダー内：{}
 
 Uploading Olo’s host helper failed.
 Olo ホストヘルパーのアップロードに失敗しました。
@@ -20206,11 +20248,11 @@ Olo 画面ヘルパーのアップロードに失敗しました。
 Uploading Olo’s screen helper…
 Olo 画面ヘルパーをアップロード中…
 
-Uploading Token Pool failed.
-Token Pool のアップロードに失敗しました。
+Uploading Token Manager failed.
+Token Manager のアップロードに失敗しました。
 
-Uploading Token Pool…
-Token Pool をアップロード中…
+Uploading Token Manager…
+Token Manager をアップロード中…
 
 Uploading binary over SSH failed.
 SSH 経由でのバイナリのアップロードに失敗しました。
@@ -20299,11 +20341,11 @@ Use Suggested
 Use This Setting
 この設定を使う
 
-Use Token Pool
-Token Pool を使う
+Use Token Manager
+Token Manager を使う
 
-Use Token Pool turns off.
-Token Pool の使用が無効になります。
+Use Token Manager turns off.
+Token Manager の使用が無効になります。
 
 Use a Folder Instead…
 フォルダーに切り替える…
@@ -20349,9 +20391,6 @@ Use the Usual Order
 
 Use the kyber I/O scheduler on NVMe drives
 NVMe ドライブで kyber I/O スケジューラを使う
-
-Use the pool
-プールを使用
 
 Use this account
 このアカウントを使う
@@ -20676,6 +20715,9 @@ Waiting for {} and {}
 
 Waiting for {} and {} more
 {}ほか{}件を待機中
+
+Waiting for {} in Terminal…
+Terminal で {} を待機中…
 
 Waiting for {} sign-in URL from host…
 ホストからの {} のサインイン URL を待っています…
@@ -21712,6 +21754,9 @@ and {} more
 another action replaced the quit
 別の操作が終了を置き換えました。
 
+another program is preventing it
+別のプログラムが妨げています
+
 another program set the fans’ curves
 別のプログラムがファン曲線を設定しています
 
@@ -21814,8 +21859,8 @@ by {}, of {}
 by {}, {}
 {}による（{}）
 
-bypassing pool
-プールを経由していません
+bypassing Token Manager
+Token Manager を経由していません
 
 cancelled
 キャンセル済み
@@ -22114,8 +22159,8 @@ is cut off at line {} column {}
 isn’t JSON at line {} column {}
 {} 行目 {} 列目が JSON ではありません
 
-isn’t a record the Token Pool keeps, at line {} column {}
-{} 行目 {} 列目が Token Pool の記録の形式ではありません
+isn’t a record Token Manager keeps, at line {} column {}
+{} 行目 {} 列目が Token Manager の記録の形式ではありません
 
 isn’t text at line {} column {}
 {} 行目 {} 列目がテキストではありません
@@ -22564,11 +22609,11 @@ one an hour for ever
 one an hour for {n} hours
 other: {n}時間、1時間1件を保存
 
-only folder and Find windows move
-フォルダーと検索のウィンドウだけ移動
+Only folder and Find windows can be moved.
+移動できるのはフォルダーと検索のウィンドウだけです。
 
-only terminal windows move
-Terminalのウィンドウだけ移動
+Only terminal windows can be moved.
+移動できるのはTerminalのウィンドウだけです。
 
 op added “{}” to {}.
 opが「{}」を{}に追加しました。
@@ -22927,6 +22972,9 @@ other: 過去{n}分間
 the last {n} seconds
 other: 過去{n}秒間
 
+the login service didn’t answer in time
+ログインサービスが時間内に応答しませんでした
+
 the newest {}
 最新の{}
 
@@ -23272,8 +23320,8 @@ other: SSH鍵 {n}個
 {n} Screens Selected
 other: {n} 個の画面を選択中
 
-{n} Token Pool accounts can’t serve
-other: Token Poolの{n}個のアカウントが使えません
+{n} Token Manager accounts can’t serve
+other: Token Managerの{n}個のアカウントが使えません
 
 {n} account programs
 other: アカウントのプログラム{n}個
@@ -24136,8 +24184,8 @@ Armadaが読み込んだ後に{}が変更されました。読み込むにはArm
 {} has had this since {}.
 {} は {} から受け取っています。
 
-{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.
-{}にはまだ専用のToken Poolがありません。「インストール」でそこに配置します。アカウントはそのホスト自身のものです。
+{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
+{}にはまだ専用のToken Managerがありません。「インストール」でそこに配置します。アカウントはそのホスト自身のものです。
 
 {} has no releases for {}.
 {}には{}向けのリリースがありません。
@@ -24256,6 +24304,15 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 {} is back to its own sign-in from its next request.
 {}は次のリクエストから自身のサインインに戻ります。
 
+{} is back to its own sign-in from its next start.
+{} は次回の起動から自身のサインインに戻ります。
+
+{} is back to its own sign-in now (its service restarted).
+{} は今から自身のサインインに戻ります（サービスを再起動しました）。
+
+{} is back to its own sign-in now.
+{} は今から自身のサインインに戻ります。
+
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 {}をインストール中です（{}、{}%）。完了するとOloが切り替わります。ウィンドウは開いたままです。
 
@@ -24298,8 +24355,14 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 {} is no longer in this project: nothing can be sent to it.
 {}はもうこのプロジェクトにいません。何も送れません。
 
-{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
-{}は割り当てを使い切りました。Token Poolには代わりに使える同じ種類のアカウントがありません：追加してください（「{}」）。
+{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
+{}は割り当てを使い切りました。Token Managerには代わりに使える同じ種類のアカウントがありません：追加してください（「{}」）。
+
+{} is preventing it
+{} が妨げています
+
+{} is preventing it ({})
+{} が妨げています（{}）
 
 {} is protected by a password.
 {}はパスワードで保護されています。
@@ -24325,11 +24388,14 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 {} is running: these take effect at its next start.
 {}は実行中です。これらは次回の起動時に反映されます。
 
+{} is signed in again.
+{} は再びサインインしました。
+
 {} is signed in again; {} still isn’t.
 {}は再びサインインしました。{}はまだです。
 
-{} is signed out of the Token Pool: sign in to it again ({}).
-{}はToken Poolからサインアウトしています：もう一度サインインしてください（「{}」）。
+{} is signed out of Token Manager: sign in to it again ({}).
+{}はToken Managerからサインアウトしています：もう一度サインインしてください（「{}」）。
 
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 自動モードが{}を止めました。メッセージでは先に進めません。ターミナルで許可を入力してください。
@@ -24451,8 +24517,14 @@ Olo は {} の設定を元に戻せませんでした。ディスプレイの設
 {} items in it, {} unpacked
 全{}項目、展開後{}
 
-{} joined the pool; {} still isn’t signed in.
-{}がプールに加わりました。{}はまだサインインしていません。
+{} joined Token Manager.
+{} が Token Manager に加わりました。
+
+{} joined Token Manager; {} still isn’t signed in.
+{} が Token Manager に加わりました。{} はまだサインインしていません。
+
+{} joined. Quit agy now.
+{} が加わりました。今すぐ agy を終了してください。
 
 {} keeps its mail at {}. These are that provider’s servers.
 {}のメールは{}にあります。これはそのプロバイダのサーバーです。
@@ -24484,8 +24556,8 @@ Olo は {} の設定を元に戻せませんでした。ディスプレイの設
 {} left
 残り{}
 
-{} left the pool.
-{}がプールから外れました。
+{} left Token Manager.
+{} が Token Manager から外れました。
 
 {} likely from {}
 {1}ごろから{0}の見込み
@@ -24763,11 +24835,14 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {}は、システムが信頼していない証明書を示しています。証明書がこのサーバーのものだと分かっている場合（自分でサーバーを運用しているなど）だけ信頼してください。
 
-{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
-{}はToken Poolでサインインしますが、{}アカウントがありません：追加する（「{}」）か、「独自のサインイン」を選んでください。
+{} signed in. Quit agy now.
+{} がサインインしました。今すぐ agy を終了してください。
 
-{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
-{}はToken Poolでサインインしますが、{}アカウントがすべて一時停止中です：どれかを再開する（「{}」）か、「独自のサインイン」を選んでください。
+{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.
+{}はToken Managerでサインインしますが、{}アカウントがありません：追加する（「{}」）か、「独自のサインイン」を選んでください。
+
+{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
+{}はToken Managerでサインインしますが、{}アカウントがすべて一時停止中です：どれかを再開する（「{}」）か、「独自のサインイン」を選んでください。
 
 {} signs in with:
 {} のサインイン方法:
@@ -24877,23 +24952,29 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {} upload names are already taken.
 アップロードする名前のうち {} 件はすでに使われています。
 
-{} used its own sign-in. It was paused in Token Pool.
-{} は自身のサインイン情報を使いました。Token Pool での利用が一時停止中でした。
+{} used its own sign-in. It was paused in Token Manager.
+{} は自身のサインイン情報を使いました。Token Manager での利用が一時停止中でした。
 
 {} used its own sign-in. Its accounts were on {}.
 {} は自身のサインイン情報を使いました。アカウントは {} にありました。
 
-{} used its own sign-in. Token Pool had no account for it.
-{} は自身のサインイン情報を使いました。Token Pool にこのクライアント用のアカウントがありませんでした。
+{} used its own sign-in. Token Manager had no account for it.
+{} は自身のサインイン情報を使いました。Token Manager にこのクライアント用のアカウントがありませんでした。
 
-{} used its own sign-in. Token Pool was off.
-{} は自身のサインイン情報を使いました。Token Pool がオフでした。
+{} used its own sign-in. Token Manager was off.
+{} は自身のサインイン情報を使いました。Token Manager がオフでした。
 
-{} uses the Token Pool from its next request.
-{} は次のリクエストから Token Pool を使います。
+{} uses Token Manager from its next request.
+{} は次のリクエストから Token Manager を使います。
 
-{} uses the pool from its next request.
-{}は次のリクエストからプールを使います。
+{} uses Token Manager from its next start.
+{} は次回の起動から Token Manager を使います。
+
+{} uses Token Manager now (its service restarted).
+{} は今から Token Manager を使います（サービスを再起動しました）。
+
+{} uses Token Manager now.
+{} は今から Token Manager を使います。
 
 {} waiting in {}
 {}件が{}で待機中
@@ -24979,8 +25060,8 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {}, {} there
 現地時刻：{} {}
 
-{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
-{} は{}。読み取れるようになるまで、プールはどのクライアントの設定も変更・復元せず、オフにしたものも含めてすべてのクライアントに対応します。
+{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
+{} は{}。読み取れるようになるまで、Token Manager はどのクライアントの設定も変更・復元せず、オフにしたものも含めてすべてのクライアントに対応します。
 
 {} µs a report typically, the longest {} µs
 通常1回の報告に{} µs、最長{} µs
@@ -25189,8 +25270,8 @@ Tailscale経由で{}
 {}. Try again in a moment.
 {}。しばらくしてからもう一度お試しください。
 
-{}. Until then Token Pool asks {} to wait.
-{}。それまではToken Poolが{}に待機を求めます。
+{}. Until then Token Manager asks {} to wait.
+{}。それまではToken Managerが{}に待機を求めます。
 
 {}: 1 application. Click to show it.
 {}：アプリ1個。クリックして表示。
@@ -25303,11 +25384,11 @@ Tailscale経由で{}
 {}’s Screens Can’t Be Reached
 {} の画面に到達できません
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here.
-{}のToken Poolは古いOloのものです。ここで表示・管理するにはアップデートしてください。
+{}’s Token Manager is from an older Olo. Update it to see and manage it here.
+{}のToken Managerは古いOloのものです。ここで表示・管理するにはアップデートしてください。
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
-{}のToken Poolは古いOloのものです。ここで表示・管理するにはアップデートしてください。アカウントはそのまま残り、応答中のものは途切れません。
+{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+{}のToken Managerは古いOloのものです。ここで表示・管理するにはアップデートしてください。アカウントはそのまま残り、応答中のものは途切れません。
 
 {}’s certificate isn’t one your system trusts.
 {}の証明書は、システムが信頼するものではありません。
@@ -26872,8 +26953,8 @@ the account’s MCP servers
 the section “{}” of “{}”
 「{1}」の「{0}」
 
-use of the Token Pool
-Token Pool を使う
+use of Token Manager
+Token Manager を使う
 
 {n} sections
 other: {n} 個のセクション
@@ -27286,11 +27367,11 @@ Only each mailbox's newest mail is kept here: search on the server for the rest,
 {} cannot start because pool.accounts is missing. Restore the file from backup.
 pool.accounts がないため、{} を起動できません。バックアップからファイルを復元してください。
 
-{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
-プールが管理先の記録を読み取れないため、{} を起動できません。バックアップから記録と鍵を復元してください。
+{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.
+Token Manager が管理先の記録を読み取れないため、{} を起動できません。バックアップから記録と鍵を復元してください。
 
-{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
-このプールが管理先の記録を認識できないため、{} を起動できません。対応するバージョンの Olo をインストールしてください。
+{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.
+この Token Manager が管理先の記録を認識できないため、{} を起動できません。対応するバージョンの Olo をインストールしてください。
 
 {} cannot start because an account change is unfinished. Resume the change in Providers.
 アカウントの切り替えが完了していないため、{} を起動できません。「プロバイダー」で切り替えを再開してください。
@@ -27466,11 +27547,11 @@ Wireless Routers
 {} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
 このサービスは Account Pool のエージェントに対応していないため、{} を起動できません。ホストの Olo Agent Armada を更新してください。
 
-{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
-プールサービスが割り当てを確認できないため、{} を起動できません。プールサービスを再起動してください。
+{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.
+ホスト上の Token Manager が割り当てを確認できないため、{} を起動できません。再起動してください。
 
-{} cannot start because the pool host cannot report ownership. Update the pool host.
-プールサービスが割り当てを通知できないため、{} を起動できません。プールサービスを更新してください。
+{} cannot start because Token Manager on the host cannot report ownership. Update it.
+ホスト上の Token Manager が割り当てを通知できないため、{} を起動できません。更新してください。
 
 Restore pool.accounts
 pool.accounts を復元
@@ -27499,11 +27580,8 @@ Restore status line
 Update Armada for Account Pool
 Account Pool 用に Armada を更新
 
-Pool offline. Restart it.
-プールがオフラインです。再起動
-
-Update the pool host
-プールサービスを更新
+Token Manager is offline. Restart it.
+Token Manager はオフラインです。再起動してください。
 
 Passwords couldn’t reopen the vault after the update.
 アップデート後に Passwords が保管庫を開き直せませんでした。
@@ -27544,8 +27622,8 @@ Cannot open this port
 {} stopped forwarding port {} for {}.
 {0} が {2} のポート {1} の転送を停止しました。
 
-Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
-1024 から 65535 の範囲で、SSH、Armada、Token Pool が使用していないポートを選んでください。
+Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use.
+1024 から 65535 の範囲で、SSH、Armada、Token Manager が使用していないポートを選んでください。
 
 This project already forwards that port to that person.
 このプロジェクトでは、そのユーザーにこのポートをすでに転送しています。
@@ -30436,6 +30514,15 @@ Browser とサービス
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser はファイルごとに保存先を確認します。ファイルパネルには最初に「ダウンロード」フォルダーが表示されます。
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+プライベートウィンドウと他のプロファイルのウィンドウを閉じると、Browser を移動できます。
+
+Browser can be moved once its private windows are closed.
+プライベートウィンドウを閉じると、Browser を移動できます。
+
+Browser can be moved once the windows of its other profiles are closed.
+他のプロファイルのウィンドウを閉じると、Browser を移動できます。
+
 Browser cancelled the request because the window was not visible.
 ウィンドウが表示されていなかったため、Browser がリクエストをキャンセルしました。
 
@@ -30643,6 +30730,15 @@ DNS {} · 接続 {} · 待機 {} · 受信 {} ミリ秒
 DOM
 DOM
 
+Dark Pages
+ダーク表示のページ
+
+Darken light pages when the desktop is dark
+デスクトップがダークのときに明るいページを暗くする
+
+Darken This Site
+このサイトを暗くする
+
 Default camera
 既定のカメラ
 
@@ -30741,6 +30837,9 @@ Hidden for {} s
 
 High resolution · 256 MiB
 高解像度 · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+暗くしたサイトが見づらいときは、Browser の「表示」メニューで「このサイトを暗くする」をオフにしてください。そのサイトがこのリストに表示されます。
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 上限を超えたページは Browser が停止します。ページは再読み込みできます。上限を最大にしても、ほかのアプリ用のメモリが残ります。
@@ -30841,6 +30940,9 @@ No renderer
 No saved account has a one-time code for this site.
 このサイトのワンタイムコードを設定したアカウントは保存されていません。
 
+No sites yet.
+サイトはまだありません。
+
 Node
 ノード
 
@@ -30927,6 +31029,9 @@ Page unavailable
 
 Pages
 ページ
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+独自のダーク表示があるページではその表示を使います。ほかのページは Browser が暗くします。写真や動画はそのままです。
 
 Parent
 親
@@ -31167,6 +31272,9 @@ Sign In with Passkey ({})
 
 Site Permissions
 サイトの権限
+
+Sites left as they are
+元の表示を使うサイト
 
 Sleep Tab
 タブをスリープ
@@ -31861,8 +31969,8 @@ Missing handoff
 Pinned account
 固定アカウント
 
-Pool disabled for this agent
-このエージェントではプールが無効です
+Token Manager is off for this agent
+このエージェントでは Token Manager がオフです
 
 Check program settings and API keys
 プログラムの設定と API キーを確認してください
@@ -32818,8 +32926,8 @@ Olo は古いフレームと操作から順に削除します。
 Olo tells you when it fills a matching code and asks if the match is uncertain.
 一致するコードを入力したときに Olo が通知し、不確かな場合は確認を求めます。
 
-Olo uses the Codex accounts in Token Pool order.
-Olo は Token Pool の順に Codex アカウントを使います。
+Olo uses the Codex accounts in Token Manager’s order.
+Olo は Token Manager の順に Codex アカウントを使います。
 
 Other tasks
 その他のタスク
@@ -34587,3 +34695,804 @@ Switch Project…
 
 Status Views
 ステータスの表示
+
+{n} bytes
+other: {n}バイト
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Oloのカーネルモジュール（olo_gpu_pages）が有効です。Intelのグラフィックドライバー（xe）は空いている2 MBの領域を使い、なければ小さな領域を使うので、描画が止まりません。読み込み後に大きな領域を要求した回数は1回で、待ち時間はありませんでした。
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Oloのカーネルモジュール（olo_gpu_pages）が有効です。Intelのグラフィックドライバー（xe）は空いている2 MBの領域を使い、なければ小さな領域を使うので、描画が止まりません。読み込み後に大きな領域を要求した回数は1回で、待ち時間はありませんでした。手動で読み込んだため、次の起動時には無効になります。
+
+{} of {n} items
+other: {} / {n}件
+
+Broken Link
+リンク切れ
+
+Downloading, {}
+ダウンロード中、{}
+
+Executable
+実行ファイル
+
+File Archive
+アーカイブ
+
+File Downloading
+ダウンロード中
+
+Loading… {}
+読み込み中… {}
+
+Olo Settings Backup
+Olo設定バックアップ
+
+PDF Document
+PDF書類
+
+Spreadsheet
+スプレッドシート
+
+Word Document
+Word書類
+
+{} free
+空き容量 {}
+
+About Olo Agent Armada
+Olo Agent Armadaについて
+
+Active Projects Only
+アクティブなプロジェクトのみ
+
+Advanced
+詳細設定
+
+Back in Folder
+フォルダー内で戻る
+
+Change Harness or Model
+プログラムまたはモデルを変更
+
+Choose Attachment to Remove
+取り除く添付ファイルを選択
+
+Choose Attachment to Remove…
+取り除く添付ファイルを選択…
+
+Choose Host
+ホストを選択
+
+Choose Host…
+ホストを選択…
+
+Choose Leads
+リードを選択
+
+Collapse Needs You
+「要対応」を折りたたむ
+
+Collapse Group
+グループを折りたたむ
+
+Colors…
+色…
+
+Effort…
+エフォート…
+
+Expand Needs You
+「要対応」を展開
+
+Expand or Collapse Needs You
+「要対応」を展開または折りたたむ
+
+Filter History
+履歴を絞り込む
+
+Filter Options
+フィルタオプション
+
+Filter Options…
+フィルタオプション…
+
+Find Agents
+エージェントを検索
+
+Focus Agent Tree
+エージェントツリーにフォーカス
+
+Focus Main View
+メインビューにフォーカス
+
+Forward in Folder
+フォルダー内で進む
+
+Import from Passwords
+Passwords から読み込む
+
+Load Earlier Runs
+過去の実行を読み込む
+
+New Terminal in Folder
+フォルダで新規ターミナル
+
+New…
+新規…
+
+Next Lead
+次のリード
+
+Open Screen
+画面を開く
+
+Play or Pause
+再生または一時停止
+
+Previous Lead
+前のリード
+
+Project Folder
+プロジェクトのフォルダー
+
+Refresh Folder
+フォルダーを更新
+
+Search History
+履歴を検索
+
+Section 1
+セクション 1
+
+Section 2
+セクション 2
+
+Section 3
+セクション 3
+
+Section 4
+セクション 4
+
+Send Key…
+キーを送信…
+
+Set Up New Host
+新しいホストを設定
+
+Set Up This Host Again
+このホストを再設定
+
+Show All Runs
+すべての実行を表示
+
+Show or Hide Runs
+実行を表示または非表示
+
+Stop Auto Answer
+自動応答を停止
+
+Switch Project
+プロジェクトを切り替える
+
+Waiting on You
+確認待ち
+
+Who’s Here…
+ここにいる人…
+
+With Open Requests
+未対応の依頼あり
+
+Clear Agent Filters
+エージェントのフィルタを解除
+
+Clear History Filters
+履歴のフィルタを解除
+
+Clear Job Filters
+ジョブのフィルタを解除
+
+Clear Screen Filters
+画面のフィルタを解除
+
+Show Stopped Agents
+停止中のエージェントを表示
+
+Show Stopped Screens
+停止中の画面を表示
+
+Show Available Runs
+取得済みの実行を表示
+
+Playback Speed…
+再生速度…
+
+Search History…
+履歴を検索…
+
+Filter History…
+履歴を絞り込む…
+
+Agent Screens isn’t installed.
+エージェント画面がインストールされていません。
+
+Couldn’t move to an agent screen
+エージェント画面に移動できませんでした
+
+Group All Windows
+すべてのウィンドウをグループ化
+
+Ungroup All Windows
+すべてのウィンドウのグループ化を解除
+
+{} couldn’t find that window.
+{}はそのウィンドウを見つけられませんでした。
+
+{} can’t move one window on its own. Move all its windows together.
+{}のウィンドウは個別に移動できません。すべてのウィンドウをまとめて移動してください。
+
+A copy of {} couldn’t start on the other screen.
+もう一方の画面で{}のコピーを起動できませんでした。
+
+{} stays on this desktop.
+{}はこのデスクトップに残ります。
+
+{} stays on this desktop. Move its windows one at a time.
+{}はこのデスクトップに残ります。ウィンドウを1つずつ移動してください。
+
+{} couldn’t restart on the other screen.
+もう一方の画面で{}を再起動できませんでした。
+
+This app
+このアプリ
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{}はこのままでは移動できません。終了してDeskbarから開き直してください。
+
+{} didn’t answer. Try again, or quit it and open it again.
+{}から応答がありません。もう一度試すか、アプリを終了して開き直してください。
+
+Agent Screens couldn’t tell which app that window belongs to.
+エージェント画面では、そのウィンドウがどのアプリのものか判別できませんでした。
+
+{} refused the move and gave no reason.
+{}が理由を示さずに移動を拒否しました。
+
+{} needs a restart. After that you can move the window on its own.
+{}を再起動すると、ウィンドウを個別に移動できます。
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{}をエージェント画面に送りましたが、まだ移動先でウィンドウを開いていません。
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{}をデスクトップに送りましたが、まだ移動先でウィンドウを開いていません。
+
+Some windows stayed on the agent screen.
+一部のウィンドウがエージェント画面に残りました。
+
+The windows couldn’t be moved.
+ウィンドウを移動できませんでした。
+
+Account Details
+アカウントの詳細
+
+Actions…
+操作…
+
+Archive or Unarchive Activity
+アクティビティをアーカイブまたは解除
+
+Archive or Unarchive Jobs
+ジョブをアーカイブまたは解除
+
+Choose Fleet Destination
+フリートの移動先を選択
+
+Choose Fleet Destination…
+フリートの移動先を選択…
+
+Collapse or Expand Pin
+ピンを折りたたむまたは展開
+
+Copy Block
+ブロックをコピー
+
+Focus Menu Bar
+メニューバーにフォーカス
+
+Focus Pin Controls
+ピンのコントロールにフォーカス
+
+Install Token Manager
+Token Manager をインストール
+
+Install or Customize Program
+プログラムをインストールまたはカスタマイズ
+
+Its Own Sign-In
+独自のサインイン
+
+Open Activity File
+アクティビティのファイルを開く
+
+Open Picture
+画像を開く
+
+Open Pin File
+ピンのファイルを開く
+
+Open Selected Activity
+選択したアクティビティを開く
+
+Program…
+プログラム…
+
+Remove Files…
+ファイルを削除…
+
+Review Notice
+通知を確認
+
+Review Notice…
+通知を確認…
+
+Save Activity File
+アクティビティのファイルを保存
+
+Save All Activity Files
+アクティビティの全ファイルを保存
+
+Save All Pin Files
+ピンの全ファイルを保存
+
+Save Log As
+ログを別名で保存
+
+Save Pin File
+ピンのファイルを保存
+
+Scope…
+範囲…
+
+Share Until Tomorrow
+明日まで共有
+
+Share Until…
+期限を指定して共有…
+
+Share for 1 Hour
+1時間共有
+
+Share for 15 Minutes
+15分間共有
+
+Share for 4 Hours
+4時間共有
+
+Share…
+共有…
+
+Show Activity File in Folder
+アクティビティのファイルをフォルダーで表示
+
+Show Holder
+保持者を表示
+
+Show Output
+出力を表示
+
+Show Pin File in Folder
+ピンのファイルをフォルダーで表示
+
+Show Selected Items
+選択した項目を表示
+
+Sign In to Program
+プログラムにサインイン
+
+Sign-In Mode
+サインインモード
+
+Sign-In Mode…
+サインインモード…
+
+Sort by Column
+列で並べ替え
+
+Sort by Column…
+列で並べ替え…
+
+Start Token Manager
+Token Manager を起動
+
+Stop Forwarding
+転送を停止
+
+Stop Installing
+インストールを停止
+
+Try Installing Again…
+インストールをやり直す…
+
+Retry Account Change
+アカウントの切り替えを再試行
+
+Collapse Pin
+ピンを折りたたむ
+
+Expand Pin
+ピンを展開
+
+Collapse Section
+セクションを折りたたむ
+
+Expand Section
+セクションを展開
+
+Save All Files
+すべてのファイルを保存
+
+Open File
+ファイルを開く
+
+Show File in Folder
+ファイルをフォルダーで表示
+
+Account Details…
+アカウントの詳細…
+
+Stop Agents and Jobs…
+エージェントとジョブを停止…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Olo の設定フォルダーと状態フォルダーが同じ場所（{}）にあるため、バックアップはファイルを区別できません。ファイルの読み込みも書き込みも行っていません。
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Olo の設定フォルダーと状態フォルダーが重なっているため（{} が {} の中にあります）、バックアップはファイルを区別できません。ファイルの読み込みも書き込みも行っていません。
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+2 つのパスが同じ保護対象のファイルまたはフォルダーを指しているため（{} は {} と同じです）、バックアップはそれらを区別できません。何も書き込まれていません。
+
+“{}” can’t be saved here with its styles.
+「{}」はスタイルを保ったままここへ保存できません。
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+このディスクはドキュメントのフォント、色、画像を保持できないため、何も保存されませんでした。これらを保つには、ファイル ▸ エクスポート で OpenDocument などの形式を選ぶか、別のディスクに保存してください。
+
+The styles of “{}” couldn’t be read.
+「{}」のスタイルを読み込めませんでした。
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+スタイルが不完全または破損しているため、ドキュメントはプレーンテキストとして表示され、ここでは編集できません。編集するには、ファイル ▸ 名前を付けて保存… でコピーを保存してください。
+
+Styles unreadable
+スタイル読込不可
+
+Browser couldn’t save the change for this site.
+このサイトの変更を保存できませんでした。
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser がサイトリストを変更中です。サイトはリストに残ります。少し待ってからもう一度お試しください。
+
+Preferences couldn’t remove this site.
+環境設定はこのサイトを削除できませんでした。
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+環境設定または Browser の別のコピーがサイトリストを変更中です。サイトはそのままです。しばらくしてからもう一度お試しください。
+
+The site list couldn’t be written to disk. The site stays as it was.
+サイトリストをディスクに書き込めませんでした。サイトはそのままです。
+
+The site list couldn’t be written to disk. The site stays in the list.
+サイトリストをディスクに書き込めませんでした。サイトはリストに残ります。
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+バックアップが先に「{}」のコピーを保存できませんでした。インポートを元に戻せないため、何も変更していません。
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+ログインキーリング：このバックアップに含まれるログインキーリング自身のファイルはインポートされなかったため、このコンピューターのログインキーリングはそのまま残ります。パスワードで保護されたバックアップでは、Olo 自身のパスワードとログイン情報は引き続きキーリング経由でインポートされます。
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}：バックアップが先にログインキーリングからコピーを保存できませんでした。インポートを元に戻せないため、何も変更していません。
+
+Another import is already running. Wait for it to finish, then try again.
+別のインポートがすでに実行中です。終わってからもう一度お試しください。
+
+Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Token Manager：ローカルファイルが1つもない状態では、このコンピューターの鍵の置き換えをバックアップで元に戻せません。何も変更していません。先にローカルファイルを復元するか、Token Managerのチェックを外してください。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}：ログインキーリングへの書き込みに失敗し、値が変更されたかどうかをバックアップで確認できませんでした。元の状態に戻すには「{}」をインポートしてください。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}：ログインキーリングへの書き込みに失敗し、値が保存されたかどうかをバックアップで確認できませんでした。ログインキーリングが応答するようになったら、バックアップをもう一度インポートしてください。
+
+Tokens
+トークン
+
+Token Manager: left as it is here.
+Token Manager：現在の設定を維持しました。
+
+Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).
+Token Manager：鍵をログインキーリングに保存できなかったため、現在の設定を維持しました（{}）。
+
+Token Manager: “{}” couldn’t be written: {}
+Token Manager：「{}」に書き込めません：{}
+
+Token Manager: “{}” couldn’t be taken away: {}
+Token Manager：「{}」を削除できません：{}
+
+This sign-in belongs to Token Manager and won’t disturb your other sessions.
+このサインインは Token Manager 専用で、ほかのセッションには影響しません。
+
+This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+このサインインは {} の Token Manager 専用で、ほかのセッションには影響しません。
+
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEditがドキュメントを読み込み中または保存中だったため、コピーは保存されませんでした。
+
+The document closed before the copy could be saved.
+コピーを保存する前にドキュメントが閉じました。
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+ドキュメントのファイルを読み込めなかったため、コピーは保存されませんでした。
+
+The document’s file couldn’t be read, so nothing was exported.
+ドキュメントのファイルを読み込めなかったため、何もエクスポートされませんでした。
+
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEditがドキュメントを読み込み中だったか、ウィンドウが閉じたため、何もエクスポートされませんでした。
+
+Import stopped part-way
+インポートが途中で停止しました
+
+Import stopped part-way.
+インポートが途中で停止しました。
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+バックアップが Token Manager のファイルを書き込んでいる間に、ログインキーリング内の Token Manager の鍵が変更されました。
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+バックアップが Token Manager のファイルを書き込んだ後、ログインキーリングに Token Manager の鍵がありませんでした。
+
+Token Manager’s accounts here are the backup’s.
+ここにある Token Manager のアカウント はバックアップの内容になっています。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+ここにある Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定 はバックアップの内容になっています。
+
+Token Manager’s key in the login keyring here is the backup’s.
+ここにある ログインキーリング内の Token Manager の鍵 はバックアップの内容になっています。
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+ここにある Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定 はバックアップの内容になっています。
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+ここにある Token Manager のアカウントとログインキーリング内の鍵 はバックアップの内容になっています。
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+ここにある Token Manager の Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 はバックアップの内容になっています。
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+ここにある Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 はバックアップの内容になっています。
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+バックアップは Token Manager の鍵が保存されたかどうかを確認できませんでした。
+
+Token Manager’s accounts aren’t here, and the backup has none.
+Token Manager のアカウントはここになく、バックアップにも含まれていません。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定はここになく、バックアップにも含まれていません。
+
+Token Manager’s accounts are missing.
+Token Manager のアカウント がありません。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定 がありません。
+
+Token Manager’s key is missing from the login keyring.
+ログインキーリングに Token Manager の鍵がありません。
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定 がありません。
+
+Token Manager’s accounts and its key in the login keyring are missing.
+Token Manager のアカウントとログインキーリング内の鍵 がありません。
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager の Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 がありません。
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 がありません。
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager のアカウント がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+バックアップは ログインキーリング内の Token Manager の鍵 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager のアカウントとログインキーリング内の鍵 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager の Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup couldn’t check Token Manager’s accounts.
+バックアップは Token Manager のアカウント を確認できませんでした。
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+バックアップは Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+バックアップは ログインキーリング内の Token Manager の鍵 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+バックアップは Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+バックアップは Token Manager のアカウントとログインキーリング内の鍵 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+バックアップは Token Manager の Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+バックアップは Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 を確認できませんでした。
+
+The rest of Token Manager is as it was.
+Token Manager の残りの部分は元のままです。
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager は別のセットの鍵ではアカウントを開けません。
+
+Token Manager’s saved Antigravity accounts came in paused.
+Token Manager に保存されていた Antigravity アカウントは一時停止状態で取り込まれました。
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager は次にアカウントを開くときに一時停止します。Token Manager で有効にしてください。
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager は次に開くときに保存されている Antigravity アカウントを一時停止します。
+
+1 of the backup’s files was already written here.
+バックアップのファイル 1 件がすでにここへ書き込まれました。
+
+{} of the backup’s files were already written here.
+バックアップのファイル {} 件がすでにここへ書き込まれました。
+
+It was new here.
+これはここでは新しいファイルでした。
+
+All of them were new here.
+いずれもここでは新しいファイルでした。
+
+1 of them was new here.
+そのうち 1 件は新しいファイルでした。
+
+{} of them were new here.
+そのうち {} 件は新しいファイルでした。
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+バックアップのデスクトップ設定はディスクに保存されていますが、実行中のデスクトップが自身の設定で上書きする場合があります。
+
+A backup made before the import is saved in “{}”.
+インポート前に作成したバックアップは「{}」に保存されています。
+
+Import it to put Token Manager back as it was.
+そのファイルをインポートすると Token Manager を元の状態に戻せます。
+
+Import it to put back the file that was replaced.
+そのファイルをインポートすると置き換えられたファイルを戻せます。
+
+Import it to put back the {} files that were replaced.
+そのファイルをインポートすると置き換えられた {} 件のファイルを戻せます。
+
+Import it to put back Token Manager and the file that was replaced.
+そのファイルをインポートすると Token Manager と置き換えられたファイルを戻せます。
+
+Import it to put back Token Manager and the {} files that were replaced.
+そのファイルをインポートすると Token Manager と置き換えられた {} 件のファイルを戻せます。
+
+The file that was new here stays.
+ここで新しく追加されたファイルはそのまま残ります。
+
+The files that were new here stay.
+ここで新しく追加されたファイルはそのまま残ります。
+
+Import “{}” again once the file can be written.
+ファイルに書き込めるようになったら、「{}」をもう一度インポートしてください。
+
+Import “{}” again once the file can be removed.
+ファイルを削除できるようになったら、「{}」をもう一度インポートしてください。
+
+Import “{}” again once the login keyring answers.
+ログインキーリングが応答するようになったら、「{}」をもう一度インポートしてください。
+
+Or import “{}” again once the file can be written.
+または、ファイルに書き込めるようになったら、「{}」をもう一度インポートしてください。
+
+Or import “{}” again once the file can be removed.
+または、ファイルを削除できるようになったら、「{}」をもう一度インポートしてください。
+
+Or import “{}” again once the login keyring answers.
+または、ログインキーリングが応答するようになったら、「{}」をもう一度インポートしてください。
+
+Import “{}” again.
+「{}」をもう一度インポートしてください。
+
+Or import “{}” again.
+または、「{}」をもう一度インポートしてください。
+
+Backup couldn’t lock Token Manager’s files: {}
+バックアップは Token Manager のファイルをロックできませんでした：{}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager：「{}」はバックアップが読み取れる通常のファイルではありません。
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+バックアップの処理中に Token Manager のファイルが変更されました。バックアップをもう一度インポートしてください。
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager：確認した時点でログインキーリングにすでにバックアップの鍵が入っていたため、ここでは元のまま残しました。
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager：確認した時点でログインキーリングに別の鍵が入っていたため、ここでは元のまま残しました。
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager：確認した時点でログインキーリングに以前の鍵がなくなっていたため、ここでは元のまま残しました。
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager：ログインキーリングを読み取れなかったため、ここでは元のまま残しました。
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+バックアップが Token Manager のファイルを書き込んだ後、ログインキーリングを読み取れませんでした。
+
+The login keyring reported an error while saving Token Manager’s key.
+Token Manager の鍵の保存中にログインキーリングからエラーが報告されました。
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+Token Manager が起動中の場合、次回は保存せずにファイルを再読み込みします。前回の保存以降に更新されたアカウントは再サインインが必要になる場合があります。
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+バックアップは、Token Manager がアカウントを一時停止するか、再サインインを求めるかを確認できませんでした。
+
+Import it to put back Token Manager’s files and key.
+そのファイルをインポートすると Token Manager のファイルと鍵を戻せます。
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager は次回開くときもアカウントを一時停止する場合があります。そこで有効に戻してください。
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager は次回開くときも保存されている Antigravity アカウントを一時停止する場合があります。
+
+The login keyring isn’t running.
+ログインキーリングが起動していません。
+
+The login keyring is locked.
+ログインキーリングがロックされています。
+
+The login keyring didn’t answer.
+ログインキーリングから応答がありませんでした。
+
+There is no login keyring.
+ログインキーリングがありません。
+
+The login keyring reported an error.
+ログインキーリングからエラーが報告されました。
+
+Backup couldn’t read your passwords and sign-ins. {}
+バックアップはパスワードとログイン情報を読み取れませんでした。{}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}：保存できませんでした。{} ログインキーリングの準備ができたら、バックアップをもう一度インポートしてください。

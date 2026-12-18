@@ -12,6 +12,9 @@
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
 
 mod appimages;
 mod archive_win;
@@ -1246,13 +1249,14 @@ impl Hub {
 /// person's): a folder or Find window goes as a Tracker there opens it,
 /// as it was; the desktop and the rest stay.
 fn move_window(surface: u32) -> Result<olo_kit::WindowMove, String> {
-    let (id, info) = shared().infos.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, i)| i.surface == Some(surface)).map(|(id, i)| (*id, i.clone())).ok_or("it has no such window")?;
+    let (id, info) =
+        shared().infos.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, i)| i.surface == Some(surface)).map(|(id, i)| (*id, i.clone())).ok_or_else(olo_kit::WindowMove::missing_window)?;
     let mut saved = Saved { hidden: hidden(), folders: Vec::new(), find: 0, desktop_selected: Vec::new(), desktop: false };
     match (info.folder, info.find) {
         (Some(f), _) => saved.folders.push(f),
         (None, true) => saved.find = 1,
         (None, false) if info.path == fs::home().join("Desktop") => return Err(olo_kit::words::tr("the desktop stays with its display").into()),
-        _ => return Err(olo_kit::words::tr("only folder and Find windows move").into()),
+        _ => return Err(olo_kit::words::tr("Only folder and Find windows can be moved.").into()),
     }
     Ok(olo_kit::WindowMove { args: Vec::new(), state: serde_json::to_string(&saved).ok(), gone: Box::new(move || to_hub(ToHub::Gone(id))) })
 }

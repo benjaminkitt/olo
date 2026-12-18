@@ -1,6 +1,6 @@
 //! A sign-in made for a pool alone, in the person's browser, as its
 //! window begins it (`olo_token_pool::websignin`): this computer's pool's
-//! (the Token Pool app) and a Rex host's (Olo Rex Client's window of it)
+//! (the Token Manager app) and a Rex host's (Olo Rex Client's window of it)
 //! alike, since the browser is here either way. What it makes is the
 //! caller's to give its pool.
 
@@ -20,11 +20,11 @@ pub const WAIT: Duration = Duration::from_secs(10 * 60);
 fn words() -> Words {
     let tr = |s: &'static str| olo_kit::words::tr(s).to_string();
     Words {
-        title: tr("Token Pool"),
+        title: tr("Token Manager"),
         done: tr("Signed in"),
-        close: tr("Token Pool has this sign-in now. You can close this tab."),
+        close: tr("Token Manager has this sign-in now. You can close this tab."),
         failed: tr("The sign-in wasn’t finished"),
-        earlier: tr("This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool."),
+        earlier: tr("This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager."),
     }
 }
 
@@ -45,7 +45,7 @@ pub fn sign_in(p: Provider, hint: Option<&str>, cancel: &Cancel, until: Instant,
 /// and how the one wanted is signed in.
 pub fn another_said(wanted: (&str, &str), email: &str, name: &str, again: bool) -> String {
     let who = olo_kit::tr!("You signed in as {}, not as {}.", email, wanted.1);
-    let then = if again { olo_kit::tr!("{} is signed in again; {} still isn’t.", name, wanted.0) } else { olo_kit::tr!("{} joined the pool; {} still isn’t signed in.", name, wanted.0) };
+    let then = if again { olo_kit::tr!("{} is signed in again; {} still isn’t.", name, wanted.0) } else { olo_kit::tr!("{} joined Token Manager; {} still isn’t signed in.", name, wanted.0) };
     let how =
         olo_kit::words::tr("Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.");
     format!("{who} {then} {how}")

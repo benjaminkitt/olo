@@ -1,0 +1,78 @@
+#!/usr/bin/python3
+"""Check that transferred ports cannot pin a removed frame and its parent across reloads."""
+
+from pathlib import Path
+import runpy
+
+memory = runpy.run_path(Path(__file__).with_name("memory-check"))
+desktop = memory["helper"]
+
+
+class Page(memory["Article"]):
+    def do_GET(self):
+        if self.path != "/ports":
+            return super().do_GET()
+        self.server.loads += 1
+        self.send(b"""<!doctype html><title>Reading chart</title><body>
+<script>
+const chart = new Uint8Array(12 * 1024 * 1024).fill(37)
+const frame = document.createElement('iframe')
+frame.srcdoc = 'Chart'
+const ready = new Promise(resolve => frame.onload = resolve)
+document.body.appendChild(frame)
+const win = frame.contentWindow
+const Channel = win.MessageChannel
+const live = new Channel()
+const peer = structuredClone(live.port2, {transfer: [live.port2]})
+live.port1.onmessage = event => {
+    if (event.data !== chart[0] || win.MessageChannel !== Channel) return
+    peer.close()
+    live.port1.close()
+    const doc = frame.contentDocument
+    const connect = win.Function('callback', `
+        const channel = new MessageChannel()
+        const moved = structuredClone(channel.port2, {transfer: [channel.port2]})
+        channel.port1.onmessage = callback
+        moved.onmessage = callback
+    `)
+    const gate = new MessageChannel()
+    win.addEventListener('pagehide', () => gate.port2.postMessage('removed'))
+    gate.port1.onmessage = () => {
+        if (doc.defaultView !== null) return
+        connect(() => document.title = String(chart[0]))
+        fetch('/visible', {method: 'POST'})
+    }
+    frame.remove()
+}
+ready.then(() => peer.postMessage(chart[0]))
+</script>""")
+
+
+def check(desk, server):
+    root = f"http://127.0.0.1:{server.server_port}"
+    window = desk.launch(root + "/ports")
+    renderer = None
+    samples = []
+    for step in range(12):
+        if step == 11:
+            desk.navigate(root + "/night")
+        elif step:
+            desk.key(125, 19)
+        with server.cond:
+            assert server.cond.wait_for(lambda: len(server.present) > step, 8), f"Stuck on load {step}"
+        tree = desk.sample(window["pid"])["tree"]
+        process, = (p for p in tree.values() if p["name"] == "ladybird-render")
+        identity = (process["pid"], process["born"])
+        if renderer is None:
+            renderer = identity
+        assert identity == renderer, "Browser replaced the renderer"
+        samples.append((process["pss"] - process["lazy_free"]) / 1024)
+    assert server.loads == len(server.present) == 12 and all(server.new_document)
+    print("Renderer PSS less lazy-free pages in MiB", [round(x, 1) for x in samples])
+    # Retaining every chart would add 120 MiB. Allow for several awaiting collection.
+    assert samples[-1] - samples[0] < 60, "The chart data survived ten reloads and a same-site navigation"
+
+
+if __name__ == "__main__":
+    with memory["origins"](1, Page) as (server,), desktop["private"]() as desk:
+        check(desk, server)

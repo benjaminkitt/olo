@@ -1308,6 +1308,68 @@ mod tests {
         assert!(crate::relaunch_for(Some("olo-terminal"), "default", &v(&["--show-shell", "17"]), None, None), "others' as before");
     }
 
+    /// A Browser download notice's Show in Tracker (`x-olo-runs`: `--reveal` and a path) is kept for that app
+    /// and that action alone, with a path that names one file, whole or not at all. Browser's own program is
+    /// never started with it: an older Browser would open the file as a page.
+    #[test]
+    fn a_download_notice_shows_only_its_own_file_in_tracker() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let file = "/home/a/Downloads/it's a résumé (2).html";
+        let reveals = |entry: &str, key: &str, a: &[&str]| crate::reveals(Some(entry), key, &v(a)).map(|p| p.to_owned());
+        assert_eq!(reveals("olo-browser", "reveal", &["--reveal", file]), Some(file.into()));
+        assert_eq!(reveals("olo-browser.desktop", "reveal", &["--reveal", file]), Some(file.into()));
+        // Another app's note, a click, another action, or other words.
+        assert_eq!(reveals("olo-terminal", "reveal", &["--reveal", file]), None);
+        assert_eq!(reveals("org.mozilla.firefox", "reveal", &["--reveal", file]), None);
+        assert_eq!(crate::reveals(None, "reveal", &v(&["--reveal", file])), None);
+        assert_eq!(reveals("olo-browser", "default", &["--reveal", file]), None);
+        assert_eq!(reveals("olo-browser", "open", &["--reveal", file]), None);
+        for words in [&["--show", file][..], &["--reveal"], &[file], &["--reveal", file, file], &["--private", "--reveal", file]] {
+            assert_eq!(reveals("olo-browser", "reveal", words), None, "{words:?}");
+        }
+        // A path that isn't written out whole could name another file, or none.
+        for path in [
+            "",
+            "/",
+            "Downloads/a.dat",
+            "~/a.dat",
+            "file:///home/a/a.dat",
+            "rex://host/home/a/a.dat",
+            "/home/a/../b/a.dat",
+            "/home/a/./a.dat",
+            "/home/a//a.dat",
+            "/home/a/Downloads/",
+            "/home/a/a\0.dat",
+            "--private",
+        ] {
+            assert_eq!(reveals("olo-browser", "reveal", &["--reveal", path]), None, "{path:?}");
+        }
+        assert!(crate::relaunch_for(Some("olo-browser"), "reveal", &v(&["--reveal", file]), None, None));
+        assert!(!crate::relaunch_for(Some("olo-browser"), "default", &v(&["--reveal", file]), None, None));
+        // Never words for Browser's program, as a click or as an action.
+        assert!(!crate::relaunch_allowed(Some("olo-browser"), &v(&["--reveal", file])));
+        assert!(!crate::run_what(Some("olo-browser"), &v(&["--reveal", file])) && !crate::show_what(Some("olo-browser"), &v(&["--reveal", file])));
+        assert!(!crate::act_what(Some("olo-browser"), "default", &v(&["--reveal", file])));
+        // As a notice comes: kept beside its button, and a click still only brings Browser forward.
+        let runs = |path: &str| OwnedValue::try_from(zbus::zvariant::Value::from(HashMap::from([("reveal".to_owned(), v(&["--reveal", path]))]))).unwrap();
+        let from = |entry: &str, path: &str| {
+            let hints = HashMap::from([("desktop-entry".to_owned(), s(entry)), (hint::RUNS.to_owned(), runs(path))]);
+            note(9, false, "Browser".into(), "".into(), "a.html".into(), "".into(), v(&["reveal", "Show in Tracker"]), &hints, -1)
+        };
+        let n = from("olo-browser", file);
+        assert_eq!((n.runs_for("reveal"), n.show.is_empty()), (Some(&v(&["--reveal", file])[..]), true));
+        // No longer open at Browser, the button is still its.
+        let mut closed = crate::store::Entry::from_note(&n, true);
+        closed.live = false;
+        assert_eq!(closed.actions_now(), [("reveal".to_owned(), "Show in Tracker".to_owned())]);
+        assert!(from("olo-terminal", file).runs.is_empty());
+        // The longest names a folder can hold come through whole. A path past the hint's bound is left
+        // out, never cut to another file's name.
+        let deep = format!("/{}", vec!["é".repeat(127) + "a"; 15].join("/"));
+        assert_eq!(from("olo-browser", &deep).runs_for("reveal").map(|a| a[1].as_str()), Some(deep.as_str()));
+        assert!(from("olo-browser", &format!("/{}", "a".repeat(4096))).runs.is_empty());
+    }
+
     #[test]
     fn image_data() {
         // 2×1 RGB with a padded row.

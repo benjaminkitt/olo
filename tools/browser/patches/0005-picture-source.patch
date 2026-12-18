@@ -1,0 +1,101 @@
+Upstream: https://github.com/LadybirdBrowser/ladybird/commit/cf5b92b75048e04cdaef7cb9124fc61198eb9873
+Author: Jelle Raaijmakers
+LibWeb: Reselect an image's source when media queries change
+
+diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
+index 4724ec4601a8bcbaeff3a043ae045cf1a87690c9..73d2f8a77513f7cc493a7fc9762100eaf9075dcf 100644
+--- a/Libraries/LibWeb/DOM/Document.cpp
++++ b/Libraries/LibWeb/DOM/Document.cpp
+@@ -5720,6 +5720,10 @@ void Document::evaluate_media_queries_and_report_changes()
+             if (GC::Ptr<CSS::MediaQueryList> media_query_list = media_query_list_ptr.ptr())
+                 media_query_list->evaluate_and_report_change();
+         }
++
++        for_each_viewport_client([](ViewportClient& client) {
++            client.did_evaluate_media_queries();
++        });
+     }
+ 
+     // Also not in the spec, but this is as good a place as any to evaluate @media rules!
+@@ -7613,7 +7617,8 @@ void Document::unregister_viewport_client(ViewportClient& client)
+     VERIFY(was_removed);
+ }
+ 
+-void Document::inform_all_viewport_clients_about_the_current_viewport_rect()
++// A callback can change the set. Visit only the original clients that remain registered.
++void Document::for_each_viewport_client(Function<void(ViewportClient&)> const& callback)
+ {
+     Vector<ViewportClient*, 8> clients;
+     clients.ensure_capacity(m_viewport_clients.size());
+@@ -7621,10 +7626,17 @@ void Document::inform_all_viewport_clients_about_the_current_viewport_rect()
+         clients.unchecked_append(client);
+     for (auto* client : clients) {
+         if (m_viewport_clients.contains(client))
+-            client->did_set_viewport_rect(viewport_rect());
++            callback(*client);
+     }
+ }
+ 
++void Document::inform_all_viewport_clients_about_the_current_viewport_rect()
++{
++    for_each_viewport_client([&](ViewportClient& client) {
++        client.did_set_viewport_rect(viewport_rect());
++    });
++}
++
+ bool Document::has_intersection_observation_targets() const
+ {
+     return m_intersection_observers && web_rust_document_intersection_observers_has_observation_targets(m_intersection_observers.ptr());
+diff --git a/Libraries/LibWeb/DOM/Document.h b/Libraries/LibWeb/DOM/Document.h
+index 9e34ce5a54828ea069e786a206e2b39aa3e70b6b..d8f20fde8f64135824b361e2db2bcd9b534d14f4 100644
+--- a/Libraries/LibWeb/DOM/Document.h
++++ b/Libraries/LibWeb/DOM/Document.h
+@@ -1917,6 +1917,8 @@ protected:
+ private:
+     bool script_edits_for_the_user() const;
+ 
++    void for_each_viewport_client(Function<void(ViewportClient&)> const&);
++
+     void set_the_frozen_base_url(HTML::HTMLBaseElement const&, URL::URL const& old_base_url);
+ 
+     void cancel_active_refresh();
+diff --git a/Libraries/LibWeb/DOM/ViewportClient.h b/Libraries/LibWeb/DOM/ViewportClient.h
+index aca197238ca1525624b188bea070da84dd052018..27dc9e3e79e522645dc26c7a55deeab00c2c4bbd 100644
+--- a/Libraries/LibWeb/DOM/ViewportClient.h
++++ b/Libraries/LibWeb/DOM/ViewportClient.h
+@@ -14,6 +14,7 @@ class ViewportClient {
+ public:
+     virtual ~ViewportClient() = default;
+     virtual void did_set_viewport_rect(CSSPixelRect const&) = 0;
++    virtual void did_evaluate_media_queries() = 0;
+ };
+ 
+ }
+diff --git a/Libraries/LibWeb/HTML/HTMLImageElement.cpp b/Libraries/LibWeb/HTML/HTMLImageElement.cpp
+index 148110ae63d01172fb40d8d0df9be4e79d73489d..509e9292d457977d1868bde9e8b615ec915fffc0 100644
+--- a/Libraries/LibWeb/HTML/HTMLImageElement.cpp
++++ b/Libraries/LibWeb/HTML/HTMLImageElement.cpp
+@@ -1156,6 +1156,11 @@ void HTMLImageElement::did_set_viewport_rect(CSSPixelRect const& viewport_rect)
+     if (viewport_rect.size() == m_last_seen_viewport_size)
+         return;
+     m_last_seen_viewport_size = viewport_rect.size();
++    did_evaluate_media_queries();
++}
++
++void HTMLImageElement::did_evaluate_media_queries()
++{
+     update_dimension_attribute_source(*this);
+     queue_image_task(document(), GC::create_function(GC::Heap::the(), GC::captures(*this), [](auto& self) {
+         DOM::RustFFI::rust_html_image_react_to_changes_in_the_environment(&self, &self.m_image_core);
+diff --git a/Libraries/LibWeb/HTML/HTMLImageElement.h b/Libraries/LibWeb/HTML/HTMLImageElement.h
+index 00821c367f52ecb7583442d0d6bef20ba6d2c1ed..ff1f7da717ee15549d90b365bf7a6ebc5783c068 100644
+--- a/Libraries/LibWeb/HTML/HTMLImageElement.h
++++ b/Libraries/LibWeb/HTML/HTMLImageElement.h
+@@ -164,6 +164,7 @@ private:
+     virtual CSS::ElementBoxKind box_kind() const override;
+ 
+     virtual void did_set_viewport_rect(CSSPixelRect const&) override;
++    virtual void did_evaluate_media_queries() override;
+ 
+     enum class LazyLoadOutcome {
+         Resumed,

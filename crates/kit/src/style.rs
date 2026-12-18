@@ -199,7 +199,7 @@ fn rect(g: &mut Painter, min: Point<Pixels>, max: Point<Pixels>, color: Hsla) {
         let b = Bounds::from_corners(min, max);
         g.paint_quad(fill(b, color));
         if color.a > 0.0 {
-            crate::review::fill(g, b);
+            crate::review::fill(g, b, color);
         }
     }
 }
@@ -780,7 +780,14 @@ fn fit_middle_overflow_chars(text: &str, fits: impl Fn(&str) -> bool) -> String 
 /// and Ports, 2026-11-23). A name is cut where it stops fitting, as
 /// ever: every letter of it that shows tells it apart.
 pub fn fit_words(g: &mut Painter, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
-    let cut = fit(g, text.clone(), font_size, font, max_width);
+    fit_words_with(g.text_system(), text, font_size, font, max_width)
+}
+
+/// [`fit_words`], where there's no painter (a width worked out before
+/// anything is drawn, a test of what a cut leaves): with the window's
+/// text system.
+pub fn fit_words_with(text_system: &olo_interface::WindowTextSystem, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
+    let cut = fit_with(text_system, text.clone(), font_size, font, max_width);
     if cut == text {
         return text;
     }
@@ -818,11 +825,11 @@ fn end_at_a_word(text: &str, end: usize) -> usize {
 }
 
 /// `text` cut at byte `end` with "…": without the space, or the dash or
-/// stop it came to, before it ("Token Pool…", not "Token Pool —…": a
+/// stop it came to, before it ("Token Manager…", not "Token Manager —…": a
 /// separator with nothing after it looks unfinished; Codex's look at
 /// Notifications' waiting rows, 2026-11-19).
 fn cut_short(text: &str, end: usize) -> String {
-    let kept = text[..end].trim_end();
+    let kept = text[..olo_interface::before_number(text, end)].trim_end();
     // (Nor after an ellipsis of the text's own: "Downloading……" was two.)
     let bare = kept.trim_end_matches(['—', '–', '-', ':', ';', ',', '·', '/', '|', '…']).trim_end();
     format!("{}…", if bare.is_empty() { kept } else { bare })
@@ -1527,7 +1534,7 @@ pub fn label_runs_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align
     let ellipsis = g.text_system().shape_line("…".into(), px(font_size), &[ellipsis_run(&runs[0])], None).width;
     let mut end = line.index_for_x(max_width - ellipsis).unwrap_or(text.len());
     loop {
-        let cut = text[..end].trim_end();
+        let cut = text[..olo_interface::before_number(&text, end)].trim_end();
         // The runs as far as the cut, then the ellipsis.
         let mut cut_runs: Vec<TextRun> = Vec::new();
         let mut at = 0;
@@ -1552,46 +1559,363 @@ pub fn label_runs_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align
     }
 }
 
-/// A list's selection over `ground` (its rows' ground): the selection's
-/// colour where the list has the keyboard; where it hasn't (its window
-/// not in front, or the keyboard in a field or a pane beside it), in a
-/// light look as light but with half its colour, as a list out of focus
-/// greys, and in a dark look halfway back to the ground. So the one place
-/// typing goes is the one in full colour, and the other still stands out.
-/// (A third of the way back in both was a step of a few levels on a light
-/// panel, where the light look's selection, made for white lists, is
-/// already pale, and as strong as a focused one on a dark panel: Opus's
-/// look at Rex's sidebar, whose keyboard is never its own.) Its rows keep
-/// their own words' colours on it: [`selection_text`].
+/// A list's selection over `ground` (its rows' ground), with the
+/// keyboard (`focused`) and without it (its window not in front, or the
+/// keyboard in a field or a pane beside it).
+///
+/// On any ground the row chosen with the keyboard is never nearer the
+/// ground than the row chosen without it. It is the same row a step
+/// deeper, on the same side of the ground and in the look's own hue: the
+/// one place typing goes is the strongest band, and a press that gives
+/// the list the keyboard deepens the chosen row.
+///
+/// Without the keyboard:
+/// - In a light look, this shifts `ground` towards the look's highlight
+///   until it is [`UNFOCUSED_STEP`] lightness units darker than `ground`.
+///   (The light selection, made for white lists, is a step of two or
+///   three on a panel.)
+/// - In a dark look, this places the selection halfway between `ground`
+///   and `list_selected_background`, or further away from `ground` along
+///   that line when the midpoint is less than [`UNFOCUSED_LEAST`] from
+///   `ground` in CIE L*a*b* distance (on a panel, Nord's midpoint was 3.7
+///   from the ground beside a hovered row at 2.3).
+///
+/// With the keyboard, it uses the look's own selection when that already
+/// stands [`KEYBOARD_STEP`] beyond the unfocused row: on a white list,
+/// and in most dark looks. Elsewhere it goes further. In a light look it
+/// moves from the selection towards the look's highlight until it is
+/// [`KEYBOARD_STEP`] lightness units darker than the unfocused row. In a
+/// dark look it continues past the selection along the line from `ground`
+/// until it stands [`KEYBOARD_STEP`] further from `ground` than the
+/// unfocused row, in CIE L*a*b* distance. (On a sidebar the look's own
+/// selection was lighter than the unfocused row in 26 of the 28 light
+/// looks, and lighter than the sidebar itself in four; on a panel it was
+/// lighter than the unfocused row in 17. So clicking into the list made
+/// the chosen row fade: Preferences, Mail and Armada's sidebars,
+/// 2026-12-17. In the BeOS look the two rows were the same grey.)
+///
+/// A person can change a look's colours (Preferences ▸ Themes ▸
+/// Customize…), and then the look may not supply those steps. A
+/// highlight lighter than the panels gives a light look nothing darker
+/// to move towards, a dark look's selection can be darker than its
+/// ground, and Documents and a highlight of different hues can mix to a
+/// grey. (With Documents #9ac5e2 and Highlight #ff6600 the keyboard's
+/// row was that grey, nearer grey panels than the row on its way to the
+/// orange.) So a pair of rows is kept only where it stands and can be
+/// read:
+/// - It stands where the row without the keyboard is
+///   [`UNFOCUSED_LEAST`] from `ground` in CIE L*a*b* distance and the
+///   keyboard's row [`KEYBOARD_STEP`] further, the same way from it
+///   (each less [`STEP_SLACK`]).
+/// - It can be read where words read at 4.5:1 on `ground` are read at
+///   4.5:1 on their row: a row's own words on the row without the
+///   keyboard, the selection's on the row with it. Words under 4.5:1 on
+///   `ground` are the look's to mend, and no row is turned down for
+///   them.
+///
+/// The rows are the first of these pairs that does both:
+/// 1. The mode's own steps, above. A look whose ink is on the other
+///    side of `ground` from the one its mode expects (dark panels with
+///    light ink in a light look) has none.
+/// 2. Towards the look's highlight itself, whichever side of `ground`
+///    it is on. Without the keyboard that is a light look's step,
+///    [`UNFOCUSED_STEP`] lightness units, or halfway to the highlight
+///    where halfway is nearer (a pale highlight), and never under
+///    [`UNFOCUSED_LEAST`] from `ground`. With the keyboard it is the
+///    highlight. A pale yellow highlight on grey panels stays the colour
+///    of the row typing goes to, and so does that orange. This needs
+///    the highlight [`UNFOCUSED_LEAST`] and [`KEYBOARD_STEP`] from
+///    `ground`.
+/// 3. `ground` itself taken towards black or white, whichever side the
+///    look's ink is on: [`UNFOCUSED_STEP`] lightness units without the
+///    keyboard and [`KEYBOARD_STEP`] more with it. (With Panels #c8c8c8
+///    and Highlight #c0c0c0, both rows were the sidebar's own grey.)
+/// 4. The same steps away from the ink. (A grey ink, #4b4b4b on those
+///    panels, is read at 4.8:1 on the sidebar, and at 4.0:1 and 3.6:1
+///    on the two rows towards it.)
+///
+/// Where no pair can be read, the rows are the first pair that stands.
+/// An ink only just read on white, #767676, loses contrast on any row a
+/// white list can have, so that list keeps the look's own selection.
+///
+/// The last four answers are kept ([`BANDS`]): a list paints its chosen
+/// rows together, and each asks for the same band.
+///
+/// Its rows keep their own words' colours on it: [`selection_text`].
 pub fn selection_ground(palette: &Palette, ground: olo_theme::Rgba, focused: bool) -> olo_theme::Rgba {
-    let sel = palette.list_selected_background;
-    if focused {
-        sel
-    } else if palette.mode == olo_theme::ThemeMode::Dark {
-        olo_theme::mix(sel, ground, 0.5)
-    } else {
-        // (From the ground towards the look's highlight until it is
-        // `UNFOCUSED_STEP` lightness units under it: the light selection,
-        // made for white lists, is a step of two or three on a panel. On
-        // a white list it stays paler than the focused selection.)
-        let lightness = |c: olo_theme::Rgba| {
-            let y = olo_theme::luminance(c);
-            116.0 * if y > 0.008856 { y.cbrt() } else { 7.787 * y + 16.0 / 116.0 } - 16.0
-        };
-        let (target, toward) = (lightness(ground) - UNFOCUSED_STEP, palette.menu_selected_background);
-        let (mut near, mut far) = (0.0f32, 1.0f32);
+    let of: BandsOf = (palette.mode == olo_theme::ThemeMode::Dark, ground, palette.list_selected_background, palette.menu_selected_background, palette.panel_text, palette.list_selected_item_text);
+    let bands = BANDS.with(|kept| {
+        let mut all = kept.get();
+        if let Some((_, bands)) = all.iter().flatten().find(|(was, _)| *was == of) {
+            return *bands;
+        }
+        let bands = selection_bands(of);
+        all.rotate_right(1);
+        all[0] = Some((of, bands));
+        kept.set(all);
+        bands
+    });
+    bands[focused as usize]
+}
+
+/// What [`selection_ground`]'s answer depends on: whether the look is
+/// dark, the ground, and the look's selection, highlight, ink and
+/// selection's words.
+type BandsOf = (bool, olo_theme::Rgba, olo_theme::Rgba, olo_theme::Rgba, olo_theme::Rgba, olo_theme::Rgba);
+
+/// One answer of [`selection_ground`]: what it was asked for, and its
+/// rows without the keyboard and with it.
+type Bands = (BandsOf, [olo_theme::Rgba; 2]);
+
+thread_local! {
+    /// [`selection_ground`]'s last four answers, the newest first. They
+    /// are kept by their colours, so a look changed while the program
+    /// runs, or a colour changed within a look, is a new entry.
+    static BANDS: std::cell::Cell<[Option<Bands>; 4]> = const { std::cell::Cell::new([None; 4]) };
+}
+
+/// [`selection_ground`]'s two rows, without the keyboard and with it,
+/// worked out: the first of its roads whose pair stands and can be read.
+fn selection_bands((dark, ground, sel, highlight, ink, words): BandsOf) -> [olo_theme::Rgba; 2] {
+    use olo_theme::{Rgba, contrast, mix};
+    // (The least `t` from `from` to `to` at which `reached` holds: it
+    // holds from there on. Every caller has checked that it holds at `to`.)
+    let least = |from: f32, to: f32, at: &dyn Fn(f32) -> Rgba, reached: &dyn Fn(Rgba) -> bool| {
+        let (mut near, mut far) = (from, to);
         for _ in 0..12 {
             let t = (near + far) / 2.0;
-            if lightness(olo_theme::mix(ground, toward, t)) > target { near = t } else { far = t }
+            if reached(at(t)) { far = t } else { near = t }
         }
-        olo_theme::mix(ground, toward, far)
+        at(far)
+    };
+    let level = lightness(ground);
+    let from = lab(ground);
+    let off = |c: Rgba| {
+        let c = lab(c);
+        [c[0] - from[0], c[1] - from[1], c[2] - from[2]]
+    };
+    let far = |c: Rgba| distance(lab(c), from);
+    // (What a pair must keep, whichever road gave it. It stands: the row
+    // without the keyboard is seen on the ground, and the keyboard's
+    // row is a step further from it, the same way.)
+    let stands = |&[without, with]: &[Rgba; 2]| {
+        let (a, b) = (off(without), off(with));
+        far(without) >= UNFOCUSED_LEAST - STEP_SLACK && far(with) >= far(without) + KEYBOARD_STEP - STEP_SLACK && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.0
+    };
+    // (And it can be read: words read at 4.5:1 on the ground are read
+    // on their row too, a row's own on the row without the keyboard and
+    // the selection's on the row with it.)
+    let read = |words: Rgba, on: Rgba| contrast(words, ground) < 4.5 || contrast(words, on) >= 4.5;
+    let reads = |&[without, with]: &[Rgba; 2]| read(ink, without) && read(words, with);
+    // (The side of the ground the ink is on: the mode's own steps go
+    // that way, as the row under the pointer does.)
+    let up = lightness(ink) > level;
+    // The mode's own steps, from the look's selection and highlight.
+    let own = || {
+        if up != dark {
+            return None;
+        }
+        if dark {
+            if lightness(sel) <= level {
+                return None;
+            }
+            let line = |t: f32| mix(ground, sel, t);
+            let half = mix(sel, ground, 0.5);
+            let without = if far(half) >= UNFOCUSED_LEAST {
+                half
+            } else if far(line(3.0)) >= UNFOCUSED_LEAST {
+                least(0.5, 3.0, &line, &|c| far(c) >= UNFOCUSED_LEAST)
+            } else {
+                return None;
+            };
+            let needed = far(without) + KEYBOARD_STEP;
+            let with = if far(sel) >= needed {
+                sel
+            } else if far(line(4.0)) >= needed {
+                least(1.0, 4.0, &line, &|c| far(c) >= needed)
+            } else {
+                return None;
+            };
+            Some([without, with])
+        } else {
+            let top = lightness(highlight);
+            let darker = |from: Rgba, target: f32| least(0.0, 1.0, &|t| mix(from, highlight, t), &|c| lightness(c) <= target);
+            let target = level - UNFOCUSED_STEP;
+            if top > target {
+                return None;
+            }
+            let without = darker(ground, target);
+            let target = lightness(without) - KEYBOARD_STEP;
+            let with = if lightness(sel) <= target {
+                sel
+            } else if top <= target {
+                darker(sel, target)
+            } else {
+                return None;
+            };
+            Some([without, with])
+        }
+    };
+    // Towards the highlight itself, whichever side it is on: without
+    // the keyboard a light look's step in lightness, or halfway there
+    // where halfway is nearer, and the highlight with it.
+    let hue = || {
+        let reach = far(highlight) - KEYBOARD_STEP;
+        if reach < UNFOCUSED_LEAST {
+            return None;
+        }
+        let line = |t: f32| mix(ground, highlight, t);
+        let side = (lightness(highlight) - level).signum();
+        let stepped = |c: Rgba| (lightness(c) - level) * side >= UNFOCUSED_STEP;
+        let half = line(0.5);
+        let near = if stepped(half) { least(0.0, 0.5, &line, &stepped) } else { half };
+        let without = if (UNFOCUSED_LEAST..=reach).contains(&far(near)) { near } else { least(0.0, 1.0, &line, &|c| far(c) >= UNFOCUSED_LEAST) };
+        Some([without, highlight])
+    };
+    // The ground itself, towards white (`up`) or black, where that end
+    // is as far as the two steps need.
+    let grey = |up: bool| {
+        let end = if up { olo_theme::WHITE } else { olo_theme::BLACK };
+        let step = |from: Rgba, by: f32| {
+            let target = lightness(from) + if up { by } else { -by };
+            let reached = |c: Rgba| if up { lightness(c) >= target } else { lightness(c) <= target };
+            reached(end).then(|| least(0.0, 1.0, &|t| mix(from, end, t), &reached))
+        };
+        let without = step(ground, UNFOCUSED_STEP)?;
+        Some([without, step(without, KEYBOARD_STEP)?])
+    };
+    // (Grey goes towards the ink first, as the mode's own steps go.)
+    let roads: [&dyn Fn() -> Option<[Rgba; 2]>; 4] = [&own, &hue, &|| grey(up), &|| grey(!up)];
+    let mut standing = None;
+    for road in roads {
+        if let Some(rows) = road().filter(stands) {
+            if reads(&rows) {
+                return rows;
+            }
+            standing.get_or_insert(rows);
+        }
     }
+    // (One grey pair always stands: no ground is within nine lightness
+    // units of both black and white.)
+    standing.unwrap_or([ground; 2])
 }
 
 /// How far under its ground a light look's selection without the keyboard
 /// is, in CIE lightness: about what Opus's look measured a selection needs
 /// on a panel to be seen at 1× (`selection_ground`).
 const UNFOCUSED_STEP: f32 = 6.0;
+
+/// Minimum CIE L*a*b* distance ([`distance`]) between a dark look's
+/// unfocused selection and its ground. Dark selections often stand out
+/// more by hue than by lightness (such as Platinum and AmigaOS on a
+/// panel), so the floor measures lightness and colour together.
+const UNFOCUSED_LEAST: f32 = 6.0;
+
+/// How much further the focused row stands from the ground than the
+/// unfocused row ([`selection_ground`]): in lightness for a light look,
+/// and in CIE L*a*b* distance for a dark look. Three units read as a
+/// distinct band at 1× (for example, the BeOS look's greys 190 and 181).
+const KEYBOARD_STEP: f32 = 3.0;
+
+/// How far under [`UNFOCUSED_LEAST`] and [`KEYBOARD_STEP`] a pair of rows
+/// may be and still stand. The roads count some steps in lightness and
+/// some in distance, and a colour is whole numbers, so a pair a road
+/// made to its step is not turned down for a fraction of a unit. (The
+/// stock looks' nearest rows are 6.09 from the ground and 3.13 apart.)
+/// The row under the pointer has the same leave past half the chosen
+/// row's distance ([`hovered_ground`]): its step is counted in
+/// lightness and its bound in distance.
+const STEP_SLACK: f32 = 0.5;
+
+/// A colour's CIE lightness, 0 to 100: steps of it look alike on a dark
+/// ground and a light one, which steps of a colour's levels don't.
+fn lightness(c: olo_theme::Rgba) -> f32 {
+    let y = olo_theme::luminance(c);
+    116.0 * if y > 0.008856 { y.cbrt() } else { 7.787 * y + 16.0 / 116.0 } - 16.0
+}
+
+/// A colour in CIE L*a*b*: its lightness, and where it is between green
+/// and red and between blue and yellow.
+fn lab(c: olo_theme::Rgba) -> [f32; 3] {
+    let f = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (f(c[0]), f(c[1]), f(c[2]));
+    let (x, y, z) = ((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+    let t = |v: f32| if v > 0.008856 { v.cbrt() } else { 7.787 * v + 16.0 / 116.0 };
+    [116.0 * t(y) - 16.0, 500.0 * (t(x) - t(y)), 200.0 * (t(y) - t(z))]
+}
+
+/// How far apart two colours look: the distance between them in CIE
+/// L*a*b* ([`lab`]).
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// The ground of the row under the pointer, in a list drawn on a
+/// panel's `ground` whose chosen row is [`selection_ground`]'s: the
+/// chosen row is the strongest band in the list, with the keyboard and
+/// without it, and the row under the pointer is quieter than it.
+///
+/// It is `ground` taken towards the panel's ink (darker in a light
+/// look, lighter in a dark one, as the selection goes), with none of
+/// the selection's colour, until it is half as far from `ground` in
+/// lightness as a row chosen without the keyboard. A person's own
+/// colours can put that chosen row on the other side of `ground` from
+/// the ink (a pale highlight on grey panels), or leave an ink that is
+/// read at 4.5:1 on `ground` and not on a row nearer it. This row then
+/// goes the other way, towards white or black, where that side has the
+/// room. Never less than [`LIT_LEAST`], so it is seen where a dark
+/// look's selection is close to its ground in lightness and stands out
+/// by its colour (Platinum's and AmigaOS's, on a panel). Either way it
+/// stops where it is half as far from `ground` in colour as that
+/// chosen row, with [`STEP_SLACK`] to spare. Lightness alone can be a
+/// long way in colour: from pure yellow panels, two units of it are
+/// most of the way to white, 70 from the panel where the chosen row is
+/// 10, and towards a blue ink three units of it are as far from grey
+/// panels as the chosen row is. (Rows under
+/// the pointer were a tenth of the way from the panel to black in every
+/// look: heavier than the chosen row in a light look, where a row
+/// chosen without the keyboard was paler than the one under the pointer
+/// and the lit row read as the chosen one, and darker than the ground
+/// in a dark look, where the selection is lighter. Preferences' General
+/// beside a lit Appearance, 2026-12-17.)
+pub fn hovered_ground(palette: &Palette, ground: olo_theme::Rgba) -> olo_theme::Rgba {
+    let from = lightness(ground);
+    let at = lab(ground);
+    let ink = palette.panel_text;
+    let row = selection_ground(palette, ground, false);
+    let chosen = lightness(row) - from;
+    let step = (chosen.abs() / 2.0).max(LIT_LEAST);
+    let most = (distance(lab(row), at) / 2.0 + STEP_SLACK).max(LIT_LEAST);
+    let reached = |c: olo_theme::Rgba| (lightness(c) - from).abs() >= step || distance(lab(c), at) >= most;
+    let towards = |to: olo_theme::Rgba| {
+        let (mut near, mut far) = (0.0f32, 1.0f32);
+        for _ in 0..12 {
+            let t = (near + far) / 2.0;
+            if reached(olo_theme::mix(ground, to, t)) { far = t } else { near = t }
+        }
+        olo_theme::mix(ground, to, far)
+    };
+    let lit = towards(ink);
+    // (The other way where the chosen row is seen on that side, or the
+    // ink is read on the ground and would not be on this row.)
+    let to_ink = lightness(ink) - from;
+    let other_side = chosen * to_ink < 0.0 && chosen.abs() >= LIT_LEAST;
+    let unread = olo_theme::contrast(ink, ground) >= 4.5 && olo_theme::contrast(ink, lit) < 4.5;
+    if other_side || unread {
+        let away = towards(if to_ink > 0.0 { olo_theme::BLACK } else { olo_theme::WHITE });
+        if reached(away) {
+            return away;
+        }
+    }
+    lit
+}
+
+/// The least the row under the pointer stands from its ground, in CIE
+/// lightness ([`hovered_ground`]): two units of it are seen as a band at 1×.
+const LIT_LEAST: f32 = 2.0;
 
 /// The words on a selected row ([`selection_ground`]): the selection's
 /// own colour where the list has the keyboard, the row's own (`own`)
@@ -1754,33 +2078,159 @@ pub fn pill_on_baseline(g: &mut Painter, x: Pixels, baseline: Pixels, text: &str
     r
 }
 
-/// How wide a count's disc `height` tall is for `figures` in bold
-/// `font_size` (a tab's count, a segment's): round for one figure, longer
-/// by each figure more, so the room at its ends is a lone figure's.
-pub fn count_width(figures: &str, height: f32, font_size: f32) -> f32 {
-    let bold = ui_font(FontWeight::BOLD);
-    let wide = |t: &str| f32::from(text_width(t.to_owned(), font_size, bold.clone()));
-    (height + wide(figures) - wide("0")).max(height).ceil()
+/// A count's disc beside a name, in points: a tab's, a segment's, a
+/// menu field's, a row's in a sidebar or a list. One size wherever a
+/// count is drawn, so two counts in one window are the same disc. It
+/// leaves a 20-point tab face and a 16-point segment plate showing round
+/// it.
+pub const COUNT: f32 = 13.0;
+
+/// The size of a count's bold figures: three points of the disc over
+/// them and under them.
+pub const COUNT_FONT_SIZE: f32 = 9.5;
+
+/// A count on an icon's corner ([`corner_count`]): its disc and its
+/// figures, whose capitals are about half the disc, as a [`COUNT`]'s are.
+pub const CORNER_COUNT: f32 = 10.0;
+pub const CORNER_COUNT_FONT_SIZE: f32 = 8.0;
+
+/// How a count lands on device pixels at one scale. The figures'
+/// capitals are a whole number of pixels tall, in the size nearest the
+/// one asked that makes them so. The disc has as many whole pixels over
+/// them as under them: the room asked, to the nearest pixel. (Disc and
+/// figures each rounded by themselves left 5 pixels over a tab's count
+/// and 6 under at 1.75×, and 7 and 8 in a 15-point disc with 10-point
+/// figures at 2×.)
+#[derive(Clone, Copy)]
+struct CountFit {
+    /// The figures' size, in points.
+    font_size: f32,
+    /// How tall their capitals are, in device pixels.
+    caps: f32,
+    /// How tall the disc is, in device pixels.
+    disc: f32,
 }
 
-/// A count beside a name (a tab's, a segment's): `figures` in bold
-/// `font_size`, in a disc `height` tall and [`count_width`] wide, its left
-/// edge at `x` and its middle on `caps_middle` (the middle of the name's
-/// capitals), on device pixels; the figures in the disc's middle by their
-/// own height, as [`label`] centres capitals (figures have no descender).
+fn count_fit(scale: f32, height: f32, font_size: f32) -> CountFit {
+    let caps = (font_size * CAP_HEIGHT * scale).round().max(1.0);
+    let room = ((height * scale - caps) / 2.0).round().max(0.0);
+    CountFit { font_size: caps / (CAP_HEIGHT * scale), caps, disc: caps + 2.0 * room }
+}
+
+/// `figures` shaped in bold at `font_size`.
+fn count_line(ts: &olo_interface::WindowTextSystem, figures: &str, font_size: f32, color: Hsla) -> olo_interface::ShapedLine {
+    let run = TextRun { len: figures.len(), font: ui_font(FontWeight::BOLD), color, background_color: None, underline: None, strikethrough: None, size: None };
+    ts.shape_line(SharedString::from(figures.to_owned()), px(font_size), &[run], None)
+}
+
+/// Where the ink of `line` starts from its pen, and how wide it is: from
+/// its first glyph's outline to its last one's. A "1" stands left of the
+/// middle of its advance and a "7" right of it, so figures set by their
+/// advance sat off the middle of their disc. Its advance, where its
+/// outlines can't be had.
+fn count_ink(ts: &olo_interface::WindowTextSystem, line: &olo_interface::ShapedLine) -> (Pixels, Pixels) {
+    let whole = (px(0.0), line.width);
+    let (Some(first), Some(last)) = (line.text.chars().next(), line.text.chars().next_back()) else { return whole };
+    let [run] = line.runs.as_slice() else { return whole };
+    let (Some(a), Some(b)) = (run.glyphs.first(), run.glyphs.last()) else { return whole };
+    match (ts.typographic_bounds(run.font_id, line.font_size, first), ts.typographic_bounds(run.font_id, line.font_size, last)) {
+        (Ok(f), Ok(l)) if l.size.width > px(0.0) => {
+            let left = a.position.x + f.origin.x;
+            (left, b.position.x + l.origin.x + l.size.width - left)
+        }
+        _ => whole,
+    }
+}
+
+/// How much wider than it is tall a disc is for `figures` at `font_size`,
+/// in points: nothing for one figure, which has a circle, and for more
+/// what their ink is wider than a "0"'s, so the room at a pill's ends is
+/// a lone figure's.
+fn count_longer(ts: &olo_interface::WindowTextSystem, figures: &str, font_size: f32) -> f32 {
+    if figures.chars().count() < 2 {
+        return 0.0;
+    }
+    let ink = |t: &str| f32::from(count_ink(ts, &count_line(ts, t, font_size, Hsla::default())).1);
+    (ink(figures) - ink("0")).max(0.0)
+}
+
+/// How much room a [`count`] of `figures` takes across, in points: the
+/// same at every scale. (The disc drawn is in the middle of it and within
+/// a device pixel of it.)
+pub fn count_width(figures: &str) -> f32 {
+    (COUNT + count_longer(&olo_interface::thread_text_system(), figures, COUNT_FONT_SIZE)).ceil()
+}
+
+/// A count beside a name (a tab's, a segment's, a row's): `figures` in
+/// bold in a disc [`COUNT`] tall and [`count_width`] wide, its left edge
+/// at `x` and its middle on `caps_middle` (the middle of the name's
+/// capitals). A circle for one figure, a pill for more. On device pixels
+/// at every scale ([`CountFit`]): as many pixels of the disc over the
+/// figures as under them, and their ink, not their advance, in its middle
+/// across, to the device pixel they start on as every label does.
 /// `line` is the top and foot of the row it is in: the disc is a box of
 /// its own that tall to the layout review, which would else hold the
 /// smaller figures to the name's baseline, where they sit low in the disc
 /// (Agent Armada's tabs had a point more of the disc over a figure than
 /// under it, Ben, 2026-12-10). Returns where the disc is.
-#[allow(clippy::too_many_arguments)]
-pub fn count(g: &mut Painter, x: Pixels, caps_middle: Pixels, figures: &str, height: f32, font_size: f32, fill: Hsla, ink: Hsla, line: (Pixels, Pixels)) -> Bounds<Pixels> {
-    let w = count_width(figures, height, font_size);
-    let disc = snap_centred(g, point(x + px(w / 2.0), caps_middle), w, height);
-    g.paint_quad(olo_interface::fill(disc, fill).corner_radii(disc.size.height / 2.0));
-    crate::review::fill(g, disc);
+pub fn count(g: &mut Painter, x: Pixels, caps_middle: Pixels, figures: &str, fill: Hsla, ink: Hsla, line: (Pixels, Pixels)) -> Bounds<Pixels> {
+    let disc = paint_count(g, point(x + px(count_width(figures) / 2.0), caps_middle), figures, (COUNT, COUNT_FONT_SIZE), fill, ink, None);
     crate::review::container(g, Bounds::from_corners(point(disc.left(), line.0), point(disc.right(), line.1)));
-    label(g, disc.center().x, disc.center().y, Align::Center, figures.to_owned(), font_size, ui_font(FontWeight::BOLD), ink);
+    disc
+}
+
+/// A count on an icon's corner (Deskbar's tray: a bell's unread, the
+/// screens running): a smaller disc than a [`count`] beside a name
+/// ([`CORNER_COUNT`]), which would cover a 16-point icon, drawn by the
+/// same rules. Its right edge at `right` and its top at `top`, ringed a
+/// device pixel wide in `ground`, what is behind the icon. Returns where
+/// the disc is.
+///
+/// To the layout review it is a mark on its icon, as a person's initials
+/// in their disc are, and not words on a control's face: a disc this
+/// small can't leave its figures the three points over and under them
+/// that the review asks of a face.
+pub fn corner_count(g: &mut Painter, right: Pixels, top: Pixels, figures: &str, fill: Hsla, ink: Hsla, ground: Hsla) -> Bounds<Pixels> {
+    let ts = g.text_system().clone();
+    let fit = count_fit(g.scale_factor(), CORNER_COUNT, CORNER_COUNT_FONT_SIZE);
+    let wide = (CORNER_COUNT + count_longer(&ts, figures, fit.font_size)).ceil();
+    let middle = point(right - px(wide / 2.0), top + px(CORNER_COUNT / 2.0));
+    crate::review::unrecorded(g, |g| paint_count(g, middle, figures, (CORNER_COUNT, CORNER_COUNT_FONT_SIZE), fill, ink, Some(ground)))
+}
+
+/// The disc of a count and its figures, its middle at `middle`: see
+/// [`count`]. `ring` is a line of that colour round it.
+fn paint_count(g: &mut Painter, middle: Point<Pixels>, figures: &str, (height, font_size): (f32, f32), fill: Hsla, ink: Hsla, ring: Option<Hsla>) -> Bounds<Pixels> {
+    let s = g.scale_factor();
+    let fit = count_fit(s, height, font_size);
+    let ts = g.text_system().clone();
+    let line = count_line(&ts, figures, fit.font_size, ink);
+    let (bearing, ink_wide) = count_ink(&ts, &line);
+    // (All in device pixels from here.)
+    let wide = fit.disc + (count_longer(&ts, figures, fit.font_size) * s).round();
+    let left = (f32::from(middle.x) * s - wide / 2.0).round();
+    let top = (f32::from(middle.y) * s - fit.disc / 2.0).round();
+    let disc = Bounds { origin: point(px(left / s), px(top / s)), size: size(px(wide / s), px(fit.disc / s)) };
+    if let Some(ground) = ring {
+        let w = hairline(g);
+        let outer = Bounds::from_corners(point(disc.left() - w, disc.top() - w), point(disc.right() + w, disc.bottom() + w));
+        g.paint_quad(olo_interface::fill(outer, ground).corner_radii(outer.size.height / 2.0));
+    }
+    g.paint_quad(olo_interface::fill(disc, fill).corner_radii(disc.size.height / 2.0));
+    crate::review::fill(g, disc, fill);
+    // The figures stand on a whole pixel with as many pixels over their
+    // capitals as under them. Across, they start on the device pixel that
+    // puts their ink nearest the middle: every label starts on a pixel
+    // (`label_left`), so a figure here is drawn as that figure is drawn
+    // anywhere. (Set to the quarter pixel its ink was dead in the middle,
+    // and a "3" six pixels tall at 1× was a blur of half-lit columns.)
+    let baseline = px((top + (fit.disc + fit.caps) / 2.0) / s);
+    let pen = px((left + (wide - f32::from(ink_wide) * s) / 2.0 - f32::from(bearing) * s).round() / s);
+    let (top, tall) = (baseline - line.ascent, line.ascent + line.descent);
+    let _ = line.paint(point(pen, top), tall, g);
+    // (To the layout review the figures are where their ink is: the room
+    // a person sees round them, not round a "1"'s wider advance.)
+    crate::review::text(g, Bounds { origin: point(pen + bearing, top), size: size(ink_wide, tall) }, baseline, &line.text, fit.font_size);
     disc
 }
 
@@ -1838,26 +2288,16 @@ pub fn card(g: &mut Painter, r: Bounds<Pixels>, palette: &Palette, hover: bool, 
     g.paint_quad(olo_interface::fill(r, fill).corner_radii(radius).border_widths(hairline(g)).border_color(edge));
 }
 
-/// `n` with commas between its thousands ("12,345").
+pub use olo_kit_base::numbers::{decimal_mark, english_integer, fixed, integer, percent};
+
+/// A count in the window language, for example “12,345” in English.
 pub fn thousands(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
+    integer(n as u64)
 }
 
 /// A reading rounded to one decimal place in the current language.
 pub fn decimal(v: f64) -> String {
-    let value = format!("{v:.1}");
-    match crate::words::current().code {
-        "de" | "es" | "fr" | "it" | "nl" | "pt-BR" | "ru" => value.replace('.', ","),
-        _ => value,
-    }
+    fixed(v, 1)
 }
 
 /// A rubber-band selection rectangle (Tracker, desktop, any list): a
@@ -2390,6 +2830,58 @@ pub fn paint_swatch(g: &mut Painter, b: Bounds<Pixels>, color: Hsla, p: &Palette
 #[cfg(test)]
 mod tests {
     #[test]
+    fn locale_figures_stay_together_in_short_and_wrapped_labels() {
+        let ts = crate::thread_text_system();
+        let font = ui_font(FontWeight::NORMAL);
+        let id = ts.resolve_font(&font);
+        assert_eq!(cut_short("build123456.log", 8), "build123…");
+        assert_eq!(cut_short("Olo 2026.12.17 notes", 9), "Olo…");
+        assert_eq!(cut_short("Host 192.168.0.1", 10), "Host…");
+        assert_eq!(cut_short("1.234.567", 5), "…");
+        assert_eq!(fit_name_overflow_chars("123456789.txt", |s| s.chars().count() <= 9), "12…89.txt");
+        for scale in [1.0, 1.5, 2.0] {
+            let size = PLAIN_SIZE * scale;
+            for space in ['\u{a0}', '\u{202f}'] {
+                assert!(ts.glyph_for_char(id, space).is_some(), "{space:?}");
+                assert!(ts.advance(id, px(size), space).unwrap().width > px(0.0));
+            }
+            for figure in ["12 345,6 %", "12 345,6 %", "12,345.6%", "1.206", "120 MB", "100%"] {
+                let text = format!("CPU {figure} busy");
+                let run = TextRun { len: text.len(), font: font.clone(), color: Hsla::default(), background_color: None, underline: None, strikethrough: None, size: None };
+                let width = crate::para::line(figure, size, font.clone(), Hsla::default(), None).w + 1.0;
+                let para = crate::para::Para::new(&text, size, &[run], width, None);
+                let line = &para.lines[0];
+                for b in line.wrap_boundaries() {
+                    let at = line.unwrapped_layout.runs[b.run_ix].glyphs[b.glyph_ix].index;
+                    assert!(at <= 4 || at >= 4 + figure.len(), "{text:?} at {at}");
+                }
+                for w in 1..(width * 2.0) as usize {
+                    let cut = fit_with(&ts, text.clone().into(), size, &font, px(w as f32));
+                    assert!(!cut.contains('1') || cut.contains(figure), "{text:?} became {cut:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn locale_figures_in_menu_counts() {
+        crate::test_language::in_language("de", || {
+            for (code, small, large) in [
+                ("de", "1.206", "1.234.567"),
+                ("es", "1206", "1.234.567"),
+                ("it", "1206", "1.234.567"),
+                ("hi", "1,206", "12,34,567"),
+                ("fr", "1 206", "1 234 567"),
+                ("ru", "1 206", "1 234 567"),
+                ("ja", "1,206", "1,234,567"),
+            ] {
+                crate::words::set(code);
+                assert_eq!([1206, 1234567].map(thousands), [small, large], "{code}");
+            }
+        });
+    }
+
+    #[test]
     fn decimals_follow_the_language_of_the_window() {
         crate::test_language::in_language("de", || {
             assert_eq!(decimal(2.0), "2,0");
@@ -2722,12 +3214,27 @@ mod tests {
 
     #[test]
     fn cut_short_at_a_word() {
-        let t = "Token Pool — capture clients";
-        assert_eq!(cut_short(t, "Token Pool —".len()), "Token Pool…");
-        assert_eq!(cut_short(t, "Token Pool — ".len()), "Token Pool…");
-        assert_eq!(cut_short(t, "Token Po".len()), "Token Po…");
+        let t = "Token Manager — capture clients";
+        assert_eq!(cut_short(t, "Token Manager —".len()), "Token Manager…");
+        assert_eq!(cut_short(t, "Token Manager — ".len()), "Token Manager…");
+        assert_eq!(cut_short(t, "Token Ma".len()), "Token Ma…");
         assert_eq!(cut_short("a, b", 2), "a…");
         assert_eq!(cut_short("Downloading… 62%", "Downloading… ".len()), "Downloading…");
         assert_eq!(cut_short("— x", "—".len()), "—…");
+    }
+
+    /// A sentence cut where there is no painter is whole where it fits,
+    /// else ends with the last word that fits, and before a bracket the
+    /// cut would leave open. Token Manager's footer cuts its notes with
+    /// this call, and its tests read what a note shows through it.
+    #[test]
+    fn a_sentence_is_cut_where_a_word_ends_without_a_painter() {
+        let ts = crate::thread_text_system();
+        let font = ui_font(FontWeight::NORMAL);
+        let width = |t: &str| text_width(t.to_owned(), SMALL_SIZE, font.clone());
+        let said: SharedString = "Codex uses Token Manager now (its service restarted).".into();
+        assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width(&said)), said);
+        assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager no")).as_ref(), "Codex uses Token Manager…");
+        assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager now (its serv")).as_ref(), "Codex uses Token Manager now…");
     }
 }

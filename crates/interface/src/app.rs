@@ -12,12 +12,12 @@ use std::{
     marker::PhantomData,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
 use olo_app::{Looper, LooperHandle, Messenger};
-use olo_sync::Mutex;
+use olo_sync::{Mutex, MutexGuard};
 
 use crate::{
     Bounds, Cx, Pixels, SharedString, Size, View, WindowBackgroundAppearance, WindowDecorations, WindowId, WindowKind, WindowParams,
@@ -30,6 +30,12 @@ struct Shared {
     app_id: String,
     main: LooperHandle,
     windows: AtomicUsize,
+    /// How many windows the program has counted since it started. A
+    /// `quit_if_empty` check keeps the number it was queued at.
+    opened: AtomicU64,
+    /// One more than the `opened` of the newest `quit_if_empty` check
+    /// queued (0: none yet), for `is_quitting`.
+    checking: AtomicU64,
     /// Stays running with no windows (a service, Deskbar).
     resident: AtomicBool,
     /// `close_all_and_quit` asked every window to close, and the program
@@ -115,9 +121,21 @@ pub fn unlock_session() {
     display().unlock_session()
 }
 
-/// Whether the program is ending.
+/// Whether the program is ending: it was told to quit, or its last
+/// window has gone and nothing has opened since. The second case covers
+/// the turn between the count reaching zero and `quit_if_empty` running
+/// on the app's looper, so a launch that arrives in that turn is still
+/// refused and starts a copy of its own. It holds while the newest
+/// check is the one queued for the program as it is now: no window
+/// counted since, and still empty.
 pub fn is_quitting() -> bool {
-    shared().is_some_and(|s| s.quitting.load(Ordering::Acquire))
+    shared().is_some_and(|s| s.quitting.load(Ordering::Acquire) || (s.checking.load(Ordering::Acquire) == s.opened.load(Ordering::Acquire) + 1 && is_empty(s)))
+}
+
+/// Whether the program has no window, open or on its way, and nothing
+/// else keeping it running.
+fn is_empty(shared: &Shared) -> bool {
+    shared.windows.load(Ordering::Acquire) == 0 && !shared.resident.load(Ordering::Acquire)
 }
 
 fn shared() -> Option<&'static Shared> {
@@ -129,18 +147,141 @@ pub fn app_id() -> &'static str {
     shared().map(|s| s.app_id.as_str()).unwrap_or("")
 }
 
+/// Counts a window that opens on a looper already running
+/// (`open_window_here`, a tip). `open_window` counts earlier, through
+/// [`Asked`].
 pub(crate) fn window_opened() {
     if let Some(shared) = shared() {
-        shared.windows.fetch_add(1, Ordering::AcqRel);
+        let loopers = shared.loopers.lock().unwrap_or_else(|e| e.into_inner());
+        count_window(shared, &loopers);
     }
+}
+
+/// Counts a window. Every count is made while holding `loopers`, so the
+/// check in `quit_if_empty`, which holds it too, sees a window's count
+/// and its number together or neither. The count rises before the
+/// number: a window that closes relies on that order
+/// (`quit_if_empty`).
+fn count_window(shared: &Shared, _loopers: &MutexGuard<'_, Vec<LooperHandle>>) {
+    shared.windows.fetch_add(1, Ordering::AcqRel);
+    shared.opened.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Guard for a window requested on its own looper ([`open_window`])
+/// before its view is built, counting it as open immediately. Its
+/// looper creates the surface and view a few milliseconds later;
+/// without this count, a program whose last other window closed in
+/// between would quit before the new window appeared (such as an alert
+/// opened as the last document closed). Once built, the window takes
+/// over the count ([`Asked::taken`]). If this guard is dropped any
+/// other way (opening failed, building the view unwound, or the thread
+/// never ran), `Drop` calls `window_closed()` so a program with no
+/// other open windows still quits.
+pub(crate) struct Asked(());
+
+impl Asked {
+    /// Counts the window. `open_window` holds `loopers` here (None when
+    /// no program runs, and then nothing is counted).
+    fn new(loopers: Option<&MutexGuard<'_, Vec<LooperHandle>>>) -> Asked {
+        if let (Some(shared), Some(loopers)) = (shared(), loopers) {
+            count_window(shared, loopers);
+        }
+        Asked(())
+    }
+
+    /// The window is built and holds the count itself from here.
+    pub(crate) fn taken(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        window_closed();
+    }
+}
+
+/// A window the program expects and has not asked for yet: one that work
+/// on another thread opens when it answers (a file read on a worker,
+/// whose document opens afterwards, or the alert that says it couldn't
+/// be read). [`open_window`] counts a window from the call, but nothing
+/// counts between the request for such work and its answer, so a program
+/// whose last window closed in that stretch ended and the answer's
+/// window never opened.
+///
+/// An expected window counts as a window from [`expect_window`] until it
+/// is dropped: the program runs on, and a check for the last window
+/// queued before it was taken stands down (`quit_if_empty`). Send it
+/// with the work and with its answer, and drop it after the window is
+/// asked for, or when no window will come. Dropped, it is counted out as
+/// a closed window is, on any thread, so a program with nothing else
+/// open ends then.
+///
+/// [`close_all_and_quit`] asks windows to close and has nothing to ask
+/// of an expected one: the program runs on until it is dropped.
+#[must_use = "the program is kept running only while this is held"]
+pub struct ExpectedWindow {
+    /// Held for its drop, which gives the count back. None when it was
+    /// taken before the program ran.
+    _counted: Option<Asked>,
+}
+
+/// Counts a window the program expects ([`ExpectedWindow`]). From any
+/// thread. Taken before the program runs ([`run`]), it counts nothing,
+/// then and when it is dropped.
+pub fn expect_window() -> ExpectedWindow {
+    let Some(shared) = shared() else { return ExpectedWindow { _counted: None } };
+    let loopers = shared.loopers.lock().unwrap_or_else(|e| e.into_inner());
+    ExpectedWindow { _counted: Some(Asked::new(Some(&loopers))) }
 }
 
 pub(crate) fn window_closed() {
     let Some(shared) = shared() else { return };
     let left = shared.windows.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
-    if left == 0 && !shared.resident.load(Ordering::Acquire) {
-        quit();
+    if left == 0 {
+        quit_if_empty(shared);
     }
+}
+
+/// The automatic quit: the program's last window has gone. The app's
+/// looper decides, because the count can rise again before it gets
+/// there. A window that fails while the app's startup is still opening
+/// windows brings the count to zero for a moment, and a quit decided on
+/// the window's thread ended the windows opened after it (documents
+/// restored after an upgrade). The check reads the count and residency
+/// again and stops the app's looper in the same turn, so no message
+/// queued behind the check runs in a program that has decided to end.
+///
+/// A check decides only for the empty stretch that queued it. It keeps
+/// the number of windows counted so far (`opened`), and does nothing if
+/// a window was counted since, even when that window has gone too: its
+/// going queued a check of its own, behind any message the app's looper
+/// was sent in between. Otherwise the older check would end the program
+/// ahead of a message that opens a window.
+/// An explicit [`quit`] does not come through here.
+fn quit_if_empty(shared: &'static Shared) {
+    // The number is read first and the count looked at again after it,
+    // because this thread can be paused after its window was counted
+    // out. If another window was counted meanwhile and is still open,
+    // nothing is queued here: that window's closing queues the check.
+    // If it has closed too, what it sent the app's looper before
+    // closing is already queued ahead of this check.
+    let at = shared.opened.load(Ordering::Acquire);
+    if !is_empty(shared) {
+        return;
+    }
+    shared.checking.fetch_max(at + 1, Ordering::AcqRel);
+    shared.main.post(move |looper| {
+        // Every count is made holding `loopers` (`count_window`), so no
+        // window is counted between this reading and the decision.
+        let loopers = shared.loopers.lock().unwrap_or_else(|e| e.into_inner());
+        if shared.opened.load(Ordering::Acquire) != at || !is_empty(shared) {
+            return;
+        }
+        shared.quitting.store(true, Ordering::Release);
+        looper.quit();
+        drop(loopers);
+    });
 }
 
 /// A window said no to closing (`View::close_requested`): a program
@@ -159,7 +300,9 @@ pub(crate) fn close_refused() {
     }
 }
 
-/// How many windows the program has open.
+/// How many windows the program has: those open, those on their way
+/// ([`open_window`] counts from the call) and those it expects
+/// ([`expect_window`]).
 pub fn window_count() -> usize {
     shared().map(|s| s.windows.load(Ordering::Acquire)).unwrap_or(0)
 }
@@ -325,11 +468,19 @@ pub fn close_all_and_quit() {
     let Some(shared) = shared() else { return };
     let was = shared.resident.swap(false, Ordering::AcqRel);
     shared.was_resident.fetch_or(was, Ordering::AcqRel);
+    // Read the window count while holding `loopers` so `open_window`
+    // updates the count and the looper list together: any window it
+    // counted here already has its looper in the list and receives
+    // `request_close` once built. (A window the program expects is
+    // counted with no looper, and nothing is asked of it:
+    // `ExpectedWindow`.)
+    let loopers = shared.loopers.lock().unwrap_or_else(|e| e.into_inner());
     if shared.windows.load(Ordering::Acquire) == 0 {
+        drop(loopers);
         quit();
         return;
     }
-    for looper in shared.loopers.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+    for looper in loopers.iter() {
         looper.post(|looper| crate::window::each(looper, true, |cx| cx.request_close()));
     }
 }
@@ -528,6 +679,13 @@ pub fn open_window<V: View>(options: WindowSpec, build: impl FnOnce(&mut Cx<V>) 
     let id = display().next_window_id();
     // (BeOS named a window's thread "w>" and its title.)
     let name = format!("w>{}", options.title);
+    // Hold `loopers` across both counting the window and registering its
+    // looper so `close_all_and_quit` sees both or neither, ensuring every
+    // counted window can be asked to close. The lock is held only while
+    // the looper thread starts and returns its handle; the display
+    // surface is created later on that thread.
+    let mut loopers = shared().map(|shared| shared.loopers.lock().unwrap_or_else(|e| e.into_inner()));
+    let asked = Asked::new(loopers.as_ref());
     let looper = Looper::spawn(name, move |looper| {
         // Its frames' work is done here: on a fast core.
         crate::util_floor();
@@ -536,7 +694,8 @@ pub fn open_window<V: View>(options: WindowSpec, build: impl FnOnce(&mut Cx<V>) 
         // running long; its program ended only stuck, 30 s).
         crate::guard_ui_thread(WINDOW_RT_PRIORITY);
         let title = options.title.clone();
-        if let Err(e) = crate::window::open(looper, id, options.params(), title, build) {
+        // (A window that can't be opened gives its count back: `Asked`.)
+        if let Err(e) = crate::window::open(looper, id, options.params(), title, build, Some(asked)) {
             tracing::error!("a window couldn't be opened: {e:#}");
             looper.quit();
             return;
@@ -548,11 +707,11 @@ pub fn open_window<V: View>(options: WindowSpec, build: impl FnOnce(&mut Cx<V>) 
             }
         });
     });
-    if let Some(shared) = shared() {
-        let mut loopers = shared.loopers.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(loopers) = loopers.as_mut() {
         loopers.retain(|l| !l.is_gone());
         loopers.push(looper.clone());
     }
+    drop(loopers);
     WindowHandle { id, looper, _view: PhantomData }
 }
 
@@ -577,6 +736,8 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
         app_id: app_id.to_owned(),
         main: looper.handle(),
         windows: AtomicUsize::new(0),
+        opened: AtomicU64::new(0),
+        checking: AtomicU64::new(0),
         resident: AtomicBool::new(false),
         was_resident: AtomicBool::new(false),
         quitting: AtomicBool::new(false),

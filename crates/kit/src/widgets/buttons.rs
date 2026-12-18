@@ -65,7 +65,7 @@ pub struct Button {
     id: SharedString,
     label: SharedString,
     default: bool,
-    pushed: bool,
+    pushed: Option<bool>,
     small: bool,
     enabled: bool,
     min_width: f32,
@@ -77,6 +77,7 @@ pub struct Button {
     height: Option<f32>,
     /// What it does, said when the pointer rests on it (`Button::tip`).
     tip: Option<SharedString>,
+    agent_value: Option<SharedString>,
     /// The size of the text beside it, whose baseline its label stands on (`Button::beside`).
     beside: Option<f32>,
     /// The widest it may be (`Button::max_width`).
@@ -122,7 +123,7 @@ impl Button {
             label,
             mark: None,
             default: false,
-            pushed: false,
+            pushed: None,
             small: false,
             enabled: true,
             min_width: m::BUTTON_MIN_WIDTH,
@@ -130,6 +131,7 @@ impl Button {
             menu: false,
             height: None,
             tip: None,
+            agent_value: None,
             beside: None,
             max_width: None,
             on_click: None,
@@ -168,6 +170,12 @@ impl Button {
         self
     }
 
+    /// Extra information for agents, such as the file a button will reveal.
+    pub fn agent_value(mut self, value: impl Into<SharedString>) -> Self {
+        self.agent_value = Some(value.into());
+        self
+    }
+
     /// Its id, when two buttons share a label.
     pub fn id(mut self, id: impl Into<SharedString>) -> Self {
         self.id = id.into();
@@ -181,7 +189,7 @@ impl Button {
 
     /// Drawn held down: the chosen one of a set of tool buttons.
     pub fn pushed(mut self, on: bool) -> Self {
-        self.pushed = on;
+        self.pushed = Some(on);
         self
     }
 
@@ -313,7 +321,7 @@ impl IntoElement for Button {
         let w = self.max_width.map_or(natural, |most| natural.min(((most / 2.0).floor() * 2.0).max(2.0 * pad + 12.0)));
         let cut = w < natural && !self.menu;
         let h = self.height.unwrap_or(if self.small { SMALL_BUTTON_HEIGHT } else { m::CONTROL_HEIGHT });
-        let (label, default, pushed, working, menu, beside) = (self.label.clone(), self.default, self.pushed, self.working, self.menu, self.beside);
+        let (label, default, pushed, working, menu, beside) = (self.label.clone(), self.default, self.pushed.unwrap_or(false), self.working, self.menu, self.beside);
         let mark = self.mark.clone();
         let mut c = control(self.id.clone(), w, h, move |g, r, s| {
             // (The box moved by the difference between two baselines on the pixels: whole
@@ -358,7 +366,10 @@ impl IntoElement for Button {
                     Some(mark) => c.agent_value("Button", self.label.clone(), mark.name()),
                     None => c.agent("Button", self.label.clone(), None),
                 },
-                _ => c.agent("Button", self.label.clone(), None),
+                _ => match self.agent_value {
+                    Some(value) => c.agent_value("Button", self.label.clone(), value),
+                    None => c.agent("Button", self.label.clone(), self.pushed),
+                },
             },
         };
         if default {
@@ -443,51 +454,66 @@ impl IntoElement for ArrowButton {
     }
 }
 
-/// Width of the small lock button. Both positions use the same frame.
-pub const LOCK_BUTTON_WIDTH: f32 = 22.0;
-
-/// A framed lock beside small buttons aligned with plain text. Give it the
-/// action as its name and tip, and the current state as its accessible value.
+/// A framed padlock, closed or open: a square button as tall as the
+/// regular buttons beside it, as an [`ArrowButton`] is. Give it the
+/// action as its name and tip, and the current state as its accessible
+/// value.
 pub fn lock_button(id: impl Into<olo_interface::ElementId>, locked: bool) -> super::Control {
-    control(id, LOCK_BUTTON_WIDTH, SMALL_BUTTON_HEIGHT, move |g, mut r, state| {
-        let mid = r.center().y;
-        r.origin.y += style::baseline_at(g, mid, style::PLAIN_SIZE) - style::baseline_at(g, mid, style::DETAIL_SIZE) + small_lift(g, mid, style::DETAIL_SIZE);
-        button_face(g, r, state);
-        let p = theme::palette();
-        let ink = if !state.enabled {
-            style::disabled_text(&p)
-        } else if locked {
-            style::c(p.control_text)
-        } else {
-            style::c(olo_theme::readable(p.warning, p.control_background, 4.5))
-        };
-        // Measure in device pixels. The body and keyhole have matching
-        // parity so the keyhole stays centred at fractional scales.
-        let scale = g.scale_factor();
-        let t = scale.round() as i32;
-        let width = 2 * (4.0 * scale).round() as i32 + t;
-        let arch = (5.0 * scale).round() as i32;
-        let body = (7.0 * scale).round() as i32;
-        let centre = r.center();
-        let off = i32::from(state.pressed);
-        let x = (f32::from(centre.x) * scale - width as f32 / 2.0).round() as i32 + off;
-        let y = (f32::from(centre.y) * scale - (arch + body) as f32 / 2.0).round() as i32 + off;
-        let unit = |v: i32| px(v as f32 / scale);
-        let mut bar = |left, top, w, h, color| style::fill_rect(g, Bounds::new(point(unit(x + left), unit(y + top)), size(unit(w), unit(h))), color);
-        let inset = (1.5 * scale).round() as i32;
-        bar(inset, 0, width - 2 * inset, t, ink);
-        bar(inset, t, t, arch - t, ink);
-        let gap = if locked { 0 } else { (2.5 * scale).round() as i32 };
-        bar(width - inset - t, t, t, arch - t - gap, ink);
-        bar(0, arch, width, body, ink);
-        let hole = (3.0 * scale).round() as i32;
-        bar((width - t) / 2, arch + (body - hole) / 2, t, hole, style::c(p.control_background));
-        if state.focused {
-            style::frame_rect(g, style::snap(g, r), style::c(p.keyboard_navigation));
-        }
+    control(id, m::CONTROL_HEIGHT, m::CONTROL_HEIGHT, move |g, r, state| {
+        paint_button(g, r, state, "", false, false, style::PLAIN_SIZE, false, None, None);
+        paint_lock(g, r, state, locked);
     })
     .look(locked)
     .focusable()
+}
+
+/// A [`lock_button`] beside small buttons aligned with plain text: a
+/// square as tall as they are, set on their line.
+pub fn small_lock_button(id: impl Into<olo_interface::ElementId>, locked: bool) -> super::Control {
+    control(id, SMALL_BUTTON_HEIGHT, SMALL_BUTTON_HEIGHT, move |g, mut r, state| {
+        let mid = r.center().y;
+        r.origin.y += style::baseline_at(g, mid, style::PLAIN_SIZE) - style::baseline_at(g, mid, style::DETAIL_SIZE) + small_lift(g, mid, style::DETAIL_SIZE);
+        button_face(g, r, state);
+        paint_lock(g, r, state, locked);
+    })
+    .look(locked)
+    .focusable()
+}
+
+/// The padlock on a lock button's face `r`, and its focus line.
+fn paint_lock(g: &mut Painter, r: Bounds<Pixels>, state: ControlState, locked: bool) {
+    let p = theme::palette();
+    let ink = if !state.enabled {
+        style::disabled_text(&p)
+    } else if locked {
+        style::c(p.control_text)
+    } else {
+        style::c(olo_theme::readable(p.warning, p.control_background, 4.5))
+    };
+    // Measure in device pixels. The body and keyhole have matching
+    // parity so the keyhole stays centred at fractional scales.
+    let scale = g.scale_factor();
+    let t = scale.round() as i32;
+    let width = 2 * (4.0 * scale).round() as i32 + t;
+    let arch = (5.0 * scale).round() as i32;
+    let body = (7.0 * scale).round() as i32;
+    let centre = r.center();
+    let off = i32::from(state.pressed);
+    let x = (f32::from(centre.x) * scale - width as f32 / 2.0).round() as i32 + off;
+    let y = (f32::from(centre.y) * scale - (arch + body) as f32 / 2.0).round() as i32 + off;
+    let unit = |v: i32| px(v as f32 / scale);
+    let mut bar = |left, top, w, h, color| style::fill_rect(g, Bounds::new(point(unit(x + left), unit(y + top)), size(unit(w), unit(h))), color);
+    let inset = (1.5 * scale).round() as i32;
+    bar(inset, 0, width - 2 * inset, t, ink);
+    bar(inset, t, t, arch - t, ink);
+    let gap = if locked { 0 } else { (2.5 * scale).round() as i32 };
+    bar(width - inset - t, t, t, arch - t - gap, ink);
+    bar(0, arch, width, body, ink);
+    let hole = (3.0 * scale).round() as i32;
+    bar((width - t) / 2, arch + (body - hole) / 2, t, hole, style::c(p.control_background));
+    if state.focused {
+        style::frame_rect(g, style::snap(g, r), style::c(p.keyboard_navigation));
+    }
 }
 
 /// What a [`GlyphButton`] has on it.
@@ -530,6 +556,7 @@ pub struct GlyphButton {
     id: SharedString,
     name: SharedString,
     glyph: Glyph,
+    focus: Option<olo_interface::FocusHandle>,
     enabled: bool,
     quiet: bool,
     /// Lined up by its mark at its left (`GlyphButton::flush`).
@@ -542,7 +569,13 @@ impl GlyphButton {
     /// and its tip.
     pub fn new(name: impl Into<SharedString>, glyph: Glyph) -> GlyphButton {
         let name = crate::words::of(name);
-        GlyphButton { id: name.clone(), name, glyph, enabled: true, quiet: false, flush: false, on_click: None }
+        GlyphButton { id: name.clone(), name, glyph, focus: None, enabled: true, quiet: false, flush: false, on_click: None }
+    }
+
+    /// Give this button a place in the tab order. Space and Return press it.
+    pub fn track_focus(mut self, handle: &olo_interface::FocusHandle) -> Self {
+        self.focus = Some(handle.clone());
+        self
     }
 
     /// Lined up by its mark, not its face: first in a row at a content
@@ -613,17 +646,40 @@ impl IntoElement for GlyphButton {
                 Glyph::SplitRight => style::split_mark(g, center, false, ink),
                 Glyph::SplitDown => style::split_mark(g, center, true, ink),
             }
+            if s.focused {
+                style::frame_rect(g, style::snap(g, r), style::c(p.keyboard_navigation));
+            }
         })
         .look((&self.name, glyph, quiet))
         .enabled(self.enabled)
         .agent("Button", self.name.clone(), None);
-        if let Some(f) = self.on_click {
+        if let Some(f) = self.on_click.clone() {
             c = c.on_click(move |event, cx| f(event, cx));
         }
         if self.flush {
             c = c.agent_inset(glyph_inset(glyph), 0.0);
         }
-        let element = crate::tip::on(c.into_element(), self.id, self.name);
+        let mut element = c.into_element();
+        if self.enabled
+            && let Some(handle) = self.focus
+        {
+            use olo_interface::{InteractiveElement as _, KeyboardClickEvent};
+            element = element.track_focus(&handle).tab_stop().on_key_down(move |e, cx| {
+                if e.keystroke.modifiers.modified() {
+                    return;
+                }
+                // Holding a key must not remove the next file too.
+                if e.is_held && matches!(e.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                } else if e.keystroke.key == "enter"
+                    && let Some(f) = &self.on_click
+                {
+                    cx.stop_propagation();
+                    f(&ClickEvent::Keyboard(KeyboardClickEvent { bounds: cx.listener_bounds(), ..Default::default() }), cx);
+                }
+            });
+        }
+        let element = crate::tip::on(element, self.id, self.name);
         if self.flush { element.ml(px(-glyph_inset(glyph))) } else { element }
     }
 }

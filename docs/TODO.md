@@ -20,34 +20,6 @@ something nobody here has is in "Blocked", with what it waits for.
   codes, Credit Cards, 2FA QR scan, non-blocking Save and Update, and
   conditional passkeys) plus remaining Phase 4 and 5 fixes, verified with
   short focused checks.
-- **Armada Helm Tiles.** Build Ben's approved Helm Tiles design: a
-  tiled-terminal view at slightly smaller font size, full visible height,
-  horizontal scrolling, adaptive column width by selection count, and a
-  lead-picker dropdown with checkboxes and Select All.
-- **Armada native goal command for leads (request 271).** Add `oa goal`
-  (`set`, `update`, `clear`, `show`) and the Agent menu Goal dialog using
-  typed RPC with lead-only authorization, dedicated queue delivery, and
-  per-harness fail-before-send support.
-- **PR #96 (Hold a letter for accents, issue #95).** Integrating with
-  same-window focus-change and IM-takeover cancellation plus release
-  archive `data/words` packaging and isolated tests.
-- **PR #71 (Deskbar workspace pager).** Integrating with a separate
-  versioned companion settings record for old-reader compatibility,
-  column-only protection for #102, change-driven caching, and isolated
-  headless tests.
-- **PR #113 (Hot Corners, issue #103).** Integrating with preserved
-  screen saver corner behavior across multi-display joins, tighter
-  input/grab/latch checks, Revert preservation, and refined copy.
-- **Armada keyboard shortcuts (request 124 and Ben's map).** Build the
-  map Ben approved on 2026-12-17: one key to switch Helm and Project,
-  number keys that follow the sidebar from one ordered table, keys for
-  the Status views, a lock key that asks before unlocking, and two-step
-  keys for less common commands, in all three keyboard profiles.
-  Stage 1 landed on 2026-12-17 (`25613d31a`): the page numbers, the
-  mode key, the Status views, lock, message field, attach, review and
-  project switch. Stage 2 is the two-step keys, and gives Files its own
-  Keyboard entries so that changing Icon View's key no longer moves
-  Status. Stage 3 is each page's actions and the Job menu.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -55,34 +27,858 @@ something nobody here has is in "Blocked", with what it waits for.
   at every scale. It is built in stages: the kit first (count disc,
   lock button, a menu field that opens below, sidebar rows), then the
   Project sidebar, the head rows, Helm and the other pages.
-- **Browser grows about 90 MiB with every reload (P1, from Ben's
-  report).** Ten reloads of AP News took one renderer from 609 to
-  1,518 MiB, and the memory came back only on leaving the site. Cause
-  found on 2026-12-17: a frame added while its page is being closed
-  keeps its document, and queued tasks then hold every earlier copy of
-  the page; a transferred message port also stays rooted after its
-  page is gone. Both are still in upstream Ladybird. Each gets an
-  engine patch with a test page, then ten reloads are measured again.
-- **Numbers in the person's language (KIT-THOUSANDS-LOCALE, P3)**:
-  the kit's `style::thousands` shows "1,206" in German in Activity
-  Monitor's Displays and Inputs and in Kache's counters, and Activity
-  Monitor's figures keep English decimals: the German sidebar shows
-  "7%" for CPU beside "23,7 %" for the AI page, whose own helpers group
-  and space numbers by language. `format_size` says "0 bytes" in
-  German. Use the kit's helpers for every figure
-  (Activity Monitor's units and sidebar, Kache's "67%"), with tests in
-  German and Japanese and a picture of the whole sidebar. Doctor's own
-  `thousands()` (`apps/doctor/src/checks.rs`) too: its window shows
-  "524,288" in German, while its English report keeps its digits.
-  Check the large page count (20,481) and the swap sizes (8.59 GB
-  and 1.08 GB) in the German window. Cover one request in English
-  too. Keep raw diagnostics intact. Check Watchdog's minutes,
-  switches per second, MB, R² and percentage spacing, and units
-  on Activity's graphs.
-  Planned on 2026-12-17 with the rules taken from CLDR 48. It lands as
-  two commits: the kit and Activity Monitor, then the other programs
-  and Doctor. The first was reviewed the same day and is being
-  revised. Unit symbols are a separate item below.
+  The count disc and the square lock buttons landed on 2026-12-17
+  (`cd5837a49`). The menu field landed the same day (`590ea843b`): it
+  can open under itself with headings over its choices, a field of
+  several keeps its menu open while its checks are turned, and typing
+  in any open kit menu lights the item whose name starts so. Sidebar
+  rows landed the same day (`92bdf5776`): a row's count in the tab's
+  disc, a heading with a value, a bare list under the sidebar that
+  reads as one list with it, and a line across the list's top while
+  it is scrolled. The fourth kit commit landed the same day
+  (`42b77c615`): a sidebar works its selection out over its own
+  ground, so the row chosen without the keyboard is the strongest
+  band in all 28 looks, and the row under the pointer is that ground
+  taken half as far (`style::hovered_ground`). To-Do, Mail and Agent
+  Screens ask the kit for both. One rule is still owed as a small
+  kit commit: on any ground the row chosen with the keyboard is
+  never nearer the ground than the row chosen without it, and the
+  dark looks get the least step the light ones have (in Nord dark on
+  a panel the chosen row is 3.7 lightness units from its ground).
+  Armada's own commits follow, the first being built. It also gives
+  the keyboard to the agent's row before the Files selection is
+  cleared (the second cause of the keys that died after a click).
+  A1, the Project sidebar under one location field, was approved by
+  the lead at 19:58 UTC on thirty sheets. The number keys change with
+  it: 1 Status, 2 Agent Pins, 3 Activity, 4 Vault, 5 MCPs & Skills, 6
+  Providers, 7 Agent Screens and 8 Agent, which was 4. Three things go
+  to A2: in a short window the Project views pop-up rises over the
+  menu bar and the window's tab now that Agent is last, so it must
+  hang under its field; the pop-up carries the amber count of the
+  pages it folds; and the eleven findings A1's notes mark to look at
+  are closed.
+  Its commit (83ea48349) is on main since 20:47 UTC inside 92419e99a,
+  with browser-1's two commits for the error page in a short tile
+  (6ad895a9a, fb44fb4e7), the page size fix for 16 KiB kernels
+  (021f1b8a7) and pull request #124's merge (f38b10c96). #124 has its
+  closing comment and was closed by hand at 20:48 UTC.
+- **Armada: a switch waits 1 to 3 seconds on a remote host (P1, Ben's
+  request).** Ben, 2026-12-17 at 17:49 UTC: "in armada, there's a 1-3s
+  delay when navigating back and forth between screens or clicking on
+  remote agents. we need everything in armada -- even when remote --
+  to feel instant. once armada is open the active terminals and data
+  should all be streaming constantly to the client so that there's no
+  delay when switching between anything. or if the delay is from
+  something else then fix it whatever the cause". Handed to the bugs
+  lane at 17:50 UTC ahead of everything else, measurement first: a
+  test daemon behind a link with a known delay, each kind of switch
+  timed to its first complete frame, and every request, connection
+  and process a switch waits for. The target: once Armada has loaded,
+  a switch draws its first frame from what the client holds and waits
+  for nothing; every running terminal and each page's data stay
+  subscribed and send changes only. The plan says what an older peer
+  does, the bound for 50 agents and the cost at rest, which is zero
+  for quiet terminals.
+  FOUND at 18:10 UTC on release `17be916a9`
+  (`armada-delay/FOUND.md`, SHA-256 `bd3a2e3c3b99`): Open Project
+  from a Helm row waits for six reads one after another, 1,276 ms on
+  QUIC and 1,695 ms on SSH at 100 ms each way; at 1 Mbit/s down a
+  repeat visit to an agent took 948 to 1,010 ms, since its terminal
+  comes whole again, 108,486 bytes of JSON; first Agent Screens
+  took 360 ms at 25 ms each way. Fifty quiet agents sent no daemon
+  messages.
+  The lead's decision at 18:16 UTC, in two stages. Stage 1 has its
+  go and changes only Armada: every switch draws from what the
+  client holds and reads behind the frame, each project's lists are
+  read in the background when the host connects, nothing asks for a
+  terminal that isn't shown, a switch starts no channel or bridge
+  process, and Agent Screens' three commands run once at connect.
+  Stage 2 is planned next: the Helm preview stream also watches
+  every running agent the person may read (its 64 tiles), a switch
+  paints the held frame in the terminal pane and the attach installs
+  the live terminal behind it, and a new client gets the attach
+  answer packed. Not taken from the builder's plan: a second stream,
+  a terminal model that paints grids, a host model with revisions
+  for every page, and a change to the transports' keepalives, which
+  stay.
+  Ben at 18:36 UTC: "for the armada switching instant item, please
+  have that agent do both stage 1 and stage 2 at the same time and
+  include it in this next release". Stage 2 has its go since 18:38
+  UTC, on the builder's plan and these decisions. The pane's own
+  glyph and cursor drawing paints the held picture, and a third
+  version of the preview stream carries what the second loses
+  (palette identity, underline style and ink, cursor shape and
+  colour): on a private run the second version's picture differed
+  from the pane on rows with bold, italic, underline, strike and the
+  block cursor. What may be attached may be watched, a person's own
+  terminals too, checked as attach is; jobs attach live as today.
+  Within the 64: the shown pane and visible tiles, then terminals
+  most recently shown, then the sidebar's order. The shown terminal
+  and typing never wait behind hidden work: hidden frames are sent
+  only while the unacknowledged preview bytes stay under a fixed
+  bound. Until the live terminal is in, the cursor is drawn as an
+  unfocused terminal draws it and keys typed in an unlocked pane are
+  held. The attach answer is packed (LZ4, then base64) for a peer
+  that says it can read it. An older peer on either side keeps
+  today's wire. The release waits for both stages.
+  Both stages came for review at 19:30 UTC and the lead answered at
+  19:38 UTC with six points. The first was the lead's own rule: held
+  keys were sent only if the screen had not changed, and on a
+  terminal that writes every 80 ms the builder then measured 0 of 12
+  typed lines arriving. Held keys are now written in order once the
+  live terminal for the same terminal is in, and dropped on a lock,
+  another terminal, an overflow, a failed attach or two seconds
+  after the first key. The others: a failed attach left the picture
+  up; terminal requests and the liveness probe shared one ordered
+  line with list reads, so on a 1 Mbit/s link a refresh held an
+  attach for 1.7 s and a slow list could read as a dead host (they
+  get a line of their own); the shown terminal's frames reset the
+  hidden terminals' turn; three colour fields rode on every frame
+  unread; and a host's connect read fourteen requests one after
+  another, which took Helm's first rows from 3.3 s to 5.2 s on QUIC
+  at 100 ms each way (the reads are batched). The held picture and
+  its hollow cursor passed the design review.
+  The revision came for an early read at 19:55 UTC and the lead read
+  its 935 changed lines by 20:09 UTC. Navigation has two ordered
+  lines, one for terminal requests and the liveness probe and one for
+  lists. A caller that times out leaves its place, so its late reply
+  is discarded and the line lives. Held keys go out as ordinary
+  numbered input once the live terminal is in; `PtyHeldInput` and the
+  three colour fields are gone from the wire, which no release ever
+  carried. Measured over a relay at 20:13 UTC: 12 of 12 held lines
+  arrive on a terminal that writes every 80 ms, none is sent after the
+  two seconds, and Helm's first rows at 100 ms each way take 3.31 s on
+  QUIC and 7.72 s on SSH (main: 3.31 and 8.18). On a 1 Mbit/s link the
+  live terminal still followed the picture by 1.2 to 1.7 s, behind a
+  refresh of 62 to 174 KB of lists that are already drawn. So a
+  visit's refresh starts when its attach has answered, failure
+  included, 400 ms after a click that asks no attach, and two seconds
+  at the latest. A batch waits the connect's remaining time, where it
+  had one answer's 30 s for all of its answers.
+- **Armada: Helm tiles become small agent views (Ben's request).**
+  Ben, 2026-12-17 at 18:04 UTC, for the agent doing the redesign:
+  "when in helm view and we show the tiled lead terminals, for each
+  terminal i'd like to be able to toggle between lead terminal view
+  for that project and the agent pins for that project. so e.g. i
+  could toggle one and then i'd see agent pins for project A and the
+  lead terminal in tile next to it for project B. and also each of
+  the tiles should have a lock/unlock button and support the right
+  click to lock/unlock from context menu like the normal view
+  allowing input when unlocked and let's also give each one a
+  message bar (both in terminal and agent pin) like the real view
+  and also when we add the support for quick replies etc that stuff
+  should surface in there too. basically they are the same terminal
+  view you get of an agent when opening it normally, just zoomed out
+  a bit and more compact". Passed to design-fable in his words at
+  18:07 UTC, as a stage of the redesign after the Helm stage, with
+  pictures before it builds. The release doesn't wait for it. Its
+  plan and the plan for instant switching must agree on what a
+  client keeps subscribed.
+  design-fable's plan (2026-12-17): after the release, in two commits.
+  T1 makes the agent view a part a tile can reuse, and T2 builds the
+  tiles, each with a Terminal and Pins switch in its head, a lock and
+  a message bar. A tile never resizes the agent's terminal, and one
+  tile is unlocked at a time. The lead asked for two tiles unlocked at
+  once drawn as an alternative for Ben, with what several live
+  attaches cost, and settles with the Bugs lane how many tiles a host
+  watches.
+- **Every app: Save All when quitting with unsaved documents (Ben's
+  request).** Ben, 2026-12-17 at 19:03 UTC: "feat request: i just
+  quit StyledEdit and had a bunch of unsaved tabs/windows open. i
+  had to tediously go through each unsaved/untitled one on exit
+  hitting save for each in the dialog and adding a name and so on
+  to save it. here's how i want it to work for all olo apps where
+  it is relevant: that dialog should also have a "Save All" button,
+  and clicking that saves all documents that already exist on disk
+  and have a filepath. if any of the open docs have never been
+  saved then automatically save them with untitled names appending
+  some incrementing number after or something if the name is not
+  unique and save in the default save dir for the app (and each app
+  where this is relevant should have a default save dir that can be
+  overridden in the app's preferences). please have fable mock up a
+  design with screenshots and put in an agent pin for review". A
+  design agent on Claude Fable 5.2 at `xhigh` (design-saveall,
+  started at 19:05 UTC) surveys which apps hold unsaved work and
+  draws the dialog, the names and the preference for the pin
+  `save-all-design`. Nothing is built until Ben has chosen.
+  The design came at 19:49 UTC on two pins. `save-all-design` asks
+  once: one question lists every unsaved document and where it is
+  saved, with Cancel, Don't Save and Save All, and a new document's
+  window takes a free name when it opens (Untitled, Untitled 2, by
+  Tracker's rule), so the tab, the row and the file agree.
+  `save-all-fourth-button` is Ben's own wording, a fourth button on
+  each document's question. Ben chooses between them (SAVEALL1 on
+  his decisions pin; the lead and the designer recommend asking
+  once). The same under either: StyledEdit gets "Save new documents
+  in:" in Preferences, one notification says where the new files
+  went, a failed save closes nothing, and Log Out, Restart and Shut
+  Down ask each app before the session ends.
+  Ben chose asking once at 20:03 UTC (SAVEALL1). design-saveall's
+  hand-off (`save-all-build.md`, twelve sections, on the pin) went to
+  builder-23 at 20:21 UTC, read whole by the lead: three stages, the
+  kit piece with StyledEdit and its preference first, then Viewer and
+  Mail, then Log Out, Restart and Shut Down asking each app. Stage 1
+  has its facts and plan first; the lead reads twice the option that
+  lets the notifications centre start StyledEdit for Show in Tracker.
+  design-saveall reviews each package's design.
+- **Log Out, Restart and Shut Down end every app without asking
+  (P1 once confirmed; found by design-saveall on 2026-12-17).**
+  Deskbar's Log Out sends the session `Request::Quit`
+  (`apps/deskbar/src/main.rs`) and the session's `shutdown`
+  (`crates/session/src/lib.rs`) ends its children, so an app with
+  unsaved documents is never asked and the work is lost. Read in the
+  code by the designer and the lead, not yet seen in a run: confirm
+  it on a test desktop first. The mend is in the Save All design:
+  the session asks each app in turn and ends none until all agree.
+- **The save question is in no word catalog (P3).** “Save changes
+  to … before closing?” and its buttons are English in every
+  language. The Save All design's table has the sentences and their
+  German, with "Nicht sichern" for Don't Save.
+- **Viewer closes a window with unexported video edits without
+  asking (P2, to confirm by a run; found by design-saveall on
+  2026-12-17).**
+- **A notification that stays outlives the program that posted it
+  (P3, found by design-saveall on 2026-12-17).** A sticky note was
+  still shown after its program ended. Whatever posts one must
+  withdraw it, and the notification service should drop the notes
+  of a program that has gone.
+- **Voice Assist: a realtime voice assistant on the desktop and Agent
+  Screens (Ben's request; design spike first, design-voice).** Ben,
+  2026-12-17 at 21:07 UTC: "feature request: gemini live duplex 1
+  https://aistudio.google.com/docs/models/gemini-live-duplex-1 just
+  released a few days ago. i want a "Voice Assist" feature for olo that
+  uses this full duplex model where, when enabled there is a clear green
+  lit up microphone in the deskbar tray and it acts as a realtime
+  assistant/collaborator, listening and responding in full duplex, and
+  it has full access to both your active desktop and agent screens so
+  that it can both visually see what you see on your desktop and what is
+  on the agent screens and can also use all the olo widget tree stuff
+  and other ai features to work optimally. and it should be able to
+  seamlessly work between the user's desktop and agent screens. for
+  example i might say "take this browser tab into an agent screen and
+  work on that doc for me and bring it back to my screen when it's done"
+  or i might say "help me with this spreadsheet. fill out this formula"
+  and it does it. and since it's always watching and listening it might
+  just offer stuff like if i'm writing an email it might see what i'm
+  writing and decide to double check something for me and then be like
+  "oh hey ben heads up you forgot about x". it should be like working
+  with the star trek computer. and as part of it we will want to add
+  gemini api as a token manager account type where you choose a gemini
+  api key ref like you do for openai compat ones we're building and then
+  for voice mode you can select the gemini api account(s) you want to
+  use. i added a GEMINI_API_TOKEN secret to your vault (token in the
+  passwords field) that you can use for dev and qa of the feature.
+  please have a fable 5.2 agent do a deep design spike and then put
+  together a plan with high-fi screenshots of all functionality and
+  interactions and add to an agent pin for my review." `design-voice`
+  (Claude Fable 5.2, `xhigh`) started at 21:10 UTC with that message as
+  its brief. The key is Vault item `vi-f96371e6019d`, read only at the
+  moment of use and never printed, written down or put in a URL; trials
+  send Google only fixture content from test screens. The spike comes to
+  the lead as FOUND, then the pin `voice-assist` with the pictures, the
+  stages, the costs and the decisions that are Ben's. Nothing is built
+  before his review. The Gemini account type is agreed with design-tp2.
+- **Who designs, builds and reviews (Ben's rules of 2026-12-17, changed
+  by him on 2026-12-18, in force).** Ben on 2026-12-17 at 20:23 UTC: "i
+  want to make sure that moving forward ALL ux design and coding is done
+  by fable 5.2 xhigh and then astra 6.3 can be used for the actual
+  technical implementation of things, e.g. making it work once fable 5.2
+  xhigh has done the ux work. and then the lead, as fable 5.2 xhigh
+  should review all work, and a seperate astra 6.3 xhigh agent should do
+  code review. and an agy neon 4 xhigh should be in charge of writing
+  copy/prose/prompts and also reviewing that stuff." At 20:25 UTC:
+  "anytime astra 6.3 xhigh gets a false cyber trigger you can ask it to
+  please continue and if it still refuses / gets flagged then switch it
+  to fable 5.2 xhigh". At 20:30 UTC: "never stop or pause if you think
+  an agent might run out of quota, but if any agent does run out of
+  quota and is unable to proceed then pause all agents do not substitute
+  an alternative unless explicitly instructed to do so by a human". Done
+  by 20:38 UTC: `code-review` (Codex, GPT 6.3 Astra, `xhigh`) and `copy`
+  (Antigravity, Gemini 4 Neon, `xhigh`) started with their briefs;
+  `ux-1` (Claude Fable 5.2, `xhigh`) started for the UX part of the Bugs
+  lane and of outside pull requests; the rule set as a standing reminder
+  on every working agent and on the lead; the same sent to the
+  shiftup-v2 lead at Ben's word of 20:36 UTC. No agent changed model:
+  Save All's UX code went to design-saveall and Token Manager's to
+  design-tp2, each with a seam agreed with its builder. The rules went
+  into `CLAUDE.md` ("Reviews", "Writing in Olo", "UX design and UX code
+  are Fable's", "Quota", "A Codex agent stopped by a false content
+  notice") and into the `olo-pair`, `external-pr` and `github-issues`
+  skills, read twice and passed by `copy`. `tools/dev/agents` and
+  `tools/dev/pair` belong to the retired minder flow and the pair flow
+  that is set aside, and start nothing, so they stay as they are.
+  Ben changed the rules on 2026-12-18 at 00:47 UTC: "the lead agent is
+  up to me to set the harness/model and i can make it whatever i want
+  and you should not worry about it or try to change it. design spikes
+  and visual/ux design should be done by fable 5.2 xhigh unless i tell
+  you otherwise. default builder type should be opus 5.5 xhigh. default
+  reviewer should be the lead agent itself, with a second review by
+  astra 6.3 xhigh and, for any prose/copy, agy neon 4 xhigh." The lead
+  applies it as follows: designers on Fable 5.2 do the design spikes and
+  all UX design, and builders on Opus 5.5 write all the code, the UX
+  code too. The item's designer then checks the builder's pictures and
+  answers `DESIGN OK`, under Ben's word of 2026-12-17 that a Fable agent
+  reviews any UX another model builds. Ben was told this reading at
+  01:09 UTC and can change it back. Done between 01:00 and 01:04 UTC:
+  `builder-23`, `pr-agent-2`, `pr-agent-3` and `pr-agent-4` moved from
+  Codex to Claude Code on Opus 5.5 at `xhigh`, each from a hand-over
+  note into a fresh conversation, and `ux-1` moved from Fable 5.2 to
+  Opus 5.5 in its own conversation, after it had checked pass 3's
+  pictures of #130 as their designer. `browser-1` stays on Fable 5.2,
+  where Ben put it by name. The four designers, `code-review` and `copy`
+  were on their models already. Code a designer had written before the
+  rule is finished by that designer: the second FIX A1 delta, the K5 kit
+  commit with the icon's place, and StyledEdit's one-op.
+  From the project colour and the Backup pane on, a designer hands its
+  design to a builder. The rules are now in `CLAUDE.md` ("Reviews",
+  "Which model", "Design is Fable's, building is Opus's") and in the
+  same three skills. The standing reminders of the lead and of every
+  working agent carry the change, and the shiftup-v2 lead has it too.
+- **A1's eight findings from the code reviewer (five P2, three P3,
+  before the release).** Found on 83ea48349 by `code-review` after the
+  lead had approved it; design-fable reproduces each and mends them in
+  one commit ahead of K5. P2: Go ▸ Switch Project opens the location
+  field's menu while the field is disabled under Vault's removal
+  confirmation, and choosing another host there passes
+  `navigation_blocked` (`crates/kit/src/widgets/menu_field.rs`,
+  `apps/armada/src/location.rs`); in a narrow window, Show Agents then
+  a click on the already chosen page leaves the sidebar in front; with
+  a project screen chosen, Down from the pages loops back to Status; a
+  sidebar filter typed on one page is lost on Back after a click on
+  another page; 8 after Files shows Files where the book says the last
+  agent. P3: End then Down opens the first agent with its row off
+  screen; the closed menu's choices are rebuilt on every sidebar
+  rebuild, N(N+1)/2 comparisons for N projects, unmeasured; Switch
+  Project's key does nothing in Helm.
+- **Doctor's kernel fixture counts 4 KiB pages (P3, with ARM64's
+  second commit).** From `code-review` on 021f1b8a7:
+  `apps/doctor/src/checks.rs` fixes a fixture at 3,748,981 pages and
+  expects 14.3 GB, which reads 57.2 GB on a 16 KiB kernel since the
+  page size fix. builder-23 confirmed it and derives the count from
+  the byte total. Beside it, unmended:
+  `crates/rex-link/tests/quic.rs:620,627` converts a resident size
+  with a fixed 4096, so its 16 MiB check allows 64 MiB on such a
+  kernel.
+- **Two first installs at once can leave Browser's engine and its record
+  apart (P2, bugs lane).** From `code-review` on bebcecf66:
+  `crates/release/src/browser.rs:133-146,117-120`. With no
+  `previous_browser`, `prepare` returns an error and drops the Releases
+  lock, and a first install takes no lock, so a second Setup can place
+  its files while the first still configures the session; `release.json`
+  and `version` then name one release while `bin` holds another. The
+  writer lock must outlive a skipped cleanup. Its second finding there
+  is ruled no defect: the cleanup removes only paths the release's own
+  inventory lists inside Olo's engine folder (unknown names, links and
+  extra hard links already stop it), so a file put at one of those paths
+  is not kept, and hashing each old engine at every upgrade is not worth
+  its seconds.
+- **A display that fails its first setup stays dark until it is plugged
+  in again (P2, pr-agent-2's queue).** From `code-review` on 9566a95bf
+  to 54bacbe7c, confirmed by the lead in the code:
+  `crates/app_server/src/udev.rs:2501` takes the connector out of
+  `waiting_for_modes`, and when the output then fails to initialize
+  (`:2674-2676`) nothing puts it back, so the gate at `:2915` ignores a
+  later Changed that brings a working mode. The test at `:3861` calls
+  `initialize_and_publish` twice and never passes that gate; the fix's
+  test drives the scanner through no modes, a mode DRM rejects, and one
+  that works.
+- **Browser: Clear Site Data same-site worker cache stale read (P3,
+  remaining from the dark pages review).** Confirmed on the built engine
+  for the IP-host case: both pages and workers saw a stale cached
+  response for synchronous XHR and `fetch` started in the same busy task
+  after Clear Site Data reported success (patches 0012 and 0014 post
+  one-way invalidations and do not wait). The next read after that task
+  received fresh data, and at-rest controls passed. The lock, linked
+  folder (`0943e2f87`), and second-copy page limit (`d1772417c`) are
+  done.
+- **The code reviewer's seventh group and its last check (2026-12-17 at
+  21:07 and 21:09 UTC; all P2 but one; found by reading, each to be
+  reproduced by its owner).** The sweep of the 96 commits since
+  v2026.12.17 is complete with these. Owner: the bugs builder
+  (pr-agent-2), after the Vault key, the engine's first install and the
+  dark display, in the order below. None blocks the release.
+  - Viewer, Copy Picture: a pending copy keeps only its steps, so a
+    file replaced before the worker opens it is pasted in place of the
+    picture the person saw
+    (`crates/preview/src/edit.rs:192-213,357-362`,
+    `apps/viewer/src/main.rs:1462-1469`).
+  - Viewer: text copied from a Find field with the right button while
+    Copy Picture is pending bypasses `copies.supersede()`, and the
+    late picture replaces the text
+    (`apps/viewer/src/main.rs:500-505,1474`,
+    `crates/kit/src/widgets/text_field.rs:888`).
+  - Quick Look: the sharper load matches a file by length alone, so a
+    picture replaced in place by one of the same byte count is shown
+    in the old one's dimensions with its note, text and selection
+    (`crates/preview/src/load.rs:250-259`,
+    `crates/kit/src/widgets/image_view.rs:343-348`).
+  - Agent Screens, moving windows: a kit app that refuses a whole move
+    and then closes its socket before the first single answer leaves
+    both lists empty (`crates/screen-pane/src/moving.rs:317-343`); and
+    where a proxy moves one of two windows and refuses the other, both
+    are reported as stayed (`:184,347-354`). Both predate the reason
+    codes.
+  - Folder views: restoring the selection after a language change
+    looks each row up with `Vec::contains`, about 1.25 billion
+    comparisons on the window thread for 50,000 selected files
+    (`crates/folder-view/src/folder.rs:3632-3642`,
+    `crates/kit/src/file_panel.rs:536-561,1036-1042`).
+  - Armada, saved pictures: activating a picture's window can block on
+    `is_file` for a path on a slow or disconnected mount, and a save
+    stats every open saved path and writes `saved.json` on the main
+    window thread
+    (`apps/armada/src/picture_window.rs:68,73-76,126,194`,
+    `activity_tab.rs:278-302`).
+  - Armada, P3: a Pi agent made with an empty default folder gets
+    `PI_CODING_AGENT_DIR` in its manifest, which the badge takes for a
+    private override, so Sign in needed is not shown
+    (`apps/armada/src/badges.rs:94-100`).
+  - The lead's pre-push checks: `OLO_PREPUSH_TREE` with a trailing
+    slash puts the lock inside the checkout, where the run's own `git
+    clean` removes it, and the EXIT trap unlinks the lock without
+    holding it (`tools/hooks/prepush-checks:117,125-138`,
+    `tools/hooks/checkout-at:25-30`). The lead's own script names the
+    path without a slash, so its runs were not affected.
+- **Pull request #107 is closed (Ben's choice).** Ben pressed
+  PR107=close on 2026-12-17 at 21:16 UTC. pr-agent-3 posted the closing
+  comment with `copy`'s text at 21:17:22 UTC (comment 7821250964) and
+  closed it with `olo: declined`. Nothing of it was checked out, merged
+  or built. OpenRouter comes as a preset in Token Manager's API
+  accounts. If its author writes back, the reply goes to `copy` and to
+  Ben's pin before anything is posted.
+- **Minimizing any window takes the keyboard from the window that has it
+  (P2, older fault, found by ux-1 with #125; ux-1 after the menu
+  crash).** `minimize` (`crates/app_server/src/desktop.rs:1767`) calls
+  `focus_topmost` whether or not the window it hid had the keyboard.
+  Reproduced on a private desktop: with DeskCalc 1 kept on top and the
+  keyboard in DeskCalc 2, minimizing DeskCalc 3 moved the keyboard to
+  DeskCalc 1. Anyone typing under an always-on-top window loses the
+  keyboard when another window is minimized by Deskbar, a shortcut or an
+  agent. `minimize` hands the keyboard on only when the window it hid
+  had it, with a rig test; every caller of `focus_topmost` listed. The
+  lead reads it twice.
+- **Token Manager's service answers in English in every language (P2,
+  older; found in stage 0's review on 2026-12-17; a Fable agent after
+  stage 0).** About 40 replies in `crates/pool/src` reach the window as
+  they are written (for one, `gateway.rs:1448` and `:1497`, when an
+  account goes away during sign-in). They move to the words layer, and
+  `olo/copy` writes the twelve translations.
+- **Save All's receipts, first review (builder-23).** `code-review` and
+  the lead on 8c42b0290f3b. A Preferences backup carried the receipt
+  file and an import made its folder 0755, which stopped receipts for
+  good: the store moves to `state/styled-edit-receipts`, left out of
+  backups by name. A `saved.json` that does not parse (an empty file
+  after a power loss, or a later version) also stopped them for good:
+  unparseable content starts a new history. The form the notification
+  centre accepts and both mixed-version pairs were read twice and are
+  right.
+- **StyledEdit: opening a path that names a pipe waits without end (P3,
+  older fault, from `code-review` on 2026-12-17).** `doc::load` opens
+  the path with a blocking `File::open` on its worker thread, so a
+  document whose path has been replaced by a FIFO with no writer never
+  finishes opening and its window never says why. Open without blocking,
+  check the descriptor is a regular file and report anything else as an
+  error the window shows. The probe added with the styles fix already
+  does this.
+- **`op inject` does not expand `${VAR:-default}` (Ben's report of
+  2026-12-17, 21:39 UTC; P2; pr-agent-3, for the next release).** Ben:
+  "our olo op cli standin doesn't work the same as the 1p one and fails
+  to inject env vars. please fix it so it works the same and include in
+  next release". A template whose references take a vault's name from a
+  variable with a default stopped another project's setup: `expand` in
+  `apps/op/src/text.rs` knows `$VAR` and `${VAR}` and takes everything
+  up to `}` for the name. pr-agent-3 compares every form 1Password's
+  pages give for `op inject`, `op run`, `op read` and the reference
+  syntax (defaults, unset and empty variables, enclosed and unenclosed
+  references, names with spaces, query attributes) with what the
+  stand-in does, and fixes each difference or lists why it stays.
+  1Password's own CLI is not installed or run here. No name from Ben's
+  report goes into the tree. It reads secrets, so the lead reads it
+  twice.
+- **Backup can follow a link in a destination folder (P1).**
+  Export skips a linked folder below a settings or state root.
+  Import can follow it and write outside that root, where the undo
+  backup saved nothing. Check each parent below the root at the time
+  of writing. Test a link to an existing folder and one whose target
+  is created during the import. In each case the file outside the
+  root must stay untouched.
+- **The layout check can miss the Hosts tab (P2).** Two pre-push
+  runs missed it at 1.5×. The same failure occurred twice at 2×
+  under load. Choosing Operator Identity shrank Manage Hosts from
+  427 to 251 points and moved the tab strip down 54 points. Dialog
+  placement now keeps an in-use dialog's top edge fixed (`04d11c439`),
+  stopping Manage Hosts from jumping on tab switches. The layout check
+  itself should still wait for sizes to agree before aiming and confirm
+  the target point stays inside the window before pressing.
+- **Backup, two things its undo commit leaves (P1 and P2, older faults;
+  from that commit's review on 2026-12-17; bugs lane).** Passwords'
+  vault is written as an ordinary file (`apps/preferences/src/backup.rs:203`,
+  `:2088-2117`) and its key is installed later (`:2155-2163`), so a
+  failure on a following ordinary file can leave the new vault with the
+  old key; Token Manager's pair has a guarded path and Passwords needs
+  the same. And a copy of an automatic backup kept outside the backups
+  folder opens only while a backup inside it still names its key:
+  pruning removes the key with the last of them, and nothing says the
+  copy can no longer be opened.
+- **Moving other programs' secrets to another computer (feature, from
+  the decision above).** What other programs keep in the login keyring
+  no longer travels in a backup. To carry it, Backup would hand the
+  items to `olo-secrets`, which seals them under that computer's key.
+  Not planned yet.
+- **Backup's `--only` is kept as a list of what to leave out (P1, older
+  fault; found by `code-review` on 2026-12-17; builder-23 after the undo
+  item).** A part that appears after the parts were listed gets in: a
+  settings file another program saves while a sealed export of “only
+  Terminal” waits at its password prompt goes into the archive, and an
+  archive replaced at the same path while an import's prompt waits lets
+  its new parts through `Choice::has`
+  (`apps/preferences/src/backup.rs:479` to `:505`, `:719` to `:723`,
+  `:1103` to `:1120` on 726db2eb5). `--only` becomes a positive set of
+  the parts asked for, and the default of every part stays.
+- **Backup writes the Wi-Fi part's name translated (P1, older fault;
+  found by `code-review` on 2026-12-17; builder-23 after the undo
+  item).** An export made in German stores “WLAN-Netze” in the
+  manifest's list of secrets, and the reader knows only the English name
+  (`backup.rs:789`, `:435`, `:471` to `:475` on 726db2eb5). Leaving
+  Wi-Fi out of such an import, by its check box or with `--only
+  Terminal`, still adds the networks and their passwords. New exports
+  store one stable name, and import recognises the translated names
+  older exports wrote. Test: a German archive imported in English with
+  only Terminal chosen adds no network.
+- **Backup's `--only` takes the first part that matches with case
+  ignored (P3, found by the lead on 2026-12-17).** Two parts whose names
+  differ only by case (`TERMINAL.json` beside `terminal.json`) are told
+  apart by their order alone.
+- **StyledEdit: one read or one write at a time (two P0, one P1 and one
+  P2, older faults; found by `code-review` on 2026-12-17;
+  design-saveall, its own commit after the close fix).** A second save
+  can start while one is being written (the close question's Save, or a
+  name chosen in Save As), and the older writer can finish last and put
+  back the older text. Revert confirmed twice starts two reads, and the
+  second answer erases what was typed after the first. A clean window
+  closed during Save As goes at once, so the app can quit before the
+  copy exists and says nothing. And a name chosen in Save As while the
+  file is being read again is dropped without a word. Agreed at 22:54
+  UTC: one field says whether the window is reading or writing, so two
+  at once cannot happen. A request that meets a busy window has a fixed
+  answer and nothing is kept for later: a close waits for the writer and
+  asks again if the text moved on, a refused Save As name is said in an
+  alert, a Revert is served by the read under way, and an answer to a
+  question is dropped when the document is no longer the file it was
+  asked about. The first package came at 23:35 UTC. `code-review` found
+  that the refused name's alert belongs to the document and closes with
+  it, and that a Save As panel left open outlives its document, so a
+  name chosen there is dropped. Agreed at 23:41 UTC: the refusal is the
+  app's own alert, a document's panels close with it and each panel's
+  answer is handled exactly once, and Export starts no worker while the
+  file is read (the next item). A kit commit comes first (the item
+  after).
+- **StyledEdit: Export while the file is being read writes an empty file
+  over the original (P0, older fault; found by `code-review` on
+  2026-12-17 at 23:36 UTC; design-saveall, in the one-op commit).** Open
+  an existing `Agenda.md` from a slow disk and choose File ▸ Export ▸
+  Markdown before the read has answered. The name offered is the
+  document's own, and Replace writes the empty placeholder over it
+  (`export` in `apps/styled-edit/src/main.rs`, `convert.rs:567`). A new
+  name gets an empty file without a word. The exports are greyed while
+  the file is read or the window waits to be closed, `export` starts no
+  worker then, and a name chosen in a panel that was already open is
+  refused and said.
+- **StyledEdit: Export is a writer the window does not know (P1, older
+  fault; found by `code-review` and design-saveall on 2026-12-17;
+  design-saveall, PLAN first).** The export worker is outside `Work` and
+  the upgrade guard. An export and a Save can write one path at once,
+  and Quit or an upgrade can go ahead over a file half exported. With
+  it: the page range of a cancelled Print to PDF stays on the document
+  (`pdf_setup`), so the next Export to PDF writes only those pages, and
+  with two panels open the ranges can swap. Export becomes a state of
+  `Work`, and the paper and range travel with their own panel. Save and
+  Close then wait for a long export, which is why it gets a plan of its
+  own.
+- **A dev or pre-push build can test an old carried daemon (P2, found
+  with jato/lead on 2026-12-17; the bugs builder).**
+  `crates/armadad-carried/build.rs` names the files that make it run
+  again, and the list misses five local crates the daemon is built from:
+  `crates/armada-elevation-wire`, `crates/armada-host-identity`,
+  `crates/pty`, `crates/screen-fill-wire` and `crates/watch` (from
+  `cargo tree -p olo-armadad`). A change to one of them alone leaves the
+  carried daemon as it was. A release is safe, since the script runs
+  again whenever the release tag is set. The list is derived, or a test
+  holds it to the daemon's real dependencies.
+- **A key that reaches a menu before its first frame is lost (P3, kit;
+  found by ux-1 on 2026-12-17 by reading).** A popup takes the keyboard
+  when it is made
+  (`crates/interface/src/platform/wayland/window.rs:760`,
+  `crates/app_server/src/shell/xdg.rs:529`), and a key is given to the
+  listeners of a window's nodes, of which a window that has not drawn
+  has none. Keys for a window are kept until its first frame. It needs a
+  reproduction on a desktop first.
+- **The open panel does not list an undo backup with an older ending
+  (P3, kit; from the undo item; ux-1).** The panel matches its types
+  with `Path::extension` (`crates/kit/src/file_panel.rs:530`), so
+  Backup's Import panel leaves out an automatic backup written before
+  this release in Japanese, Chinese or Hindi, whose name has another
+  character for the dot. Such a file still opens from Tracker and from
+  the command line.
+- **The control tree names some kit buttons in English in every language
+  (P3, found by browser-1 on 2026-12-17; ux-1).** In German and Spanish
+  a tab strip's buttons read “New Tab” and “Close TITLE” to an agent,
+  and a scroll bar's “Scroll Up” and “Scroll Down”, though the catalogs
+  hold the words. The names are not put through the words layer.
+- **An Armada lock test races its own fixture (P3, found by pr-agent-3
+  on 2026-12-17; pr-agent-2 after instant switching).**
+  `agent_lock_rejects_an_answer_after_switching_away_and_back` answers
+  `PtyAttach` with a plain Ok from its stand-in, which the client counts
+  as a failed attach and which uses up the outstanding number
+  (`apps/armada/src/term_sync.rs:269` to `:273`). The test's own
+  snapshot then comes late and is dropped. Give the stand-in a proper
+  attached answer and wait on that event.
+- **Test fixtures that fail in a populated home (found by pr-agent-3 on
+  2026-12-17 in `test-changed --populated-home`; one test-only commit
+  after Token Manager stage 0).** Rex's Git readiness test runs its
+  stand-in shell inside a linked checkout whose `.git` the private
+  namespace does not hold (`crates/rex/src/ready.rs:533`); it runs from
+  its own temporary home. Two session tests read their fake server's
+  socket before a child started beside them has let go of it
+  (`crates/session/src/passwords.rs:518`, `:544`); they shut the
+  server's end down before dropping it. A bridge test inherits
+  `XDG_RUNTIME_DIR` for its two stand-in commands
+  (`apps/rex/src/bridge.rs:1407`, `:1417`). And a Codex model-picker
+  test can see the message held for an approval where it expects it
+  stored, when the watcher records the menu first
+  (`crates/armada-core/src/engine/tests/codex_wait_tests.rs:1635`);
+  pr-agent-3 proves the order before that one is changed.
+- **The kit runs a command for an agent that its menu shows disabled
+  (P2, older fault, every app; found by `code-review` on 2026-12-17;
+  for ux-1).** `InvokeIn` gives a command's name to `View::command`
+  (`crates/kit/src/agent.rs:504`) without asking whether the window's
+  menu has that item enabled, so an agent can do what a person cannot:
+  in StyledEdit, Save while the file was still being read wrote an empty
+  document over it. StyledEdit checks for itself from the styles
+  window's third pass. The kit should refuse a command whose menu item
+  is disabled and say so in its answer, with a test through the
+  commands socket, and each app's own commands that no menu holds
+  (tool bar families such as a font size) need the app's check.
+- **A Codex saved-turn test sometimes waits out its guard (P3, found by
+  pr-agent-2 on 2026-12-17).**
+  `commentary_on_the_screen_never_becomes_the_answer`
+  (`crates/armada-core/src/engine/tests/codex_last_tests.rs:40` to
+  `:71`) timed out once at its 75 second guard in a serial run of 680
+  core tests and passed on the run before. It reads the saved
+  `AgentIdle` rows and waits twice with the same guard text, so the
+  failure names neither the waiting call nor the rows it saw. pr-agent-2
+  showed that its instant-switching change cannot reach the test (a fake
+  CLI, the private engine's own PTY and record). First step: print the
+  expected index, the link and the event ids seen when the guard ends
+  it, then find which event was late under load.
+- **Save All's writer, second review (builder-23; third pass agreed).**
+  `code-review` and the lead on 5722d805545e. P0: two saves that share a
+  pictures folder and a pasted picture, where the first one's rollback
+  removed the file the second had just published with. P0: a file
+  rewritten in place at the same length with its time put back, or with
+  only its attributes changed, passed the version check and was
+  replaced. P2: after the first save the window still pointed at the
+  cached picture, so a second save failed once the cache was cleared.
+  P3: a named file blamed where its folder refused the search.
+  builder-23 reproduced all four. Agreed for the third pass: an
+  exclusive lock on the pictures folder from before any copy is looked
+  at until the save keeps or rolls back, waited for with Stop honoured;
+  the version gains the change time and is read again after publication;
+  `Written` carries the settled picture paths for the window to take;
+  picture failures are an error of their own that the window can tell
+  apart; each picture is staged and published without replacing, and
+  where other bytes hold its name it takes the next free one (older
+  builds' `fs::copy` left parts there after a full disk); new pictures
+  are readable to whoever can read the document. The landing order is
+  Backup, the writer, then receipts.
+- **StyledEdit: Save turns a document opened through a link into a file
+  of its own (P3, older fault; found by the lead reading Save All's
+  writer).** `load` follows a link, and Save writes a sibling beside the
+  link's own name and renames it over the link. The file the link
+  pointed to keeps its old text, and whatever else used that file (a
+  folder of settings kept as links, another name for the same notes) no
+  longer sees the edits. Save should write the file the link names, or
+  say what it is about to do. Needs a reproduction and a small design
+  before it is built.
+- **StyledEdit: a save is published before its bytes are known to be on
+  disk (P3, older; a question for Save All's second stage).** No road of
+  Save, Save As or Save All syncs the staged file or its folder before
+  the rename. On ext4 and btrfs a rename over an existing file is
+  ordered behind its data, but a new name is not, so power lost within
+  the file system's write-back time of a Save All can leave new files
+  empty. A sync for every document costs time on Quit and Shut Down.
+  Measure it on a release build before deciding.
+- **StyledEdit's status line is English in every language (P3, found by
+  design-saveall on 2026-12-17).** “Line 1, Column 1”, the word count,
+  “Loading…”, “Saving…” and “Latin-1 (saved as UTF-8)” are literals in
+  `apps/styled-edit/src/main.rs` (`DocView`'s status line) that never
+  reach the catalog, so a German window reads “Line 1, Column 1   43
+  words   Schreibgeschützt   Stile unlesbar”. The styles fix translated
+  the two words it put there. The rest are words on screen: a Fable
+  agent moves them to the catalog with counted plurals for the words,
+  and `olo/copy` writes the twelve translations.
+- **A window moved to another display before it has drawn keeps a wrong
+  size (P3, found by ux-1 on 2026-12-17 while testing #125).**
+  `MoveToWorkspace` to another display, sent in the instant a window
+  appears in the list while its frame is still 0 by 0, leaves the window
+  at 290 by 211 or 11 by 32 points for good, depending on timing. The
+  frame is wrong right after the move, before any minimize or restore,
+  and `Activate` restores the same wrong frame. A window that has drawn
+  once comes back whole every time. Only a script or an agent is that
+  quick. The fix: a window moved while it has no size keeps its app's
+  size when its first buffer arrives. ux-1, after the `minimize` item.
+- **Save All's writer, first review (builder-23).** `code-review` and
+  the lead on a0237bff21eb. A named document's file replaced by another
+  program is no longer written over by Save All: the writer is given the
+  version the window read and answers `ESTALE` (the document's own Save
+  still replaces, as today; the last window before the rename is
+  accepted and written down). `pictures::settle` copied a pasted picture
+  into the folder beside the document before the save was published,
+  left it after a failure or Stop, followed a link at that folder and
+  took a partial copy for a whole one; it becomes a step that is rolled
+  back. `failed_at` names the folder when a new name is refused there.
+  Then the writer's package comes again.
+- **StyledEdit: Save asks before replacing a file that another program
+  changed since it was opened or saved (P2, needs a design; from
+  design-saveall).** Today Save replaces it without asking. Save All
+  already refuses such a file (stage 1) and says so on its row.
+- **A sidebar without icons keeps an empty icon place (P3, Ben's
+  report, in the next release).** Ben, 2026-12-17 at 20:18 UTC, with a
+  picture of an agent's Advanced window: "just saw this bug in armada
+  where the advanced settings sidebar items are missing their icons.
+  it may already be fixed or be being fixed or made irrelevant by the
+  in flight armada work but pls check and make sure it gets fixed if
+  needed". Nothing was lost: the window builds its five sections with
+  no icon (`apps/armada/src/advanced.rs:57`) and has since it was
+  made, but the kit's `Sidebar` keeps a 16 point icon place before
+  every row whether or not any row has an icon, a dot or a check
+  (`crates/kit/src/widgets/sidebar.rs`), so the names start 22 points
+  in and the gap reads as icons that failed to load. Preferences' Rex
+  sections do the same. Passed to design-fable at 20:19 UTC with K5,
+  which is in the same file: a sidebar in which no row has an icon has
+  no icon place (the lead's lean), or the sections get icons, its
+  choice, with a test and pictures of Advanced, Preferences and a
+  mixed sidebar.
+- **Armada: an accent colour for each project (Ben's request, in the
+  next release).** Ben, 2026-12-17 at 19:06 UTC: "it can be hard
+  sometimes to remember what project i'm in when working in armada
+  because they all look the same. i want to be able to optionally
+  choose an accent color for each project, and when a project has
+  an accent color it is used tastefully on all the relevant
+  views/places for that project as a reminder to me of what project
+  i'm open in. this also must include in the helm view so that the
+  project rows/tiles etc get the accent color. please have the fable
+  redesign agent already working on armada also include this in its
+  work for this release". Passed to design-fable in his words at
+  19:06 UTC, after A1's package, plan first: where the colour is
+  chosen and shown, a fixed named palette, its roles kept apart from
+  the kit's selection and warning colours, where it is stored and
+  what older apps and daemons do with it, and what agents read. The
+  release waits for it.
+  The final design uses a 4-point strip under the menu bar and above
+  each Helm tile. A square shows the same colour beside the project
+  name in the location field, its menu and the Helm table and tiles.
+  The choices are Teal, Purple, Pink and None. Blue looked too much
+  like a selection and Brown too much like a warning. The project's
+  host stores the colour. A person or the project's named lead can
+  change it. When a request or manifest omits `accent`, an existing
+  project keeps its colour. A new project has none. Setting `accent`
+  to `none` clears it. The command is
+  `oa project accent TREE teal|purple|pink|none`. The host change
+  comes first, then the app. The pin shows the design.
+- **Armada words a failed save in the system's English (P3).** A
+  save that fails shows the system's own text under the alert's
+  first line, such as "File exists (os error 17)", in every
+  language. Seen in the picture window's alert on 2026-12-17, and
+  every save in `apps/armada/src/saving.rs` does the same. The kit
+  has no way yet to say a file error in the person's language.
+- **Token Pool: API accounts for any OpenAI-compatible provider
+  (TP2 and pull request #107, Ben's revised design).** Ben,
+  2026-12-17 at 18:20 UTC, after the first design: "for TP2 can you
+  revise the screens plan a bit so that there is no OpenRouter
+  account type, instead you add account -> there is an extra "OpenAI
+  Compat API" option, in there we have a dropdown for known
+  providers including OpenRouter, Fireworks, Baseten and the other
+  major providers (let's say top 10 open source providers) but
+  choosing one just prefills base api url and any other common
+  options needed for these kinds of apis and then for api key you
+  can click a button to choose a secret (and the specific field)
+  from the password manager (olo passwords or 1password depending on
+  which one is enabled) we should add this secret picker as a
+  standard reusable ui kit piece if we don't have it already, and
+  also make sure it'll work in armada too but in armada's token pool
+  the secret you pick is from armada's vault so you need to add in
+  there first or import from your local password manager. and the
+  default model and other request options should be in there too and
+  editable, with a test button to test a request, and should also
+  have a clone/duplicate option (maybe just in right click context
+  menu on an api account in the token pool) so that if you want to
+  make multiple variations it's easy. for spend tracking, add the
+  ability to add model pricing entries in the api account's config
+  where you can add any number of model names and their associated
+  cached/uncached/output per 1M tokens costs and optionally set a
+  5h/1d/7d sliding window spend budget (default unlimited). and
+  should also be able to add/customize arbitrary request params for
+  each too. please have fable mock this all up and design and put in
+  a new agent pin TP2-alt-design for me to review. don't reply to
+  the pr or anything yet." A design agent on Claude Fable 5.2 at
+  `xhigh` (design-tp2, started at 18:22 UTC) designs it and mocks
+  every state from kit controls for the pin `tp2-alt-design`.
+  Nothing is built and nothing is sent to the pull request until Ben
+  has reviewed it. The design went on the pin at 19:11 UTC with
+  twelve pictures, a decisions note and the list of new kit pieces.
+  Four rows wait for Ben on the decisions pin: TPD (build it as
+  drawn), TPA1 (only a program pointed at an API account uses it),
+  TPA2 (a request for a model with no price is refused while a
+  budget is set) and TPA3 (the ten providers in the menu). For the
+  build: prices and budgets go through the kit's number formatting.
+  Ben answered all four between 20:00 and 20:02 UTC: build it as drawn
+  (TPD), only a program pointed at an API account uses it (TPA1), "Use
+  the provider's cost where it sends one" for a model with no price
+  (TPA2), and the ten providers as listed (TPA3). The lead's reading
+  of TPA2, told to Ben at 20:02 UTC: with a budget set and no price, a
+  request is sent only to a provider known to report cost (today
+  OpenRouter, by the account's address, whose two APIs both include
+  usage unasked) and the figure is taken from the reply; a reply that
+  ends without one leaves the cost unknown, the account says so, and
+  that model is refused until it has a price; any other provider is
+  refused before anything is sent, naming the model; with no budget
+  the request goes through. pr-agent-3 builds it from pull request
+  #107 (58 files, head `d0f3adb2b477`), facts and plan first;
+  design-tp2 writes the hand-off and reviews the design. Nothing is
+  posted on the pull request until Ben has chosen the words.
+- **Browser profiles (Ben's request).** Separate sets of history,
+  cookies, sign-ins and settings that a person can switch between,
+  in two parts. Part one is the engine and storage: each profile has
+  its own folder, Hub and library writer, the original profile stays
+  where it is with nothing copied, a new profile has a random id
+  under `Profiles/` and its name in `Profiles.json`, agents can list
+  and open profiles (`olo-browser profiles list`, `profiles open ID`),
+  and Browser refuses a move to an Agent Screen while a private
+  window or another profile's window is open. Its kit piece landed
+  on 2026-12-17 (`bffb2af85`): a kit app can leave its launch
+  arguments behind on restart. The rest landed the same day after
+  three mends (`4fe2d1eeb`): the desktop's original profile opens
+  through a symlink as every release so far did, a return to an
+  older Browser keeps the windows when all of them are the
+  original's, and a restart with nothing to reopen leaves one Start
+  Page. Part two is the controls, designed by Claude Fable 5.2 at
+  `xhigh` and approved by Ben on 2026-12-18 (`browser-profiles` pin:
+  first profile shows as "Original" until renamed, Archive refuses while
+  windows are open and explains what to close first, no profile colours
+  in this item), queued for the Opus features lane after the Armada
+  redesign ships, with `design-fable` reviewing the built pictures and
+  the five agent CLI commands (`profiles create`, `rename`, `default`,
+  `archive`, `restore`) riding with the build. Decided for it already:
+  every window shows its profile's name in its tab and in Deskbar's
+  list; the two refusal sentences that say "its other profiles" are
+  reworded with the word the controls use; a launch that cannot open
+  its profile (a damaged or newer list, a missing folder) shows an
+  alert, where today it ends with a line on stderr; `olo-browser
+  --help` lists the profile commands; Preferences lists the dark
+  page exceptions of the profile it is asked about, where today it
+  always lists the original's; a profile's name has a length limit
+  and two profiles can't share one.
 
 ### 20:44 UTC, 2026-12-13: Armada's message bar takes typing again after a bundle panel (ARMADA-BAR-TYPING, P1); Armada's Screens tabs in a quarter tile (P3); dates and times stage five, Armada; Account Pool's private quota check (stage three, part c); pull request #73, a window icon that loses its buffer early
 
@@ -16331,25 +17127,19 @@ spaces when another filter changes. Four tests, each failing on main
     width (three ships a row). Left out in rows; and in the top-down chart
     a caption sits on a halo of the water, so a tie passing behind it is
     cut there.
-  - [ ] **There is no macOS client, and the release's workflow fails on
-    every release.** `.github/workflows/agent-armada-release.yml` ran for
-    `v2026.12.05` and failed in both jobs, exactly as it had for the two
-    releases before this work (2026-12-04, as "Agent Factory"): the
-    Linux job has no `ld` for the linker the tree asks for (`collect2:
-    fatal error: cannot find 'ld'`, on the first build scripts), and the
-    macOS job stops on Linux's own calls in a crate the client links
-    (`libc::sched_setscheduler`, `SCHED_BATCH`, `SCHED_IDLE`,
-    `SCHED_RESET_ON_FORK`, `RLIMIT_RTTIME`, `MCL_ONFAULT`), before it ever
-    reaches the screen pane (Linux's own too: `pidfd`, `/proc`). So
-    `olo-armada-macos-arm64` has never been in a release, and the README,
-    the home page, `index.md`, `llms.txt`, the guide and the skill offered
-    it (a download that answered 404) and said the app ran there: all of
-    that is taken out (2026-12-05), Linux only until a build exists. The
-    Linux files are in every release without the workflow
-    (`tools/publish-release.sh` makes the AppImage, the daemon and `oa`).
-    To decide (Ben): a macOS client is wanted, in which case the calls
-    above and the screen pane are gated for it and the job mended; or
-    the workflow goes. Its Linux job can go either way.
+  - [ ] **There is no macOS client.** The old GitHub Actions workflow
+    (`.github/workflows/agent-armada-release.yml`) had never passed: its
+    Linux job failed on missing `ld`, and its macOS job stopped on
+    Linux-only calls in a linked crate (`libc::sched_setscheduler`,
+    `SCHED_BATCH`, `SCHED_IDLE`, `SCHED_RESET_ON_FORK`, `RLIMIT_RTTIME`,
+    `MCL_ONFAULT`) before reaching the Linux-only screen pane (`pidfd`,
+    `/proc`). All references to a macOS download were removed on
+    2026-12-05. On 2026-12-18 Ben disabled GitHub Actions for the
+    repository and asked to remove the workflow and run everything
+    needed locally in `tools/publish-release.sh`, which already builds,
+    checks and uploads the AppImage, daemon and `oa` binaries for Linux.
+    Left open only for whether a macOS client is wanted later (which
+    would need those Linux-only calls and the screen pane gated).
   - [ ] **The new words aren't in the catalogs.** `tools/dev/words gather
     --no-lints` lists 631 words no catalog has (Armada's new tabs among
     them, and other apps' from before), and each of the twelve languages
@@ -19630,12 +20420,619 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
-- **Browser automatic dark mode (critical, Ben's request).** Follow the
-  system setting by default. Use a page's own dark styles when it has
-  them and darken it otherwise, starting from what Ladybird already
-  does. Add a preference to turn it off.
-- **Browser profiles (Ben's request).** Separate sets of history,
-  cookies, sign-ins and settings that a person can switch between.
+- **StyledEdit: ordinary Save replaces an externally changed file
+  without checking, and Word/OpenDocument export skips unreadable
+  pictures (P1, pre-existing, separate from Save All and File-attributes
+  designs).** `apps/styled-edit/src/doc.rs:1365-1381` and
+  `main.rs:2650-2657` save without checking whether the file changed on
+  disk since load; `convert.rs:518-527` and `pictures.rs:183-186` skip
+  unreadable pictures during conversion. Both stay open as separate
+  fixes outside the accepted `save-all-build.md` (which keeps ordinary
+  Markdown, plain text, and code Save unchanged) and `fa-builder-note.md`
+  (which applies the picture rule only to Rich Text).
+- **StyledEdit defaults to Markdown (P1, from Ben).** On 2026-12-18
+  at 01:53 UTC Ben asked to stop saving styles in file attributes.
+  Make Markdown the default format. Keep existing documents readable,
+  including styles saved by earlier versions. A copy of a new file
+  must carry its formatting with it even when the destination drops
+  every extended attribute. Check plain text, existing Markdown and
+  rich text that Markdown cannot express. Tell the person before a
+  save would lose anything. The design goes to design-saveall.
+  Check every other app for content kept in attributes. Show Ben
+  what would be lost and what each app could use instead on an
+  Agent Pin. Wait for his choice on those other apps.
+- **Armada can upload a picture that was never pasted (P1).**
+  When the clipboard offers a picture alone, `paste_item` reads it
+  and finds no text. Then `read_clipboard` reads the clipboard again.
+  If the person copies another picture between the two reads, the
+  second one can go to the host. Use a single bounded read. Check the
+  picture sent when the clipboard changes, and count the reads.
+- **An import can overwrite a local item in the login keyring (P1).**
+  Files named `login` and its case variants still merge into the login
+  collection. If an item has the same label and core attributes as a
+  local item and is at least as recent, the import can replace the
+  local item even if it was never imported. Test a newer item, one
+  with the same time and one changed here. Check which item an app
+  finds after each import and after reopening the store.
+- **Backup Import can apply an unchecked part from a replaced file
+  (P1).** Choose an open backup A with a subset of parts, then replace
+  its path with a valid open backup B containing an extra part before
+  pressing Import (`apps/preferences/src/backup.rs:2216-2226`,
+  `1521-1538`, `574-586`). Because `Choice` stores exclusions instead
+  of the parts shown in the window, importing B overwrites local
+  settings for the extra part even though it never appeared to the
+  person. Store an explicit allow-list of chosen parts or verify the
+  file identity at import time, and test the replaced-file order.
+- **1Password support across all Olo features and Google setup fix
+  (issue #131, medium priority, after the upcoming release).** On
+  2026-12-18 Ben approved the settled design for all five remaining
+  features with 1Password and scheduled the work at medium priority
+  after the upcoming release: PM1 chosen manager only (Olo never opens
+  the unselected manager), PM2 save new app keys in the chosen manager
+  (keeping earlier items accessible with an option to copy them over),
+  and PK1 Option A (store passkeys created by Olo in 1Password). In a
+  private test home with no accounts, Add Account in Preferences ▸
+  Integrations ▸ Google opened Olo Passwords before Set Up by Hand
+  (`apps/preferences/src/google.rs:643,224`,
+  `crates/google/src/setup.rs:41-68`); give the person a choice before
+  asking either manager for anything. Build the 1Password keychain
+  service, Preferences ▸ Security ▸ Password Manager UI, Browser and
+  Chrome filling/saving/passkeys, Agent Screen item sharing, remote-host
+  SSH keys, and `op` in Rex in stages after the release ships, tested in
+  private homes with a fake 1Password desktop socket. Leave issue #131
+  open until this work lands.
+- **Preferences and `app_server`: changing Appearance (or another
+  preference) reverts Display scale to 100% (P2, live QA on
+  `922220398`).** `configure_output` in
+  `crates/app_server/src/desktop.rs:3396-3480,3657-3673` mutates and
+  saves `self.settings.display` (`:3450,3459`) without broadcasting
+  `self.settings_changed()`. Preferences keeps its stale copy of
+  `display.outputs`, so the next `SetSettings` (for example toggling
+  Light/Dark in Appearance) overwrites the scale back to 100%. Because
+  `settings_changed()` also saves (`rescue.rs:483-485`), replace the
+  `save_settings` calls on success to avoid saving twice, and add a
+  regression test for changing Display scale followed by toggling
+  Appearance.
+- **Browser: retired tabs after engine loss report "Throttled ·
+  Loading…" in the Tabs menu and accessibility names (P2, live QA on
+  `922220398`).** `protect()` (`apps/browser/src/tabs.rs:245-277`) never
+  checks `error` (only `deadline()` at `:281` does), and `Tab::lost`
+  resets `view = 0` while leaving `life = Throttled`. A hidden retired
+  tab with `view == 0` therefore gets "Loading…" alongside the old
+  `life` label in the Tabs menu (`commands.rs:466-467`) and tab
+  accessibility labels (`ui.rs:484,492`), whereas All Tabs
+  (`ui.rs:164-168`) shows only the label and `life`. Show the stopped or
+  error state instead of "Throttled · Loading…".
+- **Browser: narrow or short panels drop to 6 pt insets (P2, live QA on
+  `922220398`).** `apps/browser/src/ui.rs:884-885,1060,1069` switches on
+  `narrow || compact` (`width < 560.` or `height < 326.`) and cuts panel
+  insets from 16 pt (`WINDOW_INSET`) to 6 pt, causing `window-edge`
+  layout review errors in narrow tiles (thirds and quarters) and on wide
+  short panels across Downloads, History, Bookmarks, Site Permissions,
+  Suggestions, and Recovery. Keep proper window insets in both
+  dimensions and check every tiled size.
+- **Browser: a second copy opening an already-used profile fails with
+  "Ladybird stopped (exit status: 1)" (P2, pre-existing, separate from
+  `d1772417c`).** Opening a profile already held by a first Browser copy
+  in a second copy lands on "Ladybird stopped (exit status: 1)", and
+  Reload keeps failing until the first copy releases it.
+- **Deskbar and Browser: red unread dot appears beside the blue download
+  progress bar (P2, live QA on `922220398`).**
+  `apps/browser/src/downloads.rs:221` sets `count-visible: true` while
+  downloads run, making Deskbar (`apps/deskbar/src/main.rs:2094`,
+  `:5210` onward when `unread_dots` is on; design note at `:112-117`)
+  draw the red "unread or waiting" dot beside the blue progress bar even
+  though nothing is unread or waiting for input.
+- **Preferences ▸ Browser ▸ Downloads: false copy promises a Save panel
+  that never opens (P2, live QA on `922220398`).**
+  `apps/preferences/src/browser.rs:238` states "Browser asks where to
+  save each file. The file panel starts in your Downloads folder.",
+  while today's pinned engine saves directly to `~/Downloads` without
+  asking. Update the copy across all 13 catalogs to match current
+  behavior ("Browser saves each file in your Downloads folder.") until
+  per-download prompting is wired up.
+- **Browser: close-downloads prompt says "Closing Browser now" when
+  another window stays open, and uses mismatched byte formatting (P2,
+  live QA on `922220398`).** `apps/browser/src/prompt.rs:107` says
+  "Closing Browser now will stop unfinished downloads." even when a
+  private window keeps Browser open, and `apps/browser/src/closing.rs:51-54`
+  formats sizes as "10.2 MB / 30.0 MB" while Downloads
+  (`apps/browser/src/ui.rs:1021-1024`) uses "6.6 of 30 MB". Distinguish
+  closing a profile's windows from quitting Browser and match Downloads'
+  format across all 13 catalogs.
+- **Kit sidebar: keyboard focus is omitted from `agent::Node` (P2, live
+  QA on `922220398`).** `crates/kit/src/widgets/sidebar.rs:629-638` sets
+  `selected: Some(selected)` on sidebar rows without setting `focused`
+  (`chosen == Some(i) && focused`), so agents cannot tell when a kit
+  sidebar holds keyboard focus.
+- **Kit sidebar: long heading value disappears completely instead of
+  middle-cutting (P2, pre-existing, caught during Armada A4 design).**
+  `crates/kit/src/widgets/sidebar.rs:559` drops a long host value
+  entirely when space is tight instead of middle-truncating it.
+- **Kit `ScrollView`: Tabbing to a control below the fold does not
+  scroll it into view (P2, pre-existing, caught during Antigravity plan
+  step design).** `crates/interface/src/dispatch.rs:935` (`focus_next`)
+  moves keyboard focus to controls outside a `ScrollView`'s visible
+  region without scrolling them into view. Scheduled with the
+  Antigravity plan-step build.
+- **Armada: Activity Remove File Cancel drops keyboard focus (P2,
+  reproduced during A1 testing).** Cancelling Remove File on Activity
+  leaves nothing focused after a click or Space so Down stops moving;
+  `apps/armada/src/activity_tab.rs:1394-1396` clears `activity.confirm`,
+  which `keyboard.rs:56-57,69-72` misses when restoring focus. Have
+  `design-fable` settle where focus returns, then fix and test.
+- **Armada: Sign In to Antigravity and direct Codex dialog pre-existing
+  faults (P2/P3, caught during plan-step design and code review).**
+  `apps/armada/src/provider_login_dialog.rs`:
+  - `:90-95,141-159,269,285,363-366`: New Sign-In Link keeps the stale
+    URL, code, and "Completing…" button until the new session answers,
+    and after the answer refreshes only the URL field so an earlier
+    authorization code can stay in the field and keep Complete Sign-In
+    enabled for the new request.
+  - `:285`: Complete Sign-In stays enabled after a failed sign-in.
+  - `:290`: account header and right label sit 1 px off level at 2×.
+  - Direct Codex device-code dialog (`:90-95,125-130,149-155,243`;
+    `crates/armada-core/src/agy_auth.rs:238-242,311-313,360-372`): New
+    Sign-In Link while a device code is shown retains the old session so
+    `apply_session` skips starting polling for the new session, and a
+    late cancelled update from the old poll can replace the new session;
+    test two successive device-code sessions with the first cancellation
+    delivered last.
+  - Direct Codex device-code dialog (`:79-81,181-189,203,268,285,337-350,363-366`;
+    `agy_auth.rs:317-321`): Complete Sign-In is enabled with no typed
+    code and sends an empty code that the daemon rejects, and Return in
+    the manual code field sends `SubmitCode` directly even when the
+    button is disabled while busy (have `design-fable` settle which
+    controls stay enabled).
+  - Separately: `:333,360` daemon detail and error sentences display in
+    English in every language (not in `data/words`);
+    `apps/armadad/src/cli.rs:3839,3871` replace stock wording
+    ("seamlessly").
+- **Release: stage and publish byte-identical verified release
+  artifacts (P2).** `tools/publish-release.sh:1222-1223,1393-1398`
+  builds its own artifacts and goes straight to publication on a real
+  run, so a dry run plus a second build of the same commit does not
+  prove byte identity with what `qa-opus` and `qa-neon` tested. Separate
+  building the release candidate from publishing those exact verified
+  artifacts.
+- **Codex: send-first picker order records `NotTaken` instead of
+  `BehindKept` (P2, follow-up from `bd4bb0a49`).** When a message is
+  sent before Codex's picker watcher records the picker, the receipt
+  records `NotTaken` where `BehindKept` is expected
+  (`crates/armada-core/src/engine/tests/codex_wait_tests.rs:1672-1675`).
+- **Armada: `oa prune` fails on `0500` read-only temporary directories
+  and times out on large temp cleanups (P2, observed during lane
+  prunes).** `oa prune` returns `Permission denied` (`pruned_leaving`,
+  `os error 13`) when an agent's temporary folder holds `0500` test
+  fixture directories, and its client IPC call can hit `Resource
+  temporarily unavailable (os error 11)` when removing a multi-gigabyte
+  temporary folder takes longer than the socket read timeout. Restore
+  user write permissions inside the pruned agent's own temporary folder
+  without following symlinks, and avoid timing out the client while
+  large temp removals finish.
+- **Release script ignores a non-zero exit 1 from the AppImage packer
+  (P2).** `tools/package-armada-appimage.sh:38-39,116` can exit 1
+  before writing the AppImage (for example if `mksquashfs` fails), but
+  `tools/release.sh:164-169` stops only for exit codes 3 or 4. With an
+  empty `dist`, `tools/publish-release.sh:1106-1111` skips the missing
+  AppImage and its checksums, so upload and checks can pass with no
+  standalone client. Stop on any non-zero exit and verify with a fake
+  packer returning 1 in a clean private output folder.
+- **Olo Passwords `SshKeysFor` returns all SSH keys before host
+  approval (P2).** `apps/passwords/src/store.rs:1333` lists every SSH
+  key for a host before the person approves the host. Return no keys
+  until the host is approved and test the unapproved case.
+- **Sidebar page rows outside Armada should expose role `Tab` (P2).**
+  Once the kit sidebar's page-row `Tab` flag lands for Armada, enable
+  it on Preferences panels with sidebars (Terminal, Rex, and the
+  rest), Rex host sections in Preferences, and Armada's Advanced
+  window. Keep object and source lists (To-Do lists, Mail mailboxes,
+  Armada agents) as `ListItem` or `Row`. Run `tools/dev/ui-lint`
+  across all layouts and update tests that count those rows as
+  `ListItem`.
+- **Backup export status lines are untranslated (P2).**
+  `apps/preferences/src/backup.rs:2247-2248` builds `Saved “{}”,
+  sealed.` and `Saved “{}”.` with `format!` instead of `olo_kit::tr!`,
+  and `Saved “{}”, sealed.` is absent from the 13 language catalogs.
+  Both sealed and unsealed exports report in English in every
+  language. Route both through `olo_kit::tr!` and add the missing
+  catalog entry across all 13 languages.
+- **Release Browser cleanup test can fail once with `Busy` under
+  parallel runs (P2).**
+  `crates/release/src/browser.rs:143-145,421`
+  (`cleanup_waits_for_a_committed_install_and_the_last_window`) failed
+  once with "Another Olo installation is running" during a full crate
+  test run and passed 20 follow-up runs. Check whether a child process
+  spawned concurrently by another test briefly inherits the Releases
+  lock file descriptor before `exec`, and make the lock test
+  deterministic.
+- **Armada pin preview rendering for folded pins with many pictures
+  (P2).** Rendering an agent's pin preview (`oa pin look`) in
+  `apps/armada/src/pin_draw.rs` left all 12 picture boxes empty on a
+  folded pin (and timed out past 5 s on first calls for a wide pin
+  with 8 pictures) because the folded tab does not hold the images
+  before the render deadline. Wait cleanly for pin pictures or load
+  them independently of the folded tab's cache.
+- **Browser: hovered link URL stays stuck in the status bar after
+  opening Downloads (P3, live QA on `922220398`).** Opening Downloads
+  covers the page without clearing the last hovered link URL or hand
+  cursor (`apps/browser/src/events.rs:373`, `ui.rs:613`).
+- **Browser: Downloads says "No downloads yet." after prior-session
+  downloads (P3, live QA on `922220398`).**
+  `apps/browser/src/ui.rs:1007` shows "No downloads yet." in a fresh
+  session even when files were downloaded in a previous run. It already
+  routes through `tr` via `StringView::new`
+  (`crates/kit/src/widgets/views.rs:42-44`, `words.rs:32-40`) with the
+  key in all 13 catalogs; update the wording and catalog keys across all
+  13 languages.
+- **Browser: `memory.rs` watch-exhaustion handoff fallback (P3, from
+  review of `d1772417c`).** When `inotify` refuses a second copy's watch
+  (`apps/browser/src/memory.rs:157-175`), quitting the first copy cannot
+  hand off the page limit until a watch succeeds; retry off the UI
+  thread on the next engine attachment when coverage was missing.
+- **`op` CLI: optional 1Password CLI 2.43.0 parity and env-file key
+  variables (P3, follow-up from `op inject` compatibility audit).**
+  `apps/op/src/main.rs:27-28` currently models 1Password CLI `2.32.0`.
+  If targeting `2.43.0` parity beyond the `${VAR:-default}` fix, add
+  full `--strict`, `--no-warning`, and `OP_INJECT_NO_WARNING` behavior,
+  plus env-file key variables (`${PREFIX}_TOKEN=...`).
+- **Backup: give `InstallError::Moved` its own catalogued sentence (P3,
+  from `a31d5d22c`).** Today `InstallError::Moved` nests an uncatalogued
+  fragment inside an older template; give it one standalone sentence
+  across all 13 language catalogs. (Post-capture ordinary files on the
+  failure card are tracked in the existing Backup entry below.)
+- **Armada: replace `AgyLoginPoll` waits with a long-poll
+  (`AgyLoginWait`) (P3, proposed cleanup).** On `a31d5d22c`,
+  `apps/armada/src/provider_login_dialog.rs` polls `AgyLoginPoll` in
+  three distinct waits: every 250 ms before the URL arrives (`:105-110`),
+  every 250 ms after code submission (`:207-215`), and every 1 s only
+  while a device code is shown (`:121-136,149-155`, which
+  `crates/armada-core/src/agy_auth.rs:613-623` extracts only for Codex;
+  Antigravity waiting for a pasted code does not poll every second).
+  Adding a blocking `AgyLoginWait` RPC after the `agy` 1.6.0 sign-in fix
+  lands will replace those polling loops.
+- **Quick Look: image height stays tall after stepping back to a smaller
+  image (P3, noticed in `04d11c439` visual review).** Check `fit` when
+  stepping from a taller image back to a smaller one.
+- **Preferences: format five untouched files (P3, noticed during Browser
+  profiles prototype).** `jato cargo fmt -p olo-preferences` currently
+  reformats five untouched files (`about.rs`, `datetime.rs`,
+  `display.rs`, `main.rs`, `shortcuts/commands.rs`); run a clean
+  formatting commit so future diffs stay noise-free.
+- **Armada `"Upload stopped"` toast has no stay timer (P3).** Route
+  `"Upload stopped"` in `apps/armada/src/transfers.rs` through `say`
+  (`SAID_FOR`) so it clears after a normal stay instead of lingering
+  until replaced or being cleared early by an earlier toast's timer.
+- **Backup failure card and ordinary files created after undo capture
+  (P3).** If another program creates an ordinary file after undo
+  capture and before a failed import overwrites it, Backup's failure
+  card counts it only under files written and does not say that the
+  undo backup does not hold it.
+- **Small follow-ups from review (P3).** Notifications `List` returns
+  an empty string before its first list; `app_server` click within a
+  few milliseconds of a new window mapping can hit the window beneath;
+  Mail mailboxes, Rex lists, and the replay list pass `focused=false`
+  to sidebar selection; dark looks with dark ink mix selection text
+  toward white (`crates/theme/src/looks.rs:950`).
+- **A layer hidden behind a window is still asked to draw (issue
+  #129, P2).** A layer-shell client that asks for a frame on every
+  redraw keeps getting a frame callback about once a second while an
+  opaque window covers all of it, for hours, which breaks the rule
+  that rest costs nothing. `crates/app_server/src/state.rs:2184`
+  passes a one-second fallback to every mapped layer, and Smithay
+  delivers pending callbacks when they are overdue. Hold a fully
+  hidden layer's frame requests and send them at its first exposure,
+  also when no more damage follows. The compositor sends callbacks
+  before it updates visibility, and on DRM only a drawn frame
+  updates it, so a quiet frame or a first map is no proof of cover.
+  Subsurfaces and visible popups are checked apart. Windows, the
+  pointer, drag icons and the lock keep their paths. Test by count
+  in a private session: callbacks before, during and after full
+  cover, partial cover, a popup that shows, Deskbar, a display
+  move. Accepted on 2026-12-17; found by reading, not yet measured.
+- **Desktop icons under a small surface above the desktop (issue
+  #128, P2).** Tracker's desktop is a Background layer and learns
+  only the space that panels reserve along an edge. A Bottom-layer
+  surface that reserves nothing (a desk clock) can sit over Trash or
+  another icon and take its clicks. The lead's rule: an icon steps
+  to a free cell only while such a surface takes clicks where the
+  icon sits. A surface that lets clicks through never counts, nor
+  one that covers the whole display (Rescue). Saved places are not
+  rewritten, the icon goes back when the surface moves or closes,
+  and it stays put when no cell is free. Tracker is told only when
+  a display's covered rectangles change. Nothing Olo ships makes
+  such a surface, so it needs another program to meet. Accepted on
+  2026-12-17.
+- **A window can report its first size as settled right before it
+  joins a group (P2).** A click sent then can miss. Check the order
+  in `shell/groups.rs` from the first frame to the group's resize.
+- **A keyboard hint can take the letter of a shortcut (P2).**
+  Control+Option+Command+G with hints up opened StyledEdit's Table
+  menu. Check both `hints_key` and `overview_key` with modifiers held.
+- **Restoring a window can bring it into Olo Rescue (P2).** Check
+  `restore_visible_tab` and `Request::Activate`. Both can bring back
+  a person's window and give it the keyboard while Rescue is up.
+- **Two shortcuts can hold the same key down (P2).** With the Mac
+  keymap, hold Command+Left in an editor and tap Up. The first
+  shortcut holds Home down. The second counts another press but
+  sends no Control+Home. Losing Shift+Home before a deletion can
+  join two lines instead of deleting to the start of the line.
+- **Copy in a terminal can shift the next letter (P2).** With the
+  Mac keymap, press Command+C, release Command and press A before
+  releasing C. The Shift sent for Copy can turn A into Shift+A.
+- **A shortcut can stay half entered after another command (P2).**
+  Press Command+D in Armada, then a key the desktop handles, then
+  H within five seconds. Choose Host still opens. Check a tiling
+  shortcut, a hint and the keyboard guide with a private window.
+- **A dialog moves when someone presses a tab (P2).** In Manage
+  Hosts, choosing Operator Identity moves the tabs down 54 or 55
+  points. Keep placing a window over its parent or in the middle
+  of the display until the first press or keystroke. After that,
+  a change to its own height keeps its top edge unless it needs
+  to move up to fit. Check Quick Look before anyone touches it.
+- **A run can lose its sockets while Armada remakes them (P2).**
+  The Agent Cut Off check twice failed at the second removal.
+  Check the gap in `endpoints.rs` between binding the sockets and
+  watching the new folder. A removal then could go unnoticed. Also
+  check what happens when adding the watch fails.
+- **Return can reach a terminal before an upload finishes (P2).**
+  Paste a file, then press Return while the file is still on its
+  way. The terminal can run the line without the file's path.
+  Settle how to handle that order separately from pasting text.
+- **Armada can discard an accepted paste in silence (P2).** A
+  terminal can lose its connection before writing the paste, or
+  time out waiting for the clipboard. Say when a paste was dropped
+  as the terminal already does when a paste is too large.
+- **A new terminal can leave a hidden screen under control (P2).**
+  When a terminal opens on another page, Armada can skip the work
+  it does when someone leaves Agent Screens by clicking a row.
+  Check an active grant, a grant on its way and a Stop waiting for
+  the helper. Also check what has the keyboard after the switch.
+  Check a new project separately, since it resets the screen pane.
+- **Activity can miss a changed pin after a page switch (P2).**
+  A direct page change can leave a seen pin among the new rows.
+  The next notice for it can then skip a refresh. Check the count
+  and the row on return. Agent Pins can also keep a stale “New” or
+  “Changed” mark after the host has heard that the pin was seen.
+- **A private Browser folder can outlive a stopped worker (P2).**
+  Seen twice in about 173 checks. A file made as the Hub stops
+  could explain why removal sometimes fails with “Directory not
+  empty”. Verify that order and check the folder before relaunch.
+- **Browser can stay open after a close request (P2).** In two
+  trials the window and seven processes were still there 15 seconds
+  after the server acknowledged Close. The full check has yet to
+  reproduce it. Trace the request through the app and the Hub.
+- **A saved value can be hidden by an older session item (P2).**
+  In a private keyring, saving a new GitHub token succeeds but a
+  lookup can still return the older value in the session collection.
+  Check lookup after a save and after reopening with synthetic data.
+- **A short Token Manager window can hide a result (P2).** At
+  530 × 357 points, French, Dutch, Italian, Spanish and Japanese
+  show neither the note nor the time. Use two rows when one lacks
+  room for the mark and the shortest name or for today's widest
+  time. Check both clocks and a host window in all 13 languages.
+- **Armada cannot switch projects with unreadable settings (P2).**
+  The location field stays disabled. Before the sidebar changed,
+  Switch Project could still open the picker. Check the current
+  host and another host. Settle what the field can offer when the
+  Helm is unavailable.
+- **A test can get either of two answers while waiting for Codex
+  (P2).** In `codex_wait_tests.rs` hold the two steps in each order.
+  Check when the message is stored and when it waits for approval.
+- **Browser's session check once read other stored values after a
+  private window (P2 until explained).** On 2026-12-17 the first run
+  of `tools/browser/session-check --private` on the fifteen-patch
+  set failed on its last step: after four private launches the
+  ordinary profile's cookie, local storage or IndexedDB report
+  differed on reopening. The check printed no values. The unchanged
+  rerun, four runs that logged each report and eight ordinary close
+  and reopen runs passed, and no private value appeared in an
+  ordinary response. A stored value that differs after a reopen
+  would be a person's lost sign-in, so it stays open. browser-1
+  makes the check print what it expected and what it read, as its
+  own commit with engine patch 0016. The next occurrence is then
+  root-caused from its values.
+- **Browser's page for a failed load is the engine's own (P3).** The
+  page that says “Can’t reach …” comes from the engine's
+  `templates/error.html`: English in every language, with the
+  engine's raw reason under the heading (“Load failed: Request
+  finished with error: An unexpected network error occurred”,
+  “Load failed: stat: No such file or directory (errno=2)”) and
+  “Can’t reach ladybird” for a refused `resource:` link. Olo's own
+  Certificate error and memory pages are kit views in the person's
+  language. Design by the lead (Fable 5.2 at `xhigh`): the words for
+  each kind of failure, in 13 catalogs, and whether the page becomes
+  a kit view as those two are. Found in the review of engine patch
+  0015.
+- **A dismissed password prompt for Sleep, Restart or Shut Down is
+  followed by a refusal alert (P3, from pull request #124).** logind
+  folds a dismissed PolicyKit prompt into the same denial as a
+  refusal (`src/shared/bus-polkit.c` in systemd 259), so Deskbar
+  can't tell the two apart from the answer, and shows “The computer
+  couldn’t be put to sleep: …” after the person's own Cancel. The
+  prompt is rare: it appears when another program holds a block.
+  The fix is a signal from Olo's own authentication agent
+  (`apps/polkit-agent`) to the asker that its prompt was dismissed.
+- **Armada offers Agent Screens on a host it can't set up (issue
+  #126, P3).** On an ARM64 Linux host Set Up starts and then stops,
+  since releases have no desktop archive for that processor
+  (`crates/rex-link/src/screens.rs:4580`). Say so before anything
+  starts, in words the lead designs, in all 13 catalogs. It stays
+  worth doing with ARM64 published: an older release and any other
+  processor still have no archive.
+- **Two Doctor offers are still English in every language (P2).** The
+  rest of "Doctor's findings are English in every language" landed in
+  seven commits (`56fe1de16` to `e74aad79e`). Two suggestions are
+  left as `format!` strings with no catalog entries: "Guard the keys
+  against a flood of controller events" (`apps/doctor/src/checks.rs:
+  5048`, id `ec-guard`) and "TCP could send with BBRv3" (`:5157`, id
+  `tcp-bbr3`), each with its explanation. Make them templates in the
+  13 catalogs as the other findings are, with German and Japanese
+  pictures. Found by the sweep of 2026-12-17.
+- **Found in the reviews of 2026-12-17, outside their items (P2 to P3).**
+  Each still needs its cause checked on `main`.
+  - app_server places a submenu from each parent's committed
+    position, else the one it sent, else the one it is about to
+    send. A parent that was sent one position and then given another
+    before it drew is read at the one sent. The kit never does this
+    (P3).
+  - One file has two kinds by window: `Reader.desktop` is "Starter" in
+    Tracker and "Text" in Armada's Files pane and the Open panel, and
+    a `.crdownload` file is "Document" in Armada. Tracker reads the
+    launcher, Armada sets none, and the Open panel asks the kit's
+    classifier, which takes the extension for text (P3).
+  - Get Info's labels (Size, Where, Created, Modified, Permissions),
+    the columns preview's labels and the Extract To panel's tab title
+    stay in English in other languages (P3).
+  - German dates show a 12-hour clock ("17. Dez. 2026, 1:33 PM").
+    Check whether the clock's default follows the language (P3).
+  - German has "Tastenkürzel…" and "Hochladen…" without the space
+    before the ellipsis, and French says "À propos de Olo Agent
+    Armada" where it should elide to "d’Olo" (P3).
+  - At 1.5× the third attachment's name in Armada's message bar is cut
+    ("rel…se.pdf") with room to spare (P3).
+  - Five of Armada's Keyboard names are in sentence case: "Earlier
+    message", "Later message", "Bigger text", "Smaller text" and "Text
+    at its own size" (P3).
+  - Traditional Chinese calls a presentation 示範 (a demonstration;
+    a slide file is 簡報), and Japanese uses ドキュメント, 書類 and 文書
+    for a document (P3).
+  - Whether Japanese wants a space between a figure and its counter
+    word still needs a native reader (from the number formats review).
+  - Window-wide pointer and drag handlers outlive a pane that was put
+    away: `dispatch.rs:955` sends movement and button events to every
+    registered node, detached ones included, and `:750` does the same
+    for a release outside, so a list out of sight can still finish a
+    drag or open a row (`kit/src/widgets/list.rs:1487`). Found while
+    fixing the keyboard's half of this (`54bacbe7c`) (P3).
+  - In a private Browser window the "Private" label sits about 2
+    points from the address field's edge, with no gap, in English and
+    German (P3).
+  - Deskbar's third menu (Move ▸ Agent Screen ▸ a screen) opens over
+    the foot of the first and covers its last row ("Close All",
+    "Quit") wherever it opens to the right (P3).
+  - German History in Armada's Screens keeps "Time:" in English, and
+    at 1060 × 680 pt History's transport shows no speed field, so the
+    chosen speed shows only in the Screen menu (P3).
+  - From the design read of shortcuts stage 3. Armada's choosers
+    opened by key (Share, Scope, Program, Sign-In Mode) cascade from
+    View and cover what they act on, the Vault item's title or the
+    Scope field. Once `MenuField::opener` is on main with the
+    redesign, open each at its own control (P3, design by Fable).
+  - Page actions sit two levels down under View ▸ Actions, while
+    Jobs, Files, Agent and Screen each have a menu in the bar. A
+    question for the redesign: one bar menu named for the page.
+  - The Vault's Add Item… and Import, and Status's Dismiss Item, are
+    in other menus, so the Vault's Actions is all dim while the Vault
+    is empty and its default button says Add Item… (P3).
+  - German puts a space before the ellipsis in 531 translations and
+    none in 114 older ones, and the two meet in one menu
+    ("Bearbeiten…" beside "Prüfen …"). German also has "Du" on the
+    Fleet quay beside "Sie" elsewhere, "Aufträge" in Activity's
+    filter beside "Jobs" in Status, "Tastenkürzel" on the Keyboard
+    tab beside "Kurzbefehl" in its hint, and "3 Objekte" over a board
+    whose commands say "Einträge" (P3, one catalog sweep).
+  - The unknown-host warning's icon and title sit 2 to 3 px off level
+    (`tsession review` says so before and after stage 3), and the
+    Vault's Stop Sharing is lit for an item that is not shared (P3).
+  - Agent Screens' Vault Passwords tab cuts its first row in a
+    horizontal third at 2880 × 1800 at 2×. `pane.rs:3754` picks the
+    full controls at 291 pt and the compact ones only below 260, and
+    the full ones need more (P3, found by the tiled lint beside the
+    olo-screen reasons).
+  - The Agent Screens viewer shows the stop icon when some windows
+    stayed behind. That is a part result, and the warning icon says
+    so; the stop icon belongs to "The windows couldn't be moved."
+    (P3, `ScreenPane::alert`).
+  - A click on a kit button moves the keyboard to Armada's root,
+    because the root takes the keyboard on any click that nothing in
+    front takes. The kit's rule is that pressing a button leaves the
+    keyboard where it is, so a person typing a message who presses a
+    pin's button has to click the message field again. The mend is in
+    the kit's `mouse_down`: a Tab stop that takes no click focus keeps
+    the keyboard where it is, whatever is behind it. It changes the
+    input path, so it is its own item with its own tests (P3). Since
+    shortcuts stage 3 a pin's first control and a pin's picture
+    already keep the keyboard (`keeps_focus`), as the quick answers
+    panel's buttons do; the kit mend makes those marks unnecessary.
+  - `crates/armadad-carried/build.rs` does not list
+    `crates/armada-elevation-wire` in `cargo:rerun-if-changed`,
+    though `apps/armadad` depends on it by path. After an edit to
+    that crate, Cargo alone leaves the carried daemons as they were
+    (found by Jato's lead on 2026-12-17, who did not check the other
+    three carried scripts: rex-link-carried, pool and
+    diskbackup-host). Check all four lists against what each daemon
+    compiles (P3).
+  - On Providers in German, "Studio · The host did not answer." is
+    English. It may be the fixture's or the daemon's text; find which
+    (P3, seen in stage 3's pictures).
+- **An ARM64 Linux desktop in every release (Ben's decision ARM1,
+  issue #126).** Ben, 2026-12-17 at 18:35 UTC, chose "Publish every
+  release" over a private trial and over source builds only: every
+  release also builds, checks and publishes a Linux ARM64 desktop
+  archive and installer beside x86_64. Today a release has `oa` and
+  `olo-armadad` for ARM64 and nothing else
+  (`tools/publish-release.sh:1103`, `tools/dev/release-upgrade:271`
+  and `crates/rex-link/src/screens.rs:4580` take x86_64 for
+  granted). The lead's two rules for it: ARM64 joins from the first
+  release whose ARM64 install, screen start and upgrade checks have
+  passed, and no release is held or weakened for it; nothing that
+  was never run is published. Next in the features lane after the
+  quick viewer, facts first: what assumes x86_64, how the build is
+  made on this host (a cross build, an emulated container), Browser's
+  engine and its signature per processor, the 16 KiB pages of Fedora
+  Asahi, how the release checks run in an emulated guest and what
+  they cost, and what can't be proven without hardware.
+  Facts and a plan came from builder-23 and had their go at 20:11 UTC
+  and, cut into seven commits, at 20:16 UTC. The desktop is
+  cross-built on x86_64 against a Fedora 44 aarch64 sysroot made from
+  signed packages in scratch, to ARMv8.0-A with NEON, and every target
+  check runs in an emulated guest (it reaches multi-user in 347 s
+  here), so nothing is installed on the host. The commits: the page
+  size fix below; the updater's and the screen install's lookup of the
+  newest release with a whole ARM pair; the sysroot, GNU ARM Ghostty
+  and `tools/dev/aarch64-check` (in the pre-push if a warm pass is
+  under three minutes); Browser's engine with its own manifest and
+  signature, browser-1 reading the `tools/browser` hunks;
+  `publish-release.sh` for two processors; the guest checks as jobs
+  that fail on a missing marker; and a 16 KiB guest on Asahi's own
+  signed `kernel-16k` package, which never reaches a shipping input.
+  The x86 release never waits: with no verified ARM files when its
+  draft is ready it goes out, the notes say ARM was left out, the
+  script exits 4 and the gap is a P1 before the next release. First
+  commit approved at 20:14 UTC: `kernel_tuning.rs` multiplied the
+  kernel's dirty and writeback pages by 4096, so on a 16 KiB kernel
+  Preferences showed a quarter of the waiting bytes and of both
+  thresholds; it now reads the page size. The Apple GPU, panel, input
+  and sleep can only be tried by the reporter, asked after the first
+  ARM release.
+- ~~**Other Releases lists a release that has no checksum (P3, found
+  by builder-23).**~~ `crates/release/src/lib.rs:523` lets a release
+  without its checksum file into the list, so Preferences ▸ About
+  shows it in Other Releases and its Install… opens a review whose
+  final Install then refuses. Nothing unchecked can be installed: the
+  automatic offer, the install and a local bundle all require the
+  checksum. Leave such a release out of the list and the source probe,
+  with a test on a list that holds a whole release and one without its
+  checksum. builder-23 does it ahead of ARM64's lookup commit.
+  Done: 14500726a. The list and the source probe leave out a release
+  with no checksum or with either download address missing or refused,
+  choosing the checksum file the installer chooses. The lead read it,
+  `code-review` answered `CODE OK` and `copy` `COPY OK`, the first
+  commit to pass all three readers.
+- **Five strings spell “Color” among eighteen “Colour” (P3).**
+  `data/words/en.txt` has “Color”, “Colors”, “Colors in:”, “Fade
+  Colors” and “Colors…” beside eighteen strings with “Colour”. New
+  words use “Colour”. Choose one spelling for English with Ben, then
+  change the keys and every catalog together.
+- **Browser: one control that clears every site's cached files.**
+  Found missing on 2026-12-17 while deciding to keep the engine's
+  own settings page out of Olo: Clear History… removes visits and
+  suggestions, and Site Permissions clears one site, so nothing of
+  Browser's own empties the whole cache. A feature with its own
+  design (Fable's): where it sits in Preferences, what it says it
+  removes, and what it says when a cache could not be cleared, which
+  engine patch 0014 can now report for one site.
 - **Browser bookmarks bar (Ben's request).** A bar of bookmarks under
   the toolbar that can be shown or hidden.
 - **Disk Usage Modified column (DU1).** Add a sortable Modified column.
@@ -19656,12 +21053,107 @@ spaces when another filter changes. Four tests, each failing on main
   included, and make the symbols catalog words. Russian Displays
   mixes "мс" and "ms" in one card. Kache's Deskbar widget has its own
   percent and "1.2k" forms and an English tip
-  (`apps/kache/src/glance.rs`).
-- **Armada's German menus (P3).** "Prüfen…", "Agentendetails…" and
-  "Steuerung übernehmen…" lack the space German puts before the
-  ellipsis elsewhere in Olo, the Files menu title stays English, and
-  the Agent Screens line is cut beside "Steuerung abgeben". Found in
-  the design review of the shortcuts on 2026-12-17.
+  (`apps/kache/src/glance.rs`). Doctor's French and Russian sentences
+  put "Mo" and "МБ" beside "MB".
+- **A label one device pixel left at 1.25× (P3).** The layout review
+  of the kit's `counts` example flags one label near an edge at
+  1.25×, and the segmented example shows the same at 1.75×. Both
+  were there before the count disc (`cd5837a49`).
+- **Armada's Agent menu is as wide as its status line (P3).** The
+  first line of the Agent menu (model, effort, session, context, CPU)
+  sets the menu's width: 630 pt in German on the Windows profile, and
+  896 pt on a host that adds its explanations for older hosts. Wrap
+  or shorten the line so the menu is as wide as its commands.
+- **A kit glance test saw one input twice (P3, flaky).**
+  `glance::tests::a_provider_wakes_for_its_own_business_only`
+  (`crates/kit/src/glance.rs`) failed once under `stay-home` on
+  2026-12-17 and passed alone.
+- **The Agent Screens line is cut in German at Rex's smallest width
+  (P3).** Beside "Steuerung abgeben" the line "Sie steuern Zeiger und
+  Tastatur." has 42 pt where it needs 178, in Rex's pane at its least
+  width of 320 pt. The words were shortened on 2026-12-17
+  (`1fef3c1de`) and fit at Armada's default width. The rest is
+  layout: leave the line out when it cannot be shown whole
+  (`crates/screen-pane`).
+  Sweep of 2026-12-17: the shorter notice landed (`1fef3c1de`). Left:
+  the full footer still fits the text into whatever width Stop
+  Controlling leaves, even at 320 pt (`pane.rs:3404`).
+- **Armada can apply replies to two reads of the same project out
+  of order (P3).** In `apps/armada/src/main.rs`, `Msg::Refreshed`
+  checks the connection, the project on a successful reply and
+  intervening pushes. It cannot tell which of two reads came first.
+  An error carries no project id. Test a late success and a late
+  error after a newer read has finished.
+- **A key sent right after a click can be lost (P3).** Check the
+  kit's synthetic input when a click gives the keyboard to a control
+  that has yet to draw. Compare it with a menu receiving Return
+  before its first frame. The menu case has a test reproduction.
+- **StyledEdit's tab stays yellow while the Palette has the keyboard
+  (P3).** Seen when checking the keyboard guide. Check the active
+  tab colour with the Palette open and after it closes. This also
+  happens without the guide changes.
+- **Older shared alerts mix straight and curly apostrophes (P3).**
+  The English messages for a file that couldn't be opened, saved or
+  written still use a straight apostrophe. The next sentence can
+  use a curly one in the same alert. Update the keys together with
+  their callers in StyledEdit and Viewer and all thirteen catalogs.
+- **A test of a whole app moving can pass while its child panics
+  (P3).** In `a_whole_app_replies_before_it_leaves` hold the child's
+  input open until it exits. Give the wait a named hang guard.
+- **An agent's test of an older daemon stops too early (P3).** In
+  `pin_cmd.rs` the check for a person's press refuses the test
+  before it asks the fake daemon its version. Reproduced in the
+  same test binary with and without the agent setting. Isolate the
+  fixture and keep the refusal for real agent calls.
+- **Backup mixes languages in German (P3).** The Import tab says
+  “on another computer” and “bytes” in English. Check the form of
+  address in the footer and the refusal together. At 1.5× and 2×
+  check the one-pixel difference between a part and its file count.
+- **Token Manager can show only an ellipsis for a name (P3).** An
+  account called “192.168.100.100” can lose every digit when the
+  kit keeps dotted numbers together. Allow cuts between characters
+  in account names. Keep letters with their marks and keep amounts,
+  counts and times whole. Check other names such as a Rex host's
+  address separately.
+- **A Japanese sentence can end after its first English word (P3).**
+  The kit cuts at spaces. In a quarter tile an error starting with
+  “Token Manager” became “Token…” with room for thirty characters
+  more. Check mixed Chinese, Japanese and Latin text, punctuation
+  and grouped numbers. In German a closing “ can also be read as
+  an opening quote and hide the rest of an upload error.
+- **Token Manager's list can hide a name after sign-in (P3).**
+  At 230 points tall the list scrolls to the foot of a row taller
+  than the list. The name goes out of sight. At 1.5× also check why
+  the group heading sits one pixel left of the rows and check their
+  spacing.
+- **Two Token Manager notes need a language check (P3).** At 346
+  points wide the German day summary ends abruptly at the list's
+  edge. The note about retrying an unsaved account every 30 seconds
+  has no entry in the catalogs.
+- **StyledEdit's ruler leaves too little room at 1.25× (P3).**
+  The eight numbers leave 2.4 points instead of 3 in a 12-point
+  band. The other four scales passed.
+- **Print can use the wrong text during a read (P3).** StyledEdit
+  prints what is in the window while it reads the file. Print as
+  the window closes can do nothing and give no explanation.
+- **An alert can open away from its document (P3).** An app's alert
+  can open in the middle of the display or over the open document
+  depending on when the file panel gives up the keyboard. Check
+  both orders in `place_alert`.
+- **Quit can leave a StyledEdit import running (P3).** If the last
+  window has gone, an import can open another after Quit. A read
+  that never answers can leave the app running with no window.
+  Test Quit during a write and an import that answers before the
+  last close. A cancelled Quit does not bring back a dropped import.
+- **Tracker opens a folder in silence when the file is gone (P3).**
+  Move a file after its notification arrives and choose Show in
+  Tracker. Check the empty selection and what the folder can say
+  about the missing file. Screenshot and Browser use the same path.
+- **Armada's attachment row (P3).** A file's size reads "(4 bytes)"
+  in every language (`apps/armada/src/attachments.rs`, with the words
+  from `crates/armada-proto/src/files.rs`), and at 1.5× a name is
+  shortened ("rel…se.pdf") with room to spare. Found in the design
+  review of the shortcuts on 2026-12-17.
 - **Activity Monitor leftovers in other languages (P3).** Found in
   the design review of the number formats on 2026-12-17. The sidebar
   is too narrow for its labels in German, French, Japanese and Russian
@@ -19674,9 +21166,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Tracker's Get Info labels stay English (P3).** Its labels are not
   taken from the catalogs in any language
   (`apps/tracker/src/panels.rs`). Found on 2026-12-17.
-- **StyledEdit shows a one-pixel seam at 1.25× and 1.75× (P3).** Found
-  while testing Tab Bundles on 2026-12-17: a line one device pixel
-  wide near the top left of the text area (logical x 37, y 63).
 - **Armada one-click harness install and Customize settings (requests 272, 273).**
   Single `Install…` button on the Providers tab that installs the harness
   and Olo's skills together, changes to `Customize…` once installed, lets
@@ -19705,16 +21194,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Armada tests.** Check whether the automatic answer counts and
   German Host Wizard coverage reports recur after the Antigravity
   and socket fixes. Keep the live layout checks in both languages.
-- **Armada terminal size after a Command.** Returning to an agent
-  briefly requests the Command's 109 × 31 cells before the message
-  bar brings the pane to 109 × 28. This happens with an empty draft.
-  Two matching agent views keep the grid. Check the first layout
-  before sending the attach size.
-- **A disappearing translucent copy in Smithay.** A test with two
-  visible instances of one element leaves old pixels when the last
-  instance in drawing order disappears. Cover the vacated rectangle
-  even when the ID survives. Check rotated crops and older buffers.
-  No desktop reproduction yet.
 - **Armada spacing (P3).** A picture and its caption have a four-point
   gap that the kit reports as crowded. In a German quarter tile at
   1.5×, the project name and Providers heading differ by four points.
@@ -19727,115 +21206,6 @@ spaces when another filter changes. Four tests, each failing on main
   the front window on another display. Asked the contributor to keep
   each display's selection independent. Check two displays when the
   revision arrives.
-- **Passwords' empty-store labels are English in German (P3)**: "No
-  items.", "No item selected" and the first-use heading "Sync with
-  1Password?" (builder-24's pictures on 53d9ee95c). The "0 items" count
-  seen earlier reads "0 Objekte" on main. builder-24, after Doctor's
-  buttons.
-- **Weather's widget waits 15 minutes when Passwords isn't running
-  (P3, after issue #61)**: the widget's read fails with "Passwords can't
-  be reached" and tries again a quarter of an hour later, even when
-  Passwords starts and unlocks meanwhile. The unlock counter Passwords
-  writes since #61 could end that wait too. Accepted; goes to main
-  with the batch of 18:55 UTC (builder-22).
-- **Dates and times in the person's language and clock (DATES-ONE-ROAD,
-  P2)**: builder-18, plan accepted, in five stages: the shared clock,
-  Deskbar, Preferences, the lock screen and the greeter; Calendar, To
-  Do, Mail and the Palette; Weather and the other apps; file times, Logs
-  and Rex; Armada. The command line, machine data and records keep their
-  forms. Stage one also mends the greeter's notes under the password
-  field ("Enter your password", "Checking…", "Connecting to the login
-  service…"), which are English in every language. Stage one was read
-  and accepted at 3:59 AM on 2026-12-13 and is on main since 5:14 AM.
-  Stage two (Calendar, To Do, Mail and the Palette, with the login and
-  lock screens' messages) was accepted at 5:59 AM and goes to main with
-  the batch of 14:22 UTC. Stage three is in two parts: Weather, the
-  timeline, Activity Monitor and Kache first, then Notifications,
-  Passwords, OS Updates, Screenshot, DiskBackup and Preferences. Part
-  one was accepted at 7:24 AM and is on main since the batch of
-  15:27 UTC; part two was accepted at 8:30 AM and goes to main with the
-  batch of 16:36 UTC. Stage four is in two parts: file times and
-  Terminal's restore line, then Logs and the Rex panels. Part one
-  was accepted at 9:45 AM and is on main since the batch of 18:16 UTC;
-  part two was accepted at 10:43 AM and is on main since the batch of
-  18:55 UTC. Stage five, Armada (the Vault's dates and a quota deadline
-  in a narrow sidebar), went to main in `fdc58ac24`.
-- **Doctor's findings are English in every language (P2)**: the titles
-  and explanations (the NVIDIA driver, keyd, file limits, codecs, the
-  start-up screen and chime, and the rest) are `format!` strings in
-  `apps/doctor/src/checks.rs` and literals in `demo.rs`, with no catalog
-  entries. Make them templates whose values are parts, numbers in the
-  kit's own forms, in the 13 catalogs, with German and Japanese
-  pictures. builder-24: plan accepted on 2026-12-13, in five batches,
-  each read on its own; Deskbar's tip, which shows the first title,
-  comes with the last.
-  Batch one (test desktops, key remappers, other desktops' services and
-  DiskBackup) was sent back at 9:58 AM on 2026-12-13 for its list
-  punctuation and one sentence's meaning, accepted at 10:13 AM, and is on
-  main since the batch of 18:16 UTC. Batch two (the start-up screen and
-  chime, packages, rtkit, Kache, Tracker, temporary files, USB, displays,
-  Bluetooth and Wi-Fi) was accepted at 11:11 AM, and batch three's first
-  part (language settings, open files and file watches, with the
-  summary's punctuation, one Japanese spacing style and whole sentences
-  for batch two's fragments) was sent back at 11:46 AM for one German
-  word and blank lines and accepted at 11:51 AM; both are on main since
-  the batch of 19:54 UTC. Batch three's second part (memory, voice, phone,
-  scheduling and desktop priority, and the Scheduler pane's two English
-  lines beside its buttons) landed in `648bd1468`. Graphics, login and
-  power findings followed in `83c781f46`. Preferences now explains all
-  five scheduler states in the person's language. Its two Watchdog rates
-  share Activity Monitor's decimal formatter (`3b30d4b27`). Graphics
-  card sleep, an unknown maker, NVIDIA drivers and Intel video landed
-  in `160131a1f`. Built-in sound, graphics memory in swap and
-  large pages followed in `e74aad79e`.
-- **Doctor promises firmware when only the kernel can change (P3).**
-  Reproduced on two private cards. Fedora offered just `kernel`.
-  Arch offered just `linux-zen` through OS Updates. Both said
-  “A newer kernel and firmware are waiting”. Distinguish kernel,
-  firmware and both. Check the report as well as the translated
-  window. Keep the existing actions.
-- **Doctor can say a driver is both missing and installed (P2).**
-  Reproduced with an unbound NVIDIA card, no nouveau module and
-  akmod-nvidia installed. The card and report both give the two
-  explanations together. Distinguish the driver in use from the
-  package on disk. Preserve any genuinely useful repair.
-- **Two intermittent Armada tests (P2).** In separate runs on the
-  Account Pool journal branch, the Claude Code test missed its
-  countdown and the waiting hook reported StoredInInbox after the
-  simulated update. Both passed unchanged alone, in test-changed
-  and in a further private run. Check what the watcher and the
-  caller can see during each transition. Keep the delivery checks.
-- **Doctor has two identical filter labels in Chinese (P3).** Both
-  Suggestions and Recommendations read 建议 in Simplified Chinese
-  and 建議 in Traditional Chinese. Give each its own label. Check
-  both the wide footer and the narrow menu with both kinds present.
-- **Activity Monitor's empty Tuning table runs past its header (P3)**:
-  with no readable settings the table is 6 points taller than its
-  18-point header. In a vertical third a 14-point horizontal scrollbar
-  covers the headings. Reproduced on the base and with the new decimal
-  formatter. With three rows the headings fit. See
-  `apps/activity/src/sections.rs` in the System tab.
-- **The picture review measures a splitter that draws nothing (P3)**:
-  `tsession review` reports a 4.5-point gap at 1.5× between a time and
-  Activity's preview splitter, which draws nothing
-  (`crates/kit/src/widgets/split.rs:156`). The review should measure
-  only what is drawn. The same review flags the folder's Undo and Redo
-  items in German and Japanese ("Widerrufen"): `crates/kit/src/app_menu.rs:428`
-  checks the translated label (`crates/kit/src/undo.rs:198`) against an
-  English prefix. The labels are right; the check should look at the
-  key.
-- **Activity Monitor's tabs and inspector are English in German
-  (ACTIVITY-MONITOR-TABS-WORDS, P2)**: German `--check-words` lists 41
-  English labels on the Supervisor, CPU, Memory, Disks, Network, GPU,
-  Displays, Inputs and Sensors tabs (the battery card's Charging, Now,
-  Cycles, Power and Voltage). The process inspector's tabs and facts
-  (Open Files, Environment, Resources, Parent, Scheduling, Switches,
-  "Needs full access") are English too, and System's "Tuning" reads as
-  a vote ("Abstimmung"). builder-24, after Doctor's findings; a plan
-  first.
-- **Kache's Settings are English in German (KACHE-SETTINGS-WORDS,
-  P3)**: 17 labels and help texts. builder-24, after Activity Monitor's
-  tabs.
 - **Weather's Days tip says "now" in English (WEATHER-TIP-NOW, P3)**:
   in `apps/weather/src/glance.rs`. In German the Days glance is cut at
   Deskbar's width ("Regen · Max. 12°, m…", whole in its tip): leave
@@ -19844,35 +21214,10 @@ spaces when another filter changes. Four tests, each failing on main
   P3)**: Backup's import and export notes, the counts in Notifications
   and Screenshot ("2 notifications"), Passwords' Apps Allowed,
   DiskBackup's actions and Touchpad's Train Again.
-- **Japanese and Chinese lines can start with 。 or 、 (KIT-KINSOKU, P2)**:
-  `crates/interface/src/text_system/line_wrapper.rs:287` allows a break
-  before any CJK character, closing punctuation included, so a wrapped
-  line can start with 。 or 、 (Doctor's chime and Kache details in
-  Japanese), and a long unbroken file name can leave a single kana on a
-  line of its own (Tracker's る). Follow the line-breaking rules: no
-  break before closing punctuation or small kana, none after an opening
-  bracket. Every Japanese and Chinese window wraps this way. Fixed in
-  the kit's line wrapper; on main since the batch of 19:54 UTC
-  (builder-15). A lone kana at the end of a long name is left for later.
-- **Tracker's move tests overrun their 20 s wait under load
-  (TRACKER-OPS-WAIT, P2)**: the tests in `apps/tracker/src/ops.rs` wait
-  20 s (`WAIT`) for the worker, and on a loaded host a move to another
-  disk takes longer:
-  `hard_links_moved_to_another_disk_leave_nothing_and_say_nothing`,
-  `one_copy_for_three_taken_names` and
-  `a_read_only_folder_moved_to_another_disk_leaves_nothing_behind` each
-  failed once on main on 2026-12-13 and passed when run again. Find why
-  a 1 MiB move takes 20 s under load, and raise the guard to the 75 s
-  hang limit at most. Fixed: the flush to the shared disk under load
-  was the wait; on main since the batch of 19:54 UTC (builder-15).
-- **Preferences sends a refused request twice (PREFS-RETRIES-REFUSAL,
-  P3)**: `send()` in `apps/preferences/src/server.rs` retries every
-  error once as a dropped connection, but the protocol's client returns
-  a server's refusal as an error too (`crates/protocol/src/lib.rs`), so
-  a refused request is sent again and its reason is never shown or
-  logged. Retry only a closed connection and show a refusal once. Pull
-  request #69 needs the same for a refused switch-off. Accepted; goes to
-  main with the batch of 18:55 UTC (builder-22).
+  Sweep of 2026-12-17: Train Again and Backup are translated
+  (`26d9adccf`, `4e5ed845d`). Left: Notifications still puts its
+  counts together in English (`history.rs:2144`); Screenshot, Apps
+  Allowed and DiskBackup need a fresh look.
 - **Deskbar's sharing and DiskBackup's progress lines aren't gathered
   (DESKBAR-PRODUCER-WORDS, P3)**: `SharingState::said`
   (`crates/protocol/src/sharing.rs:88`, shown at
@@ -19899,6 +21244,9 @@ spaces when another filter changes. Four tests, each failing on main
   blank; in German in a vertical third at 1.5×, its footer's last button
   ends 2.7 points past the list. Weather's half wasn't reproduced (its
   demo has no fixed clock). Both fixes went to main in `fdc58ac24`.
+  Sweep of 2026-12-17: Armada's blank quarter and German footer are
+  fixed (`8c704144f`). Left: Weather's tile, which did not reproduce;
+  check it with the same forecast time.
 - **The pre-push checks can't build a release on ARM Linux
   (PREPUSH-AARCH64, P3)**: their own checkout lacks
   `vendor/ghostty-vt/lib/aarch64-linux-gnu/libghostty-vt.a`, which is
@@ -19915,6 +21263,10 @@ spaces when another filter changes. Four tests, each failing on main
   column preview's Size, Created and Modified, the preview pane's
   Document and Open, the status bar's "N GB free" and sizes in "bytes"
   stay English (seen in dates stage four's pictures).
+  Sweep of 2026-12-17: folder counts, free space and sizes follow the
+  language (`23a7ce059`, `6dbe08d0e`). Left: Get Info still paints
+  its English keys (`panels.rs:112`, `:206`), the same fault as
+  "Tracker's Get Info labels stay English".
 - **Agent Screens' update waits for a person after a network failure
   (HOST-SYNC-RETRY, P3)**: when the install fails,
   `crates/armada-core/src/host_sync.rs` records `Failed` and tries again
@@ -19950,18 +21302,12 @@ spaces when another filter changes. Four tests, each failing on main
   Ben chose that an upgrade doesn't show saved column widgets in an
   existing row at once: Preferences offers Show widgets in rows with a
   preview, and a new list starts with it on. Ben approved the row
-  design. The author of #71 has the pictures and review. The pull
-  request is a draft.
+  design. The author of #71 has the pictures and review.
 - **Deskbar samples widgets no display shows (DESKBAR-HIDDEN-SAMPLES,
   P3)**: `Live::tell` in `apps/deskbar/src/widgets.rs` asks for readings
   by kind and pause state, not by placement, so a column widget hidden
   by a row Deskbar is still sampled. Idle cost. Found in design-2's
   read for widgets in a row.
-- **Rex Client's settings are partly English in German (P3)**: the
-  pre-push checks' German review lists "Connected", "Rex’s own server.
-  It can’t be disconnected or removed." and "Ask to run commands on this
-  computer" in Olo Rex Client-Einstellungen, and "Move Up" in Standard-
-  Apps ▸ Öffnen mit.
 - **Four Doctor SSH tests fail under umask 002
   (DOCTOR-SSH-FIXTURE-UMASK, P3)**: their fixture files and folders come
   out 0664 and 0775, which `apps/doctor/src/pqc/ssh.rs` (lines 150 and
@@ -19974,19 +21320,6 @@ spaces when another filter changes. Four tests, each failing on main
   wrong reason. Give fixture files and folders explicit private modes
   and leave the production checks as they are. (Reported with pull
   request #72; found by reading the code, not by running it.)
-- **Agent Screens can keep an old release tag after a handoff
-  (AGENT-SCREENS-STALE-TAG, P3)**: `place_prefix` in
-  `crates/release/src/lib.rs` writes `share/olo/version`, then
-  `release.sha256`, then `release.json`, after copying the payload. The
-  daemon's handoff stops host sync, which sends the helper SIGTERM
-  (`host_sync.rs`), so a signal between the version and the JSON leaves
-  the new version beside the old tag. Host sync reads the two tags
-  (`crates/armada-proto/src/release.rs:61`) and asks for the install
-  again, and `screen install` (`crates/rex-link/src/screens.rs:4538`)
-  skips it on the version alone, so the old tag stays. Write the
-  metadata as one step, or check both before skipping. Fixed in
-  `screen install`, which now checks both; on main since the batch of
-  19:54 UTC (builder-15).
 - **German ui-lint flags the Agent Screens icon in Armada's Activity and
   Fleet in a horizontal third (P3)**: `tools/dev/ui-lint --dev --tiles`
   in German marks the same icon in both, 21 points high in a 94 point
@@ -20000,12 +21333,6 @@ spaces when another filter changes. Four tests, each failing on main
   P3)**: the detail pane colours a run of digits only where it follows
   a non-letter, so in "午後3:21:00.007" only "21:00.007" is coloured.
   Colour the whole time.
-- **Preferences' pane names are English in other languages
-  (PREFS-PANE-NAMES, P3)**: the main window's grid draws `Panel::title()`
-  as given (`apps/preferences/src/main.rs:927`, also the agent button's
-  name at 928), and the titles are English literals (`panel.rs:514`),
-  though the catalogs have them ("Backgrounds" is "Hintergründe"); the
-  window title goes through the catalog.
 - **Armada builds need glibc 2.44 on a 2.44 host (GLIBC-244, P3)**: glibc
   2.44 gives `cosh` and `sinh` new versions, and
   `apps/armada/src/glibc_compat.rs` binds only six f32 functions to their
@@ -20015,16 +21342,6 @@ spaces when another filter changes. Four tests, each failing on main
   pr-agent-3 while reading pull request #65, on main without it: the
   bubble's start waits for a first frame that sometimes never comes.
   Find why before #65's checks depend on it.
-- **Two apps' tests and their programs need a network route (P2)**:
-  found by builder-15's populated-home pass. DiskBackup's tests ask
-  `olo_net::online()`, which looks for a route to 1.1.1.1, and Doctor's
-  test of a release package's sources reaches `olo_net::across_changes`
-  after a deliberate loopback 404 and waits up to 10 minutes for a route,
-  three times. Olo's own network library has two more: its download
-  resume tests wait 600 s for a route before their deliberate
-  disconnects count. Give tests an online and offline stand-in, one test
-  each way, and look at the 10 minute wait for a machine with no such
-  route. Accepted; goes to main with the batch of 18:55 UTC (builder-15).
 - **Tests that the populated-home pass found writing where they
   shouldn't (P3)**: To Do's demo and store tests make folders beside
   their test program, which is read-only on the release machine; Styled
@@ -20036,6 +21353,10 @@ spaces when another filter changes. Four tests, each failing on main
   Each should use its test folder. Armada core's 42 socket tests build
   paths over 107 bytes under a 64-byte `TMPDIR` and should use shorter
   ones.
+  Sweep of 2026-12-17: Armada's socket paths are shorter
+  (`4a4dbba95`, `e4a723cff`). Left: To Do still writes beside its
+  executable (`crates/todo/src/demo.rs:111`); StyledEdit, Mesa,
+  Session and Rex need a run with a populated home.
 - **Worktrees handed out from a small pool (TREE-POOL, P3, lead
   tooling)**: after Ben's choice on 2026-12-12 to keep a worktree for
   each agent and make them cheap. Today the lead makes a worktree by
@@ -20049,12 +21370,6 @@ spaces when another filter changes. Four tests, each failing on main
   available. Retain checks for existing status settings and creating
   a missing Codex list.
 
-- **Doctor's older "Try Again" and the Installer's progress lines are
-  English in other languages (P3)**: seen while reading pull request
-  #24.
-- **The standalone Installer carries no word catalogs (P3)**:
-  `apps/installer`'s build script bundles none, so it runs in English
-  whatever the language. Found by builder-16.
 - **Preferences' backup tests name a real first name in a home path
   (P3)**: `apps/preferences/src/backup.rs` fixtures should use a made-up
   person, as every other test does. Test only.
@@ -20152,19 +21467,6 @@ spaces when another filter changes. Four tests, each failing on main
       folders first, then the six that name the test desktop or a
       shared work area. Keep each tool's isolation checks and opt-in
       paths.
-- **Armada's Activity shows the daemon's own lines in English in every
-  language** (found in German pictures, 2026-12-12): "dana changed
-  studio from Claude Code (claude-sonnet-5-5) to Pi (CLI default)",
-  "dana added a reminder for studio: …". The daemon writes them as text.
-  The app needs each line's kind and parts to say it in the person's
-  language.
-- **Dates and times aren't said the same way in every app** (found in
-  the German pictures, 2026-12-12). `crates/kit/src/when.rs` `ahead`
-  writes the month with a fixed `%b %-d`, so German Armada says "Kein
-  Kontingent mehr bis Dec 18, 3:21 AM". Armada's Activity follows the
-  Deskbar clock's 12 or 24 hour choice; Token Pool writes `%H:%M`
-  whatever that choice is. One kit road for a date and a time, in the
-  person's language and clock choice.
 - **Smaller things found 2026-12-11 and 12**: fold the Vault service's
   update into the host update, so the Vault tab doesn't offer Update
   after every Armada update; the layout lint's work folders and menu
@@ -20290,14 +21592,6 @@ spaces when another filter changes. Four tests, each failing on main
   `/var/tmp` for the live tests' tracer (7.3 ends of a race about one
   stop in twenty; fixed upstream in 3a4f0c7c3969, unreleased); nothing
   is installed outside `/var/tmp`.
-- **A test daemon ended builder-2 too (2026-12-08 04:37, exit 137)**:
-  it ran a copy of the installed release's `olo-armadad` for a picture
-  of an older daemon, and that release is from before `fcc526d35`
-  (ARMADA-HOST-0). Its own log: "ended what the daemon's builds from
-  before started … ended=7". Started again, nothing lost. Until a
-  release with the fix is installed here, no agent runs the installed
-  daemon from its session (in every builder's brief; a line for
-  AGENT-NOTES in builder-2's commit).
 - **ARMADA-HOST-11: a host's temp folder is its user's own, `~/tmp`**
   (Ben, 2026-12-08, request 54: "have armada server
   provisioning/setup setup everything to use $HOME/tmp (and create
@@ -23151,20 +24445,6 @@ spaces when another filter changes. Four tests, each failing on main
   rotated in Passwords), which also makes a removal's "unless another
   “Sam's key” imported from the same place holds it too" rare; or
   name the second apart.
-- **Three tests fail in the full suite on a busy disk, and pass alone**
-  (the release run of 2026-12-07, load over 100 from another project's
-  builds, 48 of 64 cores): the Token Pool's
-  `gateway::tests::a_failed_save_is_the_vaults_and_clears_once_it_goes`
-  ("Saving the pool’s accounts is taking longer than it should.": its
-  `keep` waits 5 s for a save that syncs the file and its folder),
-  `crates/pool/tests/saves.rs` ("a flush writes what waits"), and
-  Tracker's `ops::tests::a_read_only_folder_moved_to_another_disk_leaves_nothing_behind`
-  ("Move: the worker didn't finish within 20s"). Each passed alone at
-  once, under the same load (0.01 s, 1.85 s, 8 s). Each waits on a
-  write synced to disk against a wall clock: make each wait for its
-  event, or give the release's judgement of a busy machine (which
-  already excuses the suite's time) to deadlines too. The release was
-  run again meanwhile, and its suite passed.
 - **Armada's live host tests: "the daemon still does not answer" right
   after a setup that said it answered**, twice in four runs of both VM
   suites on 2026-12-07, each in a different test that starts from a
@@ -23205,7 +24485,6 @@ spaces when another filter changes. Four tests, each failing on main
   - "The keychain child test can write into an existing session. When selected directly with ignored tests enabled, the helper accepts any `XDG_STATE_HOME` under `/var/tmp`." (10, an ignored test)
   - *From the second review (`astra-0d053e65da`; its 1, 3, 8, 9, 12 and the wider half of 2 are fixed), there before unless said:* "Explicit unit-test fixtures still delete by PID outside the fresh run directory … `/var/tmp/olo-screen-pane-history-<pid>` … Put these fixtures in distinct subdirectories of `keep_in_own_folders()`" (4); "Window moves still resolve the person's kit socket and Chrome profile … `chrome_has_a_profile_of_its_own` calls `Screen::env` with sound off. The kit probes the real runtime registry … Pass the effective runtime and state paths into the kit environment builder and the move request itself" (5: `crates/kit-base`); "Two direct runtime probes bypass the scratch folder … two ordinary tests call `fallback_runtime_dir()` and create the account's real `/var/tmp/olo-runtime-<uid>` … the successful fake-session stop runs `strays`, which reads live sessions' command lines and environments before filtering by runtime" (6); "The local pane and CLI disagree on which screens can be renamed … The pane's `rename_in` accepts any state directory … Share the CLI's checked rename with the local pane" (7); "The production history root lost its regression test, and a successful runtime-only stop still has no CLI test" (10: a child process with a private `XDG_STATE_HOME`; the dummy-session fixture stopped through `cli`); the ignored Rex export probe and the inherited `OLO_REX_SCREENS_DIR`/`SOCKET` (13); "The export tests also read account files … fonts … `~/.local/share/olo/build-dir`" (14). Of its 2, the race that stays: a Delete landing between `rename`'s check and its write, or between the last check and the append ("Pin the verified history directory … the same lifecycle lock as Delete").
   - Its note: a refused click or stop on a name that names nothing "can still leave `.control.lock` and `.lifecycle.lock` files" in the runtime folder. And Opus's: phantoms made before the fix on other hosts stay until deleted (a folder with `actions.jsonl` is a screen); `archive` and `unarchive` of a made-up name are not looked at.
-- **Terminal asks GitHub about each open tab's branch once a minute for as long as the tab sits there (found by the README's builder, 2026-11-29; read by the lead, `apps/terminal/src/git.rs`, the `github` thread: `PR_EVERY` 60 s with a token, `PR_EVERY_ANON` 300 s without):** a request a branch a minute at rest, whether or not the window shows, the branch has moved, or a pull request could have changed; against "idle costs nothing (no polling)". GitHub tells nobody, so some asking stays: ask when the branch's head changes (a push, a fetch: the files the `git` thread already follows), when the window comes to the front, and otherwise far apart and by `If-None-Match` (a 304 costs none of the hourly allowance); nothing while the window is hidden. Measure before and after (`tools/dev/cost PID`, requests an hour). (The same report said Terminal "looks at every tab's folder each second": it does not: that thread sleeps until a shell prints or a followed file changes, and then looks at most once a second.) Also from it: DeskCalc keeps its last sum across launches (scripts picturing it should clear it); the Installer's message off Fedora says "(44 or 45)" while it accepts newer (`apps/installer/src/plan.rs:153`).
 - **Wave 2's Tracker, Notifications and Screenshot pass: what was cut out of the change, each a change of its own to begin from its patch (2026-11-29; the patches apply in this order on what landed, each beside its `*.findings.md` with three rounds' findings in the reviewers' words, and the builder's report, in `/var/tmp/olo-hs/wave2-patches/tracker/`; they were not built one at a time):**
   - `trash-moves.patch` (Tracker's moves to the Trash: the first cut; its findings in the report's "What the split took out").
   - `notifications-holds.patch` (the put-away holds round a capture, early actions kept, the due timer): Astra R3 14 to 17 certain ("Screenshot's normal client cannot release a hold"; "Successful early releases defeat the one-timer bound"; "A departed sender becomes live again on its second queued note"; "One slow notification serializes unrelated senders and disconnects"), and 15's "Configuration I/O still blocks the loopers".
@@ -23626,10 +24905,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Mail’s unread count at 1.25× (P3).** The number 5 and the label
   “5 unread” sit one pixel apart vertically. Align them in light and
   dark themes. The same offset appears in German and in v2026.12.16.2.
-- **StyledEdit’s ruler at 1.25× (P3).** The numbers have only 2.4 pt
-  below them in the 12 pt band. Check the space on both sides of the
-  numbers when fixing the one-pixel gap under the ruler at both
-  1.25× and 1.75×.
 - **Kit examples (P3, visual review 266).** After a live switch from
   light to dark, the Tools log still uses the text colours chosen when
   the example started. Check the colour runs against the new paper.
@@ -36243,6 +37518,512 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Backup: say truthfully what a failed import left (P1).**~~
+  `put_pool` writes Token Manager's vault files and then its key under
+  the store lock (never rolling the key back) and attempts selective
+  rollback of files it wrote and still owns on a failure inside
+  `put_pool`, which can still leave partial changes if rollback fails
+  (`apps/preferences/src/backup.rs:2474-2491`, `:2526-2555`). If a later
+  file write fails, Backup leaves earlier writes in place and reports
+  what it can verify about Token Manager (`:2117-2136`), or reports the
+  files as unchecked if the lock fails (`:2619-2625`). The command exits
+  1 for refusals and 2 for partial or uncertain imports, and Preferences
+  shows a stop card with remembered part choices across all 13 language
+  catalogs (`a31d5d22c`).
+- ~~**Keep an inactive Vault key out of an older service's SSH (P1).**~~
+  Inactive SSH keys also write a `release_keys` row that v2026.12.17's
+  service refuses, and opening the store repairs stripped summaries and
+  tracks share changes (`6ee25b23f`).
+- ~~**`app_server`: a window in use keeps its top when it changes its
+  size (P2).**~~ Once a person interacts with a centred window or dialog
+  by press or key, self-resizing keeps its top edge anchored on its
+  saved display so tab strips do not jump (growth can still push the
+  window up to stay on screen, and moving or resizing by hand drops the
+  anchor); untouched dialogs are placed again even when previously held
+  at the foot (`crates/app_server/src/layout.rs:1129-1163`, `04d11c439`).
+- ~~**Browser: keep the first copy's page limit when a second copy
+  starts (P3).**~~ A second Browser copy watches the first copy's memory
+  limit file instead of overwriting it, taking over when the first exits
+  (`d1772417c`).
+- ~~**Pin the Codex picker test in both orders (P2).**~~ Both send-first
+  and read-first orders are pinned deterministically for briefs and
+  messages (`bd4bb0a49`).
+- ~~**Browser profiles: download badge per profile and Show in Tracker
+  after a profile's last window closes (P2).**~~ Browser's shared worker
+  sums per-profile download counts for Deskbar, and Notifications
+  handles Show in Tracker from the notice's saved path even after
+  Browser quits (`2607163bc`).
+- ~~**Goals for running agents (request 271).**~~ A person or the
+  project's lead can set, update or check a goal with `oa goal`
+  or Agent ▸ Goal… (`f9fc6d032`). Codex and Claude Code also accept
+  Clear. The host checks the caller again before sending the goal.
+- ~~**Armada's Helm tiles.**~~ Each lead terminal has a full-height
+  column. The chosen columns are saved by host and project on this
+  computer.
+  Scroll sideways when the columns no longer fit. A preview leaves
+  the terminal's size alone (`f0341cecf`). Pins and message bars in
+  the tiles are a later request.
+- ~~**Deskbar workspace pager (pull request #71).**~~ The map fits
+  a column and keeps its position in a separate settings record so
+  older builds can still read Deskbar's settings (`4b1a04c7b`).
+- ~~**Hold a letter for accents (pull request #96, issue #95).**~~
+  Moving to another field or changing the selection cancels the
+  hold. A chosen accent goes to the original field and insertion
+  point (`8a6fe489b`).
+- ~~**Hot corners (pull request #113, issue #103).**~~ Shift and a
+  move into a corner can run a desktop action. Screen saver corners
+  keep their settings, including at a display join (`fae14a010`).
+- ~~**A program can quit before an expected window opens (P1).**~~
+  A window counts from the moment the app asks for it (`cbe856957`).
+  When a worker will open a window later, the app can hold that place
+  with `expect_window()` (`07dd3fd7d`). Either guard gives the place
+  back if the window never opens. Closing the last document no longer
+  costs the app an alert it has already requested. An explicit Quit
+  while an import is still running is a separate item.
+- ~~**Browser can lose a cookie set just before quitting (P2).**~~
+  A call left on the Hub's queue could keep the cookie jar alive
+  until the process ended, so the last change was never saved.
+  Browser now saves the ordinary session's cookies and HSTS entries
+  on exit, frees the queued calls and gives the Hub its full ten
+  seconds to close (`6cdd2849f`). The private check passed ten runs.
+- ~~**Token Pool becomes Token Manager (Ben's request).**~~
+  The name changed on the desktop, the command line and the website,
+  in the catalogs and in the docs (`9dc7d28dc`). The program names,
+  stored settings and protocol stay the same. Both spellings select
+  the same part of a backup. The account footer measures the words in
+  the chosen language. The note in a short quarter tile still needs
+  its own fix.
+- ~~**Backup can overwrite an unrelated file through an old draft
+  (P1).**~~ Import and export now create a fresh draft beside each
+  destination (`f9e31a3d8`). A file or link at the old draft name
+  stays untouched. A link in a parent folder is a separate item.
+- ~~**Keep a usable undo backup of what an import replaces (P0).**~~
+  Each import gets its own name and holds a lock through the import
+  (`09cc24bf7`). Backup checks that the undo copy holds what it will
+  replace, including the Power plan. Pruning keeps that copy, the
+  input and the keys they need. Preferences and Tracker recognise the
+  older translated file endings too.
+- ~~**Keep the login keyring's own files out of Backup (P0).**~~
+  Import leaves the running keyring's store, its login wrapper and
+  the key for the store alone, even with older backups (`09cc24bf7`).
+  New backups leave them out. Olo's own secrets can still travel
+  individually in a sealed backup.
+- ~~**Browser opens a blank error page in a short tile (P2).**~~
+  When the page is short, Browser leaves out the icon to make room
+  for the heading, the reason and both actions (`fb44fb4e7`). Checked
+  in a horizontal third at 1×, 1.5× and 2×.
+- ~~**A Vault signing test fails when its sheet closes (P3).**~~
+  Escape closes the review sheet, so waiting for its next draw failed
+  whenever the key ran before a draw. The test now waits for Escape to
+  reach the queue and for the sheet to close. It still checks that an
+  answer to an earlier request cannot approve the next one.
+- ~~**A bad alias keeps the login keyring from starting (P0).**~~
+  The service checks aliases before saving them. At startup it skips
+  invalid aliases already on disk and repairs collection ids that
+  cannot be part of a D-Bus path. The built-in session collection
+  keeps its id even after deletion.
+- ~~**Keep imported keyrings apart from local edits.**~~
+  Outside the login keyring, a file gets its own collection id. If an
+  import would replace a local edit, the file gets a new id and the old
+  collection keeps its items and aliases. A record from an older version
+  can stand for two different items if a file name or label has a
+  newline. Keeping both readings protects a deletion. A new item with
+  the other reading and the same attributes and time stays in its file
+  until its time changes.
+- ~~**Show the drag guide from the keyboard (issue #127).**~~
+  Pull request #130, merged in `038e09925`. Ctrl+Alt+Cmd+G shows the
+  guide for the focused window without moving it or the pointer. Its
+  letters place, swap and unlock in both tiling modes. Escape, a click,
+  a change of focus or the shortcut again closes the guide. The shortcut
+  works even when the guide is off for dragging, and can be changed in
+  Keyboard preferences. A swipe closes the guide as it begins. A caller
+  asking for the guide by name must check the window and the keyboard
+  flag before sending a letter, since a second request closes the guide.
+- ~~**olo-secrets answers success only for a change it wrote (P0, older
+  fault).**~~ `5f09f56ec`, on its third pass. With the store's folder
+  unwritable the service logged the failed save and still answered
+  `CreateItem` with success; the item lived in memory until the next
+  restart, and Backup took such a key for a sealed undo backup. Every
+  call that changes the store now holds the store's lock until the save
+  answers. A save that fails before the rename puts the earlier data
+  back and answers an error. Once the rename has happened the answer is
+  success, and a failed sync of the folder is logged. Each save stages
+  into a new private file of its own, named for the store and ending
+  `.tmp`, so Backup passes over a draft and a hard link at the old fixed
+  name can no longer be written through.
+- ~~**Darken This Site gives up on a locked site list and says so (P1,
+  in no release).**~~ `0943e2f87`. The list of sites kept light was
+  changed under a lock taken with no limit on the store's only writer
+  thread, so a stopped second copy of Browser could hang every later
+  save, a new profile's first read and Quit. The lock is tried for 250
+  ms, the list stays as it was when it can't be had, and the window says
+  so in one alert. The profile list's lock gives up after 5 s. A Browser
+  folder that is a link to another disk works for the original desktop
+  profile.
+- ~~**StyledEdit asks again before closing a document changed while its
+  save was written (P0, older fault).**~~ `d0903a923`. Close an edited
+  document, choose Save, and type while the worker writes: the window
+  closed when the save answered and the new text was lost without a
+  question. What follows a save now goes by the document as it is then,
+  and asks when it has changed.
+- ~~**StyledEdit keeps a document's styles whatever their size, and says
+  when it can't (P0, in every release since styles shipped).**~~
+  `c17eccd2d`, `a890e9bae` and `e0a6c6a72`. Styles are stored with the
+  file in one extended attribute, and a document with more than about 85
+  styled runs did not fit: the save said nothing and the file reopened
+  as plain text, its pictures gone. Larger sets are now compressed and
+  spread over numbered attributes with a check, all written on the draft
+  before it replaces the file, and every older form is still read. Where
+  a disk can't keep the styles at all, Save writes nothing and an alert
+  names Export. A file whose stored styles are damaged opens as plain
+  text that can't be changed, with “Styles unreadable” in its status
+  line, through a reopen and an upgrade too.
+- ~~**Pull request #125 with #124's follow-up: choose which displays
+  have a Deskbar.**~~ On `main` as merge `04a5a419c`, pushed on
+  2026-12-17 at 23:01 UTC with both of the contributor's commits.
+  Preferences ▸ Deskbar ▸ Layout has a Displays choice. With Main
+  display only, a bar along the top or bottom lists every display's
+  apps, an app's button brings back its windows on every display, and no
+  bar opens on a display the choice excludes. Ours with it: an open
+  Deskbar menu acts on the windows it was drawn for, Sleep's alert
+  blames another program only when the login service says so, and a test
+  that slept waits on events. #123 and #124 landed earlier the same day.
+- ~~**Typing an accented letter in a menu crashed the app (P1, in no
+  release).**~~ `2e4d9c166`: a key that starts no item puts the typed
+  text back exactly as it was. With it `0fb9b8dd5` (`tsession zoom`
+  takes `--output` and `--pointer`) and `e9985c6a7` (a submenu test sent
+  Return before the submenu had drawn and failed 2 runs in 8).
+- ~~**Backup refuses folders that overlap or share a protected file (P1,
+  older fault).**~~ `d61b763f5`, on its fourth pass. Where the settings
+  folder and the state folder are one place or one lies inside the
+  other, or a file Backup treats by name can be reached under a second
+  name (a hard link, a bind mount), export, import and the automatic
+  backup refuse before they read or write anything. A protected name
+  that is a dangling link refuses too. `docs/HACKING.md` names what it
+  cannot detect.
+- ~~**Quick viewer: ⌘+ and ⌘− zoom, and Save for a pin's picture
+  (Ben's requests).**~~ Ben, 2026-12-17 at 17:50 UTC: "feat req: when
+  in the quick viewer -- including when viewing a file in armada in
+  eg agent pin or the tracker -- cmd+/- should work for zoom". And at
+  17:51 UTC: "also, in armada in an agent pin when i click a picture
+  and it opens in the quick viewer thing there should be a button to
+  save the image locally too". On `main` (`1ab9ede04`), built by
+  builder-23 on the lead's design. The keys and names are Viewer's:
+  Zoom In, Zoom Out, Actual Size on 0 and Zoom to Fit on 9, in
+  Tracker's Quick Look (pictures, SVG, a PDF's first page) and in
+  Armada's picture window, where a pinch or the wheel keeps the
+  controls and the menu's checks in step. A text preview takes Bigger
+  and Smaller text on the same keys. The picture window's footer has
+  Save at the left, which writes the pin's picture with its own name
+  and bytes to Downloads under Olo Agent Armada and the host's label,
+  never over an existing file, and then offers Show in Folder. A
+  right click on the picture offers the commands. Two reviews: the
+  design passed in dark, light and night at three scales, and the
+  code gained four tests and a mend for Save staying dimmed on an
+  Activity file of a kind this build doesn't know. Not yet zoomed:
+  formatted documents, tables and sheets, slides, fonts, folders,
+  audio and video.
+
+- ~~**Browser: a web link could open the engine's own pages (P2,
+  #56).**~~ Found on 2026-12-17: a link, a script or a window opened
+  by a click on any web page loaded `about:settings` and eleven more
+  of the engine's own pages, behind Browser's Preferences. Its Clear
+  browsing data dialog closed and said 0 bytes while a locked cache
+  still held both responses, and a profile that once chose the
+  engine's certificate prompt lost Olo's Certificate error after a
+  redirect. On `main` (`3982e8b5f`, 18:53 UTC), engine patch 0015:
+  the one loader of such pages answers every name with the existing
+  missing-page error, the 30 files of those pages are left out of
+  the staged engine, and both certificate offers are sent as false.
+  `tools/browser/internal-check` follows a link to each of the twelve
+  from a page and from a local file, by script, in a new tab and
+  through Back and Forward; `tools/browser/tls-check` tries the old
+  certificate preference. Both failed on fourteen patches and pass on
+  fifteen. v2026.12.17's saved session with a Settings tab selected
+  comes back on the Start Page. No words changed. Fifteen becomes the
+  release input once browser-1 reports its frozen copy and the four
+  checks on it.
+
+- ~~**Browser's Clear Site Data left the HTTP cache (P2, privacy,
+  #56).**~~ Found on 2026-12-17: after Site Permissions ▸ Clear Site
+  Data the cookies, localStorage and IndexedDB were empty, and the
+  next request still sent `If-None-Match` with the site's old ETag,
+  which a site can use to know the person again. An open page could
+  also reuse a fresh response, in a private window too. Engine patch
+  0012 has the Hub ask the session's network service for that
+  top-level site to empty its cache, and the service tells each
+  renderer and worker on the site's own connections to drop the same
+  partitions from memory before it answers. Success is reported only
+  after that answer, and other sites and profiles keep theirs. The
+  live profiles check reads a five-minute response again in the same
+  document after the clear and expects a second fetch, no validator
+  from the cleared profile and the other profile's own
+  (`3cc9d3160`). The release needs the twelve-patch engine checkout.
+- ~~**Armada keyboard shortcuts (request 124 and Ben's map).**~~ Build the
+  map Ben approved on 2026-12-17: one key to switch Helm and Project,
+  number keys that follow the sidebar from one ordered table, keys for
+  the Status views, a lock key that asks before unlocking, and two-step
+  keys for less common commands, in all three keyboard profiles.
+  Stage 1 landed on 2026-12-17 (`25613d31a`): the page numbers, the
+  mode key, the Status views, lock, message field, attach, review and
+  project switch. Stage 2 is the two-step keys, and gives Files its own
+  Keyboard entries so that changing Icon View's key no longer moves
+  Status. Stage 3 is each page's actions and the Job menu.
+  Stage 2's first commit landed on 2026-12-17 (`3339f1ab9`): a window
+  that opts in takes both presses itself, so a second key never
+  reaches a terminal, and the kit and Palette draw one hint panel. Its
+  86 bindings landed the same day (`7b6f3e5cf`), with the Files
+  menu's title in the person's language. Choose Host, Who's Here, New
+  and Playback Speed open beside their menu row when called by key, as
+  Effort, Send Key and Colors do. Stage 3 was planned and given its
+  go the same day: 59 page actions under View › Actions (one name on
+  every page), the Job menu's own, Left and Right along a menu bar in
+  the kit, and a list's header taking keys for Sort by Column…. Its
+  design decisions: MCPs & Skills' Scope opens the page's three
+  filters and the page gets no new one, a row dims where it doesn't
+  apply, a bare Stop in a menu says what it stops, and the Vault's
+  Share menu becomes one level. The kit part landed first, the same
+  day (`5e29efe94`): Right on a row with no submenu opens the next
+  title and Left the previous one, wrapping and walking through More
+  Menus, a bar with one title keeps its lit row, and a list lends
+  its Tab stop to its column titles (Left and Right move the ring,
+  Return or Space sorts, Escape or Down goes back to the rows).
+  Armada's page actions landed at 18:10 UTC the same day
+  (`f4b2ecada`), with the design review: 58 commands a profile under
+  View › Actions, the Job menu on the bar, a pin's menu headed by
+  its title (cut at 40 characters), Tab reaching a pin's picture,
+  and a click on a pin's first button answering once. In the Program
+  menu the two retry rows say what they retry ("Try Installing
+  Again…", "Retry Account Change"), and the page's buttons keep
+  their short names. All three stages are on `main`.
+- ~~**Clear Site Data misses a cache that was locked at launch (P2).**~~
+  Found by browser-1 on 2026-12-17 at 17:05 UTC with a test that
+  sends the validator. A site's RequestServer that is still closing
+  can hold an exclusive lock on its cache's `INDEX.db` after
+  Browser's window is gone. The next one logs "Unable to create disk
+  cache: database is locked" and runs with no disk cache for its
+  whole life (`Services/RequestServer/Rust/src/lib.rs:285`). Clear
+  Site Data is then acknowledged although nothing was cleared
+  (`server.rs:691`): Browser says "Browser cleared this site's
+  data.", the site's files stay, and after a restart the page sends
+  `If-None-Match` with the old tag. It predates 0012 and 0013. The
+  fix is engine patch 0014, with GO given at 17:19 UTC and approved
+  at 17:52 UTC with one change to its check: the new
+  service's first open waits for the old writer through SQLite's own
+  busy handler for 500 ms at most, a cache that failed to open is
+  tried again at the next request, and the clear opens with the same
+  wait and says "Browser couldn't clear all site data." when an
+  enabled cache could not be cleared. On `main` (`f19cbe103`), with
+  `tools/browser/cache-lock-check`: five lock cases that failed on
+  twelve patches and pass now. The frozen release input is fourteen
+  patches (`ladybird-c0ffe3208`). Clear History… was checked and
+  makes no claim about the cache.
+- ~~**olo-screen's own reasons reach the notice as English fragments
+  (P3).**~~ On `main` since 17:42 UTC on 2026-12-17 (`8d74549ee`).
+  Each of olo-screen's own refusals is now a sentence that names the
+  app, in all thirteen catalogs, with advice where there is some
+  ("Quit it and open it again from Deskbar."). The viewer's two
+  alerts put the question in a bold first line. `olo-screen take`
+  and `give` keep a `code` beside each sentence for agents
+  (`not_through_olo`, `no_answer`, `proxy_silent`, `unknown_program`,
+  `no_reason`, `one_window`, `old_proxy`, `not_arrived`), listed in
+  `apps/screen/SKILL.md`. A Rex test that took PID 1 for another
+  account's landed with it (`2b57d8d20`).
+- ~~**Seven unmarked entries that had landed and were never closed.**~~
+  The sweep's third part, at 17:49 UTC on 2026-12-17, each commit
+  checked on `main`: Armada's terminal size after a Command
+  (`6c7b2cd46`), the translucent copy that vanished in Smithay
+  (`f7c527029`), the daemon's own lines in English in Armada's
+  Activity (`daca6fed7`, `53070f85b`, `f63b3da72`), dates and times
+  said the same way in every app (`4b33787f3` to `5f3d7043f`), the
+  test daemon that ended builder-2 (`fcc526d35`), three tests that
+  failed on a busy disk (`bec16c2fb`, `971861f01`, `ae0194bd1`) and
+  Terminal asking GitHub about each tab's branch every minute
+  (`3be593eac`). That last entry carried two more notes. The
+  Installer's message off Fedora now says "(44 or newer)"
+  (`apps/installer/src/plan.rs:167`). DeskCalc keeps its last sum
+  across launches, so a script that pictures it clears it first.
+  The other 99 unmarked entries each have a check or a follow-up
+  outstanding.
+- ~~**Thirteen P3 entries that had landed and were never closed.**~~
+  From the same sweep, its P3 part at 17:44 UTC on 2026-12-17, each
+  commit checked on `main`: the Guide's phone swipe check
+  (`aa9f2bbde`), Passwords' empty-store labels (`a0a9bec1a`),
+  Weather's wait when Passwords isn't running (`448b82764`),
+  Activity Monitor's empty Tuning table (`092f3b72f`), the picture
+  review's invisible grip (`ab47d3b2e`), Kache's Settings in German
+  (`4e5ed845d`), Preferences' refusal sent twice (`acb6be0d8`), Rex
+  Client's settings in German (`b4894189d`, `2acccd116`), Agent
+  Screens' stale release tag (`377f0efd5`), Preferences' pane names
+  (`baa0c0f93`), Doctor's "Try Again" and the Installer's progress
+  lines (`b291d1f79`, `13e14f461`, `474a68229`), the Installer's
+  word catalogs (`474a68229`) and StyledEdit's ruler at 1.25×
+  (`02eab6981`). Five more entries landed in part and say what is
+  left; 22 are open with a file and line in the sweep, and 8 need a
+  failing run or a picture before anyone can tell.
+- ~~**Six P2 entries that had landed and were never closed.**~~ Found
+  by pr-agent-2's sweep of "Not started" against `main` at 17:38 UTC
+  on 2026-12-17, each checked against its commit: dates and times in
+  the person's language and clock, all five stages (`b405f1a39` the
+  last); two intermittent Armada tests (`275955ea1`); Activity
+  Monitor's tabs and inspector in German (`054c32695`, `92ba28ae5`);
+  Japanese and Chinese lines that began with 。 or 、 (`c14cf76ec`; a
+  lone kana at a long name's end is still open); Tracker's move tests
+  under load (`ae0194bd1`); and two apps' tests that needed a network
+  route (`73da122d2`, `0536b90b1`).
+- ~~**Three Olo Doctor faults (P2, P3, P3).**~~ Found already on
+  `main` at 17:35 UTC on 2026-12-17 when the bugs lane was handed
+  them from entries nobody had closed. Doctor tells an NVIDIA driver
+  that is not in use from its package on disk (`8b7c8884b`), says
+  which of kernel and firmware an update brings and asks for a
+  restart only for a kernel (`6d7b55c23`), and its Chinese filters
+  read 建议 and 推荐项, 建議 and 推薦項目 (`963b83e5e`). All three
+  landed between 02:33 and 04:22 UTC that day with fixture tests.
+- ~~**A second request for a cached address waited behind a reader
+  that stopped reading (P3, #56).**~~ The engine's queue cap of 224
+  KiB paused a transfer even while it filled a cache entry, so a
+  second request for the same address waited 10 seconds and fetched
+  the body again, and two of the engine's own waiter tests failed.
+  Engine patch 0013 lets the cache file carry the unread bytes: when
+  the next chunk would pass the cap, the writer is flushed, the
+  stalled reader is fed from the file at its own offset, and newer
+  bytes follow from the queue. A reader finishes from its descriptor
+  after a clear or an eviction, and a response past the entry's limit
+  (32 MiB with Browser's 256 MiB budget) goes back to pausing curl.
+  One test checks every byte through seven endings.
+  `tools/browser/engine-check` runs both engine suites (93 and 108
+  tests) and is a release step now (`9eb2259e4`).
+- ~~**The kit's own move refusals were fragments in English (P3).**~~
+  A kit app that refused a move to an Agent Screen answered "it has
+  no such window", "it can't move one of its windows by itself yet"
+  or "it is part of the desktop here, so it stays whole: move its
+  windows one by one", in English in every language and without the
+  app's name. They are six sentences in all thirteen catalogs that
+  name the app: "StyledEdit couldn't find that window.", "StyledEdit
+  can't move one window on its own. Move all its windows together."
+  (only where a whole move can work), "Tracker stays on this desktop.
+  Move its windows one at a time." (only where the app can move one),
+  "Deskbar stays on this desktop." for an app that can move neither
+  way, and two for a copy or a restart that failed, with the system's
+  error after them. Nothing matches on the sentences, and the caller
+  from v2026.12.17 still shows the reply (`32ac89d68`).
+- ~~**Three tests that failed on a busy host (P3, flaky).**~~ The
+  kit's `an_open_menu_follows_its_window_off_the_commands_socket`
+  read the windows' trees under the socket's one second deadline, and
+  every kit test's windows share its process, so a neighbour's busy
+  looper ran it out (2 of 512 runs). The kit's own tests now give
+  those queries the 60 second hang guard, and live builds keep 1 s
+  and 3 s. Armada's German Manage Hosts test read the dialog after
+  one flush, before it had grown to fit: it waits for the size and
+  reads both labels from one frame. The Guide's swipe test relied on
+  page 16 holding a line wider than a phone, which a rewrap had
+  removed: it adds its own (`aa9f2bbde`).
+- ~~**A refused move to an Agent Screen showed the app's id, and a
+  move that worked was reported as failed (P3).**~~ The notice put
+  "olo.browser" in front of the reason and its headings were English
+  in every language. The reason now stands alone under a translated
+  heading (German "Verschieben fehlgeschlagen", so it fits two
+  lines), and the two reasons that were fragments are sentences in
+  all thirteen catalogs ("Only folder and Find windows can be
+  moved."). A whole-app move lost its success reply: the command
+  listener ran the move itself and replaced the app before the queued
+  answer was written, so the caller fell back to the proxy and said
+  the move had failed. `commands::MoveReply` writes the whole line
+  and closes the socket before the exec, and the app stays if that
+  write fails. Deskbar's Group All Windows and Ungroup All Windows
+  are translated (`9566a95bf`).
+- ~~**A scrolling kit menu showed half a row above Scroll Down
+  (P3).**~~ A menu too tall for its display kept room for whole rows
+  of 20 points, and a separator of 10 left half a row in view above
+  the arrow, which a click could still choose (Armada's Colors on a
+  540 point display). `ScrollEnds` counts whole rows from each end in
+  device pixels, when the menu opens and when the scale changes. The
+  popup keeps its height and what is left over goes to that end's
+  arrow. Drawing, clicks, reveal and the agents' Scroll buttons share
+  the same edges, and a test with a separator on the first page
+  checks both ends (`072323405`).
+- ~~**A submenu opened in the same turn as its menu ran off the
+  display (P2).**~~ Seen on 2026-12-17 in the shortcut pictures: on a
+  1440 × 900 display at 2×, Armada's Colors list opened by key ran
+  off the foot of the display with its last row cut. app_server
+  placed a popup from each parent's committed position, and a parent
+  that had not drawn its first buffer counted as sitting at zero.
+  `popup_parent_origin` (`crates/app_server/src/shell/xdg.rs`) now
+  takes a parent's committed position, else the one the server sent
+  it, else the one it is about to send. The Wayland test asks for the
+  third menu in all three orders (`2bec2e5a1`). A menu opened by the
+  pointer is placed as before, pixel for pixel.
+- ~~**A kit menu test waited out its guard once (P3, flaky).**~~ On
+  2026-12-17 `menu::tests::a_field_asked_to_open_below_hangs_its_menu_under_itself`
+  read an empty menu for its whole 60 second guard. A flush asked for
+  while a view's own handler ran passed over that view's body, drew
+  its canvases as nothing and still said it had drawn, so a menu whose
+  first flush came that way stayed empty for good. Under load 15 of
+  194 runs of the kit's tests failed that way. `flush_now` now answers
+  false and draws nothing while a view of the window is in use, the
+  menu tests read a window as its flush ends (`lint::drawn`), and the
+  same stress passed 192 of 192 (`19981a127`).
+- ~~**Armada stopped hearing its keys after a click (P2).**~~ Found
+  on 2026-12-17 while driving the new shortcuts, and on `main` since
+  their first stage: ⌘N for a file manager, a click on an agent, then
+  ⌘1 did nothing until another click. Armada keeps Files alive when an
+  agent takes its place, and a retained view taken out of its window
+  kept the keyboard: its list still heard Down, and no key reached the
+  window's menus. The window now gives up a focus that no longer
+  reaches its root once the pass has placed its views (`54bacbe7c`,
+  test `focus_detached.rs`). Armada's own order (the keyboard given
+  before the selection changes) is mended with the sidebar's rows in
+  the redesign's first Armada commit, with a test of a real click.
+- ~~**Leftovers from the number formats review (P3).**~~ Two commits
+  on 2026-12-17. Kache's day card and its captions are whole in German
+  and five more languages, "Hit (remote)" no longer reads as a removed
+  hit, and Watchdog's sliders show whole minutes (`7cef35ff8`). The
+  folder window shows its counts, free space and file kinds in the
+  person's language in Tracker, Get Info, Armada's Files pane and the
+  file panels, sorts by the kind it shows, keeps the selected file
+  when the language changes, and the Open panel's Kind column is
+  measured once for each language (`23a7ce059`).
+- ~~**Browser follows Olo's dark look (critical, Ben's request).**~~
+  Browser follows the desktop: a page with its own dark version uses
+  it, and Browser darkens a page that has none. It is on by default.
+  Preferences ▸ Browser ▸ Appearance turns the darkening off and lists
+  the sites left as they are, and Darken This Site in View, More and
+  the page menu changes one site (`eb52b926a`, `d568729c0`,
+  2026-12-17). Five upstream Ladybird fixes are ported, so a page that
+  already paints dark is left alone, and PDFs and print are never
+  darkened. The next publish builds Browser's engine from a checkout
+  with all eleven patches applied. One question is open for Ben on
+  the decisions pin (DARK1): whether Off should also stop a site's own
+  dark version. Profiles and the bookmarks bar are next, each designed
+  by Claude Fable 5.2 at xhigh before any control is built.
+- ~~**Armada's German menus (P3).**~~ "Prüfen …", "Agentendetails …"
+  and "Steuerung übernehmen …" have the space German puts before the
+  ellipsis, and the Agent Screens line is shorter, so it fits beside
+  "Steuerung abgeben" at Armada's default width (`1fef3c1de`). The
+  cut at Rex's smallest width is listed under Not started, and the
+  Files menu's title comes with the shortcuts' second commit.
+- ~~**StyledEdit shows a one-pixel seam at 1.25× and 1.75× (P3).**~~
+  The ruler's wrapper was rounded to whole pixels before layout,
+  which made it one pixel taller than the ruler it holds. It takes
+  the ruler's height now, and a test checks that the ruler meets the
+  editor's frame at every fractional scale (`02eab6981`).
+- ~~**Numbers in the person's language (KIT-THOUSANDS-LOCALE,
+  P3).**~~ Counts, decimals, percentages and file sizes follow the
+  window's language in the kit, Activity Monitor, Tracker, Kache,
+  Doctor and the Watchdog settings, from CLDR 48's tables for the 12
+  languages. A label cut short keeps a figure whole, and a size just
+  under a unit rounds up to the next one ("1,0 MB"). Doctor's English
+  report keeps its digits. A cache limit typed into
+  `kache/config.toml` may use the local decimal mark (`6f27f5b3e`,
+  `6dbe08d0e`).
+- ~~**Browser no longer grows with every reload (P1, Ben's
+  report).**~~ Ten reloads of AP News took one renderer from 609 to
+  1,518 MiB. A frame added while its page closed kept its document,
+  and a message port made after its frame was gone held the old
+  window. Two engine patches destroy the late frames and stop rooting
+  such a port, each with a check page. The same ten reloads now end
+  at 872 MiB, and the engine's next collection takes back most of the
+  rest (`2b62a6389`, `881d95bf7`).
 - ~~**Armada pages, modes and the lock from the keyboard (Ben's map,
   stage 1).**~~ Number keys follow the sidebar from one table, one key
   switches Helm and Project, the Status views have keys, and the lock,

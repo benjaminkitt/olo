@@ -41,26 +41,28 @@ pub fn load(path: &Path, cancel: &Arc<AtomicBool>, send: Send) {
     let page_size = pages[0].render_dimensions();
     let (want, wanted) = mpsc::channel::<usize>();
     let note = format!("PDF document, {n} page{}", if n == 1 { "" } else { "s" });
-    send(Update::Body(Body::Pages { pages: vec![None; n], page_size, note, want, every: false, words: Vec::new(), px: Default::default() }));
+    let px = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    send(Update::Body(Body::Pages { pages: vec![None; n], page_size, note, want, every: false, words: Vec::new(), px: px.clone() }));
 
     let cache = RenderCache::new();
     let settings = InterpreterSettings::default();
-    let render = |i: usize| {
+    let render = |i: usize, pixels: u64| {
         let page = &pages[i];
-        let (_, h) = page.render_dimensions();
-        let k = (PAGE_PX / h.max(1.0)).clamp(0.25, 6.0);
+        let (w, h) = page.render_dimensions();
+        let limit = super::load::MAX_ZOOMABLE as f32 / w.max(h).max(1.0);
+        let k = if pixels == 0 { (PAGE_PX / h.max(1.0)).clamp(0.25, 6.0).min(limit) } else { (pixels as f32 / w.max(h).max(1.0)).min(limit) };
         let pix = hayro::render(page, &cache, &settings, &RenderSettings::default(), &PixmapSettings { x_scale: k, y_scale: k, bg_color: WHITE });
         let size = [pix.width() as usize, pix.height() as usize];
         Arc::new(Bitmap::from_rgba_premultiplied(size, pix.data_as_u8_slice().to_vec()))
     };
     // The first page right away; then whatever the preview asks for.
-    send(Update::Page(0, render(0)));
+    send(Update::Page(0, render(0, 0)));
     loop {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
         match wanted.recv_timeout(Duration::from_millis(200)) {
-            Ok(i) if i < n => send(Update::Page(i, render(i))),
+            Ok(i) if i < n => send(Update::Page(i, render(i, px.load(Ordering::Relaxed)))),
             Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }

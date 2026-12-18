@@ -4,7 +4,357 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-18
+
+### Armada says when pasted files weren’t typed
+
+*04:46* — The terminal for the agent “beta” ended while its file was uploading, so Armada typed nothing. The status line says that first and then names the folder. Its tip shows the full path.
+
+![Armada says when pasted files weren’t typed](2026-12-18/044624-armada-says-when-pasted-files-weren-t-typed.png)
+
+### The row with the keyboard is the deeper band
+
+*04:14* — On a light panel or sidebar, the row chosen with the keyboard is now a step deeper than the row chosen without it, in the look's own hue. Before, on the left, clicking into the list made its chosen row paler, and in the BeOS look the two rows were the same grey. The dark looks keep their bands, except that Nord's row without the keyboard stands further from its ground.
+
+![The row with the keyboard is the deeper band](2026-12-18/041419-the-row-with-the-keyboard-is-the-deeper-band.png)
+
+### A sidebar without icons starts its names at the inset
+
+*04:14* — A sidebar in which no row has an icon, a dot or a check mark no longer keeps an empty space for one. The five sections of Armada's Advanced window, the sections of a Rex host in Preferences and any list of names under headings now start at the sidebar's inset. Before, on the left, the names sat 22 points in and looked like icons that had failed to load. A sidebar with an icon, a dot or a check mark on any row is unchanged.
+
+![A sidebar without icons starts its names at the inset](2026-12-18/041419-a-sidebar-without-icons-starts-its-names-at-the-.png)
+
+### A download's notice keeps Show in Tracker after Browser quits
+
+*03:20* — Notifications now shows a finished download in Tracker itself. The button stays on the notice in History after Browser has quit, and it works after the window that downloaded the file has closed. Before, it did nothing once that window had closed.
+
+![A download's notice keeps Show in Tracker after Browser quits](2026-12-18/032010-a-download-s-notice-keeps-show-in-tracker-after-.png)
+
+### StyledEdit says when a copy wasn’t saved
+
+*01:06* — A name chosen in Save As while StyledEdit was still reading or saving the document was dropped without a word. StyledEdit now shows this alert, and one like it for a name chosen in Export while the document was being read. The alert belongs to the app, so it stays open when the document’s window closes.
+
+![StyledEdit says when a copy wasn’t saved](2026-12-18/010624-stylededit-says-when-a-copy-wasn-t-saved.png)
+
 ## 2026-12-17
+
+### Drag guide from the keyboard
+
+*22:44* — ⌃⌥⌘G shows the drag guide for the focused window without moving it (issue #127). A letter on the guide places the window as it does during a move. Escape, a click, another window taking the keyboard or ⌃⌥⌘G again put the guide away and leave the window where it was.
+
+![Drag guide from the keyboard](2026-12-17/224430-drag-guide-from-the-keyboard.png)
+
+### Token Pool is now Token Manager
+
+*22:39* — The app, its service, its Preferences pane and its Deskbar widget are named Token Manager, and its first menu is Tokens. Notifications sent under the old name are listed under the new one.
+
+![Token Pool is now Token Manager](2026-12-17/223941-token-pool-is-now-token-manager.png)
+
+### Browser says when a site’s change isn’t saved
+
+*22:00* — Darken This Site waited without end when Preferences or another copy of Browser had stopped with the site list locked, and Quit never finished. The change now gives up after a quarter of a second. The page stays as it was and this alert says so. Preferences shows a matching alert when it can’t remove a site.
+
+![Browser says when a site’s change isn’t saved](2026-12-17/220036-browser-says-when-a-site-s-change-isn-t-saved.png)
+
+### StyledEdit says when styles can’t be kept or read
+
+*21:50* — Left: a save on a disk that can’t hold a document’s styles writes nothing and says what to do. Before, it saved the text and dropped the styles without a word. Right: a file whose stored styles are damaged opens as plain text that can’t be changed, with “Styles unreadable” in its status line, so a save can’t replace what is left of them.
+
+![StyledEdit says when styles can’t be kept or read](2026-12-17/215017-stylededit-says-when-styles-can-t-be-kept-or-rea.png)
+
+### Sleep in Deskbar’s Olo menu
+
+*19:40* — Sleep asks the login service to suspend the computer. If the service refuses, Deskbar shows the reason.
+
+![Sleep in Deskbar’s Olo menu](2026-12-17/194011-sleep-in-deskbar-s-olo-menu.png)
+
+### Armada shows the last screen while the live terminal connects
+
+*19:27* — The first frame shows the latest screen Armada received for the agent “beta”. The hollow cursor fills when the live terminal takes the keyboard.
+
+![Armada shows the last screen while the live terminal connects](2026-12-17/192748-armada-shows-beta-while-the-live-terminal-connec.png)
+
+### Armada left the terminal blank between agents
+
+*19:27* — After switching to the agent “beta”, the pane waited for a fresh copy of its terminal. The test host held that reply for 800 ms.
+
+![Armada left the terminal blank between agents](2026-12-17/192748-armada-left-the-terminal-blank-between-agents.png)
+
+### Browser in a horizontal third
+
+*19:15* — The heading, reason, Show details and Try again now fit together. A longer message scrolls from the heading.
+
+![Browser in a horizontal third](2026-12-17/191530-browser-in-a-horizontal-third.png)
+
+### A blank error page in Browser
+
+*19:15* — Moving an open error page into a horizontal third put the heading and both buttons below the window.
+
+![A blank error page in Browser](2026-12-17/191530-a-blank-error-page-in-browser.png)
+
+### Armada keeps its agents in a horizontal third
+
+*19:13* — Before and after, 1280 × 800 tiled in thirds. Main left the agents' list 8 points between the filter, the stopped strip and Providers. The sidebar now has no foot row there: the filter stands under the pages' menu, the strip folds into the filter's menu and the list has 102 points.
+
+![Armada keeps its agents in a horizontal third](2026-12-17/191358-armada-keeps-its-agents-in-a-horizontal-third.png)
+
+### Armada's project menu hangs under its field
+
+*19:13* — Before and after. The picker was a panel with a search field that opened over the sidebar. The location field's menu lists the Helm, then each host's projects with how many agents run and how many need you, then New Project… and Manage Hosts…. Typing a name goes to its row.
+
+![Armada's project menu hangs under its field](2026-12-17/191357-armada-s-project-menu-hangs-under-its-field.png)
+
+### Armada's sidebar is one list under a location field
+
+*19:13* — Before and after. Back, Forward and one field that says where the window is replace the Helm and Project switch and the project picker. The pages, the host's two and the agents are rows of one list with one selection, and New, the filter and its menu share the foot's row.
+
+![Armada's sidebar is one list under a location field](2026-12-17/191356-armada-s-sidebar-is-one-list-under-a-location-fi.png)
+
+### Zoom in Quick Look and save pictures from Armada
+
+*19:07* — Press ⌘+ or ⌘− to zoom, ⌘0 for Actual Size and ⌘9 to fit the window. Save keeps the original picture from Agent Pins or Activity in the host’s folder under Downloads/Olo Agent Armada.
+
+![Zoom in Quick Look and save pictures from Armada](2026-12-17/190706-zoom-in-quick-look-and-save-pictures-from-armada.png)
+
+### Agent Screens names the app that did not answer
+
+*17:12* — Deskbar now suggests retrying the move or reopening StyledEdit. Agents can read no_answer in the JSON report in any language.
+
+![Agent Screens names the app that did not answer](2026-12-17/171256-agent-screens-names-the-app-that-did-not-answer.png)
+
+### A silent app got the wrong move advice
+
+*17:12* — When StyledEdit did not answer, Agent Screens blamed the way the app connected. The German notice gave that explanation in English.
+
+![A silent app got the wrong move advice](2026-12-17/171255-a-silent-app-got-the-wrong-move-advice.png)
+
+### StyledEdit explains how to move its windows
+
+*16:37* — The German notice names StyledEdit and says to move all its windows together.
+
+![StyledEdit explains how to move its windows](2026-12-17/163748-stylededit-explains-how-to-move-its-windows.png)
+
+### The move notice left out the app’s name
+
+*16:37* — The German notice gave the reason in English and didn’t say which app had refused the move.
+
+![The move notice left out the app’s name](2026-12-17/163748-the-move-notice-left-out-the-app-s-name.png)
+
+### Deskbar shows why Browser couldn’t move
+
+*16:01* — The German notice now gives Browser’s reason in full under “Verschieben fehlgeschlagen”.
+
+![Deskbar shows why Browser couldn’t move](2026-12-17/160155-deskbar-shows-why-browser-couldn-t-move.png)
+
+### The move notice repeated Browser’s name
+
+*16:01* — Deskbar put olo.browser before the reason and showed both headings in English.
+
+![The move notice repeated Browser’s name](2026-12-17/160154-the-move-notice-repeated-browser-s-name.png)
+
+### Open Vault sharing from the keyboard in Armada
+
+*16:01* — On the Mac profile, press Option+Command+U, then S. Armada opens View ▸ Actions ▸ Share beside the selected Vault item. Choose a duration or press Escape to leave sharing unchanged.
+
+![Open Vault sharing from the keyboard in Armada](2026-12-17/160134-open-vault-sharing-from-the-keyboard-in-armada.png)
+
+### The Colors menu ends on a whole row
+
+*15:45* — Nord fills the last row. Scroll Down gets the remaining space and reveals Rosé Pine when the menu scrolls.
+
+![The Colors menu ends on a whole row](2026-12-17/154534-the-colors-menu-ends-on-a-whole-row.png)
+
+### Armada showed half of Rosé Pine above Scroll Down
+
+*15:45* — On a 540 pt display the separator near the top of Colors left only 10 pt for a 20 pt choice.
+
+![Armada showed half of Rosé Pine above Scroll Down](2026-12-17/154533-armada-showed-half-of-ros-pine-above-scroll-down.png)
+
+### Armada’s Colors menu fits through Oceanic Next
+
+*15:15* — The server now counts the positions of menus that have yet to draw. The shortcut puts Colors where the pointer opens it.
+
+![Armada’s Colors menu fits through Oceanic Next](2026-12-17/151527-armada-s-colors-menu-fits-through-oceanic-next.png)
+
+### Armada’s Colors shortcut cut off Night Owl Dark
+
+*15:15* — Opening View, Terminal and Colors together put the last choices below the 900 pt display.
+
+![Armada’s Colors shortcut cut off Night Owl Dark](2026-12-17/151524-armada-s-colors-shortcut-cut-off-night-owl-dark.png)
+
+### The chosen sidebar row is the strongest band
+
+*15:06* — A row chosen without the keyboard is a clear band on the sidebar's ground, and the row under the pointer is quieter than it in every look, light and dark. Before, on the left, the row under the pointer was heavier than the chosen row above it. Every Sidebar changes, and with them the rows To-Do, Mail and Agent Screens draw themselves.
+
+![The chosen sidebar row is the strongest band](2026-12-17/150634-the-chosen-sidebar-row-is-the-strongest-band.png)
+
+### Browser keeps both windows open
+
+*15:03* — Move All now stops before closing either window. The message explains that you can move Browser after you close the private window.
+
+![Browser keeps both windows open](2026-12-17/150342-browser-keeps-both-windows-open.png)
+
+### Moving Browser lost a private window
+
+*15:03* — Before the fix, Move All closed both windows here. The ordinary window reopened on the Agent Screen. The private window was lost, even though the notification said the move failed.
+
+![Moving Browser lost a private window](2026-12-17/150342-moving-browser-lost-a-private-window.png)
+
+### Tracker sorts by the file kinds it shows
+
+*13:27* — Bild now comes before Dokument. The footer shows the item count and free space in German.
+
+![Tracker sorts by the file kinds it shows](2026-12-17/132716-tracker-sorts-by-the-file-kinds-it-shows.png)
+
+### Tracker showed English file kinds in German folders
+
+*13:27* — The Kind column mixed English and German. The count and free space stayed in English.
+
+![Tracker showed English file kinds in German folders](2026-12-17/132715-tracker-showed-english-file-kinds-in-german-fold.png)
+
+### Open Effort from the keyboard in Armada
+
+*13:19* — With Mac keys, press ⌥⌘A, then E. Effort opens with the current setting selected. Return applies the highlighted setting. Escape leaves the setting alone.
+
+![Open Effort from the keyboard in Armada](2026-12-17/131905-open-effort-from-the-keyboard-in-armada.png)
+
+### A sidebar and the list under it as one list
+
+*13:09* — A ColumnListView can be bare: no well, on the sidebar's ground, its rows selected and lit under the pointer as the sidebar's rows are. The pages and the agents share one selection, and ↑ and ↓ go from the last page to the first agent and back.
+
+![A sidebar and the list under it as one list](2026-12-17/130953-a-sidebar-and-the-list-under-it-as-one-list.png)
+
+### A sidebar row with a count, a heading with a value
+
+*13:09* — The kit's Sidebar draws a count in a disc at a row's right, amber for faults that stand and slate for what is new, and a heading's value on the heading's line. A count's tip says what it counts, and agents read that as the row's value. Built for Agent Armada's new sidebar; crates/kit/examples/sidebar.rs shows it.
+
+![A sidebar row with a count, a heading with a value](2026-12-17/130953-a-sidebar-row-with-a-count-a-heading-with-a-valu.png)
+
+### Dark pages in Browser Preferences
+
+*12:54* — Appearance lists the sites Browser leaves alone. Remove the selected site to darken its light pages again. Turning off automatic darkening keeps the list and lets sites with a dark version continue to follow the desktop.
+
+![Dark pages in Browser Preferences](2026-12-17/125458-dark-pages-in-browser-preferences.png)
+
+### Browser darkens the article
+
+*12:54* — Browser now darkens light pages on a dark desktop. Uncheck Darken This Site in View to restore the original colours in every tab on this host.
+
+![Browser darkens the article](2026-12-17/125457-browser-darkens-the-article.png)
+
+### Browser before automatic darkening
+
+*12:54* — The desktop is dark, but this article has no dark version. Browser used to show it on cream paper.
+
+![Browser before automatic darkening](2026-12-17/125457-browser-before-automatic-darkening.png)
+
+### Kache shows the full time saved
+
+*12:53* — A shorter German label leaves room for the value. In a narrow card, Kache puts each value below its label.
+
+![Kache shows the full time saved](2026-12-17/125352-kache-shows-the-full-time-saved.png)
+
+### Kache cut the time saved in German
+
+*12:53* — The longest label in the day card left too little room for the minutes.
+
+![Kache cut the time saved in German](2026-12-17/125352-kache-cut-the-time-saved-in-german.png)
+
+### A field of several says how many are on
+
+*12:09* — Where the names of the chosen don’t fit, the field says “4 of 6” and keeps the names for its tip. Its menu has All Leads and No Leads above the choices and stays open while its checks are turned.
+
+![A field of several says how many are on](2026-12-17/120918-a-field-of-several-says-how-many-are-on.png)
+
+### A menu field that opens under itself
+
+*12:09* — The kit’s fields example. A field asked to open below hangs its menu from its bottom edge, with each host as a heading over its projects and the current choice checked and lit. The closed field says “olo on harbor” where the menu says “olo”.
+
+![A menu field that opens under itself](2026-12-17/120917-a-menu-field-that-opens-under-itself.png)
+
+### Preferences’ Quotas menu stays open
+
+*12:09* — Before, on the left, the menu was narrower than its field and closed on every choice, so three quotas took three trips to it. After, on the right, the menu is as wide as the field and stays open while its checks are turned. Here 5-hour and Weekly were turned off in one visit, and the field behind already says Weekly Fable.
+
+![Preferences’ Quotas menu stays open](2026-12-17/120916-preferences-quotas-menu-stays-open.png)
+
+### The StyledEdit ruler meets the editor frame
+
+*12:05* — The ruler and its container share an edge at 1.25× and 1.75×. The first line of text moves up one device pixel.
+
+![The StyledEdit ruler meets the editor frame](2026-12-17/120546-the-stylededit-ruler-meets-the-editor-frame.png)
+
+### A gap below the StyledEdit ruler
+
+*12:05* — At 1.75×, one row of panel background separates the ruler from the editor frame.
+
+![A gap below the StyledEdit ruler](2026-12-17/120546-a-gap-below-the-stylededit-ruler.png)
+
+### Choose which displays have a Deskbar
+
+*11:28* — Preferences ▸ Deskbar ▸ Layout has a Displays menu under the position: Every display, or Main display only.
+
+![Choose which displays have a Deskbar](2026-12-17/112850-choose-which-displays-have-a-deskbar.png)
+
+### Deskbar on the main display only
+
+*11:28* — Two displays with Main display only chosen. The second has no Deskbar, so its windows get the whole screen, and the main display's bar lists Viewer under that display's workspace.
+
+![Deskbar on the main display only](2026-12-17/112849-deskbar-on-the-main-display-only.png)
+
+### Doctor shows file limits in German
+
+*11:26* — Doctor shows 524.288 and 1.048.576 in the German window. Its English text report still uses commas.
+
+![Doctor shows file limits in German](2026-12-17/112627-doctor-shows-file-limits-in-german.png)
+
+### Doctor used English commas in German
+
+*11:26* — The file limit read 524,288 in the German window. The checks below also used commas to group thousands.
+
+![Doctor used English commas in German](2026-12-17/112627-doctor-used-english-commas-in-german.png)
+
+### Viewer copies a picture to the clipboard
+
+*11:04* — Edit ▸ Copy Picture puts a full-size PNG on the clipboard, including unsaved edits. Select a word in the picture and the same shortcut copies the text.
+
+![Viewer copies a picture to the clipboard](2026-12-17/110415-viewer-copies-a-picture-to-the-clipboard.png)
+
+### Counts and lock buttons in the kit
+
+*11:02* — The kit’s counts example shows a count beside a name, in a segment, in a menu field, on an icon and on a tab. The lock button is square: 24 points beside regular buttons and 20 beside small ones.
+
+![Counts and lock buttons in the kit](2026-12-17/110257-counts-and-lock-buttons-in-the-kit.png)
+
+### Deskbar’s bell count, before and after
+
+*11:02* — The top row is before and the bottom row after, in light and dark at 2×. The count is a circle at every scale, its figure sits in the middle, and a count of two figures has the same room at its ends as one figure has.
+
+![Deskbar’s bell count, before and after](2026-12-17/110256-deskbar-s-bell-count-before-and-after.png)
+
+### Armada’s counts in one disc
+
+*11:02* — Every count beside a name is a 13-point disc with the same room over its figures as under them at every scale. The figures are centred by their ink, so the “1” beside Agent Pins sits in the middle.
+
+![Armada’s counts in one disc](2026-12-17/110255-armada-s-counts-in-one-disc.png)
+
+### Armada’s counts before one disc
+
+*11:02* — The sidebar drew its counts in a 15-point disc. A tab’s count was 13 points, a segment’s 14 and the Helm’s Leads menu’s 16. At 2× the “1” beside Agent Pins sat a pixel and a half left of the middle of its disc.
+
+![Armada’s counts before one disc](2026-12-17/110254-armada-s-counts-before-one-disc.png)
+
+### Activity Monitor uses German number formats
+
+*10:52* — The same display now shows 1.902 dropped frames and 16,7 ms per frame.
+
+![Activity Monitor uses German number formats](2026-12-17/105256-activity-monitor-uses-german-number-formats.png)
+
+### Activity Monitor before local number formats
+
+*10:52* — The German Displays tab used a comma in the count of dropped frames and a point in the frame times.
+
+![Activity Monitor before local number formats](2026-12-17/105255-activity-monitor-before-local-number-formats.png)
 
 ### Minimized windows stay in the bundle
 

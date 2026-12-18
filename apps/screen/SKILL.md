@@ -397,12 +397,25 @@ olo-screen give agent                          # every window on the screen
 olo-screen give agent --window 4 --workspace 2 # one, onto their workspace 2
 ```
 
-It answers JSON: `went` (each program and its windows' new ids on their
-display) and `stayed` (with why). Stopping a screen sends their own
-windows back by itself; what you started there and gave them stays
-theirs. `olo-screen take NAME --window ID` moves the person's windows
-onto a screen: only when they ask you to, never on your own (they're
-their windows).
+Use `olo-screen take NAME --window ID` to move a window onto your screen
+only when the person asks you to. Stopping a screen returns their own
+windows automatically. Windows you started there and gave them stay
+on their display.
+
+Both `take` and `give` return JSON. Read `went` for the programs and
+their new window ids. Each entry in `stayed` has `window`, `app_id` and
+`why`. Show `why` as written. It can be in the person's language.
+Use `code` to identify a reason supplied by Agent Screens. An app,
+proxy or system error with its own text has no `code`.
+
+- `not_through_olo` means the program connected directly or no Olo proxy has its connection.
+- `no_answer` means the app didn't answer and no proxy has its connection.
+- `proxy_silent` means the proxy didn't answer the move request.
+- `unknown_program` means the window has no known process id.
+- `no_reason` means the app refused without an explanation.
+- `one_window` means the proxy lacks the surface id needed to move that window alone.
+- `old_proxy` means the proxy only supports moving the whole program.
+- `not_arrived` means no window appeared within 15 seconds. The program is in `went` and the entry in `stayed` has `window` 0. Check `windows` on the destination before retrying.
 
 ## When the person takes control
 

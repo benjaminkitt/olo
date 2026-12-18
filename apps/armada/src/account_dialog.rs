@@ -108,7 +108,7 @@ pub(super) fn review(p: Preview, account: Option<String>, visit: u64, to: olo_ki
             for conflict in &a.conflicts {
                 reasons.push(tr(match conflict {
                     Conflict::Pin => { pin = Some((a.tree.clone(), a.handle.clone())); "Pinned account" }
-                    Conflict::OptOut => "Pool disabled for this agent",
+                    Conflict::OptOut => "Token Manager is off for this agent",
                     Conflict::Override => "Check program settings and API keys",
                     Conflict::Unconfirmed => "Verify the current session",
                 }));

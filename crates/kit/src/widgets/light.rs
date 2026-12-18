@@ -3,8 +3,8 @@
 //! host), in the look's own colours: on, waiting, down (something went
 //! wrong: a square, its shape its own) and off (nothing wrong: not in
 //! use). And three quarters of a ring in its place for a thing being done
-//! now. Rex's windows had them first; the Token
-//! Pool's Hosts window is the second app to (2026-11-23), so they are
+//! now. Rex's windows had them first; Token
+//! Manager's Hosts window is the second app to (2026-11-23), so they are
 //! the kit's.
 
 use olo_interface::{Element, Hsla, IntoElement as _, Styled as _, canvas, px};

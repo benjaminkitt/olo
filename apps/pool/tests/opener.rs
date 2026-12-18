@@ -1,4 +1,4 @@
-//! Token Pool as a separate Antigravity sign-in's `xdg-open` (agy opens
+//! Token Manager as a separate Antigravity sign-in's `xdg-open` (agy opens
 //! its sign-in page with it: `olo_token_pool::import::prepare_sign_in`):
 //! the built program, started by that name from the sign-in (agy's home
 //! and XDG directories the sign-in's own), opens a web page as the person
@@ -27,7 +27,7 @@ fn env_in(file: &Path) -> HashMap<String, String> {
     std::fs::read(file).unwrap().split(|b| *b == 0).filter_map(|kv| std::str::from_utf8(kv).ok()?.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned()))).collect()
 }
 
-/// The person, a sign-in's directory with Token Pool as its `xdg-open`,
+/// The person, a sign-in's directory with Token Manager as its `xdg-open`,
 /// and a browser of the person's that writes down what it opened.
 struct Fixture {
     _scratch: tempfile::TempDir,
@@ -59,7 +59,7 @@ fn fixture(name: &str) -> Fixture {
     .unwrap();
     std::fs::write(person.join(".config/olo/default-apps.list"), "[Default Applications]\nx-scheme-handler/https=olo-test-browser.desktop;\nx-scheme-handler/http=olo-test-browser.desktop;\n")
         .unwrap();
-    // The sign-in's directory, Token Pool its `xdg-open`.
+    // The sign-in's directory, Token Manager its `xdg-open`.
     let signin = root.join("run/olo-pool-signin-test");
     std::fs::create_dir_all(signin.join("bin")).unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_olo-pool"), signin.join("bin/xdg-open")).unwrap();
@@ -80,7 +80,7 @@ fn fixture(name: &str) -> Fixture {
 }
 
 impl Fixture {
-    /// Token Pool started as agy starts its `xdg-open`: by that name, in
+    /// Token Manager started as agy starts its `xdg-open`: by that name, in
     /// the sign-in's environment (`carrier`: what it was given, if
     /// anything), with `args`: how it ended, and what it said.
     fn open(&self, carrier: Option<&str>, args: &[&str]) -> (ExitStatus, String) {
@@ -124,7 +124,7 @@ impl Fixture {
             }
             if Instant::now() > end {
                 let _ = child.kill();
-                panic!("Token Pool as xdg-open didn't end within 20 s");
+                panic!("Token Manager as xdg-open didn't end within 20 s");
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -174,16 +174,16 @@ fn nothing_but_a_web_page_and_only_for_a_sign_in() {
     let refused = |carrier: Option<&str>, args: &[&str], why: &str| {
         let (status, said) = f.open(carrier, args);
         assert_eq!(status.code(), Some(1), "{args:?}: {said}");
-        assert_eq!(said.trim_end(), format!("xdg-open (Token Pool’s): {why}"), "{args:?}");
+        assert_eq!(said.trim_end(), format!("xdg-open (Token Manager’s): {why}"), "{args:?}");
     };
     refused(Some(&f.carrier), &["file:///etc/passwd"], "only a web page (http or https) is opened, not a file: address");
     refused(Some(&f.carrier), &["javascript:alert(1)"], "only a web page (http or https) is opened, not a javascript: address");
     refused(Some(&f.carrier), &["--version"], "only a web page (http or https) is opened, not something else");
     refused(Some(&f.carrier), &["https://?state=s3cret"], "only a web page (http or https) is opened, not something else");
     // Not a sign-in's (nothing of the person's to give back), or not
-    // Token Pool's: refused, even a web page.
-    refused(None, &["https://example.com/"], "only the page a sign-in in Token Pool asks for is opened");
-    refused(Some(r#"{"PATH":"/usr/bin"}"#), &["https://example.com/"], "OLO_POOL_OPENER_ENV isn’t what Token Pool gave");
+    // Token Manager's: refused, even a web page.
+    refused(None, &["https://example.com/"], "only the page a sign-in in Token Manager asks for is opened");
+    refused(Some(r#"{"PATH":"/usr/bin"}"#), &["https://example.com/"], "OLO_POOL_OPENER_ENV isn’t what Token Manager gave");
     // A web page beside something else: none of them.
     refused(Some(&f.carrier), &["https://example.com/", "file:///etc/passwd"], "only a web page (http or https) is opened, not a file: address");
     // Nothing the URL parser makes a host of (a path's first part, after
@@ -196,8 +196,8 @@ fn nothing_but_a_web_page_and_only_for_a_sign_in() {
     let bytes = std::ffi::OsString::from_vec(b"https://accounts.google.com/o/oauth2/auth?state=s3cret&login_hint=sam\xff".to_vec());
     let (status, said) = f.open_os(Some(&f.carrier), std::slice::from_ref(&bytes));
     assert_eq!(status.code(), Some(1), "{said}");
-    assert_eq!(said.trim_end(), "xdg-open (Token Pool’s): only a web page (http or https) is opened, not something that isn’t text");
+    assert_eq!(said.trim_end(), "xdg-open (Token Manager’s): only a web page (http or https) is opened, not something that isn’t text");
     let (status, said) = f.open_os(None, &[bytes]);
-    assert_eq!((status.code(), said.trim_end()), (Some(1), "xdg-open (Token Pool’s): only the page a sign-in in Token Pool asks for is opened"));
+    assert_eq!((status.code(), said.trim_end()), (Some(1), "xdg-open (Token Manager’s): only the page a sign-in in Token Manager asks for is opened"));
     assert!(!f.opened.with_extension("env").exists(), "something was opened");
 }

@@ -6,7 +6,7 @@
 //! (Ben, 2026-12-01: "everything should be in there organized with a
 //! left sidebar and horizontal tabs … a consistent design pattern and
 //! look/feel across all the olo apps"). A pane lists its [`Section`]s
-//! in the kit's `Sidebar` or, for short lists like Token Pool's, in tabs.
+//! in the kit's `Sidebar` or, for short lists like Token Manager's, in tabs.
 //! Each [`Page`] is one of the app's own, or a page the desktop's panel
 //! already has (Notifications, Default Apps, an account's tab of
 //! Integrations, an assistant's box of AI), the same settings shown
@@ -124,7 +124,7 @@ pub enum Page {
     Ai(&'static [ai::Part]),
     /// Each Security tab owns its own Defaults and Revert.
     Security(security::Tab),
-    /// The widget editor in Deskbar and Token Pool.
+    /// The widget editor in Deskbar and Token Manager.
     DeskbarWidgets,
     /// The Passwords app's settings.
     Passwords,
@@ -168,7 +168,7 @@ impl Page {
             // window is one width.)
             Page::Tracker => (Panel::DefaultApps.size().0, 222),
             Page::Browser(crate::browser::Page::Permissions) => (490, 338),
-            Page::Browser(crate::browser::Page::Tabs) => (490, 414),
+            Page::Browser(crate::browser::Page::Appearance | crate::browser::Page::Tabs) => (490, 414),
             Page::Browser(_) => (490, 290),
             Page::Chrome => (Panel::DefaultApps.size().0, 222),
             Page::Updates => (360, 80),
@@ -370,6 +370,7 @@ impl Panel {
         use crate::browser::Page as BrowserPage;
         const BROWSER: &[Section] = &[
             section("General", "browser", Page::Browser(BrowserPage::General)),
+            section("Appearance", "appearance", Page::Browser(BrowserPage::Appearance)),
             section("Tabs and Memory", "memory", Page::Browser(BrowserPage::Tabs)),
             section("Privacy", "security", Page::Browser(BrowserPage::Privacy)),
             section("Site Permissions", "internet", Page::Browser(BrowserPage::Permissions)),
@@ -531,7 +532,7 @@ impl Panel {
             // (The apps' panes by other names.)
             "rex-client" | "olo-rex" => Some(Panel::Rex),
             "styledit" | "styledediting" | "styled_edit" => Some(Panel::StyledEdit),
-            "token-pool" | "tokens" => Some(Panel::Pool),
+            "token-manager" | "token-pool" | "tokens" => Some(Panel::Pool),
             "agent-screens" | "screen-viewer" => Some(Panel::Screens),
             "olo-doctor" => Some(Panel::Doctor),
             "olo-updates" | "os-updates" => Some(Panel::Updates),
@@ -640,7 +641,7 @@ impl Panel {
             Panel::Mail => "Mail",
             Panel::Updates => "OS Updates",
             Panel::Passwords => "Passwords",
-            Panel::Pool => "Token Pool",
+            Panel::Pool => "Token Manager",
             Panel::Screens => "Agent Screens",
             Panel::StyledEdit => "StyledEdit",
             Panel::Telegram => "Telegram",
@@ -902,6 +903,7 @@ impl Panel {
                 }
                 settings.deskbar.unread_dots = from.deskbar.unread_dots;
                 settings.deskbar.others_collapsed = from.deskbar.others_collapsed;
+                settings.deskbar.main_display_only = from.deskbar.main_display_only;
             }
             Panel::Power => {
                 let p = &mut settings.power;
@@ -1246,6 +1248,7 @@ mod tests {
         edited.deskbar.widgets.push(Widget::new(7, Measure::WorkspacePager));
         edited.deskbar.running_group = true;
         edited.deskbar.place = Some(Spot::BottomLeft);
+        edited.deskbar.main_display_only = true;
         edited.deskbar.unread_dots = false;
         let mut now = edited.clone();
         let defaults = Settings::default();
@@ -1253,6 +1256,7 @@ mod tests {
         widgets.reset(&mut now, &defaults, true);
         assert!(now.deskbar.widgets.is_empty() && !now.deskbar.running_group);
         assert_eq!(now.deskbar.spot(), Spot::BottomLeft);
+        assert!(now.deskbar.main_display_only);
         assert!(!now.deskbar.unread_dots);
         widgets.reset(&mut now, &edited, false);
         assert_eq!(now.deskbar, edited.deskbar);
@@ -1261,6 +1265,9 @@ mod tests {
         assert!(now.deskbar.unread_dots);
         assert_eq!(now.deskbar.widgets, edited.deskbar.widgets);
         assert!(now.deskbar.running_group);
+        assert!(!now.deskbar.main_display_only);
+        Page::Whole(Panel::Deskbar).reset(&mut now, &edited, false);
+        assert_eq!(now.deskbar, edited.deskbar);
     }
 
     #[test]
@@ -1518,7 +1525,7 @@ mod tests {
         // No panel or pane is wider than the smallest screen has room for
         // beside Deskbar, but one that can be laid out narrower: it would
         // scroll across there. (AI's three columns were 1100 points, six
-        // too many; with a sidebar beside them, in Token Pool's pane, 1276.)
+        // too many; with a sidebar beside them, in Token Manager's pane, 1276.)
         for pane in Panel::every().chain([Panel::AirPods]) {
             assert!(pane.design().0 <= olo_kit::screen_room_across() || pane.narrowest().is_some(), "{pane:?}: {} across", pane.design().0);
         }

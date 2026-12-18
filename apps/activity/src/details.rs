@@ -69,7 +69,7 @@ pub struct Details {
     pub limits: Vec<Limit>,
     /// The cores it may run on.
     pub affinity: Option<Vec<usize>>,
-    pub oom_score: Option<i32>,
+    pub oom_score: Option<u32>,
     pub oom_adjust: Option<i32>,
     /// Its scheduling policy (Normal, Batch, Idle, FIFO, Round-robin).
     pub policy: String,

@@ -65,6 +65,8 @@ live_helpers = {
     "apps/armada/src/host_setup.rs": [("olo-armadad", "olo-armadad")],
     "apps/camera/tests/capture.rs": [("app_server", "olo-app-server"), ("olo-fakesound", "olo-fakesound")],
     "apps/deskbar/src/glances/provider_test.rs": [("olo-weather", "olo-weather"), ("olo-rex-client", "olo-rex-glance")],
+    "apps/deskbar/src/power_test.rs": [("olo-bus", "olo-bus")],
+    "apps/deskbar/tests/main_display.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus"), ("olo-deskcalc", "olo-deskcalc")],
     "apps/deskbar/src/return_test.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/greeter/tests/main_display.rs": [("app_server", "olo-app-server")],
     "apps/passwords/src/access_test.rs": [("olo-bus", "olo-bus")],

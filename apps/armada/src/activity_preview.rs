@@ -36,7 +36,7 @@ use olo_kit::{
 use olo_theme::ThemeMode;
 use sha2::Digest as _;
 
-use crate::pin_pictures::{self, Decoded, Failure, PictureWindow, RESIZE_REST};
+use crate::pin_pictures::{self, Decoded, Failure, RESIZE_REST};
 use crate::transport::ArmadaConn;
 use crate::{ArmadaApp, Msg, armada_empty_well_for, status_mark_el};
 
@@ -217,8 +217,7 @@ pub enum PreviewMsg {
     PictureFetched(Option<Weak<ArmadaConn>>, (String, String), Result<FetchedPicture, Failure>),
     PictureRested((String, String), (u32, u32)),
     PictureMade((String, String), (u32, u32), Result<Arc<RenderImage>, String>),
-    OpenPicture((String, String), String),
-    PictureDecoded(String, Result<Arc<Decoded>, String>),
+    OpenPicture((String, String), Arc<Delivery>),
     JobFetched(Weak<ArmadaConn>, String, Result<Box<JobRecord>, String>),
     JobLog(Weak<ArmadaConn>, (String, u8, Option<i64>), Result<JobLogTail, String>),
 }
@@ -232,7 +231,6 @@ impl std::fmt::Debug for PreviewMsg {
             Self::PictureRested(key, sz) => f.debug_tuple("PictureRested").field(key).field(sz).finish(),
             Self::PictureMade(key, sz, _) => f.debug_tuple("PictureMade").field(key).field(sz).finish(),
             Self::OpenPicture(key, name) => f.debug_tuple("OpenPicture").field(key).field(name).finish(),
-            Self::PictureDecoded(name, _) => f.debug_tuple("PictureDecoded").field(name).finish(),
             Self::JobFetched(_, id, _) => f.debug_tuple("JobFetched").field(id).finish(),
             Self::JobLog(_, key, _) => f.debug_tuple("JobLog").field(key).finish(),
         }
@@ -482,16 +480,9 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             }
-            PreviewMsg::OpenPicture(key, title) => {
+            PreviewMsg::OpenPicture(key, file) => {
                 let Some(bytes) = self.activity.preview.pictures.get(&key).and_then(|p| p.bytes.clone()) else { return };
-                cx.work(move || decode_picture(&bytes).map(Arc::new), move |res| Msg::Activity(crate::activity_tab::ActivityMsg::Preview(PreviewMsg::PictureDecoded(title, res))));
-            }
-            PreviewMsg::PictureDecoded(title, Ok(decoded)) => {
-                PictureWindow::open(decoded, title);
-            }
-            PreviewMsg::PictureDecoded(_, Err(why)) => {
-                self.toast = Some((why, true));
-                cx.invalidate();
+                self.open_activity_picture(file, move || decode_picture(&bytes), cx);
             }
             PreviewMsg::JobFetched(weak, id, got) => {
                 if same_conn(&weak) {
@@ -846,11 +837,11 @@ impl ArmadaApp {
                 .inset_0();
                 let mut box_el = div().relative().w(px(w)).h(px(h)).flex_shrink_0().child(face);
                 if ready {
-                    let (open_key, title) = (key.clone(), file.name.clone());
+                    let (open_key, file) = (key.clone(), Arc::new(file.clone()));
                     box_el = box_el.cursor(olo_kit::CursorStyle::PointingHand).on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this: &mut Self, _: &MouseDownEvent, cx| {
-                            this.activity_preview_message(PreviewMsg::OpenPicture(open_key.clone(), title.clone()), cx);
+                            this.activity_preview_message(PreviewMsg::OpenPicture(open_key.clone(), file.clone()), cx);
                         }),
                     );
                 }

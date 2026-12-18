@@ -113,25 +113,58 @@ impl std::fmt::Display for Found {
 fn program() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        // SAFETY: said before the display thread (which reads it) starts;
-        // tests that lint are the only ones that start it.
-        unsafe { std::env::set_var("OLO_HEADLESS", "1") };
-        // In the language `$OLO_LANGUAGE` names (English unless): German's
-        // longer words checked against every window, as the person sees
-        // them. (Not started here, a lint run "in German" checked English.)
-        olo_kit_base::words::start("");
-        let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("lint-app".into())
-            .spawn(move || {
-                olo_interface::run("olo.lint", |_| {
-                    olo_interface::stay_resident();
-                    let _ = tx.send(());
-                })
-            })
-            .expect("a thread");
-        let _ = rx.recv_timeout(Duration::from_secs(20));
+        let _ = start(true, |_| {});
     });
+}
+
+/// Starts the headless program and returns a receiver that hears when
+/// the program has ended. A `resident` program stays with no window
+/// open, as the lint needs between its windows. `startup` runs on the
+/// app's looper before this returns.
+fn start(resident: bool, startup: impl FnOnce(&mut crate::AppCx) + Send + 'static) -> mpsc::Receiver<()> {
+    // SAFETY: said before the display thread (which reads it) starts;
+    // tests that lint are the only ones that start it.
+    unsafe { std::env::set_var("OLO_HEADLESS", "1") };
+    // In the language `$OLO_LANGUAGE` names (English unless): German's
+    // longer words checked against every window, as the person sees
+    // them. (Not started here, a lint run "in German" checked English.)
+    olo_kit_base::words::start("");
+    let (tx, rx) = mpsc::channel();
+    let (ended_tx, ended) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("lint-app".into())
+        .spawn(move || {
+            olo_interface::run("olo.lint", move |app| {
+                if resident {
+                    olo_interface::stay_resident();
+                }
+                startup(app);
+                let _ = tx.send(());
+            });
+            let _ = ended_tx.send(());
+        })
+        .expect("a thread");
+    let _ = rx.recv_timeout(Duration::from_secs(20));
+    ended
+}
+
+/// Starts a headless program that ends when its last window closes, as
+/// an app does, for a test of what an app does then. The receiver
+/// returned hears when the program has ended. A program runs once in a
+/// process and the lint's own stays with no window open, so a test that
+/// calls this runs in a process of its own.
+///
+/// `startup` runs on the app's looper as an app's own does in
+/// [`run`](crate::run), with the app's message path set up: what the
+/// test's windows and workers send through [`proxy`](crate::proxy)
+/// reaches the handler `startup` gives
+/// [`message_handler`](crate::message_handler). The lint's own program
+/// has no such path, and a message sent there is dropped.
+pub fn program_that_ends(startup: impl FnOnce(&mut crate::AppCx) + Send + 'static) -> mpsc::Receiver<()> {
+    start(false, |app| {
+        crate::app::carry_messages(app);
+        startup(app);
+    })
 }
 
 static ONE: Mutex<()> = Mutex::new(());
@@ -163,6 +196,25 @@ pub(crate) fn on<V: View, R: Send + 'static>(window: &WindowHandle<V>, f: impl F
     rx.recv_timeout(WAIT).ok()
 }
 
+/// What `read` finds in the window once it has drawn what changed. `read`
+/// runs on the window's looper as its flush ends (`flush_then`), the
+/// first frame included: before that a window has nothing agents can
+/// read, nothing a click can land on and nothing with the keyboard. For
+/// a test that reads what a window drew, or sends it a click or a key,
+/// after something else it sent: one answer, with no asking again.
+pub fn drawn<V: View, R: Send + 'static>(window: &WindowHandle<V>, read: impl FnOnce(&mut WindowCx) -> R + Send + 'static) -> R {
+    let (tx, rx) = mpsc::channel();
+    window.with(move |cx| {
+        cx.flush_then(move |cx| {
+            let _ = tx.send(read(cx));
+        });
+    });
+    rx.recv_timeout(DRAWN_GUARD).expect("hit the hang guard waiting for the window to draw")
+}
+
+/// Ends a test whose window never draws; no test waits this long.
+pub const DRAWN_GUARD: Duration = Duration::from_secs(60);
+
 /// Waits until `done` says so of the window (asked on its looper, a few
 /// milliseconds apart); whether it did in time.
 fn until<V: View>(window: &WindowHandle<V>, done: impl Fn(&mut WindowCx) -> bool + Send + Sync + Clone + 'static) -> bool {
@@ -180,7 +232,7 @@ fn until<V: View>(window: &WindowHandle<V>, done: impl Fn(&mut WindowCx) -> bool
 /// The window drawn at the size it has come to rest at: one that sizes
 /// itself to what it shows asks for that size and is given it, a turn
 /// or two later.
-fn settle<V: View>(window: &WindowHandle<V>) {
+pub fn settle<V: View>(window: &WindowHandle<V>) {
     // Laid out at a size that stays, and nothing it asked for still to
     // come: a window that fits what it shows asks for a size once its
     // content says how tall it is (on the looper, before the next `on`),

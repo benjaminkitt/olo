@@ -48,6 +48,7 @@ type Refusing = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 #[derive(Default)]
 struct Hooks {
     save: Option<Save>,
+    omit_args: bool,
     private: Option<Arc<Private>>,
     check: Option<Arc<Check>>,
     due: Option<Due>,
@@ -109,6 +110,13 @@ pub fn on_upgrade(save: impl Fn(Vec<String>) -> Option<String> + Send + Sync + '
     hooks().lock().unwrap_or_else(|e| e.into_inner()).save = Some(Arc::new(save));
 }
 
+/// Leave the launch arguments out when the kit re-executes this app.
+/// Use this with [`on_upgrade`] when replaying an old request could open
+/// a document in the wrong account. A fresh launch still gets its arguments.
+pub fn omit_args_on_restart() {
+    hooks().lock().unwrap_or_else(|e| e.into_inner()).omit_args = true;
+}
+
 /// A new version of the app's binary is installed and the app will
 /// become it once it isn't busy ([`upgrade_waits_while`]): finish what is
 /// under way and take on nothing new (a server stops accepting).
@@ -135,12 +143,33 @@ pub struct WindowMove {
     pub gone: Box<dyn FnOnce() + Send>,
 }
 
+impl WindowMove {
+    /// The window was gone by the time the app looked for it.
+    pub fn missing_window() -> String {
+        crate::tr!("{} couldn’t find that window.", app_name())
+    }
+}
+
+fn app_name() -> crate::SharedString {
+    crate::words::of_text(&crate::app_menu::app_name())
+}
+
+fn with_error(mut reason: String, error: std::io::Error) -> String {
+    let detail = error.to_string();
+    let detail = detail.trim();
+    if !detail.is_empty() {
+        reason.push(' ');
+        reason.push_str(detail);
+    }
+    reason
+}
+
 /// How the app moves one of its windows to another display (an agent
 /// screen's) while it keeps the others: what a copy of it there needs to
 /// open the window whose surface is given ([`WindowMove`]), or why that
 /// one can't go. Asked on the agents' thread (it may wait for a window's
-/// answer, never from a looper). Without it, only an app with one
-/// window can move (all of it).
+/// answer, never from a looper). Without it, an app can only move
+/// all its windows together.
 pub fn on_move_window(f: impl Fn(u32) -> Result<WindowMove, String> + Send + Sync + 'static) {
     hooks().lock().unwrap_or_else(|e| e.into_inner()).move_window = Some(Arc::new(f));
 }
@@ -155,7 +184,7 @@ pub fn refuse_moves_while(why: impl Fn() -> Option<String> + Send + Sync + 'stat
 /// Go to another display (`commands`' `move`): one window, by a copy of
 /// the app there, or the whole app, re-executed there with its state.
 /// (On the agents' thread: the windows are asked, and waited for.)
-pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: std::sync::mpsc::Sender<olo_kit_base::moving::Moved>) {
+pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::commands::MoveReply) {
     use olo_kit_base::moving::{self, Moved};
     let env = moving::env_for(&to, |k| std::env::var(k).ok());
     let (move_window, refusing) = {
@@ -172,7 +201,7 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: std::sync::mpsc::
         olo_interface::ask_windows(Duration::from_secs(1), |cx| (!cx.window_state::<crate::review::NotReviewed>().0 || cx.is_shell_surface()).then(|| (cx.surface_id(), cx.is_shell_surface())));
     let window = to.surface.filter(|s| windows.iter().any(|(id, _)| *id == Some(*s)));
     if to.surface.is_some() && window.is_none() {
-        let _ = reply.send(Moved::failed("it has no such window"));
+        let _ = reply.send(Moved::failed(WindowMove::missing_window()));
         return;
     }
     let shell = windows.iter().any(|(_, shell)| *shell);
@@ -183,13 +212,17 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: std::sync::mpsc::
     // here). One with no such copy that Deskbar lists (Mail) moves whole,
     // as any other app: kept whole, it couldn't move at all.
     let stays = shell || (olo_interface::is_resident() && (crate::roster::is_background() || move_window.is_some()));
+    if stays && move_window.is_none() {
+        let _ = reply.send(Moved::failed(crate::tr!("{} stays on this desktop.", app_name())));
+        return;
+    }
     if let Some(surface) = window
         && (others > 0 || stays)
     {
         // One of several: a copy there opens it.
         let made = match &move_window {
             Some(f) => f(surface),
-            None => Err("it can't move one of its windows by itself yet".into()),
+            None => Err(crate::tr!("{} can’t move one window on its own. Move all its windows together.", app_name())),
         };
         let made = match made {
             Ok(m) => m,
@@ -204,13 +237,13 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: std::sync::mpsc::
                 let _ = reply.send(Moved { ok: true, error: None, pid: Some(pid) });
             }
             Err(e) => {
-                let _ = reply.send(Moved::failed(format!("a copy of it couldn't be started there: {e}")));
+                let _ = reply.send(Moved::failed(with_error(crate::tr!("A copy of {} couldn’t start on the other screen.", app_name()), e)));
             }
         }
         return;
     }
     if stays {
-        let _ = reply.send(Moved::failed("it is part of the desktop here, so it stays whole: move its windows one by one"));
+        let _ = reply.send(Moved::failed(crate::tr!("{} stays on this desktop. Move its windows one at a time.", app_name())));
         return;
     }
     // The whole app: said first (it is under way), then re-executed there
@@ -218,13 +251,15 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: std::sync::mpsc::
     let binary = match Binary::current().for_exec() {
         Ok(binary) => binary,
         Err(e) => {
-            let _ = reply.send(Moved::failed(e.to_string()));
+            let _ = reply.send(Moved::failed(with_error(crate::tr!("{} couldn’t restart on the other screen.", app_name()), e)));
             return;
         }
     };
-    let _ = reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) });
+    if let Err(e) = reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) }) {
+        tracing::warn!("staying on this display because the move reply failed: {e}");
+        return;
+    }
     tracing::info!("moving to another display");
-    std::thread::sleep(Duration::from_millis(150));
     let state = saved_state();
     binary.exec_with(state, false, None, Some(&env), None);
 }
@@ -321,7 +356,7 @@ fn lost_compositor(binary: &Binary) {
         } else {
             tracing::warn!("the compositor is gone: re-executing to reconnect, with the state saved");
         }
-        // An app that hands its work over (`on_upgrade_due`: Token Pool's
+        // An app that hands its work over (`on_upgrade_due`: Token Manager's
         // gateway, whose connections aren't the compositor's) does so now
         // as for an upgrade, and what is under way finishes first.
         wait_until_free();
@@ -508,7 +543,9 @@ impl Next {
     /// the environment `env` changes (another display's: a move).
     fn exec_with(&self, state: Option<String>, gpu_lost: bool, protocol_errors: Option<u32>, env: Option<&olo_kit_base::moving::MoveTo>, reason: Option<UpgradeReason>) {
         let mut cmd = std::process::Command::new(&self.path);
-        cmd.args(std::env::args_os().skip(1));
+        if !hooks().lock().unwrap_or_else(|e| e.into_inner()).omit_args {
+            cmd.args(std::env::args_os().skip(1));
+        }
         olo_xdg::upgrade_env(&mut cmd);
         if let Some(env) = env {
             olo_kit_base::moving::apply(env, &mut cmd);
@@ -626,6 +663,43 @@ mod tests {
         let third = in_a_row(2, Some(t), t + Duration::from_secs(5));
         assert!(third >= PROTOCOL_TRIES, "the third gives up");
         assert_eq!(in_a_row(2, Some(t), t + PROTOCOL_AGAIN + Duration::from_secs(1)), 1, "long after: counted afresh");
+    }
+
+    #[test]
+    fn a_restart_replays_launch_arguments_unless_the_app_opts_out() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const CASE: &str = "upgrade::tests::a_restart_replays_launch_arguments_unless_the_app_opts_out";
+        const CHILD: &str = "OLO_TEST_RESTART_ARGS";
+        if let Ok(mode) = std::env::var(CHILD) {
+            if mode == "omit" {
+                omit_args_on_restart();
+            }
+            let next = Binary { path: std::env::temp_dir().join("next"), id: None }.for_exec().unwrap();
+            next.exec_with(None, false, None, None, Some(UpgradeReason::Binary));
+            panic!("exec failed");
+        }
+        for mode in ["keep", "omit"] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            // A replacement with no arguments would run the whole Rust
+            // test suite again. Let a tiny program report what it saw.
+            let next = root.join("next");
+            std::fs::write(&next, "#!/bin/sh\nprintf '%s\\n' \"$OLO_RESTARTED\" \"$#\" \"$@\" > \"$HOME/args\"\n").unwrap();
+            std::fs::set_permissions(next, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", CASE, "--nocapture"])
+                .env_clear()
+                .env("HOME", root)
+                .env("TMPDIR", root)
+                .env("XDG_RUNTIME_DIR", root)
+                .env(CHILD, mode)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let expected = if mode == "omit" { "1\n0\n".into() } else { format!("1\n3\n--exact\n{CASE}\n--nocapture\n") };
+            assert_eq!(std::fs::read_to_string(root.join("args")).unwrap(), expected);
+        }
     }
 
     #[test]

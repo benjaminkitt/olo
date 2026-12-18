@@ -14,7 +14,7 @@
 //!    with zero timers, and completes automatically when the holding screen stops.
 //! 5. Failed install emits a `WantsYou` Activity item once and does NOT auto-retry on screen
 //!    events, retrying only when an operator calls `Request::HostSyncRetry`.
-//! 6. Installed Token Pool behind `X` reports `from → to` in `DaemonStatus.host_pieces` and
+//! 6. Installed Token Manager behind `X` reports `from → to` in `DaemonStatus.host_pieces` and
 //!    `pending_updates` (with `needs_app: true`).
 //! 7. Agent Screens of the daemon's tag from another repository (or from a record naming
 //!    none) are updated from the daemon's repository, and only by a helper whose protocol
@@ -202,6 +202,20 @@ impl ScratchHost {
         let mut line = String::new();
         pushes.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
+    }
+
+    fn status_command(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_olo-armadad"));
+        cmd.arg("status")
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &self.home)
+            .env("USER", "dana")
+            .env("LOGNAME", "dana")
+            .env("OLO_ARMADA_STATE_DIR", &self.state)
+            .env("OLO_ARMADA_SOCK", &self.sock)
+            .env("XDG_RUNTIME_DIR", &self.runtime);
+        cmd
     }
 
     fn status(&self) -> DaemonStatus {
@@ -412,18 +426,7 @@ exit 1
     assert!(page.news.is_empty(), "quiet host update must not alert in news");
 
     // Verify `oa status --json` surfaces `host_pieces` and `pending_updates`.
-    let out = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
-        .args(["status", "--json"])
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", &host.home)
-        .env("USER", "dana")
-        .env("LOGNAME", "dana")
-        .env("OLO_ARMADA_STATE_DIR", &host.state)
-        .env("OLO_ARMADA_SOCK", &host.sock)
-        .env("XDG_RUNTIME_DIR", &host.runtime)
-        .output()
-        .expect("run oa status --json");
+    let out = host.status_command().arg("--json").output().expect("run oa status --json");
     assert!(out.status.success(), "status --json failed: {}", String::from_utf8_lossy(&out.stderr));
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let ds = &v["data"]["data"];
@@ -955,14 +958,17 @@ fn token_pool_behind_reports_from_to_in_status_and_pending_updates() {
 
     host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
 
-    let st = host.wait_status("Token Pool behind reported", |s| {
-        s.host_pieces.as_ref().is_some_and(|hp| hp.pool.installed && matches!(hp.pool.sync, PieceSyncState::Pending { .. }))
-    });
+    let st = host.wait_status("Token Manager behind reported", |s| s.host_pieces.as_ref().is_some_and(|hp| hp.pool.installed && matches!(hp.pool.sync, PieceSyncState::Pending { .. })));
     let hp = st.host_pieces.as_ref().unwrap();
+    assert_eq!(hp.pool.name, "Token Pool", "older desktop apps identify this component by its name");
     assert_eq!(hp.pool.release.as_deref(), Some("v2026.12.07"));
     assert_eq!(hp.pool.target_release.as_deref(), Some("v2026.12.10.3"));
     let p = hp.pending_updates.iter().find(|u| u.piece == "pool").expect("pool pending update missing");
     assert_eq!(p.from.as_deref(), Some("v2026.12.07"));
     assert_eq!(p.to.as_deref(), Some("v2026.12.10.3"));
+    assert_eq!(p.name, "Token Pool");
+    let out = host.status_command().output().unwrap();
+    let shown = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && shown.contains("pending update: Token Manager") && !shown.contains("Token Pool"), "{shown}");
     assert!(p.needs_app);
 }

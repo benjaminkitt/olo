@@ -39,4 +39,5 @@ olo-find.workspace = true
 olo-preview = { workspace = true, features = ["kit"] }
 
 [dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
 tempfile = "3"

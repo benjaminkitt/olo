@@ -1059,7 +1059,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             .space
             .elements()
             .filter(|w| w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(parent))
-            .filter(|w| matches!(w.meta().centred.get(), Some(Centred { on: Centre::Parent, frame }) if self.space.element_location(w) == Some(frame.loc)))
+            .filter(|w| matches!(w.meta().centred.get(), Some(Centred { on: Centre::Parent, frame, .. }) if self.space.element_location(w) == Some(frame.loc)))
             .filter_map(|w| w.wl_surface().map(std::borrow::Cow::into_owned))
             .collect();
         // (Moved, not raised or made active: placed again as its parent
@@ -1096,17 +1096,21 @@ impl<B: Backend + 'static> AnvilState<B> {
         let (Some(pg), Some(g)) = (self.space.element_geometry(&parent), self.space.element_geometry(&window)) else {
             return;
         };
-        let Point { mut x, mut y, .. } = over_parent(pg, g.size);
+        let over = over_parent(pg, g.size);
+        let Point { mut x, mut y, .. } = over;
         // A child bigger than its parent (Quick Look) mustn't hang off the
         // screen or under Deskbar: it rises above the parent's top if it
-        // has to.
+        // has to. Its right and bottom edges stay `ON_SCREEN_MARGIN` inside
+        // the area: `keep_on_screen` would move a child placed closer, and
+        // the moved child would lose its anchor.
         let centre = (pg.loc + Point::from((pg.size.w / 2, pg.size.h / 2))).to_f64();
         if let Some(out) = self.space.output_under(centre).next().cloned().and_then(|o| self.usable_area(&o)) {
-            x = x.min(out.loc.x + out.size.w - g.size.w).max(out.loc.x);
-            y = y.min(out.loc.y + out.size.h - g.size.h).max(out.loc.y);
+            use crate::shell::ON_SCREEN_MARGIN as MARGIN;
+            x = x.min(out.loc.x + out.size.w - g.size.w - MARGIN).max(out.loc.x);
+            y = y.min(out.loc.y + out.size.h - g.size.h - MARGIN).max(out.loc.y);
         }
         let loc = self.space.element_location(&window).unwrap_or_default();
-        window.meta().centred.set(Some(Centred { on: Centre::Parent, frame: smithay::utils::Rectangle::new((x, y).into(), g.size) }));
+        window.meta().centred.set(Some(Centred::placed(Centre::Parent, smithay::utils::Rectangle::new((x, y).into(), g.size), over.x)));
         let to = loc + Point::from((x - g.loc.x, y - g.loc.y));
         if raise {
             self.space.map_element(window, to, true);
@@ -1119,7 +1123,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// (a look sized to its picture once loaded, from 720 × 560): centred
     /// again, until it has been moved or is being resized by the person.
     /// A window opened in the middle of its display (`place_in_middle`)
-    /// keeps its middle the same way.
+    /// keeps its middle the same way. Once the person has pressed on it or
+    /// typed in it (`WindowMeta::in_use`), it keeps its top instead
+    /// (`keep_top`), so what they pressed stays under the pointer.
     pub fn keep_centred(&mut self, surface: &WlSurface, window: &WindowElement) {
         let Some(anchor) = window.meta().centred.get() else { return };
         let size = smithay::desktop::space::SpaceElement::geometry(window).size;
@@ -1132,12 +1138,33 @@ impl<B: Backend + 'static> AnvilState<B> {
             return;
         }
         match (anchor.on, window.0.toplevel().is_some_and(|t| t.parent().is_some())) {
+            (Centre::Parent, true) | (Centre::Display, false) if window.meta().in_use.get() => self.keep_top(window, anchor, size),
             (Centre::Parent, true) => self.place_over_parent_as(surface, false),
             (Centre::Display, false) => self.keep_in_middle(window, anchor.frame, g.size),
             // Losing a parent does not turn a dialog into a window that
             // opened in the middle of the display.
             _ => window.meta().centred.set(None),
         }
+    }
+
+    /// A window in use that changed its own size: its top kept, and its
+    /// middle across as it was placed, both held inside its display's
+    /// usable area. It moves up only as far as keeps its foot on the area,
+    /// and stays there when it shrinks again; across, it goes back to its
+    /// middle once it is narrow enough to. Its right and bottom edges stay
+    /// `ON_SCREEN_MARGIN` inside the area, where `keep_on_screen` leaves
+    /// the window alone.
+    fn keep_top(&mut self, window: &WindowElement, anchor: Centred, size: smithay::utils::Size<i32, smithay::utils::Logical>) {
+        use crate::shell::ON_SCREEN_MARGIN as MARGIN;
+        let mut to = Point::from(((anchor.middle2 - size.w).div_euclid(2), anchor.frame.loc.y));
+        // (The display it was placed on: at its new size and its old
+        // place, its middle can lie on the next one.)
+        if let Some(area) = self.frame_output(window, Some(anchor.frame)).and_then(|o| self.usable_area(&o)) {
+            to.x = to.x.min(area.loc.x + area.size.w - size.w - MARGIN).max(area.loc.x);
+            to.y = to.y.min(area.loc.y + area.size.h - size.h - MARGIN).max(area.loc.y);
+        }
+        window.meta().centred.set(Some(Centred { frame: smithay::utils::Rectangle::new(to, size), ..anchor }));
+        self.space.relocate_element(window, to);
     }
 }
 

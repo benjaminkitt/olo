@@ -610,7 +610,7 @@ impl Shared {
                     Err(e) => {
                         {
                             let mut p = s.pool.lock().unwrap();
-                            p.error = Some(format!("The pool’s folder can’t be read: {e}"));
+                            p.error = Some(format!("Token Manager’s folder can’t be read: {e}"));
                             p.open_tries += 1;
                         }
                         s.say_changed();
@@ -666,7 +666,7 @@ impl Shared {
         // its hosts' kept of that: `hosted`.)
         let elsewhere = Shared::settle_sharing(&mut saved);
         if elsewhere > 0 {
-            tracing::info!("pool: {elsewhere} account(s) have their sign-in kept on another computer’s Token Pool: not used here until signed in here again");
+            tracing::info!("pool: {elsewhere} account(s) have their sign-in kept on another computer’s Token Manager: not used here until signed in here again");
         }
         let mut dormant = false;
         let ids: Vec<String> = {
@@ -709,7 +709,7 @@ impl Shared {
             self.bump_sync_gen(id);
         }
         if dormant {
-            tracing::info!("pool: an Antigravity account is in the vault from a build that served it: left there, never used (the Token Pool serves Claude Code and Codex)");
+            tracing::info!("pool: an Antigravity account is in the vault from a build that served it: left there, never used (Token Manager serves Claude Code and Codex)");
         }
     }
 
@@ -848,20 +848,20 @@ impl Shared {
     fn enqueue(&self, save: Save) -> Result<(), String> {
         let mut writes = self.writes.lock().unwrap();
         if writes.closed {
-            return Err("The pool is stopping.".into());
+            return Err("Token Manager is stopping.".into());
         }
         // Usage joins the next snapshot. If it forced another save,
         // a steady stream of requests could prevent Stop or Upgrade.
         if !matches!(save, Save::Later) {
             writes.revision = writes.revision.wrapping_add(1);
         }
-        self.save.send(save).map_err(|_| "The pool’s saver has stopped.".to_owned())
+        self.save.send(save).map_err(|_| "Token Manager’s saver has stopped.".to_owned())
     }
 
     fn writer(&self) -> Result<Writer<'_>, String> {
         let mut writes = self.writes.lock().unwrap();
         if writes.closed {
-            return Err("The pool is stopping.".into());
+            return Err("Token Manager is stopping.".into());
         }
         writes.active += 1;
         writes.revision = writes.revision.wrapping_add(1);
@@ -873,11 +873,11 @@ impl Shared {
     pub(crate) fn last_save(&self, within: Duration) -> Result<LastSave<'_>, String> {
         let end = std::time::Instant::now() + within;
         let left = || end.saturating_duration_since(std::time::Instant::now());
-        let late = || "The pool couldn’t finish saving its accounts in time.".to_owned();
+        let late = || "Token Manager couldn’t finish saving its accounts in time.".to_owned();
         let writes = self.writes.lock().unwrap();
         let (mut writes, _) = self.idle.wait_timeout_while(writes, left(), |w| w.finishing).unwrap();
         if writes.closed || self.drain.retired() {
-            return Err("The pool has already stopped.".into());
+            return Err("Token Manager has already stopped.".into());
         }
         if writes.finishing {
             return Err(late());
@@ -893,7 +893,7 @@ impl Shared {
             }
             let revision = writes.revision;
             let (tx, rx) = std::sync::mpsc::channel();
-            self.save.send(Save::Kept(tx)).map_err(|_| "The pool’s saver has stopped.".to_owned())?;
+            self.save.send(Save::Kept(tx)).map_err(|_| "Token Manager’s saver has stopped.".to_owned())?;
             drop(writes);
             rx.recv_timeout(left()).map_err(|_| late())??;
             let mut writes = self.writes.lock().unwrap();
@@ -956,11 +956,11 @@ impl Shared {
     /// sign-in's own copy is let go, and "You can quit agy" said, only
     /// after this (Astra's review, 2026-11-28: with the vault's keyring
     /// shut, or no room on the disk, it was said of a sign-in that was in
-    /// memory alone, and gone when Token Pool next started).
+    /// memory alone, and gone when Token Manager next started).
     pub fn keep(&self, within: Duration) -> Result<(), String> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.enqueue(Save::Kept(tx))?;
-        rx.recv_timeout(within).map_err(|_| "Saving the pool’s accounts is taking longer than it should.".to_owned())?
+        rx.recv_timeout(within).map_err(|_| "Saving Token Manager’s accounts is taking longer than it should.".to_owned())?
     }
 
     /// Tell the app to look again (nothing to save).
@@ -1397,7 +1397,7 @@ impl Shared {
         {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "The pool’s accounts aren’t open yet.".into()));
+                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
             }
             p.saved.credentials.insert(id.clone(), credential);
             let mut account = account;
@@ -1437,7 +1437,7 @@ impl Shared {
         let taken = {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "The pool’s accounts aren’t open yet.".into()));
+                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
             }
             // (Found by its email; else, where it says none, as the account
             // whose sign-in it is already: one taken twice (in the vault
@@ -1445,7 +1445,7 @@ impl Shared {
             // is one account, never two with one refresh token between
             // them; Astra's second review, 2026-11-28, #30.)
             let existing = match target {
-                Some(t) => Some(p.account(t).map(|a| a.id.clone()).ok_or_else(|| "That account left the pool while its sign-in was read.".to_owned())?),
+                Some(t) => Some(p.account(t).map(|a| a.id.clone()).ok_or_else(|| "That account left Token Manager while its sign-in was read.".to_owned())?),
                 None => p
                     .saved
                     .accounts
@@ -1468,7 +1468,9 @@ impl Shared {
                 let client = new.provider.client();
                 let other = p.saved.accounts.iter().find(|a| a.id != row.id && hosted::same_account(a.provider, a.email.as_deref(), new.provider, Some(is)));
                 return Err(match other {
-                    Some(other) => format!("{client} is signed in as {is}, which is {} in the pool, not {} ({was}). Sign in to {client} as {was}, then choose Sign In Again.", other.name, row.name),
+                    Some(other) => {
+                        format!("{client} is signed in as {is}, which is {} in Token Manager, not {} ({was}). Sign in to {client} as {was}, then choose Sign In Again.", other.name, row.name)
+                    }
                     None => format!("{client} is signed in as {is}, not as {was}. Sign in to {client} as {was}, then choose Sign In Again for {}; or choose Add Account to add {is}.", row.name),
                 });
             }
@@ -1492,7 +1494,7 @@ impl Shared {
             taken_in(&mut p, &account);
             reauth_locked(&mut p, &account, credential, |a| set_said(a, said)).map(|r| ((account, r.name.clone(), true), r))
         };
-        let Some((taken, r)) = taken else { return Err("That account left the pool while its sign-in was read.".to_owned()) };
+        let Some((taken, r)) = taken else { return Err("That account left Token Manager while its sign-in was read.".to_owned()) };
         self.after_reauth(&taken.0, r);
         Ok(Some(taken))
     }
@@ -1653,7 +1655,7 @@ impl Shared {
         // (Nothing renewed or lent while the vault isn't open: the row there
         // may be the one before a restore; Astra's third review, #14.)
         if !self.pool.lock().unwrap().loaded {
-            return Err(Failure::Other("The pool’s accounts aren’t open.".into()));
+            return Err(Failure::Other("Token Manager’s accounts aren’t open.".into()));
         }
         // Another copy of the pool at work beside this one (an upgrade
         // handing over): renewed under the store's lock, after reading what
@@ -1677,7 +1679,7 @@ impl Shared {
         // (`hosted`).
         let kept_on = self.pool.lock().unwrap().account(id).and_then(|a| a.kept_on.clone());
         if let Some(keeper) = kept_on {
-            return Err(Failure::Other(format!("Its sign-in is kept on {keeper}’s Token Pool.")));
+            return Err(Failure::Other(format!("Its sign-in is kept on {keeper}’s Token Manager.")));
         }
         // (Refused, but the other copy renewed it since: that one, then.)
         if (renewed_there || refused.is_none_or(|rejected| current.access != rejected.access)) && !due {
@@ -1804,10 +1806,10 @@ impl Shared {
         let lock = if flush { crate::store::lock_at(&path) } else { crate::store::lock_within(&path, Duration::ZERO) };
         let _held = lock.ok_or(crate::ownership::BUSY)?;
         if self.drain.draining() || self.drain.overlapping() {
-            return Err("Wait for the pool upgrade to finish.".into());
+            return Err("Wait for the Token Manager upgrade to finish.".into());
         }
         let current = |store: &&Store| store.lock_path() == path && !store.restored();
-        let closed = "The pool’s accounts aren’t open.";
+        let closed = "Token Manager’s accounts aren’t open.";
         let checked = {
             let store = self.store.lock().unwrap();
             validate(store.as_ref().filter(current).ok_or(closed)?)?
@@ -1934,7 +1936,7 @@ impl Shared {
         let held = if file_lock { self.store_lock()? } else { None };
         let mut store = self.store.lock().unwrap();
         if self.drain.retired() {
-            return Err("This copy of the pool has handed over.".into());
+            return Err("This copy of Token Manager has handed over.".into());
         }
         // (Put back from a backup since it was opened: opened again, never
         // saved over.)
@@ -1942,12 +1944,12 @@ impl Shared {
             drop(store);
             drop(held);
             self.reopen();
-            return Err("The pool’s accounts were put back from a backup: they’re opened again.".into());
+            return Err("Token Manager’s accounts were put back from a backup: they’re opened again.".into());
         }
         let (mut snapshot, pending) = {
             let p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err("The pool’s accounts aren’t open.".into());
+                return Err("Token Manager’s accounts aren’t open.".into());
             }
             (p.saved.clone(), p.unsaved.iter().map(|(id, n)| (id.clone(), *n)).collect::<Vec<_>>())
         };
@@ -2046,19 +2048,19 @@ impl Shared {
     /// another pool (`kept_on`): that pool claims for it.
     pub async fn redeem_credit(&self, id: &str, credit: Option<&str>, why: Why) -> Result<(), Claimed> {
         if self.drain.retired() {
-            return Err(Claimed::NotNow("This copy of the pool has handed over.".into()));
+            return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
         }
         let provider = self.pool.lock().unwrap().account(id).map(|a| a.provider).ok_or_else(|| Claimed::NotNow("No such account.".into()))?;
         let _work = crate::ownership::admit(provider).map_err(Claimed::NotNow)?;
         let gate = self.claims_gate(provider);
         let _gate = gate.lock().await;
         if self.drain.retired() {
-            return Err(Claimed::NotNow("This copy of the pool has handed over.".into()));
+            return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
         }
         // (Looked at under the gate: given to another pool meanwhile, it
         // is that pool's to claim for, `hosted::give`.)
         if let Some(keeper) = self.pool.lock().unwrap().account(id).and_then(|a| a.kept_on.clone()) {
-            return Err(Claimed::NotNow(format!("Its sign-in is kept on {keeper}’s Token Pool, which claims its resets.")));
+            return Err(Claimed::NotNow(format!("Its sign-in is kept on {keeper}’s Token Manager, which claims its resets.")));
         }
         self.redeem_locked(id, credit, why, false, None, None, false).await.map(|_| ())
     }
@@ -2344,12 +2346,12 @@ impl Shared {
         reconcile_pending_only: bool,
     ) -> Result<RedeemedInfo, Claimed> {
         if self.drain.retired() {
-            return Err(Claimed::NotNow("This copy of the pool has handed over.".into()));
+            return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
         }
         let lock = self.lock_for(&format!("redeem:{id}"));
         let _held = lock.lock().await;
         if self.drain.retired() {
-            return Err(Claimed::NotNow("This copy of the pool has handed over.".into()));
+            return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
         }
         enum PendingCheck {
             Proceed(Provider, Option<String>, crate::model::ResetCredit, String, bool, u64),
@@ -2519,7 +2521,7 @@ impl Shared {
             }
             let mut p = self.pool.lock().unwrap();
             if self.drain.retired() {
-                return Err(Claimed::NotNow("This copy of the pool has handed over.".into()));
+                return Err(Claimed::NotNow("This copy of Token Manager has handed over.".into()));
             }
             if p.identity(id) != claimed_as {
                 return Err(another());
@@ -2717,7 +2719,7 @@ impl Shared {
     /// tests: kept enough).
     async fn save_checked(&self) -> Result<(), String> {
         let _write = self.writer()?;
-        tokio::task::block_in_place(|| self.write(true)).map_err(|e| format!("The pool couldn’t keep the claim before making it: {e}"))
+        tokio::task::block_in_place(|| self.write(true)).map_err(|e| format!("Token Manager couldn’t keep the claim before making it: {e}"))
     }
 
     /// Refresh reset credits (and missing Claude org, or usage for a Codex
@@ -3283,7 +3285,7 @@ pub fn start_in(shared: Arc<Shared>, port: u16, proxy_port: u16, config_dir: std
                             }
                         },
                         Err(e) => {
-                            let msg = format!("The pool’s certificate: {e}");
+                            let msg = format!("Token Manager’s certificate: {e}");
                             tracing::warn!("pool: {msg}");
                             s_proxy.pool.lock().unwrap().error = Some(msg.clone());
                             s_proxy.set_proxy_ready(ProxyReady { finished: true, proxy_ok: false, error: Some(msg) });
@@ -3365,7 +3367,7 @@ fn local_only(headers: &HeaderMap, port: u16) -> Result<(), Box<Response>> {
     let host = headers.get("host").and_then(|h| h.to_str().ok()).unwrap_or("");
     let ok_host = [format!("127.0.0.1:{port}"), format!("localhost:{port}"), format!("[::1]:{port}")].iter().any(|h| h == host);
     if !ok_host || headers.contains_key("origin") {
-        return Err(Box::new((StatusCode::FORBIDDEN, "Only programs on this computer may use the pool.").into_response()));
+        return Err(Box::new((StatusCode::FORBIDDEN, "Only programs on this computer may use Token Manager.").into_response()));
     }
     Ok(())
 }
@@ -3385,7 +3387,7 @@ async fn status(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
     axum::Json(v).into_response()
 }
 
-/// Open the app's window: Token Pool launched while the copy serving
+/// Open the app's window: Token Manager launched while the copy serving
 /// takes no launches (it is starting, having just taken over, or another
 /// took its launch socket), so the launch asks the gateway instead of
 /// starting a copy beside it with no gateway of its own.
@@ -3449,7 +3451,7 @@ pub fn status_json(p: &Pool) -> Value {
 /// or Codex). By address anybody on the machine could spend the
 /// accounts: a host has other people on it, a desktop its one person.
 fn not_by_address() -> Response {
-    (StatusCode::NOT_FOUND, "This Token Pool serves Claude Code and Codex through its proxy only.").into_response()
+    (StatusCode::NOT_FOUND, "This Token Manager serves Claude Code and Codex through its proxy only.").into_response()
 }
 
 async fn claude(State(ctx): State<Ctx>, Path(rest): Path<String>, RawQuery(q): RawQuery, method: Method, headers: HeaderMap, body: Bytes) -> Response {
@@ -3474,7 +3476,7 @@ async fn codex(State(ctx): State<Ctx>, Path(rest): Path<String>, RawQuery(q): Ra
 /// doesn't work through it): a stale client asking here gets a plain 404,
 /// and nothing of Google's is asked on its behalf.
 async fn agy() -> Response {
-    (StatusCode::NOT_FOUND, "The Token Pool doesn’t serve Antigravity.").into_response()
+    (StatusCode::NOT_FOUND, "Token Manager doesn’t serve Antigravity.").into_response()
 }
 
 /// An HTTP client as the pool's are: a connection's own time to come,
@@ -3960,7 +3962,7 @@ pub async fn serve_host(
                 }
                 None => {
                     if !p.loaded {
-                        let msg = format!("The pool’s accounts aren’t open yet: {}", p.error.clone().unwrap_or_default());
+                        let msg = format!("Token Manager’s accounts aren’t open yet: {}", p.error.clone().unwrap_or_default());
                         return unavailable(provider, StatusCode::SERVICE_UNAVAILABLE, &msg, None);
                     }
                     if let Some(answer) = saving(&p, provider) {
@@ -4331,7 +4333,7 @@ pub async fn serve_host(
                         network_back().await;
                     }
                     drop(finish);
-                    return unavailable(provider, StatusCode::BAD_GATEWAY, &format!("The pool couldn’t reach {}: {e}", provider.client()), None);
+                    return unavailable(provider, StatusCode::BAD_GATEWAY, &format!("Token Manager couldn’t reach {}: {e}", provider.client()), None);
                 }
             }
         };
@@ -4522,7 +4524,7 @@ pub async fn serve_socket(s: Arc<Shared>, path: String, query: Option<String>, h
                 }
                 None => {
                     if !p.loaded {
-                        let msg = format!("The pool’s accounts aren’t open yet: {}", p.error.clone().unwrap_or_default());
+                        let msg = format!("Token Manager’s accounts aren’t open yet: {}", p.error.clone().unwrap_or_default());
                         return unavailable(provider, StatusCode::SERVICE_UNAVAILABLE, &msg, None);
                     }
                     if let Some(answer) = saving(&p, provider) {
@@ -4619,7 +4621,7 @@ pub async fn serve_socket(s: Arc<Shared>, path: String, query: Option<String>, h
                     tracing::info!("pool: a Codex socket couldn’t open ({e}): again");
                     network_back().await;
                 }
-                Err(e) => return unavailable(provider, StatusCode::BAD_GATEWAY, &format!("The pool couldn’t reach {}: {e}", provider.client()), None),
+                Err(e) => return unavailable(provider, StatusCode::BAD_GATEWAY, &format!("Token Manager couldn’t reach {}: {e}", provider.client()), None),
             }
         };
         let Some(mut r) = answer else {
@@ -5975,7 +5977,7 @@ fn saving(p: &Pool, provider: Provider) -> Option<Response> {
     if p.saved.accounts.iter().any(|a| usable(a) && p.usable(a)) || !p.saved.accounts.iter().any(|a| usable(a) && p.unsaved.contains_key(&a.id)) {
         return None;
     }
-    let msg = format!("A {} sign-in was just added to the pool and is being saved; try again in a moment.", provider.client());
+    let msg = format!("A {} sign-in was just added to Token Manager and is being saved; try again in a moment.", provider.client());
     Some(unavailable(provider, StatusCode::SERVICE_UNAVAILABLE, &msg, Some(now() + 2)))
 }
 
@@ -6156,7 +6158,7 @@ fn save_once(s: &Shared) -> Result<(), String> {
     // Handed over: the new copy owns the file (a sign-in renewed
     // here is written in on its own: `fresh`).
     if s.drain.retired() {
-        return Err("This copy of the pool has handed over.".into());
+        return Err("This copy of Token Manager has handed over.".into());
     }
     let written = s.write(true);
     match &written {
@@ -6651,7 +6653,7 @@ mod tests {
 
     // Poll a real HTTP/2 peer through the response headers. Keep its socket
     // open but stop polling it, so it can no longer answer PING frames.
-    #[ignore = "live: the Token Pool, real processes and sockets"]
+    #[ignore = "live: Token Manager, real processes and sockets"]
     #[tokio::test]
     async fn a_lost_http2_peer_ends_the_response_and_releases_the_drain() {
         use hyper_util::rt::{TokioExecutor, TokioIo};

@@ -74,6 +74,14 @@ pub enum PageError {
     Failed(String),
 }
 
+/// What an engine run gave for a tab that one of its pages asked for.
+/// Only that run knows the token.
+#[derive(Clone, Copy)]
+pub struct Related {
+    pub run: u64,
+    pub token: u64,
+}
+
 pub struct Tab {
     pub record: Record,
     pub id: Identity,
@@ -84,12 +92,14 @@ pub struct Tab {
     pub capture: crate::capture::Capture,
     pub inspector: Option<crate::inspector::Handle>,
     pub player: Option<crate::player::Handle>,
-    pub related: Option<u64>,
+    pub related: Option<Related>,
     pub return_to: Option<u64>,
     pub pending_url: Option<String>,
     pub verification: Option<olo_browser_engine::Verification>,
     pub committed: String,
     pub requested: bool,
+    /// The engine run this tab's view is on, while `requested`.
+    pub run: u64,
     pub life: Life,
     pub hidden: Option<Instant>,
     pub error: Option<PageError>,
@@ -126,6 +136,7 @@ impl Tab {
             verification: None,
             committed: String::new(),
             requested: false,
+            run: 0,
             life,
             hidden: None,
             error: None,
@@ -143,8 +154,8 @@ impl Tab {
         }
     }
 
-    pub fn open(&mut self, profile: &std::sync::Arc<Profile>, viewport: olo_browser_engine::Viewport, dark: bool, hz: f64, recheck: bool) {
-        if self.requested || self.url().is_empty() {
+    pub fn open(&mut self, profile: &std::sync::Arc<Profile>, viewport: olo_browser_engine::Viewport, hz: f64, recheck: bool) {
+        if self.requested || self.url().is_empty() || !crate::preferences::ready() || profile.light_sites.hosts().is_none() {
             return;
         }
         if self.url().len() > olo_browser_engine::MAX_ADDRESS {
@@ -160,11 +171,14 @@ impl Tab {
         }
         let entries = self.record.entries.iter().map(|e| crate::HistoryEntry { url: Some(e.url.as_str().to_owned()), x: e.x, y: e.y }).collect();
         let passwords = !profile.private && !profile.agent && *crate::passwords::AVAILABLE;
-        let open = Action::Open { url, passwords, reading: self.record.reading.flags(), at: self.record.at, entries, dark, hz, viewport, related: self.related, visible: self.hidden.is_none() };
-        let result = grant.and_then(|_| profile.start(dark, check)).and_then(|()| profile.send(Some(self.id), 0, next_id(), open));
+        let (reading, at, related, visible) = (self.record.reading.flags(), self.record.at, self.related, self.hidden.is_none());
+        // A token means something only to the engine run that gave it.
+        let open = move |run| Action::Open { url, passwords, reading, at, entries, hz, viewport, related: related.filter(|r| r.run == run).map(|r| r.token), visible };
+        let result = grant.and_then(|_| profile.open(check, self.id, next_id(), open));
         match result {
-            Ok(()) => {
+            Ok(run) => {
                 self.requested = true;
+                self.run = run;
                 self.bitmap = !profile.gpu.load(std::sync::atomic::Ordering::Acquire);
                 self.related = None;
                 self.life = Life::Active;
@@ -225,7 +239,7 @@ impl Tab {
         if !self.requested {
             return Err(io::ErrorKind::NotConnected.into());
         }
-        profile.send(Some(self.id), self.view, request, action)
+        profile.send(self.run, Some(self.id), self.view, request, action)
     }
 
     pub fn protect(&self) -> Option<&'static str> {
@@ -327,8 +341,8 @@ impl Tab {
     }
 
     pub fn forget_related(&mut self, profile: &Profile) {
-        if let Some(token) = self.related.take() {
-            let _ = profile.send(None, 0, next_id(), Action::ForgetRelated { token });
+        if let Some(Related { run, token }) = self.related.take() {
+            let _ = profile.send(run, None, 0, next_id(), Action::ForgetRelated { token });
         }
     }
 
@@ -338,9 +352,36 @@ impl Tab {
         if self.requested {
             let _ = self.post(profile, next_id(), Action::Destroy);
         }
+        self.reset();
+    }
+
+    /// True while this tab's view is on engine run `run`.
+    pub fn on(&self, run: u64) -> bool {
+        self.requested && self.run == run
+    }
+
+    /// Engine run `run` has gone. A tab whose view was on it keeps its
+    /// address and shows `error`. True when this tab was one of them.
+    /// A tab on another run is left as it is: a window can open a page
+    /// on the next run before it hears that the last one went.
+    pub fn lost(&mut self, run: u64, error: &str) -> bool {
+        if !self.on(run) {
+            return false;
+        }
+        let address = self.url().to_owned();
+        self.reset();
+        self.pending_url = Some(address);
+        self.error = Some(PageError::Failed(error.to_owned()));
+        true
+    }
+
+    // Forgets the view. Nothing is sent to its engine.
+    fn reset(&mut self) {
+        self.inspector.take();
         self.id.generation = next_id();
         self.surface = next_id();
         self.requested = false;
+        self.run = 0;
         self.icon = None;
         self.view = 0;
         self.visible_frame = false;
@@ -355,5 +396,38 @@ impl Tab {
         self.auth = false;
         self.login = Default::default();
         self.generation = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A window opened a page on the next engine run before it heard that the last one went.
+    #[test]
+    fn an_engine_runs_end_takes_the_tabs_on_that_run_and_no_others() {
+        let page = |run: u64, address: &str| {
+            let mut tab = Tab::blank(1, 1);
+            tab.committed = address.into();
+            (tab.requested, tab.run, tab.view) = (true, run, 5);
+            tab
+        };
+        let mut old = page(7, "http://one.test/");
+        let mut new = page(8, "http://two.test/");
+        let mut start = Tab::blank(1, 1);
+        let (old_id, new_id) = (old.id, new.id);
+
+        // The old run's tab keeps its address and says why its page went. It has forgotten
+        // its view, so a late word from the old run finds no tab.
+        assert!(old.lost(7, "gone"));
+        assert!(!old.requested && old.view == 0 && old.id != old_id);
+        assert_eq!(old.url(), "http://one.test/");
+        assert!(matches!(&old.error, Some(PageError::Failed(reason)) if reason == "gone"));
+        // The page on the next run and the tab with no page are as they were.
+        assert!(!new.lost(7, "gone"), "a page lost its view to the end of an engine run that was not its own");
+        assert!(new.requested && new.view == 5 && new.id == new_id && new.error.is_none());
+        assert!(!start.lost(7, "gone") && start.error.is_none());
+        // The next run's own end takes its page.
+        assert!(new.lost(8, "gone again") && !new.requested);
     }
 }

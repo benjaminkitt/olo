@@ -183,11 +183,11 @@ impl Shared {
         let wanted: Vec<(String, Provider)> = {
             let p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "The pool’s accounts aren’t open yet.".into()));
+                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
             }
             let mut wanted = Vec::new();
             for id in ids {
-                let a = p.account(id).filter(|a| a.provider.is_served()).ok_or_else(|| "One of those accounts isn’t in the pool any more.".to_owned())?;
+                let a = p.account(id).filter(|a| a.provider.is_served()).ok_or_else(|| "One of those accounts isn’t in Token Manager any more.".to_owned())?;
                 if !wanted.iter().any(|(w, _)| w == id) {
                     wanted.push((a.id.clone(), a.provider));
                 }
@@ -218,7 +218,7 @@ impl Shared {
             let mut p = self.pool.lock().unwrap();
             let mut given = Vec::new();
             for (id, _) in &wanted {
-                let a = p.account(id).ok_or_else(|| "One of those accounts left the pool meanwhile.".to_owned())?;
+                let a = p.account(id).ok_or_else(|| "One of those accounts left Token Manager meanwhile.".to_owned())?;
                 let name = a.name.clone();
                 if a.kept_on.as_deref().is_some_and(|k| k != to) {
                     return Err(format!("{name}’s sign-in is kept on {}.", a.kept_on.as_deref().unwrap_or_default()));
@@ -278,13 +278,13 @@ impl Shared {
         {
             let mut p = self.pool.lock().unwrap();
             if !p.loaded {
-                return Err(p.error.clone().unwrap_or_else(|| "The pool’s accounts aren’t open yet.".into()));
+                return Err(p.error.clone().unwrap_or_else(|| "Token Manager’s accounts aren’t open yet.".into()));
             }
             // (All of them looked at before any is taken: one that can't be
             // refuses the lot with nothing changed, as it says.)
             for s in &accounts {
                 if !s.provider.is_served() {
-                    return Err(format!("This Token Pool doesn’t serve {}.", s.provider.client()));
+                    return Err(format!("This Token Manager doesn’t serve {}.", s.provider.client()));
                 }
                 if s.credential.access.trim().is_empty() {
                     return Err(format!("{} came with no sign-in.", s.name));

@@ -366,6 +366,254 @@ mod tests {
         Zeroizing::new(format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", body.as_str()))
     }
 
+    /// A release key for `role`, as PEM: RSA for a CRX, Ed25519, ML-DSA-87.
+    fn release_pem(role: olo_armada_proto::VaultReleaseRole) -> Zeroizing<String> {
+        use aws_lc_rs::encoding::{AsDer, Pkcs8V1Der};
+        use aws_lc_rs::rsa::KeySize;
+        use aws_lc_rs::signature::{ML_DSA_87_SIGNING, PqdsaKeyPair, RsaKeyPair};
+        use olo_armada_proto::VaultReleaseRole::{Crx, Ed25519, MlDsa87};
+        let der = match role {
+            Crx => Zeroizing::new(AsDer::<Pkcs8V1Der<'_>>::as_der(&RsaKeyPair::generate(KeySize::Rsa4096).unwrap()).unwrap().as_ref().to_vec()),
+            Ed25519 => return ssh_pem(),
+            MlDsa87 => Zeroizing::new(PqdsaKeyPair::generate(&ML_DSA_87_SIGNING).unwrap().to_pkcs8v1().unwrap().as_ref().to_vec()),
+        };
+        let body = Zeroizing::new(STANDARD.encode(der.as_slice()));
+        Zeroizing::new(format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", body.as_str()))
+    }
+
+    /// A private key that SSH can't use: it looks like one and doesn't read as one.
+    const UNUSABLE_KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\nbm90IGEga2V5\n-----END OPENSSH PRIVATE KEY-----\n";
+
+    /// Item `title` of project `tree` as it is listed when it is added, shared.
+    fn new_item(tree: &str, title: &str) -> olo_armada_proto::VaultItemSummary {
+        olo_armada_proto::VaultItemSummary {
+            item_id: olo_armada_proto::short_id("vi"),
+            tree_id: tree.into(),
+            title: title.into(),
+            category: "SSH_KEY".into(),
+            url: None,
+            username: None,
+            source_op_ref: None,
+            field_keys: Vec::new(),
+            created_by: "Dana".into(),
+            created_at: 1,
+            updated_at: 1,
+            added_by_agent: false,
+            share: VaultShare::On,
+            tags: Vec::new(),
+            key_use: None,
+            ask_before_signing: None,
+        }
+    }
+
+    /// Item `title` as a person adds it to project `tree`, shared, holding `fields`.
+    fn added(store: &VaultStore, tree: &str, title: &str, fields: &[VaultFieldPayload]) -> String {
+        store.add(new_item(tree, title), None, fields).unwrap().item_id
+    }
+
+    /// Item `id` of project `tree` given `options` by a person, unshared while its Key Use
+    /// changes, then shared again with the same Ask (a change of sharing sets Ask on unless
+    /// it names Ask).
+    fn chosen(store: &VaultStore, tree: &str, id: &str, options: olo_armada_proto::VaultOptions) {
+        use olo_armada_proto::{VaultOptions, VaultSharing};
+        let person = VaultAccess { reported_actor: "Dana".into(), agent: false };
+        let ids = [id.to_owned()];
+        let ask = options.ask_before_signing;
+        store.edit(tree, &ids, &VaultOptions { sharing: Some(VaultSharing::Off), ..options }, &person, now_ms()).unwrap();
+        store.edit(tree, &ids, &VaultOptions { sharing: Some(VaultSharing::On), ask_before_signing: ask, ..Default::default() }, &person, now_ms()).unwrap();
+    }
+
+    /// Whether a v2026.12.17 service gives an agent item `item`'s key for SSH and signs with
+    /// it, from the store in `dir`. These are the checks its `ssh_keys` and `ssh_sign` make
+    /// (v2026.12.17, crates/armada-core/src/vault_store.rs:286 and :328), copied as they
+    /// were: the item is shared, it has no `release_keys` row whatever the role (:279), and
+    /// its key's fingerprint isn't in `release_ssh` (:283). A key SSH can't read is never
+    /// given (:300).
+    fn v2026_12_17_gives(dir: &std::path::Path, tree: &str, item: &str, key: &str) -> bool {
+        use rusqlite::OptionalExtension;
+        use sha2::{Digest, Sha256};
+        let Some(blob) = olo_ssh_sign::private_key(key).ok().as_ref().and_then(olo_ssh_sign::public_blob) else { return false };
+        let db = rusqlite::Connection::open(dir.join("vault.db")).unwrap();
+        let summary: String = db.query_row("SELECT summary FROM items WHERE tree = ?1 AND id = ?2", [tree, item], |r| r.get(0)).unwrap();
+        let shared = serde_json::from_str::<olo_armada_proto::VaultItemSummary>(&summary).unwrap().share.allows(now_ms());
+        let role: Option<String> = db.query_row("SELECT role FROM release_keys WHERE tree = ?1 AND item = ?2", [tree, item], |r| r.get(0)).optional().unwrap();
+        let fingerprint = format!("SHA256:{}", base64::engine::general_purpose::STANDARD_NO_PAD.encode(Sha256::digest(&blob)));
+        let blocked: bool = db.query_row("SELECT EXISTS (SELECT 1 FROM release_ssh WHERE fingerprint = ?1)", [fingerprint], |r| r.get(0)).unwrap();
+        shared && role.is_none() && !blocked
+    }
+
+    /// What a v2026.12.17 service leaves of every summary it rewrites (when an item's
+    /// sharing changes or ends): its own summary has no tags, Key Use or Ask.
+    const OLDER_SERVICE_REWRITES: &str = "UPDATE items SET summary = json_remove(summary, '$.tags', '$.key_use', '$.ask_before_signing')";
+
+    /// Every Key Use a person can give a key, and the one a key SSH can't read gets: only
+    /// a key for SSH is given to agents by this release and by v2026.12.17's service
+    /// alike. Inactive lived only in the summary, which that service doesn't read, so it
+    /// gave and signed with an inactive key.
+    #[test]
+    fn only_a_key_for_ssh_is_given_by_this_release_and_by_v2026_12_17() {
+        use olo_armada_proto::VaultKeyUse::{Inactive, Signing, Ssh};
+        use olo_armada_proto::VaultOptions;
+        use olo_armada_proto::VaultReleaseRole::{Crx, Ed25519, MlDsa87};
+        let test = scratch();
+        let dir = test.join("vault");
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        let store = VaultStore::open(&dir).unwrap();
+        let mut cases = Vec::new();
+        for (name, key, choice, key_use) in [
+            ("ssh", ssh_pem(), None, Some(Ssh)),
+            ("inactive", ssh_pem(), Some(Inactive), Some(Inactive)),
+            ("crx", release_pem(Crx), Some(Signing(Crx)), Some(Signing(Crx))),
+            ("ed25519", release_pem(Ed25519), Some(Signing(Ed25519)), Some(Signing(Ed25519))),
+            ("ml-dsa-87", release_pem(MlDsa87), Some(Signing(MlDsa87)), Some(Signing(MlDsa87))),
+            ("unusable", Zeroizing::new(UNUSABLE_KEY.to_owned()), None, Some(Inactive)),
+        ] {
+            let id = added(&store, "site", name, &[field("private_key", &key)]);
+            if choice.is_some() {
+                chosen(&store, "site", &id, VaultOptions { key_use: choice, ..Default::default() });
+            }
+            cases.push((name, id, key, key_use));
+        }
+        let login = added(&store, "site", "login", &[field("password", "fixture-password")]);
+        let listed = store.list("site", false, now_ms()).unwrap();
+        assert_eq!(listed.iter().find(|i| i.item_id == login).unwrap().key_use, None);
+        for (name, id, key, key_use) in &cases {
+            assert_eq!(listed.iter().find(|i| i.item_id == *id).unwrap().key_use, *key_use, "{name}");
+            assert_eq!(v2026_12_17_gives(&dir, "site", id, key), *name == "ssh", "{name}: v2026.12.17's service");
+        }
+        let given: Vec<String> = store.ssh_keys("site", now_ms()).unwrap().into_iter().map(|(_, _, id)| id).collect();
+        assert_eq!(given, [cases[0].1.clone()], "this release");
+    }
+
+    /// A store a v2026.12.17 service has had is made whole when this release opens it
+    /// again. That service rewrote summaries without tags, Key Use or Ask, so a key for
+    /// SSH was then refused here and its Key Use couldn't be changed. What it can do is
+    /// done as it does it: it rewrites summaries, adds an item, reserves a key, removes an
+    /// item and sets new sharing terms (For 1 Hour to On, and On to Off and back to On).
+    /// A signing key in a new term has Ask on again, as a new term set here would, and one
+    /// whose term didn't change keeps Ask off. Two items' fields are changed and one
+    /// item's reservation is lifted, which it can't do, so that a store changed by other
+    /// means still fails closed.
+    #[test]
+    fn a_store_an_older_service_had_is_made_whole_when_it_opens() {
+        use olo_armada_proto::VaultKeyUse::{Inactive, Signing, Ssh};
+        use olo_armada_proto::VaultOptions;
+        use olo_armada_proto::VaultReleaseRole::Ed25519;
+        use rusqlite::OptionalExtension;
+        let test = scratch();
+        let dir = test.join("vault");
+        std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
+        let store = VaultStore::open(&dir).unwrap();
+        let tagged = |tags: &[&str], key_use, ask| VaultOptions { tags: Some(tags.iter().map(|t| (*t).to_owned()).collect()), key_use, ask_before_signing: ask, ..Default::default() };
+        let key = |name: &str| (name.to_owned(), ssh_pem());
+        let [ssh, inactive, signing, unreserved, emptied, changed, removed, hour, toggled] = ["ssh", "inactive", "signing", "unreserved", "emptied", "changed", "removed", "hour", "toggled"].map(key);
+        let mut ids = std::collections::BTreeMap::new();
+        for ((name, pem), options) in [
+            (&ssh, tagged(&["deploy"], None, None)),
+            (&inactive, tagged(&["old"], Some(Inactive), None)),
+            (&signing, tagged(&["release"], Some(Signing(Ed25519)), Some(false))),
+            (&unreserved, tagged(&[], Some(Signing(Ed25519)), None)),
+            (&emptied, tagged(&[], None, None)),
+            (&changed, tagged(&[], None, None)),
+            (&removed, tagged(&["gone"], None, None)),
+            (&hour, tagged(&[], Some(Signing(Ed25519)), None)),
+            (&toggled, tagged(&[], Some(Signing(Ed25519)), Some(false))),
+        ] {
+            let id = added(&store, "site", name, &[field("private_key", pem)]);
+            chosen(&store, "site", &id, options);
+            ids.insert(name.clone(), id);
+        }
+        ids.insert("reserved there".into(), added(&store, "site", "reserved there", &[field("private_key", &ssh_pem())]));
+        let dana = VaultAccess { reported_actor: "Dana".into(), agent: false };
+        store.edit("site", &[ids["hour"].clone()], &VaultOptions { sharing: Some(olo_armada_proto::VaultSharing::Hour), ..Default::default() }, &dana, now_ms()).unwrap();
+        let asked = ["hour", "toggled", "signing"].map(|name| ids[name].clone());
+        let ask_of = |listed: &[olo_armada_proto::VaultItemSummary]| asked.clone().map(|id| listed.iter().find(|i| i.item_id == id).unwrap().ask_before_signing);
+        assert_eq!(ask_of(&store.list("site", false, now_ms()).unwrap()), [Some(false); 3], "Ask before the older service");
+        drop(store);
+
+        // (What that service does: rewrite every summary, add an item, reserve a key for
+        // releases, remove an item. And what it can't: change an item's fields, lift a
+        // reservation.)
+        let db = rusqlite::Connection::open(dir.join("vault.db")).unwrap();
+        let crypto = VaultCrypto::from_key(VaultCrypto::load_key(&dir).unwrap());
+        let there = new_item("site", "added there");
+        let sealed = crypto.seal_fields("site", &there.item_id, &[field("private_key", &ssh_pem())]).unwrap();
+        let summary = serde_json::to_string(&there).unwrap();
+        db.execute("INSERT INTO items (tree, id, summary, creator, sealed) VALUES ('site', ?1, ?2, NULL, ?3)", rusqlite::params![there.item_id, summary, sealed]).unwrap();
+        ids.insert("added there".into(), there.item_id);
+        db.execute_batch(OLDER_SERVICE_REWRITES).unwrap();
+        // (Its share_many saves the share, then audits the change, v2026.12.17
+        // vault_store.rs:199-200.)
+        let share = |name: &str, to: VaultShare| {
+            db.execute("UPDATE items SET summary = json_set(summary, '$.share', json(?1)) WHERE id = ?2", rusqlite::params![serde_json::to_string(&to).unwrap(), &ids[name]]).unwrap();
+            db.execute("INSERT INTO audit (at, operation, tree, reported_actor, item, field) VALUES (?1, 'share_changed', 'site', 'Dana', ?2, '')", rusqlite::params![now_ms(), &ids[name]]).unwrap();
+        };
+        share("hour", VaultShare::On);
+        share("toggled", VaultShare::Off);
+        share("toggled", VaultShare::On);
+        db.execute("INSERT INTO release_keys (tree, item, role, fingerprint) VALUES ('site', ?1, 'ed25519', NULL)", [&ids["reserved there"]]).unwrap();
+        db.execute("DELETE FROM items WHERE id = ?1", [&ids["removed"]]).unwrap();
+        db.execute("DELETE FROM release_keys WHERE item = ?1", [&ids["unreserved"]]).unwrap();
+        for (name, fields) in [("emptied", vec![field("password", "fixture-password")]), ("changed", vec![field("private_key", UNUSABLE_KEY)])] {
+            let sealed = crypto.seal_fields("site", &ids[name], &fields).unwrap();
+            db.execute("UPDATE items SET sealed = ?1 WHERE id = ?2", rusqlite::params![sealed, &ids[name]]).unwrap();
+        }
+        let shown = |id: &str| -> serde_json::Value { serde_json::from_str(&db.query_row("SELECT summary FROM items WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap()).unwrap() };
+        assert!(shown(&ids["inactive"]).get("key_use").is_none(), "the older service's summary");
+        let repaired = || db.query_row("SELECT count(*) FROM audit WHERE operation = 'key_use_repaired'", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(repaired(), 0);
+
+        let store = VaultStore::open(&dir).unwrap();
+        let listed = store.list("site", false, now_ms()).unwrap();
+        assert_eq!(ask_of(&listed), [Some(true), Some(true), Some(false)], "Ask after the older service set new sharing terms (hour, toggled) and kept one (signing)");
+        let item = |id: &str| listed.iter().find(|i| i.item_id == id).unwrap().clone();
+        let policy =
+            |id: &str| -> (String, String, Option<bool>) { db.query_row("SELECT key_use, tags, ask FROM item_policy WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap() };
+        let role = |id: &str| db.query_row("SELECT role FROM release_keys WHERE item = ?1", [id], |r| r.get::<_, String>(0)).optional().unwrap();
+        let expected = [
+            ("ssh", Some(Ssh), vec!["deploy"], None, None),
+            ("inactive", Some(Inactive), vec!["old"], None, Some("inactive")),
+            ("signing", Some(Signing(Ed25519)), vec!["release"], Some(false), Some("ed25519")),
+            ("unreserved", Some(Inactive), vec![], None, Some("inactive")),
+            ("emptied", None, vec![], None, None),
+            ("changed", Some(Inactive), vec![], None, Some("inactive")),
+            ("added there", Some(Ssh), vec![], None, None),
+            ("reserved there", Some(Signing(Ed25519)), vec![], Some(true), Some("ed25519")),
+            ("hour", Some(Signing(Ed25519)), vec![], Some(true), Some("ed25519")),
+            ("toggled", Some(Signing(Ed25519)), vec![], Some(true), Some("ed25519")),
+        ];
+        for (name, key_use, tags, ask, row) in expected {
+            let id = ids[name].as_str();
+            let got = item(id);
+            assert_eq!((got.key_use, got.tags.clone(), got.ask_before_signing), (key_use, tags.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>(), ask), "{}", got.title);
+            assert_eq!(policy(id), (serde_json::to_string(&key_use).unwrap(), serde_json::to_string(&got.tags).unwrap(), ask), "{}: its policy row", got.title);
+            assert_eq!(role(id).as_deref(), row, "{}: its release_keys row", got.title);
+        }
+        let mut given: Vec<String> = store.ssh_keys("site", now_ms()).unwrap().into_iter().map(|(_, _, id)| id).collect();
+        given.sort();
+        let mut ssh_ids = vec![ids["ssh"].clone(), ids["added there"].clone()];
+        ssh_ids.sort();
+        assert_eq!(given, ssh_ids);
+        for (name, pem) in [&ssh, &inactive, &unreserved, &changed] {
+            assert_eq!(v2026_12_17_gives(&dir, "site", &ids[name.as_str()], pem), name == "ssh", "{name}: v2026.12.17's service, after");
+        }
+        assert_eq!(db.query_row("SELECT count(*) FROM item_policy WHERE id = ?1", [&ids["removed"]], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        let person = VaultAccess { reported_actor: "Dana".into(), agent: false };
+        let inactive_now = VaultOptions { key_use: Some(Inactive), sharing: Some(olo_armada_proto::VaultSharing::Off), ..Default::default() };
+        store.edit("site", &[ids["ssh"].clone()], &inactive_now, &person, now_ms()).unwrap();
+        assert_eq!(store.list("site", false, now_ms()).unwrap().into_iter().find(|i| i.item_id == ids["ssh"]).unwrap().key_use, Some(Inactive));
+        assert_eq!(repaired(), 5, "added there, reserved there, unreserved, emptied and changed; the rest lost only what the older service leaves out of a summary");
+        let asks: i64 = db.query_row("SELECT count(*) FROM audit WHERE operation = 'ask_before_signing' AND reported_actor = 'Vault service'", [], |r| r.get(0)).unwrap();
+        assert_eq!(asks, 3, "Ask turned on for hour, toggled and reserved there");
+        drop(store);
+
+        let before = db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, i64>(0)).unwrap();
+        let summaries = || db.prepare("SELECT summary FROM items ORDER BY id").unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        let held = summaries();
+        drop(VaultStore::open(&dir).unwrap());
+        assert_eq!((db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, i64>(0)).unwrap(), summaries()), (before, held), "an open after this release's own changed something");
+    }
+
     #[test]
     fn a_move_without_a_receipt_can_resume_and_a_rollback_cannot_replace_an_item() {
         let test = scratch();

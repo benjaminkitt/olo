@@ -463,7 +463,7 @@ mod tests {
         bar.retry_pending = true;
         let t = table(&[s, service("olo-passwords", State::NotWanted, 0), bar], 1000);
         assert!(t.contains("retry pending"), "{t}");
-        assert!(t.starts_with("Token Pool           olo-pool         running for 1 minute, started again 2× (pid 7)\n"), "{t}");
+        assert!(t.starts_with("Token Manager        olo-pool         running for 1 minute, started again 2× (pid 7)\n"), "{t}");
         assert!(t.contains("SSH Agent            olo-passwords    turned off\n"), "{t}");
     }
 }

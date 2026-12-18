@@ -35,7 +35,7 @@ pub(crate) fn refuse_path_limits(acl: &olo_armada_proto::PathAcl, whose: &str) -
 
 /// `manifest`, of an agent that agent `me` makes or changes, given no more than `me` has
 /// itself: no full permissions it hasn't, and every tool it is denied denied too. Done again
-/// once the tree's template for its kind is applied, which may give a whole policy. Token Pool
+/// once the tree's template for its kind is applied, which may give a whole policy. Token Manager
 /// eligibility follows each agent's own manifest and the host's provider setting, not `me`'s.
 pub(crate) fn narrow_to_maker(manifest: &mut olo_armada_proto::AgentManifest, me: &StoredAgent) {
     manifest.policy.full_permissions &= me.manifest.policy.full_permissions;
@@ -353,7 +353,7 @@ impl ArmadaEngine {
         }
         if manifest.policy.allow_token_pool && before.is_some_and(|old| !old.policy.allow_token_pool) {
             if from_tree {
-                return Err(refuse("Ask a person to turn on the Token Pool. You can turn it off."));
+                return Err(refuse("Ask a person to turn on Token Manager. You can turn it off."));
             }
             manifest.policy.allow_token_pool = false;
         }
@@ -497,7 +497,7 @@ impl ArmadaEngine {
                 }
                 // (Turned off by whoever may change it; on, by a person alone.)
                 if *allow_token_pool == Some(true) {
-                    return Err(refuse("Ask a person to turn on the Token Pool. You can turn it off."));
+                    return Err(refuse("Ask a person to turn on Token Manager. You can turn it off."));
                 }
                 // (It lets through the one check Claude Code keeps in every mode, and the
                 // command can delete from `/`: a person's, as `--account-mcp on` is.)
@@ -777,6 +777,7 @@ impl ArmadaEngine {
             | Request::PinDrawn { .. }
             | Request::NotificationsDrain { .. }
             | Request::AnswerCurrent(_)
+            | Request::PtyAttachPacked { .. }
             | Request::PtyAttach { .. }
             | Request::PtyInput { .. }
             | Request::PtyCopyTake { .. }

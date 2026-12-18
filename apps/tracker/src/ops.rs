@@ -1953,9 +1953,9 @@ pub fn amount(job: &Job) -> String {
     if p.counting.load(Ordering::Relaxed) {
         "Preparing…".into()
     } else if tb > 0 {
-        format!("{} of {}", fs::format_size(db.min(tb)), fs::format_size(tb))
+        olo_kit::tr!("{} of {}", fs::format_size(db.min(tb)), fs::format_size(tb))
     } else {
-        format!("{} of {}", count(di.min(ti)), plural(ti, "item"))
+        item_progress(di.min(ti), ti)
     }
 }
 
@@ -1967,10 +1967,10 @@ pub fn detail(job: &Job) -> (String, String) {
     let (tb, ti, di) = (p.total_bytes.load(Ordering::Relaxed), p.total_items.load(Ordering::Relaxed), p.done_items.load(Ordering::Relaxed));
     let mut parts = Vec::new();
     if p.counting.load(Ordering::Relaxed) {
-        parts.push(olo_kit::words::count(ti, "1 item found so far", "{n} items found so far"));
+        parts.push(olo_kit::words::grouped_count(ti, "1 item found so far", "{n} items found so far"));
     } else {
         if tb > 0 && ti > 1 {
-            parts.push(format!("{} of {}", count(di.min(ti)), plural(ti, "item")));
+            parts.push(item_progress(di.min(ti), ti));
         }
         // Estimate once there is enough to go on.
         let f = p.fraction() as f64;
@@ -1983,21 +1983,9 @@ pub fn detail(job: &Job) -> (String, String) {
     (current, parts.join(" · "))
 }
 
-/// 12,345
-fn count(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-fn plural(n: u64, what: &str) -> String {
-    if n == 1 { format!("1 {what}") } else { format!("{} {what}s", count(n)) }
+fn item_progress(done: u64, total: u64) -> String {
+    let phrase = olo_kit::words::grouped_count(total, "{} of 1 item", "{} of {n} items");
+    olo_kit::words::fill(&phrase, &[&olo_kit::style::integer(done)])
 }
 
 #[cfg(test)]
@@ -2005,6 +1993,32 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::mpsc;
+
+    #[test]
+    fn locale_figures_for_a_transfer() {
+        crate::test_language::in_language("de", || {
+            let job = Job {
+                id: 1,
+                kind: Kind::Copy,
+                title: String::new(),
+                finished: String::new(),
+                dest: None,
+                sources: vec![],
+                progress: Arc::default(),
+                cancel: Arc::default(),
+                cancel_wake: Arc::new(CancelWake::new()),
+                started: Instant::now(),
+            };
+            let p = &job.progress;
+            p.total_items.store(2345, Ordering::Relaxed);
+            p.done_items.store(1206, Ordering::Relaxed);
+            assert_eq!(amount(&job), "1.206 von 2.345 Objekten");
+            p.total_bytes.store(1 << 20, Ordering::Relaxed);
+            p.done_bytes.store(1 << 19, Ordering::Relaxed);
+            assert_eq!(amount(&job), "512 KB von 1,0 MB");
+            assert_eq!(detail(&job).1, "1.206 von 2.345 Objekten");
+        });
+    }
 
     // Each job has its own worker. Its completion callback reads the
     // device that worker flushed, even when other moves run in parallel.

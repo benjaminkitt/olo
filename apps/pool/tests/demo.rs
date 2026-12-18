@@ -1,4 +1,4 @@
-//! Token Pool's demo (`OLO_POOL_DEMO`: made-up accounts, for pictures and
+//! Token Manager's demo (`OLO_POOL_DEMO`: made-up accounts, for pictures and
 //! the lint) is no pool, and writes nothing of the person's, whatever
 //! home it runs in. The built program is run as a person runs it, HOME and
 //! every XDG folder of its own in scratch, no display.

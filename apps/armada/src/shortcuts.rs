@@ -1,14 +1,15 @@
-//! Project order can change without renumbering saved tabs.
+//! Project order can change without renumbering saved tabs. The numbers
+//! follow the sidebar from its top: the seven pages, then the agent shown.
 use super::*;
 use attachments::{AttachFor, AttachMsg};
 use message_row::MessageFrom;
+use screens_tab::ScreensMsg;
 
 use MainTab::*;
 #[rustfmt::skip]
-pub(super) const SECTIONS: [MainTab; 8] = [Board, Pins, Activity, Agent, Vault, Integrations, TokenPool, Screens];
+pub(super) const SECTIONS: [MainTab; 8] = [Board, Pins, Activity, Vault, Integrations, TokenPool, Screens, Agent];
 
-// Files still owns the first four keys while its pane is in front.
-const NUMBERS: [&str; 8] = ["files:view-icons", "files:view-mini", "files:view-list", "files:view-columns", "section.5", "section.6", "section.7", "section.8"];
+const NUMBERS: [&str; 8] = ["section.1", "section.2", "section.3", "section.4", "section.5", "section.6", "section.7", "section.8"];
 const STATUS: [&str; 5] = ["status.list", "status.board", "status.fleet", "status.jobs", "status.ports"];
 
 impl MainTab {
@@ -30,7 +31,158 @@ pub(super) fn numbered(menu: Menu, index: usize) -> Menu {
     menu.keyed_as(NUMBERS[index])
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Filter {
+    Unavailable,
+    Agents,
+    History(bool),
+    Screens,
+    Jobs,
+    Integrations,
+}
+
 impl ArmadaApp {
+    pub(super) fn places(&self, menu: Menu) -> Menu {
+        let menu = menu.submenu(self.host_choices());
+        let menu = if self.helm.active {
+            menu
+        } else {
+            menu.submenu(self.people_menu().open_with("Who’s Here…", "presence.show"))
+                .item("Show Lead", "lead.show")
+                .enabled(self.project_lead().is_some())
+                .separator()
+                .item("Focus Agent Tree", "focus.tree")
+                .enabled(self.conn.is_some())
+        };
+        menu.item("Focus Main View", "focus.main").item("Focus Menu Bar", "focus.menu")
+    }
+
+    fn filter_target(&self, cx: &Cx<Self>) -> Filter {
+        if self.conn.is_none() {
+            return Filter::Unavailable;
+        }
+        if self.side_pane.showing() && (self.agent_list.is_focused(cx) || self.sidebar_search_drawn && self.sidebar_search.read(cx).is_focused(cx)) {
+            return Filter::Agents;
+        }
+        match self.tab {
+            Board if self.board_pane.view == board::BoardView::Jobs && !self.jobs.is_empty() => Filter::Jobs,
+            Screens if self.screens_ready() && self.screens_pane.has_any_screens() => {
+                let pane = &self.screens_pane;
+                if !pane.main_list().is_focused(cx)
+                    && !pane.search_focused(cx)
+                    && let Some(filtered) = pane.history_filtered(cx)
+                {
+                    return Filter::History(filtered);
+                }
+                Filter::Screens
+            }
+            Integrations if self.integrations.filter_drawn => Filter::Integrations,
+            _ if self.shown_project().is_some() || !self.agents.is_empty() || self.project_file_managers().next().is_some() => Filter::Agents,
+            _ => Filter::Unavailable,
+        }
+    }
+
+    pub(super) fn filters(&self, menu: Menu, cx: &Cx<Self>) -> Menu {
+        let target = self.filter_target(cx);
+        let (clear, filtered) = match target {
+            Filter::Jobs => ("Clear Job Filters", !self.jobs_pane.query.is_empty()),
+            Filter::Screens => ("Clear Screen Filters", !self.screens_pane.query().is_empty()),
+            Filter::History(filtered) => ("Clear History Filters", filtered),
+            Filter::Integrations => ("Clear Search", !self.integrations.filter.read(cx).text().is_empty()),
+            Filter::Agents => ("Clear Agent Filters", !self.sidebar_query.is_empty()),
+            Filter::Unavailable => ("Clear Filters", false),
+        };
+        let (label, stopped) = match target {
+            Filter::Screens | Filter::History(_) => ("Show Stopped Screens", self.screens_pane.show_stopped()),
+            Filter::Unavailable => ("Show Stopped", false),
+            _ => ("Show Stopped Agents", self.sidebar_show_stopped),
+        };
+        menu.item("Filter Options…", "filter.options")
+            .enabled(!matches!(target, Filter::Unavailable | Filter::Integrations))
+            .item(clear, "filter.clear")
+            .enabled(filtered)
+            .separator()
+            .item("Waiting on You", "filter.waiting")
+            .enabled(target != Filter::Unavailable)
+            .item(label, "filter.stopped")
+            .checked(stopped)
+            .enabled(target != Filter::Unavailable)
+    }
+
+    fn options(&mut self, cx: &mut Cx<Self>) {
+        let screens = match self.filter_target(cx) {
+            Filter::Jobs => return self.jobs_pane.first_filter.focus(cx),
+            Filter::Integrations | Filter::Unavailable => return,
+            Filter::History(_) => {
+                self.screen_shortcut("screens.filter", cx);
+                return;
+            }
+            Filter::Screens => {
+                self.screens_message(ScreensMsg::ShowList, cx);
+                self.screens_pane.focus_search(cx);
+                true
+            }
+            Filter::Agents => {
+                self.find_agents(cx);
+                false
+            }
+        };
+        let view = cx.view_ref();
+        cx.on_next_frame(move |cx| view.update(cx, move |app, cx| app.open_filter_options(screens, cx)));
+    }
+
+    fn host_choices(&self) -> Menu {
+        let helm = self.helm.active;
+        let selected = if helm { self.helm.scoped_host() } else { self.config.active_host_id.as_ref() };
+        let mut menu = Menu::new("Choose Host").open_with("Choose Host…", "host.choose");
+        if helm && !self.config.hosts.is_empty() {
+            menu = menu.item("All Hosts", "host.all").checked(selected.is_none()).separator();
+        }
+        for host in &self.config.hosts {
+            menu = menu.item(host.shown_label(), format!("host.choose:{}", host.id)).checked(selected == Some(&host.id));
+        }
+        menu
+    }
+
+    pub(super) fn people_menu(&self) -> Menu {
+        let mut menu = Menu::new("Who’s Here").item("You", "who.you").enabled(false);
+        for other in self.people.others() {
+            menu = menu.item(other.someone.name.clone(), format!("who.go:{}", other.someone.handle)).enabled(other.at.is_some());
+            if !other.where_said.is_empty() {
+                menu = menu.detail(other.where_said.clone());
+            }
+        }
+        menu
+    }
+
+    pub(super) fn common_shortcut(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        match command {
+            "host.choose" => return olo_kit::menu::open_submenu(cx, command),
+            "host.all" if self.helm.active => self.helm_message(helm::Message::Host(None), cx),
+            _ => {
+                let Some(id) = command.strip_prefix("host.choose:") else { return self.page_command(command, cx) };
+                let Some(i) = self.config.hosts.iter().position(|host| host.id == id) else { return false };
+                if self.helm.active {
+                    self.helm_message(helm::Message::Host(Some(id.to_owned())), cx);
+                } else {
+                    self.message(Msg::SelectHost(i), cx);
+                }
+            }
+        }
+        true
+    }
+
+    pub(super) fn shortcut_context(&self, cx: &mut Cx<Self>) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let remote = self.focused_screen(cx).is_some_and(|pane| pane.read(cx).controlling());
+        let context = (!remote).then(|| {
+            let mut state = DefaultHasher::new();
+            (self.connect_generation, self.project_generation, self.helm.active, self.tab.index(), &self.selected_agent, self.selected_files).hash(&mut state);
+            state.finish()
+        });
+        olo_kit::menu::chord_context(cx, context, 0.);
+    }
+
     pub(super) fn section_menu(&self, id: &'static str, name: &'static str, badges: &[badges::Badge], cx: &Cx<Self>) -> MenuField {
         let names = SECTIONS
             .iter()
@@ -46,22 +198,19 @@ impl ArmadaApp {
         MenuField::new(id, names, SECTIONS.iter().position(|&t| t == self.tab).unwrap()).name(name).on_change(cx.msg_with(|i: &usize| Msg::SelectTab(SECTIONS[*i].index())))
     }
 
-    pub(super) fn sections(&self, mut menu: Menu, files: bool) -> Menu {
+    pub(super) fn sections(&self, mut menu: Menu, cx: &Cx<Self>) -> Menu {
         for (i, tab) in SECTIONS.into_iter().enumerate() {
             menu = menu.item(LONG_TABS[tab.index()], tab.command()).checked(self.tab == tab);
-            if !files || i >= 4 {
-                menu = numbered(menu, i);
-            }
+            menu = numbered(menu, i);
         }
         let mut views = Menu::new("Status Views");
         for (i, command) in STATUS.into_iter().enumerate() {
             views = views.item(board::VIEWS[i], command).checked(self.tab == Board && self.board_pane.view.index() == i);
         }
-        menu.separator().submenu(views)
+        self.page_actions(menu, cx).separator().submenu(views)
     }
 
     pub(super) fn find_agents(&mut self, cx: &mut Cx<Self>) {
-        self.close_picker(cx);
         if self.side_pane.collapsed() {
             self.side_pane.toggle();
         }
@@ -98,11 +247,82 @@ impl ArmadaApp {
             self.message(Msg::SelectTab(tab.index()), cx);
         } else {
             match command {
-                "project.switch" => self.open_picker(cx),
+                "agent.send_key" | "agent.effort" | "term.colors" | "presence.show" | "project.actions" | "screens.speed" => {
+                    olo_kit::menu::open_submenu(cx, command);
+                }
+                "agent.answer_terminal" => {
+                    if let Some(question) = self.standing.clone() {
+                        self.message(Msg::AnswerInTerminal(question), cx);
+                    }
+                }
+                "agent.stop_auto" => {
+                    if self.tab == Agent
+                        && let Some(agent) = self.current_agent_ref()
+                        && let Some((1.., told)) = self.counting(agent)
+                        && let Some(run) = agent_head::Run::new(self, agent)
+                    {
+                        self.message(Msg::StopAutoAnswer(run, told.approval_id, told.request), cx);
+                    }
+                }
+                _ if let Some(handle) = command.strip_prefix("who.go:") => self.message(Msg::GoToPerson(handle.to_owned()), cx),
+                "lead.show" => {
+                    if let Some(lead) = self.project_lead() {
+                        self.message(Msg::ShowAgent(lead.handle.clone()), cx);
+                    }
+                }
+                "focus.tree" => {
+                    if self.side_pane.collapsed() {
+                        self.side_pane.toggle();
+                    }
+                    // (A row of the tree has the sidebar's selection only while what it
+                    // names is shown. From another page the agent last shown comes back
+                    // first, as the eighth place brings it, so the keyboard lands on a
+                    // row that is lit.)
+                    if self.banded_side_key().is_none() && (self.selected_agent.is_some() || self.selected_files.is_some()) {
+                        self.handle(Msg::SelectTab(Agent.index()), cx);
+                    }
+                    self.side_pane.show_pane();
+                    self.agent_list.focus(cx);
+                    cx.invalidate();
+                }
+                "focus.main" => {
+                    self.side_pane.show_rest();
+                    self.give_tab_keyboard(cx);
+                    cx.invalidate();
+                }
+                "host.connect" if self.is_disconnected() => self.message(Msg::RetryConnect, cx),
+                "host.connect" if self.project_unread.is_some() => self.message(Msg::ReadProjectAgain, cx),
+                "host.software" if !self.standalone => self.message(Msg::RunUpdateAction(update_bar::UpdateAction::OpenAboutOlo), cx),
+                "filter.options" => self.options(cx),
+                "filter.clear" => match self.filter_target(cx) {
+                    Filter::Unavailable => {}
+                    Filter::History(_) => {
+                        self.screen_shortcut("screens.clear", cx);
+                    }
+                    Filter::Jobs => self.message(Msg::Jobs(jobs_view::JobsMsg::Filtered(String::new())), cx),
+                    Filter::Screens => self.message(Msg::Screens(ScreensMsg::Filtered(String::new())), cx),
+                    Filter::Integrations => {
+                        self.integrations.filter.update(cx, |field, cx| field.set_text("", cx));
+                        self.message(Msg::Integrations(integrations_tab::Action::Filter), cx);
+                    }
+                    Filter::Agents => self.message(Msg::SidebarFiltered(String::new()), cx),
+                },
+                "filter.waiting" => {
+                    self.find_agents(cx);
+                    let mut query = self.sidebar_query.clone();
+                    olo_kit::search::set_filter(&mut query, sidebar_filter::SIDEBAR_KEYS, "state", &["waiting"]);
+                    self.message(Msg::SidebarFiltered(query), cx);
+                }
+                "filter.stopped" if matches!(self.filter_target(cx), Filter::Screens | Filter::History(_)) => {
+                    self.message(Msg::Screens(ScreensMsg::ShowStopped(!self.screens_pane.show_stopped())), cx)
+                }
+                "filter.stopped" => self.message(Msg::SidebarShowStopped(!self.sidebar_show_stopped), cx),
+                "message.remove" => self.focus_remove(cx),
+                c if c.starts_with("screens.") => return self.screen_shortcut(c, cx),
+                "project.switch" => self.open_location(cx),
                 "edit.agents" => self.find_agents(cx),
                 "message.focus" => {
                     if let Some(from) = self.visible_bar() {
-                        self.close_picker(cx);
                         self.message_row(from).field.focus(cx);
                     }
                 }
@@ -117,7 +337,7 @@ impl ArmadaApp {
                         self.message(Msg::Jobs(jobs_view::JobsMsg::ToggleLock), cx);
                     }
                 }
-                _ => return false,
+                _ => return self.common_shortcut(command, cx),
             }
         }
         true

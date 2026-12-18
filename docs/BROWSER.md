@@ -22,6 +22,127 @@ read a long path or query. Browser sends only the address to Chrome.
 It leaves cookies and form entries in Browser. Private windows and
 Agent Screens do not offer that handoff.
 
+## Profiles
+
+`olo-browser profiles list` prints JSON with the saved `default` ID and
+a `profiles` array. Each entry has an `id`, a `name` and an `archived`
+flag. The original profile has the ID `original` and its name starts
+as `null`. Use the ID even after a rename.
+
+* `olo-browser profiles open ID` opens a window for that profile. An
+  agent can put one or more addresses after the ID.
+* `olo-browser --profile ID URL` selects the same profile at launch.
+  Leave out `--profile ID` to use the saved default. An unknown or
+  archived ID fails the launch. If Browser cannot read the list or
+  find the selected folder, it stops before opening the address.
+* Add `--private` for a private window. Two private windows share a
+  temporary session only if they belong to the same profile.
+
+Each profile has its own cookies, site data, permissions, cache,
+bookmarks, history, saved windows and recent account choices. Browser
+starts one Hub when the profile first needs a page. All profiles use
+the same engine installation, memory budget, desktop settings and
+Passwords service. An Agent Screen has only its own `original` profile.
+
+The original files stay in `$XDG_DATA_HOME/olo/Browser`, usually
+`~/.local/share/olo/Browser`. The first profile edit creates
+`Profiles.json` there. Version 1 keeps names and the default in this
+file. Each new profile has a directory under `Profiles/` named for
+its random ID. The ID in its `Identity` file must match. Renaming a
+profile leaves its directory in place.
+
+The [profile store](../apps/browser/src/profiles.rs) can archive a
+profile and restore it later. Erasing an archived profile deletes its
+directory before removing the ID from the list. Files saved elsewhere,
+such as downloads, stay where you saved them. The original profile and
+the current default cannot be archived or erased. A window, a transfer
+or a writer still using the profile prevents removal. Agents can list
+and open profiles. There is no erase command.
+
+Each edit of the profile list holds a lock on `Profiles/`. Create,
+Rename, Set Default and Archive try for it for 5 s, and Erase tries
+once. If another copy of Browser still holds the lock, the edit fails
+with `WouldBlock` and the list stays as it was. Each edit runs on a
+thread of its own, so nothing else in Browser waits with it.
+
+On upgrade, Browser reads older saved windows into `original` even
+when the default has changed. If Browser cannot read the window
+list or has no windows to restore, it opens one ordinary Start Page
+in the saved default profile. Private windows do not reopen.
+
+An older Browser opens the original folder and leaves `Profiles.json`
+and `Profiles/` alone. On a live downgrade it reopens the saved windows
+if they all belong to `original`. If any belong to another profile,
+Browser saves the whole list with profile IDs in a format the older
+version skips. The older version then opens a blank Start Page.
+The kit leaves out the launch arguments so no address can reopen
+in the wrong profile.
+
+When you move Browser to an Agent Screen, the pages reopen there
+with the screen's own cookies and site data. Browser leaves the
+source profile on its desktop. Close private windows and windows of
+other profiles before moving Browser. If any are open, the move
+stops before the first window closes.
+
+## Dark pages
+
+On a dark desktop, Browser asks sites for their dark version. By
+default it also darkens light pages. To stop that, open Preferences >
+Browser > Appearance and clear **Darken light pages when the desktop
+is dark**. Sites with their own dark version still follow the desktop.
+If a dark page declares no colour scheme, Browser still darkens its
+light panels and dims bright accent borders. Pages that require
+`color-scheme: only light` stay light. Browser leaves PDFs and printed
+pages alone.
+
+To make an exception for the site in front, uncheck **Darken This
+Site** in View, More or the page's menu. The shortcut is Shift+Cmd+D
+with Mac keys, Ctrl+Shift+D with Windows keys and Alt+Shift+D with BeOS
+keys. The change applies to open pages without a reload. It covers
+the host in the address bar, including its frames, on every port.
+`shop.example` and `www.shop.example` have separate choices.
+An external SVG in a dark colour can keep its colour and lose contrast
+on a darkened page, so uncheck **Darken This Site** if a logo is hard
+to see. In Preferences, select a site and click **Remove** to darken
+it again.
+Defaults and Revert leave the list alone.
+
+Each profile has its own `LightSites.json` beside `Library.sqlite`.
+An Agent Screen uses the `browser` directory in that screen's state.
+Preferences > Browser > Appearance always lists the original desktop
+profile's sites, even on an Agent Screen or after a change of default.
+To change another profile's list, use its Browser's View menu or the
+`darken-site` command. Private windows start with their profile's saved
+list. Their changes last until that profile's last private window
+closes and never appear in Preferences.
+
+Browser and Preferences watch the file. Version 1 stores a sorted
+array of exact hosts in `hosts` and the number 1 in `version`. A missing
+or unreadable JSON document supplies an empty list. Both apps leave
+malformed JSON in place until you edit the list, then log the
+replacement. Each edit reads the current list under a directory lock
+and replaces the file by renaming a private copy (0600). Older versions
+of Browser ignore the file.
+
+An edit tries for that lock for 250 ms. If another copy of Browser or
+Preferences still holds it, or the file can't be written, the edit is
+dropped. The list stays as it was in memory and on disk, and an alert
+over the window that asked says the change wasn't saved. The original
+desktop profile's `Browser` folder can be a link to another disk. Any
+other profile's folder, and an Agent Screen's, can't: an edit there
+fails the same way.
+
+An agent can read the check mark in View and invoke the window command
+`darken-site`. The reply says only that Browser took the command. If
+the change isn't saved, the check mark stays as it was and the alert
+appears in the control tree as a window named Browser, with its text
+and an OK button. The desktop setting is `browser.auto_dark` in
+`GetSettings`. To open the control, run
+
+```sh
+olo-preferences browser --tab "Appearance" --group "Dark Pages" --show "Darken light pages when the desktop is dark"
+```
+
 ## Build a test copy
 
 An Olo build needs no Ladybird checkout. These two packages build the
@@ -104,8 +225,28 @@ private session bus. They start the copy of `olo-browser` in the staged
 set. Build the desktop programs used by the selected checks in the same
 profile. Run the Python programs with the system interpreter.
 
+Run `jato test -p olo-browser --lib profiles_on_one_site -- --ignored`
+to check two profiles at one origin, including private windows, site
+data, bookmarks and erasure. It also holds a download open in each
+profile and reads the counts Browser tells Deskbar to show on its
+badge. They are one download, then two, then one when either
+finishes, then none. It then finishes 100 more downloads in one
+profile and chooses Show in Tracker on the other profile's notice.
+That step runs Olo's own Notifications on the test desktop's bus, so
+build it first with `jato build -p olo-notifications`.
+Next it turns on Show Downloads when a transfer starts, starts a
+download and waits for Downloads to open in that window. It closes
+that profile's last window with the download under way and opens a
+blank window for the profile. Downloads there lists nothing, and the
+badge shows no count.
+To check an upgrade and a return to an
+older Browser, set `OLO_BROWSER_OLD_ENGINE` and `OLO_BROWSER_OLD_KEY`
+to the staged set and development key from before profiles. The test
+uses a temporary data directory for both versions.
+
 ```sh
 /usr/bin/python3 -I tools/browser/about-check "$TMPDIR/about"
+/usr/bin/python3 -I tools/browser/dark-check
 /usr/bin/python3 -I tools/browser/journey-check "$TMPDIR/journeys" \
     --video "$TMPDIR/browser-fixtures"
 /usr/bin/python3 -I tools/browser/layout-check "$TMPDIR/layouts" \
@@ -126,6 +267,97 @@ Keep the failed run with the retry. Count the 40 essential cases
 separately. Promotion needs all 40 and at least 196 of 200 overall.
 These are local sites with synthetic data. A passing mail or meeting
 test makes no claim about an account on a public service.
+
+### Check links to Ladybird's internal pages
+
+```sh
+/usr/bin/python3 -I tools/browser/internal-check
+/usr/bin/python3 -I tools/browser/tls-check "$TMPDIR/certificates"
+```
+
+Browser uses its own Preferences, Start Page and certificate warning.
+Following a link to `about:settings` shows the same error as an unknown
+`about:` address. The first check follows links from a web page and a
+local file, opens a tab from a script and checks Back, Forward, Address,
+launch, Bookmarks and History. It also checks that ordinary links and
+inline frames still work. The second check tries a profile that used to
+offer certificate exceptions. Browser must keep the rejected site's
+address on its warning.
+
+### Check a failed request in a short tile
+
+```sh
+/usr/bin/python3 -I tools/browser/error-check
+```
+
+The check closes a connection before the server replies. It uses Web
+Inspector to measure the heading, reason, Show details and Try again
+as it moves the page into a horizontal third and back. A long site
+name can push the buttons below the first screen. The heading must
+still be visible, and Return must retry the request.
+
+### Check a cookie set as Browser closes
+
+```sh
+/usr/bin/python3 -I tools/browser/private-check "$TMPDIR/private"
+```
+
+The Hub writes a changed cookie to the profile's database two seconds
+after the change, and again as it quits. Among its other steps, this
+check opens a page that sets a cookie and then changes its title
+400,000 times, which sends the Hub a message each time. The check
+stops the Hub until 20,000 of them are waiting, lets it go on and ends
+the engine worker, so the Hub quits with messages unread. After Browser
+has gone, the cookie must be in `Ladybird.db`, no `Ladybird.db-wal` may
+be left beside it, and the next start must read the cookie back.
+
+The check does this twice, because a pass is not proof. A Hub that
+doesn't save as it quits passes a round when it happens to have
+nothing queued at that moment. None of the 60 rounds measured on
+2026-12-17 passed that way.
+
+A Hub that saves and closes the database as it quits can fail a round
+in one case. Its watcher ends it ten seconds after the engine worker,
+and on a host whose disk stalls the Hub can still be closing the
+database then. The cookie is kept and `Ladybird.db-wal` is left. The
+check's message gives the time from the engine worker's end to the
+Hub's. A time near ten seconds is that case, and a short one is a Hub
+that quit without closing the database. On 2026-12-18, at a load near
+100, the middle time of 333 forced quits was 0.29 s. Twenty-eight took
+over a second and the longest took 7.9 s. The Hub's main thread was
+in `fsync` in 27 of 34 samples taken of the slow ones. One whole
+check of the 142 run that night reported the database open.
+
+A third round is for the Hub's watcher thread, which ends a Hub that
+is still running ten seconds after its engine worker. The Hub quits by
+itself when its connection to the engine worker closes. The check
+copies the worker's sockets through the worker's PID descriptor
+(`pidfd_getfd`), so the connection stays open after the worker is
+killed and only the watcher can end the Hub. The check kills the
+engine worker and sends the watcher 30 signals, each after the watcher
+has gone back to sleep. The Hub must still be running after the last
+one. The check then closes its copies. The Hub reads the end of its
+connection and quits, and the check looks for the cookie and the
+closed database as in the other rounds. A watcher that counted the
+time left in whole seconds lost up to a second at each signal and
+ended the Hub at the tenth. The round counts signals and never
+measures the ten seconds. It needs Linux 6.9 to signal one thread. If
+the kernel refuses the copies, the round fails before it kills
+anything. When the refusal is "Operation not permitted", look at
+`kernel.yama.ptrace_scope`. At 1 a process may copy only its
+descendants' open files, at 2 it needs `CAP_SYS_PTRACE`, and at 3 no
+process may.
+
+The check signals a process only when two samples of Browser's process
+tree both hold it, and it acts on a process only through a PID
+descriptor, never through its number.
+`tools/tests/test_browser_private_check.py` tests those rules, and
+that each socket copy closes once on every way out of the round. It
+touches no process:
+
+```sh
+/usr/bin/python3 -m unittest tools/tests/test_browser_private_check.py
+```
 
 ### Sign in with Passwords
 
@@ -368,6 +600,27 @@ then edits both drafts again. It also tries a middle click on a
 background tab and Close Other Tabs. Browser keeps the whole group
 open until the last page agrees to close.
 
+### Test Ladybird's HTTP cache and request service
+
+```sh
+tools/browser/engine-check
+```
+
+Run this after `tools/browser/build-engine` in the same environment,
+before each release. The check verifies the pinned Ladybird source
+against the full patch series and runs the Rust library tests for
+`libhttp_rust` and `requestserver_service`. A failure in either suite
+fails the check.
+
+A client can stop reading while a second request waits for the same
+response. RequestServer keeps up to 224 KiB in its queue. If the cache
+is storing the response, the client can catch up from the file while
+the transfer finishes. The entry can grow to one eighth of the service's
+cache limit or 256 MiB, whichever is smaller. With Browser's 256 MiB
+budget, the limit is 32 MiB. The cache discards an oversized response.
+The client can still read the bytes already on disk. When the queue
+fills again, curl waits for the client.
+
 ### Check the HTTP disk cache
 
 ```sh
@@ -384,6 +637,30 @@ local storage. The driver also reads a Cache Storage entry in the
 last page after eviction. This Ladybird revision keeps Cache Storage
 in memory. A new window after exit cannot recover its entries, even
 when the HTTP cache has room.
+
+In Site Permissions, Clear Site Data removes cached HTTP responses and
+their validators for the top-level site in the current session. That
+includes requests from embedded frames and workers. Another site that
+embeds the same frame keeps its own copy. The page stays open and
+can fetch or save data again.
+
+### Check a locked HTTP cache
+
+```sh
+/usr/bin/python3 -I tools/browser/cache-lock-check
+```
+
+Browser can restart while the previous network process still has
+the site's HTTP index locked. At startup and on Clear Site Data,
+the new process lets SQLite wait up to 500 ms for the lock. If the
+index stays locked, the next request that can use the cache tries
+again without waiting. Private windows use only memory.
+
+The check holds the lock through startup and releases it before or
+after Clear Site Data. It also tests an ordinary request after the
+lock lifts. A failed index delete or file removal must reach Browser
+as a failure. After a successful clear and restart, Browser must
+fetch a fresh response and send no old `If-None-Match` header.
 
 ### Compare web platform results
 
@@ -454,9 +731,8 @@ value. A successful `set` can still put that value in the next tree.
 
 ## What a restored tab contains
 
-The ordinary desktop keeps `Library.sqlite` and the Ladybird `Profile`
-under `$XDG_DATA_HOME/olo/Browser`. The usual data directory is
-`~/.local/share`. The library worker records windows, tab order, titles,
+Each profile directory holds `Library.sqlite` and the Ladybird
+`Profile` folder. Its library worker records windows, tab order, titles,
 navigation entries, scroll positions and reading choices. Opening and
 closing an unused Start Page leaves no history database. Pin a Start
 Page to keep it in the next session. A blank tab also keeps its place
@@ -496,6 +772,14 @@ to handle the command. The site can take longer to respond. To check
 that distinction, run `tools/browser/fault-check "$TMPDIR/pause" navigation`.
 The check suspends its own Hub, invokes Reload without a key press,
 chooses Wait and resumes the Hub. The server must see one reload.
+
+An engine can stop while two windows of a profile show its pages. To
+check that, run `tools/browser/fault-check "$TMPDIR/windows" windows`.
+The check opens Open Page in the second window, ends its own engine
+and waits for both windows to say so. Open Page must still be up. The
+check cancels it and reloads the second window, which starts the
+engine again, and the first window must still show its notice. Then it
+reloads the first window and presses a key in its page.
 
 ### Check a running session across upgrades
 
@@ -573,7 +857,12 @@ Preferences keeps the saved choice visible when this computer must use
 a lower limit. If the next launch will change the limit, it shows both
 values. Browser holds a lock on a file in the display's runtime folder
 with the current limit in MiB. Preferences watches the file and ignores
-it after Browser exits, even if it crashed.
+it after Browser exits, even if it crashed. Several copies of Browser
+can run on one display, each with the limit of its own launch. The
+file has the limit of one of them. A copy leaves the file alone while
+another running copy holds its lock. It watches the file and writes
+its own limit there when that copy exits. A copy that cannot watch the
+file says so on standard error and never takes the file over.
 
 At 70% of its budget Browser trims caches and puts idle tabs to sleep.
 At 85%, or under system pressure from 65%, it frees eligible hidden
@@ -583,15 +872,34 @@ there is nothing left to free, Browser warns and can refuse to load a
 new page. The warning clears below 65%. The kernel can still stop the
 content group at its hard limit. The Browser window stays outside it.
 
+A `pagehide` handler can add frames after Browser has unloaded the
+existing children. The renderer destroys the remaining local documents
+and drops their queued work. It processes them in a loop to keep
+deeply nested frames from exhausting the call stack.
+`tools/browser/child-unload-check` creates four nested frames during
+`pagehide` and posts a message to each. It checks that all four lose
+their documents, the two original frames each unload once and the
+replacement can still receive a message. Use a signed development set.
+
 Run `tools/browser/page-memory-check "$TMPDIR/page-memory"` with a signed
 development set and a test desktop built from the same checkout. It
 checks the Hub timer when allocation notifications fail and the notice
-in Preferences when the limit changes or Browser quits. It restarts
-with Automatic and loads the same 832 MiB survey. It also checks that a
-reload reuses an identical downloaded font and that a different face
-of the same size takes effect. The renderer compares the validated
-font bytes with a recent face in its own process. It still fetches the
-font under the page's usual rules.
+in Preferences when the limit changes or Browser quits. It starts a
+second copy of Browser and checks that Preferences keeps the first
+copy's limit until the first copy quits. It restarts with Automatic
+and loads the same 832 MiB survey. It also checks that a reload reuses
+an identical downloaded font and that a different face of the same
+size takes effect. The renderer compares the validated font bytes with
+a recent face in its own process. It still fetches the font under the
+page's usual rules.
+
+Run `tools/browser/port-check` with the same setup. A frame receives a
+message through a transferred port after its first navigation reuses
+the window. The parent then removes the frame and uses a function from
+that window to transfer another port. Once the document is gone, the
+port alone must not keep the old page alive. The check reloads ten
+times with a fresh 12 MiB chart on each load and follows the same
+renderer to another page on the site.
 
 ## Release a matched set
 
@@ -819,6 +1127,45 @@ for the short check. It pauses a download, reads the expected size from
 the open transfer in Downloads, checks the resumed bytes and verifies
 that the saved file has no progress marker. It also changes the remote
 file before a resume and interrupts another transfer.
+
+The check also covers a finished download's notice. It runs Olo's
+own Notifications on the test desktop's bus, with a recorder named
+`olo-tracker` beside it, so build Notifications first with
+`jato build -p olo-notifications`. The check downloads a file, opens a
+private window and closes the ordinary one. It then chooses Show in
+Tracker on the notice as an agent does and expects Notifications to
+ask Tracker for the file. It chooses the action again after Browser
+has quit. It also downloads the file in the private window and in an
+agent's Browser, and expects Notifications to hold no notice and no
+path for either. A last step answers on the bus as a service that
+sends the action to Browser, as an older Olo's Notifications does, and
+stands in for a running Tracker. It waits for a third download's
+notice, which shows that Browser has kept the first two notices'
+numbers. It then sends a click and an action of another name for the
+first notice, and Show in Tracker for the second. It expects Tracker
+to hear of the second file first, and of the first file once its own
+Show in Tracker is sent. The helpers are in
+`tools/browser/desktop.py`.
+
+A finished download's notice says which file its Show in Tracker
+shows: the `reveal` action carries `--reveal` and the file's whole
+path in `x-olo-runs`. Notifications shows that file in Tracker itself.
+The button therefore works after the download's window has closed,
+after it was used once and after Browser has quit. A click on the
+notice brings Browser forward.
+
+Notifications keeps that path with the notice. The path is in
+History's file and in the Cleared list's, and `List` and
+`ListArchived` give it to an agent as the notice's `runs`. Before, a
+download's notice held the file's name and size only. A private
+window's downloads and an agent's give no notice, so Notifications
+holds no path for them.
+
+Browser also answers a notification service that sends the action to
+it, as an older Olo's Notifications does. For that it keeps the files
+of up to 100 finished downloads' notices, the latest whose closing it
+has not heard of. It answers `reveal` alone. A click on the notice or
+an action of any other name shows no file.
 
 Browser writes a partial file named `NAME.ID.UUID.download`. Tracker
 shows the final name and kind. When the server gives a total and the
@@ -1270,6 +1617,24 @@ Record the results of web-platform tests against the upstream pin,
 an upgrade during a mixed session and the hardware runs.
 Leave DRM, extensions, WebGPU, sync and untested identity providers
 off the supported list until they have their own evidence.
+
+### Browser reloads, 17 December 2026
+
+On the same AP News article, ten reloads took one renderer from 609 to
+1,518 MiB on `b9bb8914565e488e` and from 612 to 872 MiB with both the
+child frame and message port fixes on `b6acfb1c3754b165`. These are
+anonymous RSS, shared memory and swap. Both development sets ran at
+2× in the release profile. After ten reloads and a same-site navigation,
+renderer PSS on the local frame page fell from 200 to 58 MiB and on
+the port page from 207 to 60 MiB.
+
+The live article varied between loads. A separate diagnostic run on
+`272c00dc85b12e57` showed that much of the remaining growth was
+collectable. With the article still open after the tenth reload, the
+first requested collection took the renderer from 831 to 627 MiB.
+No document destroyed before that reload survived. The two destroyed
+documents still reachable at the last check came from frames unloaded
+during the final visit. Browser leaves collection to the engine.
 
 ### Local results, 15 and 16 December 2026
 

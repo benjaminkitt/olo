@@ -31,7 +31,7 @@ use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surfa
 use crate::{
     shell::WindowElement,
     state::ClientState,
-    test_panels::{HANG_GUARD, Rig, WIDTH, isolated, ready},
+    test_panels::{HANG_GUARD, HEIGHT, Rig, WIDTH, isolated, ready},
 };
 
 #[allow(non_upper_case_globals, non_camel_case_types, unused_imports, dead_code, missing_docs, clippy::all)]
@@ -241,6 +241,14 @@ impl Program {
     /// A 50 × 50 menu (an xdg_popup) on its window, drawn, its top left
     /// at `at` from the window's.
     fn open_menu(&mut self, rig: &mut Rig, at: (i32, i32)) -> Menu {
+        let menu = self.place_menu(None, at, None);
+        self.configure_menu(rig, &menu);
+        self.draw_menu(rig, &menu);
+        menu
+    }
+
+    /// Ask for the menu's position without committing its surface yet.
+    fn place_menu(&self, parent: Option<&Menu>, at: (i32, i32), adjustment: Option<xdg_positioner::ConstraintAdjustment>) -> Menu {
         let qh = self.queue.handle();
         let shell = self.client.shell.as_ref().unwrap();
         let positioner = shell.create_positioner(&qh, ());
@@ -251,17 +259,26 @@ impl Program {
         positioner.set_offset(at.0, at.1);
         let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
         let xdg = shell.get_xdg_surface(&surface, &qh, ());
-        let popup = xdg.get_popup(Some(&self.xdg), &positioner, &qh, ());
+        if let Some(adjustment) = adjustment {
+            positioner.set_constraint_adjustment(adjustment);
+        }
+        let popup = xdg.get_popup(Some(parent.map_or(&self.xdg, |menu| &menu.xdg)), &positioner, &qh, ());
         positioner.destroy();
-        surface.commit();
+        Menu { surface, xdg, popup }
+    }
+
+    fn configure_menu(&mut self, rig: &mut Rig, menu: &Menu) {
+        menu.surface.commit();
         self.sync(rig);
-        let buffer = self.pool.create_buffer(0, 50, 50, SIZE.0 * 4, wl_shm::Format::Xrgb8888, &qh, ());
-        surface.attach(Some(&buffer), 0, 0);
-        surface.damage_buffer(0, 0, 50, 50);
-        surface.commit();
+    }
+
+    fn draw_menu(&mut self, rig: &mut Rig, menu: &Menu) {
+        let buffer = self.pool.create_buffer(0, 50, 50, SIZE.0 * 4, wl_shm::Format::Xrgb8888, &self.queue.handle(), ());
+        menu.surface.attach(Some(&buffer), 0, 0);
+        menu.surface.damage_buffer(0, 0, 50, 50);
+        menu.surface.commit();
         self.buffers.push(buffer);
         self.sync(rig);
-        Menu { surface, xdg, popup }
     }
 }
 
@@ -557,6 +574,51 @@ fn a_watch_is_shown_its_marked_commit_seen_and_loses_it_once_at_any_break() {
         rig.state.sight_tick();
         assert_eq!(amber.heard(&mut rig), [(a, Heard::Ended(End::SurfaceGone))]);
         assert_eq!(blue.heard(&mut rig), [], "another program's watchless window heard something");
+    });
+}
+
+#[test]
+fn a_submenu_opened_before_its_parent_draws_stays_on_screen() {
+    isolated("input_handler::sight_tests::a_submenu_opened_before_its_parent_draws_stays_on_screen", || {
+        let mut rig = Rig::start();
+        let mut app = Program::open(&mut rig, "olo.test.menus", (100, HEIGHT - 160));
+        let view = app.open_menu(&mut rig, (0, 50));
+        // A shortcut opens Terminal and Colors together. With the pointer,
+        // Terminal has already drawn when the pointer reaches Colors.
+        enum Parent {
+            Drawn,
+            Configured,
+            Uncommitted,
+        }
+        let mut bottom = |parent| {
+            let terminal = app.place_menu(Some(&view), (50, 40), None);
+            if !matches!(parent, Parent::Uncommitted) {
+                app.configure_menu(&mut rig, &terminal);
+            }
+            if matches!(parent, Parent::Drawn) {
+                app.draw_menu(&mut rig, &terminal);
+            }
+            let colors = app.place_menu(Some(&terminal), (50, 40), Some(xdg_positioner::ConstraintAdjustment::SlideY));
+            if matches!(parent, Parent::Uncommitted) {
+                app.configure_menu(&mut rig, &terminal);
+            }
+            app.configure_menu(&mut rig, &colors);
+            if !matches!(parent, Parent::Drawn) {
+                app.draw_menu(&mut rig, &terminal);
+            }
+            app.draw_menu(&mut rig, &colors);
+            let windows = rig.state.window_infos_with_frames();
+            let menus = &windows[0].popups;
+            assert_eq!(menus.len(), 3);
+            let last = menus.iter().max_by_key(|m| m.x).unwrap();
+            colors.close(&mut app, &mut rig);
+            terminal.close(&mut app, &mut rig);
+            last.y + last.height
+        };
+        let pointer = bottom(Parent::Drawn);
+        assert_eq!(pointer, HEIGHT, "the last menu slides up to the display edge");
+        let shortcuts = [bottom(Parent::Configured), bottom(Parent::Uncommitted)];
+        assert_eq!(shortcuts, [pointer; 2], "Colors must end at the same row whether Terminal has its first configure yet or not");
     });
 }
 

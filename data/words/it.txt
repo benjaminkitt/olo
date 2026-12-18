@@ -429,11 +429,11 @@ Disco o cartella
 A GPU's encoder takes a 4K screen in about 15 ms a frame, the processor about 110: recordings of a lot of motion keep every frame on the GPU, about nine a second on the processor.
 Per registrare uno schermo 4K, il codificatore della GPU impiega circa 15 ms per fotogramma e la CPU circa 110. Anche con molto movimento la GPU registra tutti i fotogrammi, la CPU circa nove al secondo.
 
-A Rex host can have a Token Pool of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
-Un host Rex può avere un proprio Token Pool con questi account: Claude Code e Codex continuano a lavorare anche a computer spento.
+A Rex host can have a Token Manager of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
+Un host Rex può avere un proprio Token Manager con questi account: Claude Code e Codex continuano a lavorare anche a computer spento.
 
-A Token Pool of the host’s own: agents there use its accounts, with this computer off.
-Un Token Pool proprio dell’host: gli agenti lì usano i suoi account, anche con questo computer spento.
+A Token Manager of the host’s own: agents there use its accounts, with this computer off.
+Un Token Manager proprio dell’host: gli agenti lì usano i suoi account, anche con questo computer spento.
 
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 Una cassaforte appartiene a un progetto. Avvia un agente principale per creare il primo progetto di questo host.
@@ -591,8 +591,8 @@ Nuovo nome per la sessione “{}”:
 A new name for the tab “{}”:
 Nuovo nome per la scheda “{}”:
 
-A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.
-Con questo Olo è arrivato un Token Pool più recente. Aggiorna gli passa il lavoro; niente di ciò a cui sta rispondendo viene interrotto.
+A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.
+Con questo Olo è arrivato un Token Manager più recente. Aggiorna gli passa il lavoro; niente di ciò a cui sta rispondendo viene interrotto.
 
 A newer release
 Una versione più recente
@@ -681,8 +681,8 @@ Una shell, nella sua cartella
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
 Un piccolo programma di Olo, messo da Olo Rex Client su ogni host, invia lì ciò che digiti, in ordine e subito. La pagina di ogni host, in Host, dice se ce l’ha.
 
-A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.
-L’accesso di un account sincronizzato passa a {}: il suo Token Pool lo conserva e lo rinnova da quel momento, e quello di questo computer smette di usarlo, perché un accesso può essere rinnovato da un solo pool. Per usare di nuovo un account qui, accedi di nuovo qui.
+A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
+L’accesso di un account sincronizzato passa a {}: il suo Token Manager lo conserva e lo rinnova da quel momento, e quello di questo computer smette di usarlo, perché solo un Token Manager può rinnovare un accesso. Per usare di nuovo un account qui, accedi di nuovo qui.
 
 A temporary upload item changed.
 Una voce temporanea del caricamento è cambiata.
@@ -726,8 +726,8 @@ Una parola indietro o avanti
 AI
 IA
 
-AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
-Le funzioni di IA usano i modelli di OpenAI tramite gli account Codex, nell’ordine impostato in Token Pool.
+AI features use OpenAI’s models through Token Manager’s Codex accounts, spent in its order.
+Le funzioni di IA usano i modelli di OpenAI tramite gli account Codex, nell’ordine impostato in Token Manager.
 
 API Credential
 Credenziale API
@@ -971,8 +971,8 @@ Aggiungi account IMAP…
 Add an account in Preferences
 Aggiungi un account nelle Preferenze
 
-Add an account to the pool
-Aggiungi un account al pool
+Add an account to Token Manager
+Aggiungi un account a Token Manager
 
 Add items for yourself or share them with this project’s agents.
 Aggiungi elementi per te o condividili con gli agenti del progetto.
@@ -1645,6 +1645,9 @@ Altra finestra
 
 Another account
 Un altro account
+
+Another app is using port {}, so Claude Code and Codex can’t reach Token Manager.
+Un’altra app sta usando la porta {}, quindi Claude Code e Codex non possono raggiungere Token Manager.
 
 Another program asked Camera for a photo with {}. It will be saved to {}.
 Un altro programma ha chiesto a Fotocamera una foto con {}. Verrà salvata in {}.
@@ -2618,8 +2621,8 @@ Motivo
 Before
 Prima
 
-Before import {}.{}
-Prima dell’importazione {}.{}
+Before import {}
+Prima dell’importazione {}
 
 Before the first action.
 Prima della prima azione.
@@ -3353,8 +3356,8 @@ Scegli un’altra cartella…
 Choose Conversation…
 Scegli conversazione…
 
-Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Scegli Gestisci Token Pool… per accedere a un account Claude o ChatGPT. I programmi impostati per usare il pool lo condividono.
+Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Scegli «Apri Token Manager…» per accedere a un account Claude o ChatGPT. I programmi impostati per usare Token Manager lo condividono.
 
 Choose None
 Deseleziona tutto
@@ -3451,8 +3454,8 @@ Scegli aspetto e suoni in Notifiche.
 Choose one item alone to preview it.
 Seleziona un solo elemento per l’anteprima.
 
-Choose the accounts of this computer’s Token Pool to sync.
-Scegli gli account del Token Pool di questo computer da sincronizzare.
+Choose the accounts of this computer’s Token Manager to sync.
+Scegli gli account del Token Manager di questo computer da sincronizzare.
 
 Choose the files or folders to upload.
 Scegli i file o le cartelle da caricare.
@@ -4259,6 +4262,9 @@ Copia password
 
 Copy Path
 Copia percorso
+
+Copy Picture
+Copia immagine
 
 Copy Reference
 Copia riferimento
@@ -5357,6 +5363,9 @@ Schermo {}: {}. Fai clic per passare a un altro schermo.
 Displays
 Schermi
 
+Displays:
+Schermi:
+
 Divider
 Separatore
 
@@ -5721,8 +5730,8 @@ Qui ogni repository avrà una cartella. L’albero di lavoro fix-tabs di olo and
 Each setting tried shows here.
 Qui compaiono le impostazioni man mano che vengono provate.
 
-Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Pool or the app it’s from.
-Gli indicatori si aggiornano nella Deskbar. Fai clic su uno per aprire l’app corrispondente, come Monitoraggio attività o Token Pool.
+Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Manager or the app it’s from.
+Gli indicatori si aggiornano nella Deskbar. Fai clic su uno per aprire l’app corrispondente, come Monitoraggio attività o Token Manager.
 
 Each window takes half of the room left, round in a spiral.
 Ogni finestra occupa metà dello spazio rimasto, girando a spirale.
@@ -6125,6 +6134,9 @@ Ogni giorno a orari prestabiliti
 
 Every disk
 Ogni disco
+
+Every display
+Tutti gli schermi
 
 Every frame on time this last minute
 Nell’ultimo minuto tutti i fotogrammi sono arrivati in tempo
@@ -6658,9 +6670,6 @@ Adatta alla larghezza della pagina
 Fit Width
 Adatta alla larghezza
 
-Fit in Window
-Adatta alla finestra
-
 Fix
 Correggi
 
@@ -6979,17 +6988,17 @@ Dal tuo archivio di password
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
 Da un Olo precedente. Aggiornalo per gestirlo qui: i suoi account restano e nulla di ciò a cui sta rispondendo viene interrotto.
 
-From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
-Dal prossimo avvio, le richieste di {} passano per il Token Pool di questo computer e i suoi account.
+From its next start, {}’s requests go through this computer’s Token Manager and its accounts.
+Dal prossimo avvio, le richieste di {} passano per il Token Manager di questo computer e i suoi account.
 
-From its next start, {}’s requests go through {}’s Token Pool and its accounts.
-Dal prossimo avvio, le richieste di {} passano per il Token Pool di {} e i suoi account.
+From its next start, {}’s requests go through {}’s Token Manager and its accounts.
+Dal prossimo avvio, le richieste di {} passano per il Token Manager di {} e i suoi account.
 
-From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-Dal prossimo avvio, le richieste di {} vanno al Token Pool di questo computer, che non ha nessun account {} attivo: falliscono finché non ne ha uno.
+From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+Dal prossimo avvio, le richieste di {} vanno al Token Manager di questo computer, che non ha nessun account {} attivo: falliscono finché non ne ha uno.
 
-From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-Dal prossimo avvio, le richieste di {} vanno al Token Pool di {}, che non ha nessun account {} attivo: falliscono finché non ne ha uno.
+From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+Dal prossimo avvio, le richieste di {} vanno al Token Manager di {}, che non ha nessun account {} attivo: falliscono finché non ne ha uno.
 
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
 D’ora in poi, i file inutilizzati da {} giorni vengono rimossi da ~/tmp, di chiunque siano.
@@ -7066,6 +7075,9 @@ Salvataggi dei giochi
 Gaps
 Spaziatura
 
+Gateway stopped
+Gateway interrotto
+
 General
 Generale
 
@@ -7123,8 +7135,8 @@ GitHub ha rifiutato il token. Potrebbe essere scaduto o revocato.
 Give Now
 Dai ora
 
-Give a Rex host a Token Pool of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
-Dai a un host Rex un proprio Token Pool con gli stessi account, così Claude Code e Codex lì continuano a lavorare anche a computer spento.
+Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
+Dai a un host Rex un proprio Token Manager con gli stessi account, così Claude Code e Codex lì continuano a lavorare anche a computer spento.
 
 Give a new key
 Assegna un nuovo tasto
@@ -8468,6 +8480,9 @@ Mail non è uscito: una risposta non è stata inviata (la sua scheda dice perch�
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail non è uscito: non è stato possibile avvisare il servizio ({}).
 
+Main display only
+Solo lo schermo principale
+
 Mirror Preview
 Anteprima speculare
 
@@ -8839,17 +8854,17 @@ Il suo programma viene fermato dove è in esecuzione oppure, se attende il suo t
 Its release packages are installed: they add its repositories and keys.
 Verranno installati i pacchetti di distribuzione che aggiungono i repository e le relative chiavi.
 
-Its requests go through this computer’s Token Pool and its accounts.
-Le sue richieste passano per il Token Pool di questo computer e i suoi account.
+Its requests go through this computer’s Token Manager and its accounts.
+Le sue richieste passano per il Token Manager di questo computer e i suoi account.
 
-Its requests go through {}’s Token Pool and its accounts.
-Le sue richieste passano per il Token Pool di {} e i suoi account.
+Its requests go through {}’s Token Manager and its accounts.
+Le sue richieste passano per il Token Manager di {} e i suoi account.
 
-Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-Le sue richieste vanno al Token Pool di questo computer, che non ha nessun account {} attivo: falliscono finché non ne ha uno.
+Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+Le sue richieste vanno al Token Manager di questo computer, che non ha nessun account {} attivo: falliscono finché non ne ha uno.
 
-Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-Le sue richieste vanno al Token Pool di {}, che non ha nessun account {} attivo: falliscono finché non ne ha uno.
+Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+Le sue richieste vanno al Token Manager di {}, che non ha nessun account {} attivo: falliscono finché non ne ha uno.
 
 Its secret reference, as Passwords’ Copy Secret Reference gives it. Passwords asks once, while it runs, whether Weather may have it.
 Usa il riferimento ottenuto con Copia riferimento al segreto in Passwords. A ogni avvio, Passwords chiederà una volta se Weather può usarlo.
@@ -8868,6 +8883,9 @@ Le sue sessioni possono:
 
 Its sign-in isn’t in the keyring: sign in again.
 Le credenziali non sono nel portachiavi. Accedi di nuovo.
+
+Its sign-in stored here is deleted; the subscription account itself isn’t touched.
+L’accesso salvato qui viene eliminato; l’account di abbonamento non viene toccato.
 
 Its skills couldn’t be installed: {}
 Non è stato possibile installare le sue skill: {}
@@ -8898,8 +8916,8 @@ Non corrisponde
 It’s archived in 1Password, which doesn’t let other apps read archived items.
 L’elemento è archiviato in 1Password, che non consente ad altre app di leggere gli elementi archiviati.
 
-It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
-Viene conservato così com’è, rinominato accanto ({}). Ciò che il pool ha impostato in Claude Code e Codex resta; ciò che vi ha sostituito si potrà poi ripristinare solo a mano.
+It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
+Viene conservato così com’è, rinominato accanto ({}). Ciò che Token Manager ha impostato in Claude Code e Codex resta; ciò che vi ha sostituito si potrà poi ripristinare solo a mano.
 
 It’s kept in Passwords as “{}”, and nowhere else.
 È conservato solo in Passwords come “{}”.
@@ -9570,8 +9588,8 @@ Consenti agli altri tuoi dispositivi di raggiungere le sessioni di questo comput
 Let {} run containers
 Consenti a {} di eseguire container
 
-Let {} use the Token Pool?
-Consentire a {} di usare il Token Pool?
+Let {} use Token Manager?
+Consentire a {} di usare il Token Manager?
 
 Lets a build’s many small writes reach the disk together.
 Consente di raggruppare su disco le tante piccole scritture di una build.
@@ -10149,8 +10167,8 @@ Gestisci host…
 Manage Rex Server…
 Gestisci server Rex…
 
-Manage Token Pool…
-Gestisci Token Pool…
+Open Token Manager…
+Apri Token Manager…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Gestisci i suoi account e il suo servizio nella sua finestra. Sincronizza dal desktop… lì porta i tuoi.
@@ -10686,11 +10704,11 @@ Spostato in «Prossimi»
 Moved to {}
 Spostato su {}
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-Spostato su {}, il cui Token Pool ora conserva questo accesso. Per usare l’account anche su {}, scegli Accedi di nuovo.
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
+Spostato su {}, il cui Token Manager ora conserva questo accesso. Per usare l’account anche su {}, scegli Accedi di nuovo.
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
-Spostato su {}, il cui Token Pool ora conserva questo accesso. Per usare l’account anche su {}, accedi di nuovo lì a {}, poi scegli Accedi di nuovo.
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
+Spostato su {}, il cui Token Manager ora conserva questo accesso. Per usare l’account anche su {}, accedi di nuovo lì a {}, poi scegli Accedi di nuovo.
 
 Moved “{}” to the Archive.
 “{}” è stato spostato nell’archivio.
@@ -11112,9 +11130,6 @@ Nix
 No
 No
 
-No Accounts in the Pool
-Nessun account nel pool
-
 No Agent Matches
 Nessun agente corrisponde
 
@@ -11265,11 +11280,11 @@ Nessun account
 No account is listed: nobody can sign in through the login server.
 Nessun account elencato: nessuno può accedere tramite il server di accesso.
 
-No accounts in the pool. Choose Manage Token Pool… to sign in to one.
-Nessun account nel pool. Scegli «Gestisci Token Pool…» per accedere a uno.
+No accounts yet. Choose Open Token Manager… to sign in to one.
+Nessun account. Scegli «Apri Token Manager…» per accedere a uno.
 
-No accounts in the pool. Open Token Pool to add one.
-Nessun account nel pool. Apri Token Pool per aggiungerne uno.
+No accounts yet. Open Token Manager to add one.
+Nessun account. Apri Token Manager per aggiungerne uno.
 
 No accounts yet.
 Ancora nessun account.
@@ -11453,9 +11468,6 @@ Nessun telefono abbinato
 
 No picture from then
 Nessuna immagine di quel momento
-
-No pool
-Nessun pool
 
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 Il servizio per i profili energetici non è attivo (power-profiles-daemon o tuned-ppd su Fedora). Olo lo usa per impostare la modalità energetica.
@@ -11907,8 +11919,8 @@ Non si può rimuovere nulla da un disco di sola lettura.
 Nothing changed: Olo's own model is still in use.
 Nessuna modifica. Il modello di Olo resta in uso.
 
-Nothing changed: Token Pool can’t read its record of your clients’ settings.
-Nulla è cambiato: Token Pool non riesce a leggere il suo registro delle impostazioni dei tuoi client.
+Nothing changed: Token Manager can’t read its record of your clients’ settings.
+Nulla è cambiato: Token Manager non riesce a leggere il suo registro delle impostazioni dei tuoi client.
 
 Nothing coming up
 Nessun evento in programma
@@ -12411,11 +12423,11 @@ Olo non è riuscito ad accedere al server in uscita.
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 L’app di {} non è su questo computer. Inserisci ID e segreto del client (Google Cloud ▸ progetto di Olo ▸ Client) oppure scegli Annulla e poi Aggiungi account Google… per affidare il compito all’agente.
 
-Olo has no Token Pool for that host.
-Olo non ha un Token Pool per quell’host.
+Olo has no Token Manager for that host.
+Olo non ha un Token Manager per quell’host.
 
-Olo has no Token Pool for {}.
-Olo non ha un Token Pool per {}.
+Olo has no Token Manager for {}.
+Olo non ha un Token Manager per {}.
 
 Olo has no releases yet.
 Olo non ha ancora versioni pubblicate.
@@ -12885,11 +12897,11 @@ Apri Telegram
 Open There
 Apri lì
 
-Open Token Pool
-Apri Token Pool
+Open Token Manager
+Apri Token Manager
 
-Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Apri Token Pool per accedere a un account Claude o ChatGPT. I programmi impostati per usare il pool lo condividono.
+Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Apri Token Manager per accedere a un account Claude o ChatGPT. I programmi impostati per usare Token Manager lo condividono.
 
 Open Weather to set up its data provider
 Apri Weather per configurare il fornitore dei dati
@@ -12978,14 +12990,17 @@ Apertura dei segreti dei programmi…
 Opening session…
 Apertura sessione…
 
+Opening the accounts to add it…
+Apertura degli account per aggiungerlo…
+
 Opening the backup in {}
 Apertura del backup in {}
 
 Opening the backup…
 Apertura del backup…
 
-Opening the pool’s accounts…
-Apertura degli account del pool…
+Opening the accounts…
+Apertura degli account…
 
 Opening {}…
 Apertura di {}…
@@ -12999,11 +13014,11 @@ Apri in:
 Opens with this computer’s app for its kind; a program is never opened.
 Si apre con l’app di questo computer per il suo tipo; un programma non viene mai aperto.
 
-Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.
-Apre la pagina di accesso di {} nel tuo browser. L’accesso va al Token Pool di {}.
+Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
+Apre la pagina di accesso di {} nel tuo browser. L’accesso va al Token Manager di {}.
 
-Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.
-Apre la pagina di accesso di {} nel tuo browser. L’accesso è solo di questo Token Pool.
+Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
+Apre la pagina di accesso di {} nel tuo browser. L’accesso è solo di questo Token Manager.
 
 Open…
 Apri…
@@ -14262,6 +14277,9 @@ Lettura degli account di questo computer…
 Reading your logins in Passwords…
 Lettura dei login in Passwords…
 
+Reading {} sign-in…
+Lettura dell’accesso {}…
+
 Reading {}’s sessions
 Lettura delle sessioni di {}
 
@@ -14577,9 +14595,6 @@ Rimuovi pin
 Remove Place
 Rimuovi luogo
 
-Remove Pool
-Rimuovi pool
-
 Remove Reminder
 Rimuovi promemoria
 
@@ -14595,8 +14610,8 @@ Rimuovi scheda
 Remove Tab from Group
 Rimuovi scheda dal gruppo
 
-Remove Token Pool from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
-Rimuovere Token Pool da {}? Il suo servizio si ferma, e Claude Code e Codex lì tornano ai propri accessi.
+Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
+Rimuovere Token Manager da {}? Il suo servizio si ferma, e Claude Code e Codex lì tornano ai propri accessi.
 
 Remove Worktree…
 Rimuovi albero di lavoro…
@@ -14610,20 +14625,20 @@ Rimuovi da ~/tmp i file inutilizzati da {} giorni
 Remove from Group
 Rimuovi dal gruppo
 
-Remove from Pool…
-Rimuovi dal pool…
+Remove Account…
+Rimuovi account…
 
 Remove from {}…
 Rimuovi da {}…
 
-Remove it from the pool? Its sign-in here is deleted; the account itself isn’t touched.
-Rimuovere dal pool? Verranno eliminate le credenziali salvate qui. L’account resterà attivo.
+Remove it from Token Manager? Its sign-in here is deleted; the account itself isn’t touched.
+Rimuovere da Token Manager? Verranno eliminate le credenziali salvate qui. L’account resterà attivo.
 
-Remove the Token Pool from {}?
-Rimuovere il Token Pool da {}?
+Remove Token Manager from {}?
+Rimuovere il Token Manager da {}?
 
-Remove the Token Pool from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
-Rimuovere il Token Pool da {}? Claude Code e Codex lì torneranno ai propri accessi. Prima gli accessi degli account vengono riportati su questo computer.
+Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
+Rimuovere il Token Manager da {}? Claude Code e Codex lì torneranno ai propri accessi. Prima gli accessi degli account vengono riportati su questo computer.
 
 Remove the VPN “{}”? Its settings and keys go with it.
 Rimuovere la VPN “{}”? Verranno eliminate anche le impostazioni e le chiavi.
@@ -14649,6 +14664,9 @@ Rimuovi «{}»
 
 Remove {} for good?
 Rimuovere {} per sempre?
+
+Remove {} from Token Manager?
+Rimuovere {} da Token Manager?
 
 Remove {} from the Collector
 Rimuovi {} dal raccoglitore
@@ -15551,8 +15569,8 @@ Scheduler attuale
 Scientific Keypad
 Tastierino scientifico
 
-Score {} of 2000
-Punteggio: {} su 2000
+Score {} of {}
+Punteggio: {} su {}
 
 Screen
 Schermo
@@ -15855,8 +15873,8 @@ Servizio
 Service Order
 Ordine dei servizi
 
-Service bypassing pool · restart recommended
-Il servizio aggira il pool · riavvio consigliato
+Service bypassing Token Manager · restart recommended
+Il servizio aggira Token Manager · riavvio consigliato
 
 Services
 Servizi
@@ -15999,11 +16017,11 @@ Non è stato possibile leggere i registri della configurazione su questo host ({
 Set Up…
 Configura…
 
-Set aside as {}, beside it: the pool keeps a new record from now.
-Messo da parte come {}, accanto: da ora il pool tiene un nuovo registro.
+Set aside as {}, beside it: Token Manager keeps a new record from now.
+Messo da parte come {}, accanto: da ora Token Manager tiene un nuovo registro.
 
-Set aside the Token Pool’s record and start a new one?
-Mettere da parte il registro di Token Pool e iniziarne uno nuovo?
+Set aside Token Manager’s record and start a new one?
+Mettere da parte il registro di Token Manager e iniziarne uno nuovo?
 
 Set before Olo kept who set them.
 Impostato prima che Olo registrasse chi le imposta.
@@ -16047,8 +16065,8 @@ Configura {} come server Rex condiviso
 Set-up installed brush as the dedicated account’s shell. It is taken off again unless an account still signs in to it.
 La configurazione ha installato brush come shell dell’account dedicato. Viene rimosso di nuovo, a meno che un account non lo usi ancora per accedere.
 
-Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or the Token Pool runs as that account.
-La configurazione ha attivato il lingering per l’account degli agenti, che viene conservato; disattivarlo di nuovo ripristina lo stato originale, a meno che Olo Rex o il Token Pool non vengano eseguiti come quell’account.
+Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or Token Manager runs as that account.
+La configurazione ha attivato il lingering per l’account degli agenti, che viene conservato; disattivarlo di nuovo ripristina lo stato originale, a meno che Olo Rex o il Token Manager non vengano eseguiti come quell’account.
 
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
 Imposta a {} il limite di file aperti dei programmi di olo-agent-armada (olo-armadad e tutto ciò che avvia: agenti, job, terminali) e alza al massimo i limiti del kernel sulle osservazioni di file. La configurazione scrive file propri perché i limiti restino validi dopo i riavvii. Nulla viene riavviato. Il kernel e l’olo-armadad in esecuzione ricevono i nuovi limiti subito, come tutto ciò che olo-armadad avvia da ora in poi. I programmi già in esecuzione mantengono i propri limiti fino al prossimo avvio. Gli accessi come olo-agent-armada li ricevono dal prossimo accesso, e i container dell’account dopo il prossimo riavvio dell’host.
@@ -16382,6 +16400,9 @@ Mostra le altre notifiche del telefono
 
 Show the places a window can go
 Mostra i posti in cui può andare una finestra
+
+Show the places the window can go
+Mostra i posti per la finestra
 
 Show the time
 Mostra l'ora
@@ -16896,8 +16917,8 @@ Avviato
 Started a new conversation
 Nuova conversazione avviata
 
-Started before pool settings changed · restart recommended
-Avviato prima della modifica delle impostazioni del pool · riavvio consigliato
+Started before Token Manager’s settings changed · restart recommended
+Avviato prima della modifica delle impostazioni di Token Manager · riavvio consigliato
 
 Started without Olo Agent Armada’s hooks, so its messages are typed and its boxes read from its screen
 Avviato senza gli hook di Olo Agent Armada, quindi i suoi messaggi vengono digitati e i suoi riquadri letti dal suo schermo
@@ -17368,11 +17389,11 @@ Sincronizza dal desktop…
 Sync {} Accounts
 Sincronizza {} account
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.
-Sincronizzato con {}, il cui Token Pool ora conserva questo accesso. Per usare l’account anche qui, scegli Accedi di nuovo.
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
+Sincronizzato con {}, il cui Token Manager ora conserva questo accesso. Per usare l’account anche qui, scegli Accedi di nuovo.
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
-Sincronizzato con {}, il cui Token Pool ora conserva questo accesso. Per usare l’account anche qui, accedi di nuovo a {} su questo computer, poi scegli Accedi di nuovo.
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
+Sincronizzato con {}, il cui Token Manager ora conserva questo accesso. Per usare l’account anche qui, accedi di nuovo a {} su questo computer, poi scegli Accedi di nuovo.
 
 Synced to {}.
 Sincronizzato con {}.
@@ -17785,59 +17806,59 @@ Le chiavi SSH che accedono a {} accederanno anche a {}.
 The Theme’s Own
 Quello del tema
 
-The Token Pool couldn’t be put there: {}
-Non è stato possibile mettere lì il Token Pool: {}
+Token Manager couldn’t be put there: {}
+Non è stato possibile mettere lì il Token Manager: {}
 
-The Token Pool doesn’t serve {}: {} starts with its own sign-in.
-Il Token Pool non serve {}: {} si avvia con il proprio accesso.
+Token Manager doesn’t serve {}: {} starts with its own sign-in.
+Il Token Manager non serve {}: {} si avvia con il proprio accesso.
 
-The Token Pool has no account to serve it with yet.
-Il Token Pool non ha ancora un account con cui servirlo.
+Token Manager has no account to serve it with yet.
+Il Token Manager non ha ancora un account con cui servirlo.
 
-The Token Pool no longer supports Antigravity
-Il Token Pool non supporta più Antigravity
+Token Manager no longer supports Antigravity
+Il Token Manager non supporta più Antigravity
 
-The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
-Il Token Pool su questo computer è disattivato per {} (Providers): {} si avvia con il proprio accesso.
+Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.
+Il Token Manager su questo computer è disattivato per {} (Providers): {} si avvia con il proprio accesso.
 
-The Token Pool on this computer isn’t running: {} starts with its own sign-in.
-Il Token Pool su questo computer non è in esecuzione: {} si avvia con il proprio accesso.
+Token Manager on this computer isn’t running: {} starts with its own sign-in.
+Il Token Manager su questo computer non è in esecuzione: {} si avvia con il proprio accesso.
 
-The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
-Il Token Pool su {} è disattivato per {} (Providers): {} si avvia con il proprio accesso.
+Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.
+Il Token Manager su {} è disattivato per {} (Providers): {} si avvia con il proprio accesso.
 
-The Token Pool on {} isn’t running: {} starts with its own sign-in.
-Il Token Pool su {} non è in esecuzione: {} si avvia con il proprio accesso.
+Token Manager on {} isn’t running: {} starts with its own sign-in.
+Il Token Manager su {} non è in esecuzione: {} si avvia con il proprio accesso.
 
-The Token Pool running on this computer is older: upgrade it first.
-Il Token Pool in esecuzione su questo computer è più vecchio: aggiornalo prima.
+Token Manager running on this computer is older: upgrade it first.
+Il Token Manager in esecuzione su questo computer è più vecchio: aggiornalo prima.
 
-The Token Pool serves Claude Code and Codex.
-Il Token Pool serve Claude Code e Codex.
+Token Manager serves Claude Code and Codex.
+Il Token Manager serve Claude Code e Codex.
 
-The Token Pool there answered more than an answer is.
-Il Token Pool lì ha risposto più di quanto contiene una risposta.
+Token Manager there answered more than an answer is.
+Il Token Manager lì ha risposto più di quanto contiene una risposta.
 
-The Token Pool there answered something else.
-Il Token Pool lì ha risposto qualcos’altro.
+Token Manager there answered something else.
+Il Token Manager lì ha risposto qualcos’altro.
 
-The Token Pool there didn’t answer.
-Il Token Pool lì non ha risposto.
+Token Manager there didn’t answer.
+Il Token Manager lì non ha risposto.
 
-The Token Pool’s accounts are in {}’s Token Pool now.
-Gli account del Token Pool ora sono nel Token Pool di {}.
+Token Manager’s accounts are in {}’s Token Manager now.
+Gli account del Token Manager ora sono nel Token Manager di {}.
 
-The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.
-Gli account del Token Pool sono ancora su {} ({}). Apri lì il Token Pool di {} per usarli, oppure accedi di nuovo su {}.
+Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
+Gli account del Token Manager sono ancora su {} ({}). Apri lì il Token Manager di {} per usarli, oppure accedi di nuovo su {}.
 
-The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
-Gli account del Token Pool sono ancora su {}: entrambi gli host devono essere in Olo Rex Client per riportarli indietro.
+Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
+Gli account del Token Manager sono ancora su {}: entrambi gli host devono essere in Olo Rex Client per riportarli indietro.
 
-The Token Pool’s accounts couldn’t be moved
-Non è stato possibile spostare gli account del Token Pool
+Token Manager’s accounts couldn’t be moved
+Non è stato possibile spostare gli account del Token Manager
 
-The Token Pool’s service couldn’t be started there: {}
-Non è stato possibile avviare lì il servizio del Token Pool: {}
+Token Manager’s service couldn’t be started there: {}
+Non è stato possibile avviare lì il servizio del Token Manager: {}
 
 The VPN couldn't be saved.
 Impossibile salvare la VPN.
@@ -17854,11 +17875,14 @@ L’account che sta rispondendo
 The account couldn’t be saved ({}).
 Impossibile salvare l’account ({}).
 
+The accounts couldn’t be opened.
+Impossibile aprire gli account.
+
 The accounts file couldn’t be read.
 Impossibile leggere il file degli account.
 
-The accounts in {}’s Token Pool move to {}’s.
-Gli account del Token Pool di {} passano a quello di {}.
+The accounts in {}’s Token Manager move to {}’s.
+Gli account del Token Manager di {} passano a quello di {}.
 
 The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.
 Gli account sono stati inviati, ma {} non ha confermato di averli ({}). Sincronizzali di nuovo: niente va perso.
@@ -17960,7 +17984,13 @@ I prossimi giorni con condizioni del cielo, minime e massime.
 The command runs once, in the new clone. Leave it empty for none.
 Il comando viene eseguito una volta nel nuovo clone. Lascia vuoto per non eseguirne alcuno.
 
-The computer couldn't be restarted: {}
+The computer couldn’t be put to sleep: {}
+Impossibile sospendere il computer: {}
+
+The computer couldn’t be shut down: {}
+Impossibile spegnere il computer: {}
+
+The computer couldn’t be restarted: {}
 Impossibile riavviare il computer: {}
 
 The connection to the host ended first.
@@ -18378,6 +18408,9 @@ Ricezione dei messaggi dal telefono interrotta ({}).
 The picture on the desktop when {} is chosen. Backgrounds changes the desktop’s after, a workspace at a time.
 L’immagine della scrivania quando scegli {}. In Sfondi puoi cambiarla in seguito per ogni spazio di lavoro.
 
+The picture couldn’t be saved.
+Impossibile salvare l’immagine.
+
 The picture couldn’t be saved to attach it ({}).
 Impossibile salvare l’immagine per allegarla ({}).
 
@@ -18395,9 +18428,6 @@ Impossibile trovare il fuso orario del luogo: {}
 
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
 Il puntatore continua a muoversi senza perdere movimenti anche quando un fotogramma tarda o il driver grafico è sotto carico. La funzione è sperimentale. Disattivala se noti problemi con mouse, touchpad o tastiera.
-
-The pool
-Il pool
 
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 Scegli la modalità energetica (Risparmio energetico, Bilanciato o Prestazioni) in Alimentazione.
@@ -18768,8 +18798,8 @@ Questa versione di Olo si aggiorna dalla build da cui proviene, non dalle versio
 This Olo was built from source: it upgrades from its build, not from releases.
 Questa versione di Olo è compilata da sorgenti: si aggiorna dalla propria build, non dalle versioni pubblicate.
 
-This Olo was built without the Token Pool for hosts, so none can be installed.
-Questa versione di Olo è compilata senza Token Pool per gli host, quindi non può essere installato.
+This Olo was built without Token Manager for hosts, so none can be installed.
+Questa versione di Olo è compilata senza Token Manager per gli host, quindi non può essere installato.
 
 This PDF can't be edited, so it can't be saved.
 Il PDF non consente modifiche e non può essere salvato.
@@ -18807,8 +18837,8 @@ Questo backup è stato creato con una versione più recente di Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 Questa build non include i file di Armada per la concessione dei privilegi. Usa una versione pubblicata.
 
-This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).
-Questa build di Olo Agent Armada non include Token Pool per questo tipo di host ({}).
+This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
+Questa build di Olo Agent Armada non include Token Manager per questo tipo di host ({}).
 
 This build of Olo Agent Armada carries no helper for a host of this kind ({}).
 Questa build di Olo Agent Armada non ha un assistente per un host di questo tipo ({}).
@@ -18837,11 +18867,11 @@ Sul computer è installato Fedora {}.
 This computer's sensor sees when someone is in front of it.
 Il sensore del computer rileva la presenza di una persona davanti allo schermo.
 
-This computer’s Token Pool
-Token Pool di questo computer
+This computer’s Token Manager
+Token Manager di questo computer
 
-This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.
-Il Token Pool di questo computer non ha account da sincronizzare. Aggiungili prima in Token Pool.
+This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
+Il Token Manager di questo computer non ha account da sincronizzare. Aggiungili prima in Token Manager.
 
 This computer’s account: the name is their own word
 Account di questo computer: il nome è quello che dichiara
@@ -19050,11 +19080,14 @@ This message had {n} files attached; only its words are filled in.
 one: Questo messaggio aveva {n} file allegato; viene inserito solo il testo.
 other: Questo messaggio aveva {n} file allegati; viene inserito solo il testo.
 
-This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
-Questa pagina appartiene a un accesso che non è più atteso. Chiudila e ricomincia in Token Pool.
+This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
+Questa pagina appartiene a un accesso che non è più atteso. Chiudila e ricomincia in Token Manager.
 
 This page shows a one-time code for {}. Add it to which login?
 Questa pagina mostra un codice monouso per {}. A quale login vuoi aggiungerlo?
+
+This picture can’t be copied: {}.
+Questa immagine non può essere copiata: {}.
 
 This picture can’t be shown: {}.
 Questa immagine non può essere mostrata: {}.
@@ -19067,6 +19100,9 @@ L’immagine è troppo grande. I limiti sono 8.192 pixel per lato e 16.777.216 p
 
 This picture is {} (too large to preview here). Save it to open it.
 Questa immagine è {} (troppo grande per l’anteprima). Salvala per aprirla.
+
+This picture wasn’t copied. Close this window and open the picture again.
+L’immagine non è stata copiata. Chiudi questa finestra e riapri l’immagine.
 
 This pin is no longer pinned in this project.
 Questo pin non è più fissato in questo progetto.
@@ -19314,89 +19350,89 @@ Oggi {}
 Today: {}
 Oggi: {}
 
-Token Pool
-Token Pool
+Token Manager
+Token Manager
 
-Token Pool Service
-Servizio Token Pool
+Token Manager Service
+Servizio Token Manager
 
-Token Pool answered something else.
-Token Pool ha dato una risposta inattesa.
+Token Manager answered something else.
+Token Manager ha dato una risposta inattesa.
 
-Token Pool asks {} to wait until one resets.
-Token Pool chiede a {} di attendere il rinnovo di una quota.
+Token Manager asks {} to wait until one resets.
+Token Manager chiede a {} di attendere il rinnovo di una quota.
 
-Token Pool can’t read its record of your clients’ settings
-Token Pool non riesce a leggere il suo registro delle impostazioni dei tuoi client
+Token Manager can’t read its record of your clients’ settings
+Token Manager non riesce a leggere il suo registro delle impostazioni dei tuoi client
 
-Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-Token Pool non ha potuto passare il servizio con richieste in corso ed è rimasto attivo. Premi Aggiorna al loro termine.
+Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+Token Manager non ha potuto passare il servizio con richieste in corso ed è rimasto attivo. Premi Aggiorna al loro termine.
 
-Token Pool couldn’t be opened: {}
-Impossibile aprire Token Pool: {}
+Token Manager couldn’t be opened: {}
+Impossibile aprire Token Manager: {}
 
-Token Pool couldn’t start again just now; it is still running.
-Token Pool non è riuscito a riavviarsi in questo momento; è ancora in esecuzione.
+Token Manager couldn’t start again just now; it is still running.
+Token Manager non è riuscito a riavviarsi in questo momento; è ancora in esecuzione.
 
-Token Pool gave nothing to sync.
-Token Pool non ha dato nulla da sincronizzare.
+Token Manager gave nothing to sync.
+Token Manager non ha dato nulla da sincronizzare.
 
-Token Pool has this sign-in now. You can close this tab.
-Token Pool ora ha questo accesso. Puoi chiudere questa scheda.
+Token Manager has this sign-in now. You can close this tab.
+Token Manager ora ha questo accesso. Puoi chiudere questa scheda.
 
-Token Pool is off: clients use their own sign-ins from their next request.
-Token Pool è spento: i client usano i propri accessi dalla prossima richiesta.
+Token Manager is off: clients use their own sign-ins from their next request.
+Token Manager è spento: i client usano i propri accessi dalla prossima richiesta.
 
-Token Pool is on.
-Token Pool è acceso.
+Token Manager is on.
+Token Manager è acceso.
 
-Token Pool is running on “{}”, with 1 account. Click to open it.
-Token Pool è in esecuzione su “{}”, con 1 account. Fai clic per aprirlo.
+Token Manager is running on “{}”, with 1 account. Click to open it.
+Token Manager è in esecuzione su “{}”, con 1 account. Fai clic per aprirlo.
 
-Token Pool is running on “{}”, with {} accounts. Click to open it.
-Token Pool è in esecuzione su “{}”, con {} account. Fai clic per aprirlo.
+Token Manager is running on “{}”, with {} accounts. Click to open it.
+Token Manager è in esecuzione su “{}”, con {} account. Fai clic per aprirlo.
 
-Token Pool is running on “{}”. Click to open it.
-Token Pool è in esecuzione su “{}”. Fai clic per aprirlo.
+Token Manager is running on “{}”. Click to open it.
+Token Manager è in esecuzione su “{}”. Fai clic per aprirlo.
 
-Token Pool isn't running: its quotas are listed once it is.
-Token Pool non è attivo. Le quote appariranno al suo avvio.
+Token Manager isn’t running: its quotas are listed once it is.
+Token Manager non è attivo. Le quote appariranno al suo avvio.
 
-Token Pool isn’t on “{}”. Click to set it up.
-Token Pool non è su “{}”. Fai clic per configurarlo.
+Token Manager isn’t on “{}”. Click to set it up.
+Token Manager non è su “{}”. Fai clic per configurarlo.
 
-Token Pool isn’t running on this computer
-Token Pool non è attivo su questo computer
+Token Manager isn’t running on this computer
+Token Manager non è attivo su questo computer
 
-Token Pool isn’t running on this computer.
-Token Pool non è attivo su questo computer.
+Token Manager isn’t running on this computer.
+Token Manager non è attivo su questo computer.
 
-Token Pool isn’t running on this computer. Open it, then try again.
-Token Pool non è in esecuzione su questo computer. Aprilo, poi riprova.
+Token Manager isn’t running on this computer. Open it, then try again.
+Token Manager non è in esecuzione su questo computer. Aprilo, poi riprova.
 
-Token Pool on {}
-Token Pool su {}
+Token Manager on {}
+Token Manager su {}
 
-Token Pool on “{}” couldn’t be asked: {}
-Impossibile interrogare Token Pool su “{}”: {}
+Token Manager on “{}” couldn’t be asked: {}
+Impossibile interrogare Token Manager su “{}”: {}
 
-Token Pool on “{}” is stopped. Click to open it.
-Token Pool su “{}” è fermo. Fai clic per aprirlo.
+Token Manager on “{}” is stopped. Click to open it.
+Token Manager su “{}” è fermo. Fai clic per aprirlo.
 
-Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-Token Pool su “{}” è disattivato: gli agenti lì usano i propri accessi. Fai clic per aprirlo.
+Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
+Token Manager su “{}” è disattivato: gli agenti lì usano i propri accessi. Fai clic per aprirlo.
 
-Token Pool · {} · {}
-Token Pool · {} · {}
+Token Manager · {} · {}
+Token Manager · {} · {}
 
-Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
-Token Pool: gli account importati sono in pausa. Attivali qui quando l’altro computer smette di usarli. Ogni accesso si rinnova da sé e due computer che rinnovano lo stesso accesso si disconnettono a vicenda.
+Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
+Token Manager: gli account importati sono in pausa. Attivali qui quando il Token Manager dell’altro computer smette di usarli. Ogni accesso si rinnova da sé e due computer che rinnovano lo stesso accesso si disconnettono a vicenda.
 
-Token Pool’s service started again; what it had under way finishes first.
-Il servizio di Token Pool è ripartito; ciò che aveva in corso viene finito prima.
+Token Manager’s service started again; what it had under way finishes first.
+Il servizio di Token Manager è ripartito; ciò che aveva in corso viene finito prima.
 
-Token Pool…
-Token Pool…
+Token Manager…
+Token Manager…
 
 Token:
 Token:
@@ -20118,8 +20154,8 @@ Aggiorna skill
 Update These {}…
 Aggiorna questi {}…
 
-Update Token Pool
-Aggiorna Token Pool
+Update Token Manager
+Aggiorna Token Manager
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Aggiorna controlla se c’è una versione più recente nel repository di Rex e la installa.
@@ -20178,14 +20214,14 @@ Aggiorna Schermi agente in ~/.local/share/olo/desktop come {} (con verifica chec
 Updates Agent Screens to {} in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 Aggiorna Schermi agente a {} in ~/.local/share/olo/desktop come {} (con verifica checksum, senza sfondi né Chrome). Nulla viene sostituito mentre uno schermo è attivo.
 
-Updates Token Pool on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Aggiorna Token Pool su questo host ({} → {}) come {} con passaggio a caldo così le richieste in corso terminano senza interruzioni. Account e accessi restano intatti.
+Updates Token Manager on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Aggiorna Token Manager su questo host ({} → {}) come {} con passaggio a caldo così le richieste in corso terminano senza interruzioni. Account e accessi restano intatti.
 
-Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Aggiorna Token Pool su questo host come {} con passaggio a caldo così le richieste in corso terminano senza interruzioni. Account e accessi restano intatti.
+Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Aggiorna Token Manager su questo host come {} con passaggio a caldo così le richieste in corso terminano senza interruzioni. Account e accessi restano intatti.
 
-Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Aggiorna Token Pool su questo host a {} come {} con passaggio a caldo così le richieste in corso terminano senza interruzioni. Account e accessi restano intatti.
+Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Aggiorna Token Manager su questo host a {} come {} con passaggio a caldo così le richieste in corso terminano senza interruzioni. Account e accessi restano intatti.
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 Gli aggiornamenti sono stati scaricati. Verranno installati al riavvio del computer.
@@ -20271,8 +20307,14 @@ Caricamento interrotto.
 Upload stopped: nothing of it is left on the host.
 Caricamento fermato: sull’host non ne resta nulla.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-Caricato nella cartella di {} (ora è mostrato un altro agente, quindi non è stato digitato nulla): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Caricato, niente digitato: ora è mostrato un altro agente. Nella cartella di {}: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Caricato, niente digitato: quel terminale è terminato. Nella cartella di {}: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+Caricato, niente digitato: il terminale ora non accetta testo. Nella cartella di {}: {}
 
 Uploading Olo’s host helper failed.
 Caricamento dell’helper host di Olo non riuscito.
@@ -20286,11 +20328,11 @@ Caricamento dell’helper degli schermi di Olo non riuscito.
 Uploading Olo’s screen helper…
 Caricamento dell’helper degli schermi di Olo…
 
-Uploading Token Pool failed.
-Caricamento di Token Pool non riuscito.
+Uploading Token Manager failed.
+Caricamento di Token Manager non riuscito.
 
-Uploading Token Pool…
-Caricamento di Token Pool…
+Uploading Token Manager…
+Caricamento di Token Manager…
 
 Uploading binary over SSH failed.
 Il caricamento del binario tramite SSH non è riuscito.
@@ -20379,11 +20421,11 @@ Usa consiglio
 Use This Setting
 Usa questa impostazione
 
-Use Token Pool
-Usa Token Pool
+Use Token Manager
+Usa Token Manager
 
-Use Token Pool turns off.
-L’uso del Token Pool viene disattivato.
+Use Token Manager turns off.
+L’uso del Token Manager viene disattivato.
 
 Use a Folder Instead…
 Usa una cartella al posto di Google Drive…
@@ -20429,9 +20471,6 @@ Usa l’ordine abituale
 
 Use the kyber I/O scheduler on NVMe drives
 Usa lo scheduler di I/O kyber sulle unità NVMe
-
-Use the pool
-Usa il pool
 
 Use this account
 Usa questo account
@@ -20756,6 +20795,9 @@ In attesa di {} e {}
 
 Waiting for {} and {} more
 In attesa di {} e altri {}
+
+Waiting for {} in Terminal…
+In attesa di {} in Terminal…
 
 Waiting for {} sign-in URL from host…
 In attesa dell’URL di accesso a {} dall’host…
@@ -21704,7 +21746,7 @@ a backup and the unfinished one
 un backup e quello incompleto
 
 a crate's misses together, the last 24 hours
-mancati riscontri in cache per crate nelle ultime 24 ore
+mancati riscontri per crate, ultime 24 ore
 
 a day ago
 un giorno fa
@@ -21797,6 +21839,9 @@ e altri {}
 
 another action replaced the quit
 Un’altra azione ha sostituito l’uscita.
+
+another program is preventing it
+un altro programma lo impedisce
 
 another program set the fans’ curves
 un altro programma ha impostato le curve delle ventole
@@ -21900,8 +21945,8 @@ da {}, di {}
 by {}, {}
 da {}, {}
 
-bypassing pool
-aggira il pool
+bypassing Token Manager
+aggira Token Manager
 
 cancelled
 annullato
@@ -22205,8 +22250,8 @@ is cut off at line {} column {}
 isn’t JSON at line {} column {}
 non è JSON alla riga {} colonna {}
 
-isn’t a record the Token Pool keeps, at line {} column {}
-non è un registro di Token Pool, alla riga {} colonna {}
+isn’t a record Token Manager keeps, at line {} column {}
+non è un registro di Token Manager, alla riga {} colonna {}
 
 isn’t text at line {} column {}
 non è testo alla riga {} colonna {}
@@ -22660,11 +22705,11 @@ one an hour for {n} hours
 one: uno all’ora per {n} ora
 other: uno all’ora per {n} ore
 
-only folder and Find windows move
-si spostano solo le finestre delle cartelle e della ricerca
+Only folder and Find windows can be moved.
+Si possono spostare solo le finestre delle cartelle e di ricerca.
 
-only terminal windows move
-si spostano solo le finestre del terminale
+Only terminal windows can be moved.
+Si possono spostare solo le finestre del terminale.
 
 op added “{}” to {}.
 op ha aggiunto “{}” a {}.
@@ -23028,6 +23073,9 @@ the last {n} seconds
 one: da {n} secondo
 other: da {n} secondi
 
+the login service didn’t answer in time
+il servizio di accesso non ha risposto in tempo
+
 the newest {}
 gli ultimi {}
 
@@ -23384,9 +23432,9 @@ other: {n} chiavi SSH
 one: {n} schermo selezionato
 other: {n} schermi selezionati
 
-{n} Token Pool accounts can’t serve
-one: {n} account del Token Pool non è utilizzabile
-other: {n} account del Token Pool non sono utilizzabili
+{n} Token Manager accounts can’t serve
+one: {n} account del Token Manager non è utilizzabile
+other: {n} account del Token Manager non sono utilizzabili
 
 {n} account programs
 one: {n} programma dell’account
@@ -24375,8 +24423,8 @@ Grafica {}:
 {} has had this since {}.
 {} lo ha dalle {}.
 
-{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.
-{} non ha ancora un Token Pool proprio. Installa ne mette uno lì; i suoi account sono suoi.
+{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
+{} non ha ancora un Token Manager proprio. Installa ne mette uno lì; i suoi account sono suoi.
 
 {} has no releases for {}.
 {} non ha versioni per {}.
@@ -24495,6 +24543,15 @@ Gli host {} non possono essere dismessi automaticamente
 {} is back to its own sign-in from its next request.
 {} torna al proprio accesso dalla prossima richiesta.
 
+{} is back to its own sign-in from its next start.
+{} torna al proprio accesso dal prossimo avvio.
+
+{} is back to its own sign-in now (its service restarted).
+{} torna ora al proprio accesso (servizio riavviato).
+
+{} is back to its own sign-in now.
+{} torna ora al proprio accesso.
+
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 Installazione di {} ({}, {}%). Al termine Olo userà la nuova versione. Le finestre resteranno aperte.
 
@@ -24537,8 +24594,14 @@ Installazione di {} ({}, {}%). Al termine Olo userà la nuova versione. Le fines
 {} is no longer in this project: nothing can be sent to it.
 {} non fa più parte di questo progetto: non gli si può inviare nulla.
 
-{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
-{} ha esaurito la quota e il Token Pool non ha un altro account dello stesso tipo che lo sostituisca: aggiungine uno («{}»).
+{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
+{} ha esaurito la quota e il Token Manager non ha un altro account dello stesso tipo che lo sostituisca: aggiungine uno («{}»).
+
+{} is preventing it
+{} lo impedisce
+
+{} is preventing it ({})
+{} lo impedisce ({})
 
 {} is protected by a password.
 {} è protetto da password.
@@ -24564,11 +24627,14 @@ Installazione di {} ({}, {}%). Al termine Olo userà la nuova versione. Le fines
 {} is running: these take effect at its next start.
 {} è in esecuzione: queste impostazioni valgono dal prossimo avvio.
 
+{} is signed in again.
+{} ha di nuovo l’accesso.
+
 {} is signed in again; {} still isn’t.
 {} ha di nuovo l’accesso; {} ancora no.
 
-{} is signed out of the Token Pool: sign in to it again ({}).
-{} è disconnesso dal Token Pool: accedi di nuovo («{}»).
+{} is signed out of Token Manager: sign in to it again ({}).
+{} è disconnesso dal Token Manager: accedi di nuovo («{}»).
 
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 La modalità automatica ha fermato {}: un messaggio non lo farà andare avanti. Scrivi il tuo via libera nel suo terminale.
@@ -24690,8 +24756,14 @@ Non verrà più dato a {}.
 {} items in it, {} unpacked
 {} elementi, {} estratti
 
-{} joined the pool; {} still isn’t signed in.
-{} è entrato nel pool; {} non ha ancora l’accesso.
+{} joined Token Manager.
+{} è entrato in Token Manager.
+
+{} joined Token Manager; {} still isn’t signed in.
+{} è entrato in Token Manager; {} non ha ancora l’accesso.
+
+{} joined. Quit agy now.
+{} è entrato. Esci ora da agy.
 
 {} keeps its mail at {}. These are that provider’s servers.
 {} tiene la sua posta presso {}. Questi sono i server di quel provider.
@@ -24723,8 +24795,8 @@ minimo {}, ora {}
 {} left
 {} rimanenti
 
-{} left the pool.
-{} ha lasciato il pool.
+{} left Token Manager.
+{} ha lasciato Token Manager.
 
 {} likely from {}
 {} probabile dalle {}
@@ -25002,11 +25074,14 @@ Selezione: {}, {}
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {} mostra un certificato di cui il tuo sistema non si fida. Fidati solo se sai che il certificato appartiene a questo server, per esempio perché gestisci tu il server.
 
-{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
-{} accede con il Token Pool, che non ha alcun account {}: aggiungine uno («{}») o scegli «Il suo accesso».
+{} signed in. Quit agy now.
+{} ha eseguito l’accesso. Esci ora da agy.
 
-{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
-{} accede con il Token Pool, i cui account {} sono tutti in pausa: riattivane uno («{}») o scegli «Il suo accesso».
+{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.
+{} accede con il Token Manager, che non ha alcun account {}: aggiungine uno («{}») o scegli «Il suo accesso».
+
+{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
+{} accede con il Token Manager, i cui account {} sono tutti in pausa: riattivane uno («{}») o scegli «Il suo accesso».
 
 {} signs in with:
 {} accede con:
@@ -25116,23 +25191,29 @@ Rimasto nel cestino: {}.
 {} upload names are already taken.
 {} nomi da caricare sono già in uso.
 
-{} used its own sign-in. It was paused in Token Pool.
-{} ha usato il proprio accesso. Il suo accesso a Token Pool era in pausa.
+{} used its own sign-in. It was paused in Token Manager.
+{} ha usato il proprio accesso. Il suo accesso a Token Manager era in pausa.
 
 {} used its own sign-in. Its accounts were on {}.
 {} ha usato il proprio accesso. I suoi account erano su {}.
 
-{} used its own sign-in. Token Pool had no account for it.
-{} ha usato il proprio accesso. Token Pool non aveva account per questo client.
+{} used its own sign-in. Token Manager had no account for it.
+{} ha usato il proprio accesso. Token Manager non aveva account per questo client.
 
-{} used its own sign-in. Token Pool was off.
-{} ha usato il proprio accesso. Token Pool era disattivato.
+{} used its own sign-in. Token Manager was off.
+{} ha usato il proprio accesso. Token Manager era disattivato.
 
-{} uses the Token Pool from its next request.
-{} usa il Token Pool dalla prossima richiesta.
+{} uses Token Manager from its next request.
+{} usa il Token Manager dalla prossima richiesta.
 
-{} uses the pool from its next request.
-{} usa il pool dalla prossima richiesta.
+{} uses Token Manager from its next start.
+{} usa il Token Manager dal prossimo avvio.
+
+{} uses Token Manager now (its service restarted).
+{} usa ora il Token Manager (servizio riavviato).
+
+{} uses Token Manager now.
+{} usa ora il Token Manager.
 
 {} waiting in {}
 {} in attesa in {}
@@ -25218,8 +25299,8 @@ Rimasto nel cestino: {}.
 {}, {} there
 {}, {} ora locale
 
-{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
-{} {}. Finché non si può leggere, il pool non cambia le impostazioni di nessun client, non ne ripristina nessuna e serve ogni client, anche quelli disattivati.
+{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
+{} {}. Finché non si può leggere, Token Manager non cambia le impostazioni di nessun client, non ne ripristina nessuna e serve ogni client, anche quelli disattivati.
 
 {} µs a report typically, the longest {} µs
 in genere {} µs per rilevamento, massimo {} µs
@@ -25428,8 +25509,8 @@ quota {1} di {0}
 {}. Try again in a moment.
 {}. Riprova tra un momento.
 
-{}. Until then Token Pool asks {} to wait.
-{}. Fino ad allora Token Pool chiederà a {} di attendere.
+{}. Until then Token Manager asks {} to wait.
+{}. Fino ad allora Token Manager chiederà a {} di attendere.
 
 {}: 1 application. Click to show it.
 {}: 1 applicazione. Fai clic per mostrarla.
@@ -25542,11 +25623,11 @@ Intervallo di prestazioni {}–{}%
 {}’s Screens Can’t Be Reached
 Gli schermi di {} non sono raggiungibili
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here.
-Il Token Pool di {} è di un Olo precedente. Aggiornalo per vederlo e gestirlo qui.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here.
+Il Token Manager di {} è di un Olo precedente. Aggiornalo per vederlo e gestirlo qui.
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
-Il Token Pool di {} è di un Olo precedente. Aggiornalo per vederlo e gestirlo qui: i suoi account restano, e niente di ciò a cui sta rispondendo viene interrotto.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+Il Token Manager di {} è di un Olo precedente. Aggiornalo per vederlo e gestirlo qui: i suoi account restano, e niente di ciò a cui sta rispondendo viene interrotto.
 
 {}’s certificate isn’t one your system trusts.
 Il tuo sistema non si fida del certificato di {}.
@@ -27133,8 +27214,8 @@ Server MCP dell’account
 the section “{}” of “{}”
 “{}” in “{}”
 
-use of the Token Pool
-Usa Token Pool
+use of Token Manager
+Usa Token Manager
 
 {n} sections
 one: {n} sezione
@@ -27548,11 +27629,11 @@ Qui sono conservati solo i messaggi più recenti di ogni casella. Cerca gli altr
 {} cannot start because pool.accounts is missing. Restore the file from backup.
 Impossibile avviare {} perché manca pool.accounts. Ripristina il file dal backup.
 
-{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
-Impossibile avviare {} perché il pool non può leggere il registro delle assegnazioni. Ripristina il registro e la relativa chiave dal backup.
+{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.
+Impossibile avviare {} perché Token Manager non può leggere il registro delle assegnazioni. Ripristina il registro e la relativa chiave dal backup.
 
-{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
-Impossibile avviare {} perché questo pool non riconosce il registro delle assegnazioni. Installa la versione corrispondente di Olo.
+{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.
+Impossibile avviare {} perché questo Token Manager non riconosce il registro delle assegnazioni. Installa la versione corrispondente di Olo.
 
 {} cannot start because an account change is unfinished. Resume the change in Providers.
 Impossibile avviare {} perché un cambio di account è incompleto. Riprendi il cambio in Fornitori.
@@ -27735,11 +27816,11 @@ Router Wi-Fi
 {} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
 {} non può avviarsi perché questo servizio non supporta gli agenti di Account Pool. Aggiorna Olo Agent Armada sul computer host.
 
-{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
-{} non può avviarsi perché il servizio del pool non può confermare l’assegnazione. Riavvia il servizio del pool.
+{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.
+{} non può avviarsi perché Token Manager sull’host non può confermare l’assegnazione. Riavvialo.
 
-{} cannot start because the pool host cannot report ownership. Update the pool host.
-{} non può avviarsi perché il servizio del pool non può comunicare l’assegnazione. Aggiorna il servizio del pool.
+{} cannot start because Token Manager on the host cannot report ownership. Update it.
+{} non può avviarsi perché Token Manager sull’host non può comunicare l’assegnazione. Aggiornalo.
 
 Restore pool.accounts
 Ripristina pool.accounts
@@ -27768,11 +27849,8 @@ Ripristina riga di stato
 Update Armada for Account Pool
 Aggiorna Armada per Account Pool
 
-Pool offline. Restart it.
-Pool offline. Riavvialo.
-
-Update the pool host
-Aggiorna il servizio del pool
+Token Manager is offline. Restart it.
+Token Manager è offline. Riavvialo.
 
 Passwords couldn’t reopen the vault after the update.
 Passwords non è riuscito a riaprire la cassaforte dopo l’aggiornamento.
@@ -27813,8 +27891,8 @@ Da 1024 a 65535
 {} stopped forwarding port {} for {}.
 {} ha interrotto l’inoltro della porta {} per {}.
 
-Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
-Scegli una porta tra 1024 e 65535 che non sia usata da SSH, Armada o da Token Pool.
+Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use.
+Scegli una porta tra 1024 e 65535 che non sia usata da SSH, Armada o da Token Manager.
 
 This project already forwards that port to that person.
 Questo progetto inoltra già la porta per questa persona.
@@ -30722,6 +30800,15 @@ Browser e servizi
 Browser asks where to save each file. The file panel starts in your Downloads folder.
 Browser chiede dove salvare ogni file. La finestra si apre nella cartella Download.
 
+Browser can be moved once its private windows and the windows of its other profiles are closed.
+Per spostare Browser, chiudi le finestre private e quelle degli altri profili.
+
+Browser can be moved once its private windows are closed.
+Per spostare Browser, chiudi le finestre private.
+
+Browser can be moved once the windows of its other profiles are closed.
+Per spostare Browser, chiudi le finestre degli altri profili.
+
 Browser cancelled the request because the window was not visible.
 Browser ha annullato la richiesta perché la finestra non era visibile.
 
@@ -30929,6 +31016,15 @@ DNS {} · Connessione {} · Attesa {} · Ricezione {} ms
 DOM
 DOM
 
+Dark Pages
+Pagine scure
+
+Darken light pages when the desktop is dark
+Scurisci le pagine chiare quando la scrivania è scura
+
+Darken This Site
+Scurisci questo sito
+
 Default camera
 Videocamera predefinita
 
@@ -31027,6 +31123,9 @@ Nascosta da {} s
 
 High resolution · 256 MiB
 Alta risoluzione · 256 MiB
+
+If a darkened site looks wrong, turn off Darken This Site in Browser’s View menu. The site then appears in this list.
+Se un sito scurito non si vede bene, deseleziona “Scurisci questo sito” nel menu Vista di Browser. Il sito apparirà in questo elenco.
 
 If a page uses more, Browser stops it and you can reload it. Even the highest limit leaves room for other apps.
 Se una pagina usa più memoria, Browser la ferma. Puoi ricaricarla. Anche il limite più alto lascia spazio alle altre app.
@@ -31127,6 +31226,9 @@ Nessun processo di rendering
 No saved account has a one-time code for this site.
 Nessun account salvato ha un codice monouso per questo sito.
 
+No sites yet.
+Ancora nessun sito.
+
 Node
 Nodo
 
@@ -31213,6 +31315,9 @@ Pagina non disponibile
 
 Pages
 Pagine
+
+Pages with their own dark version use it. Browser darkens the others and leaves photos and video as they are.
+Le pagine con una versione scura usano quella. Browser scurisce le altre senza modificare foto e video.
 
 Parent
 Genitore
@@ -31453,6 +31558,9 @@ Accedi con passkey ({})
 
 Site Permissions
 Autorizzazioni dei siti
+
+Sites left as they are
+Siti lasciati invariati
 
 Sleep Tab
 Sospendi scheda
@@ -32152,8 +32260,8 @@ Consegne mancanti
 Pinned account
 Account fissato
 
-Pool disabled for this agent
-Gruppo disattivato per questo agente
+Token Manager is off for this agent
+Token Manager è disattivato per questo agente
 
 Check program settings and API keys
 Controlla le impostazioni del programma e le chiavi API
@@ -33116,8 +33224,8 @@ Olo rimuove prima i fotogrammi e le azioni meno recenti.
 Olo tells you when it fills a matching code and asks if the match is uncertain.
 Olo ti avvisa quando inserisce un codice corrispondente e chiede conferma se ha dubbi.
 
-Olo uses the Codex accounts in Token Pool order.
-Olo usa gli account Codex nell’ordine di Token Pool.
+Olo uses the Codex accounts in Token Manager’s order.
+Olo usa gli account Codex nell’ordine di Token Manager.
 
 Other tasks
 Altre attività
@@ -34890,3 +34998,806 @@ Cambia progetto…
 
 Status Views
 Viste di stato
+
+{n} bytes
+one: {n} byte
+other: {n} byte
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for).
+Il modulo di Olo per il kernel (olo_gpu_pages) è attivo. Il driver grafico Intel (xe) usa i blocchi liberi da 2 MB o, se non ce ne sono, blocchi più piccoli. Nessun programma deve attendere per disegnare. Dal caricamento del modulo il numero di richieste di blocchi grandi è 1. Non ci sono state attese.
+
+Olo's kernel module (olo_gpu_pages) is in: Intel's graphics driver (xe) takes a 2 MB piece of memory that is free and smaller ones when none is, and nothing that draws is held for one (1 large piece asked for since it loaded, none waited for); it was put in by hand, and is out again at the next start.
+Il modulo di Olo per il kernel (olo_gpu_pages) è attivo. Il driver grafico Intel (xe) usa i blocchi liberi da 2 MB o, se non ce ne sono, blocchi più piccoli. Nessun programma deve attendere per disegnare. Dal caricamento del modulo il numero di richieste di blocchi grandi è 1. Non ci sono state attese. Il modulo è stato caricato a mano e non sarà più attivo al prossimo avvio.
+
+{} of {n} items
+one: {} di {n} elemento
+other: {} di {n} elementi
+
+Broken Link
+Collegamento interrotto
+
+Downloading, {}
+Download in corso, {}
+
+Executable
+Eseguibile
+
+File Archive
+Archivio
+
+File Downloading
+Download in corso
+
+Loading… {}
+Caricamento… {}
+
+Olo Settings Backup
+Backup delle impostazioni di Olo
+
+PDF Document
+Documento PDF
+
+Spreadsheet
+Foglio di calcolo
+
+Word Document
+Documento Word
+
+{} free
+{} liberi
+
+About Olo Agent Armada
+Informazioni su Olo Agent Armada
+
+Active Projects Only
+Solo progetti attivi
+
+Advanced
+Avanzate
+
+Back in Folder
+Indietro nella cartella
+
+Change Harness or Model
+Cambia programma o modello
+
+Choose Attachment to Remove
+Scegli l’allegato da rimuovere
+
+Choose Attachment to Remove…
+Scegli l’allegato da rimuovere…
+
+Choose Host
+Scegli host
+
+Choose Host…
+Scegli host…
+
+Choose Leads
+Scegli responsabili
+
+Collapse Needs You
+Comprimi le richieste
+
+Collapse Group
+Comprimi gruppo
+
+Colors…
+Colori…
+
+Effort…
+Impegno…
+
+Expand Needs You
+Espandi le richieste
+
+Expand or Collapse Needs You
+Espandi o comprimi le richieste
+
+Filter History
+Filtra cronologia
+
+Filter Options
+Opzioni filtro
+
+Filter Options…
+Opzioni filtro…
+
+Find Agents
+Cerca agenti
+
+Focus Agent Tree
+Sposta il focus sull’albero degli agenti
+
+Focus Main View
+Sposta il focus sulla vista principale
+
+Forward in Folder
+Avanti nella cartella
+
+Import from Passwords
+Importa da Passwords
+
+Load Earlier Runs
+Carica esecuzioni precedenti
+
+New Terminal in Folder
+Nuovo terminale nella cartella
+
+New…
+Nuovo…
+
+Next Lead
+Responsabile successivo
+
+Open Screen
+Apri schermo
+
+Play or Pause
+Riproduci o metti in pausa
+
+Previous Lead
+Responsabile precedente
+
+Project Folder
+Cartella del progetto
+
+Refresh Folder
+Aggiorna cartella
+
+Search History
+Cerca nella cronologia
+
+Section 1
+Sezione 1
+
+Section 2
+Sezione 2
+
+Section 3
+Sezione 3
+
+Section 4
+Sezione 4
+
+Send Key…
+Invia tasto…
+
+Set Up New Host
+Configura nuovo host
+
+Set Up This Host Again
+Configura di nuovo questo host
+
+Show All Runs
+Mostra tutte le esecuzioni
+
+Show or Hide Runs
+Mostra o nascondi le esecuzioni
+
+Stop Auto Answer
+Interrompi la risposta automatica
+
+Switch Project
+Cambia progetto
+
+Waiting on You
+In attesa di te
+
+Who’s Here…
+Chi c’è…
+
+With Open Requests
+Con richieste aperte
+
+Clear Agent Filters
+Cancella filtri degli agenti
+
+Clear History Filters
+Cancella filtri della cronologia
+
+Clear Job Filters
+Cancella filtri dei job
+
+Clear Screen Filters
+Cancella filtri degli schermi
+
+Show Stopped Agents
+Mostra agenti arrestati
+
+Show Stopped Screens
+Mostra schermi arrestati
+
+Show Available Runs
+Mostra esecuzioni disponibili
+
+Playback Speed…
+Velocità di riproduzione…
+
+Search History…
+Cerca nella cronologia…
+
+Filter History…
+Filtra cronologia…
+
+Agent Screens isn’t installed.
+L’app Schermi agente non è installata.
+
+Couldn’t move to an agent screen
+Impossibile spostare su uno schermo agente
+
+Group All Windows
+Raggruppa tutte le finestre
+
+Ungroup All Windows
+Separa tutte le finestre
+
+{} couldn’t find that window.
+{} non ha trovato quella finestra.
+
+{} can’t move one window on its own. Move all its windows together.
+{} non può spostare una singola finestra. Sposta tutte le sue finestre insieme.
+
+A copy of {} couldn’t start on the other screen.
+Impossibile avviare una copia di {} sull’altro schermo.
+
+{} stays on this desktop.
+{} rimane su questa scrivania.
+
+{} stays on this desktop. Move its windows one at a time.
+{} rimane su questa scrivania. Sposta le sue finestre una alla volta.
+
+{} couldn’t restart on the other screen.
+Impossibile riavviare {} sull’altro schermo.
+
+This app
+Questa app
+
+{} can’t move as it is running now. Quit it and open it again from Deskbar.
+{} non può essere spostata così. Chiudi l’app e riaprila da Deskbar.
+
+{} didn’t answer. Try again, or quit it and open it again.
+{} non ha risposto. Riprova oppure chiudi e riapri l’app.
+
+Agent Screens couldn’t tell which app that window belongs to.
+Schermi agente non ha potuto determinare a quale app appartiene la finestra.
+
+{} refused the move and gave no reason.
+{} ha rifiutato lo spostamento senza indicarne il motivo.
+
+{} needs a restart. After that you can move the window on its own.
+{} va riavviata. Poi potrai spostare la finestra da sola.
+
+{} was sent to the agent screen but hasn’t opened a window there yet.
+{} è stata inviata allo schermo dell’agente, ma non vi ha ancora aperto una finestra.
+
+{} was sent to the desktop but hasn’t opened a window there yet.
+{} è stata inviata alla scrivania, ma non vi ha ancora aperto una finestra.
+
+Some windows stayed on the agent screen.
+Alcune finestre sono rimaste sullo schermo dell’agente.
+
+The windows couldn’t be moved.
+Non è stato possibile spostare le finestre.
+
+Account Details
+Dettagli account
+
+Actions…
+Azioni…
+
+Archive or Unarchive Activity
+Archivia attività o toglila dall’archivio
+
+Archive or Unarchive Jobs
+Archivia job o toglili dall’archivio
+
+Choose Fleet Destination
+Scegli destinazione della flotta
+
+Choose Fleet Destination…
+Scegli destinazione della flotta…
+
+Collapse or Expand Pin
+Comprimi o espandi pin
+
+Copy Block
+Copia blocco
+
+Focus Menu Bar
+Sposta il focus sulla barra dei menu
+
+Focus Pin Controls
+Sposta il focus sui controlli del pin
+
+Install Token Manager
+Installa Token Manager
+
+Install or Customize Program
+Installa o personalizza programma
+
+Its Own Sign-In
+Il suo accesso
+
+Open Activity File
+Apri file dell’attività
+
+Open Picture
+Apri immagine
+
+Open Pin File
+Apri file del pin
+
+Open Selected Activity
+Apri attività selezionata
+
+Program…
+Programma…
+
+Remove Files…
+Rimuovi i file…
+
+Review Notice
+Esamina avviso
+
+Review Notice…
+Esamina avviso…
+
+Save Activity File
+Salva file dell’attività
+
+Save All Activity Files
+Salva tutti i file dell’attività
+
+Save All Pin Files
+Salva tutti i file del pin
+
+Save Log As
+Salva log come
+
+Save Pin File
+Salva file del pin
+
+Scope…
+Ambito…
+
+Share Until Tomorrow
+Condividi fino a domani
+
+Share Until…
+Condividi fino a…
+
+Share for 1 Hour
+Condividi per 1 ora
+
+Share for 15 Minutes
+Condividi per 15 minuti
+
+Share for 4 Hours
+Condividi per 4 ore
+
+Share…
+Condividi…
+
+Show Activity File in Folder
+Mostra file dell’attività nella cartella
+
+Show Holder
+Mostra titolare
+
+Show Output
+Mostra uscita
+
+Show Pin File in Folder
+Mostra file del pin nella cartella
+
+Show Selected Items
+Mostra elementi selezionati
+
+Sign In to Program
+Accedi al programma
+
+Sign-In Mode
+Modalità di accesso
+
+Sign-In Mode…
+Modalità di accesso…
+
+Sort by Column
+Ordina per colonna
+
+Sort by Column…
+Ordina per colonna…
+
+Start Token Manager
+Avvia Token Manager
+
+Stop Forwarding
+Interrompi inoltro
+
+Stop Installing
+Interrompi installazione
+
+Try Installing Again…
+Riprova a installare…
+
+Retry Account Change
+Riprova a cambiare account
+
+Collapse Pin
+Comprimi pin
+
+Expand Pin
+Espandi pin
+
+Collapse Section
+Comprimi sezione
+
+Expand Section
+Espandi sezione
+
+Save All Files
+Salva tutti i file
+
+Open File
+Apri file
+
+Show File in Folder
+Mostra file nella cartella
+
+Account Details…
+Dettagli account…
+
+Stop Agents and Jobs…
+Interrompi agenti e job…
+
+Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
+Le cartelle delle impostazioni e di stato di Olo coincidono ({}), quindi Backup non può distinguere i loro file. Nessun file è stato letto o scritto.
+
+Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
+Le cartelle delle impostazioni e di stato di Olo si sovrappongono ({} si trova dentro {}), quindi Backup non può distinguere i loro file. Nessun file è stato letto o scritto.
+
+Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
+Due percorsi portano allo stesso file o alla stessa cartella protetta ({} coincide con {}), quindi Backup non può distinguerli. Non è stato scritto nulla.
+
+“{}” can’t be saved here with its styles.
+Impossibile salvare “{}” qui con i suoi stili.
+
+This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
+Questo disco non può conservare i font, i colori e le immagini del documento, quindi non è stato salvato nulla. Per mantenerli, scegli File ▸ Esporta per un formato come OpenDocument, oppure salva il documento su un altro disco.
+
+The styles of “{}” couldn’t be read.
+Impossibile leggere gli stili di “{}”.
+
+They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
+Sono incompleti o danneggiati, quindi il documento viene mostrato come testo semplice e non può essere modificato qui. Per lavorarci, scegli File ▸ Salva come… e salva una copia.
+
+Styles unreadable
+Stili illeggibili
+
+Browser couldn’t save the change for this site.
+Browser non ha potuto salvare la modifica per questo sito.
+
+Browser is still changing the site list. The site stays in the list. Try again in a moment.
+Browser sta ancora modificando l’elenco dei siti. Il sito resta nell’elenco. Riprova tra un momento.
+
+Preferences couldn’t remove this site.
+Preferenze non ha potuto rimuovere questo sito.
+
+Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
+Preferenze o un’altra copia di Browser sta ancora modificando l’elenco dei siti. Il sito resta invariato. Riprova tra un momento.
+
+The site list couldn’t be written to disk. The site stays as it was.
+Impossibile scrivere l’elenco dei siti sul disco. Il sito resta invariato.
+
+The site list couldn’t be written to disk. The site stays in the list.
+Impossibile scrivere l’elenco dei siti sul disco. Il sito resta nell’elenco.
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Backup non ha potuto salvare prima una copia di “{}”. Non è stato modificato nulla, perché l’importazione non si potrebbe annullare.
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+Portachiavi di accesso: i suoi file presenti in questo backup non sono stati importati, quindi il portachiavi di accesso di questo computer resta com’è. I backup protetti da una password continuano a importare le password e gli accessi propri di Olo tramite il portachiavi.
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: Backup non ha potuto salvare prima una copia dal portachiavi di accesso. Non è stato modificato nulla, perché l’importazione non si potrebbe annullare.
+
+Another import is already running. Wait for it to finish, then try again.
+Un’altra importazione è già in corso. Attendi che termini, poi riprova.
+
+Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Token Manager: Backup non può annullare la sostituzione della chiave di questo computer senza almeno uno dei suoi file qui. Non è stato modificato nulla. Ripristina prima i file locali oppure lascia deselezionato Token Manager.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: la scrittura nel portachiavi di accesso non è riuscita e Backup non ha potuto verificare se il valore è cambiato. Importa «{}» per ripristinare ciò che c’era prima.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: la scrittura nel portachiavi di accesso non è riuscita e Backup non ha potuto verificare se il valore è stato salvato. Importa di nuovo il backup quando il portachiavi di accesso risponde.
+
+Tokens
+Token
+
+Token Manager: left as it is here.
+Token Manager: mantenute le impostazioni locali.
+
+Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).
+Token Manager: mantenute le impostazioni locali, perché non è stato possibile salvare la chiave nel portachiavi di accesso ({}).
+
+Token Manager: “{}” couldn’t be written: {}
+Token Manager: impossibile scrivere “{}”: {}
+
+Token Manager: “{}” couldn’t be taken away: {}
+Token Manager: impossibile rimuovere “{}”: {}
+
+This sign-in belongs to Token Manager and won’t disturb your other sessions.
+Questo accesso appartiene a Token Manager e non disturberà le tue altre sessioni.
+
+This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+Questo accesso appartiene a Token Manager su {} e non disturberà le tue altre sessioni.
+
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit stava ancora leggendo o salvando il documento, quindi la copia non è stata salvata.
+
+The document closed before the copy could be saved.
+Il documento si è chiuso prima che la copia potesse essere salvata.
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+Non è stato possibile leggere il file del documento, quindi la copia non è stata salvata.
+
+The document’s file couldn’t be read, so nothing was exported.
+Non è stato possibile leggere il file del documento, quindi non è stato esportato nulla.
+
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit stava ancora leggendo il documento o la sua finestra si è chiusa, quindi non è stato esportato nulla.
+
+Import stopped part-way
+Importazione interrotta a metà
+
+Import stopped part-way.
+Importazione interrotta a metà.
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+La chiave di Token Manager nel portachiavi di accesso è cambiata mentre Backup scriveva i file di Token Manager.
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+La chiave di Token Manager mancava nel portachiavi di accesso dopo che Backup aveva scritto i file di Token Manager.
+
+Token Manager’s accounts here are the backup’s.
+Gli account di Token Manager qui sono quelli del backup.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+Gli account Antigravity e l’opzione «Non usare mai i crediti d’uso» di Token Manager qui sono quelli del backup.
+
+Token Manager’s key in the login keyring here is the backup’s.
+La chiave di Token Manager nel portachiavi di accesso qui è quella del backup.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+Gli account, gli account Antigravity e l’opzione «Non usare mai i crediti d’uso» di Token Manager qui sono quelli del backup.
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+Gli account di Token Manager e la sua chiave nel portachiavi di accesso qui sono quelli del backup.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+Gli account Antigravity, l’opzione «Non usare mai i crediti d’uso» e la chiave di Token Manager nel portachiavi di accesso qui sono quelli del backup.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+Gli account, gli account Antigravity, l’opzione «Non usare mai i crediti d’uso» e la chiave di Token Manager nel portachiavi di accesso qui sono quelli del backup.
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+Backup non ha potuto confermare se la chiave di Token Manager sia stata salvata.
+
+Token Manager’s accounts aren’t here, and the backup has none.
+Gli account di Token Manager non sono qui e il backup non ne contiene.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+Gli account Antigravity e l’opzione «Non usare mai i crediti d’uso» di Token Manager non sono qui e il backup non ne contiene.
+
+Token Manager’s accounts are missing.
+Gli account di Token Manager mancano.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+Gli account Antigravity e l’opzione «Non usare mai i crediti d’uso» di Token Manager mancano.
+
+Token Manager’s key is missing from the login keyring.
+La chiave di Token Manager manca nel portachiavi di accesso.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+Gli account, gli account Antigravity e l’opzione «Non usare mai i crediti d’uso» di Token Manager mancano.
+
+Token Manager’s accounts and its key in the login keyring are missing.
+Gli account di Token Manager e la sua chiave nel portachiavi di accesso mancano.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Gli account Antigravity, l’opzione «Non usare mai i crediti d’uso» e la chiave di Token Manager nel portachiavi di accesso mancano.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Gli account, gli account Antigravity, l’opzione «Non usare mai i crediti d’uso» e la chiave di Token Manager nel portachiavi di accesso mancano.
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+Backup ha letto per gli account di Token Manager un valore che non è né di questo computer né del backup e li ha lasciati così come sono.
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+Backup ha letto per gli account Antigravity e l’opzione «Non usare mai i crediti d’uso» di Token Manager un valore che non è né di questo computer né del backup e li ha lasciati così come sono.
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+Backup ha letto per la chiave di Token Manager nel portachiavi di accesso un valore che non è né di questo computer né del backup e l’ha lasciata così com’è.
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+Backup ha letto per gli account, gli account Antigravity e l’opzione «Non usare mai i crediti d’uso» di Token Manager un valore che non è né di questo computer né del backup e li ha lasciati così come sono.
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+Backup ha letto per gli account di Token Manager e la sua chiave nel portachiavi di accesso un valore che non è né di questo computer né del backup e li ha lasciati così come sono.
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+Backup ha letto per gli account Antigravity, l’opzione «Non usare mai i crediti d’uso» e la chiave di Token Manager nel portachiavi di accesso un valore che non è né di questo computer né del backup e li ha lasciati così come sono.
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+Backup ha letto per gli account, gli account Antigravity, l’opzione «Non usare mai i crediti d’uso» e la chiave di Token Manager nel portachiavi di accesso un valore che non è né di questo computer né del backup e li ha lasciati così come sono.
+
+Backup couldn’t check Token Manager’s accounts.
+Backup non ha potuto verificare gli account di Token Manager.
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+Backup non ha potuto verificare gli account Antigravity e l’opzione «Non usare mai i crediti d’uso» di Token Manager.
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+Backup non ha potuto verificare la chiave di Token Manager nel portachiavi di accesso.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+Backup non ha potuto verificare gli account, gli account Antigravity e l’opzione «Non usare mai i crediti d’uso» di Token Manager.
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+Backup non ha potuto verificare gli account di Token Manager e la sua chiave nel portachiavi di accesso.
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+Backup non ha potuto verificare gli account Antigravity, l’opzione «Non usare mai i crediti d’uso» e la chiave di Token Manager nel portachiavi di accesso.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+Backup non ha potuto verificare gli account, gli account Antigravity, l’opzione «Non usare mai i crediti d’uso» e la chiave di Token Manager nel portachiavi di accesso.
+
+The rest of Token Manager is as it was.
+Il resto di Token Manager è rimasto com’era.
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager non può aprire account con una chiave di un altro insieme.
+
+Token Manager’s saved Antigravity accounts came in paused.
+Gli account Antigravity salvati di Token Manager sono arrivati in pausa.
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager metterà in pausa i suoi account alla prossima apertura. Attivali in Token Manager.
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager metterà in pausa i suoi account Antigravity salvati alla prossima apertura.
+
+1 of the backup’s files was already written here.
+1 file del backup è già stato scritto qui.
+
+{} of the backup’s files were already written here.
+{} file del backup sono già stati scritti qui.
+
+It was new here.
+Era nuovo qui.
+
+All of them were new here.
+Erano tutti nuovi qui.
+
+1 of them was new here.
+1 di questi era nuovo qui.
+
+{} of them were new here.
+{} di questi erano nuovi qui.
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+Le impostazioni della scrivania del backup sono salvate su disco e la scrivania in esecuzione potrebbe salvare sopra le proprie impostazioni.
+
+A backup made before the import is saved in “{}”.
+Un backup creato prima dell’importazione è salvato in «{}».
+
+Import it to put Token Manager back as it was.
+Importa quel file per riportare Token Manager com’era.
+
+Import it to put back the file that was replaced.
+Importa quel file per ripristinare il file che è stato sostituito.
+
+Import it to put back the {} files that were replaced.
+Importa quel file per ripristinare i {} file che sono stati sostituiti.
+
+Import it to put back Token Manager and the file that was replaced.
+Importa quel file per ripristinare Token Manager e il file che è stato sostituito.
+
+Import it to put back Token Manager and the {} files that were replaced.
+Importa quel file per ripristinare Token Manager e i {} file che sono stati sostituiti.
+
+The file that was new here stays.
+Il file che era nuovo qui rimane.
+
+The files that were new here stay.
+I file che erano nuovi qui rimangono.
+
+Import “{}” again once the file can be written.
+Importa di nuovo «{}» quando sarà possibile scrivere il file.
+
+Import “{}” again once the file can be removed.
+Importa di nuovo «{}» quando sarà possibile rimuovere il file.
+
+Import “{}” again once the login keyring answers.
+Importa di nuovo «{}» quando il portachiavi di accesso risponde.
+
+Or import “{}” again once the file can be written.
+Oppure importa di nuovo «{}» quando sarà possibile scrivere il file.
+
+Or import “{}” again once the file can be removed.
+Oppure importa di nuovo «{}» quando sarà possibile rimuovere il file.
+
+Or import “{}” again once the login keyring answers.
+Oppure importa di nuovo «{}» quando il portachiavi di accesso risponde.
+
+Import “{}” again.
+Importa di nuovo «{}».
+
+Or import “{}” again.
+Oppure importa di nuovo «{}».
+
+Backup couldn’t lock Token Manager’s files: {}
+Backup non ha potuto bloccare i file di Token Manager: {}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager: «{}» non è un file normale che Backup possa leggere.
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+I file di Token Manager sono cambiati mentre Backup lavorava. Importa di nuovo il backup.
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager: lasciato com’è qui, perché il portachiavi di accesso conteneva già la chiave del backup al momento del controllo.
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager: lasciato com’è qui, perché il portachiavi di accesso conteneva un’altra chiave al momento del controllo.
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager: lasciato com’è qui, perché il portachiavi di accesso non conteneva più la sua chiave precedente al momento del controllo.
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager: lasciato com’è qui, perché non è stato possibile leggere il portachiavi di accesso.
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+Non è stato possibile leggere il portachiavi di accesso dopo che Backup aveva scritto i file di Token Manager.
+
+The login keyring reported an error while saving Token Manager’s key.
+Il portachiavi di accesso ha segnalato un errore durante il salvataggio della chiave di Token Manager.
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+Se Token Manager è in esecuzione, alla prossima volta ricaricherà i suoi file invece di salvarli. Un account rinnovato dall’ultimo salvataggio potrebbe richiedere un nuovo accesso.
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+Backup non ha potuto verificare se Token Manager metterà in pausa i suoi account o chiederà di accedere di nuovo.
+
+Import it to put back Token Manager’s files and key.
+Importa quel file per ripristinare i file e la chiave di Token Manager.
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager potrebbe comunque mettere in pausa i suoi account alla prossima apertura. Riattivali lì.
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager potrebbe comunque mettere in pausa i suoi account Antigravity salvati alla prossima apertura.
+
+The login keyring isn’t running.
+Il portachiavi di accesso non è in esecuzione.
+
+The login keyring is locked.
+Il portachiavi di accesso è bloccato.
+
+The login keyring didn’t answer.
+Il portachiavi di accesso non ha risposto.
+
+There is no login keyring.
+Non esiste alcun portachiavi di accesso.
+
+The login keyring reported an error.
+Il portachiavi di accesso ha segnalato un errore.
+
+Backup couldn’t read your passwords and sign-ins. {}
+Backup non ha potuto leggere le tue password e i tuoi accessi. {}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}: impossibile salvare. {} Importa di nuovo il backup quando il portachiavi di accesso è pronto.

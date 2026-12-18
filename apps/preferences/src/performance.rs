@@ -1119,6 +1119,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 check(ui, "Ask what to do about urgent ones", s.alerts, |s, v| s.alerts = v);
                 ui.note("Each is judged from several signals together; a finding says how sure it is and why.");
                 let th = &s.thresholds;
+                let minutes = |v: f32| format!("{} min", style::fixed(f64::from(v), usize::from(v.fract() != 0.0)));
                 let choose = ui.on_view(|v, i: &usize, cx| {
                     if let Some(st) = state_of(v) {
                         st.condition = *i;
@@ -1130,23 +1131,23 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 ui.settings_section(CONDITIONS[st.condition], |ui| match st.condition {
                     0 => {
                         slider(ui, ("Busy at least", th.spin_cpu, 50.0..=400.0, 5.0, olo_kit::tr!("{}% of a core", format!("{:.0}", th.spin_cpu)), |t, v| t.spin_cpu = v));
-                        slider(ui, ("For", th.spin_minutes, 0.5..=30.0, 0.5, format!("{:.1} min", th.spin_minutes), |t, v| t.spin_minutes = v));
-                        slider(ui, ("Waits less than", th.spin_switches, 0.0..=50.0, 0.5, olo_kit::tr!("{} a second", format!("{:.1}", th.spin_switches)), |t, v| t.spin_switches = v));
+                        slider(ui, ("For", th.spin_minutes, 0.5..=30.0, 0.5, minutes(th.spin_minutes), |t, v| t.spin_minutes = v));
+                        slider(ui, ("Waits less than", th.spin_switches, 0.0..=50.0, 0.5, olo_kit::tr!("{} a second", style::decimal(f64::from(th.spin_switches))), |t, v| t.spin_switches = v));
                         slider(ui, ("And I/O under", th.spin_io_kb, 0.0..=256.0, 1.0, olo_kit::tr!("{} KB/s", format!("{:.0}", th.spin_io_kb)), |t, v| t.spin_io_kb = v));
                     }
                     1 => {
-                        slider(ui, ("Growing for", th.leak_minutes, 5.0..=240.0, 5.0, format!("{:.0} min", th.leak_minutes), |t, v| t.leak_minutes = v));
+                        slider(ui, ("Growing for", th.leak_minutes, 5.0..=240.0, 5.0, minutes(th.leak_minutes), |t, v| t.leak_minutes = v));
                         slider(ui, ("At least", th.leak_rate_mb, 0.5..=50.0, 0.5, olo_kit::tr!("{} MB/min", style::decimal(f64::from(th.leak_rate_mb))), |t, v| t.leak_rate_mb = v));
-                        slider(ui, ("By at least", th.leak_growth_mb, 50.0..=4000.0, 50.0, format!("{:.0} MB", th.leak_growth_mb), |t, v| t.leak_growth_mb = v));
-                        slider(ui, ("Steadily (fit)", th.leak_fit, 0.5..=0.99, 0.01, format!("R² {:.2}", th.leak_fit), |t, v| t.leak_fit = v));
+                        slider(ui, ("By at least", th.leak_growth_mb, 50.0..=4000.0, 50.0, format!("{} MB", style::fixed(f64::from(th.leak_growth_mb), 0)), |t, v| t.leak_growth_mb = v));
+                        slider(ui, ("Steadily (fit)", th.leak_fit, 0.5..=0.99, 0.01, format!("R² {}", style::fixed(f64::from(th.leak_fit), 2)), |t, v| t.leak_fit = v));
                     }
                     2 => {
                         slider(ui, ("Holding at least", th.memory_share, 5.0..=90.0, 1.0, olo_kit::tr!("{}% of RAM", format!("{:.0}", th.memory_share)), |t, v| t.memory_share = v));
-                        slider(ui, ("While less is free than", th.memory_available, 2.0..=50.0, 1.0, format!("{:.0}%", th.memory_available), |t, v| t.memory_available = v));
+                        slider(ui, ("While less is free than", th.memory_available, 2.0..=50.0, 1.0, style::percent(f64::from(th.memory_available), 0), |t, v| t.memory_available = v));
                         slider(ui, ("Or stalls over", th.memory_stall, 1.0..=80.0, 1.0, olo_kit::tr!("{}% of the time", format!("{:.0}", th.memory_stall)), |t, v| t.memory_stall = v));
                     }
                     _ => {
-                        slider(ui, ("Unreaped for", th.zombie_minutes, 0.5..=60.0, 0.5, format!("{:.1} min", th.zombie_minutes), |t, v| t.zombie_minutes = v));
+                        slider(ui, ("Unreaped for", th.zombie_minutes, 0.5..=60.0, 0.5, minutes(th.zombie_minutes), |t, v| t.zombie_minutes = v));
                         slider(ui, ("By a parent leaving", th.zombie_least as f32, 1.0..=20.0, 1.0, olo_kit::tr!("{} of them", th.zombie_least), |t, v| t.zombie_least = v as u32));
                         slider(ui, ("Urgent at", th.zombie_count as f32, 5.0..=500.0, 5.0, olo_kit::tr!("{} of them", th.zombie_count), |t, v| t.zombie_count = v as u32));
                     }
@@ -1211,6 +1212,34 @@ fn scheduler_names_the_running_version_and_the_reserved_core_action_in_german() 
             if !keep_core {
                 assert!(names.contains(&"Systemdienste dürfen diesen Kern noch nicht verwenden."), "{names:?}");
             }
+        }
+    });
+}
+
+#[test]
+fn watchdog_shows_a_decimal_only_for_half_minutes() {
+    use olo_kit::{WindowOptions, lint::Lint};
+
+    crate::test_language::in_language("de", || {
+        let mut lint = Lint::new();
+        let panel = panel::Panel::Performance;
+        let (w, h) = panel.design();
+        let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+        crate::set_for_tests(crate::Prefs { settings: Some(Default::default()), ..crate::lint::fresh_prefs() });
+        for (condition, expected) in [("Stuck in a loop", "3 min"), ("Leaking memory", "30 min"), ("Leaving zombies", "2,5 min")] {
+            let nodes = lint.tree_after(
+                &options,
+                move |cx| PanelView::new(panel, Default::default(), cx),
+                move |v, cx| {
+                    let st = state_of(v).unwrap();
+                    show_tab(st, "Watchdog");
+                    st.reveal(Some(condition), None);
+                    st.settings.as_mut().unwrap().thresholds.zombie_minutes = 2.5;
+                    cx.notify();
+                },
+            );
+            let shown = nodes.iter().filter(|n| n.role == "Slider").filter_map(|n| n.value.as_deref()).find(|v| v.ends_with(" min"));
+            assert_eq!(shown, Some(expected));
         }
     });
 }

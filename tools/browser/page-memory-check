@@ -2,10 +2,12 @@
 """Check the selected page limit, the Hub timer and downloaded font reuse."""
 
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import runpy
 import select
+import struct
 
 HERE = Path(__file__).resolve().parent
 memory = runpy.run_path(HERE / "memory-check")
@@ -57,6 +59,42 @@ def close(desk, window):
         assert select.select([fd], [], [], 8)[0], "Browser stayed open"
     finally:
         os.close(fd)
+
+
+def reading(pid):
+    """Return a look at the limit that Browser `pid`'s display shows to Preferences."""
+    settings = dict(entry.split(b"=", 1) for entry in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if b"=" in entry)
+    path, = Path(os.fsdecode(settings[b"XDG_RUNTIME_DIR"])).glob("olo-state/browser-*.limit")
+
+    def look():
+        # The number counts only while a running Browser holds the file's lock.
+        with path.open("rb") as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                held = False
+            except BlockingIOError:
+                held = True
+            return struct.unpack("<I", file.read(4))[0], held
+
+    return look
+
+
+def copy(desk, url, first):
+    """Start another copy of Browser beside `first` and wait until its engine has started."""
+    desk.launch(url + "/field", env={"OLO_BROWSER_MEMORY_MIB": 2048, "OLO_NEW_INSTANCE": 1})
+
+    def started():
+        other = next((w for w in desk.windows() if w["app_id"] == "olo.browser" and w["pid"] != first["pid"]), None)
+        if not other:
+            return None
+        # The engine refuses a profile that another copy has open, so this copy shows a
+        # notice where the page would be. The notice and the page both come after the
+        # engine has started, which is when a copy publishes its limit.
+        refused = any(node.get("name") == "Browser could not open the page."
+                      for tree in desk.measure["ask"](other["pid"], {"tree": True}) for node in tree["nodes"])
+        return other if refused or other["title"].startswith("Field notes ·") else None
+
+    return until(started, 45)
 
 
 def fonts(desk, server, url):
@@ -153,11 +191,28 @@ def limits(desk, server, url, destination):
     notice("The limit is 512 MiB per page.")
     change(1024)
     notice("The limit is 512 MiB per page until Browser restarts, then 1 GiB.")
+    # A second copy of Browser starts with the new limit and quits. The first copy's
+    # limit is still the one in force.
+    look = reading(window["pid"])
+    assert look() == (512, True)
+    second = copy(desk, url, window)
+    assert look() == (512, True), "A second copy of Browser replaced the first copy's limit"
+    close(desk, second)
+    assert look() == (512, True), "The first copy's limit went with the second copy"
+    notice("The limit is 512 MiB per page until Browser restarts, then 1 GiB.")
+    # The first copy quits while another runs. That copy's limit is then the one in force.
+    second = copy(desk, url, window)
+    change(512)
+    notice("The limit is 512 MiB per page.")
     close(desk, window)
-    notice("The limit is 1 GiB per page.")
+    until(lambda: look() == (1024, True))
+    notice("The limit is 1 GiB per page until Browser restarts, then 512 MiB.")
+    close(desk, second)
+    notice("The limit is 512 MiB per page.")
     desk.ipc("close", id=panel["id"])
     change(0)
     print("The Hub timer enforced 512 MiB. Task Manager showed why the page stopped.")
+    print("A second copy of Browser left the first copy's limit in Preferences and took over when the first quit.")
 
     window = desk.launch(url + "/survey", env=env)
     desk.wait_title("Survey loaded")

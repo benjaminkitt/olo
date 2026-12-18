@@ -12,7 +12,7 @@ mod grid;
 #[path = "helm_leads.rs"]
 mod leads;
 #[path = "helm_stream.rs"]
-mod stream;
+pub(super) mod stream;
 #[path = "helm_table.rs"]
 mod table;
 #[path = "helm_tiles.rs"]
@@ -178,7 +178,10 @@ impl ArmadaApp {
         match msg {
             Message::History(message) => return self.history_message(message, cx),
             Message::Received(id, generation) => {
-                if self.connections.take_helm(&id, generation) {
+                if let Some(changed) = self.connections.take_helm(&id, generation) {
+                    if changed {
+                        self.sync_previews(&id, cx);
+                    }
                     self.helm.prune(&self.connections);
                     if let Some((book, _)) = self.connections.helm(&id)
                         && book.live
@@ -307,6 +310,76 @@ impl ArmadaApp {
         }
     }
 
+    fn maintenance(&self, cx: &Cx<Self>) -> Option<Key> {
+        let view = &self.helm.view;
+        if view.page == Page::History || self.active_tiles() {
+            return None;
+        }
+        let (key, _) = self.helm.table.selection(view.page, cx)?;
+        matches!(key.link, Link::Reconnect | Link::Update).then(|| key.clone())
+    }
+
+    fn helm_controls(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        let page = self.helm.view.page;
+        let tiles = self.active_tiles();
+        let history = &self.helm.history;
+        let message = match command {
+            "filter.options" if page == Page::Overview => {
+                self.helm_message(Message::Sidebar(true), cx);
+                self.helm.table.first_filter.focus(cx);
+                return true;
+            }
+            "filter.clear" => Message::ClearFilters,
+            "filter.active" => Message::Active(!self.helm.view.active_only),
+            "filter.requests" => Message::Needs(!self.helm.view.needs),
+            "helm.fold" if page == Page::Overview && !tiles && self.helm.table.has_requests => self.helm.table.toggle(),
+            "helm.leads" if tiles => Message::Leads(leads::Choice::Open),
+            "helm.reconnect" | "helm.update" => {
+                let Some(key) = self.maintenance(cx) else { return true };
+                if (command == "helm.update") != (key.link == Link::Update) {
+                    return true;
+                }
+                Message::Open(key)
+            }
+            "helm.runs" if page == Page::History => {
+                let Some((_, item)) = history.group() else { return true };
+                Message::History(history::Message::Open(item.clone()))
+            }
+            "helm.retry" if page == Page::History && history.retry => Message::History(history::Message::Retry),
+            "helm.earlier" if page == Page::History && history.earlier => Message::History(history::Message::Earlier),
+            "helm.previous" | "helm.next" if tiles => {
+                let by = if command == "helm.previous" { -1 } else { 1 };
+                if let Some(i) = self.helm.deck.step(by, cx) {
+                    self.helm.deck.jump(i, cx);
+                }
+                return true;
+            }
+            "helm.live" if tiles => {
+                if let Some(key) = self.helm.deck.paused(cx).cloned() {
+                    self.helm.deck.resume(&key, cx);
+                }
+                return true;
+            }
+            "focus.main" => {
+                self.helm.sidebar = false;
+                if page == Page::History {
+                    history.focus(cx);
+                } else if tiles {
+                    if let Some(i) = self.helm.deck.step(0, cx) {
+                        self.helm.deck.jump(i, cx);
+                    }
+                } else {
+                    self.helm.table.focus(page, cx);
+                }
+                cx.invalidate();
+                return true;
+            }
+            _ => return self.common_shortcut(command, cx),
+        };
+        self.helm_message(message, cx);
+        true
+    }
+
     pub(super) fn helm_shortcut(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
         if command == "request.review" {
             self.helm_open(true, cx);
@@ -318,7 +391,7 @@ impl ArmadaApp {
                 self.helm_message(Message::Tiles(i == 4), cx);
             }
         } else {
-            return false;
+            return self.helm_controls(command, cx);
         }
         true
     }
@@ -334,12 +407,48 @@ impl ArmadaApp {
             let selected = self.helm.view.page == Page::Overview && self.helm.view.tiles == (i == 4);
             view = shortcuts::numbered(view.item(name, COMMANDS[i]).checked(selected), i);
         }
+        view = self.page_actions(view, cx);
+        let current = &self.helm.view;
+        let overview = current.page == Page::Overview;
+        let tiles = self.active_tiles();
+        let deck = &self.helm.deck;
+        let history = &self.helm.history;
+        let runs = current.page == Page::History;
+        let maintenance = self.maintenance(cx);
+        let group = history.group();
         let selected = self.helm_selection(cx);
+        view = view
+            .separator()
+            .item(if current.folded || self.helm.table.short { "Expand Needs You" } else { "Collapse Needs You" }, "helm.fold")
+            .enabled(overview && !tiles && self.helm.table.has_requests)
+            .separator()
+            .item("Choose Leads…", "helm.leads")
+            .enabled(tiles)
+            .item("Previous Lead", "helm.previous")
+            .enabled(tiles && deck.step(-1, cx).is_some())
+            .item("Next Lead", "helm.next")
+            .enabled(tiles && deck.step(1, cx).is_some())
+            .item("Go Live", "helm.live")
+            .enabled(tiles && deck.paused(cx).is_some());
         let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1))
             .separator()
             .item(selected.as_ref().map_or("Open", |(_, label)| *label), "files:open")
             .enabled(selected.is_some())
             .item("Review…", "request.review")
+            .separator()
+            .item("Reconnect", "helm.reconnect")
+            .enabled(maintenance.as_ref().is_some_and(|key| key.link == Link::Reconnect))
+            .item("Update…", "helm.update")
+            .enabled(maintenance.is_some_and(|key| key.link == Link::Update))
+            .separator()
+            .item(group.map_or("Show All Runs", |(title, _)| title), "helm.runs")
+            .enabled(runs && group.is_some())
+            .item("Load Earlier Runs", "helm.earlier")
+            .enabled(runs && history.earlier)
+            .item("Try Again", "helm.retry")
+            .enabled(runs && history.retry)
+            .separator();
+        let go = self.places(go)
             .separator()
             .item("Project", "project");
         vec![
@@ -353,7 +462,18 @@ impl ArmadaApp {
                 .key("a")
                 .separator()
                 .item("Find…", "edit.find")
-                .key("f"),
+                .key("f")
+                .item("Filter Options…", "filter.options")
+                .enabled(overview)
+                .item("Clear Filters", "filter.clear")
+                .enabled(!current.query.is_empty() || current.active_only || current.needs)
+                .separator()
+                .item("Active Projects Only", "filter.active")
+                .checked(current.active_only)
+                .enabled(overview)
+                .item("With Open Requests", "filter.requests")
+                .checked(current.needs)
+                .enabled(overview),
             Menu::new("Project").item("New Project…", "project.new"),
             view,
             go.keyed_as("mode.switch"),

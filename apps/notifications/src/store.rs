@@ -487,7 +487,8 @@ pub fn app_ids(desktop_entry: Option<&str>, app_name: &str) -> Vec<String> {
         ids.push(app_name.to_lowercase().replace(' ', "-"));
         // Ours by name ("StyledEdit" is olo.styled-edit).
         for (bin, name, _) in olo_xdg::apps::OUR_APPS {
-            if name.eq_ignore_ascii_case(app_name) {
+            // The sender stays the same across upgrades so saved mute rules still match.
+            if name.eq_ignore_ascii_case(app_name) || (*bin == "olo-pool" && app_name.eq_ignore_ascii_case(olo_protocol::notifications::TOKEN_MANAGER_SENDER)) {
                 ids.push(bin.replacen("olo-", "olo.", 1));
             }
         }
@@ -1242,6 +1243,22 @@ mod tests {
         assert_eq!(unread(&h), vec![3, 7]);
     }
 
+    #[test]
+    fn token_manager_keeps_its_sender_across_an_upgrade() {
+        use olo_protocol::notifications::{AppNotifications, NotificationSettings, TOKEN_MANAGER_SENDER, shown_sender};
+
+        let old = r#"{"apps":{"Token Pool":{"banners":false,"sounds":false,"history":false}}}"#;
+        let mut settings: NotificationSettings = serde_json::from_str(old).unwrap();
+        assert!(settings.app_via(TOKEN_MANAGER_SENDER, None).blocked());
+        let saved = settings.apps.get_mut("Token Pool").unwrap();
+        saved.history = true;
+        assert_eq!(settings.app_via(TOKEN_MANAGER_SENDER, None), AppNotifications { banners: false, sounds: false, history: true });
+        let mut history = History::load(None);
+        history.put(Entry { app: "Token Pool".into(), ..entry(1, "Quota") });
+        assert_eq!(same_as(&history, &[], TOKEN_MANAGER_SENDER, "Quota", "", 2), [1]);
+        assert_eq!(shown_sender(TOKEN_MANAGER_SENDER), "Token Manager");
+    }
+
     /// A window's app is a notification's by its desktop entry or its
     /// name, as each side writes it.
     #[test]
@@ -1250,6 +1267,9 @@ mod tests {
         assert!(is_app(&ids, "olo.terminal") && is_app(&ids, "olo-terminal") && !is_app(&ids, "olo.tracker"));
         let ids = app_ids(Some("com.slack.Slack"), "Slack");
         assert!(is_app(&ids, "Slack") && is_app(&ids, "com.slack.Slack") && !is_app(&ids, "slackware"));
+        for name in ["Token Pool", "Token Manager"] {
+            assert!(is_app(&app_ids(None, name), "olo.pool"));
+        }
         let ids = app_ids(None, "Google Chrome");
         assert!(is_app(&ids, "google-chrome") && !is_app(&ids, "chrome-beta"));
         assert!(!is_app(&app_ids(None, ""), "anything") && !is_app(&app_ids(Some(" "), ""), ""));

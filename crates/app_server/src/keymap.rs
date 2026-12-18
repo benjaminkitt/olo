@@ -141,7 +141,7 @@ const ALT: [u32; 2] = [LEFTALT, RIGHTALT];
 /// How long a group begun waits for its second chord before it's let go
 /// of (app_server's timer takes it down then, `chord`; here, for a key
 /// that comes later all the same).
-pub const CHORD_WAIT: Duration = Duration::from_secs(5);
+pub use olo_protocol::shortcuts::CHORD_WAIT;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -210,6 +210,10 @@ pub struct Options {
     /// while the focused window inhibits shortcuts. Their keys then reach
     /// whoever has the keyboard, as if they weren't bound.
     pub commands: bool,
+    /// Whether a two-key shortcut group may begin. False at the lock screen,
+    /// where app_server runs none of its shortcuts: a group's first key is
+    /// still taken there and begins nothing.
+    pub groups: bool,
 }
 
 impl From<&olo_protocol::KeyboardSettings> for Options {
@@ -222,6 +226,7 @@ impl From<&olo_protocol::KeyboardSettings> for Options {
             hints: k.hints,
             double_press: Duration::from_millis(k.double_press_ms.clamp(100, 1000) as u64),
             commands: true,
+            groups: true,
         }
     }
 }
@@ -283,6 +288,10 @@ pub struct Keymap {
     /// The focused app's commands with keys of two parts in the profile
     /// (every app's and its own), by their entries' ids.
     app_chords: Vec<(Keys, &'static str)>,
+    /// A window that collects its own groups needs the next key even
+    /// if a modifier is still down (Cmd+D then H would hide the app).
+    local_prefixes: HashMap<Chord, Vec<Keys>>,
+    forwarded: Option<(Chord, Instant)>,
     /// A group begun and waiting for its second chord: its first, and
     /// when that went down.
     pending: Option<(Chord, Instant)>,
@@ -392,7 +401,8 @@ impl Keymap {
         }
         let (bindings, grabs, recording, chrome) = (std::mem::take(&mut self.bindings), std::mem::take(&mut self.grabs), self.recording, std::mem::take(&mut self.chrome));
         let app_chords = std::mem::take(&mut self.app_chords);
-        *self = Keymap { bindings, grabs, recording, chrome, app_chords, ..Keymap::default() };
+        let local_prefixes = std::mem::take(&mut self.local_prefixes);
+        *self = Keymap { bindings, grabs, recording, chrome, app_chords, local_prefixes, ..Keymap::default() };
         out
     }
 
@@ -425,7 +435,33 @@ impl Keymap {
 
     /// The focused app's commands that have keys of two parts.
     pub fn set_app_chords(&mut self, chords: Vec<(Keys, &'static str)>) {
+        self.forwarded = None;
+        self.local_prefixes.clear();
         self.app_chords = chords;
+    }
+
+    pub fn window_chords(&mut self, apps: &[(Keys, Option<&str>, &'static str)], app_id: &str, local: bool) {
+        self.set_app_chords(Vec::new());
+        for &(keys, app, id) in apps {
+            if app.is_some_and(|a| a != app_id) {
+                continue;
+            }
+            // A desktop group takes the first key before it reaches
+            // the window. Its panel and dispatch must include app choices.
+            if !local || self.bindings.iter().any(|(k, _)| k.first == keys.first && k.then.is_some()) {
+                self.app_chords.push((keys, id));
+            } else {
+                self.local_prefixes.entry(keys.first).or_default().push(keys);
+            }
+        }
+    }
+
+    pub fn app_choices(&self, first: Chord) -> impl Iterator<Item = (Chord, &'static str)> + '_ {
+        self.app_chords.iter().filter_map(move |(k, id)| (k.first == first).then_some((k.then?, *id)))
+    }
+
+    pub fn cancel_forwarded(&mut self) {
+        self.forwarded = None;
     }
 
     /// The first chord of the group that's waiting for its second.
@@ -433,9 +469,25 @@ impl Keymap {
         self.pending.map(|(first, _)| first)
     }
 
+    /// Whether a shortcut of two keys has its first and waits for its
+    /// second at `now`: a group of the desktop's, or one of the focused
+    /// window's own whose first key was passed on to it with no key
+    /// since. The window keeps its own wait, which only it can end, so
+    /// the second is what app_server knows of it.
+    pub fn group_waits(&self, now: Instant) -> bool {
+        self.pending.is_some() || self.forwarded.is_some_and(|(_, since)| now.duration_since(since) < CHORD_WAIT)
+    }
+
+    /// Whether the key fed at `now` began a group of the focused window's
+    /// own and went on to the window.
+    pub fn passed_on_first(&self, now: Instant) -> bool {
+        self.forwarded.is_some_and(|(_, since)| since == now)
+    }
+
     /// The group that's waiting is let go of (it waited too long, the
     /// pointer was pressed): true if one was.
     pub fn chord_let_go(&mut self) -> bool {
+        self.cancel_forwarded();
         self.pending.take().is_some()
     }
 
@@ -535,7 +587,7 @@ impl Keymap {
         }
     }
 
-    fn is_held(&self, keys: &[u32]) -> bool {
+    pub(crate) fn is_held(&self, keys: &[u32]) -> bool {
         keys.iter().any(|k| self.held.contains_key(k))
     }
 
@@ -562,12 +614,44 @@ impl Keymap {
         }
     }
 
-    /// Lift ⌘'s Ctrl for a key that stands for an unmodified one.
+    /// End the modifiers supplied by a Command translation, such as
+    /// Alt for Back. Keep the translated key itself (the first entry)
+    /// down until the physical key comes up.
+    fn finish_translation(&mut self, out: &mut Vec<Out>) {
+        let mut modifiers = Vec::new();
+        for h in self.held.values_mut().filter(|h| h.restore_ctrl) {
+            h.restore_ctrl = false;
+            if h.release.len() > 1 {
+                modifiers.extend(h.release.drain(1..));
+            }
+        }
+        for modifier in modifiers {
+            self.emit_release(modifier, out);
+        }
+    }
+
+    /// Only the latest translation puts Ctrl back. A previous key
+    /// may still be down when the next one takes over.
     fn lift_ctrl(&mut self, h: &mut Held, out: &mut Vec<Out>) {
+        if self.cmd_keys == 0 {
+            return;
+        }
         if self.cmd_ctrl {
             self.cmd_ctrl = false;
             self.emit_release(CMD_CTRL, out);
-            h.restore_ctrl = true;
+        } else {
+            self.finish_translation(out);
+        }
+        h.restore_ctrl = true;
+    }
+
+    /// Command+Left sends Home, but a following Command+A still
+    /// means Select All while Left is held.
+    fn restore_command_ctrl(&mut self, out: &mut Vec<Out>) {
+        if self.cmd_keys > 0 && !self.cmd_ctrl {
+            self.finish_translation(out);
+            self.cmd_ctrl = true;
+            self.emit_press(CMD_CTRL, out);
         }
     }
 
@@ -576,10 +660,12 @@ impl Keymap {
     /// before the others are let go of, and those stay up until another
     /// key needs them (`restore_lifted`), so a ⌥ chord never looks like a
     /// tap of ⌥ (Firefox shows its menu bar on one). ⌘'s Ctrl, when it isn't
-    /// wanted, comes back as this key is let go of.
+    /// wanted, comes back when the next chord needs it or this key goes up.
     fn stand_for(&mut self, h: &mut Held, with: &[[u32; 2]], to: u32, out: &mut Vec<Out>) {
         let wanted = |k: u32| with.iter().any(|pair| pair.contains(&k));
-        if !wanted(CMD_CTRL) {
+        if wanted(CMD_CTRL) {
+            self.restore_command_ctrl(out);
+        } else {
             self.lift_ctrl(h, out);
         }
         let mut pressed = Vec::new();
@@ -681,10 +767,7 @@ impl Keymap {
         let mut h = Held { sup: super_key(key), ..Held::default() };
         if command_key(key, opts) {
             self.cmd_keys += 1;
-            if !self.cmd_ctrl {
-                self.cmd_ctrl = true;
-                self.emit_press(CMD_CTRL, out);
-            }
+            self.restore_command_ctrl(out);
             h.cmd = true;
             self.held.insert(key, h);
             return;
@@ -729,7 +812,14 @@ impl Keymap {
         // keys like any other.)
         // Right Alt can select a character on the current layout (AltGr).
         let commands = opts.commands && !self.is_held(&[RIGHTALT]);
-        let live = |(_, s): &&(Keys, Shortcut)| commands || !matches!(s, Shortcut::Command(_));
+        // Keep desktop safety keys even while the app waits. The kit
+        // decides whether the command is available in this window.
+        let second = !olo_protocol::shortcuts::MODIFIER_KEYS.contains(&key)
+            && self.forwarded.take().is_some_and(|(first, since)| {
+                now.duration_since(since) < CHORD_WAIT && self.local_prefixes.get(&first).is_some_and(|choices| choices.iter().any(|keys| keys.picked_by(chord)))
+            })
+            && !olo_protocol::shortcuts::desktop_keeps(chord, &self.bindings);
+        let live = |(_, s): &&(Keys, Shortcut)| !second && (commands || !matches!(s, Shortcut::Command(_)));
         // A group begun, waiting for its second chord: this key picks
         // from it (pressed alone, or with the first's modifiers still
         // held), or lets go of it (Escape, a key that's none of the
@@ -793,16 +883,19 @@ impl Keymap {
             }
         }
         // The first chord of a group (one of app_server's, or of the
-        // focused app's commands): it waits for its second.
-        if self.bindings.iter().filter(|b| live(b)).any(|(k, _)| k.then.is_some() && k.first == chord) || self.app_chords.iter().any(|(k, _)| k.first == chord) {
-            self.pending = Some((chord, now));
-            out.push(Out::Action(Action::ChordBegun(chord)));
+        // focused app's commands): it waits for its second. (Under the
+        // lock it begins nothing: nothing there would end it.)
+        if self.bindings.iter().filter(|b| live(b)).any(|(k, _)| k.then.is_some() && k.first == chord) || (!second && self.app_chords.iter().any(|(k, _)| k.first == chord)) {
+            if opts.groups {
+                self.pending = Some((chord, now));
+                out.push(Out::Action(Action::ChordBegun(chord)));
+            }
             self.held.insert(key, h);
             return;
         }
         let mut shortcut = self.bindings.iter().filter(|b| live(b)).find(|(c, _)| *c == chord).map(|&(_, s)| s);
         let mut back = false;
-        if shortcut.is_none() && chord.shift {
+        if !second && shortcut.is_none() && chord.shift {
             // A switcher's keys with Shift: the one before.
             let plain = Chord { shift: false, ..chord };
             if let Some(&(_, s)) = self.bindings.iter().find(|(c, s)| *c == plain && switcher(*s)) {
@@ -825,7 +918,7 @@ impl Keymap {
         }
         // Another program's global shortcut (`GrabKeys`): its press and
         // release go to that program, not to the focused window.
-        if shortcut.is_none() && self.grabs.contains(&chord) {
+        if !second && shortcut.is_none() && self.grabs.contains(&chord) {
             out.push(Out::Grabbed(chord, true));
             h.grab = Some(chord);
             self.held.insert(key, h);
@@ -860,6 +953,9 @@ impl Keymap {
             self.held.insert(key, h);
             return;
         }
+        if !second && opts.groups && self.local_prefixes.contains_key(&chord) {
+            self.forwarded = Some((chord, now));
+        }
         if self.cmd_keys > 0 {
             let (shift, ctrl) = (self.shift(), self.ctrl());
             // Olo's apps take ⌘ arrows and ⌘⌫ as ⌘ chords (Open Parent,
@@ -890,6 +986,7 @@ impl Keymap {
                         self.tap_shifted(to, out);
                     } else {
                         // Ctrl+Home/End: the start and end of the document.
+                        self.restore_command_ctrl(out);
                         self.emit_press(to, out);
                         h.release.push(to);
                     }
@@ -898,6 +995,7 @@ impl Keymap {
                 BACKSPACE if mac && !ctrl => {
                     if terminal {
                         // Ctrl+U: the shell's "delete to start of line".
+                        self.restore_command_ctrl(out);
                         self.emit_press(U, out);
                         h.release.push(U);
                     } else {
@@ -914,6 +1012,7 @@ impl Keymap {
                 LEFT | RIGHT | UP | DOWN | HOME | END | PAGEUP | PAGEDOWN | BACKSPACE | DELETE if !opts.mac() => false,
                 _ if terminal && !shift && !ctrl => {
                     // ⌘C in a terminal is Ctrl+Shift+C (copy), not ^C.
+                    self.restore_command_ctrl(out);
                     self.emit_press(LEFTSHIFT, out);
                     self.emit_press(key, out);
                     h.release.extend([key, LEFTSHIFT]);
@@ -924,6 +1023,9 @@ impl Keymap {
             if handled {
                 self.held.insert(key, h);
                 return;
+            }
+            if !olo_protocol::shortcuts::MODIFIER_KEYS.contains(&key) {
+                self.restore_command_ctrl(out);
             }
         }
         self.emit_press(key, out);
@@ -954,13 +1056,16 @@ impl Keymap {
         }
         if h.cmd {
             self.cmd_keys = self.cmd_keys.saturating_sub(1);
-            if self.cmd_keys == 0 && self.cmd_ctrl {
-                self.cmd_ctrl = false;
-                self.emit_release(CMD_CTRL, out);
+            if self.cmd_keys == 0 {
+                if self.cmd_ctrl {
+                    self.cmd_ctrl = false;
+                    self.emit_release(CMD_CTRL, out);
+                } else {
+                    self.finish_translation(out);
+                }
             }
-        } else if h.restore_ctrl && self.cmd_keys > 0 && !self.cmd_ctrl {
-            self.cmd_ctrl = true;
-            self.emit_press(CMD_CTRL, out);
+        } else if h.restore_ctrl {
+            self.restore_command_ctrl(out);
         }
         if let Some(sw) = self.switching
             && !self.holding(sw.hold)
@@ -1002,7 +1107,8 @@ mod tests {
 
     use olo_protocol::shortcuts::{KeyboardProfile, Platform};
 
-    const OPTS: Options = Options { command: CommandKey::Command, caps_lock_control: true, frame_tabs: false, palette_on_tap: true, hints: true, double_press: Duration::from_millis(400), commands: true };
+    const OPTS: Options =
+        Options { command: CommandKey::Command, caps_lock_control: true, frame_tabs: false, palette_on_tap: true, hints: true, double_press: Duration::from_millis(400), commands: true, groups: true };
     const C: u32 = 46;
     const MINUS: u32 = 12;
     const F9: u32 = 67;
@@ -1068,6 +1174,80 @@ mod tests {
         assert_eq!(r.down(C), [Key(C, true)]);
         assert_eq!(r.up(C), [Key(C, false)]);
         assert_eq!(r.up(LEFTMETA), [Key(RIGHTCTRL, false)]);
+    }
+
+    #[test]
+    fn command_reaches_the_next_key_before_a_translated_key_goes_up() {
+        let cases: &[(Focus, &[u32])] = &[
+            (Focus::Browser, &[LEFTBRACE]),
+            (Focus::Browser, &[RIGHTBRACE]),
+            (Focus::Other, &[LEFT]),
+            (Focus::Other, &[RIGHT]),
+            (Focus::Terminal, &[UP]),
+            (Focus::Terminal, &[DOWN]),
+            (Focus::Other, &[BACKSPACE]),
+            (Focus::Browser, &[LEFTBRACE, RIGHTBRACE]),
+            (Focus::Browser, &[LEFT, LEFTBRACE]),
+            (Focus::Browser, &[LEFTBRACE, LEFT]),
+        ];
+        for &(focus, held) in cases {
+            for reverse in [false, true] {
+                let mut release = held.to_vec();
+                if reverse {
+                    release.reverse();
+                }
+                for command_at in 0..=release.len() {
+                    release.insert(command_at, LEFTMETA);
+                    // Overlap A with every prefix of the releases.
+                    for a_at in 0..=release.len() {
+                        let mut r = Rig::new();
+                        r.focus = focus;
+                        let mut down = Vec::new();
+                        let mut send = |key, pressed| {
+                            for event in if pressed { r.down(key) } else { r.up(key) } {
+                                match event {
+                                    Key(k, true) => {
+                                        assert!(!down.contains(&k), "duplicate press of {k}");
+                                        down.push(k);
+                                    }
+                                    Key(k, false) => {
+                                        assert!(down.contains(&k), "unmatched release of {k}");
+                                        down.retain(|&i| i != k);
+                                    }
+                                    other => panic!("unexpected action {other:?}"),
+                                }
+                            }
+                            down.clone()
+                        };
+                        let mods = |keys: Vec<u32>| keys.into_iter().filter(|k| MODIFIERS.contains(k)).collect::<Vec<_>>();
+                        send(LEFTMETA, true);
+                        for &key in held {
+                            let expected = if matches!(key, LEFTBRACE | RIGHTBRACE) { &[LEFTALT][..] } else { &[] };
+                            assert_eq!(mods(send(key, true)), expected, "Command+{key} during {held:?}");
+                        }
+                        for &key in &release[..a_at] {
+                            send(key, false);
+                        }
+                        let at_a = send(A, true);
+                        assert!(at_a.contains(&A));
+                        let expected = if command_at < a_at {
+                            &[][..]
+                        } else if focus == Focus::Terminal {
+                            &[RIGHTCTRL, LEFTSHIFT][..]
+                        } else {
+                            &[RIGHTCTRL][..]
+                        };
+                        assert_eq!(mods(at_a), expected, "A during {held:?} after releasing {:?}", &release[..a_at]);
+                        send(A, false);
+                        for &key in &release[a_at..] {
+                            send(key, false);
+                        }
+                        assert!(down.is_empty(), "still held after {release:?}: {down:?}");
+                    }
+                    release.remove(command_at);
+                }
+            }
+        }
     }
 
     /// Next / Previous Tab set to ⌥Tab / ⌥⇧Tab, as they once were.
@@ -1752,6 +1932,95 @@ mod tests {
         assert!(outs.contains(&Key(T, false)), "{outs:?}");
     }
 
+    #[test]
+    fn only_a_window_that_takes_its_own_groups_gets_both_keys() {
+        let apps = [("Cmd+K A".parse().unwrap(), Some("example"), "mine"), ("Cmd+K B".parse().unwrap(), None, "shared")];
+        let mut r = Rig::new();
+        for local in [false, true] {
+            r.k.window_chords(&apps, "example", local);
+            for (key, command) in [(30, "mine"), (48, "shared")] {
+                r.down(LEFTMETA);
+                let first = r.down(37);
+                r.up(37);
+                r.up(LEFTMETA);
+                let second = r.down(key);
+                r.up(key);
+                if local {
+                    assert!(first.contains(&Key(37, true)));
+                    assert_eq!(second, [Key(key, true)]);
+                } else {
+                    assert_eq!(first, [Out::Action(Action::ChordBegun("Cmd+K".parse().unwrap()))]);
+                    assert_eq!(second, [Out::Action(Action::ChordEnded), Out::Action(Action::AppCommand(command))]);
+                }
+            }
+            for key in [LEFTCTRL, LEFTALT, LEFTMETA] {
+                r.down(key);
+            }
+            assert_eq!(r.down(44), [Out::Action(Action::ChordBegun("Ctrl+Alt+Cmd+Z".parse().unwrap()))]);
+            for key in [44, LEFTMETA, LEFTALT, LEFTCTRL] {
+                r.up(key);
+            }
+            assert_eq!(r.down(47), [Out::Action(Action::ChordEnded), Out::Action(Action::Shortcut(Shortcut::ZoomVertical))]);
+            r.up(47);
+        }
+    }
+
+    #[test]
+    fn a_desktop_group_still_runs_an_app_choice_in_a_window_with_local_groups() {
+        let mut r = Rig::new();
+        r.k.window_chords(&[("Ctrl+Alt+Cmd+Z A".parse().unwrap(), Some("example"), "app.choice")], "example", true);
+        for key in [LEFTCTRL, LEFTALT, LEFTMETA, 44] {
+            r.down(key);
+        }
+        for key in [44, LEFTMETA, LEFTALT, LEFTCTRL] {
+            r.up(key);
+        }
+        assert_eq!(r.down(30), [Out::Action(Action::ChordEnded), Out::Action(Action::AppCommand("app.choice"))]);
+    }
+
+    #[test]
+    fn holding_the_first_modifiers_cannot_hide_the_window_or_toggle_deskbar() {
+        const D: u32 = 32;
+        const H: u32 = 35;
+        const M: u32 = 50;
+        const V: u32 = 47;
+        let mut r = Rig::new();
+        r.focus = Focus::Terminal;
+        r.k.window_chords(&[("Cmd+D H".parse().unwrap(), Some("example"), "host"), ("Cmd+D M".parse().unwrap(), None, "menu")], "example", true);
+        r.down(LEFTMETA);
+        for letter in [H, M] {
+            assert!(r.down(D).contains(&Key(D, true)));
+            r.up(D);
+            assert!(r.down(letter).contains(&Key(letter, true)));
+            r.up(letter);
+        }
+        for end in 0..3 {
+            r.down(D);
+            r.up(D);
+            match end {
+                0 => r.k.cancel_forwarded(), // Focus moved to another window of the same app.
+                1 => assert!(!r.k.chord_let_go()), // Click, no desktop panel to dismiss.
+                _ => r.t += CHORD_WAIT,
+            }
+            assert_eq!(r.down(H), [Out::Action(Action::Shortcut(Shortcut::HideApp))]);
+            r.up(H);
+        }
+
+        r.down(D);
+        r.up(D);
+        assert_eq!(r.down(TAB), [Out::Action(Action::NextApp { back: false, all: true })]);
+
+        let mut r = Rig::with(&KeyboardProfile::builtin(Platform::Beos));
+        r.k.window_chords(&[("Alt+Cmd+V D".parse().unwrap(), None, "dark")], "example", true);
+        r.down(LEFTALT);
+        r.down(LEFTMETA);
+        r.down(V);
+        r.up(V);
+        assert_eq!(r.down(D), [Key(D, true)]);
+        r.up(D);
+        assert_eq!(r.down(D), [Out::Action(Action::Shortcut(Shortcut::ToggleDeskbar))]);
+    }
+
     /// What a key costs the keymap (`cargo test --release -p app_server
     /// --lib what_a_key_costs -- --ignored --nocapture`): a plain key down
     /// and up, and one with ⌘ held, with a Mac profile's shortcuts.
@@ -1825,7 +2094,16 @@ mod tests {
     #[test]
     fn disabled_passes_through() {
         let mut k = Keymap::default();
-        let off = Options { command: CommandKey::Control, caps_lock_control: false, frame_tabs: false, palette_on_tap: false, commands: true, hints: false, double_press: Duration::from_millis(400) };
+        let off = Options {
+            command: CommandKey::Control,
+            caps_lock_control: false,
+            frame_tabs: false,
+            palette_on_tap: false,
+            commands: true,
+            groups: true,
+            hints: false,
+            double_press: Duration::from_millis(400),
+        };
         let t = Instant::now();
         assert_eq!(k.feed(LEFTMETA, true, t, off, Focus::Olo), [Key(LEFTMETA, true)]);
         assert_eq!(k.feed(TAB, true, t, off, Focus::Olo), [Key(TAB, true)]);

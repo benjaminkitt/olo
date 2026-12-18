@@ -317,7 +317,7 @@ const KEYRING: &str = "org.freedesktop.secrets";
 /// activated.rs): it waits for the session's olo-secrets to take the
 /// name, and never starts GNOME Keyring. D-Bus started GNOME Keyring
 /// (the system's description) for a program asking at login before
-/// olo-secrets had the name (Token Pool's service and DiskBackup's look
+/// olo-secrets had the name (Token Manager's service and DiskBackup's look
 /// up their keys as they start), which asked for its password, and
 /// olo-secrets, finding it running, asked again for each of its keyrings
 /// (Ben, 2026-11-14: "i'm being asked for my keyring password to unlock

@@ -56,6 +56,14 @@ Each note: what to do, then why (what happened), then how to apply it.
   `bin/olo-browser` from the set named by `OLO_BROWSER_ENGINE` and
   keeps the test desktop in its own directory under `TMPDIR`. Keep that
   set until the last test using it exits.
+- **Check both ways to open a Ladybird page.** The engine used to
+  require the `about-pages` directory even for an unknown `about:`
+  address. Removing the directory alone would abort that lookup.
+  [Stage the engine](../tools/browser/stage-engine) without the
+  directory and keep the refusal in `load_about_page`. A local HTML
+  file can link to `resource://ladybird/about-pages/settings.html`
+  without calling that loader. [The link check](../tools/browser/internal-check)
+  exercises both paths.
 - **Include both Terminal programs in the Browser test image.**
   [The idle check](../tools/browser/rest) watches Terminal update its
   title while Browser sleeps. Copy `olo-termd` beside `olo-terminal`.
@@ -86,6 +94,20 @@ Each note: what to do, then why (what happened), then how to apply it.
   and Fill Code share a position. The kit treats a quick second press
   at the same spot as a double-click on Get Code. Wait for the new
   label and move the pointer to it.
+- **Wait for Web Inspector to take its place before clicking in it.**
+  The Inspector opens at 820 × 538 and then takes the page's size in
+  the page's group. `list_windows` clears `settling` for an instant
+  at the first size and sets it again. A click or a key sent in
+  between is lost. [The error check](../tools/browser/error-check)
+  waits until the Inspector is in front with the page's own content
+  area. Its click on Console then moves the keyboard to a field that
+  Browser has not drawn yet, and keys typed straight after the click
+  are lost: at a load of 120 a line arrived without its first 77
+  characters. `Desktop.acted()` in the desktop driver asks for
+  `tree_after_input`, then the picture, before the check types. On
+  2026-12-17, at loads of 95 to 125, the check failed in 11 of 19
+  runs without these waits, in 2 of 20 with the first alone and in
+  none of 24 with both.
 - **Check the first database query during a Browser update.** If the
   old Hub is still closing its database, even the journal mode query
   can return `database is locked`. The browsing database needs its
@@ -102,6 +124,154 @@ Each note: what to do, then why (what happened), then how to apply it.
   its HTML missed the second run. The page sends a separate startup
   event each time it runs. [The lifecycle check](../tools/browser/lifecycle-check)
   records both counts.
+- **Use the full document ID when tracing Browser reloads.** A renderer
+  can hold documents from several Ladybird ID namespaces. Count both
+  `namespace_id` and `local_id` from `HTML::CrossProcessId`. Counting
+  only the local number made two different documents look like one
+  document destroyed twice in the [port check](../tools/browser/port-check).
+- **Check Ladybird patches in order.** Later patches can change a
+  line added by an earlier one. Checking each patch backwards against
+  a finished checkout then fails even when the tree is right. Give
+  Git the whole series in one stream with
+  `cat "$here"/patches/*.patch | git apply --reverse --check` in the
+  engine checkout, with `here` set to Olo's `tools/browser` directory.
+  [The build script](../tools/browser/build-engine) also recognises a
+  checkout with only the first few patches applied.
+- **Resize an open Browser error page.** Opening a broken link in a
+  short tile can hide a layout fault. Ladybird scrolls to Try again
+  on first focus. If you tile the page after it opens, the same
+  heading and buttons can be entirely below the window. The
+  [error check](../tools/browser/error-check) measures both paths.
+- **Link RequestServer tests with the same curl as Browser.** Ladybird's
+  Rust tests ask the linker for `-lcurl`. Olo builds a static curl with
+  vcpkg. [The engine check](../tools/browser/engine-check) reads the
+  link command for `libexec/ladybird-net` from Ninja and gives the linker
+  that group of libraries in a temporary script named `libcurl.so`.
+  A separate Cargo test can pick up the system curl or miss symbols.
+- **Browser can exit while a site's index is still locked.** A
+  `ladybird-net` process can still be writing its last SQLite
+  checkpoint after the Browser window and process are gone. For a
+  test that needs the index to itself, open a pidfd for each network
+  process in that test's Browser tree before closing the window.
+  [The cache lock check](../tools/browser/cache-lock-check) waits for
+  those descriptors to become readable before locking `INDEX.db`.
+- **Browser's download notices and badge belong to the app, not to a
+  profile.** The app holds each profile weakly, and a profile goes
+  with its last window. What has to outlive a window lives in one
+  worker for the app (`apps/browser/src/downloads.rs`): the notifier
+  and the count Deskbar shows on Browser's one badge. Each profile
+  posts its own downloads under its own key and the worker publishes
+  the sum. A private window is a profile of its own. While each
+  profile had its own worker, closing the ordinary window beside a
+  private one dropped the notifier, and nobody heard the notice's
+  action (2026-12-18).
+- **A notice's action that needs nothing of the running app is done
+  by Notifications, not by a list in the app.** Browser's notice says
+  which file Show in Tracker shows (`x-olo-runs`: `--reveal` and the
+  path), and Notifications shows it through Tracker
+  (`reveals` in `apps/notifications/src/main.rs`). A list of files in
+  Browser could not be right. Notifications reports no close for a
+  banner that times out and stays in History, for a snoozed notice,
+  or for one that newer notices push out to Cleared. The kit reports
+  nothing for a notice the service never took. Closing a notice from
+  the app loses a click made a moment before, because the kit forgets
+  the notice's number at `NotificationClosed` and drops the late
+  action. Browser keeps the files of its latest 100 notices only to
+  answer a service that sends the action to the app, as an older
+  Olo's Notifications does.
+- **To test what a notice does, run Olo's own Notifications on the
+  test desktop's bus** (`olo-notifications --bus ADDRESS`; `Centre` in
+  `tools/browser/desktop.py`). It has an agent's interface on the same
+  bus name (`List`, `Invoke`), and it lists a notice only once it has
+  taken it. `find_program` looks beside the running program before
+  `PATH`, so a recorder named `olo-tracker` has to sit in the folder
+  Notifications runs from. A hard link to the built program gives it
+  such a folder, and a symbolic link does not. `Notices` in the same
+  file stands in for a service that only sends `ActionInvoked`. To
+  check that an action asks Tracker for nothing, stand in for a
+  running Tracker (`RunningTracker`). A program asks the running copy
+  before it starts one and waits for its answer, so the requests
+  arrive in the order they were made. A recorder started for each
+  request cannot show that order. A page that starts a download while
+  Browser is still taking its last one loses that one. To finish many
+  in a check, a script clicks an `<a download>` link for each after
+  Notifications lists the notice for the one before (`BATCH_PAGE` in
+  `tools/browser/profiles-check`).
+- **A click sent as a window appears can land on the window under
+  it.** In `tools/browser/profiles-check` a new Browser window was
+  focused, mapped and drawn (`Desktop.drawn`). A click on its
+  Downloads button still opened Downloads in the window beneath, in
+  2 runs of 15 (2026-12-18). For a window a check has opened a moment
+  ago, wait until `menus_in` lists the command for its surface, send
+  the command there (`desk.ask(invoke_in={"surface": …, "command":
+  …})`) and read that window's own tree.
+- **Notifications answers `List` with an empty string until it has
+  made its first list.** A check that starts Notifications waits for
+  an answer with text in it (`Centre.serving` in
+  `tools/browser/desktop.py`). Reading the first answer as JSON
+  failed 1 run of 27 (2026-12-18).
+- **Browser's receiver checks its engine run under the engine's lock
+  and acts after it has let the lock go.** Between the two, the
+  profile's last window can close and a new run can start. What the
+  receiver then writes has to carry its run's number (`generation`),
+  and the state it writes to has to refuse another run's number under
+  its own lock, as `Transfers::update` does. Without that, an update
+  held by an ended run's receiver put its download back into the
+  profile's list and onto the badge (2026-12-18). A word the receiver
+  only stores, as `Ready` does, is stored while it still holds the
+  engine's lock.
+- **A Browser profile's windows, its engine run and that run's
+  downloads change together** (`enter` and `leave` in
+  `apps/browser/src/profile.rs`). The last window's close holds
+  `routes` while it takes the run out of `engine` and empties the
+  downloads, so a window that registers as the last one goes gets
+  neither. The locks are taken in that order, `routes`, `engine`, then
+  the downloads' own, and no message is sent to a window under the
+  last two. While the close let `routes` go first, a new window could
+  copy the old run's downloads, or start a page on the engine that the
+  close then took. To hold a close in a test, `Running` takes a
+  stand-in for the engine whose `Drop` waits.
+- **A message to a Browser window says that something changed, never
+  what the window will find.** A busy window handles the message
+  after later changes, and it reads the list as it is then. The
+  window's own copy (`downloads::Seen`) says whether the list's
+  engine run has started a transfer since the window last looked.
+  While the window compared two copies of the list, a refresh queued
+  for progress on one download hid the start of the next, and
+  Downloads did not open for it. The count of starts belongs to the
+  run. While it outlived the run, a start whose engine had ended
+  opened an empty Downloads.
+- **A Browser window names the engine run in what it asks of the
+  engine.** A run numbers its views, downloads, requests and tokens
+  from the start, and the next run gives the same numbers to other
+  things. A tab keeps the run its view was opened on (`Tab::run`, from
+  `Profile::open`, which starts the engine and sends `Open` under one
+  hold of the engine's lock). `Profile::send` refuses a command for a
+  run that has gone, and `Msg::Lost` and `Msg::Event` carry their
+  run. A window can open a page on the next run before it hears that
+  the last one went, so `Tab::lost` takes only the tabs of the lost
+  run, and `lost::Loss` says what else of the window was that run's:
+  the page it shows, a close check, a Save Download panel. A retired
+  tab gets a new identity, and a close under way has to follow it
+  (`Closing::renamed`) or it stops at that tab. Before, the old run's
+  end destroyed that new page. A press on an old Downloads row, or an
+  old agreement to stop downloads, could stop the next run's download
+  of the same number (2026-12-18).
+- **Read one of several windows by its surface.** `desk.nodes()`
+  finds a window's tree by its title, and two Browser windows on one
+  address have the same title. `desk.ask(hints=[SURFACE])` gives the
+  controls of the window with that surface, in front or not. The
+  fault check's `windows` case reads each window's notice that way.
+- **Two copies of Browser can run on one display with different page
+  limits.** A second copy starts with `OLO_NEW_INSTANCE=1`, as a
+  Cmd-click on Deskbar does, and takes its limit from the preference
+  at its own launch. One file name holds the limit Preferences reads
+  (`MemoryLimits::path()`), and only the lock on that file says a
+  Browser is running. A copy that renamed its file over a locked one
+  left the other copy holding a file with no name. When the newer copy
+  quit, Preferences read "no Browser running" while the older copy
+  still enforced its limit. A copy now leaves a locked file alone and
+  watches it (`Reading` in `apps/browser/src/memory.rs`, 2026-12-18).
 - **Check both copies of FFmpeg.** Fedora 44 supplied libavcodec 62
   here. Ladybird built its own libavcodec 63 without H.264. A check
   limited to VP9 and AV1 missed a failure to install the H.264 picture
@@ -677,7 +847,7 @@ old time between showing the submitted text and reading the stored copy.
   program and `tsession key` still types into the first: activate the
   new window (`tsession ipc NAME '{"type":"activate","id":N}'`, the id
   from `list_windows`), or end the first, before sending keys.
-- **Token Pool in a test session**: `tsession run NAME env
+- **Token Manager in a test session**: `tsession run NAME env
   OLO_POOL_PORT=27891 olo-pool --service` (a port of its own: 17891 is
   the person's pool; the proxy's port stays theirs, so it has no proxy).
   `curl http://127.0.0.1:27891/pool/status` says its `drain` (`beside`:
@@ -1128,7 +1298,7 @@ empty place for its mark, the build's fault and not the code's), and
 every pixel of text differs from the tree's build for that alone. Give both `OLO_DATA=…/olo/data`
 (`tsession run NAME OLO_DATA=… PROGRAM`); the first comparison of the
 layout fix was all font (2026-11-26). And take the noise out first: the
-build before against itself (clocks, a chart by the hour: Token Pool,
+build before against itself (clocks, a chart by the hour: Token Manager,
 Kache, Weather). `tools/dev/kit-compare` runs one window at a time in
 one session; for many at once, a session a window, as
 `at_once.py` does for the Rex rig.
@@ -1141,12 +1311,12 @@ said again, not three runs. To time a test, run its own program
 
 ### A port the computer has one of is a live service too
 
-Token Pool's gateway and proxy are 127.0.0.1:17891 and 17892 on every
+Token Manager's gateway and proxy are 127.0.0.1:17891 and 17892 on every
 computer that has a pool, and on a Rex host the agents there (yours
 too: `HTTPS_PROXY` in your own shell is the proxy) send every request
 through them. An `olo-pool` started from the tree, its demo too, tried
 to listen on both: here it failed ("Address already in use", in the log
-of every picture's Token Pool), and on a computer with no pool running
+of every picture's Token Manager), and on a computer with no pool running
 it would have been the pool. Fenced since 2026-11-26 (HACKING, "Every
 session gets its own…"). Look for it with `ss -ltnp` before and after a
 test of anything that listens, and read a test program's log for what
@@ -1259,7 +1429,7 @@ restart it.
 
 ### A pool is asked over its socket; a host's is its own, and this host's is other agents' (2026-12-01)
 
-Each computer's Token Pool is its own now. To ask one something without
+Each computer's Token Manager is its own now. To ask one something without
 its window: a line of JSON on its control socket (`host::Ask`, HACKING,
 "A pool of its own on a Rex host"). A desktop's app listens on
 `~/.local/state/olo/pool.sock`, a host's program on `pool-host.sock`
@@ -1274,14 +1444,14 @@ This host's live pool (`olo-pool.service`, the ShiftUp agents' requests
 go through it) is the program a desktop put there. Nothing here replaces
 it: `tools/dev/host-upgrade` doesn't touch the pool, and a release
 doesn't either. It is updated from the person's desktop (Olo Rex Client,
-the Host window's Token Pool row or the pool's own Service tab: Update),
+the Host window's Token Manager row or the pool's own Service tab: Update),
 which hands over to the new program with nothing cut. Until then it
 speaks version 2, and a newer Rex says "Update available".
 
 ### A host's pool tried whole, over SSH, without a host: `try.py pool` (2026-12-01)
 
 `tools/dev/rex-slow/try.py pool` (after `jato build -p olo-pool -p
-olo-rex`; a minute) puts a Token Pool on the rig's far host from Rex's
+olo-rex`; a minute) puts a Token Manager on the rig's far host from Rex's
 Host window, hands over to a copy of it, opens its window, turns it off
 and on, syncs a made-up account from a test desktop pool of its own (a
 home, ports, a key file and clients' folders of its own, no client run)
@@ -1346,10 +1516,11 @@ before HOME changes:
 
 ### Where scratch goes, and when it goes (2026-12-08)
 
-Scratch goes in a folder of your own under `/var/tmp`, and goes once it
-has served, not at a sweep later (Ben, that day: ">300gb of build
+In Armada, keep scratch in your own `$TMPDIR`. Outside Armada, use a
+folder of your own under `/var/tmp`. Remove scratch as soon as it has
+served its purpose. Ben asked on 2026-12-08, ">300gb of build
 artifacts etc in /var/tmp are we cleaning things up when they're no
-longer needed?"):
+longer needed?"
 
 - An item's scratch (its pictures, logs, scripts) within the hour of
   its landing; what its report cites stays until then.
@@ -1387,6 +1558,27 @@ longer needed?"):
   between its subvolumes, each mounted at a path of its own, are one
   file system's (Linux allows a clone across mounts of one btrfs since
   5.18), so a cache and a target there share their blocks.
+
+### `set -e` does nothing in Claude Code's Bash tool (2026-12-18)
+
+Claude Code's Bash tool runs each command before the end of an `&&`
+list (`… && eval '<command>' && pwd -P >| …`, as `/proc/$$/cmdline`
+shows). Bash ignores `set -e` in every command of an `&&` list except
+the last, and in subshells started there, so a failing step does not
+stop the steps after it. A harmless reproduction:
+
+```
+( set -e; false; echo "went on" )  # in the Bash tool: prints "went on"
+bash -c 'set -e; false; echo "went on"'  # prints nothing and exits 1
+```
+
+A script run as its own `bash` process, such as a job (`oa job run …
+bash FILE`), starts outside that list, so `set -e` works there. In the
+Bash tool, guard anything that removes or overwrites with an explicit
+test (`if [ "$n" -eq 30 ]; then rm -rf -- …; fi`), or end each step
+with `|| exit 1`. On 2026-12-18 a scratch cleanup continued past its
+failed count check this way. The two folders it removed were on the
+list anyway.
 
 ### A carried program missing from OUT_DIR (2026-12-12, release-cache)
 
@@ -1696,6 +1888,11 @@ can still have the number from the previous commit.
 `list_windows` can report a window before its first buffer, when `place`
 still refuses it. `chord-check` waits for both fixture windows' frames and
 checks the placement replies before testing Zoom.
+`MoveToWorkspace` does take such a window. Moved to another display
+while its frame is still 0 by 0, the window keeps a wrong size there
+for good (290 by 211 or 11 by 32, seen 2026-12-17; a P3 on the list).
+In a script, wait until `list_windows` gives each new window's frame
+its size before moving the window.
 
 Still run builds and tests from a script that unsets `OLO_ARMADA_SOCK`, `OLO_ARMADA_AGENT`,
 `OLO_ARMADA_TREE` and `OLO_ARMADA_SESSION`: the release build has no guard.
@@ -1746,6 +1943,94 @@ window the person is using (Armada's Activity and Pins marking what they show se
 compositor would: `cx.headless_active(true)` (`WindowCx::headless_active`), which reaches
 the view's `window_activated` as on a display. A test of what is done in the window in
 front checks it isn't done before that, too.
+
+### A menu's Return, pressed in a test inside its window's turn, chooses nothing (2026-12-17, K2)
+
+A test reaches an open kit menu through the window it opened over: `lint::on(&window, |cx|
+…)`, then the popup's `LocalWindow::update`. A key handed to the menu's `key_down` there
+lights items, but Return, Space and a click on an item choose nothing: the menu hands its
+command to the window it opened over with `with_window_on`, which answers None for the
+window whose turn is running. The test fails as if the menu had lost the choice. Send
+those keys through the display to the menu's own window, as a person's arrive:
+`cx.headless_key_event(KeyDownEvent { … })` on the popup's context (the menu tests'
+`press`), and wait for its receiver. A plain `Keystroke::parse("c")` has no `key_char`, so
+set the character a keyboard would type. A name typed in a menu is one name only while each
+letter comes within `TYPE_SELECT_PAUSE` of the last: type its letters in one turn of the
+looper (the tests' `typed`), never as separate events a busy machine can pull apart.
+
+What agents read of a menu is kept with its drawing, and a menu just opened has no frame
+until the looper's queue is next dry. Until then nothing in it can be read or clicked and
+nothing has the keyboard: a key sent to it goes nowhere. Read a menu, and send it a click
+or a key, only once it has drawn. Ask with `flush_then` in the menu's own window through
+`LocalWindow::with` (the menu tests' `menu_nodes`; `lint::drawn` for a window the test
+holds). That is one answer, given as the flush ends, with no asking again under a guard.
+
+Never ask for the flush in the popup's `LocalWindow::update`. A window isn't drawn from
+inside its own view: the view is out of its place while its handler runs. Until 2026-12-17
+`flush_now()` said true there, passed over the view's body, drew its canvases as nothing
+and marked both done. A menu flushed that way before its first frame kept an empty window
+for good, and the menu test that asked again read its Window node alone for the whole
+60 second guard (once in the kit's unit suite on a busy host). With the whole suite run 24
+at once, 15 of 194 runs failed in the three menu tests: that flush, a key sent before the
+first frame, or a window's tree read before it. `flush_now()` now returns false while a
+view of the window is in use, and the same stress passed 192 of 192.
+
+### A closed window's looper outlives it by a moment, and `is_open()` asks the looper (2026-12-18, one-op)
+
+`WindowHandle::is_open()` says whether the window's looper still runs, not whether the
+window has closed. A window closes inside one turn of its looper (`with_window`:
+`window_closing`, then its surface and its count go), and the looper ends at its next
+idle turn. For those few microseconds another thread still reads the window as open.
+StyledEdit's app looper did: it took an Open sent by a closing document, found the
+document "open" and raised it. A test of that order passes or fails by which thread is
+quicker. The first failing run of
+`a_file_chosen_in_open_as_its_document_closes_is_shown_again` passed on the old code,
+because the looper had usually ended by the time the app looked.
+
+Fix the order in the test. Close the window with `window.with(|cx| { cx.close_window();
+cx.looper().defer(…) })`, and have the deferred closure tell the test and wait on a
+channel. A looper takes what it deferred before it looks at anything else, its idle turn
+included, so the closure runs after the window has closed and holds the looper for as
+long as the test needs (StyledEdit's `chosen_as_it_closed`). A closure posted behind the
+close doesn't do: after 4 ms of work (`BUSY_FOR`) the looper runs its idle turn first
+and ends with the post unread. In the app, never decide by `is_open()` what a message
+from the window itself can tell you: StyledEdit's document says `Closed` before anything
+else it sends as it goes.
+
+### A test of a band, a light under the pointer or a colour reads what the window drew (2026-12-17, K3)
+
+`review::drawn_parts(cx)` (the kit's own tests; `pub(crate)`) answers what a window drew, in
+points: every text with its rectangle, baseline and size, and every fill with its rectangle
+and, since K3, its colour (`Fill::color`: hue, saturation, lightness, alpha). A test that two
+rows are banded alike finds each row's fill by the row's place (what agents read of it:
+`agent::tree`) and compares edges and colour (the Sidebar's
+`a_bare_list_s_rows_are_banded_and_lit_as_the_sidebar_s`). Five things it needs:
+
+- The pointer goes through the display, as a person's does: `cx.headless_move(at, None,
+  Modifiers::default())`, `cx.headless_button(at, MouseButton::Left, down)` and
+  `cx.headless_wheel(at, delta)`, each answering a receiver once what it sent is on the
+  looper's queue. Wait on the receiver. What the test asks the window after that is taken
+  after the input and everything it caused.
+- Read the drawing as the window's flush ends: `lint::drawn(&window, review::drawn_parts)`,
+  and `lint::drawn(&window, |cx| agent::tree(cx).nodes)` for what agents read. One answer,
+  with no asking again. `drawn_parts` asked alone can meet a window that can't draw yet
+  (a press not yet taken), where its `debug_assert` fails.
+- A scale is taken a turn later: set it (`cx.set_headless_scale`) and ask until
+  `cx.scale_factor()` says it, as the layout lint does.
+- A wheel is turned by the display, which scrolls what the window last drew. Read the
+  window once before the wheel, so a list made a moment ago is known to scroll.
+- `drawn_parts` draws everything again before it answers. It says where a band is drawn,
+  and can't say whether the window drew it again after an event: a light the list left
+  where it was reads as right. For that, put the recorder in before the event
+  (`cx.set_paint_ext(Some(Box::new(Parts::default())))`), send the event, and take the
+  recorder back as the next flush ends (`lint::drawn`). It holds only what the event had
+  drawn (the Sidebar tests' `drawn_for_wheel`), so a light that wasn't drawn again is
+  missing from it.
+
+A list's last column takes the rest of the list's width unless its columns are wider together
+than the list (then it scrolls sideways). A bare list's bar comes and goes with its rows, so a
+single column given the list's whole width put a second bar along its foot the moment the
+first appeared: give that column the least its rows need.
 
 ### `on_bounds_changed` on a wrapper put round something already there says nothing (2026-12-09, ARMADA-HOST-3 B1)
 
@@ -1969,7 +2254,7 @@ Tracker never reaches it.
 
 ### `libc` lacks a syscall's number on one target, and a build that is allowed to fail says so only in a warning (2026-12-01)
 
-The Token Pool app carries `olo-pool-host` built for x86_64 and aarch64
+The Token Manager app carries `olo-pool-host` built for x86_64 and aarch64
 musl (`apps/pool/build.rs`), and builds without one that won't build,
 with a `cargo:warning`. `libc` has no `SYS_fchmodat2` for aarch64-musl,
 so the aarch64 one stopped building when `olo_xdg::file::chmod` began to
@@ -3468,7 +3753,7 @@ again by me): not from memory, each from the program itself.
   answer NONE"): asked the bare question with nothing to find, Claude
   Code was still at it when 75 s were up, one run in three.
 - **The asking shell's proxy is the asking agent's own.** A Claude
-  Code session here names the Token Pool's proxy (`HTTPS_PROXY`, with
+  Code session here names Token Manager's proxy (`HTTPS_PROXY`, with
   the pool's certificate in `NODE_EXTRA_CA_CERTS`); Codex started from
   it with a scratch config ends "workspace routing discovery failed",
   exit 1, and answers at once with no proxy named. The builder, an agy
@@ -3500,7 +3785,7 @@ again by me): not from memory, each from the program itself.
   its real files and settings: `screen-pane`'s `Screen::run` gives a
   program the screen's display and bus, and only an Electron app a
   config folder of its own. The QA agent's brief keeps it to looking
-  outside its own folder (Rex, the Token Pool, Passwords and accounts
+  outside its own folder (Rex, Token Manager, Passwords and accounts
   among what it never changes there).
 
 ### I ended the live agents service twice with a test script (2026-11-27, 05:34:57 and 05:35:07 UTC)
@@ -3848,7 +4133,7 @@ what is tried.
 
 ### The providers' sign-in flows, read from their own clients (2026-12-01)
 
-Token Pool signs an account in natively (`olo_token_pool::websignin`),
+Token Manager signs an account in natively (`olo_token_pool::websignin`),
 as each client does. What each sends was read from the client installed
 here, not from memory: start its `login` with `BROWSER` set to a script
 of your own that appends its argument to a file (the address it would
@@ -5096,11 +5381,12 @@ Pro 14" (M1 Pro, 2021: J314s)". What met an agent working on it:
 - **Claude's usage report answers 429 to a token read too often.** A
   handful of reads of `/api/oauth/usage` for one account within a few
   minutes (a capture, a check by hand, the pool's own) got "Rate limited"
-  for more than ten minutes after (2026-11-19). Token Pool reads each
+  for more than ten minutes after (2026-11-19). Token Manager reads each
   account every five minutes; anything read by hand on top of that
-  should be one read, then wait. The pool's state (`olo-pool --status
-  --json`, `synced`) says what it last read without asking again.
-- **Captures of the clients run them for real.** Token Pool's capture
+  should be one read, then wait. Token Manager's state (`olo-pool
+  --status --json`, `synced`) says what it last read without asking
+  again.
+- **Captures of the clients run them for real.** Token Manager's capture
   (crates/pool/src/capture.rs) runs the installed Claude Code and Codex
   with an account's access token in a sandbox in `~/.cache/olo/
   pool-capture/` (removed after; one a killed capture leaves is removed
@@ -6083,6 +6369,114 @@ their host's"):
   and pacman 7.1 under `--noconfirm` doesn't print a "Replace" line
   either. libalpm's `alpm_trans_get_remove` after `alpm_trans_prepare`
   lists them, and OS Updates' review reads it.
+- **A blocking `flock` on the store's thread hangs Quit.** Browser's
+  site list took `File::lock` on its folder inside a job on the store's
+  thread (2026-12-17). With the lock held by a stopped process, the
+  `store` thread sat in `flock` (syscall 73 in
+  `/proc/PID/task/TID/syscall`), a new private window loaded nothing,
+  and after Cmd+Q both windows were gone while the process stayed, its
+  main thread in `futex` behind `store::flush`. To see it again, hold
+  the lock from a script (`fcntl.flock` on
+  `~/.local/share/olo/Browser` in a test desktop's home) and invoke
+  `darken-site`. The site list now gives up after 250 ms
+  (`store::lock_folder`), and `tools/browser/dark-check` holds the
+  lock and expects the alert. Don't shorten the profile list's 5 s to
+  match. With 250 ms, one of two Creates at once failed with
+  `WouldBlock` on this host while twelve builds ran, because a Create
+  holds the lock across several syncs to disk.
+- **The Hub never frees what its event loop left queued.** Ladybird
+  deletes a thread's event queue from a pthread key destructor
+  (`Libraries/LibCore/ThreadEventQueue.cpp`), and that doesn't run for
+  the main thread when `main` returns. A call queued with
+  `deferred_invoke` in the loop's last pass is never run and never
+  freed. `EventReceiver::deferred_invoke` puts a strong reference to
+  its receiver in the call, so the receiver and everything it holds
+  outlive `Application::~Application`. That lost a cookie set in the
+  last two seconds before the last window closed (issue #56,
+  2026-12-17): a queued `ConnectionBase::handle_messages` kept the
+  renderer's connection, which kept the session, its cookie jar and
+  the open database. Patch 0017 saves at the start of `~Application`
+  and patch 0018 frees the queue there. To force it, stop the Hub
+  with SIGSTOP while a page changes its title in a loop, let 20,000
+  messages wait, then send SIGCONT and kill the engine worker
+  (`tools/browser/private-check`, the `backlog` reason). On a Hub
+  without the patches every such round lost the cookie and left
+  `Ladybird.db-wal` behind.
+- **A signal can cut the Hub's last ten seconds short.** The Hub's
+  `UIExitWatcher` thread (`Services/Hub/main.cpp`) waits for the engine
+  worker to exit, sleeps 10 s and ends the Hub with status 1. `sleep()`
+  returns early when its thread handles a signal, and the Hub handles
+  the SIGCHLD of each helper that ends as it quits. The Hub then ended
+  in the middle of its quit, with the profile's database still open.
+  The kernel gives a process's signal to the main thread unless a
+  debugger has stopped that thread, or it is off the processor with
+  another signal waiting. So it was rare outside gdb: 1 of 14 traced
+  quits, none of 170 untraced. Patch 0019 sets one deadline on the
+  monotonic clock and sleeps again until it has come. Sleeping again
+  for the seconds `sleep()` returns is not enough, because glibc drops
+  the fraction: each signal took up to a second off, and ten signals
+  within 20 ms ended a Hub whose main thread was held. The third round
+  of [the private check](../tools/browser/private-check) keeps the
+  Hub's connection open, so that it does not quit by itself, and sends
+  the watcher 30 signals. To see the first fault on a
+  Hub without the patch, attach gdb, break on
+  `WebView::Application::~Application`, select the `UIExitWatcher`
+  thread and run `queue-signal SIGCHLD`: the Hub exits with status 1
+  from `Core::Process::terminate_immediately`.
+- **A stalled disk can end the Hub before it has closed the database.**
+  The watcher's ten seconds also bound a Hub that quits in the normal
+  way. On 2026-12-18, with up to six private checks at once and a load
+  near 100 on this host, 28 of 333 forced quits took over a second and
+  the longest took 7.9 s. The main thread was in `fsync` (system call
+  74, state D) in 27 of 34 samples of the slow ones. One check failed
+  that night with `Ladybird.db-wal` left and the cookie kept. The
+  private check prints the Hub's time with that failure. Near ten
+  seconds, look at the host (`/proc/pressure/io`, other builds) before
+  the Hub. The run before that one found `olo-browser` still there
+  15 s after its window had gone. What it waited for was not caught
+  in 112 later runs. The check now waits for exits with its 75 s
+  guard, which is not a limit on how long an exit may take.
+- **A test acts on a process through its PID descriptor, never
+  through its number.** A number read a moment ago can be another
+  agent's process by the time it is used. `kill` and `ptrace` take
+  only a number, so a check on this host uses neither on a process it
+  did not start. The private check's third round first stopped the
+  Hub's main thread with `ptrace`, and code review sent it back
+  (2026-12-18). Open the descriptor (`pidfd_open`), sample the process
+  tree before and after, and act only on what both samples hold, with
+  `pidfd_send_signal`. To keep a program from quitting when its peer
+  is killed, copy the peer's sockets first with `pidfd_getfd(PIDFD,
+  N)` (Linux 5.6). The connection stays open until the test closes
+  the copies. The kernel asks the same right for a copy as for
+  tracing, so `kernel.yama.ptrace_scope` limits it: to a process's
+  descendants at 1, to `CAP_SYS_PTRACE` at 2 and to nobody at 3. A
+  descriptor from `pidfd_open(TID, PIDFD_THREAD)` with
+  `pidfd_send_signal(…, PIDFD_SIGNAL_THREAD)` sends a signal to one
+  thread (Linux 6.9). That descriptor is opened from a number too.
+  Check through the process's own descriptor that the process still
+  runs after the open. This proves the thread only if it never ends
+  before its process does. `voluntary_ctxt_switches` in
+  `/proc/PID/task/TID/status` rises each time the thread goes to
+  sleep, which tells a test that the thread has handled a signal and
+  sleeps again. Look twice, because a thread can sleep for an instant
+  before it is back in its long sleep, and a signal sent then cuts
+  nothing. With one look the old Hub ended at signal 10, 10, 10, 12,
+  12 and 15. With two it ended at signal 10 in 16 of 16 runs.
+- **gdb reads a staged Hub with the native Hub's names.** The staged
+  `libexec/ladybird-hub` is stripped, but its code is byte for byte
+  the code of `Build/olo/libexec/ladybird-hub`, at the same addresses.
+  `gdb -nx -batch -x SCRIPT Build/olo/libexec/ladybird-hub PID` names
+  the functions of a test desktop's Hub. The native build has function
+  names and no line numbers. To hold a traced Hub from a test, send
+  it a signal gdb stops on and doesn't pass (`handle SIGUSR2 stop
+  print nopass`, sent with `pidfd_send_signal`) and let the gdb script
+  go on when the test says so.
+- **Compare a staged Hub with a staged Hub.**
+  `tools/browser/stage-engine` strips each binary and sets its run
+  path, so the file in a set never has the hash of the one in
+  `Build/olo`. The native link and the staging are both reproducible
+  to the byte: the same sources gave the same `libexec/ladybird-hub`
+  in two sets staged hours apart.
 - **`olo_kit::store::save` writes on a thread of its own.** A program
   that returns from `main` without going through `olo_kit::run`
   (a `--check` or `--list` subcommand) loses what it saved unless it
@@ -6826,8 +7220,10 @@ their host's"):
   start NAME` (or `stop`) there is refused, saying whose it is and
   leaving it alone (it failed as "app_server failed to start" before),
   so a check names its session by the account (`armfocus-UID`,
-  `armcopy-UID`, `restcheck-UID`: another account's `restcheck` of
-  2026-12-07 stopped every push's rest check here on 2026-12-08). A
+  `armcopy-UID`: another account's `restcheck` of 2026-12-07 stopped
+  every push's rest check here on 2026-12-08). The rest check gives
+  each run a name of its own (`restcheck-UID-RANDOM`), since a shared
+  name let one run's start stop another run of the same account. A
   check run from an agent's sandbox finds the session's sockets by
   `tsession env NAME`'s `XDG_RUNTIME_DIR`, never by its own (the
   sandbox's). And a window first comes up `settling`, its content not
@@ -6856,7 +7252,7 @@ their host's"):
   no polkit (`loginctl enable-linger` is refused).
 - **The far host of the rig is this computer**: anything put there
   that listens on a fixed port meets the person's own (their Token
-  Pool on 17891 and 17892). The rig's SSH server sets ports of the
+  Manager on 17891 and 17892). The rig's SSH server sets ports of the
   rig's own for a pool there (`OLO_POOL_PORT`, `OLO_POOL_PROXY_PORT`)
   and a provider that isn't there (`FAR_POOL_UPSTREAM`).
 - **UDP isn't TCP on the way to the test host**: a QUIC connection's
@@ -7013,10 +7409,23 @@ their host's"):
   (I did, once, to read where two of them ran from: it told nothing
   the logs hadn't).
 - **podman carries this session's proxy settings into a container**
-  (`HTTPS_PROXY`, set here for the Token Pool's proxy on 127.0.0.1,
+  (`HTTPS_PROXY`, set here for Token Manager's proxy on 127.0.0.1,
   which inside a container is the container): nothing in it reaches
   the network, and `dnf -q` says nothing of it. `podman run
   --http-proxy=false`.
+- **A tag in this account's podman store can name another
+  architecture's image (2026-12-17).** The store belongs to the podman
+  service and is shared with every project on this host, and
+  `registry.fedoraproject.org/fedora:44` there named an arm64 image
+  (eb4c1474b063, made 05:48 UTC that day).
+  `podman run --platform linux/amd64 --pull=never fedora:44 uname -m`
+  printed a warning and `aarch64`, exit 0: QEMU's emulation ran it, so
+  `--platform` on a run guards nothing, and a check that runs `true`
+  passes. Read an image's platform from its metadata (`podman image
+  inspect --format '{{.Os}}/{{.Architecture}}'`), name a base image by
+  its digest (`tools/image-pins`), and run a build by the id it
+  printed. Never retag or remove a shared name to mend it: other
+  projects share it too.
 - **The rig's far host is this computer**: its sessions had the
   person's own `PATH`, so their agents were "installed" there before
   any test put one (farhost.py keeps the person's folders off it
@@ -7389,7 +7798,7 @@ above is of the days before). What met:
   nothing asked of the minder.
 - A Claude helper that isn't `--restricted` takes the person's
   `~/.claude/settings.json`, its `env` with it: that is how a Claude
-  child reaches the Token Pool (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`
+  child reaches Token Manager (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`
   there), with nothing passed by the launcher. The looks are
   `--restricted` and go by the CLI's own sign-in. The unfinished
   `pool_agy_env()` the Antigravity lead left in the working tree (the
@@ -7574,7 +7983,7 @@ above is of the days before). What met:
   nonexistent `unix:path=...`.
 - When testing `agy` in isolation, use `bwrap` with a scratch dir over
   `/run/user/<uid>`, real `~/.gemini` hidden, `--unshare-net` (or clear
-  `HTTPS_PROXY` so it does not inherit the live Token Pool proxy), and a
+  `HTTPS_PROXY` so it does not inherit the live Token Manager proxy), and a
   private `olo-bus` + `olo-secrets` (`OLO_SECRETS_SERVE=1`) keyring.
 - `jato build` populates `target/debug` with the binaries of that invocation:
   build every binary a `tsession` needs in one `jato build -p ...` command.
@@ -8186,7 +8595,7 @@ above is of the days before). What met:
   budget is tested by a test that is about the budget. The suite's own
   word on a busy machine ("the 300 s judgement doesn't count") is about
   its length, not its failures.
-- **This shell's `HTTPS_PROXY` is the host's Token Pool (127.0.0.1:17892),
+- **This shell's `HTTPS_PROXY` is the host's Token Manager (127.0.0.1:17892),
   and not everything gets through it (2026-12-05).** curl does; Zig's
   package fetcher got "400 Bad Request" for Ghostty's dependencies, and
   what it left half-made in `~/.cache/zig/tmp` then gave the next fetch
@@ -8216,6 +8625,30 @@ above is of the days before). What met:
   `a` is empty: a patch script made `tools/release.sh` 32,000 lines.
   Find the end from the start (`s.index(end, a)`) and assert the piece
   is what you mean before replacing it.
+- **Two Armada apps on one seeded daemon change each other's pictures
+  (2026-12-17).** The app keeps the project in front and the sidebar's
+  width in the person's profile on the daemon (`ProfileSave`), not in
+  its home. Eight picture jobs at once on one `tools/dev/armada-lint
+  seed` daemon, each with a fresh home, all opened Cedar Market until
+  one of them chose Billing, and then every job after it opened
+  Billing. Give each job a seed of its own (a short `HOME`, since its
+  sockets must fit; `ARMADA_LINT_FOLLOW=PID` ends it with the script)
+  and end it with `armada-lint end PID`, with `ARMADA_BIN` set as for
+  the seed so its jobs are cancelled too.
+- **A tiling finding can depend on the layout before it (2026-12-17).**
+  `ui-lint --tiles` puts one window through every layout in turn, so
+  what it did in one (a page shown, so Back lit and Forward dimmed)
+  is still there in the next. Armada's uneven-gaps finding in a
+  horizontal third was gone with `--layouts "a horizontal third"` and
+  back with `--layouts "a vertical third,a horizontal third"`. Add
+  `--shots DIR` and look at the picture of the layout named.
+- **Choose a kit menu's row in a test outside the view's turn
+  (2026-12-17).** A `MenuField`'s `on_change` is a `cx.listener`. Inside
+  `ask(&window, |_, cx| menu::choose_shown(cx, command))` the view is
+  already held, so the listener cannot enter it: the row is chosen and
+  nothing changes. Use `olo_kit::lint::drawn(&window, move |cx|
+  olo_kit::menu::choose_shown(cx, command))` (Armada's
+  `test_host::choose`).
 - **A test daemon takes up a new build in place with `kill -URG PID`
   (2026-12-05).** `tools/dev/armada-lint seed` leaves a daemon of its
   own running the carried static build
@@ -8384,7 +8817,7 @@ above is of the days before). What met:
   through the build slot. The three build scripts would otherwise start
   nested release builds for the two musl targets. `jato diag` can fall
   back to that same check. Run the Fedora Set Up tests with the ordinary
-  build environment so the app carries the daemon, Rex Link and Token Pool.
+  build environment so the app carries the daemon, Rex Link and Token Manager.
 - **Pictures of Set Up's own pages, on a machine (2026-12-09, ARMADA-HOST-9
   R).** The layout lint opens the wizard at its first page alone, and
   nothing in a test desktop presses through to Confirm, Working or Done
@@ -8693,7 +9126,7 @@ above is of the days before). What met:
   test that must leave the account's HOME as found answers "No, exit"
   (writes nothing) and doesn't test a Full Permissions agent at work
   there (`tools/dev/armada-live`'s `full-permissions`).
-- **This account's Claude Code reaches the Token Pool by its user
+- **This account's Claude Code reaches Token Manager by its user
   settings alone (2026-12-08).** The pool's switch writes three keys
   into `~/.claude/settings.json`'s `env` (crates/pool's `clients.rs`,
   `claude_env_in`): `HTTPS_PROXY` (`http://127.0.0.1:PORT`, 17894 on
@@ -8727,7 +9160,7 @@ above is of the days before). What met:
   inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (…)`, and an AF_UNIX one
   carries its socket's path in quotes: a reader of the trace for files
   changed must skip `connect`, or a socket under HOME reads as a write.
-- **A Token Pool update can leave an old connection on the client's
+- **A Token Manager update can leave an old connection on the client's
   own sign-in (2026-12-12).** Earlier builds tunnelled a CONNECT that
   arrived before the successor opened its accounts. The successor
   inherits the listeners, so it cannot reroute an existing tunnel
@@ -9081,8 +9514,8 @@ above is of the days before). What met:
   state folder all the same, and a test waiting on the named path never
   sees it answer: give both the same path, `STATE/armadad.sock`, as the
   daemon-level tests do. A daemon whose state folder isn't the
-  account's default has no Token Pool and asks none (HACKING, "A daemon
-  that isn't the account's own has no Token Pool");
+  account's default has no Token Manager and asks none (HACKING, "A daemon
+  that isn't the account's own has no Token Manager");
   `OLO_ARMADA_POOL_SOCK` names one for it.
 - **Host piece lockstep and release stamping (2026-12-10, host-sync).**
   Release builds pass `OLO_RELEASE_TAG`, `OLO_RELEASE_VERSION` and
@@ -9097,7 +9530,7 @@ above is of the days before). What met:
   stopping/restarting the running pool) and Olo-marked Armada skills
   alongside `olo-rex-link`, `olo-armadad`, and Agent Screens. For
   remote hosts under `olo-agent-armada`, Set Up Again… installs the
-  new daemon, helper, Token Pool (when installed), and Agent Screens
+  new daemon, helper, Token Manager (when installed), and Agent Screens
   with `--tag X --no-chrome`, and the upgraded release daemon also
   catches up Skills and Agent Screens automatically on start (parking
   on inotify + condvar while any screen runs and completing when it
@@ -9181,3 +9614,16 @@ nightly from rust-overlay (`rust-bin.nightly."2026-11-14"`), `mold`,
 the libraries app_server links. nixpkgs names libseat's package `seatd`.
 libdisplay-info-sys 0.3 takes libdisplay-info below 0.4, and nixpkgs
 26.11 has 0.4.0, so the shell needs 0.3.0 built from its tarball.
+
+## Catching `tracing` events in parallel Rust tests (2026-12-18)
+
+A test that catches `tracing` events with
+`tracing::dispatcher::with_default` (or `tracing::subscriber::with_default`)
+can miss them when tests run in parallel. With a single dispatcher in
+the process, `tracing-core` asks only the current thread's default
+whether a call site is wanted. If another test's thread reaches the line
+first, it caches "never" for every thread. As `apps/preferences/src/backup.rs`
+does in `logged()` (`:5527-5543`), keep two `Dispatch` values alive for
+the test process, call `tracing::callsite::rebuild_interest_cache()`
+once, use `tracing::dispatcher::with_default`, and check that a probe
+line was caught.

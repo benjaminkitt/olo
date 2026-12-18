@@ -13,7 +13,7 @@
 //! being replaced: renamed over, its link count drops; a folder's items
 //! and its own going), never its folder: a watch of a folder wakes for
 //! every change in it, and the runtime folder changes several times a
-//! second (Token Pool's meters, the supervisor's state), each a wake for
+//! second (Token Manager's meters, the supervisor's state), each a wake for
 //! nothing (2026-11-15: Deskbar woke 1 to 3 times a second idle so). A
 //! path that isn't is watched for in the nearest folder above it that
 //! is, until it comes. (A folder above one that's there renamed isn't
@@ -747,7 +747,7 @@ mod tests {
     }
 
     /// A file that's there is watched itself, not its folder: others
-    /// written beside it (atomically, as Token Pool's meters are, several
+    /// written beside it (atomically, as Token Manager's meters are, several
     /// a second in the runtime folder) aren't heard; it replaced, written,
     /// removed and made again is.
     #[test]

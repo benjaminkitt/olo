@@ -58,12 +58,14 @@ struct Target {
     profile: Arc<Profile>,
     id: Identity,
     view: u64,
+    // The engine run the view is on.
+    run: u64,
     session: u64,
 }
 
 impl Target {
     fn send(&self, operation: u8, (space, serial): Document, node_id: i64, value: String) -> bool {
-        self.profile.send(Some(self.id), self.view, next_id(), Action::Inspect { session: self.session, operation, space, serial, node_id, value }).is_ok()
+        self.profile.send(self.run, Some(self.id), self.view, next_id(), Action::Inspect { session: self.session, operation, space, serial, node_id, value }).is_ok()
     }
 }
 
@@ -81,7 +83,7 @@ impl Browser {
             return;
         }
         let session = next_id();
-        let target = Target { profile: self.profile.clone(), id: self.tab().id, view: self.tab().view, session };
+        let target = Target { profile: self.profile.clone(), id: self.tab().id, view: self.tab().view, run: self.tab().run, session };
         let frames = Arc::new(AtomicU64::new(0));
         let back = cx.messenger();
         let options = WindowOptions::new(tr("Web Inspector"), 820., 538.).min_size(312., 182.).keep_size("browser-inspector");
@@ -418,7 +420,7 @@ impl Inspector {
         self.measuring = true;
         let target = self.target.clone();
         let frames = self.frames.load(Ordering::Relaxed);
-        let _ = target.profile.send(None, 0, next_id(), Action::Processes);
+        target.profile.ask(Action::Processes);
         cx.work(move || Reading::sample(&target, frames), Message::Sample);
     }
 
@@ -622,7 +624,7 @@ impl View for Inspector {
             Message::Selected => self.selected(cx),
             Message::Refresh => {
                 if self.panel == NETWORK {
-                    let _ = self.target.profile.send(Some(self.target.id), self.target.view, next_id(), Action::Reload { bypass: false });
+                    let _ = self.target.profile.send(self.target.run, Some(self.target.id), self.target.view, next_id(), Action::Reload { bypass: false });
                 } else {
                     self.change(DOM, cx);
                     self.listen(5, 0, String::new(), cx);

@@ -1664,6 +1664,27 @@ impl ScreenPane {
         }
     }
 
+    /// History's speed choices, shared by the transport and its host's menu.
+    pub const PLAYBACK_SPEEDS: &'static [&'static str] = &replay::SPEEDS;
+
+    pub fn playback_speed(&self, cx: &WindowCx) -> Option<usize> {
+        self.replay.as_ref().map(|r| r.read(cx).speed())
+    }
+
+    pub fn set_playback_speed(&mut self, index: usize, cx: &mut Cx<Self>) {
+        if self.shown_tab() == Tab::History && let Some(r) = &self.replay {
+            r.update(cx, |r, cx| r.set_speed(index, cx));
+        }
+    }
+
+    /// Whether History has an active filter, or None while its filters are hidden.
+    pub fn history_filtered(&self, cx: &WindowCx) -> Option<bool> {
+        if self.shown_tab() != Tab::History {
+            return None;
+        }
+        self.replay.as_ref()?.read(cx).filtered(cx)
+    }
+
     /// Whether a text field inside this pane (inline rename or History search)
     /// currently owns keyboard focus so global shortcuts like `⌘K` don't steal typing (Neon #8.4).
     pub fn is_editing_text(&self, cx: &WindowCx) -> bool {
@@ -2014,6 +2035,11 @@ impl ScreenPane {
                     // Once the tab has drawn its search.
                     let r = r.downgrade();
                     cx.on_next_frame(move |cx| r.update(cx, |r, cx| r.focus_search(cx)));
+                }
+            }
+            "clear-search" | "filter-history" if self.shown_tab() == Tab::History => {
+                if let Some(r) = &self.replay {
+                    r.update(cx, |r, cx| r.history_menu(command, cx));
                 }
             }
             "play" | "previous" | "next" | "latest" => {
@@ -3639,8 +3665,16 @@ impl ScreenPane {
                 self.state.giving = false;
                 match r {
                     Ok(stayed) if stayed.is_empty() => {}
-                    Ok(stayed) => self.alert(&format!("Some windows stayed on the screen:\n{}", stayed.join("\n")), cx),
-                    Err(e) => self.alert(&format!("The windows couldn't be moved: {e}"), cx),
+                    Ok(stayed) => self.alert(&format!("{}\n\n{}", tr!("Some windows stayed on the agent screen."), stayed.join("\n\n")), cx),
+                    Err(e) => {
+                        let mut message = tr!("The windows couldn’t be moved.").to_owned();
+                        let detail = e.trim();
+                        if !detail.is_empty() {
+                            message.push_str("\n\n");
+                            message.push_str(detail);
+                        }
+                        self.alert(&message, cx);
+                    }
                 }
             }
             PaneMsg::Started(orig_id, r) => match *r {

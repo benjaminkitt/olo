@@ -2,11 +2,11 @@
 //! Antigravity (`agy`), Claude Code (`claude`), and Codex (`codex`).
 //!
 //! Used whenever a harness authenticates directly on the remote host rather than
-//! routing through Token Pool (always for Antigravity; and for Claude Code / Codex
-//! whenever "Use Token Pool" is toggled off on the Providers tab):
+//! routing through Token Manager (always for Antigravity; and for Claude Code / Codex
+//! whenever "Use Token Manager" is toggled off on the Providers tab):
 //!
 //! 1. Spawns the official CLI inside a private `0700` staging `HOME` (so cancelling
-//!    or failing NEVER clobbers an existing working account), stripping all Token Pool
+//!    or failing NEVER clobbers an existing working account), stripping all Token Manager
 //!    proxy/CA env vars and isolating `DBUS_SESSION_BUS_ADDRESS`.
 //! 2. Captures the exact sign-in URL via a staging `xdg-open` shim (with PTY fallback)
 //!    and any one-time device verification code (for `codex login --device-auth`).
@@ -32,7 +32,7 @@ const CLAUDE_TOKEN_REL: &str = ".claude/.credentials.json";
 const CODEX_TOKEN_REL: &str = ".codex/auth.json";
 
 /// Environment variables stripped during direct sign-in so the CLI never routes through
-/// Token Pool or short-circuits via an API key / keyring.
+/// Token Manager or short-circuits via an API key / keyring.
 const STRIP_ENV: &[&str] = &[
     "HTTPS_PROXY",
     "HTTP_PROXY",

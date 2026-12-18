@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use smithay::{
     backend::input::InputTime,
-    desktop::{PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output},
+    desktop::{PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window, WindowSurfaceType, find_popup_root_surface, layer_map_for_output},
     input::{
         Seat,
         pointer::{Focus, GrabStartData as PointerGrabStartData, MotionEvent, PointerHandle},
@@ -19,7 +19,7 @@ use smithay::{
     wayland::{
         compositor::{self, with_states},
         seat::WaylandFocus,
-        shell::xdg::{Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler, XdgShellState},
+        shell::xdg::{Configure, PopupCachedState, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XDG_POPUP_ROLE, XdgPopupSurfaceData, XdgShellHandler, XdgShellState},
     },
 };
 use tracing::{trace, warn};
@@ -558,6 +558,21 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         }
     }
 
+    /// Whether what holds the pointer is a menu (its popup grab), up or
+    /// gone already: no press, and no move of a window.
+    pub(crate) fn menu_holds_pointer(&self) -> bool {
+        self.pointer.with_grab(|_, g| g.is::<PopupPointerGrab<Self>>()).unwrap_or(false)
+    }
+
+    /// Whether the menus up are `window`'s own, which keep the keyboard
+    /// when the window is brought forward (`put_away_menus`'s
+    /// `Menus::Own`). For what must know before anything comes forward.
+    pub(crate) fn own_menus_up(&self, window: &WindowElement) -> bool {
+        let Some(grab) = self.popup_grab.as_ref() else { return false };
+        let taking = window.wl_surface().map(|s| s.into_owned());
+        menus_of(grab.has_ended(), grab_root(grab).as_ref(), taking.as_ref()) == Menus::Own
+    }
+
     /// The menus up (the last popup grab's: a menu and its submenus) put
     /// away, all of them, unless they are `window`'s own: a window taking
     /// the keyboard (opened, brought forward, switched to) leaves them
@@ -643,8 +658,16 @@ fn menus_of<S: PartialEq>(ended: bool, root: Option<&S>, taking: Option<&S>) -> 
 /// smaller: its right and bottom edges brought in, then its left and top
 /// (one wider or taller than the area at the area's left or top).
 fn kept_in(frame: smithay::utils::Rectangle<i32, smithay::utils::Logical>, area: smithay::utils::Rectangle<i32, smithay::utils::Logical>) -> smithay::utils::Point<i32, smithay::utils::Logical> {
-    let x = frame.loc.x.min(area.loc.x + area.size.w - frame.size.w).max(area.loc.x);
-    let y = frame.loc.y.min(area.loc.y + area.size.h - frame.size.h).max(area.loc.y);
+    held_in(frame, area, 0)
+}
+
+/// Like [`kept_in`], with the right and bottom edges `margin` inside the
+/// area's. A window placed in the middle of its display is held
+/// `super::ON_SCREEN_MARGIN` inside: `keep_on_screen` moves a window that
+/// is closer to those edges, and a moved window loses its anchor.
+fn held_in(frame: smithay::utils::Rectangle<i32, smithay::utils::Logical>, area: smithay::utils::Rectangle<i32, smithay::utils::Logical>, margin: i32) -> smithay::utils::Point<i32, smithay::utils::Logical> {
+    let x = frame.loc.x.min(area.loc.x + area.size.w - frame.size.w - margin).max(area.loc.x);
+    let y = frame.loc.y.min(area.loc.y + area.size.h - frame.size.h - margin).max(area.loc.y);
     smithay::utils::Point::from((x, y))
 }
 
@@ -990,10 +1013,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     pub(crate) fn unconstrain_popup(&self, popup: &PopupSurface) {
-        let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
+        let Some((root, popup_offset)) = popup_parent_origin(popup) else {
             return;
         };
-        let popup_offset = get_popup_toplevel_coords(&PopupKind::Xdg(popup.clone()));
 
         // Popups of layer surfaces (Deskbar's menus): keep them on the
         // layer's output.
@@ -1049,6 +1071,34 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             state.geometry = state.positioner.get_unconstrained_geometry(target);
         });
     }
+}
+
+/// The root surface and the origin of the popup's parent relative to it.
+/// A shortcut can open a whole menu chain before any menu draws. Smithay
+/// records the committed position only once a popup has a buffer. Until
+/// then use the position we sent it, or the one we're about to send.
+fn popup_parent_origin(popup: &PopupSurface) -> Option<(WlSurface, Point<i32, Logical>)> {
+    let mut parent = popup.get_parent_surface()?;
+    let mut offset = Point::default();
+    while parent.alive() {
+        if compositor::get_role(&parent) != Some(XDG_POPUP_ROLE) {
+            return Some((parent, offset));
+        }
+        let (next, position) = with_states(&parent, |states| {
+            let role = states.data_map.get::<XdgPopupSurfaceData>()?.lock().ok()?;
+            let position = if let Some(committed) = states.cached_state.get::<PopupCachedState>().current().last_acked {
+                committed.state.geometry.loc
+            } else if role.initial_configure_sent {
+                role.current_server_state().geometry.loc
+            } else {
+                role.server_pending?.geometry.loc
+            };
+            Some((role.parent.clone()?, position))
+        })?;
+        offset += position;
+        parent = next;
+    }
+    None
 }
 
 /// Whether the surface has a buffer (has been mapped with content), so its
@@ -1195,7 +1245,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // an odd gap goes on the right or bottom.
         let centre = |size: Size<i32, Logical>| usable.loc + Point::from(((usable.size.w - size.w) / 2, (usable.size.h - size.h) / 2));
         let centred = centre(size);
-        let at = |i: i32| kept_in(Rectangle::new(centred + Point::from((i * CASCADE, i * CASCADE)), size), usable);
+        let at = |i: i32| held_in(Rectangle::new(centred + Point::from((i * CASCADE, i * CASCADE)), size), usable, super::ON_SCREEN_MARGIN);
         let mapped = self.space.element_location(window).is_some();
         let others: Vec<_> = if mapped {
             self.space.elements().filter(|w| *w != window).filter_map(|w| self.space.element_geometry(w)).collect()
@@ -1213,8 +1263,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // even window miss each other by a point.
         let free = |p: Point<i32, Logical>| !others.iter().any(|o| o.loc == p || o.loc - centre(o.size) == p - centred);
         let steps = ((usable.size.h / 3) / CASCADE).max(1);
-        let to = at((0..steps).find(|&i| free(at(i))).unwrap_or(0));
-        window.meta().centred.set(Some(Centred { on: Centre::Display, frame: Rectangle::new(to, size) }));
+        let step = (0..steps).find(|&i| free(at(i))).unwrap_or(0);
+        let to = at(step);
+        window.meta().centred.set(Some(Centred::placed(Centre::Display, Rectangle::new(to, size), centred.x + step * CASCADE)));
         if mapped {
             self.space.relocate_element(window, to);
         } else {
@@ -1231,8 +1282,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub(crate) fn keep_in_middle(&mut self, window: &WindowElement, was: Rectangle<i32, Logical>, size: Size<i32, Logical>) {
         let Some(area) = self.window_output(window).and_then(|o| self.usable_area(&o)) else { return };
         let middle = was.loc + was.size.downscale(2).to_point();
-        let to = kept_in(Rectangle::new(middle - size.downscale(2).to_point(), size), area);
-        window.meta().centred.set(Some(Centred { on: Centre::Display, frame: Rectangle::new(to, size) }));
+        let at = middle - size.downscale(2).to_point();
+        let to = held_in(Rectangle::new(at, size), area, super::ON_SCREEN_MARGIN);
+        window.meta().centred.set(Some(Centred::placed(Centre::Display, Rectangle::new(to, size), at.x)));
         self.space.relocate_element(window, to);
     }
 

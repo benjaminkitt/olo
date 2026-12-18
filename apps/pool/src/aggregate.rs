@@ -1,5 +1,5 @@
 //! Pure data aggregation, tab badges, and synthetic demo fixtures for the
-//! Token Pool window: of the pool it shows, this computer's or (in Olo Rex
+//! Token Manager window: of the pool it shows, this computer's or (in Olo Rex
 //! Client's window of it) a host's. Nothing here is of another machine.
 
 use std::{
@@ -17,7 +17,7 @@ use olo_token_pool::{
     schedule,
 };
 
-/// The three tabs of the unified Token Pool window.
+/// The three tabs of the unified Token Manager window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
@@ -418,6 +418,12 @@ pub fn demo_spending(id: &str) -> bool {
 /// (`OLO_POOL_DEMO_IMPORTING=1`), for pictures of it.
 pub fn demo_importing() -> bool {
     demo_enabled() && std::env::var("OLO_POOL_DEMO_IMPORTING").as_deref() == Ok("1")
+}
+
+/// The demo asking whether to remove an account
+/// (`OLO_POOL_DEMO_REMOVING`, its id), for pictures of the question.
+pub fn demo_removing() -> Option<String> {
+    demo_enabled().then(|| std::env::var("OLO_POOL_DEMO_REMOVING").ok()).flatten().filter(|id| !id.is_empty())
 }
 
 pub struct DemoData {

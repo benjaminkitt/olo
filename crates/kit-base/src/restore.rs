@@ -186,7 +186,7 @@ pub fn upgrade_signal() -> Option<std::fs::File> {
 /// `upgrade_waits_while`, or a hand-over to a new copy of itself), it says
 /// so in `$XDG_RUNTIME_DIR/olo-upgrade-waits/PID`, which olo-session reads
 /// (its `check_stale`, under the same name): a process still on its old
-/// version then isn't stopped 90 s after the upgrade (Token Pool streaming
+/// version then isn't stopped 90 s after the upgrade (Token Manager streaming
 /// an answer for minutes).
 pub fn waiting_marker(pid: u32) -> PathBuf {
     let rt = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);

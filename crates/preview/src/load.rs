@@ -49,10 +49,9 @@ pub enum Body {
         /// Each page's words, for agents (a slide's text; empty: none
         /// said).
         words: Vec<String>,
-        /// The size in device pixels a page asked for is wanted at
-        /// (width in the high half, height in the low; 0: the loader's
-        /// own): set by the view that shows every page before it asks,
-        /// so a page is drawn for the pixels it covers, never resampled.
+        /// Requested pixels for the next render. Slides pack the width
+        /// in the high half and height in the low half. A PDF takes the
+        /// long side. Zero leaves the size to the loader.
         px: Arc<std::sync::atomic::AtomicU64>,
     },
     Text(text::Text),
@@ -245,6 +244,20 @@ fn image_failure(path: &Path, error: &str) -> String {
         tr("This image file is damaged and can’t be opened.")
     };
     said.to_owned()
+}
+
+/// Read a second copy only for a picture that benefits from more pixels.
+pub(crate) fn sharper(item: &Item, drawing: bool) -> Option<Image> {
+    let path = &item.path;
+    let current = Item::stat(path)?;
+    if current.size != item.size {
+        return None;
+    }
+    let loaded = if drawing { svg(path, MAX_ZOOMABLE / 2) } else { image(path, MAX_ZOOMABLE) };
+    match loaded.ok()? {
+        Update::Body(Body::Image { image, .. }) => Some(image),
+        _ => None,
+    }
 }
 
 fn image(path: &Path, max: u32) -> Result<Update, String> {

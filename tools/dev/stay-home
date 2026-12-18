@@ -28,7 +28,7 @@ tests need up to 36 more for /olo-test-pid-4194304-wayland-0.sock.
 Nothing that would reach this host's live programs is passed on: no display
 (WAYLAND_DISPLAY, DISPLAY, OLO_SOCKET), no session bus, and no Armada
 daemon (OLO_ARMADA_SOCK, OLO_ARMADA_STATE_DIR: their defaults are in those
-folders). The Token Pool's ports are 0, as `tsession` gives them. Whatever
+folders). Token Manager's ports are 0, as `tsession` gives them. Whatever
 is in those folders afterwards (a file or a link: an empty folder isn't
 counted) is named, program by program, as the folder people have
 (`XDG_STATE_HOME/olo/rex/palette-index.json`), and the run fails.

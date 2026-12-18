@@ -233,9 +233,9 @@ fn read_checked(path: &Path, private: bool) -> Result<Option<Vec<u8>>, Result<St
     let file = match std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Ok(format!("Couldn’t read the pool: {e}"))),
+        Err(e) => return Err(Ok(format!("Couldn’t read Token Manager’s accounts: {e}"))),
     };
-    let meta = file.metadata().map_err(|e| Ok(format!("Couldn’t read the pool: {e}")))?;
+    let meta = file.metadata().map_err(|e| Ok(format!("Couldn’t read Token Manager’s accounts: {e}")))?;
     // Check the open file. A rename after a pathname check could swap it.
     // SAFETY: geteuid takes no arguments and has no preconditions.
     if private && (meta.mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() }) {
@@ -247,12 +247,12 @@ fn read_checked(path: &Path, private: bool) -> Result<Option<Vec<u8>>, Result<St
     // (Bigger than the pool reads: kept as it is, never set aside, and
     // said; a writer from before the limit may have made it so. Astra's
     // second review, 2026-11-28, #13.)
-    let too_big = || Ok(format!("{} is bigger than the pool reads ({} MB at most): it’s kept as it is", path.display(), MOST >> 20));
+    let too_big = || Ok(format!("{} is bigger than Token Manager reads ({} MB at most): it’s kept as it is", path.display(), MOST >> 20));
     if meta.len() > MOST {
         return Err(too_big());
     }
     let mut b = Vec::new();
-    file.take(MOST + 1).read_to_end(&mut b).map_err(|e| Ok(format!("Couldn’t read the pool: {e}")))?;
+    file.take(MOST + 1).read_to_end(&mut b).map_err(|e| Ok(format!("Couldn’t read Token Manager’s accounts: {e}")))?;
     if b.len() as u64 > MOST {
         return Err(too_big());
     }
@@ -355,7 +355,7 @@ pub fn new_uuid() -> String {
 /// The key: from the key `file` ([`keyfile`]) or the login keyring; made
 /// (and kept) when there is none and nothing sealed yet.
 fn key(file: Option<PathBuf>, sealed_exists: bool) -> Result<Zeroizing<[u8; 32]>, String> {
-    let missing = || "The pool’s key is missing from the login keyring, so its accounts can’t be opened.".to_owned();
+    let missing = || "Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.".to_owned();
     let mut bytes = match file {
         Some(file) => match read_key(&file) {
             Ok(b) => b,
@@ -381,7 +381,7 @@ fn key(file: Option<PathBuf>, sealed_exists: bool) -> Result<Zeroizing<[u8; 32]>
             Err(e) => return Err(format!("Couldn’t reach the login keyring: {e}")),
         },
     };
-    let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| "The pool’s key is damaged.".to_owned())?;
+    let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| "Token Manager’s key is damaged.".to_owned())?;
     bytes.zeroize();
     Ok(Zeroizing::new(key))
 }
@@ -449,7 +449,7 @@ fn open(key: &[u8; 32], bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
 }
 
 fn open_as(magic: &[u8; 4], key: &[u8; 32], bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-    let damaged = || "The pool’s file is damaged.".to_owned();
+    let damaged = || "Token Manager’s file is damaged.".to_owned();
     if bytes.len() < 5 + 24 || &bytes[..4] != magic || bytes[4] != FORMAT {
         return Err(damaged());
     }
@@ -458,7 +458,7 @@ fn open_as(magic: &[u8; 4], key: &[u8; 32], bytes: &[u8]) -> Result<Zeroizing<Ve
     XChaCha20Poly1305::new(key.into())
         .decrypt(&XNonce::try_from(nonce).map_err(|_| damaged())?, Payload { msg: sealed, aad: header })
         .map(Zeroizing::new)
-        .map_err(|_| "The pool’s file can’t be opened with its key.".to_owned())
+        .map_err(|_| "Token Manager’s file can’t be opened with its key.".to_owned())
 }
 
 /// The sealed store, with its key (opened once).
@@ -575,18 +575,18 @@ impl Store {
         let plain = Zeroizing::new(serde_json::to_vec(&base).map_err(|e| e.to_string())?);
         let base = seal(&self.key, &plain);
         if later.as_ref().map_or(0, Vec::len).max(base.len()) as u64 > MOST {
-            return Err(format!("Couldn’t save the pool: its accounts have grown bigger than it keeps ({} MB at most).", MOST >> 20));
+            return Err(format!("Couldn’t save Token Manager’s accounts: its accounts have grown bigger than it keeps ({} MB at most).", MOST >> 20));
         }
         match later {
             None => match std::fs::remove_file(self.later_path()) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Couldn’t save the pool: {e}")),
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Couldn’t save Token Manager’s accounts: {e}")),
                 _ => {}
             },
-            Some(sealed) => write_private(&self.later_path(), &sealed).map_err(|e| format!("Couldn’t save the pool: {e}"))?,
+            Some(sealed) => write_private(&self.later_path(), &sealed).map_err(|e| format!("Couldn’t save Token Manager’s accounts: {e}"))?,
         }
-        write_private(&self.path, &base).map_err(|e| format!("Couldn’t save the pool: {e}"))?;
+        write_private(&self.path, &base).map_err(|e| format!("Couldn’t save Token Manager’s accounts: {e}"))?;
         let dir = self.path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-        std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("Couldn’t sync the pool directory: {e}"))?;
+        std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("Couldn’t sync Token Manager’s folder: {e}"))?;
         Ok(())
     }
 
@@ -605,7 +605,7 @@ impl Store {
     fn read_base(&self) -> Result<Saved, String> {
         let Some(bytes) = read_file(&self.path).map_err(|e| e.unwrap_or_else(|e| e))? else { return Ok(Saved::default()) };
         let plain = open(&self.key, &bytes)?;
-        serde_json::from_slice(&plain).map_err(|_| "The pool’s file is damaged.".to_owned())
+        serde_json::from_slice(&plain).map_err(|_| "Token Manager’s file is damaged.".to_owned())
     }
 
     /// The sidecar beside the vault ([`LATER`]).
@@ -635,7 +635,7 @@ impl Store {
     fn read_later(&self) -> Result<Later, Result<String, String>> {
         let Some(bytes) = read_file(&self.later_path())? else { return Ok(Later::default()) };
         let plain = open_as(LATER_MAGIC, &self.key, &bytes).map_err(Err)?;
-        serde_json::from_slice(&plain).map_err(|_| Err("The pool’s file is damaged.".to_owned()))
+        serde_json::from_slice(&plain).map_err(|_| Err("Token Manager’s file is damaged.".to_owned()))
     }
 
     /// Account `id`'s sign-in `renewed` (from `prior`, of the sign-in made
@@ -764,7 +764,7 @@ impl Store {
         }
         let bytes = seal_as(OWNER_MAGIC, &self.key, doc);
         if bytes.len() as u64 > MOST {
-            return Err(std::io::Error::other("The pool ownership record is too large."));
+            return Err(std::io::Error::other("Token Manager’s ownership record is too large."));
         }
         write_private(&file, &bytes)?;
         std::fs::File::open(file.parent().unwrap())?.sync_all()
@@ -785,7 +785,7 @@ mod tests {
         pub(super) static RELEASE_ON_RETRY: std::cell::Cell<Option<std::fs::File>> = const { std::cell::Cell::new(None) };
     }
 
-    #[ignore = "live: the Token Pool, real processes and sockets"]
+    #[ignore = "live: Token Manager, real processes and sockets"]
     #[test]
     fn the_stores_lock_is_given_up_on() {
         let dir = scratch();

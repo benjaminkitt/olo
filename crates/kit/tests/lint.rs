@@ -566,14 +566,14 @@ fn ui_lint_a_tab_view_cut_short_is_found() {
 }
 
 /// A sidebar of sections (`Sidebar::sections`) `wide` points wide, beside a page: a
-/// heading, long names, rows with a value.
+/// heading, long names, rows with a value, one with a count in its disc.
 struct Sections {
     wide: f32,
 }
 
 fn section_rows() -> Vec<olo_kit::widgets::sidebar::Row> {
     use olo_kit::widgets::sidebar::Row;
-    vec![Row::heading("Réglages du serveur distant"), Row::new("cpu", "Напоминания").value("12"), Row::new("memory", "При следующем запуске"), Row::new("cpu", "Продолжать работу").value("Вкл.")]
+    vec![Row::heading("Réglages du serveur distant"), Row::new("cpu", "Напоминания").value("12"), Row::new("memory", "При следующем запуске"), Row::new("cpu", "Продолжать работу").value("Вкл."), Row::new("memory", "Zurück zum Anfang").count("18", olo_kit::widgets::WARNING_AMBER)]
 }
 
 impl View for Sections {
@@ -593,8 +593,8 @@ fn ui_lint_a_sidebars_sections_as_wide_as_their_width_are_whole() {
     let found = lint.window(&WindowOptions::new("Sections", wide + 200.0, tall), move |_| Sections { wide });
     assert!(found.iter().all(|f| f.kind != "text-cut"), "{wide}: {found:#?}");
     // Narrower than a row needs, that row is found cut: the heading, a long name, one with
-    // a value. (The Advanced window's sidebar was as wide as English's names, and cut two
-    // of its three in Russian.)
+    // a value, and one with a count, whose name stops short of the disc. (The Advanced
+    // window's sidebar was as wide as English's names, and cut two of its three in Russian.)
     for row in section_rows() {
         let narrower = olo_kit::widgets::sidebar::width(std::slice::from_ref(&row)) - 4.0;
         let found = lint.window(&WindowOptions::new("Sections", wide + 200.0, tall), move |_| Sections { wide: narrower });
@@ -2786,7 +2786,7 @@ fn ui_lint_a_list_its_app_sorts_shows_its_rows_so_and_keeps_the_selection() {
         ask(&window, |_, _| ());
     };
     // (The rows' names top to bottom as drawn, and the one drawn selected; a node's middle.)
-    let nodes = || olo_kit::lint::nodes(&window);
+    let nodes = || olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
     let middle = |n: &olo_kit_base::commands::UiNode| point(px(n.x + n.width / 2.0), px(n.y + n.height / 2.0));
     let shown = || {
         let rows: Vec<_> = nodes().into_iter().filter(|n| n.role == "Row").collect();
@@ -2809,6 +2809,28 @@ fn ui_lint_a_list_its_app_sorts_shows_its_rows_so_and_keeps_the_selection() {
     click(title("Size"));
     assert_eq!(shown(), said(["Host-2", "Ärger", "host-10", "beta", "alpha"]), "by size, turned, the one with none still last");
     assert_eq!(ask(&window, |v, _| v.list.selected_row()), Some(1), "the app reads its own row as selected");
+
+    let focus = || nodes().into_iter().find(|n| n.role == "ColumnHeader" && n.focused).and_then(|n| n.name);
+    let press = |key: &'static str| queued(ask(&window, move |_, cx| cx.headless_key(key)));
+    assert_eq!(focus(), None);
+    assert!(ask(&window, |v, cx| v.list.focus_header(cx)));
+    assert_eq!(focus().as_deref(), Some(tr("Size")));
+    press("left");
+    assert_eq!(focus().as_deref(), Some(tr("Name")));
+    assert_eq!(shown(), said(["Host-2", "Ärger", "host-10", "beta", "alpha"]), "moving to a title leaves the order alone");
+    press("enter");
+    assert_eq!(shown(), said(["alpha", "Ärger", "beta", "Host-2", "host-10"]));
+    press("space");
+    assert_eq!(shown(), said(["host-10", "Host-2", "beta", "Ärger", "alpha"]));
+    press("right");
+    assert_eq!(focus().as_deref(), Some(tr("Size")));
+    press("down");
+    assert_eq!(focus(), None);
+    assert!(ask(&window, |v, cx| v.list.focus_header(cx)));
+    assert_eq!(focus().as_deref(), Some(tr("Name")));
+    press("escape");
+    assert_eq!(focus(), None);
+    assert!(ask(&window, |v, cx| v.list.is_focused(cx) && v.list.selected_row() == Some(1)));
     window.close();
 }
 

@@ -73,6 +73,17 @@ fn kb(b: Bounds<Pixels>) -> checks::Rect {
     checks::Rect::from_min_max(checks::pos2(x, y), checks::pos2(x + f32::from(b.size.width), y + f32::from(b.size.height)))
 }
 
+/// A side pane's grip, `b`, from the pane's edge: an undrawn grip, and
+/// what is across it is another column of the window.
+pub(crate) fn side_divider(g: &mut Painter, b: Bounds<Pixels>) {
+    undrawn_grip(g);
+    with_parts(g, |parts, clip| {
+        if let Some(r) = shown(b, clip) {
+            parts.side_dividers.push(r);
+        }
+    });
+}
+
 /// The grip stays in the agent tree. Only the panes beside it draw edges.
 pub(crate) fn undrawn_grip(g: &mut Painter) {
     if let Some(&id) = g.lineage().first()
@@ -82,8 +93,8 @@ pub(crate) fn undrawn_grip(g: &mut Painter) {
     }
 }
 
-/// A rectangle filled (`style`'s lines, frames and fills).
-pub(crate) fn fill(g: &mut Painter, b: Bounds<Pixels>) {
+/// A rectangle filled with `color` (`style`'s lines, frames and fills).
+pub(crate) fn fill(g: &mut Painter, b: Bounds<Pixels>, color: olo_interface::Hsla) {
     if !recording(g) {
         return;
     }
@@ -94,7 +105,7 @@ pub(crate) fn fill(g: &mut Painter, b: Bounds<Pixels>) {
             return;
         }
         let cut = [r.min.y < seen.min.y, r.max.y > seen.max.y, r.min.x < seen.min.x, r.max.x > seen.max.x];
-        parts.fills.push(Fill { rect: seen, cut });
+        parts.fills.push(Fill { rect: seen, cut, color: [color.h, color.s, color.l, color.a] });
         parts.covers.push(seen);
         if seen == r {
             parts.whole_covers.push(seen);
@@ -290,6 +301,14 @@ pub fn band(g: &mut Painter, b: Bounds<Pixels>) {
 /// (`WindowHandle::with`), not in a view's update: the view an update holds isn't drawn.
 pub fn drawn_lines(cx: &mut WindowCx) -> Vec<(String, f32, f32)> {
     drawn_parts(cx).texts.into_iter().map(|t| (t.label, t.baseline, t.size)).collect()
+}
+
+/// Everything the window fills, in points, each with its colour: for a test that two bands
+/// are filled alike, from the same edge to the same edge (a sidebar's chosen page and the
+/// chosen row of the list an app sets under it). Asked on the window's looper, as
+/// [`drawn_lines`].
+pub fn drawn_fills(cx: &mut WindowCx) -> Vec<olo_kit_base::layout_review::Fill> {
+    drawn_parts(cx).fills
 }
 
 /// All the review records of what the window draws, in points (its words with their

@@ -1,6 +1,7 @@
 //! The service keeps grants only for its lifetime. A new run of an agent
 //! gets a different socket folder even if its handle and agent ID stay the same.
 
+use super::policy::Reserved;
 use super::*;
 use crate::vault_wire::Reply;
 use base64::engine::general_purpose::STANDARD;
@@ -45,10 +46,8 @@ pub struct Signed {
 
 impl VaultStore {
     pub(super) fn reserved_role(db: &Connection, tree: &str, item: &str) -> Result<VaultReleaseRole, VaultError> {
-        match Self::role(db, tree, item)?.as_deref() {
-            Some("crx") => Ok(VaultReleaseRole::Crx),
-            Some("ed25519") => Ok(VaultReleaseRole::Ed25519),
-            Some("ml-dsa-87") => Ok(VaultReleaseRole::MlDsa87),
+        match Self::reserved(db, tree, item)? {
+            Reserved::Release(role) => Ok(role),
             _ => Err(VaultError::Invalid("Reserve this key for releases first.")),
         }
     }
@@ -78,7 +77,8 @@ impl VaultStore {
         // or reservation must never inherit permission.
         let mut granted = Vec::new();
         let query = if grant.is_some() {
-            "SELECT item FROM release_keys WHERE tree = ?1 AND (?2 IS NULL OR item = ?2) ORDER BY item"
+            // (Not an inactive key's marker: it names no release role.)
+            "SELECT item FROM release_keys WHERE tree = ?1 AND (?2 IS NULL OR item = ?2) AND role <> 'inactive' ORDER BY item"
         } else {
             "SELECT item FROM signing_grants WHERE tree = ?1 AND (?2 IS NULL OR item = ?2) ORDER BY item"
         };

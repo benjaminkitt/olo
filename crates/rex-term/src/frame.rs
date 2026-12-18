@@ -47,6 +47,16 @@ impl Frame {
         Self { owner: NEXT.fetch_add(1, Ordering::Relaxed), ..Default::default() }
     }
 
+    /// A read-only picture for the same painter that draws a live terminal.
+    pub fn from_rows(header: (RenderColors, CursorInfo), rows: impl IntoIterator<Item = RenderRow>) -> Self {
+        let mut frame = Self { revision: 1, header: Some(header), ..Self::new() };
+        for row in rows {
+            frame.order.push(row.id);
+            frame.rows.insert(row.id, FrameRow { revision: 1, seen: 1, row });
+        }
+        frame
+    }
+
     /// A failed capture leaves every part of the last good frame available.
     pub fn capture(&mut self, state: &mut RenderState, term: &GhosttyTerminal) -> Result<Vec<(u32, u64)>, VtError> {
         let retry = std::mem::replace(&mut self.retry_full, true);

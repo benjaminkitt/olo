@@ -3543,10 +3543,10 @@ impl Terminal {
     /// shell running on), from this display's olo-termd still
     /// (`wire::display`).
     pub(crate) fn move_window(&mut self, surface: u32) -> Result<olo_kit::WindowMove, String> {
-        let id = ui::window_of(surface).ok_or("it has no such window")?;
+        let id = ui::window_of(surface).ok_or_else(olo_kit::WindowMove::missing_window)?;
         let key = match self.windows.get(&id) {
             Some(Win::Term(t)) => t.key,
-            _ => return Err(olo_kit::words::tr("only terminal windows move").into()),
+            _ => return Err(olo_kit::words::tr("Only terminal windows can be moved.").into()),
         };
         let mut saved = self.layout();
         saved.windows.retain(|w| w.key == key);

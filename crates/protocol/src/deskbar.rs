@@ -54,6 +54,16 @@ pub struct DeskbarSettings {
     /// a given display is the one expanded by default"). Its key is the
     /// one the other displays' rows had: a box ticked stays ticked.
     pub others_collapsed: bool,
+    /// Only the main display has a Deskbar: the other displays have no
+    /// bar, and their windows get its room. In a corner, the main
+    /// display's bar still lists their applications. Off unless turned on.
+    pub main_display_only: bool,
+    /// True when a client from before `main_display_only` sent the whole
+    /// settings without it: app_server keeps its current choice then,
+    /// while an explicit false is kept.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub main_display_only_omitted: OmittedFlag,
     /// The optional Background Applications widget. Keep the Running
     /// choice on the wire so an existing opt-in enables one widget and
     /// neither an absent key nor an explicit false enables it.
@@ -79,6 +89,8 @@ impl Default for DeskbarSettings {
             unread_dots: true,
             folded: false,
             others_collapsed: false,
+            main_display_only: false,
+            main_display_only_omitted: OmittedFlag(false),
             running_group: false,
             running_group_omitted: OmittedFlag(false),
             place: Some(Spot::TopRight),
@@ -97,6 +109,8 @@ struct Wire {
     folded: bool,
     others_collapsed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    main_display_only: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     running_group: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     place: Option<Spot>,
@@ -106,7 +120,7 @@ struct Wire {
 
 impl Default for Wire {
     fn default() -> Self {
-        Self { widgets: Vec::new(), unread_dots: true, folded: false, others_collapsed: false, running_group: None, place: None, pagers: None }
+        Self { widgets: Vec::new(), unread_dots: true, folded: false, others_collapsed: false, main_display_only: None, running_group: None, place: None, pagers: None }
     }
 }
 
@@ -192,6 +206,7 @@ impl From<DeskbarSettings> for Wire {
             unread_dots: s.unread_dots,
             folded: s.folded,
             others_collapsed: s.others_collapsed,
+            main_display_only: (!s.main_display_only_omitted.0).then_some(s.main_display_only),
             running_group: (!s.running_group_omitted.0).then_some(s.running_group),
             place: s.place,
             pagers,
@@ -208,6 +223,8 @@ impl From<Wire> for DeskbarSettings {
             others_collapsed: w.others_collapsed,
             running_group: w.running_group.unwrap_or(false),
             running_group_omitted: OmittedFlag(w.running_group.is_none()),
+            main_display_only: w.main_display_only.unwrap_or(false),
+            main_display_only_omitted: OmittedFlag(w.main_display_only.is_none()),
             place: w.place,
             pagers_omitted: OmittedFlag(true),
         };
@@ -290,7 +307,7 @@ impl DeskbarSettings {
     /// altogether leaves `place` as `None` so app_server preserves its current
     /// placement.
     pub(crate) fn deserialized_omitted() -> Self {
-        Self { place: None, pagers_omitted: OmittedFlag(true), running_group_omitted: OmittedFlag(true), ..Self::default() }
+        Self { place: None, pagers_omitted: OmittedFlag(true), running_group_omitted: OmittedFlag(true), main_display_only_omitted: OmittedFlag(true), ..Self::default() }
     }
 
     /// Where it is: [`Self::place`], the top right if unsaid.
@@ -496,7 +513,7 @@ pub enum Measure {
     Temperature { sensor: Option<String> },
     /// What the computer draws from its battery, in watts.
     Power,
-    /// Token Pool's quotas (`crate::pool`): what's left of a provider's
+    /// Token Manager's quotas (`crate::pool`): what's left of a provider's
     /// quotas across its accounts.
     Pool {
         /// "claude" or "codex".
@@ -627,7 +644,7 @@ fn one_or_more<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D:
     })
 }
 
-/// What a Token Pool widget shows of its quota.
+/// What a Token Manager widget shows of its quota.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PoolView {
@@ -653,7 +670,7 @@ impl PoolView {
 }
 
 impl Measure {
-    /// A Token Pool widget for `provider`'s `quotas`, as it comes.
+    /// A Token Manager widget for `provider`'s `quotas`, as it comes.
     pub fn pool(provider: &str, quotas: &[&str]) -> Measure {
         Measure::Pool { provider: provider.to_owned(), quotas: quotas.iter().map(|q| q.to_string()).collect(), view: PoolView::Together, used: false, count_off: false, warn: true, notify: false }
     }
@@ -684,7 +701,7 @@ impl Measure {
             Measure::Temperature { .. } => "Temperature",
             Measure::Power => "Power",
             Measure::WorkspacePager => "Workspace Pager",
-            Measure::Pool { .. } => "Token Pool",
+            Measure::Pool { .. } => "Token Manager",
             Measure::App { app, glance, .. } => crate::glance::kind(app, glance).map_or("App", |k| k.menu),
             Measure::Divider { .. } => "Divider",
         }
@@ -843,6 +860,7 @@ mod tests {
         let deskbar = DeskbarSettings {
             widgets: vec![Widget::new(3, Measure::Power), Widget::new(7, Measure::WorkspacePager), Widget::new(5, Measure::Cpu { cores: true })],
             running_group: true,
+            main_display_only: true,
             ..Default::default()
         };
         let wire = serde_json::to_string(&deskbar).unwrap();
@@ -850,6 +868,13 @@ mod tests {
         assert!(old.running_group);
         assert_eq!(old.widgets.iter().map(|w| w.id).collect::<Vec<_>>(), [3, 5]);
         assert_eq!(serde_json::from_str::<DeskbarSettings>(&wire).unwrap(), deskbar);
+
+        // A save from before the display choice still has its pager in place.
+        let mut earlier = serde_json::to_value(&deskbar).unwrap();
+        earlier.as_object_mut().unwrap().remove("main_display_only");
+        let restored: DeskbarSettings = serde_json::from_value(earlier).unwrap();
+        assert!(!restored.main_display_only);
+        assert_eq!(restored.widgets, deskbar.widgets);
     }
 
     /// A divider shows nothing of the computer: a kind like the others in
@@ -898,7 +923,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<DeskbarSettings>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
     }
 
-    /// A Token Pool widget written with only what it's for reads the
+    /// A Token Manager widget written with only what it's for reads the
     /// rest as it comes: warning as it runs low, nothing else.
     #[test]
     fn a_pool_widget_read_whole() {

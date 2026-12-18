@@ -194,7 +194,7 @@ try:
     pane = wait(lambda: (prefs() or [None])[0], 30)
     check("Manage Host… (host.manage:dev-box:olo) opens Preferences", pane, [w.get("title") for w in windows()])
     pid = pane["pid"]
-    olo = wait(lambda: "Bridge" in said(pid) and "Token Pool" in said(pid), 20)
+    olo = wait(lambda: "Bridge" in said(pid) and "Token Manager" in said(pid), 20)
     check("at the host's page, on Olo Integration, as the app says it", olo, said(pid)[:40])
     rows = names(pid, "Row")
     check("the list has the host chosen, each row saying how it stands", any(r.startswith("dev-box") and "Connected" in r for r in rows), rows)

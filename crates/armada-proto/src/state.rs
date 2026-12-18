@@ -458,10 +458,10 @@ pub struct AgentView {
     /// no answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_answer: Option<AutoAnswer>,
-    /// Whether its next start may use the Token Pool (`AgentPolicy::allow_token_pool`).
+    /// Whether its next start may use Token Manager (`AgentPolicy::allow_token_pool`).
     #[serde(default)]
     pub allow_token_pool: bool,
-    /// Running, with settings for its next start (its model, the Token Pool) other than
+    /// Running, with settings for its next start (its model, Token Manager) other than
     /// those it started with: they take effect when it starts again.
     #[serde(default)]
     pub restart_pending: bool,

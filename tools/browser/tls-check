@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
+import json
 from pathlib import Path
 import runpy
 import ssl
@@ -81,11 +82,19 @@ def exercise(desk, station, bad, dest):
         assert not bad.requests
         desk.command("review")
         desk.shot(dest / (name + ".png"))
+        assert desk.window()["title"] == "Certificate error · Browser", desk.window()["title"]
         desk.button(action)
 
     desk.launch(origin + "/report")
     warning("certificate", "Close Tab")
     until(lambda: not desk.windows())
+    # An older profile could ask Ladybird to offer a certificate exception.
+    # Browser must still show its own warning and keep the failed address.
+    settings = desk.directory / "home/.local/share/olo/Browser/Profile/config/Settings.json"
+    profile = json.loads(settings.read_text())
+    profile["configVariables"]["security.certificates.offer_to_trust_self_signed"] = True
+    profile["configVariables"]["security.certificates.offer_to_trust_invalid"] = True
+    settings.write_text(json.dumps(profile))
     desk.launch(base + "/")
     desk.wait_title("Ridge log")
     desk.navigate(base + "/redirect")

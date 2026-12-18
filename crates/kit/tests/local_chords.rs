@@ -1,0 +1,109 @@
+//! Keep the app ID and keyboard profile in a process of their own.
+#![cfg(feature = "lint")]
+
+use std::{sync::mpsc, time::Duration};
+
+use olo_kit::{
+    Cx, Element, FocusHandle, InteractiveElement as _, KeyDownEvent, KeyUpEvent, Keystroke, Menu, MenuBar, ParentElement as _, Styled as _, View, WindowHandle, WindowOptions, div, lint::Lint,
+};
+use olo_kit_base::keys;
+
+struct Target {
+    focus: FocusHandle,
+    enabled: bool,
+    seen: Vec<String>,
+}
+
+impl View for Target {
+    type Message = ();
+
+    fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let bar = MenuBar::of(self, cx, |v, _| vec![Menu::new("View").item("Switch", "mode.switch").enabled(v.enabled).item("Lock", "agent.toggle_lock").keyed_as("terminal.lock").enabled(v.enabled)]);
+        let input = div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|v, e: &KeyDownEvent, _| v.seen.push(format!("down {}", e.keystroke.key))))
+            .on_key_up(cx.listener(|v, e: &KeyUpEvent, _| v.seen.push(format!("up {}", e.keystroke.key))));
+        div().size_full().flex().flex_col().child(bar).child(input)
+    }
+
+    fn command(&mut self, command: &str, _: &mut Cx<Self>) -> bool {
+        self.seen.push(command.to_owned());
+        true
+    }
+}
+
+fn ask<R: Send + 'static>(window: &WindowHandle<Target>, read: impl FnOnce(&mut Target, &mut Cx<Target>) -> R + Send + 'static) -> R {
+    let (tx, rx) = mpsc::channel();
+    window.update(move |v, cx| {
+        let answer = read(v, cx);
+        cx.after_flush(move |_| {
+            let _ = tx.send(answer);
+        });
+    });
+    rx.recv_timeout(Duration::from_secs(10)).unwrap()
+}
+
+#[test]
+fn a_menu_group_takes_both_presses_before_the_focused_view_and_checks_the_live_command() {
+    let _lint = Lint::new();
+    keys::set_app_id("olo.armada");
+    let mut profile = olo_protocol::KeyboardProfile::default();
+    profile.shortcuts.insert("armada.mode".into(), vec!["Cmd+D M".into()]);
+    profile.shortcuts.insert("armada.lock".into(), vec!["Cmd+D L".into()]);
+    keys::set(&profile);
+    let w = olo_kit::open_window(WindowOptions::new("Keys", 360., 240.), |_| Target { focus: FocusHandle::new(), enabled: true, seen: Vec::new() });
+    ask(&w, |v, cx| v.focus.focus(cx));
+    let press = |key: &'static str| ask(&w, move |_, cx| cx.headless_key(key)).recv_timeout(Duration::from_secs(10)).unwrap();
+    press("ctrl-d");
+    press("ctrl-m");
+    press("ctrl-d");
+    press("super-m");
+    press("ctrl-d");
+    ask(&w, |v, _| v.enabled = false);
+    press("l");
+    press("ctrl-d");
+    press("l");
+    press("ctrl-d");
+    press("escape");
+    press("ctrl-d");
+    press("x");
+    ask(&w, |v, _| v.enabled = true);
+    press("ctrl-d");
+    for is_held in [false, true] {
+        ask(&w, move |_, cx| cx.headless_key_event(KeyDownEvent { keystroke: Keystroke::parse("l").unwrap(), is_held })).recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+    ask(&w, |_, cx| cx.headless_key_event(KeyUpEvent { keystroke: Keystroke::parse("l").unwrap() })).recv_timeout(Duration::from_secs(10)).unwrap();
+    press("l");
+    assert_eq!(ask(&w, |v, _| v.seen.clone()), ["mode.switch", "agent.toggle_lock", "down l", "up l"]);
+    w.close();
+}
+
+#[test]
+fn a_picture_without_a_bar_takes_the_terminal_command_key_on_first_offer_and_refresh() {
+    use olo_kit::{WindowCx, menu};
+
+    struct Picture;
+    impl View for Picture {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            menu::offer(self, cx, |_, _| vec![Menu::new("View").item("Actual Size", "zoom-100")]);
+            div().size_full()
+        }
+    }
+
+    let _lint = Lint::new();
+    keys::set_app_id("olo.armada");
+    keys::set(&olo_protocol::KeyboardProfile::default());
+    let w = olo_kit::open_window(WindowOptions::new("Picture", 320., 240.), |_| Picture);
+    olo_kit::lint::drawn(&w, |_| ());
+    let lookup = |cx: &mut WindowCx| menu::shortcut_command(cx, &Keystroke::parse("ctrl-shift-0").unwrap());
+    // In the view, lookup reads the first offer. Outside it the kit asks
+    // for fresh menus, as it does when the key arrives from app_server.
+    let (tx, rx) = mpsc::channel();
+    w.update(move |_, cx| { let _ = tx.send(lookup(cx)); });
+    assert_eq!(rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap().as_deref(), Some("zoom-100"));
+    assert_eq!(olo_kit::lint::drawn(&w, lookup).as_deref(), Some("zoom-100"));
+    w.close();
+}

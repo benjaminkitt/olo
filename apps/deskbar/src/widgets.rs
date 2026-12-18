@@ -76,7 +76,7 @@ pub struct Shown {
     at: Option<f64>,
     pub value: String,
     /// Shorter, each shorter than the one before, for a row whose
-    /// value and label don't both fit: "↓4.1K ↑674"; a Token Pool
+    /// value and label don't both fit: "↓4.1K ↑674"; a Token Manager
     /// widget's of several quotas "24% · 46%", then the least "24%".
     shorter: Vec<String>,
     short: String,
@@ -208,7 +208,7 @@ impl Shown {
     /// meter instead); each series' value against its colour; what the
     /// reading notes; then the processes using most, as bars (`top`,
     /// while the pointer is on it; `looked`: it is, so they're coming).
-    /// A Token Pool widget's: its summary, then each account (or quota)
+    /// A Token Manager widget's: its summary, then each account (or quota)
     /// with what's left as a bar, green to red, the one answering now in
     /// bold. Made as a reading comes and as the pointer comes, not as
     /// it's drawn; its drawings are painted live, as the widget's own.
@@ -237,9 +237,9 @@ impl Shown {
         if !pool && !matches!(w.measure, Measure::Space { .. }) {
             caption = if caption.is_empty() { format!("Over {span}") } else { format!("{caption} · over {span}") };
         }
-        // A Token Pool widget's: the provider, what's left, and which
-        // accounts and quotas, in Token Pool ("Claude", "38% left",
-        // "Token Pool · each account · 5-hour and Weekly").
+        // A Token Manager widget's: the provider, what's left, and which
+        // accounts and quotas, in Token Manager ("Claude", "38% left",
+        // "Token Manager · each account · 5-hour and Weekly").
         let mut value = self.value.clone();
         let mut title = title;
         if let Measure::Pool { provider, quotas, view, .. } = &w.measure {
@@ -254,7 +254,7 @@ impl Shown {
                 [q] => q.clone(),
                 [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
             };
-            caption = olo_kit::tr!("Token Pool · {} · {}", accounts, which);
+            caption = olo_kit::tr!("Token Manager · {} · {}", accounts, which);
             if *view == olo_protocol::deskbar::PoolView::Together {
                 caption = format!("{caption} · over {span}");
             }
@@ -275,7 +275,7 @@ impl Shown {
         // Its own name as the title, what it measures leading what's
         // under it ("Build box", "CPU · Each core · over the last minute").
         if let Some(name) = w.own_name() {
-            // (Read on from it: "CPU · over the last minute"; Token Pool's
+            // (Read on from it: "CPU · over the last minute"; Token Manager's
             // name kept as it is.)
             let rest: String = if pool { caption.clone() } else { caption.chars().take(1).flat_map(char::to_lowercase).chain(caption.chars().skip(1)).collect() };
             caption = if rest.is_empty() { title } else { format!("{title} · {rest}") };
@@ -422,10 +422,10 @@ pub struct Live {
     /// The pointer is on that widget (not only on its card, which keeps
     /// it looked at while it shows).
     pub pointer_on: bool,
-    /// Token Pool's meters followed while a widget shows them: the
+    /// Token Manager's meters followed while a widget shows them: the
     /// worker reads those widgets again as the pool writes.
     pool_watch: Option<olo_kit::watch::Watch>,
-    /// Each Token Pool widget's quota: out on every account as last read
+    /// Each Token Manager widget's quota: out on every account as last read
     /// (for a notification as that changes).
     out: HashMap<u32, bool>,
 }
@@ -548,7 +548,7 @@ impl Live {
 
     /// Readings come in, each with when it was made: each widget's
     /// drawing made again, moving on from where it's drawn now. What to
-    /// tell the person: a Token Pool widget's quota (one asking to say
+    /// tell the person: a Token Manager widget's quota (one asking to say
     /// so) out on every account, or back.
     pub fn add(&mut self, batch: Vec<(u32, f64, Reading)>) -> Vec<PoolNews> {
         let t = clock();
@@ -576,7 +576,7 @@ impl Live {
     }
 }
 
-/// A Token Pool quota out on every account, or back: told as a
+/// A Token Manager quota out on every account, or back: told as a
 /// notification (`Measure::Pool`'s `notify`).
 pub struct PoolNews {
     pub measure: Measure,
@@ -599,8 +599,8 @@ impl PoolNews {
             (
                 olo_kit::tr!("{} is used up on every account", what),
                 match &self.back {
-                    Some(b) => olo_kit::tr!("{}. Until then Token Pool asks {} to wait.", b, olo_protocol::pool::client_name(provider)),
-                    None => olo_kit::tr!("Token Pool asks {} to wait until one resets.", olo_protocol::pool::client_name(provider)),
+                    Some(b) => olo_kit::tr!("{}. Until then Token Manager asks {} to wait.", b, olo_protocol::pool::client_name(provider)),
+                    None => olo_kit::tr!("Token Manager asks {} to wait until one resets.", olo_protocol::pool::client_name(provider)),
                 },
             )
         } else {
@@ -644,7 +644,7 @@ pub fn rank(w: &Widget) -> Option<Rank> {
 pub enum Tell {
     Widgets(Vec<Widget>),
     Hover(Option<(u32, Rank)>),
-    /// Token Pool wrote its meters: its widgets are read again now.
+    /// Token Manager wrote its meters: its widgets are read again now.
     Pool,
 }
 
@@ -961,7 +961,7 @@ fn paint_drawing(g: &mut Painter, r: Bounds<Pixels>, s: &Shown, p: &Palette, t: 
             tall
         }
         // (Idle, the well's own ground; busy, the widget's hue. A Token
-        // Pool widget's quotas each by how used it is: green to red; Ben,
+        // Manager widget's quotas each by how used it is: green to red; Ben,
         // 2026-11-13: "show each selected quota type as a different color
         // with the color representing usage where red is 100% used and
         // green is 0% used".)

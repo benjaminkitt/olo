@@ -3,7 +3,7 @@
 //! from before keeps everything it had; this is what carries the old
 //! names over. Kept on purpose (`tabula` is the only place the old name
 //! is still spelled, apart from the keyring entries Passwords and the
-//! Token Pool look their keys up by, which never change).
+//! Token Manager look their keys up by, which never change).
 //!
 //! * [`adopt`], first thing in every program's `main`: `TABULA_*`
 //!   environment variables (from a session that started on the old

@@ -25,7 +25,7 @@ use olo_rex_client::{
 pub struct Carries {
     /// Olo's typing helper (`olo-rex-link`).
     pub helper: bool,
-    /// The Token Pool's program for hosts.
+    /// Token Manager's program for hosts.
     pub pool: bool,
     /// DiskBackup's program for hosts (`olo-diskbackup-host`).
     #[serde(default)]
@@ -110,8 +110,8 @@ pub enum HostThing {
     /// The desktop commands there (`xdg-open`, `notify-send`, the
     /// clipboard's…): `bridge::COMMANDS`.
     Commands,
-    /// A Token Pool of its own there, with this computer's accounts
-    /// (put there and kept in step by this computer's Token Pool:
+    /// A Token Manager of its own there, with this computer's accounts
+    /// (put there and kept in step by this computer's Token Manager:
     /// `pool`).
     Pool,
     /// Olo itself there, with Chrome, for Agent Screens of the host's
@@ -500,7 +500,7 @@ pub struct HostStands {
     /// This Olo's own release, if it is one: when it was made (a
     /// host's Olo from an earlier one can be updated) and its version.
     pub this_olo: Option<(u64, String)>,
-    /// How its Token Pool stands, as the host itself said when it was
+    /// How its Token Manager stands, as the host itself said when it was
     /// last asked (`pool::probe`), or why it couldn't be asked; none: not
     /// asked yet.
     pub pool: Option<Result<PoolStands, String>>,

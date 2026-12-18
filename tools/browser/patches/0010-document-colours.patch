@@ -1,0 +1,13 @@
+diff --git a/Libraries/LibWeb/HTML/LocalNavigable.cpp b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+index 37ad3a458216b9d34c89a66746f91576e75251f9..a677ccc7d04925526c0e4ab3982b9a462d15593d 100644
+--- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
++++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+@@ -5411,6 +5411,8 @@ bool LocalNavigable::active_document_opts_out_of_force_dark() const
+     auto document = active_document();
+     if (!document)
+         return false;
++    if (document->is_pdf_viewer() || document->uses_print_media())
++        return true;
+     Layout::ForcedReadScope read { *document };
+ 
+     auto has_dark_theme = [&](ReadonlySpan<Utf16FlyString> schemes) {

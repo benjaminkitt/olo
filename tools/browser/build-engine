@@ -31,11 +31,18 @@ if [[ ! -d $src/.git ]]; then
 fi
 cd "$src"
 [[ $(git rev-parse HEAD) == "$rev" ]] || { echo "Expected Ladybird $rev in $src" >&2; exit 1; }
-for patch in "$here"/patches/*.patch; do
-    if ! git apply --reverse --check "$patch" 2>/dev/null; then
-        git apply "$patch"
+# Later backports can revise an earlier patch. Give Git the whole series
+# in one stream so it checks those edits in reverse order. A checkout
+# from an earlier build may already have the first few patches.
+patches=("$here"/patches/*.patch)
+for ((applied = ${#patches[@]}; applied > 0; applied--)); do
+    if cat "${patches[@]:0:applied}" | git apply --reverse --check 2>/dev/null; then
+        break
     fi
 done
+if ((applied < ${#patches[@]})); then
+    cat "${patches[@]:applied}" | git apply
+fi
 actual=$(cat Services/Hub/{HubClient,HubServer}.ipc | sha256sum)
 [[ ${actual%% *} == "$HUB_SHA256" ]] || { echo "Review the Hub protocol before building this adapter" >&2; exit 1; }
 export LADYBIRD_SOURCE_DIR="$src" VCPKG_ROOT="$src/Build/vcpkg" VCPKG_DISABLE_METRICS=1

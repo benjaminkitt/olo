@@ -39,6 +39,7 @@ pub mod notify;
 #[cfg(not(target_os = "linux"))]
 #[path = "notify_nonlinux.rs"]
 pub mod notify;
+pub mod numbers;
 pub mod places;
 pub mod restore;
 pub mod review;

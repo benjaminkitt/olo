@@ -92,7 +92,7 @@ fn cred(t: &str) -> Credential {
     Credential { access: t.into(), refresh: Some(format!("r-{t}")), expires_at: Some(now() + 3600), account_id: None }
 }
 
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn drains_and_fails_over() {
     let seen: Seen = Default::default();
@@ -178,7 +178,7 @@ async fn drains_and_fails_over() {
 
 /// One account, out of quota, with a reset credit: the request redeems it
 /// (once, for the account's organization) and is then served.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn redeems_a_credit_when_all_are_out() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -260,7 +260,7 @@ async fn redeems_a_credit_when_all_are_out() {
 /// reset) rather than turn to an account on its usage credits; the one
 /// answer paid for as an account tips over is all (Claude says so only
 /// in it). Turned off, the last resort is back.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn never_using_usage_credits_stops_the_pool_instead() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -323,7 +323,7 @@ async fn never_using_usage_credits_stops_the_pool_instead() {
 /// spent. With the reset spent and both out again, and only then, the
 /// request goes to "a" on its credits. And when "a" refuses too, the
 /// client is told every account is out.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn usage_credits_come_after_another_account_and_a_reset() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -504,7 +504,7 @@ async fn usage_credits_come_after_another_account_and_a_reset() {
 /// still uses it; "c" is refused for Fable when it's tried (its Fable
 /// meter, says the claim): the request goes on to "b", and "c" waits for
 /// Fable only.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn switches_by_the_model_whose_meter_ran_out() {
     type Asked = Arc<Mutex<Vec<(String, String)>>>;
@@ -613,7 +613,7 @@ async fn switches_by_the_model_whose_meter_ran_out() {
 /// it answers 502 once there's a network again, and the client asks again
 /// on it, as Claude Code's and Codex's own retries do; with no network at
 /// all, it waits for one before answering.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_goes_on_across_a_network_change() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -704,7 +704,7 @@ async fn a_request_goes_on_across_a_network_change() {
 
 /// Exercise the loopback route, including its request extractor, HTTP client,
 /// quota headers, drain guard and final usage accounting.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test]
 async fn persistent_astra_survives_a_quiet_day_and_counts_the_completed_response() {
     use axum::body::Bytes;
@@ -789,7 +789,7 @@ async fn persistent_astra_survives_a_quiet_day_and_counts_the_completed_response
 /// failed every turn): the gateway sends it once more with its JSON
 /// decoded, which is served. A request refused plain isn't sent again, nor
 /// one refused both ways a third time.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_compressed_codex_request_refused_goes_again_plain() {
     // What reached the fake: (content-encoding, the body).
@@ -1015,7 +1015,7 @@ async fn ask_claude(addr: SocketAddr) -> (u16, String) {
 /// and both served by it (Codex's review: each claimed one, two credits
 /// for what one gave back). Sent to the gateway's own address, each went
 /// to the host naming the host's own name, not the gateway's.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn two_turned_away_together_claim_one_reset() {
     let state = Arc::new(Claims { reset: Default::default(), made: Default::default(), hosts: Default::default() });
@@ -1036,7 +1036,7 @@ async fn two_turned_away_together_claim_one_reset() {
 /// asked for while they're held, once the copy has retired, isn't made
 /// (Codex's third review: a claim under way across a handover could be
 /// made again by the new copy).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_handover_waits_for_a_claim_and_none_starts_across_it() {
     let state = Arc::new(Claims { reset: Default::default(), made: Default::default(), hosts: Default::default() });
@@ -1071,7 +1071,7 @@ async fn a_handover_waits_for_a_claim_and_none_starts_across_it() {
 /// through): no other account's credit is claimed meanwhile (that could pay
 /// twice for one reset), and the same claim, under the same request id, is
 /// made again first.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unclear_claim_is_made_again_before_any_other() {
     let state = Arc::new(Claims { reset: Default::default(), made: Default::default(), hosts: Default::default() });
@@ -1097,7 +1097,7 @@ async fn an_unclear_claim_is_made_again_before_any_other() {
 /// One account, two grants that would let the request through: the first
 /// refused (nothing spent), the second is claimed (Codex's review: the
 /// search ended at the first).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_grant_then_the_same_accounts_next() {
     let state = Arc::new(Claims { reset: Default::default(), made: Default::default(), hosts: Default::default() });
@@ -1120,7 +1120,7 @@ fn claims_state() -> Arc<Claims> {
 
 /// While a claim is unclear, no credit is claimed by any way in: by hand
 /// on another account (Codex's third look: `redeem("b")` claimed B's).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn no_claim_by_hand_while_one_is_unclear() {
     let state = claims_state();
@@ -1136,7 +1136,7 @@ async fn no_claim_by_hand_while_one_is_unclear() {
 /// An unclear claim that can't be made again now (its sign-in can't be
 /// renewed) stops claims, never lets another account's through (Codex's
 /// third look: B's was claimed with A's still pending).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unclear_claim_that_cant_go_again_stops_claims() {
     let state = claims_state();
@@ -1160,7 +1160,7 @@ async fn an_unclear_claim_that_cant_go_again_stops_claims() {
 /// A claim refused as the account wasn't out after all (`not_limited`):
 /// read again, that account serves, and no other credit is claimed
 /// (Codex's third look: B's was).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_that_frees_the_account_claims_nothing_more() {
     let state = claims_state();
@@ -1187,7 +1187,7 @@ async fn a_refusal_that_frees_the_account_claims_nothing_more() {
 /// A 429 for a request sent before an account's reset, coming after it,
 /// doesn't put the account back at its limit, so no second credit is
 /// claimed (Codex's third look: B's was, though A had been reset).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rejection_from_before_a_reset_is_stale() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -1239,7 +1239,7 @@ async fn a_rejection_from_before_a_reset_is_stale() {
 /// A redirect goes back to the client, as Codex would get it (it follows
 /// it itself): the pool never follows it, nor sends the request again when
 /// where it points can't be reached (Codex's third look: sent twice).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_redirect_goes_back_to_the_client() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -1265,7 +1265,7 @@ async fn a_redirect_goes_back_to_the_client() {
 /// kept, a HEAD's (its length the representation's) completes; and usage
 /// is counted only from an answer that decoded whole (one cut short of its
 /// gzip trailer counts none).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn empty_answers_end_and_only_whole_ones_count() {
     use olo_token_pool::model::Outcome;
@@ -1316,7 +1316,7 @@ async fn empty_answers_end_and_only_whole_ones_count() {
 /// After a refusal, the account that can serve now serves, whichever ranks
 /// first (Codex's third look: the one ranked first had been tried, and the
 /// request was answered 429 though B could serve).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn after_a_refusal_whoever_can_serve_does() {
     let state = claims_state();
@@ -1347,7 +1347,7 @@ async fn after_a_refusal_whoever_can_serve_does() {
 /// An answer for a sign-in replaced while it came: its cookies go to the
 /// old sign-in's jar, never the new one's (Codex's third look: the new jar
 /// got the old answer's cookie).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_old_sign_ins_cookies_stay_its_own() {
     let (arrived, release) = (Arc::new(tokio::sync::Notify::new()), Arc::new(tokio::sync::Notify::new()));
@@ -1377,7 +1377,7 @@ async fn an_old_sign_ins_cookies_stay_its_own() {
 /// replaced whole, where it is: the person's words that name it untouched
 /// (Codex's third look: the escape's last digit was taken for the id's
 /// first, and the id came out starting with ':').
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_escaped_account_id_is_replaced_whole() {
     let id = "escaped";
@@ -1417,7 +1417,7 @@ async fn an_escaped_account_id_is_replaced_whole() {
 /// marked to close on exec, not closed before it: closed, the channel by
 /// which a failed start is told went too, and the start looked to work
 /// (Codex's third look: `spawn` was Ok and the child aborted).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[test]
 fn a_failed_start_is_told_with_descriptors_marked() {
     use std::os::unix::process::CommandExt;
@@ -1436,7 +1436,7 @@ fn a_failed_start_is_told_with_descriptors_marked() {
 
 /// Each account's own reads go on connections of its own, a capture or
 /// not (Codex's third look: two accounts' quota reads shared one).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn each_accounts_reads_on_its_own_connection() {
     use axum::extract::ConnectInfo;
@@ -1478,7 +1478,7 @@ async fn each_accounts_reads_on_its_own_connection() {
 ///    stale cache until exhaustion refreshes credits.
 /// 3) Missing `account.org` is healed from `/api/oauth/profile` before
 ///    claiming `/api/organizations/{org}/reset_rate_limits`.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn hosted_keeper_discovers_claude_resets_heals_org_and_claims_on_exhaustion() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -1594,7 +1594,7 @@ async fn hosted_keeper_discovers_claude_resets_heals_org_and_claims_on_exhaustio
 /// If a Claude account is missing `org` and `/api/oauth/profile` cannot heal it,
 /// `redeem_locked` must fail cleanly before setting `a.redeeming` so the error
 /// does not strand a pending claim and block every other Claude account.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn missing_org_does_not_strand_redeeming_and_allows_next_account_to_claim() {
     let state = claims_state();
@@ -1611,7 +1611,7 @@ async fn missing_org_does_not_strand_redeeming_and_allows_next_account_to_claim(
 /// If every cached reset credit candidate fails definitively (e.g. refused),
 /// `redeem_kept_locked` performs one bounded stale-credit refresh so another
 /// account with a newly available credit can still rescue the request.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn refused_cached_candidate_triggers_stale_refresh_and_claims_next_account() {
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -1702,7 +1702,7 @@ async fn refused_cached_candidate_triggers_stale_refresh_and_claims_next_account
 /// A pre-send TCP connection refusal before bytes leave the pool must classify
 /// as `Failure::NotSent` (`Claimed::NotNow`) and clear a newly persisted
 /// `a.redeeming` instead of stranding the provider claim lock.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn presend_connect_error_does_not_strand_redeeming() {
     // Bind and immediately drop a loopback listener so the port refuses connections immediately.
@@ -1735,7 +1735,7 @@ async fn presend_connect_error_does_not_strand_redeeming() {
 
 /// A narrow `five_hour` reset must NOT clear `a.paid` when `a.paid.meter` is
 /// `"seven_day"` (nor clear `seven_day` itself).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn partial_five_hour_reset_preserves_seven_day_paid_mark() {
     let fake = Router::new().route("/api/organizations/{org}/reset_rate_limits", post(|| async { axum::Json(json!({"result": "reset"})) })).route(
@@ -1783,7 +1783,7 @@ async fn partial_five_hour_reset_preserves_seven_day_paid_mark() {
 /// cooldown has no exhausted window in cache; `refresh_credits_if_stale` must
 /// also fetch Codex usage so the exhausted weekly window + credit are seen and
 /// claimed automatically.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn codex_cooldown_without_exhausted_window_fetches_usage_and_claims_reset() {
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -1864,7 +1864,7 @@ async fn codex_cooldown_without_exhausted_window_fetches_usage_and_claims_reset(
 
 /// Regression for Astra R2 #7: an older slow `sync` response finishing after a
 /// newer `sync` discovered a grant must NOT overwrite the newer read's credits.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn older_concurrent_sync_cannot_overwrite_newer_credit_read() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -1923,7 +1923,7 @@ async fn older_concurrent_sync_cannot_overwrite_newer_credit_read() {
 /// kept its sign-in with no account), with what the sign-in says of it and
 /// where it was signed in, whichever way that changed (this computer's
 /// client's, then apart from it, then back).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_again_is_kept_only_for_its_account() {
     let mut saved = Saved::default();
@@ -1952,7 +1952,7 @@ async fn a_sign_in_again_is_kept_only_for_its_account() {
 /// with, not the account's now (Astra's review, 2026-11-28: the last 401
 /// signed the new sign-in out). With nothing in between, the refusal
 /// signs the account out, as before.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_of_an_old_sign_in_signs_out_nothing_newer() {
     for again in [true, false] {
@@ -2012,7 +2012,7 @@ async fn a_refusal_of_an_old_sign_in_signs_out_nothing_newer() {
 /// goes with the new sign-in's token, chosen again for it, never the old
 /// one's token under the new one's name (Neon's and Astra's second
 /// reviews, 2026-11-28, #1 and #23: A's 429 was then written on B).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_never_sends_an_old_sign_ins_token_as_the_new_ones() {
     // What reached the fake: (content-encoding, token).
@@ -2085,7 +2085,7 @@ async fn a_request_never_sends_an_old_sign_ins_token_as_the_new_ones() {
 /// second reviews, 2026-11-28, #2 and #24: the identity was taken only as
 /// the intent was kept, after the renewal and the profile read, and A's
 /// grant was claimed with B's sign-in).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_claim_is_given_up_when_its_account_is_signed_in_as_another() {
     let state = claims_state();

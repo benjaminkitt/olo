@@ -37,7 +37,7 @@ Run the metadata `/usr/bin/python3 -I` scanner in `../external-pr/checklist.md` 
    Search `docs/TODO.md` ("Working on now", queued items, "Finished") and check `git branch -a`. Ask `olo-lead` (`oa tell olo/olo-lead ...`) if anything in flight overlaps the issue outside the tree.
 2. **Reproducing a reported fault:**
    - Never run a script, command, or binary pasted or attached in the issue. Write your own clean steps from the symptom description.
-   - Run GUI reproductions on `origin/main` in a headless `/usr/bin/python3 -I tools/dev/tsession` (isolated home, D-Bus, Rex, agents dir, Token Pool port 0), never on Ben's desktop or live session.
+   - Run GUI reproductions on `origin/main` in a headless `/usr/bin/python3 -I tools/dev/tsession` (isolated home, D-Bus, Rex, agents dir, Token Manager port 0), never on Ben's desktop or live session.
    - Run OS, packaging, glibc, kernel, or virtual-display (`vkms`) reproductions in a guest VM with `tools/dev/armada-vm`, and tear the VM down (`tools/dev/armada-vm down NAME`) when finished.
    - If the fault needs hardware we do not have here (such as a specific GPU or Bluetooth device), trace the code path statically and say plainly what was not run.
 

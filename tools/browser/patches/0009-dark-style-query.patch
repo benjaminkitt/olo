@@ -1,0 +1,357 @@
+Upstream: https://github.com/LadybirdBrowser/ladybird/commit/fe9ff16536e4808db201d7b6b922ed3a99bcde53
+Author: sideshowbarker
+LibWeb: Limit the force-dark skip to pages with their own dark theme
+
+diff --git a/Libraries/LibWeb/CSS/MediaQueryList.cpp b/Libraries/LibWeb/CSS/MediaQueryList.cpp
+index 9400bac984eda83140f7a9e3215772a171a45154..d4c5097489f0e415003089dfae3ddb5521f78d03 100644
+--- a/Libraries/LibWeb/CSS/MediaQueryList.cpp
++++ b/Libraries/LibWeb/CSS/MediaQueryList.cpp
+@@ -28,9 +28,14 @@ static DOM::Document& document_from_abi(void* document)
+     return *static_cast<DOM::Document*>(static_cast<GC::Cell*>(document));
+ }
+ 
+-bool web_css_media_query_list_evaluate(void* document, Parser::ValueParserFFI::MediaList const* media)
++bool web_css_media_query_list_evaluate(void* document_pointer, Parser::ValueParserFFI::MediaList const* media)
+ {
+-    return RustMediaList { media, RustMediaList::Ownership::Borrow }.evaluate(document_from_abi(document));
++    auto& document = document_from_abi(document_pointer);
++    MediaEnvironmentSnapshot environment { document };
++    auto matches = Parser::ValueParserFFI::rust_media_list_evaluate(media, environment.ffi_environment());
++    if (matches && Parser::ValueParserFFI::rust_media_list_matches_dark_color_scheme(media, environment.ffi_environment()))
++        document.note_matching_dark_color_scheme_query();
++    return matches;
+ }
+ 
+ bool web_css_media_query_list_update_container_layout(void* document)
+diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
+index d2e653ab1964c7d6f22773180827dae1fd8d3bbd..de7b2e7e44f8f686a561fc4ba0f45703a44fce5f 100644
+--- a/Libraries/LibWeb/DOM/Document.cpp
++++ b/Libraries/LibWeb/DOM/Document.cpp
+@@ -5710,6 +5710,46 @@ void Document::run_the_scroll_steps(double frame_timestamp)
+     //         events that were added while dispatching the old scroll events.
+ }
+ 
++bool Document::has_matching_dark_color_scheme_query() const
++{
++    if (m_script_matched_dark_color_scheme)
++        return true;
++    if (m_style_sheets_match_dark_color_scheme.has_value() && m_dark_color_scheme_query_generation == style_sheet_set_generation())
++        return *m_style_sheets_match_dark_color_scheme;
++
++    CSS::MediaEnvironmentSnapshot environment { *this };
++    bool matched = false;
++    Function<void(CSS::StyleSheetState&)> check_sheet = [&](CSS::StyleSheetState& sheet) {
++        if (!matched)
++            matched = CSS::Parser::ValueParserFFI::rust_style_sheet_matches_dark_color_scheme(sheet.native_sheet().handle(), environment.ffi_environment());
++    };
++    style_scope().for_each_active_css_style_sheet(check_sheet);
++    for_each_shadow_root([&](ShadowRoot& root) {
++        if (!matched && !root.is_user_agent_internal() && root.is_connected())
++            root.style_scope().for_each_active_css_style_sheet(check_sheet);
++    });
++    m_dark_color_scheme_query_generation = style_sheet_set_generation();
++    m_style_sheets_match_dark_color_scheme = matched;
++    return matched;
++}
++
++void Document::invalidate_dark_color_scheme_query_cache()
++{
++    if (!m_style_sheets_match_dark_color_scheme.has_value())
++        return;
++    m_style_sheets_match_dark_color_scheme.clear();
++    set_needs_repaint(InvalidateDisplayList::PaintCommands);
++}
++
++void Document::note_matching_dark_color_scheme_query()
++{
++    // A script can discard its MediaQueryList as soon as it has picked a theme.
++    if (exchange(m_script_matched_dark_color_scheme, true))
++        return;
++    if (auto navigable = this->navigable(); navigable && navigable->force_dark_enabled())
++        set_needs_repaint(InvalidateDisplayList::PaintCommands);
++}
++
+ void Document::add_media_query_list(GC::Ref<CSS::MediaQueryList> media_query_list)
+ {
+     m_media_query_lists.append(media_query_list);
+@@ -5752,6 +5792,7 @@ void Document::evaluate_media_rules()
+ {
+     m_needs_media_rule_evaluation = false;
+     CSS::Invalidation::evaluate_media_rules_and_publish_conditions(*this);
++    invalidate_dark_color_scheme_query_cache();
+ }
+ 
+ DOMImplementation* Document::implementation()
+diff --git a/Libraries/LibWeb/DOM/Document.h b/Libraries/LibWeb/DOM/Document.h
+index e114a44d0dbacf1908dcf4f67cd102ce804ee51d..b7b2f0de489fbdfc16c25ff00d9533b5bfdd8c08 100644
+--- a/Libraries/LibWeb/DOM/Document.h
++++ b/Libraries/LibWeb/DOM/Document.h
+@@ -1065,6 +1065,9 @@ public:
+         m_needs_media_query_list_evaluation = true;
+         m_needs_media_rule_evaluation = true;
+     }
++    bool has_matching_dark_color_scheme_query() const;
++    void note_matching_dark_color_scheme_query();
++    void invalidate_dark_color_scheme_query_cache();
+     void add_media_query_list(GC::Ref<CSS::MediaQueryList>);
+ 
+     GC::Ref<CSS::VisualViewport> visual_viewport();
+@@ -2268,6 +2271,9 @@ private:
+     // Used by evaluate_media_queries_and_report_changes().
+     bool m_needs_media_query_list_evaluation { false };
+     bool m_needs_media_rule_evaluation { false };
++    bool m_script_matched_dark_color_scheme { false };
++    mutable u64 m_dark_color_scheme_query_generation { 0 };
++    mutable Optional<bool> m_style_sheets_match_dark_color_scheme;
+     Vector<GC::Weak<CSS::MediaQueryList>> m_media_query_lists;
+ 
+     bool m_has_completed_style_update { false };
+diff --git a/Libraries/LibWeb/HTML/LocalNavigable.cpp b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+index b4ec6da43b0a829df6d09ec0c1c6d2637a0f75bb..37ad3a458216b9d34c89a66746f91576e75251f9 100644
+--- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
++++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+@@ -5237,33 +5237,6 @@ static bool lists_a_dark_scheme(ReadonlySpan<Utf16FlyString> schemes)
+     return false;
+ }
+ 
+-// Decided the way canvas_color_scheme() decides it: The root element's own list wins outright, and the meta tag only
+-// gets to weigh in when the root says nothing.
+-bool LocalNavigable::active_document_opts_out_of_force_dark() const
+-{
+-    auto document = active_document();
+-    if (!document)
+-        return false;
+-    Layout::ForcedReadScope read { *document };
+-
+-    if (auto* html_element = document->html_element(); html_element && html_element->layout_node(read)) {
+-        auto const& layout_node = *html_element->layout_node(read);
+-        if (layout_node.color_scheme_only())
+-            return true;
+-        auto schemes = layout_node.color_schemes();
+-        if (!schemes.is_empty())
+-            return lists_a_dark_scheme(schemes);
+-    }
+-
+-    if (document->supported_color_schemes_are_only())
+-        return true;
+-
+-    if (auto supported = document->supported_color_schemes(); supported.has_value())
+-        return lists_a_dark_scheme(supported->span());
+-
+-    return false;
+-}
+-
+ // Each point takes the topmost opaque background, or the canvas where no box covers it. A background image makes
+ // the color underneath it unreliable, so its points don't count toward the dark majority.
+ static bool visible_page_background_is_dark(DOM::Document const& document, Layout::BegunRead const& read)
+@@ -5432,21 +5405,40 @@ static bool visible_page_background_is_dark(DOM::Document const& document, Layou
+     return popcount(dark_samples) > 32;
+ }
+ 
+-bool LocalNavigable::active_document_is_already_dark() const
++// As in canvas_color_scheme(), the meta tag only applies when the root gives no scheme.
++bool LocalNavigable::active_document_opts_out_of_force_dark() const
+ {
+-    if (m_cached_document_is_already_dark.has_value())
+-        return *m_cached_document_is_already_dark;
+     auto document = active_document();
+     if (!document)
+         return false;
+     Layout::ForcedReadScope read { *document };
+-    m_cached_document_is_already_dark = visible_page_background_is_dark(*document, read);
+-    return *m_cached_document_is_already_dark;
++
++    auto has_dark_theme = [&](ReadonlySpan<Utf16FlyString> schemes) {
++        if (!lists_a_dark_scheme(schemes) && !document->has_matching_dark_color_scheme_query())
++            return false;
++        if (!m_cached_document_is_already_dark.has_value())
++            m_cached_document_is_already_dark = visible_page_background_is_dark(*document, read);
++        return *m_cached_document_is_already_dark;
++    };
++    if (auto* html_element = document->html_element(); html_element && html_element->layout_node(read)) {
++        auto const& layout_node = *html_element->layout_node(read);
++        if (layout_node.color_scheme_only())
++            return true;
++        auto schemes = layout_node.color_schemes();
++        if (!schemes.is_empty())
++            return has_dark_theme(schemes);
++    }
++
++    if (document->supported_color_schemes_are_only())
++        return true;
++    if (auto supported = document->supported_color_schemes(); supported.has_value())
++        return has_dark_theme(supported->span());
++    return has_dark_theme({});
+ }
+ 
+ bool LocalNavigable::force_dark_applies_to_active_document() const
+ {
+-    return m_force_dark_enabled && !active_document_opts_out_of_force_dark() && !active_document_is_already_dark();
++    return m_force_dark_enabled && !active_document_opts_out_of_force_dark();
+ }
+ 
+ bool LocalNavigable::commit_frame(PaintConfig paint_config)
+diff --git a/Libraries/LibWeb/HTML/LocalNavigable.h b/Libraries/LibWeb/HTML/LocalNavigable.h
+index 7fa1055ff52a3386d3fda922a7af6a8023a558cc..246b9f517968596f8000e07abb68e163946b7afc 100644
+--- a/Libraries/LibWeb/HTML/LocalNavigable.h
++++ b/Libraries/LibWeb/HTML/LocalNavigable.h
+@@ -393,7 +393,6 @@ public:
+     void set_force_dark_enabled(bool);
+     void set_force_dark_thresholds(i32 foreground, i32 background);
+     bool active_document_opts_out_of_force_dark() const;
+-    bool active_document_is_already_dark() const;
+     bool force_dark_applies_to_active_document() const;
+     bool force_dark_enabled() const { return m_force_dark_enabled; }
+     PaintConfig stamp_paint_config(PaintConfig) const;
+diff --git a/Libraries/LibWeb/Rust/src/css/media_list.rs b/Libraries/LibWeb/Rust/src/css/media_list.rs
+index f5bf0717b72d93490fef6048cbcfd68734a646d3..7eb060ee678f052799bbe29e195f8bd8f939fff5 100644
+--- a/Libraries/LibWeb/Rust/src/css/media_list.rs
++++ b/Libraries/LibWeb/Rust/src/css/media_list.rs
+@@ -31,6 +31,13 @@ const _: () = {
+ };
+ 
+ impl MediaListData {
++    pub(crate) fn matches_dark_color_scheme(&self, matches: &[bool], environment: MediaEnvironment<'_>) -> bool {
++        self.queries
++            .iter()
++            .zip(matches)
++            .any(|(query, matched)| *matched && query.matches_dark_color_scheme(environment))
++    }
++
+     pub(crate) fn from_queries(queries: Vec<MediaQuery>) -> Self {
+         Self {
+             queries: queries.into_iter().map(media_query_handle).collect(),
+@@ -154,6 +161,11 @@ impl MediaList {
+         };
+     }
+ 
++    pub(crate) fn matches_dark_color_scheme(&self, environment: MediaEnvironment<'_>) -> bool {
++        let state = self.owner.borrow();
++        state.data.matches_dark_color_scheme(&state.matches, environment)
++    }
++
+     pub fn matches(&self) -> bool {
+         let state = self.owner.borrow();
+         state.matches.is_empty() || state.matches.iter().any(|matches| *matches)
+@@ -252,6 +264,14 @@ pub unsafe extern "C" fn rust_media_list_item(
+     true
+ }
+ 
++#[unsafe(no_mangle)]
++pub extern "C" fn rust_media_list_matches_dark_color_scheme(
++    list: &MediaList,
++    environment: FfiMediaEnvironment<'_>,
++) -> bool {
++    list.matches_dark_color_scheme(environment.borrow())
++}
++
+ #[unsafe(no_mangle)]
+ pub extern "C" fn rust_media_list_matches(list: &MediaList) -> bool {
+     list.matches()
+diff --git a/Libraries/LibWeb/Rust/src/css/parser/query_parser.rs b/Libraries/LibWeb/Rust/src/css/parser/query_parser.rs
+index a13182b046963f58236574d8c31ae3561b608eee..515003c2a92d3bc08037d7a85b7962dd5dc70149 100644
+--- a/Libraries/LibWeb/Rust/src/css/parser/query_parser.rs
++++ b/Libraries/LibWeb/Rust/src/css/parser/query_parser.rs
+@@ -1637,6 +1637,30 @@ impl FfiQueryHandle {
+         container_requirements(expression)
+     }
+ 
++    pub(crate) fn matches_dark_color_scheme(&self, environment: MediaEnvironment<'_>) -> bool {
++        use crate::css::css_enums::keyword;
++
++        fn matches_dark(condition: &Expression, environment: MediaEnvironment<'_>) -> bool {
++            match condition {
++                Expression::QueryFeature(QueryFeature::Plain { id, value, .. }) => {
++                    usize::from(*id) == media_feature_id::PREFERS_COLOR_SCHEME && value.keyword == Some(keyword::DARK)
++                }
++                Expression::InParens(inner) => matches_dark(inner, environment),
++                Expression::And(children) => children.iter().any(|child| matches_dark(child, environment)),
++                Expression::Or(children) => children.iter().any(|child| {
++                    matches_dark(child, environment)
++                        && environment.values.is_some_and(|values| {
++                            evaluate_media_expression(child, values, environment.length_context) == MatchResult::True
++                        })
++                }),
++                _ => false,
++            }
++        }
++
++        matches!(&self.tree, QueryTree::MediaQuery(query)
++            if !query.negated && query.condition.as_ref().is_some_and(|condition| matches_dark(condition, environment)))
++    }
++
+     pub(crate) fn matches_media(&self, environment: MediaEnvironment<'_>) -> bool {
+         let QueryTree::MediaQuery(query) = &self.tree else {
+             return false;
+diff --git a/Libraries/LibWeb/Rust/src/css/rule/read.rs b/Libraries/LibWeb/Rust/src/css/rule/read.rs
+index 8e9660247a0a0153271b9932f867555b40f0efea..ac662404631a8273cae4b117d9709dd6dc7c685b 100644
+--- a/Libraries/LibWeb/Rust/src/css/rule/read.rs
++++ b/Libraries/LibWeb/Rust/src/css/rule/read.rs
+@@ -413,6 +413,20 @@ impl<'a> RuleRef<'a> {
+         }
+     }
+ 
++    pub(crate) fn matches_dark_color_scheme(self, environment: MediaEnvironment<'_>) -> bool {
++        match self {
++            Self::Materialized(rule) => match &rule.payload {
++                RulePayload::Media { list } => list.matches_dark_color_scheme(environment),
++                _ => unreachable!(),
++            },
++            Self::Shared(rule, list) => list.media_results.borrow().get(&self.identity()).is_some_and(|result| {
++                rule.media()
++                    .unwrap()
++                    .matches_dark_color_scheme(&result.matches, environment)
++            }),
++        }
++    }
++
+     pub(crate) fn evaluate_media(self, environment: MediaEnvironment<'_>) -> bool {
+         match self {
+             Self::Materialized(rule) => match &rule.payload {
+diff --git a/Libraries/LibWeb/Rust/src/css/style_sheet.rs b/Libraries/LibWeb/Rust/src/css/style_sheet.rs
+index d9cb5858aa57a98303a896d67c22801c483a22c9..082ecfbc40d494288ee47ff81784ca9192a6b18b 100644
+--- a/Libraries/LibWeb/Rust/src/css/style_sheet.rs
++++ b/Libraries/LibWeb/Rust/src/css/style_sheet.rs
+@@ -507,6 +507,42 @@ pub(crate) fn style_sheet_import(sheet: &NativeStyleSheet, rule_identity: u64) -
+         .map_or(std::ptr::null(), |imported| Rc::into_raw(imported.clone()))
+ }
+ 
++#[unsafe(no_mangle)]
++pub extern "C" fn rust_style_sheet_matches_dark_color_scheme(
++    sheet: &NativeStyleSheet,
++    environment: FfiMediaEnvironment<'_>,
++) -> bool {
++    fn visit(sheet: &NativeStyleSheet, rule: RuleRef<'_>, environment: MediaEnvironment<'_>) -> ControlFlow<()> {
++        if !rule.cached_condition_holds() {
++            return ControlFlow::Continue(());
++        }
++        match rule.rule_type() {
++            NativeRuleType::Media if rule.matches_dark_color_scheme(environment) => ControlFlow::Break(()),
++            NativeRuleType::Import => {
++                if let Some(imported) = sheet.imported_sheet(rule.identity()) {
++                    visit_sheet(&imported, environment)?;
++                }
++                ControlFlow::Continue(())
++            }
++            _ => rule.visit_children(&mut |child| visit(sheet, child, environment)),
++        }
++    }
++
++    fn visit_sheet(sheet: &NativeStyleSheet, environment: MediaEnvironment<'_>) -> ControlFlow<()> {
++        if !sheet.media.matches() || rust_style_sheet_flag(sheet, NativeStyleSheetFlag::Disabled) {
++            return ControlFlow::Continue(());
++        }
++        if sheet.media.matches_dark_color_scheme(environment) {
++            return ControlFlow::Break(());
++        }
++        sheet
++            .rules
++            .visit_media_holding_rules(&mut |rule| visit(sheet, rule, environment))
++    }
++
++    visit_sheet(sheet, environment.borrow()).is_break()
++}
++
+ #[unsafe(no_mangle)]
+ pub extern "C" fn rust_style_sheet_media_state(sheet: &NativeStyleSheet) -> NativeStyleSheetMediaState {
+     sheet.media_state.get()

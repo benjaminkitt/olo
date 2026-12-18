@@ -50,9 +50,11 @@ failing run on the old code is made only when the lead asks.
 3. The lead answers `GO CODE`, or you talk until you agree.
 4. Build it. Nothing asks you for permission.
 5. Check your work (below), then send `READY CODE` with your report.
-6. The lead reads every line of a snapshot of the working tree, and
-   looks at every picture. The lead is the only reviewer. What it
-   finds comes back as `FIX CODE`.
+6. The lead reads every line of a snapshot of the working tree, looks at
+   every picture, and checks all prose and copy against the humanizer
+   skill. On the Armada host `olo/code-review` reads the same package,
+   and where you changed the UX its designer looks at your pictures
+   (`CLAUDE.md`, "Reviews"). What they find comes back as `FIX CODE`.
 7. Once it is right the lead sends `COMMIT CODE`. Make **one commit**
    on `main` with only that item's paths, and answer `COMMITTED CODE
    HASH`.
@@ -116,7 +118,7 @@ this host.
   (`tools/publish-release.sh`) and `tools/dev/host-upgrade`;
 - anything on the person's desktop or session: `olo run`, `olo open`,
   `olo send`/`get`, their screens, reloading or upgrading it;
-- this host's live agents service and Token Pool (`olo-rex-link
+- this host's live agents service and Token Manager (`olo-rex-link
   agent`, `olo-pool-host`, 127.0.0.1:17891 and 17892) and their
   `systemctl --user` units: tests and pictures have a Rex server and an
   agents folder of their own (every `tsession` is given both);
