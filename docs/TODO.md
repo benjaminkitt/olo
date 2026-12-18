@@ -62,99 +62,20 @@ something nobody here has is in "Blocked", with what it waits for.
   (6ad895a9a, fb44fb4e7), the page size fix for 16 KiB kernels
   (021f1b8a7) and pull request #124's merge (f38b10c96). #124 has its
   closing comment and was closed by hand at 20:48 UTC.
-- **Armada: a switch waits 1 to 3 seconds on a remote host (P1, Ben's
-  request).** Ben, 2026-12-17 at 17:49 UTC: "in armada, there's a 1-3s
-  delay when navigating back and forth between screens or clicking on
-  remote agents. we need everything in armada -- even when remote --
-  to feel instant. once armada is open the active terminals and data
-  should all be streaming constantly to the client so that there's no
-  delay when switching between anything. or if the delay is from
-  something else then fix it whatever the cause". Handed to the bugs
-  lane at 17:50 UTC ahead of everything else, measurement first: a
-  test daemon behind a link with a known delay, each kind of switch
-  timed to its first complete frame, and every request, connection
-  and process a switch waits for. The target: once Armada has loaded,
-  a switch draws its first frame from what the client holds and waits
-  for nothing; every running terminal and each page's data stay
-  subscribed and send changes only. The plan says what an older peer
-  does, the bound for 50 agents and the cost at rest, which is zero
-  for quiet terminals.
-  FOUND at 18:10 UTC on release `17be916a9`
-  (`armada-delay/FOUND.md`, SHA-256 `bd3a2e3c3b99`): Open Project
-  from a Helm row waits for six reads one after another, 1,276 ms on
-  QUIC and 1,695 ms on SSH at 100 ms each way; at 1 Mbit/s down a
-  repeat visit to an agent took 948 to 1,010 ms, since its terminal
-  comes whole again, 108,486 bytes of JSON; first Agent Screens
-  took 360 ms at 25 ms each way. Fifty quiet agents sent no daemon
-  messages.
-  The lead's decision at 18:16 UTC, in two stages. Stage 1 has its
-  go and changes only Armada: every switch draws from what the
-  client holds and reads behind the frame, each project's lists are
-  read in the background when the host connects, nothing asks for a
-  terminal that isn't shown, a switch starts no channel or bridge
-  process, and Agent Screens' three commands run once at connect.
-  Stage 2 is planned next: the Helm preview stream also watches
-  every running agent the person may read (its 64 tiles), a switch
-  paints the held frame in the terminal pane and the attach installs
-  the live terminal behind it, and a new client gets the attach
-  answer packed. Not taken from the builder's plan: a second stream,
-  a terminal model that paints grids, a host model with revisions
-  for every page, and a change to the transports' keepalives, which
-  stay.
-  Ben at 18:36 UTC: "for the armada switching instant item, please
-  have that agent do both stage 1 and stage 2 at the same time and
-  include it in this next release". Stage 2 has its go since 18:38
-  UTC, on the builder's plan and these decisions. The pane's own
-  glyph and cursor drawing paints the held picture, and a third
-  version of the preview stream carries what the second loses
-  (palette identity, underline style and ink, cursor shape and
-  colour): on a private run the second version's picture differed
-  from the pane on rows with bold, italic, underline, strike and the
-  block cursor. What may be attached may be watched, a person's own
-  terminals too, checked as attach is; jobs attach live as today.
-  Within the 64: the shown pane and visible tiles, then terminals
-  most recently shown, then the sidebar's order. The shown terminal
-  and typing never wait behind hidden work: hidden frames are sent
-  only while the unacknowledged preview bytes stay under a fixed
-  bound. Until the live terminal is in, the cursor is drawn as an
-  unfocused terminal draws it and keys typed in an unlocked pane are
-  held. The attach answer is packed (LZ4, then base64) for a peer
-  that says it can read it. An older peer on either side keeps
-  today's wire. The release waits for both stages.
-  Both stages came for review at 19:30 UTC and the lead answered at
-  19:38 UTC with six points. The first was the lead's own rule: held
-  keys were sent only if the screen had not changed, and on a
-  terminal that writes every 80 ms the builder then measured 0 of 12
-  typed lines arriving. Held keys are now written in order once the
-  live terminal for the same terminal is in, and dropped on a lock,
-  another terminal, an overflow, a failed attach or two seconds
-  after the first key. The others: a failed attach left the picture
-  up; terminal requests and the liveness probe shared one ordered
-  line with list reads, so on a 1 Mbit/s link a refresh held an
-  attach for 1.7 s and a slow list could read as a dead host (they
-  get a line of their own); the shown terminal's frames reset the
-  hidden terminals' turn; three colour fields rode on every frame
-  unread; and a host's connect read fourteen requests one after
-  another, which took Helm's first rows from 3.3 s to 5.2 s on QUIC
-  at 100 ms each way (the reads are batched). The held picture and
-  its hollow cursor passed the design review.
-  The revision came for an early read at 19:55 UTC and the lead read
-  its 935 changed lines by 20:09 UTC. Navigation has two ordered
-  lines, one for terminal requests and the liveness probe and one for
-  lists. A caller that times out leaves its place, so its late reply
-  is discarded and the line lives. Held keys go out as ordinary
-  numbered input once the live terminal is in; `PtyHeldInput` and the
-  three colour fields are gone from the wire, which no release ever
-  carried. Measured over a relay at 20:13 UTC: 12 of 12 held lines
-  arrive on a terminal that writes every 80 ms, none is sent after the
-  two seconds, and Helm's first rows at 100 ms each way take 3.31 s on
-  QUIC and 7.72 s on SSH (main: 3.31 and 8.18). On a 1 Mbit/s link the
-  live terminal still followed the picture by 1.2 to 1.7 s, behind a
-  refresh of 62 to 174 KB of lists that are already drawn. So a
-  visit's refresh starts when its attach has answered, failure
-  included, 400 ms after a click that asks no attach, and two seconds
-  at the latest. A batch waits the connect's remaining time, where it
-  had one answer's 30 s for all of its answers.
+- **Backup: retrying a failed import prunes the pre-import undo backup
+  (P1) and the offered undo hits the same unwritable file (P2, live QA
+  on `a31d5d22c`).** `import_only` creates its undo backup and prunes
+  the backups folder to `KEEP = 5` before writing any file
+  (`apps/preferences/src/backup.rs:2013-2029`), so five retries that
+  each create another undo backup delete the first stopped import's
+  undo backup holding the original settings. Separately, the file loop
+  writes every file even when disk already holds the exact same regular
+  file, mode, owner, and bytes, causing an offered undo import to fail
+  again on the same unmodified unwritable file. Move pruning to the
+  finished (`Ok`) path, keep stopped imports' backups, remove a refused
+  run's own undo backup (keeping its keyring key if another backup
+  still needs it, as `prune` does at `:2870-2891`), and skip writing
+  unchanged regular files.
 - **Armada: Helm tiles become small agent views (Ben's request).**
   Ben, 2026-12-17 at 18:04 UTC, for the agent doing the redesign:
   "when in helm view and we show the tiled lead terminals, for each
@@ -480,21 +401,6 @@ something nobody here has is in "Blocked", with what it waits for.
   check the descriptor is a regular file and report anything else as an
   error the window shows. The probe added with the styles fix already
   does this.
-- **`op inject` does not expand `${VAR:-default}` (Ben's report of
-  2026-12-17, 21:39 UTC; P2; pr-agent-3, for the next release).** Ben:
-  "our olo op cli standin doesn't work the same as the 1p one and fails
-  to inject env vars. please fix it so it works the same and include in
-  next release". A template whose references take a vault's name from a
-  variable with a default stopped another project's setup: `expand` in
-  `apps/op/src/text.rs` knows `$VAR` and `${VAR}` and takes everything
-  up to `}` for the name. pr-agent-3 compares every form 1Password's
-  pages give for `op inject`, `op run`, `op read` and the reference
-  syntax (defaults, unset and empty variables, enclosed and unenclosed
-  references, names with spaces, query attributes) with what the
-  stand-in does, and fixes each difference or lists why it stays.
-  1Password's own CLI is not installed or run here. No name from Ben's
-  report goes into the tree. It reads secrets, so the lead reads it
-  twice.
 - **Backup can follow a link in a destination folder (P1).**
   Export skips a linked folder below a settings or state root.
   Import can follow it and write outside that root, where the undo
@@ -20481,18 +20387,84 @@ spaces when another filter changes. Four tests, each failing on main
   SSH keys, and `op` in Rex in stages after the release ships, tested in
   private homes with a fake 1Password desktop socket. Leave issue #131
   open until this work lands.
-- **Preferences and `app_server`: changing Appearance (or another
-  preference) reverts Display scale to 100% (P2, live QA on
-  `922220398`).** `configure_output` in
-  `crates/app_server/src/desktop.rs:3396-3480,3657-3673` mutates and
-  saves `self.settings.display` (`:3450,3459`) without broadcasting
-  `self.settings_changed()`. Preferences keeps its stale copy of
-  `display.outputs`, so the next `SetSettings` (for example toggling
-  Light/Dark in Appearance) overwrites the scale back to 100%. Because
-  `settings_changed()` also saves (`rescue.rs:483-485`), replace the
-  `save_settings` calls on success to avoid saving twice, and add a
-  regression test for changing Display scale followed by toggling
-  Appearance.
+- **Carried build scripts share `~/.cache/zig` and miss whole-build
+  caching (P2).** `crates/armadad-carried/build.rs` and
+  `crates/rex-link-carried/build.rs` invoke `zig cc` without isolating
+  `ZIG_GLOBAL_CACHE_DIR` or `ZIG_LOCAL_CACHE_DIR`. `jato why` reports
+  that `olo-armadad-carried`'s build script reads `~/.cache/zig/h/timestamp`
+  written by `olo-rex-link-carried`'s build script, stopping whole-build
+  caching of `olo-armada` (~19 minutes per test build). Give each
+  carried build script its own Zig cache folder under its target folder.
+- **Quick Look: image height stays tall after stepping back to a smaller
+  image (P2, pre-existing, confirmed in live QA on `00e498da3`).**
+  Stepping from a tall image (400×1100, window 470×687) back to a
+  smaller image (200×150) or wide short image (900×250) shrinks width
+  normally while height stays stuck at the tallest image seen (687 pt).
+  Also reproduces on the installed 2026.12.12 desktop. Check `fit` and
+  window height updates when stepping down from tall content.
+- **Preferences Backup (and `Ui::add`): disabled `TextControl` fields
+  stay active and editable (P2, pre-existing, live QA on `a31d5d22c`).**
+  `apps/preferences/src/form.rs:78-84,171-187,361-365` (`Ui::add`,
+  `Ui.enabled`, and `Ui::enabled_if`) pushes a `TextControl` without
+  forwarding `Ui.enabled` (unlike `Ui::field` at `:616-624` and
+  `Ui::text` at `:650-653`). Controls added directly without setting
+  the child's enabled state, including Backup's Password and Again
+  fields at `apps/preferences/src/backup.rs:3527,3652`, stay white and
+  editable when sealing is unticked or no backup is chosen. A person
+  can type a password with sealing off and believe the export is sealed.
+- **Kit `TextControl`: labelled fields with unnamed children are
+  unnamed to agents, and password fields report plain `TextInput` (P2,
+  pre-existing, kit-wide, live QA on `a31d5d22c`).**
+  `TextControl::into_element` (`crates/kit/src/widgets/text_control.rs`
+  around line 83) paints its label without passing it to
+  `TextField::name`, so any labelled `TextControl` whose child
+  `TextField` sets no explicit name (such as Backup's three fields at
+  `apps/preferences/src/backup.rs:3033-3055`, unlike controls that set
+  `.name(...)` directly) is unnamed to agents, and
+  `crates/kit/src/widgets/text_field.rs:1183` always records role
+  `TextInput` instead of `PasswordInput` (which `agent.rs`
+  `field_labels` already matches).
+- **Armada Legacy Vault: `oa vault add` stores items for nonexistent
+  projects (P2, pre-existing, live QA on `a31d5d22c`).** The Legacy
+  Vault branch (`crates/armada-core/src/vault_requests.rs:100-112`)
+  upserts without checking `has_tree` (unlike the Vault service branch
+  at `:114`), so `oa vault add nosuchproject ...` exits 0 for projects
+  that do not exist. No window shows those items, and a project later
+  created with that ID would inherit them.
+- **Preferences: startup and reconnect IPC subscribes after
+  `GetSettings`, missing concurrent display changes (P2, pre-existing,
+  found in review on `00e498da3`).** `apps/preferences/src/server.rs:279-291`
+  reads `GetSettings`, `Outputs`, and `PowerStatus` before calling
+  `SubscribeTo`, and `app_server` replays only usable areas and
+  workspace maps (`crates/app_server/src/ipc.rs:785-805`). A display
+  scale change between `GetSettings` and `SubscribeTo` leaves
+  Preferences with stale settings indefinitely until its next edit
+  reverts it. Test by holding `PowerStatus`, changing scale, and letting
+  subscription finish.
+- **`app_server`: async pager save reapplies a stale `Settings` snapshot
+  over concurrent `ConfigureOutput` changes (P2, pre-existing, found in
+  review on `00e498da3`).** `crates/app_server/src/desktop.rs:3604,3613-3618,3629,3636`
+  and `crates/app_server/src/ipc.rs:1453` guard only `SetSettings` with
+  `saving_pagers`; a `ConfigureOutput` accepted on another connection
+  while `write_pagers` runs is undone when the worker callback reapplies
+  the pending snapshot. Test by holding the pager write, setting scale
+  on another connection, and verifying both changes survive.
+- **Armada: Manage Hosts… and Set Up New Host… open duplicate dialogs
+  instead of focusing the existing one (P2, pre-existing, live QA on
+  `00e498da3`).** Calling Manage Hosts… (`host.manage`,
+  `Msg::OpenManageHosts`, `apps/armada/src/main.rs:5918-5930`) while
+  already open spawns a second dialog and replaces `self.hosts_dialog`,
+  leaving the older window untracked. Calling Set Up New Host…
+  (`host.setup`, `Msg::OpenSetupWizard`, `:4994,5932-5943`,
+  `host_wizard.rs:190-194`, or directly from Manage Hosts in
+  `host_dialog.rs:637-648`) keeps no handle and opens duplicate wizards
+  on the same frame.
+- **Browser: a second copy's Start Page says "Browser closed
+  unexpectedly" while the first copy is running (P2, pre-existing, live
+  QA on `00e498da3`).** Starting a second Browser copy via Deskbar ▸
+  Browser ▸ New Instance shows "Browser closed unexpectedly" on its
+  Start Page and offers the running copy's tabs to restore alongside
+  Start Fresh.
 - **Browser: retired tabs after engine loss report "Throttled ·
   Loading…" in the Tabs menu and accessibility names (P2, live QA on
   `922220398`).** `protect()` (`apps/browser/src/tabs.rs:245-277`) never
@@ -20513,9 +20485,12 @@ spaces when another filter changes. Four tests, each failing on main
   dimensions and check every tiled size.
 - **Browser: a second copy opening an already-used profile fails with
   "Ladybird stopped (exit status: 1)" (P2, pre-existing, separate from
-  `d1772417c`).** Opening a profile already held by a first Browser copy
-  in a second copy lands on "Ladybird stopped (exit status: 1)", and
-  Reload keeps failing until the first copy releases it.
+  `d1772417c`, confirmed via Deskbar ▸ Browser ▸ New Instance in live QA
+  on `00e498da3`).** Opening a profile already held by a first Browser
+  copy in a second copy lands on "Browser could not open the page." /
+  "Ladybird stopped (exit status: 1)" without explaining that another
+  copy holds the profile, and Reload keeps failing until the first copy
+  releases it.
 - **Deskbar and Browser: red unread dot appears beside the blue download
   progress bar (P2, live QA on `922220398`).**
   `apps/browser/src/downloads.rs:221` sets `count-visible: true` while
@@ -20556,11 +20531,14 @@ spaces when another filter changes. Four tests, each failing on main
   region without scrolling them into view. Scheduled with the
   Antigravity plan-step build.
 - **Armada: Activity Remove File Cancel drops keyboard focus (P2,
-  reproduced during A1 testing).** Cancelling Remove File on Activity
-  leaves nothing focused after a click or Space so Down stops moving;
-  `apps/armada/src/activity_tab.rs:1394-1396` clears `activity.confirm`,
-  which `keyboard.rs:56-57,69-72` misses when restoring focus. Have
-  `design-fable` settle where focus returns, then fix and test.
+  reproduced during A1 testing; design settled).** Cancelling or
+  confirming Remove File on Activity leaves nothing focused after a
+  click or Space so Down stops moving (`apps/armada/src/activity_tab.rs:1394-1399`
+  clears `activity.confirm` on both `CancelRemove` and `ConfirmRemove`,
+  which `keyboard.rs:56-57,69-72` misses when restoring focus). Settled rule: return keyboard focus to Activity's
+  list (keeping the chosen rows on Cancel, and normal post-removal
+  selection on Confirm), unless a text field already holds focus. Fix
+  right after A1 lands and test with click, Space, Return, and Escape.
 - **Armada: Sign In to Antigravity and direct Codex dialog pre-existing
   faults (P2/P3, caught during plan-step design and code review).**
   `apps/armada/src/provider_login_dialog.rs`:
@@ -20670,12 +20648,97 @@ spaces when another filter changes. Four tests, each failing on main
   (`apps/browser/src/memory.rs:157-175`), quitting the first copy cannot
   hand off the page limit until a watch succeeds; retry off the UI
   thread on the next engine attachment when coverage was missing.
-- **`op` CLI: optional 1Password CLI 2.43.0 parity and env-file key
-  variables (P3, follow-up from `op inject` compatibility audit).**
-  `apps/op/src/main.rs:27-28` currently models 1Password CLI `2.32.0`.
-  If targeting `2.43.0` parity beyond the `${VAR:-default}` fix, add
-  full `--strict`, `--no-warning`, and `OP_INJECT_NO_WARNING` behavior,
-  plus env-file key variables (`${PREFIX}_TOKEN=...`).
+- **`op` CLI: 1Password CLI 2.43.0 parity deferrals (`--strict`,
+  `--no-warning`, and env-file key variables) (P3, follow-up from
+  `5367b7785`).** `apps/op/src/main.rs` currently models 1Password CLI
+  `2.32.0`. Add `--strict`, `--no-warning` / `OP_INJECT_NO_WARNING`
+  warnings, and env-file key variables (`${STAGE}_URL=...`) as a
+  follow-up.
+- **Preferences Backup: closing Backup or in-place reload drops the
+  stopped-import card and tab state (P3, live QA on `a31d5d22c`).**
+  `PanelView::save_state` persists no Backup state, so closing and
+  reopening Backup or reloading Preferences in place (`SIGURG`) returns
+  to Export with an empty Import tab and loses the stopped-import card,
+  undo backup name, and remembered part selections.
+- **Preferences Backup: stopped-import card wraps raw paths mid-name,
+  mixes apostrophes, and leaves OS errors English in German (P3, live
+  QA on `a31d5d22c`).** `apps/preferences/src/backup.rs` around line
+  2117 prints full paths that wrap mid-segment, mixes straight
+  `couldn't` with curly `backup’s`, orphans a closing `“` onto a new
+  line at 2× in German, and leaves `Permission denied (os error 13)`
+  untranslated. Shorten home paths (`~/.local/state/…`), translate the
+  reason, and use curly apostrophes.
+- **Preferences Backup: refusal messages omit underlying reason for
+  directories, stopped keyring, and truncated archives (P3,
+  pre-existing, live QA on `a31d5d22c`).** When a target vault path is
+  a folder, the undo-copy failure hides `"isn’t a plain file Backup can
+  read"`; when the login keyring is stopped, the refusal omits `"The
+  login keyring isn’t running."`; and a truncated real backup says
+  `"This isn't an Olo backup."` instead of reporting damage.
+- **Preferences Backup: German grammar error, mixed `Sie`/`du` register,
+  and untranslated titles, part stems, and byte units (P3, live QA on
+  `a31d5d22c`).** Fix `"wie ihn ist"` to `"wie er ist"` in
+  `data/words/de.txt:35618` (added in `a31d5d22c`), unify Backup's
+  three informal `du`/`deine` lines (`data/words/de.txt:33713,33743,33746`;
+  `apps/preferences/src/backup.rs:3465,3617,3690`) and the remaining
+  informal lines across the German catalog (including Mail, `op`, and
+  integrations, ~16 total) with formal `Sie`, translate `"Import
+  Settings"` / `"Export Settings"`
+  (`apps/preferences/src/backup.rs:3292`), translate file-stem part
+  names (`apps/preferences/src/backup.rs:700-704`, e.g. `Todo
+  reminders`, `Places`), format localized byte units (`18 bytes` vs
+  `Byte`), and align `Backup` vs `Sicherung`.
+- **Armada Legacy Vault: `oa vault edit` refusal wording and invalid
+  `--use` list (P3, pre-existing, live QA on `a31d5d22c`).**
+  `crates/armada-core/src/vault_backend.rs:90` refuses `oa vault edit
+  ... --use/--ask/--no-ask/--tag/--clear-tags` with `"Set up the Vault
+  service to share individual items."` instead of the tags/Key Use
+  message, and invalid `--use` errors list `crx, ed25519 or ml-dsa-87`
+  without naming `inactive` and `ssh`.
+- **Kit `FilePanel`: save replace prompt is untranslated and clips
+  before "Replace it?" (P3, pre-existing, live QA on `a31d5d22c`).**
+  `crates/kit/src/file_panel.rs:1163` builds `"“{}” already exists.
+  Replace it?"` with `format!` instead of `tr!` and draws it with
+  `label_fit`, clipping `"Replace it?"` on typical backup filenames;
+  Backup's suggested export filename (`Olo Settings DATE`) also stays
+  English.
+- **`app_server` tests: 17 unmarked headless live tests run in the fast
+  suite (P3, pre-existing, found in review on `00e498da3`).**
+  `crates/app_server/tests/primary_display.rs:101`,
+  `out_of_sight.rs:333+`, `pointer_frames.rs:152`, and
+  `swipes.rs:367+` launch headless servers without `#[ignore = "live:
+  ..."]`.
+- **Desktop IPC: `GetSettings`-edit-`SetSettings` lost-update class and
+  one-hop Preferences scale race (P3, pre-existing).** Deskbar, Command
+  Palette, portal wallpaper, Rescue, and `kit-base` all read
+  `GetSettings`, edit one field, and send the whole `Settings` struct
+  back through `SetSettings`, and Preferences can still send a cached
+  copy during the one-hop window before `SettingsChanged` arrives.
+- **Armada: top-level leaf rows in agents tree sit one latch column left
+  of rows with children (P3, pre-existing).** In
+  `apps/armada/src/main.rs:3863`, a top-level leaf (`term-1`) draws its
+  mark at 47 pt and name at 61 pt while a parent row (`lead`) draws its
+  mark at 61 pt and name at 75 pt; align top-level rows on shared mark
+  and name columns whenever any top row has a latch.
+- **Armada: `screens_tab` quarter-tile test hardcodes English labels
+  and times out under `OLO_LANGUAGE=de` (P3, pre-existing).**
+  `apps/armada/src/screens_tab.rs:3456-3460` waits for literal `"Check
+  Focused Field"` (plus `"History"` and `"Vault Passwords"`) while
+  German renders `"Aktives Feld prüfen"` (`data/words/de.txt:26063`),
+  causing `projects.rs:242-245` to time out. Look up the button, tabs,
+  and cuts through `tr`.
+- **Armada: minor UI polish and late-answer focus follow-up (P3,
+  pre-existing).** German closing quote cut (`„other.txt…`) and
+  half-tile 2× left-edge finding from instant-switching pictures;
+  Providers main-window project field (`Cedar Market`) and heading
+  (`Agent Programs`) sit 2 px off level at `72,37` (share baseline,
+  check in A2/A4); `ProviderLoginDialog` repeats "waiting for link" in
+  both the URL field hint and step 2's line, and a sign-in replaced by
+  another start shows "Sign-in cancelled" instead of explaining that a
+  newer sign-in replaced it; `apps/armada/src/main.rs:6106` uses an em
+  dash in the "host account updated" status message (replace across all
+  13 language catalogs); and a late terminal/lead answer stealing keyboard focus after the person
+  has started typing elsewhere (separate from A1).
 - **Backup: give `InstallError::Moved` its own catalogued sentence (P3,
   from `a31d5d22c`).** Today `InstallError::Moved` nests an uncatalogued
   fragment inside an older template; give it one standalone sentence
@@ -20691,9 +20754,6 @@ spaces when another filter changes. Four tests, each failing on main
   Antigravity waiting for a pasted code does not poll every second).
   Adding a blocking `AgyLoginWait` RPC after the `agy` 1.6.0 sign-in fix
   lands will replace those polling loops.
-- **Quick Look: image height stays tall after stepping back to a smaller
-  image (P3, noticed in `04d11c439` visual review).** Check `fit` when
-  stepping from a taller image back to a smaller one.
 - **Preferences: format five untouched files (P3, noticed during Browser
   profiles prototype).** `jato cargo fmt -p olo-preferences` currently
   reformats five untouched files (`about.rs`, `datetime.rs`,
@@ -37518,6 +37578,24 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Preferences and `app_server`: changing Appearance reverts Display
+  scale to 100% (P2).**~~ `configure_output` in
+  `crates/app_server/src/desktop.rs` now broadcasts `SettingsChanged`
+  whenever a display change alters fields beyond brightness or SDR
+  white, so once Preferences receives `SettingsChanged` its subsequent
+  settings edits keep the scale (`aef196177`).
+- ~~**`op inject` expands `${VAR:-default}` and related template and
+  env-file forms (P2).**~~ Added default/unset/empty expansion, enclosed
+  and unenclosed references, query attributes, env-file parsing,
+  two-step safe file publishing with exact-bytes swap-back verification
+  and `(dev, ino)` device guards, and a terminal overwrite prompt
+  tested with `openpty` (`5367b7785`).
+- ~~**Armada: switch projects and agents without waiting for the host
+  (P1).**~~ Both Stage 1 (cached background reads, batched connect,
+  separate terminal/list queues, deferred refresh) and Stage 2 (preview
+  stream v3 watching up to 64 active terminals, held frames with hollow
+  cursor, ordered held typing, LZ4-compressed attach) landed across 54
+  files (`a698bac90`).
 - ~~**Backup: say truthfully what a failed import left (P1).**~~
   `put_pool` writes Token Manager's vault files and then its key under
   the store lock (never rolling the key back) and attempts selective
