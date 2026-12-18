@@ -20,24 +20,6 @@ something nobody here has is in "Blocked", with what it waits for.
   codes, Credit Cards, 2FA QR scan, non-blocking Save and Update, and
   conditional passkeys) plus remaining Phase 4 and 5 fixes, verified with
   short focused checks.
-- **Armada Helm Tiles.** Build Ben's approved Helm Tiles design: a
-  tiled-terminal view at slightly smaller font size, full visible height,
-  horizontal scrolling, adaptive column width by selection count, and a
-  lead-picker dropdown with checkboxes and Select All.
-- **Armada native goal command for leads (request 271).** Add `oa goal`
-  (`set`, `update`, `clear`, `show`) and the Agent menu Goal dialog using
-  typed RPC with lead-only authorization, dedicated queue delivery, and
-  per-harness fail-before-send support.
-- **PR #96 (Hold a letter for accents, issue #95).** Integrating with
-  same-window focus-change and IM-takeover cancellation plus release
-  archive `data/words` packaging and isolated tests.
-- **PR #71 (Deskbar workspace pager).** Integrating with a separate
-  versioned companion settings record for old-reader compatibility,
-  column-only protection for #102, change-driven caching, and isolated
-  headless tests.
-- **PR #113 (Hot Corners, issue #103).** Integrating with preserved
-  screen saver corner behavior across multi-display joins, tighter
-  input/grab/latch checks, Revert preservation, and refined copy.
 - **Armada redesign (Ben's choice).** On 2026-12-17 Ben chose the third
   redesign, by Claude Fable 5.2, with four changes: the Helm and Project
   menu opens under its field, the lock sits left of Settings with a
@@ -20963,8 +20945,7 @@ spaces when another filter changes. Four tests, each failing on main
   Ben chose that an upgrade doesn't show saved column widgets in an
   existing row at once: Preferences offers Show widgets in rows with a
   preview, and a new list starts with it on. Ben approved the row
-  design. The author of #71 has the pictures and review. The pull
-  request is a draft.
+  design. The author of #71 has the pictures and review.
 - **Deskbar samples widgets no display shows (DESKBAR-HIDDEN-SAMPLES,
   P3)**: `Live::tell` in `apps/deskbar/src/widgets.rs` asks for readings
   by kind and pause state, not by placement, so a column widget hidden
@@ -37180,6 +37161,26 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Goals for running agents (request 271).**~~ A person or the
+  project's lead can set, update or check a goal with `oa goal`
+  or Agent ▸ Goal… (`f9fc6d032`). Codex and Claude Code also accept
+  Clear. The host checks the caller again before sending the goal.
+- ~~**Armada's Helm tiles.**~~ Each lead terminal has a full-height
+  column. The chosen columns are saved by host and project on this
+  computer.
+  Scroll sideways when the columns no longer fit. A preview leaves
+  the terminal's size alone (`f0341cecf`). Pins and message bars in
+  the tiles are a later request.
+- ~~**Deskbar workspace pager (pull request #71).**~~ The map fits
+  a column and keeps its position in a separate settings record so
+  older builds can still read Deskbar's settings (`4b1a04c7b`).
+- ~~**Hold a letter for accents (pull request #96, issue #95).**~~
+  Moving to another field or changing the selection cancels the
+  hold. A chosen accent goes to the original field and insertion
+  point (`8a6fe489b`).
+- ~~**Hot corners (pull request #113, issue #103).**~~ Shift and a
+  move into a corner can run a desktop action. Screen saver corners
+  keep their settings, including at a display join (`fae14a010`).
 - ~~**A program can quit before an expected window opens (P1).**~~
   A window counts from the moment the app asks for it (`cbe856957`).
   When a worker will open a window later, the app can hold that place
