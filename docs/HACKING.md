@@ -10725,6 +10725,11 @@ lint at a time).
   reached through a bind mount, or a mirror that gives the same files
   different device or inode numbers (such as an overlay or a second
   network mount of the same export).
+  Drafts for Backup export and import use new exclusive files beside
+  their destinations with names ending in `.partial`. Backup sets the
+  mode on the open file, syncs the file before renaming it into place,
+  and then syncs the folder; the automatic backup syncs its folder after
+  publication too.
   Every backup skips file names that are not valid UTF-8 in `collect`
   (and logs them), so one name cannot stand in for another. The login
   keyring's own files (`config/secrets.store` and

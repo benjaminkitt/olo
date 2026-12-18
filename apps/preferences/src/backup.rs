@@ -1151,10 +1151,9 @@ fn write_backup(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here
         }
     }
     let total = manifest.bytes();
-    let partial = dest.with_file_name(format!(".{}.partial", dest.file_name().unwrap_or_default().to_string_lossy()));
     let write = || -> Result<(), String> {
-        let file = std::fs::File::create(&partial).map_err(|e| e.to_string())?;
-        let enc = zstd::Encoder::new(file, 9).map_err(|e| e.to_string())?;
+        let mut draft = partial(dest, if undo { 0o600 } else { 0o666 }).map_err(|e| e.to_string())?;
+        let enc = zstd::Encoder::new(draft.as_file_mut(), 9).map_err(|e| e.to_string())?;
         let mut tar = tar::Builder::new(enc);
         let json = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
         append(&mut tar, MANIFEST, &json, 0o644)?;
@@ -1186,12 +1185,20 @@ fn write_backup(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here
             }
         }
         let enc = tar.into_inner().map_err(|e| e.to_string())?;
-        enc.finish().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())
+        let file = enc.finish().map_err(|e| e.to_string())?;
+        if undo {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+        }
+        file.sync_all().map_err(|e| e.to_string())?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled.".into());
+        }
+        publish(draft, dest).map_err(|e| e.to_string())
     };
-    match write().and_then(|()| std::fs::rename(&partial, dest).map_err(|e| e.to_string())) {
+    match write() {
         Ok(()) => Ok(manifest),
         Err(e) => {
-            let _ = std::fs::remove_file(&partial);
             if let Some(s) = &manifest.sealed
                 && s.with == "keyring"
             {
@@ -1841,16 +1848,35 @@ fn list(names: &[String]) -> String {
     }
 }
 
-fn write_atomic(dest: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let dir = dest.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{}.partial", dest.file_name().unwrap_or_default().to_string_lossy()));
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
-    f.write_all(bytes)?;
-    f.sync_all()?;
-    std::fs::set_permissions(&tmp, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
-    std::fs::rename(&tmp, dest)
+fn partial(dest: &Path, mode: u32) -> io::Result<tempfile::NamedTempFile> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = dest.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    tempfile::Builder::new().suffix(".partial").permissions(std::fs::Permissions::from_mode(mode)).tempfile_in(dir)
+}
+
+fn sync_folder(dest: &Path) {
+    // The rename has published the file. A folder sync failure must not
+    // discard its key or start a rollback.
+    let dir = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    if let Err(e) = std::fs::File::open(dir).and_then(|f| f.sync_all()) {
+        tracing::warn!("backup: saved {}, but its folder couldn't be synced: {e}", dest.display());
+    }
+}
+
+fn publish(draft: tempfile::NamedTempFile, dest: &Path) -> io::Result<()> {
+    draft.persist(dest).map_err(|e| e.error)?;
+    sync_folder(dest);
+    Ok(())
+}
+
+fn write_atomic(dest: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dest.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    let mut draft = partial(dest, 0o600)?;
+    draft.write_all(bytes)?;
+    draft.as_file().set_permissions(std::fs::Permissions::from_mode(mode))?;
+    draft.as_file().sync_all()?;
+    publish(draft, dest)
 }
 
 fn missed(path: &Path) -> String {
@@ -1885,14 +1911,16 @@ fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cance
     let mut draft = tempfile::NamedTempFile::new_in(staging.path()).map_err(|e| e.to_string())?.into_temp_path();
     let manifest = write_backup(roots, &draft, &Seal::Keyring, here, Include::Undo(targets, changes), &|_, _| {}, cancel)?;
     let publish = || -> io::Result<PathBuf> {
-        std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(0o600))?;
         let stamp = here.system.now().strftime("%Y-%m-%d %H.%M.%S").to_string();
         let stem = olo_kit::tr!("Before import {}", stamp);
         for n in 1..=u32::MAX {
             let suffix = if n == 1 { String::new() } else { format!(" {n}") };
             let path = dir.join(format!("{stem}{suffix}.{EXTENSION}"));
             match draft.persist_noclobber(&path) {
-                Ok(()) => return Ok(path),
+                Ok(()) => {
+                    sync_folder(&path);
+                    return Ok(path);
+                }
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => draft = e.path,
                 Err(e) => return Err(e.error),
             }
@@ -2860,6 +2888,66 @@ mod tests {
 
     fn words(w: &str) -> Seal {
         Seal::Passphrase(Zeroizing::new(w.into()))
+    }
+
+    #[test]
+    fn import_and_export_leave_existing_partial_files_alone() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        for linked in [true, false] {
+            let (base, roots) = dirs("partial");
+            let (_src, source) = dirs("partial-source");
+            let archive = base.path().join("local.olo-backup");
+            let settings = roots[0].1.join("terminal.json");
+            let original = base.path().join("original");
+            let occupied = [base.path().join(".local.olo-backup.partial"), roots[0].1.join(".terminal.json.partial")];
+            write_atomic(&source[0].1.join("terminal.json"), b"incoming", 0o640).unwrap();
+            write_atomic(&original, b"keep", 0o600).unwrap();
+            fs::create_dir_all(&roots[0].1).unwrap();
+            for path in &occupied {
+                if linked {
+                    fs::hard_link(&original, path).unwrap();
+                } else {
+                    fs::copy(&original, path).unwrap();
+                }
+            }
+            let keys = Memory::default();
+            let me = on(&keys, &here("/home/sam", "Blue"));
+            let no = AtomicBool::new(false);
+            export(&source, &archive, &Seal::Open, &me, &|_, _| {}, &no).unwrap();
+            import(&roots, &archive, None, &me, &|_, _| {}, &no).unwrap();
+            assert_eq!(fs::read(&settings).unwrap(), b"incoming");
+            assert_eq!(fs::metadata(&settings).unwrap().permissions().mode() & 0o777, 0o640);
+            for path in occupied.iter().chain([&original]) {
+                assert_eq!(fs::read(path).unwrap(), b"keep");
+                assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+            }
+        }
+    }
+
+    #[test]
+    fn cancelled_and_failed_exports_keep_the_destination_and_discard_the_draft_and_key() {
+        use std::fs;
+        let (base, roots) = dirs("cancel");
+        let folder = base.path().join("out");
+        let archive = folder.join("saved.olo-backup");
+        write_atomic(&roots[0].1.join("terminal.json"), b"incoming", 0o600).unwrap();
+        write_atomic(&archive, b"original", 0o600).unwrap();
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/sam", "Blue"));
+        let cancel = AtomicBool::new(false);
+        let stop = |_, _| cancel.store(true, Ordering::Relaxed);
+        assert!(export(&roots, &archive, &Seal::Keyring, &me, &stop, &cancel).is_err());
+        assert_eq!(fs::read(&archive).unwrap(), b"original");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        assert!(keys.items.lock().unwrap().is_empty());
+
+        cancel.store(false, Ordering::Relaxed);
+        let occupied = folder.join("occupied");
+        fs::create_dir(&occupied).unwrap();
+        assert!(export(&roots, &occupied, &Seal::Keyring, &me, &|_, _| {}, &cancel).is_err());
+        assert!(occupied.is_dir());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+        assert!(keys.items.lock().unwrap().is_empty());
     }
 
     #[test]
