@@ -757,8 +757,8 @@ impl Palette {
             clipboard::write(ClipboardItem::new_string(text.clone()));
         }
         let front = self.front.as_ref().map(|f| f.id);
-        self.hide(cx);
-        sources::perform(item.action, front);
+        self.stop_asking();
+        sources::perform(item.action, front, cx.close_window_seen());
     }
 
     /// The model learns that result `index` was chosen: the choice noted,

@@ -610,9 +610,15 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// still being decided never becomes app_server's once the grab has
     /// ended. A window's swipe goes on as the window's grabs have it.
     pub fn swipe_gives_way(&mut self) {
-        if matches!(self.swipe, Some(Swipe::Deciding { .. } | Swipe::Workspaces { .. } | Swipe::Overview { .. })) {
+        if self.swipe_held() {
             self.swipe_interrupted();
         }
+    }
+
+    /// Whether fingers on the touchpad hold a swipe of app_server's own (a
+    /// workspace sliding, the Overview held) or one still being decided.
+    pub(crate) fn swipe_held(&self) -> bool {
+        matches!(self.swipe, Some(Swipe::Deciding { .. } | Swipe::Workspaces { .. } | Swipe::Overview { .. }))
     }
 
     /// Whether something holds the pointer or the screen that a swipe

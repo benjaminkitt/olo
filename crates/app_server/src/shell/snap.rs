@@ -592,15 +592,24 @@ pub enum NoGuide {
     FullScreen,
     /// The window stays over another: a dialog, Quick Look, an alert.
     Child,
-    /// The window can't be resized (an alert, a panel such as DeskCalc's).
+    /// The window can't be resized (an alert, a panel of one size).
     FixedSize,
+    /// A press or a move is in hand (`press_held`), or a window is being
+    /// moved and has its own guide.
+    Held,
+    /// The app switcher is up, and its keys are held.
+    Switching,
+    /// Preferences is recording a shortcut: the next keys are its.
+    Recording,
+    /// A layer keeps the keyboard while it shows (`keyboard_layer`).
+    Overlay,
     /// A menu of the window's own has the keyboard and keeps it.
     OwnMenu,
-    /// A window is being moved, or a press or a move holds the pointer or
-    /// a finger.
-    Held,
+    /// The window was brought forward and still lacks the keyboard.
+    NoKeyboard,
     /// The window has no display the guide can be shown on (or no frame
-    /// yet, or its display no room for a guide).
+    /// yet, or its display no room for a guide), or Olo Rescue shows its
+    /// own workspace there.
     NoDisplay,
 }
 
@@ -620,8 +629,12 @@ impl NoGuide {
             NoGuide::FullScreen => format!("Window {id} is full screen. Take it out of full screen first."),
             NoGuide::Child => format!("Window {id} is a dialog, alert, or child window, so the guide has no places for it."),
             NoGuide::FixedSize => format!("Window {id} has a fixed size, so the guide has no places for it."),
-            NoGuide::OwnMenu => format!("Window {id} has a menu open, and the menu has the keyboard. Close the menu first."),
             NoGuide::Held => "The pointer or a touch is held by a press or move. Try again once it is released.".into(),
+            NoGuide::Switching => "The app switcher is open. Try again once it closes.".into(),
+            NoGuide::Recording => "A shortcut is being recorded. Try again once recording finishes.".into(),
+            NoGuide::Overlay => "An overlay (such as the Palette) has the keyboard. Close it first.".into(),
+            NoGuide::OwnMenu => format!("Window {id} has a menu open, and the menu has the keyboard. Close the menu first."),
+            NoGuide::NoKeyboard => format!("Window {id} couldn't be given the keyboard, so the guide can't be shown."),
             NoGuide::NoDisplay => format!("Window {id} has no display where the guide can be shown."),
         }
     }
@@ -843,11 +856,20 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// The guide takes the letters typed, so it comes up only on the
     /// window that has the keyboard (`has_keyboard`). A window named that
     /// doesn't have it is brought forward first, as `Request::Activate`
-    /// brings it: whoever asked (the Palette, a menu) is on its way out,
-    /// and the keyboard is the window's before `restore` returns, taken
-    /// from a layer or another surface's menu too. A window's own menu
-    /// keeps the keyboard, and then no guide comes up. Keyboard hints
-    /// showing go first, since they take letters too.
+    /// brings it, when what has the keyboard gives it up: another
+    /// window, another surface's menu, a layer that doesn't keep it.
+    ///
+    /// The request is refused, with nothing brought forward or put away,
+    /// while a press or a move is in hand (`press_held`) and while
+    /// something keeps the keys: the app switcher, a shortcut being
+    /// recorded, a layer that keeps the keyboard while it shows
+    /// (`keyboard_layer`, the Palette's: an agent never takes the
+    /// keyboard from a field a person is typing in), a menu of the
+    /// window's own.
+    ///
+    /// What else takes letters or presses goes as the guide comes: the
+    /// Overview, keyboard hints, a held letter's accents and a shortcut
+    /// waiting for its second key.
     ///
     /// Ok says the guide is up for `window` now, or that this put it
     /// away. Anything else is an Err with why, which a request answers
@@ -868,15 +890,36 @@ impl<B: Backend + 'static> AnvilState<B> {
         if let Some(why) = Self::unplaceable(window) {
             return Err(why);
         }
-        // A window being moved keeps its guide, and a press or a move
-        // that holds the pointer or a finger goes on: nothing comes
-        // forward over either. (A menu's hold of the pointer is neither.
-        // A menu up goes below, or keeps the keyboard; one gone already,
-        // the menu the guide was chosen from, holds the pointer only
-        // until it next moves.)
-        let held = self.pointer.is_grabbed() && !self.menu_holds_pointer();
-        if held || self.snap.as_ref().is_some_and(|s| !s.by_keys) || self.seat.get_touch().is_some_and(|t| t.is_grabbed()) {
+        // A press or a move in hand goes on, and a window being moved
+        // keeps its guide: nothing comes forward over either. (A menu's
+        // hold of the pointer is neither. A menu up goes below, or keeps
+        // the keyboard; one gone already, the menu the guide was chosen
+        // from, holds the pointer only until it next moves.)
+        if self.press_held() || self.snap.as_ref().is_some_and(|s| !s.by_keys) {
             return Err(NoGuide::Held);
+        }
+        // What keeps the keys keeps them, each decided before anything
+        // changes: a window brought forward under a layer that takes
+        // every key has the keyboard only until the next key (the release
+        // of the Return that chose the guide's command in the Palette
+        // took it back, and the guide went with it).
+        if self.twitch.is_some() {
+            return Err(NoGuide::Switching);
+        }
+        if self.keymap.recording() {
+            return Err(NoGuide::Recording);
+        }
+        if self.keyboard_layer().is_some() {
+            return Err(NoGuide::Overlay);
+        }
+        if self.own_menus_up(window) {
+            return Err(NoGuide::OwnMenu);
+        }
+        // Olo Rescue shows its own workspace on every display. A window
+        // of the person's stays where it is (`restore` would bring one
+        // that is put away into Rescue).
+        if self.rescue.is_some() && !self.shows(window) {
+            return Err(NoGuide::NoDisplay);
         }
         // (The Overview steps aside, as for a window an agent or Deskbar
         // chose: it takes the keys the guide leaves.)
@@ -884,12 +927,18 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !self.has_keyboard(window) {
             self.restore(window);
             if !self.has_keyboard(window) {
-                return Err(NoGuide::OwnMenu);
+                return Err(NoGuide::NoKeyboard);
             }
         }
+        // Keyboard hints take letters too, a held letter's accents take
+        // digits and clicks (the wait for a letter still held goes with
+        // the strip), and a shortcut waiting for its second key would
+        // take the first letter typed once the guide has gone.
         if self.hints.active() {
             self.hints.close();
         }
+        self.accents_dismiss();
+        self.chord_let_go();
         let Some(snap) = self.snap_by_keys(window) else { return Err(NoGuide::NoDisplay) };
         tracing::info!(window = window.id(), "drag guide shown by its shortcut");
         self.snap = Some(snap);

@@ -5555,7 +5555,13 @@ it.
   (Deskbar's workspace showing).
 - `cx.close_window()` closes the window `cx` is in, from any of its
   handlers (its own button, key or menu command); `WindowHandle::close`
-  from anywhere else.
+  from anywhere else. `cx.close_window_seen()` closes it too, and returns
+  a receiver that hears once the display server has seen the window go (a
+  round trip answered after its surface was destroyed). A worker waits on
+  it, with a guard, before it asks the server on another connection for
+  something that needs the window gone. The Palette's commands wait so
+  (`sources::perform`); `tests/close_seen.rs` holds a handler open to show
+  that nothing is heard while the window still shows.
 - Keyboard hints: app_server asks by surface (`{"hints":[ids]}`); each
   window answers with its `WindowCx::surface_id()` and what can be picked
   in it. A layer surface's tree carries its namespace (`layer`). Picking
@@ -14124,11 +14130,34 @@ and an agent's `run_shortcut` each name the window the guide is for, and
 all of them go through `snap_ask`, as the key press does. The guide takes
 the letters typed, so it comes up only on the window that has the
 keyboard (`has_keyboard`). A named window that does not have the
-keyboard is brought forward first, as `activate` brings it. The keyboard
-is that window's before the request is answered, even when the Palette's
-layer or another window's menu had it, so a caller neither waits nor asks
-twice. Keyboard hints that are showing go before the guide comes up, and
-the overview steps aside.
+keyboard is brought forward first, as `activate` brings it, when what
+has the keyboard gives it up: another window, another window's menu, or a
+layer that does not keep it.
+
+A request is refused, with nothing brought forward and nothing put away,
+in two kinds of case. In the first, something is held down
+(`press_held`): a button, a window or a tab being dragged, a finger on
+the touch screen (one that has not moved yet holds no device, and
+counts), a pen's tip, a window pressed in the Overview, or a swipe on the
+touchpad that app_server holds. In the second, something keeps the keys:
+the app switcher, Preferences recording a shortcut, a menu of the
+window's own, or a layer that keeps the keyboard while it shows
+(`keyboard_layer`: the Palette, the emoji picker, a screenshot's
+selection). app_server gives every key to such a layer, so a window
+brought forward under it would lose the keyboard at the next key, and its
+guide with it. An agent therefore never takes the keyboard from a field
+a person is typing in.
+
+The Palette asks once its layer has gone. It closes its window with
+`cx.close_window_seen()`, and its worker waits for that answer before it
+sends the request (`sources::perform`). The Return that chose the command
+can then be let go before the request or after it.
+
+What else takes letters or presses goes as the guide comes up: keyboard
+hints, a held letter's accents (`accents_dismiss`), a shortcut waiting
+for its second key (`chord_let_go`) and the Overview, which steps aside.
+A key pressed while hints or the Overview show is theirs, as it is for
+every other shortcut, so the guide's own shortcut does nothing there.
 
 For `show-places`, `run_shortcut` answers `ok` only when the guide is now
 up for that window, or when the request put that window's guide away. In
@@ -14138,9 +14167,14 @@ so that an agent never types a guide's letter into a window:
 - the screen is locked;
 - the window is picture in picture, full screen or of a fixed size, or it
   is a dialog, an alert or another child window;
-- a menu of the window's own is open and keeps the keyboard;
 - a press or a move holds the pointer or a finger;
-- the window has no display where the guide can be shown;
+- the app switcher is open;
+- a shortcut is being recorded;
+- an overlay (such as the Palette) keeps the keyboard;
+- a menu of the window's own is open and keeps the keyboard;
+- the window could not be given the keyboard;
+- the window has no display where the guide can be shown (in Olo Rescue,
+  a window of the person's own workspace);
 - the request names no window and no window has the keyboard.
 
 A person who presses the shortcut in one of those cases sees nothing. An
@@ -14253,9 +14287,11 @@ the guide's shortcut from an agent locking a slot.
 `places_input_tests.rs` presses the shortcut's keys on an in-process
 server and checks that putting the guide away moves nothing and that the
 keys the guide takes reach no window. `places_ask_tests.rs` sends the
-request as the Palette, a menu and an agent send it: with the Palette's
-layer or a menu going before the request and after it, for a window
-behind the one typed into, and in the cases that are refused.
+request as the Palette, a menu and an agent send it: under the Palette's
+layer and after it has gone, with Return let go last; with a menu going
+before the request and after it; for a window behind the one typed into;
+and in each case that is refused, where it checks that the desktop is
+left as it was.
 
 ## Keyboard hints (app_server hints.rs, Preferences ▸ Keyboard ▸ Shortcuts)
 

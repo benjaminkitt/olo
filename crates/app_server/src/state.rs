@@ -206,6 +206,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub pointer_constrained: bool,
     /// Display and input route of each touch screen's active contacts.
     pub(crate) touch_screens: crate::touch_screens::TouchScreens,
+    /// The pens whose tips are down. A pen's tip takes no grab of the
+    /// pointer, so this is the only record of it (`press_held`).
+    pub(crate) pens_down: Vec<smithay::backend::input::TabletToolDescriptor>,
     /// Which way the fingers' scroll goes (natural or not), for clients.
     pub scroll_direction: (smithay::backend::input::AxisRelativeDirection, smithay::backend::input::AxisRelativeDirection),
     /// A finger scroll's stop held back from a Chromium window, and when
@@ -1828,6 +1831,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             touch_hides_pointer: false,
             pointer_constrained: false,
             touch_screens: Default::default(),
+            pens_down: Vec::new(),
             scroll_direction: (smithay::backend::input::AxisRelativeDirection::Identical, smithay::backend::input::AxisRelativeDirection::Identical),
             held_stop: None,
             repoint_queued: false,
