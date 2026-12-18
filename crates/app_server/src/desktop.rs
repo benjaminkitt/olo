@@ -864,6 +864,19 @@ fn keep_brightness(settings: &mut Settings, current: &Settings) {
     }
 }
 
+/// Whether a display's change (ConfigureOutput) is told to every client
+/// as SettingsChanged. A client such as Preferences keeps a whole copy of
+/// the settings and sends all of it back with its next change, so a copy
+/// that never heard of a new scale would put the old one back. A change
+/// of only brightness or SDR's white sends no SettingsChanged.
+/// SetSettings keeps those two from app_server's own copy
+/// (`keep_brightness`), and the HDR white slider sends a change a step,
+/// so each step would send every app that follows the settings a whole
+/// copy of them.
+fn told_to_clients(config: &OutputConfig) -> bool {
+    *config != OutputConfig { brightness: config.brightness, sdr_nits: config.sdr_nits, ..OutputConfig::default() }
+}
+
 /// Older clients omit the sensor choices and Off in SetSettings. Only
 /// ConfigureOutput and the brightness controls change them.
 fn keep_sensor_choices(settings: &mut Settings, current: &Settings) {
@@ -3361,6 +3374,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
+    /// A display's change saved (in Rescue, in the person's own
+    /// settings) and, unless it is only of brightness, told to every
+    /// client (`told_to_clients`).
+    fn display_change_saved(&mut self, config: &OutputConfig) {
+        if told_to_clients(config) {
+            self.settings_changed();
+        } else {
+            save_settings(self.rescue.as_ref().map_or(&self.settings, |r| &r.real));
+        }
+    }
+
     pub fn configure_output(&mut self, name: &str, mut config: OutputConfig) -> Result<(), String> {
         let output = self.space.outputs().chain(self.mirrors.iter()).find(|o| o.name() == name).cloned().ok_or_else(|| format!("no output named {name}"))?;
         let before = self.space.output_geometry(&output);
@@ -3395,7 +3419,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // In Rescue only change the settings to apply on exit.
         if let Some(r) = &mut self.rescue {
             update_entry(r.real.display.config_mut(&display_key(&output), name), &config);
-            save_settings(&r.real);
+            self.display_change_saved(&config);
             self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
             self.tell_usable_areas();
             return Ok(());
@@ -3462,7 +3486,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.follow_sensors();
             // A change of scale alone can end a slide too.
             self.swipe_displays_changed();
-            save_settings(&self.settings);
+            self.display_change_saved(&config);
             self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
             self.tell_usable_areas();
             return Ok(());
@@ -3471,7 +3495,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if let (Some(old), Some(new)) = (before, self.space.output_geometry(&output)) {
             self.keep_neighbours(name, old, new);
         }
-        save_settings(&self.settings);
+        self.display_change_saved(&config);
         self.refit_turned(&output, before);
         // (Its turning or its light may be wanted now, or no longer.)
         self.follow_sensors();
