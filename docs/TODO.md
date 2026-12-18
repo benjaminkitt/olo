@@ -964,20 +964,17 @@ something nobody here has is in "Blocked", with what it waits for.
   the kit's selection and warning colours, where it is stored and
   what older apps and daemons do with it, and what agents read. The
   release waits for it.
-  The plan came at 19:55 UTC and had its go at 19:58 UTC. A project's
-  colour is a small square before the project's name (the location
-  field, its menu rows, Helm's rows and tiles) and a 3 point strip
-  along the top of the project's window and of each Helm tile. Five
-  colours from the kit's person hues: Teal, Blue, Purple, Pink and
-  Brown. The host keeps it in the project's manifest (`accent`), `oa
-  project accent TREE NAME|none` sets it and `oa project list` shows
-  it. The lead's changes: a manifest applied without `accent` leaves
-  the colour and `none` clears it, tested with an older `oa`'s export
-  and an old saved file; the five are measured against the selection's
-  colours too; the host's side is its own commit, first, read twice;
-  `oa project list --json` carries it; and the pictures go on a pin
-  for Ben, saying which colours were left out and why. Order: A1, K5,
-  the colour, A2.
+  The final design uses a 4-point strip under the menu bar and above
+  each Helm tile. A square shows the same colour beside the project
+  name in the location field, its menu and the Helm table and tiles.
+  The choices are Teal, Purple, Pink and None. Blue looked too much
+  like a selection and Brown too much like a warning. The project's
+  host stores the colour. A person or the project's named lead can
+  change it. When a request or manifest omits `accent`, an existing
+  project keeps its colour. A new project has none. Setting `accent`
+  to `none` clears it. The command is
+  `oa project accent TREE teal|purple|pink|none`. The host change
+  comes first, then the app. The pin shows the design.
 - **Armada words a failed save in the system's English (P3).** A
   save that fails shows the system's own text under the alert's
   first line, such as "File exists (os error 17)", in every
