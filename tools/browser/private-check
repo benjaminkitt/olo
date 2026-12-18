@@ -3,24 +3,70 @@
 
 import argparse
 import contextlib
+import ctypes
+import errno
 from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import runpy
 import select
+import shutil
 import signal
+import sqlite3
+import stat
+import tempfile
 import threading
+import time
 
 HERE = Path(__file__).resolve().parent
 helper = runpy.run_path(HERE / "desktop.py")
 site = runpy.run_path(HERE / "fixture-site")
 until = helper["until"]
 MARK = "sextant-canyon-90624"
+# Ends a broken run. No step is timed against it.
+HANG_GUARD = 75
+# The Hub's watcher gives the Hub ten seconds. A watcher that lost up to a
+# second of them at each signal would end the Hub at the tenth signal that
+# cut its sleep. A signal can find the watcher asleep on something else,
+# so the check sends three times as many.
+INTERRUPTIONS = 30
+# pidfd_getfd's number on x86-64 and ARM64, and the flags that make a PID
+# descriptor and a signal sent through it name one thread (Linux 6.9).
+SYS_PIDFD_GETFD = 438
+PIDFD_THREAD, PIDFD_SIGNAL_THREAD = os.O_EXCL, 1
+# The Hub reads each title change as one message. The script reports once
+# 20,000 are queued and goes on, so more arrive while the Hub quits.
+BACKLOG = """<!doctype html><title>Ledger</title>
+<script>
+const previous = document.cookie
+document.cookie = 'kept=ROUND; Path=/kept; SameSite=Strict; Max-Age=86400'
+fetch('/kept/logged', {method: 'POST', body: JSON.stringify(previous)}).then(r => r.text()).then(answer => {
+    if (answer != 'burst')
+        return
+    const channel = new MessageChannel()
+    let sent = 0
+    channel.port1.onmessage = () => {
+        for (let i = 0; i < 500; i++)
+            document.title = 't' + sent++
+        if (sent == 20000)
+            fetch('/kept/after', {credentials: 'omit'})
+        if (sent < 400000)
+            channel.port2.postMessage(0)
+    }
+    channel.port2.postMessage(0)
+})
+</script>"""
 
 
 class Journal(site["Site"]):
     def do_GET(self):
+        if self.path == "/kept/after":
+            self.server.after.set()
+            return self.send(b"")
+        if self.path.startswith("/kept/"):
+            page = BACKLOG.replace("ROUND", self.path.removeprefix("/kept/"))
+            return self.send(page.encode(), headers={"Cache-Control": "no-store"})
         if self.path not in ("/" + MARK, "/regular"):
             return super().do_GET()
         mark = MARK if self.path != "/regular" else "ordinary"
@@ -43,10 +89,149 @@ class Journal(site["Site"]):
             </script>""".encode(), headers={"Cache-Control": "no-store"})
 
     def do_POST(self):
+        if self.path == "/kept/logged":
+            self.server.kept.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.server.logged.set()
+            if not self.server.burst:
+                return self.send(b"")
+            # The page starts its burst when this answer arrives.
+            if not self.server.go.wait(HANG_GUARD):
+                raise TimeoutError("The check never let the page go on")
+            return self.send(b"burst")
         if self.path != "/logged":
             return self.send_error(404)
         self.server.entries.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
         self.send(b"")
+
+
+def force(reason, browser, tree, active, descriptors, send, burst=None, hold=None):
+    """Signal Browser's own processes for one way of ending it.
+
+    TREE and ACTIVE are samples of Browser's process tree from before and after DESCRIPTORS were opened.
+    A process is signalled only if both samples have it. One that ended in between may have left its
+    number to a stranger, and its descriptor would then be the stranger's. Everything done to a
+    process goes through its descriptor, never through its number.
+    """
+    def own(name):
+        process, = [i for i in descriptors if tree[i]["name"] == name]
+        if process not in active:
+            raise RuntimeError(f"{name} quit before the check could signal it")
+        return process
+
+    if any((active[i]["born"], active[i]["parent"]) != (tree[i]["born"], tree[i]["parent"])
+           for i in active.keys() & descriptors.keys()):
+        raise RuntimeError("The process tree changed during cleanup")
+    hub = own("ladybird-hub") if reason in ("backlog", "watcher") else None
+    if reason == "backlog":
+        send(descriptors[hub], signal.SIGSTOP)
+        try:
+            burst()
+        finally:
+            send(descriptors[hub], signal.SIGCONT)
+    if reason in ("adapter", "both", "backlog", "watcher"):
+        adapter = own("olo-browser-eng")
+        if reason == "watcher":
+            hold(hub, adapter)
+        if reason == "both":
+            send(descriptors[browser], signal.SIGSTOP)
+        send(descriptors[adapter], signal.SIGKILL)
+    if reason in ("window", "both"):
+        send(descriptors[browser], signal.SIGKILL)
+
+
+def copy_of(worker, number):
+    """Copy the file that the process named by descriptor WORKER has open as NUMBER.
+
+    Return None if it has none there.
+    """
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    libc.syscall.argtypes = [ctypes.c_long] * 4
+    copy = libc.syscall(SYS_PIDFD_GETFD, worker, number, 0)
+    if copy >= 0:
+        return copy
+    code = ctypes.get_errno()
+    if code == errno.EBADF:
+        return None
+    if code == errno.ESRCH:
+        raise RuntimeError("The engine worker quit before the check could hold its sockets")
+    message = (f"The kernel refused the check a copy of the engine worker's sockets ({os.strerror(code)}). "
+               "The watcher round needs one.")
+    if code == errno.EPERM:
+        message += (" Look at kernel.yama.ptrace_scope. At 1 a process may copy only its descendants' "
+                    "open files, at 2 it needs CAP_SYS_PTRACE, and at 3 no process may.")
+    raise RuntimeError(message)
+
+
+def is_socket(descriptor):
+    return stat.S_ISSOCK(os.fstat(descriptor).st_mode)
+
+
+def keep_open(worker, numbers, kept, copy=copy_of, wanted=is_socket, close=os.close):
+    """Hold copies of the sockets among the open files NUMBERS of the process named by descriptor WORKER.
+
+    KEPT is an exit stack. Each socket's copy is given to it as soon as the check knows what the copy
+    is, so that every way out of the stack closes each copy once, a refused copy or a later failure
+    included. A copy of anything else closes here. The copies come through the descriptor alone,
+    never through the worker's number.
+    """
+    held = 0
+    for number in numbers:
+        found = copy(worker, number)
+        if found is None:
+            continue
+        try:
+            keep = wanted(found)
+        except BaseException:
+            close(found)
+            raise
+        if keep:
+            kept.callback(close, found)
+            held += 1
+        else:
+            close(found)
+    if not held:
+        raise RuntimeError("The engine worker has no socket to hold open")
+
+
+def watcher_of(hub, ended, names, open_thread, close=os.close):
+    """Open a descriptor for the Hub's watcher thread. Return the thread's number and the descriptor.
+
+    The number is read from /proc, and by the time it is opened it can be a stranger's. The
+    descriptor is handed back only if the Hub is still running afterwards. A running Hub's watcher
+    never ends, so the number was the watcher's all along.
+    """
+    threads = [thread for thread, name in names(hub) if name == "UIExitWatcher"]
+    if len(threads) != 1:
+        raise RuntimeError(f"The Hub has {len(threads)} watcher threads. Expected one.")
+    descriptor = open_thread(threads[0])
+    try:
+        if ended():
+            raise RuntimeError("The Hub quit before the check could signal its watcher")
+    except BaseException:
+        close(descriptor)
+        raise
+    return threads[0], descriptor
+
+
+def recorded(path):
+    """A file of /proc, or None once its process or thread has ended."""
+    try:
+        return Path(path).read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+
+
+def sleeping(process, thread):
+    """Whether the thread sleeps with no signal waiting, and how often it has slept. None if it has ended."""
+    text = recorded(f"/proc/{process}/task/{thread}/status")
+    if text is None:
+        return None
+    fields = dict(line.split(":\t", 1) for line in text.splitlines() if ":\t" in line)
+    if fields["State"][0] in "XZ":
+        return None
+    asleep = fields["State"][0] == "S" and not int(fields["SigPnd"], 16)
+    return asleep, int(fields["voluntary_ctxt_switches"])
 
 
 def exercise(desk, server, destination):
@@ -92,35 +277,174 @@ def exercise(desk, server, destination):
                 descriptors[child] = handle
                 stack.callback(os.close, handle)
             active = desk.sample(pid)["tree"]
-            if any((active[i]["born"], active[i]["parent"]) != (tree[i]["born"], tree[i]["parent"])
-                   for i in active.keys() & descriptors.keys()):
-                raise RuntimeError("The process tree changed during cleanup")
-            if reason in ("adapter", "both"):
-                adapter, = [i for i in descriptors if tree[i]["name"] == "olo-browser-eng"]
-                if adapter not in active:
-                    raise RuntimeError("The engine quit early")
-                if reason == "both":
-                    signal.pidfd_send_signal(descriptors[pid], signal.SIGSTOP)
-                signal.pidfd_send_signal(descriptors[adapter], signal.SIGKILL)
-            if reason in ("window", "both"):
-                signal.pidfd_send_signal(descriptors[pid], signal.SIGKILL)
-            else:
+            # The copies of the engine worker's sockets close when this stack does, or sooner.
+            watcher = dict(kept=stack.enter_context(contextlib.ExitStack()))
+
+            def burst():
+                # A stopped Hub reads nothing, so the page's burst waits
+                # in its socket until the Hub goes on.
+                server.go.set()
+                if not server.after.wait(HANG_GUARD):
+                    raise TimeoutError("The page never reported its burst")
+
+            def names(hub):
+                # The Hub's other threads come and go while this reads their names.
+                return [(int(task.name), (recorded(task / "comm") or "").strip())
+                        for task in Path(f"/proc/{hub}/task").iterdir()]
+
+            def hold(hub, adapter):
+                # The Hub quits when its connection to the engine worker closes. Copies of the
+                # worker's sockets keep the connection open once the worker is killed, so only
+                # the watcher can end the Hub until the check closes them. The list of the
+                # worker's open files only says where to look.
+                numbers = sorted(int(entry.name) for entry in Path(f"/proc/{adapter}/fd").iterdir())
+                keep_open(descriptors[adapter], numbers, watcher["kept"])
+                watcher["hub"] = hub
+                watcher["thread"], watcher["handle"] = watcher_of(
+                    hub, lambda: bool(select.select([descriptors[hub]], [], [], 0)[0]), names,
+                    lambda thread: os.pidfd_open(thread, PIDFD_THREAD))
+                stack.callback(os.close, watcher["handle"])
+                # The watcher waits for the engine worker to end. Its ten seconds start
+                # the next time it sleeps.
+                state = sleeping(hub, watcher["thread"])
+                if state is None:
+                    raise RuntimeError("The Hub's watcher ended before the check could signal it")
+                watcher["sleeps"] = state[1]
+
+            def asleep_again(sleeps):
+                """Wait for the watcher to sleep again. Return how often it has slept, or None if it ended."""
+                guard = time.monotonic() + HANG_GUARD
+                settled = None
+                while time.monotonic() < guard:
+                    state = sleeping(watcher["hub"], watcher["thread"])
+                    if state is None:
+                        return None
+                    # After a signal the watcher was seen to sleep for an instant before its timed
+                    # sleep, and a signal sent then cut nothing. Two looks with the same count find
+                    # it settled.
+                    if state[0] and state[1] > sleeps and state[1] == settled:
+                        return state[1]
+                    settled = state[1] if state[0] else None
+                    time.sleep(.001)
+                raise TimeoutError("The Hub's watcher never slept again")
+
+            def interrupt():
+                began = time.monotonic()
+                sleeps, sent = asleep_again(watcher["sleeps"]), 0
+                while sleeps is not None and sent < INTERRUPTIONS:
+                    try:
+                        signal.pidfd_send_signal(
+                            watcher["handle"], signal.SIGCHLD, None, PIDFD_SIGNAL_THREAD)
+                    except ProcessLookupError:
+                        break
+                    sent += 1
+                    sleeps = asleep_again(sleeps)
+                if sleeps is None or sent < INTERRUPTIONS:
+                    raise RuntimeError(
+                        f"The Hub ended at signal {sent} of {INTERRUPTIONS} to its watcher, "
+                        f"{time.monotonic() - began:.1f} s after its engine worker was killed. "
+                        "The check held its connection open, so only the watcher could end it. "
+                        "The watcher has to wait its whole ten seconds however many signals it handles.")
+
+            force(reason, pid, tree, active, descriptors, signal.pidfd_send_signal, burst, hold)
+            forced = time.monotonic()
+            if reason == "watcher":
+                interrupt()
+                # The Hub now reads the end of its connection and quits like any other.
+                watcher["kept"].close()
+            if reason not in ("window", "both"):
                 assert desk.ipc("close", id=desk.window()["id"])["type"] == "ok"
             pending = set(descriptors.values())
+            hubs = {descriptors[i] for i in descriptors if tree[i]["name"] == "ladybird-hub"}
+            hub_lasted = None
             while pending:
-                ready = select.select(list(pending), [], [], 15)[0]
+                ready = select.select(list(pending), [], [], HANG_GUARD)[0]
                 if not ready:
                     alive = [tree[i]["name"] for i, fd in descriptors.items() if fd in pending]
                     raise RuntimeError(f"{reason} left {alive} running with {len(desk.windows())} windows")
+                if hubs.intersection(ready):
+                    hub_lasted = time.monotonic() - forced
                 pending.difference_update(ready)
         until(lambda: not desk.windows())
         log = desk.directory / "olo-browser.log"
         if log.exists() and MARK.encode() in log.read_bytes():
             raise RuntimeError("The private page was logged")
+        return hub_lasted
 
     def remains():
         return [p.relative_to(runtime) for p in runtime.rglob("OloProfile")]
 
+    def keep(burst):
+        """Open a page that sets this round's cookie, and return Browser's PID."""
+        server.burst = burst
+        server.logged.clear()
+        server.go.clear()
+        server.after.clear()
+        prior = len(server.kept)
+        desk.command("run", binary, f"{origin}/kept/{prior + 1}")
+        pid = until(desk.window, 25)["pid"]
+        if not Path(f"/proc/{pid}/exe").samefile(binary):
+            raise RuntimeError("The display launched another Browser")
+        if not server.logged.wait(HANG_GUARD):
+            raise TimeoutError("The page never reported its cookie")
+        expected = f"kept={prior}" if prior else ""
+        if server.kept[prior] != expected:
+            raise RuntimeError(
+                f"Start {prior + 1} read {server.kept[prior]!r} from the cookie jar. Expected {expected!r}.")
+        return pid
+
+    data = desk.directory / "home/.local/share/olo/Browser/Profile/data"
+
+    def stored():
+        with tempfile.TemporaryDirectory(dir=destination) as copy:
+            for file in ("Ladybird.db", "Ladybird.db-wal"):
+                if (data / file).exists():
+                    shutil.copyfile(data / file, Path(copy, file))
+            with contextlib.closing(sqlite3.connect(Path(copy, "Ladybird.db"))) as database:
+                query = "SELECT name, value, persistent FROM Cookies WHERE path = '/kept'"
+                return database.execute(query).fetchall()
+
+    # The Hub saved cookies two seconds after a change, or when its jar was
+    # destroyed. A message still queued when the Hub quit kept the jar alive,
+    # so a cookie set in the last two seconds was lost. Each round sets one
+    # and ends the engine worker while the Hub has a backlog to read.
+    # A pass is not proof. A Hub without the fix passes a round when it
+    # happens to have nothing queued as it quits. None of the 60 rounds
+    # measured on 2026-12-17 passed that way, and there are two rounds.
+    # The check never fails falsely: a Hub that saves as it quits keeps
+    # the cookie whatever is queued.
+    # The queued message also kept the profile's database open, so the Hub
+    # quit without closing it and left its write-ahead log. A Hub that
+    # frees what is queued closes the database, which removes the log.
+    #
+    # The third round is for the Hub's watcher thread, which ends a Hub
+    # that is still there ten seconds after its engine worker. A signal
+    # ends the watcher's sleep early, and it once counted the time left
+    # in whole seconds, so each signal could take a second off. The
+    # round keeps the Hub's connection to its engine worker open after
+    # the worker is killed, so that only the watcher can end the Hub,
+    # and sends the watcher more signals than it has seconds. The Hub
+    # has to be there after the last one. The round counts signals and
+    # never measures the ten seconds. It can fail falsely only on a
+    # host that needs more than ten seconds to deliver them.
+    for round, reason in ((1, "backlog"), (2, "backlog"), (3, "watcher")):
+        hub_lasted = end(keep(reason == "backlog"), reason)
+        if stored() != [("kept", str(round), 1)]:
+            raise RuntimeError(f"Browser lost the cookie of round {round}, set as its engine worker ended")
+        if (data / "Ladybird.db-wal").exists():
+            # The time is for the reader and decides nothing. A Hub that is still quitting after
+            # ten seconds is ended by its watcher, which happens when the host's disk stalls.
+            raise RuntimeError(
+                f"The Hub quit in round {round} without closing the profile's database, {hub_lasted:.1f} s "
+                "after its engine worker was killed. Its watcher ends it at ten seconds. A time near ten "
+                "means that the Hub was still quitting and this host was too slow for the round.")
+        if reason == "watcher":
+            print(f"Round {round}: the Hub's watcher kept its time through {INTERRUPTIONS} signals, "
+                  "and the Hub closed the database.", flush=True)
+        else:
+            print(f"Round {round} kept a cookie set as the engine worker ended, and closed the database.",
+                  flush=True)
+    end(keep(False), "close")
     end(start(False, ""), "close")
     for reason in ["close", "window", "adapter", "both"]:
         pid = start(True, "")
@@ -153,6 +477,8 @@ def main():
     args.destination.mkdir(parents=True, exist_ok=False)
     with ThreadingHTTPServer(("127.0.0.1", 0), Journal) as server:
         server.entries = []
+        server.kept = []
+        server.logged, server.go, server.after = threading.Event(), threading.Event(), threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with helper["private"]() as desk:

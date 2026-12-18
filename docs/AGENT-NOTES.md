@@ -6223,6 +6223,99 @@ their host's"):
   match. With 250 ms, one of two Creates at once failed with
   `WouldBlock` on this host while twelve builds ran, because a Create
   holds the lock across several syncs to disk.
+- **The Hub never frees what its event loop left queued.** Ladybird
+  deletes a thread's event queue from a pthread key destructor
+  (`Libraries/LibCore/ThreadEventQueue.cpp`), and that doesn't run for
+  the main thread when `main` returns. A call queued with
+  `deferred_invoke` in the loop's last pass is never run and never
+  freed. `EventReceiver::deferred_invoke` puts a strong reference to
+  its receiver in the call, so the receiver and everything it holds
+  outlive `Application::~Application`. That lost a cookie set in the
+  last two seconds before the last window closed (issue #56,
+  2026-12-17): a queued `ConnectionBase::handle_messages` kept the
+  renderer's connection, which kept the session, its cookie jar and
+  the open database. Patch 0017 saves at the start of `~Application`
+  and patch 0018 frees the queue there. To force it, stop the Hub
+  with SIGSTOP while a page changes its title in a loop, let 20,000
+  messages wait, then send SIGCONT and kill the engine worker
+  (`tools/browser/private-check`, the `backlog` reason). On a Hub
+  without the patches every such round lost the cookie and left
+  `Ladybird.db-wal` behind.
+- **A signal can cut the Hub's last ten seconds short.** The Hub's
+  `UIExitWatcher` thread (`Services/Hub/main.cpp`) waits for the engine
+  worker to exit, sleeps 10 s and ends the Hub with status 1. `sleep()`
+  returns early when its thread handles a signal, and the Hub handles
+  the SIGCHLD of each helper that ends as it quits. The Hub then ended
+  in the middle of its quit, with the profile's database still open.
+  The kernel gives a process's signal to the main thread unless a
+  debugger has stopped that thread, or it is off the processor with
+  another signal waiting. So it was rare outside gdb: 1 of 14 traced
+  quits, none of 170 untraced. Patch 0019 sets one deadline on the
+  monotonic clock and sleeps again until it has come. Sleeping again
+  for the seconds `sleep()` returns is not enough, because glibc drops
+  the fraction: each signal took up to a second off, and ten signals
+  within 20 ms ended a Hub whose main thread was held. The third round
+  of [the private check](../tools/browser/private-check) keeps the
+  Hub's connection open, so that it does not quit by itself, and sends
+  the watcher 30 signals. To see the first fault on a
+  Hub without the patch, attach gdb, break on
+  `WebView::Application::~Application`, select the `UIExitWatcher`
+  thread and run `queue-signal SIGCHLD`: the Hub exits with status 1
+  from `Core::Process::terminate_immediately`.
+- **A stalled disk can end the Hub before it has closed the database.**
+  The watcher's ten seconds also bound a Hub that quits in the normal
+  way. On 2026-12-18, with up to six private checks at once and a load
+  near 100 on this host, 28 of 333 forced quits took over a second and
+  the longest took 7.9 s. The main thread was in `fsync` (system call
+  74, state D) in 27 of 34 samples of the slow ones. One check failed
+  that night with `Ladybird.db-wal` left and the cookie kept. The
+  private check prints the Hub's time with that failure. Near ten
+  seconds, look at the host (`/proc/pressure/io`, other builds) before
+  the Hub. The run before that one found `olo-browser` still there
+  15 s after its window had gone. What it waited for was not caught
+  in 112 later runs. The check now waits for exits with its 75 s
+  guard, which is not a limit on how long an exit may take.
+- **A test acts on a process through its PID descriptor, never
+  through its number.** A number read a moment ago can be another
+  agent's process by the time it is used. `kill` and `ptrace` take
+  only a number, so a check on this host uses neither on a process it
+  did not start. The private check's third round first stopped the
+  Hub's main thread with `ptrace`, and code review sent it back
+  (2026-12-18). Open the descriptor (`pidfd_open`), sample the process
+  tree before and after, and act only on what both samples hold, with
+  `pidfd_send_signal`. To keep a program from quitting when its peer
+  is killed, copy the peer's sockets first with `pidfd_getfd(PIDFD,
+  N)` (Linux 5.6). The connection stays open until the test closes
+  the copies. The kernel asks the same right for a copy as for
+  tracing, so `kernel.yama.ptrace_scope` limits it: to a process's
+  descendants at 1, to `CAP_SYS_PTRACE` at 2 and to nobody at 3. A
+  descriptor from `pidfd_open(TID, PIDFD_THREAD)` with
+  `pidfd_send_signal(…, PIDFD_SIGNAL_THREAD)` sends a signal to one
+  thread (Linux 6.9). That descriptor is opened from a number too.
+  Check through the process's own descriptor that the process still
+  runs after the open. This proves the thread only if it never ends
+  before its process does. `voluntary_ctxt_switches` in
+  `/proc/PID/task/TID/status` rises each time the thread goes to
+  sleep, which tells a test that the thread has handled a signal and
+  sleeps again. Look twice, because a thread can sleep for an instant
+  before it is back in its long sleep, and a signal sent then cuts
+  nothing. With one look the old Hub ended at signal 10, 10, 10, 12,
+  12 and 15. With two it ended at signal 10 in 16 of 16 runs.
+- **gdb reads a staged Hub with the native Hub's names.** The staged
+  `libexec/ladybird-hub` is stripped, but its code is byte for byte
+  the code of `Build/olo/libexec/ladybird-hub`, at the same addresses.
+  `gdb -nx -batch -x SCRIPT Build/olo/libexec/ladybird-hub PID` names
+  the functions of a test desktop's Hub. The native build has function
+  names and no line numbers. To hold a traced Hub from a test, send
+  it a signal gdb stops on and doesn't pass (`handle SIGUSR2 stop
+  print nopass`, sent with `pidfd_send_signal`) and let the gdb script
+  go on when the test says so.
+- **Compare a staged Hub with a staged Hub.**
+  `tools/browser/stage-engine` strips each binary and sets its run
+  path, so the file in a set never has the hash of the one in
+  `Build/olo`. The native link and the staging are both reproducible
+  to the byte: the same sources gave the same `libexec/ladybird-hub`
+  in two sets staged hours apart.
 - **`olo_kit::store::save` writes on a thread of its own.** A program
   that returns from `main` without going through `olo_kit::run`
   (a `--check` or `--list` subcommand) loses what it saved unless it

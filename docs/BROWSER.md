@@ -284,6 +284,69 @@ as it moves the page into a horizontal third and back. A long site
 name can push the buttons below the first screen. The heading must
 still be visible, and Return must retry the request.
 
+### Check a cookie set as Browser closes
+
+```sh
+/usr/bin/python3 -I tools/browser/private-check "$TMPDIR/private"
+```
+
+The Hub writes a changed cookie to the profile's database two seconds
+after the change, and again as it quits. Among its other steps, this
+check opens a page that sets a cookie and then changes its title
+400,000 times, which sends the Hub a message each time. The check
+stops the Hub until 20,000 of them are waiting, lets it go on and ends
+the engine worker, so the Hub quits with messages unread. After Browser
+has gone, the cookie must be in `Ladybird.db`, no `Ladybird.db-wal` may
+be left beside it, and the next start must read the cookie back.
+
+The check does this twice, because a pass is not proof. A Hub that
+doesn't save as it quits passes a round when it happens to have
+nothing queued at that moment. None of the 60 rounds measured on
+2026-12-17 passed that way.
+
+A Hub that saves and closes the database as it quits can fail a round
+in one case. Its watcher ends it ten seconds after the engine worker,
+and on a host whose disk stalls the Hub can still be closing the
+database then. The cookie is kept and `Ladybird.db-wal` is left. The
+check's message gives the time from the engine worker's end to the
+Hub's. A time near ten seconds is that case, and a short one is a Hub
+that quit without closing the database. On 2026-12-18, at a load near
+100, the middle time of 333 forced quits was 0.29 s. Twenty-eight took
+over a second and the longest took 7.9 s. The Hub's main thread was
+in `fsync` in 27 of 34 samples taken of the slow ones. One whole
+check of the 142 run that night reported the database open.
+
+A third round is for the Hub's watcher thread, which ends a Hub that
+is still running ten seconds after its engine worker. The Hub quits by
+itself when its connection to the engine worker closes. The check
+copies the worker's sockets through the worker's PID descriptor
+(`pidfd_getfd`), so the connection stays open after the worker is
+killed and only the watcher can end the Hub. The check kills the
+engine worker and sends the watcher 30 signals, each after the watcher
+has gone back to sleep. The Hub must still be running after the last
+one. The check then closes its copies. The Hub reads the end of its
+connection and quits, and the check looks for the cookie and the
+closed database as in the other rounds. A watcher that counted the
+time left in whole seconds lost up to a second at each signal and
+ended the Hub at the tenth. The round counts signals and never
+measures the ten seconds. It needs Linux 6.9 to signal one thread. If
+the kernel refuses the copies, the round fails before it kills
+anything. When the refusal is "Operation not permitted", look at
+`kernel.yama.ptrace_scope`. At 1 a process may copy only its
+descendants' open files, at 2 it needs `CAP_SYS_PTRACE`, and at 3 no
+process may.
+
+The check signals a process only when two samples of Browser's process
+tree both hold it, and it acts on a process only through a PID
+descriptor, never through its number.
+`tools/tests/test_browser_private_check.py` tests those rules, and
+that each socket copy closes once on every way out of the round. It
+touches no process:
+
+```sh
+/usr/bin/python3 -m unittest tools/tests/test_browser_private_check.py
+```
+
 ### Sign in with Passwords
 
 Focus a username or password field. Browser shows matching logins below

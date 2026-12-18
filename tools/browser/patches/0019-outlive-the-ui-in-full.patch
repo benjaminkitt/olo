@@ -1,0 +1,27 @@
+diff --git a/Services/Hub/main.cpp b/Services/Hub/main.cpp
+index 2715d4024f278982902e4f3823baa766d86ddf0e..055ffa7fb5f76266b231525e5da152bbd792ca30 100644
+--- a/Services/Hub/main.cpp
++++ b/Services/Hub/main.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+
++#include <AK/Time.h>
+ #include <Hub/Application.h>
+ #include <Hub/ConnectionFromUI.h>
+ #include <Hub/Proxies.h>
+@@ -95,7 +96,13 @@ static void end_with_ui_process([[maybe_unused]] Main::Arguments const& argument
+
+     auto watcher = Threading::Thread::construct("UIExitWatcher"sv, [pid = *ui_pid]() -> intptr_t {
+         wait_for_process_to_exit(pid);
+-        sleep(seconds_to_outlive_the_ui);
++        // NB: A signal that this thread handles ends its sleep early. The Hub's helpers end as it quits and each sends
++        //     it one. Sleep again until the time itself has come, so that the Hub gets all of it.
++        auto time_to_end = MonotonicTime::now() + AK::Duration::from_seconds(seconds_to_outlive_the_ui);
++        for (auto now = MonotonicTime::now(); now < time_to_end; now = MonotonicTime::now()) {
++            auto time_left = (time_to_end - now).to_timespec();
++            (void)nanosleep(&time_left, nullptr);
++        }
+         // NB: Nothing is logged here, as a Hub that is stuck writing to its output would keep us from ending it.
+         Core::Process::terminate_immediately(1);
+     });

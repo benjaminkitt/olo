@@ -1,0 +1,54 @@
+diff --git a/Libraries/LibCore/ThreadEventQueue.cpp b/Libraries/LibCore/ThreadEventQueue.cpp
+index 61506f2ea6ce93df6b4fee4443e0224472578bf7..9ec7671f7859f1abe959b2b58f42d79a5eb22963 100644
+--- a/Libraries/LibCore/ThreadEventQueue.cpp
++++ b/Libraries/LibCore/ThreadEventQueue.cpp
+@@ -129,6 +129,11 @@ ThreadEventQueue::ThreadEventQueue()
+ }
+
+ ThreadEventQueue::~ThreadEventQueue()
++{
++    discard_queued_events();
++}
++
++void ThreadEventQueue::discard_queued_events()
+ {
+     // An event may post another to this queue as it is freed, so the queue empties until nothing is left.
+     while (true) {
+diff --git a/Libraries/LibCore/ThreadEventQueue.h b/Libraries/LibCore/ThreadEventQueue.h
+index 2e80148fd93e58356ad539eff7c8a05c014332e8..c93a3a5836fb87476caff951e3f8c13bae69ef6d 100644
+--- a/Libraries/LibCore/ThreadEventQueue.h
++++ b/Libraries/LibCore/ThreadEventQueue.h
+@@ -36,6 +36,10 @@ public:
+     // Process all queued events. Returns the number of events that were processed.
+     size_t process();
+
++    // Frees the queued events without running them. A program calls this after its event loop has stopped, so that an
++    // object kept alive only by a queued call is destroyed while the state it uses still exists.
++    void discard_queued_events();
++
+     // Posts an event to the event queue.
+     void post_event(EventReceiver*, Core::Event::Type);
+
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index 9154a9107c8d949d16bbe5069ab72c8ec451986f..3ba6bf34455423de658d3633287711f99164ed1f 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -21,6 +21,7 @@
+ #include <LibCore/StandardPaths.h>
+ #include <LibCore/StatsLog.h>
+ #include <LibCore/System.h>
++#include <LibCore/ThreadEventQueue.h>
+ #include <LibCore/TimeZoneWatcher.h>
+ #include <LibCore/Timer.h>
+ #include <LibDatabase/Database.h>
+@@ -286,6 +287,10 @@ Application::~Application()
+     // Connection die() handlers use the process manager, so destroy the processes while it is still reachable.
+     if (m_process_manager)
+         m_process_manager->remove_all_processes();
++    // The event loop has stopped, so nothing queued will run. A queued call can hold the last reference to a content
++    // process's connection, which holds the session. Free it here, where the other connections were just destroyed and
++    // the process manager and the profile still exist, so that the session closes its database with the application.
++    Core::ThreadEventQueue::current().discard_queued_events();
+     m_process_manager = nullptr;
+ #if !defined(AK_OS_LINUX)
+     m_browser_process = nullptr;
