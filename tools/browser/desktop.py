@@ -212,6 +212,11 @@ class Desktop:
         until(lambda: self.measure["ask"](window["pid"], {"window_picture": window["surface"]}).get("ready"))
         return window
 
+    def acted(self, window=None):
+        """Wait for Browser to take the input sent so far and draw what it changed."""
+        self.ask(tree_after_input=True)
+        return self.drawn(window)
+
     def still(self, path, *, window=None):
         self.shot(path, window=self.drawn(window))
 

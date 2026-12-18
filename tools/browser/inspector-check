@@ -50,6 +50,7 @@ def exercise(desk, base, dest):
     desk.point(138, 158)
     capture("css")
     desk.point(204, 56)
+    desk.acted()  # Console's field has the keyboard once Browser has drawn it.
     desk.command("type", "document.title='Inspector test'")
     desk.key(28)
     until(lambda: any(w["id"] == page["id"] and w["title"].startswith("Inspector test ·") for w in desk.windows()))

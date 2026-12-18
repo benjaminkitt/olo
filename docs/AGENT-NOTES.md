@@ -94,6 +94,20 @@ Each note: what to do, then why (what happened), then how to apply it.
   and Fill Code share a position. The kit treats a quick second press
   at the same spot as a double-click on Get Code. Wait for the new
   label and move the pointer to it.
+- **Wait for Web Inspector to take its place before clicking in it.**
+  The Inspector opens at 820 × 538 and then takes the page's size in
+  the page's group. `list_windows` clears `settling` for an instant
+  at the first size and sets it again. A click or a key sent in
+  between is lost. [The error check](../tools/browser/error-check)
+  waits until the Inspector is in front with the page's own content
+  area. Its click on Console then moves the keyboard to a field that
+  Browser has not drawn yet, and keys typed straight after the click
+  are lost: at a load of 120 a line arrived without its first 77
+  characters. `Desktop.acted()` in the desktop driver asks for
+  `tree_after_input`, then the picture, before the check types. On
+  2026-12-17, at loads of 95 to 125, the check failed in 11 of 19
+  runs without these waits, in 2 of 20 with the first alone and in
+  none of 24 with both.
 - **Check the first database query during a Browser update.** If the
   old Hub is still closing its database, even the journal mode query
   can return `database is locked`. The browsing database needs its

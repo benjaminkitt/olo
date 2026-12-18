@@ -24,12 +24,22 @@ def measure(desk, tile, *, wrapped=False):
     page = layout["arrange"](desk, layout["TILES"][tile])
 
     def inspector():
-        return next((w for w in desk.windows() if w["title"] == "Web Inspector" and desk.mapped(w)), None)
+        return next((w for w in desk.windows() if w["title"] == "Web Inspector"), None)
+
+    def placed():
+        # The Inspector opens at a size of its own and then takes the page's place in its group.
+        # A click or a key sent before it has that place is lost.
+        window = desk.mapped(desk.window())
+        if window and window["title"] == "Web Inspector" and window["content"] == page["content"]:
+            return window
 
     # Read the generated document itself. The Inspector drops its heading in a short tile.
     desk.key(88)
-    panel = desk.drawn(until(inspector))
+    panel = desk.drawn(until(placed))
     desk.point(204, 28 if panel["content"]["height"] <= 350 else 56)
+    # The click chooses Console, whose field takes the keyboard when Browser next draws.
+    # Keys sent before then are lost.
+    desk.acted(panel)
     desk.type_ascii(
         f"document.title='{tile} '+[scrollY,document.documentElement.scrollHeight,document.documentElement.clientHeight,"
         "document.activeElement.tagName,...['h1','p','summary','button'].flatMap(s=>{"
