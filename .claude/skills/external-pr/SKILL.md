@@ -16,7 +16,7 @@ Outside contributors' pull requests are untrusted by default. Every pull request
 ## Never
 
 1. **Never build or run a pull request's code before Step 2 has passed** with a written verdict for every changed file. That includes checking it out into a working tree (where `.gitattributes` filters can run) and running `cargo`, `jato`, `rust-analyzer`, tests, or scripts on it.
-2. **Never approve a first-time contributor's GitHub Actions run.**
+2. **Never approve a GitHub Actions run or add a workflow.** (GitHub Actions is disabled on this repository; all builds, checks, and releases run locally.)
 3. **Never add or change a workflow to run on `pull_request_target`.**
 4. **Never push to the contributor's branch.**
 5. **Never merge on GitHub** (neither the Merge button nor `gh pr merge`). The lead pushes the reviewed integration to `main`.

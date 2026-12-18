@@ -17157,25 +17157,19 @@ spaces when another filter changes. Four tests, each failing on main
     width (three ships a row). Left out in rows; and in the top-down chart
     a caption sits on a halo of the water, so a tie passing behind it is
     cut there.
-  - [ ] **There is no macOS client, and the release's workflow fails on
-    every release.** `.github/workflows/agent-armada-release.yml` ran for
-    `v2026.12.05` and failed in both jobs, exactly as it had for the two
-    releases before this work (2026-12-04, as "Agent Factory"): the
-    Linux job has no `ld` for the linker the tree asks for (`collect2:
-    fatal error: cannot find 'ld'`, on the first build scripts), and the
-    macOS job stops on Linux's own calls in a crate the client links
-    (`libc::sched_setscheduler`, `SCHED_BATCH`, `SCHED_IDLE`,
-    `SCHED_RESET_ON_FORK`, `RLIMIT_RTTIME`, `MCL_ONFAULT`), before it ever
-    reaches the screen pane (Linux's own too: `pidfd`, `/proc`). So
-    `olo-armada-macos-arm64` has never been in a release, and the README,
-    the home page, `index.md`, `llms.txt`, the guide and the skill offered
-    it (a download that answered 404) and said the app ran there: all of
-    that is taken out (2026-12-05), Linux only until a build exists. The
-    Linux files are in every release without the workflow
-    (`tools/publish-release.sh` makes the AppImage, the daemon and `oa`).
-    To decide (Ben): a macOS client is wanted, in which case the calls
-    above and the screen pane are gated for it and the job mended; or
-    the workflow goes. Its Linux job can go either way.
+  - [ ] **There is no macOS client.** The old GitHub Actions workflow
+    (`.github/workflows/agent-armada-release.yml`) had never passed: its
+    Linux job failed on missing `ld`, and its macOS job stopped on
+    Linux-only calls in a linked crate (`libc::sched_setscheduler`,
+    `SCHED_BATCH`, `SCHED_IDLE`, `SCHED_RESET_ON_FORK`, `RLIMIT_RTTIME`,
+    `MCL_ONFAULT`) before reaching the Linux-only screen pane (`pidfd`,
+    `/proc`). All references to a macOS download were removed on
+    2026-12-05. On 2026-12-18 Ben disabled GitHub Actions for the
+    repository and asked to remove the workflow and run everything
+    needed locally in `tools/publish-release.sh`, which already builds,
+    checks and uploads the AppImage, daemon and `oa` binaries for Linux.
+    Left open only for whether a macOS client is wanted later (which
+    would need those Linux-only calls and the screen pane gated).
   - [ ] **The new words aren't in the catalogs.** `tools/dev/words gather
     --no-lints` lists 631 words no catalog has (Armada's new tabs among
     them, and other apps' from before), and each of the twelve languages

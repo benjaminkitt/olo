@@ -45350,9 +45350,10 @@ touching it:
   keeps the 2.39 floor in one place, runs inside
   `tools/package-armada-appimage.sh` before packing (exiting 3 with each
   offending symbol), and `tools/release.sh` stops the release on exit 3.
-  There is no macOS client: the workflow
-  that should build one (`.github/workflows/agent-armada-release.yml`)
-  has never passed (docs/TODO.md, AF-REAL).
+  There is no macOS client: releases are built and published locally
+  on Linux through `tools/publish-release.sh`, and GitHub Actions is
+  disabled with its old workflow removed (2026-12-18; docs/TODO.md,
+  AF-REAL).
 
 ### Projects (ARMADA-HOST-12, 2026-12-08)
 
@@ -54108,7 +54109,7 @@ its end held 20 s), with nothing it started running and its folder gone
 Popen's wait: called from its handler while its own main wait held
 Popen's lock, it waited for good, 2026-12-09.)
 
-The macOS client (`.github/workflows/agent-armada-release.yml`) has not
-been built since the app took on the shared screen pane, which is
-Linux's own (`pidfd`, `/proc`): it is to be gated there before a release
-says it has one (TODO, AF-REAL).
+The macOS client has not been built since the app took on the shared
+screen pane, which is Linux's own (`pidfd`, `/proc`): it is to be gated
+there before a release says it has one (TODO, AF-REAL; GitHub Actions
+was disabled and its workflow removed on 2026-12-18).
