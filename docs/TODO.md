@@ -20461,24 +20461,24 @@ spaces when another filter changes. Four tests, each failing on main
   Check every other app for content kept in attributes. Show Ben
   what would be lost and what each app could use instead on an
   Agent Pin. Wait for his choice on those other apps.
-- **Google setup opens Olo Passwords with 1Password selected (from issue
-  #131, high priority).** In a private test home with no accounts, Add
-  Account in Preferences ▸ Integrations ▸ Google opened Olo Passwords
-  before the person could choose Set Up by Hand. The reporter saw an
-  unlock request. In `apps/preferences/src/google.rs` the button starts
-  the agent path at line 643. Its worker asks `google_logins` for a list
-  at line 224. That starts Olo Passwords
-  (`crates/google/src/setup.rs:41-68`). Give the person a choice before
-  asking either manager for anything. Test both settings in private
-  homes, including manual setup with neither manager running. Accepted
-  on 2026-12-18 for the bugs lane after the release blockers. Check the
-  other reports separately in Browser, Chrome, Agent Screens, Rex,
-  Armada, DiskBackup, Weather, Tracker and at sign-in. Pull request #86
-  covered Weather's references to existing keys. The wider choices go to
-  Ben with pictures from design-tp2. What does the setting govern, where
-  do new keys go and how does a feature say it needs a manager the
-  person did not choose? Keep earlier items accessible. Leave the issue
-  open for this work.
+- **1Password support across all Olo features and Google setup fix
+  (issue #131, medium priority, after the upcoming release).** On
+  2026-12-18 Ben approved the settled design for all five remaining
+  features with 1Password and scheduled the work at medium priority
+  after the upcoming release: PM1 chosen manager only (Olo never opens
+  the unselected manager), PM2 save new app keys in the chosen manager
+  (keeping earlier items accessible with an option to copy them over),
+  and PK1 Option A (store passkeys created by Olo in 1Password). In a
+  private test home with no accounts, Add Account in Preferences ▸
+  Integrations ▸ Google opened Olo Passwords before Set Up by Hand
+  (`apps/preferences/src/google.rs:643,224`,
+  `crates/google/src/setup.rs:41-68`); give the person a choice before
+  asking either manager for anything. Build the 1Password keychain
+  service, Preferences ▸ Security ▸ Password Manager UI, Browser and
+  Chrome filling/saving/passkeys, Agent Screen item sharing, remote-host
+  SSH keys, and `op` in Rex in stages after the release ships, tested in
+  private homes with a fake 1Password desktop socket. Leave issue #131
+  open until this work lands.
 - **Armada can upload a picture that was never pasted (P1).**
   When the clipboard offers a picture alone, `paste_item` reads it
   and finds no text. Then `read_clipboard` reads the clipboard again.
