@@ -450,12 +450,16 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             let mut cached = states.cached_state.get::<LayerSurfaceCachedState>();
             let c = cached.current();
             let exclusive = shown && c.keyboard_interactivity == KeyboardInteractivity::Exclusive && matches!(c.layer, Layer::Top | Layer::Overlay);
-            let (was, was_exclusive) = states.data_map.get_or_insert(|| LayerShown(std::cell::Cell::new((false, false)))).0.replace((shown, exclusive));
-            (shown && !was, exclusive && !was_exclusive, was_exclusive && c.keyboard_interactivity == KeyboardInteractivity::None)
+            // (Shown and taking the keyboard as it comes or on a click.)
+            let wants = shown && c.keyboard_interactivity != KeyboardInteractivity::None;
+            let (was, was_exclusive, wanted) = states.data_map.get_or_insert(|| LayerShown(std::cell::Cell::new((false, false, false)))).0.replace((shown, exclusive, wants));
+            (shown && !was, exclusive && !was_exclusive, wanted && !wants)
         });
         // A layer that had the keyboard and wants it no more gives it
-        // back to the window in front without unmapping: Deskbar once it
-        // has taken Escape for a drag, or any other layer that took the
+        // back to the window in front: made None, from Exclusive or from
+        // OnDemand, or hidden by a commit with no buffer. Deskbar does so
+        // once it has taken Escape for a drag, Notifications' banners once
+        // no card has a reply field, and any other layer that took the
         // keyboard for a while. A menu may already have taken it.
         if released
             && !crate::rescue::active()
@@ -792,9 +796,10 @@ fn keep_on_screen(space: &mut Space<WindowElement>, surface: &WlSurface, window:
     }
 }
 
-/// Whether a layer surface had a buffer at its last commit, and whether
-/// it then asked for the keyboard (`focus_shown_layer`).
-struct LayerShown(std::cell::Cell<(bool, bool)>);
+/// Whether a layer surface had a buffer at its last commit, whether it
+/// then asked for the keyboard as it came, and whether it took the
+/// keyboard at all, as it came or on a click (`focus_shown_layer`).
+struct LayerShown(std::cell::Cell<(bool, bool, bool)>);
 
 /// Whether a window whose app gives it these least and most sizes is of
 /// one size both ways (an alert; a most of 0 is none), so can't be

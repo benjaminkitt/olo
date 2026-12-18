@@ -2098,7 +2098,10 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   or read the clipboard at once). A layer already shown that is made
   `Exclusive` (`WindowCx::set_layer_keyboard`) has the keyboard from
   that commit too, as the login screen's window does when its panel
-  moves there. A click on a top or overlay layer that is `None`
+  moves there. A layer that has the keyboard and is made `None`, or
+  hides, gives it back to the window in front (Notifications' banners,
+  once no card has a reply field); made `OnDemand`, it keeps it. A
+  click on a top or overlay layer that is `None`
   (Deskbar) leaves the keyboard where it was, never going through to
   what is under it; a menu of its closing hands the keyboard back to
   what had it as the menu opened.
