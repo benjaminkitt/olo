@@ -33,7 +33,7 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
         _ => panic!("no daemon status"),
     };
     let offline = status()[0].line();
-    assert!(offline.contains("Restart the pool host"));
+    assert!(offline.contains("cannot confirm ownership") && offline.contains("Restart it"), "{offline}");
     assert_eq!(activity().iter().filter(|i| i.line == offline).count(), 1, "a new project missed an existing hold");
     let host = UnixListener::bind(&socket).unwrap();
     let answer = Arc::new(Mutex::new(json!({})));
