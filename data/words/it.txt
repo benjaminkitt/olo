@@ -35528,3 +35528,9 @@ Questo accesso appartiene a Token Manager e non disturberà le tue altre session
 
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Questo accesso appartiene a Token Manager su {} e non disturberà le tue altre sessioni.
+
+StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.
+StyledEdit stava ancora leggendo o salvando questo documento, quindi la copia non è stata salvata. Scegli di nuovo «Salva come…».
+
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit stava ancora leggendo il documento o la sua finestra si è chiusa, quindi non è stato esportato nulla.

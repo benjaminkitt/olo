@@ -90,8 +90,10 @@ enum ToHub {
     /// A new, untitled document.
     New,
     /// A formatted document to read in as a new one, and what was read.
+    /// The answer carries the window StyledEdit has expected since it
+    /// started the read (`Hub::import`).
     Import(PathBuf),
-    Imported(PathBuf, Box<Result<Imported, String>>),
+    Imported(PathBuf, Box<Result<Imported, String>>, olo_kit::ExpectedWindow),
     /// A window's document is this file now (saved under another name).
     Showing(u64, Option<PathBuf>),
     /// A window couldn't read its file: it goes, and this is said.
@@ -105,6 +107,9 @@ enum ToHub {
     Again(bool),
     /// Quit: every window asked to close.
     Quit,
+    /// Something a test does on the app's looper, with the hub.
+    #[cfg(test)]
+    Test(Box<dyn FnOnce(&mut Hub) + Send>),
 }
 
 /// What a document's window is told: by its workers, its panels and the
@@ -128,10 +133,9 @@ enum DocMsg {
     Exported(PathBuf, Result<(), String>),
     /// The document sent to a printer (its title).
     Printed(String, Result<(), String>),
-    /// A file panel of this window's answered (None: cancelled).
-    Chosen(Purpose, Option<PathBuf>),
-    /// The Print panel answered.
-    Print(Option<olo_print::panel::Choice>),
+    /// The panel with this id answered. Its answer waits in the panel's
+    /// box (`AnswerBox`).
+    Answered(u64),
     /// Asked to close (Quit), as its close box asks.
     Leave,
     /// Closed, nothing asked (its file couldn't be read).
@@ -146,6 +150,28 @@ enum After {
     Nothing,
     Close,
     Revert,
+}
+
+/// What a window is doing with its file. It reads or writes one file at
+/// a time, so no answer can arrive for a document the window no longer
+/// holds, and no older writer can finish after a newer one. Requests
+/// made while the window is busy are handled immediately (`DocView::save`,
+/// `load`, `leave`); none are queued to run later.
+#[derive(Clone, Debug, PartialEq)]
+enum Work {
+    Idle,
+    /// Reading the file at this path (`load`; `loaded` takes its answer).
+    Reading(PathBuf),
+    /// Writing the document as it was at `generation` to `to`, and what
+    /// follows once it is written (`save`; `saved` takes its answer).
+    Writing {
+        to: PathBuf,
+        generation: u64,
+        after: After,
+    },
+    /// Its file couldn't be opened, and the app is about to close the
+    /// window (`cant_open`). Nothing is read or written any more.
+    Closing,
 }
 
 /// Words in the selection (if any) and in the whole document.
@@ -296,9 +322,12 @@ struct DocView {
     /// length stay quick).
     editor: Editor,
     ruler_view: Child<Ruler>,
-    loading: bool,
-    saving: bool,
-    after_save: After,
+    /// What the window is doing with its file: one thing at a time.
+    work: Work,
+    /// The next worker waits here for the tests before it touches the
+    /// file (`tests::hold_next`).
+    #[cfg(test)]
+    held: Option<std::sync::mpsc::Receiver<()>>,
     /// Asking about unsaved changes (one alert at a time).
     asking: bool,
     latin1: bool,
@@ -338,6 +367,11 @@ struct DocView {
     /// The paper and pages the next PDF is made with (the Print panel's,
     /// when it chose a PDF).
     pdf_setup: Option<(olo_print::Paper, Option<(u32, u32)>)>,
+    /// The file panels and the Print panel it has open. They close with
+    /// the window (`window_closing`).
+    panels: Vec<Panel>,
+    /// The id of the panel opened last.
+    last_panel: u64,
     /// Its Find and Replace windows, and its Header & Footer one.
     finds: [Option<LocalWindow<FindView>>; 2],
     margins: Option<LocalWindow<MarginsView>>,
@@ -728,9 +762,9 @@ impl DocView {
             doc: Doc::new(String::new(), None),
             editor: Editor::new(),
             ruler_view,
-            loading: false,
-            saving: false,
-            after_save: After::Nothing,
+            work: Work::Idle,
+            #[cfg(test)]
+            held: None,
             asking: false,
             latin1: false,
             read_only: false,
@@ -747,6 +781,8 @@ impl DocView {
             tool_bars,
             pictures: RefCell::new(pictures),
             pdf_setup: None,
+            panels: Vec::new(),
+            last_panel: 0,
             finds: [None, None],
             margins: None,
             pasted: None,
@@ -762,7 +798,7 @@ impl DocView {
     fn ruled(&mut self, e: &RulerEvent, cx: &mut Cx<Self>) {
         if let RulerEvent::Changed(s) = e
             && !self.read_only
-            && !self.loading
+            && !self.loading()
         {
             let bytes = self.bytes();
             let r = self.doc.paras_in(bytes.clone());
@@ -970,10 +1006,10 @@ impl DocView {
                 (None, all) => n(all),
             });
         }
-        if self.loading {
+        if self.loading() {
             info = "Loading…".into();
         }
-        if self.saving {
+        if self.saving() {
             info.push_str("   Saving…");
         }
         // (In the person's language, with what an alert said about it.)
@@ -1369,7 +1405,7 @@ fn doc_menus(app: &Common, d: &DocView, ink: olo_kit::Hsla) -> Vec<Menu> {
         .item("Save As…", "save-as")
         .shift_key("s")
         .item("Revert to Saved…", "revert")
-        .enabled(d.path.is_some() && d.doc.edited() && !d.saving)
+        .enabled(d.path.is_some() && d.doc.edited() && !d.saving())
         .separator()
         .item("Print…", "print")
         .key("p")
@@ -1697,16 +1733,14 @@ impl View for DocView {
                     self.error(olo_kit::tr!("“{}” couldn't be printed. {}", title, e), cx);
                 }
             }
-            DocMsg::Chosen(purpose, path) => self.chosen(purpose, path, cx),
-            DocMsg::Print(choice) => {
-                let Some(choice) = choice else { return };
-                match choice.printer.clone() {
-                    // A PDF: where to, first.
-                    None => {
-                        self.pdf_setup = Some((choice.paper, choice.pages));
-                        self.ask_panel(Purpose::Export(Format::Pdf), cx);
-                    }
-                    Some(printer) => self.print(printer, choice, cx),
+            DocMsg::Answered(id) => {
+                // Only the answer of the panel that woke the window, so
+                // each answer keeps its place in the window's queue.
+                let Some(at) = self.panels.iter().position(|panel| panel.id == id) else { return };
+                match self.panels.remove(at).answer.take() {
+                    Some(Asked::File(purpose, path)) => self.chosen(purpose, path, cx),
+                    Some(Asked::Print(choice)) => self.print_chosen(choice, cx),
+                    None => {}
                 }
             }
             DocMsg::Leave => self.leave(After::Close, cx),
@@ -1729,7 +1763,10 @@ impl View for DocView {
 
     /// The window's close: asks about unsaved changes first.
     fn close_requested(&mut self, cx: &mut Cx<Self>) -> bool {
-        if self.doc.edited() {
+        // (While a writer is out the window stays, with nothing unsaved
+        // too: it closes when the file is written, and says so when it
+        // couldn't be. An upgrade waits for the same answer.)
+        if self.doc.edited() || self.saving() {
             self.leave(After::Close, cx);
             return false;
         }
@@ -1738,7 +1775,24 @@ impl View for DocView {
 
     fn window_closing(&mut self, _: &mut Cx<Self>) {
         self.saving_said.store(false, Ordering::Relaxed);
+        // The app hears that the document has closed before anything
+        // below reaches it. A file chosen in Open that is this
+        // document's own then opens in a new window. Told afterwards,
+        // the app found the file open here, raised this window as it
+        // went, and no window showed the file.
         to_hub(ToHub::Closed(self.id));
+        // The window's panels close with it. Each box is marked before
+        // its panel is asked to close, so the cancellation the closing
+        // panel sends finds the window gone and changes nothing. An
+        // answer that was waiting for the window is handled here. One
+        // that comes later finds its box marked, and the panel's own
+        // callback handles it. Both reach the app after the line above.
+        for panel in self.panels.drain(..) {
+            if let Some(asked) = panel.answer.gone() {
+                asked.left_behind();
+            }
+            panel.window.close();
+        }
     }
 
     /// The document, kept for an upgrade (unsaved work too).
@@ -1768,7 +1822,7 @@ impl View for DocView {
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         // The editor has the keyboard (else the window's frame does).
         self.editor.focus_handle().focus_if_none(cx);
-        self.saving_said.store(self.saving, Ordering::Relaxed);
+        self.saving_said.store(self.saving(), Ordering::Relaxed);
         let p = theme::palette();
         let ink = style::c(p.document_text);
         let (menus, spelling) = {
@@ -1901,13 +1955,120 @@ impl View for DocView {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Purpose {
     Open,
-    SaveAs,
+    /// Save under a chosen name, with what should follow once it is written.
+    SaveAs(After),
     /// A formatted document (Markdown) in as a new one.
     Import,
     /// A copy in another format.
     Export(Format),
     /// A picture to put in.
     Picture,
+}
+
+/// What one of a document's panels answered.
+enum Asked {
+    /// A file panel: what it was for and the file chosen (None if it was
+    /// cancelled).
+    File(Purpose, Option<PathBuf>),
+    /// The Print panel (None if it was cancelled).
+    Print(Option<olo_print::panel::Choice>),
+}
+
+impl Asked {
+    /// Handles an answer whose window has closed. A file to open or
+    /// import goes to the app, which needs no document for it. A name
+    /// chosen in Save As or Export gets the alert a busy window would
+    /// have given, from the app, so the person who pressed Save knows
+    /// that nothing was written. A picture has no document to go into, a
+    /// closed document is not printed, and a cancelled panel chose
+    /// nothing.
+    fn left_behind(self) {
+        match self {
+            Asked::File(Purpose::Open, Some(path)) => to_hub(ToHub::Open(path)),
+            Asked::File(Purpose::Import, Some(path)) => to_hub(ToHub::Import(path)),
+            Asked::File(Purpose::SaveAs(_), Some(path)) => app_error(not_saved_while_busy_said(&file_name(&path))),
+            Asked::File(Purpose::Export(_), Some(path)) => app_error(not_exported_said(&file_name(&path))),
+            Asked::File(Purpose::Picture, _) | Asked::File(_, None) | Asked::Print(_) => {}
+        }
+    }
+}
+
+/// Where one panel's answer waits for the document's window. A panel
+/// runs on a looper of its own, so its answer and the window's closing
+/// can come in either order. The box makes sure the answer is handled
+/// exactly once: by the window if it is still open when it takes the
+/// panel's wake (`DocMsg::Answered`), otherwise without it
+/// (`Asked::left_behind`). The mutex is held only inside `put`, `take`
+/// and `gone`, and nothing is called while it is held.
+#[derive(Clone, Default)]
+struct AnswerBox(Arc<Mutex<Waiting>>);
+
+#[derive(Default)]
+enum Waiting {
+    /// No answer yet, or the window has taken it.
+    #[default]
+    Nothing,
+    Answer(Asked),
+    /// The window has closed.
+    Gone,
+}
+
+impl AnswerBox {
+    /// The panel's side. Leaves the answer for the window, or returns it
+    /// if the window has closed.
+    fn put(&self, asked: Asked) -> Option<Asked> {
+        let mut waiting = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*waiting, Waiting::Gone) {
+            return Some(asked);
+        }
+        *waiting = Waiting::Answer(asked);
+        None
+    }
+
+    /// The window's side, when the panel wakes it: the answer, if one
+    /// waits.
+    fn take(&self) -> Option<Asked> {
+        let mut waiting = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match std::mem::take(&mut *waiting) {
+            Waiting::Answer(asked) => Some(asked),
+            other => {
+                *waiting = other;
+                None
+            }
+        }
+    }
+
+    /// The window's side, as it closes. Marks the box so a later `put`
+    /// returns its answer, and returns an answer that was waiting.
+    fn gone(&self) -> Option<Asked> {
+        let mut waiting = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match std::mem::replace(&mut *waiting, Waiting::Gone) {
+            Waiting::Answer(asked) => Some(asked),
+            _ => None,
+        }
+    }
+}
+
+/// A panel a document has open.
+struct Panel {
+    id: u64,
+    /// Its window, which closes with the document's.
+    window: PanelWindow,
+    answer: AnswerBox,
+}
+
+enum PanelWindow {
+    File(WindowHandle<file_panel::PanelView>),
+    Print(WindowHandle<olo_print::panel::kit::PrintView>),
+}
+
+impl PanelWindow {
+    fn close(&self) {
+        match self {
+            PanelWindow::File(window) => window.close(),
+            PanelWindow::Print(window) => window.close(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1987,6 +2148,11 @@ struct Hub {
     /// by another program is read again if it has no unsaved changes here.
     watch: Option<olo_kit::watch::Watch>,
     next: u64,
+    /// The tests' hold on the next import: its worker waits for their
+    /// word before it reads the file, and tells them once its answer is
+    /// on its way to the app.
+    #[cfg(test)]
+    held: Option<(std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2095,6 +2261,18 @@ fn app_error(message: String) {
 }
 
 impl Hub {
+    fn new(shared: Arc<Shared>) -> Hub {
+        Hub {
+            docs: Vec::new(),
+            shared,
+            untitled: 0,
+            watch: None,
+            next: 0,
+            #[cfg(test)]
+            held: None,
+        }
+    }
+
     fn new_doc(&mut self) {
         self.untitled += 1;
         let n = self.untitled;
@@ -2149,8 +2327,23 @@ impl Hub {
 
     /// A formatted document read in (on a worker) as a new, untitled one:
     /// saving it writes a StyledEdit file, never over what it came from.
+    ///
+    /// The document, or the alert that the file couldn't be read, opens
+    /// when the worker answers. StyledEdit expects that window from
+    /// here (`olo_kit::expect_window`), so it runs on if its last
+    /// document closes before the answer. Without it, an import chosen
+    /// as the last document closed ended StyledEdit with nothing opened
+    /// and nothing said.
     fn import(&mut self, path: PathBuf) {
+        let expected = olo_kit::expect_window();
+        #[cfg(test)]
+        let held = self.held.take();
         std::thread::spawn(move || {
+            #[cfg(test)]
+            let told = held.map(|(held, told)| {
+                wait_for_test(Some(held));
+                told
+            });
             let r = match olo_richtext::format_of(&path) {
                 Some(_) => olo_richtext::read(&path).map(|doc| {
                     let page = convert::page_of(&doc);
@@ -2162,7 +2355,11 @@ impl Hub {
                     (text, runs, paras, None)
                 }),
             };
-            to_hub(ToHub::Imported(path, Box::new(r)));
+            to_hub(ToHub::Imported(path, Box::new(r), expected));
+            #[cfg(test)]
+            if let Some(told) = told {
+                let _ = told.send(());
+            }
         });
     }
 
@@ -2216,20 +2413,25 @@ impl Hub {
             ToHub::Open(path) => self.open_file(path),
             ToHub::New => self.new_doc(),
             ToHub::Import(path) => self.import(path),
-            ToHub::Imported(path, result) => match *result {
-                Ok((text, runs, paras, page)) => {
-                    self.untitled += 1;
-                    let n = self.untitled;
-                    self.add_window(None, n, move |d, _| {
-                        let mut doc = Doc::with_paras(text, Some(runs), Some(paras));
-                        doc.page = page;
-                        // Not saved anywhere yet.
-                        doc.saved_generation = 0;
-                        d.reset(doc, 0..0);
-                    });
+            ToHub::Imported(path, result, expected) => {
+                match *result {
+                    Ok((text, runs, paras, page)) => {
+                        self.untitled += 1;
+                        let n = self.untitled;
+                        self.add_window(None, n, move |d, _| {
+                            let mut doc = Doc::with_paras(text, Some(runs), Some(paras));
+                            doc.page = page;
+                            // Not saved anywhere yet.
+                            doc.saved_generation = 0;
+                            d.reset(doc, 0..0);
+                        });
+                    }
+                    Err(e) => app_error(olo_kit::tr!("“{}” couldn't be imported. {}", file_name(&path), e)),
                 }
-                Err(e) => app_error(olo_kit::tr!("“{}” couldn't be imported. {}", file_name(&path), e)),
-            },
+                // The document or the alert is asked for, and counts
+                // itself from here.
+                drop(expected);
+            }
             ToHub::Showing(id, path) => {
                 if let Some(d) = self.docs.iter_mut().find(|d| d.id == id) {
                     d.path = path;
@@ -2251,6 +2453,8 @@ impl Hub {
             ToHub::OnDisk(paths) => self.tell_all(|| DocMsg::OnDisk(paths.clone())),
             ToHub::Again(respell) => self.tell_all(|| DocMsg::Again(respell)),
             ToHub::Quit => self.tell_all(|| DocMsg::Leave),
+            #[cfg(test)]
+            ToHub::Test(f) => f(self),
         }
     }
 
@@ -2327,6 +2531,30 @@ struct Misspelled {
 const ANY_DOCUMENT: [&str; 16] =
     ["new", "open", "import", "print", "close", "quit", "revert", olo_kit::tracker::COMMAND, "find", "find-again", "find-previous", "find-selection", "spelling", "copy", "select-all", "open-link"];
 
+/// Alert text shown when a name chosen in Save As couldn't be written
+/// because the window was busy with the document's file.
+fn not_saved_while_busy_said(name: &str) -> String {
+    let why = olo_kit::words::tr("StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.");
+    olo_kit::tr!("“{}” couldn't be saved. {}", name, why).to_string()
+}
+
+/// Alert text shown when a name chosen in an Export panel couldn't be
+/// written because the window was reading the document's file, was
+/// waiting to be closed, or had closed.
+fn not_exported_said(name: &str) -> String {
+    let why = olo_kit::words::tr("StyledEdit was still reading the document, or its window closed, so nothing was exported.");
+    olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
+}
+
+/// A worker the tests hold before it touches the file waits for their
+/// word, or for them to give up (no test waits this long).
+#[cfg(test)]
+fn wait_for_test(held: Option<std::sync::mpsc::Receiver<()>>) {
+    if let Some(held) = held {
+        let _ = held.recv_timeout(std::time::Duration::from_secs(75));
+    }
+}
+
 /// What a window says when a save's styles can't be kept on the disk:
 /// what happened, then what it means and what to do.
 fn styles_not_kept_said(name: &str) -> String {
@@ -2357,13 +2585,23 @@ impl DocView {
 
     /// Reads `path` (on a worker) as this window's document.
     fn load(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
-        self.loading = true;
+        // One reader, and none beside a writer. A read asked for while
+        // one is under way (Revert, confirmed twice) is served by it,
+        // and it reads again if the file has changed since it began.
+        if self.work != Work::Idle {
+            return;
+        }
+        self.work = Work::Reading(path.clone());
         // (Read whole, the file says how its styles are. An answer still
         // on its way about them is for the document this one replaces.)
         self.checking_styles = false;
         cx.invalidate();
         let to = cx.messenger();
+        #[cfg(test)]
+        let held = self.held.take();
         std::thread::spawn(move || {
+            #[cfg(test)]
+            wait_for_test(held);
             // (The stamp first: a change made while the file is read,
             // or after, then shows as another. A file that can't be
             // looked at isn't read: nothing read from it could be told
@@ -2385,7 +2623,7 @@ impl DocView {
         // (Gone, the window keeps what it shows: a save makes the file
         // again. One that can't be looked at equals nothing, so it is
         // read, and that read says it couldn't be opened.)
-        if now == Stamp::Missing || now == self.on_disk || self.doc.edited() || self.saving || self.loading {
+        if now == Stamp::Missing || now == self.on_disk || self.doc.edited() || self.work != Work::Idle {
             return;
         }
         self.restore = Some((self.editor.selection(), self.editor.view()));
@@ -2393,10 +2631,11 @@ impl DocView {
     }
 
     fn loaded(&mut self, path: PathBuf, read_at: Stamp, result: std::io::Result<Box<doc::Loaded>>, cx: &mut Cx<Self>) {
-        if self.path.as_ref() != Some(&path) {
+        // (The answer of the read that is under way, and of no other.)
+        if self.work != Work::Reading(path.clone()) || self.path.as_ref() != Some(&path) {
             return;
         }
-        self.loading = false;
+        self.work = Work::Idle;
         cx.invalidate();
         match result {
             Ok(l) => {
@@ -2455,6 +2694,10 @@ impl DocView {
     /// the file, so until it has closed nothing here can be changed or
     /// written to it.
     fn cant_open(&mut self, path: &Path, e: &std::io::Error) {
+        // The app closes the window on a later turn. Until then, start no
+        // reader or writer; a name chosen in an already-open Save As or
+        // Export panel is refused with an alert.
+        self.work = Work::Closing;
         self.read_only = true;
         to_hub(ToHub::Failed(self.id, olo_kit::tr!("“{}” couldn't be opened. {}", file_name(path), e)));
     }
@@ -2520,7 +2763,7 @@ impl DocView {
     /// at and no save is under way.
     #[cfg(test)]
     fn tell_rest(&mut self) {
-        if !(self.loading || self.checking_styles || self.saving) {
+        if !(self.loading() || self.checking_styles || self.saving()) {
             for waiting in self.at_rest.drain(..) {
                 let _ = waiting.send(());
             }
@@ -2545,19 +2788,33 @@ impl DocView {
 
     /// Write the document to `to` (its own file when None, or ask where).
     fn save(&mut self, to: Option<PathBuf>, after: After, cx: &mut Cx<Self>) {
-        // Nothing is written while the file is being read: what the
-        // window holds is about to be replaced by what was read. (That
-        // goes for a name chosen in Save As in that moment too. The
-        // document is one with nothing unsaved, or one being reverted.)
-        if self.loading {
-            return;
+        // One writer at a time, and none beside a reader.
+        match (&self.work, &to) {
+            (Work::Idle, _) => {}
+            // A name chosen in Save As while the window reads or writes
+            // isn't written: what it holds is about to be replaced, or
+            // a writer is out that could finish after this one. The
+            // person pressed Save, so StyledEdit says so, in an alert of
+            // the app's own: the window can close before an alert of its
+            // own is read (a Close that follows the writer).
+            (_, Some(name)) => return app_error(not_saved_while_busy_said(&file_name(name))),
+            // A Save beside a writer leaves what was to follow it
+            // (closing, reverting) with that writer, whose answer asks
+            // again when the document has changed since.
+            (Work::Writing { .. }, None) => {
+                self.writer_takes(after);
+                return;
+            }
+            // Nothing is written while the file is being read, or once
+            // it couldn't be opened.
+            (Work::Reading(_) | Work::Closing, None) => return,
         }
         // Its own file, unless it may not be written: a read-only one,
         // or one whose styles a restored window hasn't looked at yet.
-        // Then it asks where.
+        // Then it asks where, and what was to follow goes with the
+        // panel's answer.
         let Some(path) = to.or_else(|| self.path.clone().filter(|_| !self.read_only && !self.checking_styles)) else {
-            self.after_save = after;
-            return self.ask_panel(Purpose::SaveAs, cx);
+            return self.ask_panel(Purpose::SaveAs(after), cx);
         };
         // (Source code and Markdown are their text alone.)
         let d = &*self;
@@ -2571,22 +2828,29 @@ impl DocView {
             d.doc.page.clone(),
             d.doc.generation,
         );
-        self.saving = true;
+        self.work = Work::Writing { to: path.clone(), generation, after };
         self.saving_said.store(true, Ordering::Relaxed);
-        self.after_save = after;
         cx.invalidate();
         let to = cx.messenger();
+        #[cfg(test)]
+        let held = self.held.take();
         std::thread::spawn(move || {
+            #[cfg(test)]
+            wait_for_test(held);
             let r = doc::save(&path, &text, &runs, &paras, align, wrap, page.as_ref());
             to.send(DocMsg::Saved(generation, path, r));
         });
     }
 
     fn saved(&mut self, generation: u64, path: PathBuf, result: std::io::Result<()>, cx: &mut Cx<Self>) {
-        self.saving = false;
+        // (The answer of the writer that is out, and of no other.)
+        let after = match &self.work {
+            Work::Writing { to, generation: written, after } if *to == path && *written == generation => *after,
+            _ => return,
+        };
+        self.work = Work::Idle;
         self.saving_said.store(false, Ordering::Relaxed);
         cx.invalidate();
-        let after = std::mem::replace(&mut self.after_save, After::Nothing);
         match result {
             Ok(()) => {
                 self.on_disk = stamp(&path);
@@ -2629,6 +2893,12 @@ impl DocView {
 
     /// Close or revert, asking about unsaved changes.
     fn leave(&mut self, after: After, cx: &mut Cx<Self>) {
+        // While a writer is out the window waits for its answer, asked
+        // or not: the writer takes what was to follow, and `saved` comes
+        // back here when it has written.
+        if self.writer_takes(after) {
+            return;
+        }
         if !self.doc.edited() {
             return self.finish(after, cx);
         }
@@ -2641,21 +2911,43 @@ impl DocView {
             _ => "closing",
         };
         self.asking = true;
+        let asked = self.path.clone();
         let doc = cx.view_ref();
         let _ = ask_to_save(cx, "StyledEdit", &title, doing, move |choice, cx| {
-            let choice = *choice;
-            doc.update(cx, move |d, cx| {
-                d.asking = false;
-                match choice {
-                    Some(Unsaved::DontSave) => d.finish(after, cx),
-                    Some(Unsaved::Save) => d.save(None, after, cx),
-                    None => {}
-                }
-            });
+            let (choice, asked) = (*choice, asked.clone());
+            doc.update(cx, move |d, cx| d.unsaved_answered(asked, after, choice, cx));
         });
     }
 
+    /// Handles the save prompt before `after`, asked when the document's
+    /// file was `asked`. If the document was saved under another name
+    /// since, it is no longer the same document, so the answer is dropped.
+    fn unsaved_answered(&mut self, asked: Option<PathBuf>, after: After, choice: Option<Unsaved>, cx: &mut Cx<Self>) {
+        self.asking = false;
+        if self.path != asked {
+            return;
+        }
+        match choice {
+            Some(Unsaved::DontSave) => self.finish(after, cx),
+            Some(Unsaved::Save) => self.save(None, after, cx),
+            None => {}
+        }
+    }
+
+    /// Handles Revert to Saved confirmation for the document whose file was
+    /// `asked`. Dropped, like `unsaved_answered`, if the path changed since.
+    fn revert_confirmed(&mut self, asked: Option<PathBuf>, cx: &mut Cx<Self>) {
+        if self.path == asked {
+            self.finish(After::Revert, cx);
+        }
+    }
+
     fn finish(&mut self, after: After, cx: &mut Cx<Self>) {
+        // Never close or revert while a writer is running: Don't Save and a
+        // confirmed Revert wait for its result, like closing does.
+        if self.writer_takes(after) {
+            return;
+        }
         match after {
             After::Nothing => {}
             // (The app hears as the window goes: `window_closing`.)
@@ -2668,14 +2960,32 @@ impl DocView {
         }
     }
 
+    /// A box for the answer of a panel this window is about to open, with
+    /// the panel's id and the callback to give the panel. The callback
+    /// runs on the panel's looper: it leaves the answer in the box and
+    /// wakes the window, naming the panel. If the window has closed, it
+    /// handles the answer itself (`Asked::left_behind`), after `put` has
+    /// released the box.
+    fn panel_answer(&mut self, cx: &mut Cx<Self>) -> (u64, AnswerBox, impl FnOnce(Asked) + Send + 'static) {
+        self.last_panel += 1;
+        let (id, answer, to) = (self.last_panel, AnswerBox::default(), cx.messenger());
+        let boxed = answer.clone();
+        (id, answer, move |asked| match boxed.put(asked) {
+            Some(asked) => asked.left_behind(),
+            None => {
+                to.send(DocMsg::Answered(id));
+            }
+        })
+    }
+
     /// A file panel for this document: what's chosen comes back to it
-    /// (`DocMsg::Chosen`).
-    fn ask_panel(&self, purpose: Purpose, cx: &mut Cx<Self>) {
+    /// (`DocMsg::Answered`, then `chosen`).
+    fn ask_panel(&mut self, purpose: Purpose, cx: &mut Cx<Self>) {
         let title = self.title();
         let dir = self.path.as_deref().and_then(Path::parent).map_or_else(home, Path::to_path_buf);
         let (name, panel) = match purpose {
             Purpose::Open => ("Open", FilePanel::open(dir)),
-            Purpose::SaveAs => ("Save As", FilePanel::save(dir, title)),
+            Purpose::SaveAs(_) => ("Save As", FilePanel::save(dir, title)),
             Purpose::Import => (
                 "Import",
                 FilePanel::open(dir).filters(
@@ -2716,33 +3026,40 @@ impl DocView {
                 ("Export", FilePanel::save(dir, format!("{stem}.{}", f.extension())))
             }
         };
-        let to = cx.messenger();
-        file_panel::show(name, panel, move |answer| {
-            to.send(DocMsg::Chosen(
+        let (id, answer, answered) = self.panel_answer(cx);
+        let window = file_panel::show(name, panel, move |chose| {
+            answered(Asked::File(
                 purpose,
-                match answer.result {
+                match chose.result {
                     PanelResult::Chosen(path) => Some(path),
                     _ => None,
                 },
             ));
         });
+        self.panels.push(Panel { id, window: PanelWindow::File(window), answer });
+    }
+
+    /// What the Print panel chose (None: cancelled).
+    fn print_chosen(&mut self, choice: Option<olo_print::panel::Choice>, cx: &mut Cx<Self>) {
+        let Some(choice) = choice else { return };
+        match choice.printer.clone() {
+            // A PDF: where to, first.
+            None => {
+                self.pdf_setup = Some((choice.paper, choice.pages));
+                self.ask_panel(Purpose::Export(Format::Pdf), cx);
+            }
+            Some(printer) => self.print(printer, choice, cx),
+        }
     }
 
     /// What a file panel of this document's chose (None: cancelled).
     fn chosen(&mut self, purpose: Purpose, path: Option<PathBuf>, cx: &mut Cx<Self>) {
-        let Some(path) = path else {
-            // Cancelling a Save As drops what was to follow it.
-            if !self.saving {
-                self.after_save = After::Nothing;
-            }
-            return;
-        };
+        // (Cancelling a Save As drops what was to follow it: that came
+        // with the panel.)
+        let Some(path) = path else { return };
         match purpose {
             Purpose::Open => to_hub(ToHub::Open(path)),
-            Purpose::SaveAs => {
-                let after = self.after_save;
-                self.save(Some(path), after, cx);
-            }
+            Purpose::SaveAs(after) => self.save(Some(path), after, cx),
             Purpose::Picture => self.put_picture(path, cx),
             Purpose::Import => to_hub(ToHub::Import(path)),
             Purpose::Export(f) => self.export(path, f, cx),
@@ -2780,12 +3097,29 @@ impl DocView {
         });
     }
 
+    /// Whether a copy in another format can be made now. While its file
+    /// is read the window holds an empty document (or the one before a
+    /// Revert), and an export made then wrote that to the name chosen:
+    /// over the document's own file, when that was the name. A window
+    /// waiting to be closed after a failed read holds nothing to copy.
+    fn can_export(&self) -> bool {
+        !matches!(self.work, Work::Reading(_) | Work::Closing)
+    }
+
     /// A copy of the document in `format` at `to` (on a worker); the
     /// document stays as it is, and where.
     fn export(&mut self, to: PathBuf, format: Format, cx: &mut Cx<Self>) {
+        // (Taken before a refusal, so the paper and pages of a PDF that
+        // wasn't made don't go to the next one.)
+        let setup = if format == Format::Pdf { self.pdf_setup.take() } else { None };
+        // The Export commands are greyed then (`may_run`). This is a name
+        // chosen in an Export panel that was already open.
+        if !self.can_export() {
+            return app_error(not_exported_said(&file_name(&to)));
+        }
         let done = cx.messenger();
         if format == Format::Pdf {
-            let (paper, range) = self.pdf_setup.take().unwrap_or((olo_print::local_paper(), None));
+            let (paper, range) = setup.unwrap_or((olo_print::local_paper(), None));
             let (input, title) = self.page_input();
             std::thread::spawn(move || {
                 let pages = chosen(pages::pages(input, paper), range);
@@ -2911,7 +3245,36 @@ impl DocView {
     /// Whether the document can be changed: it has been read, and its
     /// file is one the window may write.
     fn editable(&self) -> bool {
-        !self.read_only && !self.loading
+        !self.read_only && !self.loading()
+    }
+
+    /// The file is being read.
+    fn loading(&self) -> bool {
+        matches!(self.work, Work::Reading(_))
+    }
+
+    /// The document is being written.
+    fn saving(&self) -> bool {
+        matches!(self.work, Work::Writing { .. })
+    }
+
+    /// Gives the writer that is out what is to follow it, and says
+    /// whether one is out. Closing always follows. Reverting follows
+    /// only a writer of the document's own file with nothing following
+    /// yet: a writer making another file (Save As) ends what the
+    /// document had to revert to. Nothing never replaces what follows.
+    fn writer_takes(&mut self, after: After) -> bool {
+        let Work::Writing { to, after: follows, .. } = &mut self.work else { return false };
+        match after {
+            After::Nothing => {}
+            After::Close => *follows = After::Close,
+            After::Revert => {
+                if *follows == After::Nothing && self.path.as_ref() == Some(to) {
+                    *follows = After::Revert;
+                }
+            }
+        }
+        true
     }
 
     /// The misspelled word last right-clicked, while it is still the
@@ -2929,11 +3292,14 @@ impl DocView {
         match command {
             // Save and Save As write the document as it stands: one
             // that has been read, with no save under way.
-            "save" | "save-as" => !self.loading && !self.saving,
+            "save" | "save-as" => self.work == Work::Idle,
             // The spelling menu's commands are about the word last
             // right-clicked, while it is still the text at its place.
             c if c.starts_with("spell:") => self.editable() && self.misspelled().is_some(),
-            c if ANY_DOCUMENT.contains(&c) || c.starts_with("export:") => true,
+            // A copy in another format is made from a document that has
+            // been read.
+            c if c.starts_with("export:") => self.can_export(),
+            c if ANY_DOCUMENT.contains(&c) => true,
             // (The kit's own, which it runs itself: About, Preferences,
             // Keyboard Shortcuts.)
             app_menu::ABOUT | app_menu::SHORTCUTS | app_menu::SETTINGS => true,
@@ -2963,14 +3329,13 @@ impl DocView {
             "export:rtf" => self.ask_panel(Purpose::Export(Format::Rtf), cx),
             "insert-picture" => self.ask_panel(Purpose::Picture, cx),
             "print" => {
-                let to = cx.messenger();
-                olo_print::panel::kit::show(olo_print::panel::kit::window_options("Print"), None, move |choice| {
-                    to.send(DocMsg::Print(choice));
-                });
+                let (id, answer, answered) = self.panel_answer(cx);
+                let window = olo_print::panel::kit::show(olo_print::panel::kit::window_options("Print"), None, move |choice| answered(Asked::Print(choice)));
+                self.panels.push(Panel { id, window: PanelWindow::Print(window), answer });
             }
             "margins" => self.open_margins(cx),
             "save" => self.save(None, After::Nothing, cx),
-            "save-as" => self.ask_panel(Purpose::SaveAs, cx),
+            "save-as" => self.ask_panel(Purpose::SaveAs(After::Nothing), cx),
             "close" => self.leave(After::Close, cx),
             "quit" => to_hub(ToHub::Quit),
             olo_kit::tracker::COMMAND => {
@@ -2982,10 +3347,12 @@ impl DocView {
             }
             "revert" => {
                 let message = olo_kit::tr!("Revert to the last saved version of “{}”?", self.title());
+                let asked = self.path.clone();
                 let doc = cx.view_ref();
                 let _ = open_alert(cx, "StyledEdit", "warning", &message, &["Cancel", "Revert"], move |choice, cx| {
                     if *choice == Some(1) {
-                        doc.update(cx, |d, cx| d.finish(After::Revert, cx));
+                        let asked = asked.clone();
+                        doc.update(cx, move |d, cx| d.revert_confirmed(asked, cx));
                     }
                 });
             }
@@ -3354,7 +3721,7 @@ fn main() {
             tool_bars: AtomicBool::new(true),
             saving: Mutex::default(),
         });
-        let mut hub = Hub { docs: Vec::new(), shared: shared.clone(), untitled: 0, watch: None, next: 0 };
+        let mut hub = Hub::new(shared.clone());
         // The documents open (unsaved work too), kept for an upgrade:
         // what each window keeps, as one list.
         olo_kit::on_upgrade(|windows| {
@@ -3423,8 +3790,11 @@ mod tests {
         time::Duration,
     };
 
-    use super::{After, Align, Arc, Common, DocMsg, DocView, Hub, Misspelled, Mutex, Run, SavedDoc, Shared, Stamp, Style, WindowOptions, doc, fonts, stamp};
-    use olo_kit::{Cx, View as _, WindowHandle, words::tr};
+    use super::{
+        After, Align, Arc, Asked, Common, DocMsg, DocView, Format, Hub, Misspelled, Mutex, Ordering, PanelWindow, Purpose, Run, SavedDoc, Shared, Stamp, Style, ToHub, Unsaved, WindowOptions, Work, doc,
+        file_panel, fonts, stamp, to_hub,
+    };
+    use olo_kit::{Cx, View, WindowHandle, words::tr};
 
     /// Ends a test whose window never answers; no test waits this long.
     const HANG_GUARD: Duration = Duration::from_secs(75);
@@ -3469,6 +3839,234 @@ mod tests {
         rx.recv_timeout(HANG_GUARD).unwrap_or_else(|_| panic!("{road}: hit the hang guard waiting for the document's window to come to rest"));
     }
 
+    /// Holds the next worker the window starts (a read, a save) before
+    /// it touches the file, until the test gives its word (`released`).
+    fn hold_next(window: &WindowHandle<DocView>) -> mpsc::Sender<()> {
+        let (release, held) = mpsc::channel();
+        on(window, move |d, _| d.held = Some(held));
+        release
+    }
+
+    /// Lets a held worker go, and waits for the window to take its
+    /// answer. (Asked for before the worker goes: a window that closes
+    /// on that answer can't be asked after.)
+    fn released(window: &WindowHandle<DocView>, release: mpsc::Sender<()>, road: &str) {
+        let (tx, rest) = mpsc::channel();
+        on(window, move |d, _| d.at_rest.push(tx));
+        let _ = release.send(());
+        rest.recv_timeout(HANG_GUARD).unwrap_or_else(|_| panic!("{road}: hit the hang guard waiting for the held worker's answer"));
+    }
+
+    /// Runs `f` on an open window, or returns `None` if the window has closed.
+    fn answer<R: Send + 'static>(window: &WindowHandle<DocView>, f: impl FnOnce(&mut DocView) -> R + Send + 'static) -> Option<R> {
+        let (tx, rx) = mpsc::channel();
+        window.update(move |d, _| {
+            let _ = tx.send(f(d));
+        });
+        // A closed window drops what is sent to it, and the sender with it.
+        match rx.recv_timeout(HANG_GUARD) {
+            Ok(answer) => Some(answer),
+            Err(mpsc::RecvTimeoutError::Disconnected) => None,
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("hit the hang guard waiting for the document's window"),
+        }
+    }
+
+    /// A document's window whose first read of `path` is held before it
+    /// touches the file, until the test gives its word (`released`).
+    fn open_reading(path: &Path) -> (WindowHandle<DocView>, mpsc::Sender<()>) {
+        let (release, held) = mpsc::channel();
+        let path = path.to_owned();
+        let window = olo_kit::open_window(WindowOptions::new("Document", 560.0, 440.0), move |cx| {
+            let mut d = DocView::new(1, shared(), Some(path.clone()), 1, cx);
+            d.held = Some(held);
+            d.load(path, cx);
+            d
+        });
+        (window, release)
+    }
+
+    /// Stops a window's looper until the test gives its word on the
+    /// sender returned. What is sent to the window meanwhile waits in
+    /// its queue, in the order sent.
+    fn paused<V: View>(window: &WindowHandle<V>) -> mpsc::Sender<()> {
+        let (go, held) = mpsc::channel::<()>();
+        let (stopped, there) = mpsc::channel();
+        window.with(move |_| {
+            let _ = stopped.send(());
+            let _ = held.recv_timeout(HANG_GUARD);
+        });
+        there.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for a window to stop");
+        go
+    }
+
+    /// Waits until a window has closed and its looper has ended.
+    fn ended<V: View>(window: &WindowHandle<V>, road: &str) {
+        let (tx, rx) = mpsc::channel();
+        window.looper().on_end(move || {
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(HANG_GUARD).unwrap_or_else(|_| panic!("{road}: hit the hang guard waiting for the window to close"));
+    }
+
+    /// Closes every window the program still has and waits for each to
+    /// end. A refusal is said in an alert of the app's, which outlives
+    /// the document it is about. Left open, it is read by the next
+    /// test's `said`, which asks every window of the program.
+    fn close_what_is_left() {
+        let loopers = olo_kit::ask_windows_with(HANG_GUARD, |cx, reply| {
+            let _ = reply.send(cx.looper().handle());
+            cx.close_window();
+        });
+        for looper in loopers {
+            let (tx, rx) = mpsc::channel();
+            looper.on_end(move || {
+                let _ = tx.send(());
+            });
+            rx.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for a window left open to close");
+        }
+    }
+
+    /// Runs the calling test as a program of its own. A program runs
+    /// once in a process, and the other tests share the lint's, which
+    /// stays with no window open and gives an app's messages nowhere to
+    /// go. A test of what StyledEdit does as its last window closes, or
+    /// of what the app does with what its windows send it, runs itself
+    /// again as a child process. True in the child, where the test goes
+    /// on. False in the parent, which has checked that the child passed.
+    fn own_program(test: &str) -> bool {
+        const CHILD: &str = "OLO_TEST_STYLEDEDIT_OWN_PROGRAM";
+        if std::env::var_os(CHILD).is_some() {
+            return true;
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", &format!("tests::{test}"), "--nocapture"]).env(CHILD, "1").output().unwrap();
+        let (out, err) = (String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+        assert!(child.status.success() && out.contains("1 passed"), "{test} failed in its own program:\n{out}\n{err}");
+        false
+    }
+
+    /// Starts StyledEdit as a program of the test's own: it ends with
+    /// its last window, and what its windows and workers send the app
+    /// reaches a hub, as in `main`. The receiver hears when the program
+    /// has ended.
+    fn styled_edit() -> mpsc::Receiver<()> {
+        olo_kit::lint::program_that_ends(|app| {
+            let mut hub = Hub::new(shared());
+            olo_kit::message_handler(app, move |message, _| hub.message(message));
+        })
+    }
+
+    /// Runs `f` on the app's looper with the hub after everything sent to
+    /// the app so far, and returns its result. If the program has already
+    /// ended, the test fails here.
+    fn hub<R: Send + 'static>(f: impl FnOnce(&mut Hub) -> R + Send + 'static) -> R {
+        let (tx, rx) = mpsc::channel();
+        to_hub(ToHub::Test(Box::new(move |hub| {
+            let _ = tx.send(f(hub));
+        })));
+        rx.recv_timeout(HANG_GUARD).expect("StyledEdit ended with something still to do, or hit the hang guard")
+    }
+
+    /// The documents the app has open: the file each shows, and its
+    /// window.
+    fn documents() -> Vec<(Option<PathBuf>, WindowHandle<DocView>)> {
+        hub(|hub| hub.docs.iter().map(|d| (d.path.clone(), d.window.clone())).collect())
+    }
+
+    fn files(documents: &[(Option<PathBuf>, WindowHandle<DocView>)]) -> Vec<Option<PathBuf>> {
+        documents.iter().map(|(path, _)| path.clone()).collect()
+    }
+
+    /// Opens `path` as the app does, and returns its document's window
+    /// once the file is read.
+    fn opened(path: &Path) -> WindowHandle<DocView> {
+        to_hub(ToHub::Open(path.to_owned()));
+        let (_, window) = documents().into_iter().find(|(shown, _)| shown.as_deref() == Some(path)).expect("the app opened no document for the file");
+        settled(&window, "opened by the app");
+        window
+    }
+
+    /// Opens the document's Open or Import panel and has `path` chosen in
+    /// it as the document closes: the answer waits in the panel's box
+    /// when the window goes. Returns once the app has taken what the
+    /// closing sent it, and the window and its panel have closed.
+    ///
+    /// The window's looper is kept a moment after its window has closed,
+    /// until the app has taken those messages. It can last that long by
+    /// itself, and the app then finds a document whose window has closed
+    /// and whose looper still runs. Kept here, that happens every time.
+    fn chosen_as_it_closed(window: &WindowHandle<DocView>, purpose: Purpose, path: &Path) {
+        let (panel, answer) = on(window, move |d, cx| {
+            d.ask_panel(purpose, cx);
+            let panel = d.panels.last().expect("the panel it opened");
+            match &panel.window {
+                PanelWindow::File(window) => (window.clone(), panel.answer.clone()),
+                PanelWindow::Print(_) => unreachable!("a file panel was asked for"),
+            }
+        });
+        // (What the panel does with a file chosen in it. The panel then
+        // wakes the window. Here the close comes first, so the wake would
+        // go with the window, and the test sends none.)
+        assert!(answer.put(Asked::File(purpose, Some(path.to_owned()))).is_none(), "the document's box was marked before the document closed");
+        let (go, held) = mpsc::channel::<()>();
+        let (closed, there) = mpsc::channel();
+        window.with(move |cx| {
+            cx.close_window();
+            // (Put off on the window's looper: it runs once the window
+            // has closed, before the looper looks at anything else.)
+            cx.looper().defer(move |_| {
+                let _ = closed.send(());
+                let _ = held.recv_timeout(HANG_GUARD);
+            });
+        });
+        there.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the document to close");
+        hub(|_| ());
+        let _ = go.send(());
+        ended(window, "a document closed with a file chosen in its panel");
+        ended(&panel, "the panel of a document that closed");
+    }
+
+    /// Holds the next import's worker before it reads the file, until
+    /// the test gives its word on the sender. The receiver hears when
+    /// the worker's answer is on its way to the app.
+    fn hold_import() -> (mpsc::Sender<()>, mpsc::Receiver<()>) {
+        let (release, held) = mpsc::channel();
+        let (told, answered) = mpsc::channel();
+        hub(move |hub| hub.held = Some((held, told)));
+        (release, answered)
+    }
+
+    /// Lets a held import go and waits until the app has taken its
+    /// answer.
+    fn imported(release: mpsc::Sender<()>, answered: mpsc::Receiver<()>) {
+        let _ = release.send(());
+        answered.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the import's worker");
+        hub(|_| ());
+    }
+
+    /// Presses Save in a Save As panel, and Replace when the name is
+    /// that of a file that is there.
+    fn choose(panel: &WindowHandle<file_panel::PanelView>) {
+        panel.messenger().send(file_panel::PanelMsg::Save);
+        panel.messenger().send(file_panel::PanelMsg::Replace(true));
+    }
+
+    fn closed(window: &WindowHandle<DocView>) -> bool {
+        answer(window, |_| ()).is_none()
+    }
+
+    /// Types `more` at the end of the document.
+    fn typed(d: &mut DocView, more: &str) {
+        let at = d.doc.text().len();
+        let change = d.doc.replace(at..at, more, at..at);
+        d.changed(change, at + more.len()..at + more.len());
+    }
+
+    /// Stands for a read of the window's file that is under way, whose
+    /// answer the test holds and gives by hand.
+    fn reading(window: &WindowHandle<DocView>) {
+        on(window, |d, _| d.work = Work::Reading(d.path.clone().expect("a document with a file")));
+    }
+
     /// Every sentence the program's windows show, as agents read them:
     /// the document's window and any alert over it.
     fn said() -> Vec<String> {
@@ -3482,6 +4080,11 @@ mod tests {
 
     fn says(text: &str) -> bool {
         said().iter().any(|line| line.contains(text))
+    }
+
+    /// How many of the sentences the windows show hold `text`.
+    fn said_times(text: &str) -> usize {
+        said().iter().filter(|line| line.contains(text)).count()
     }
 
     /// Whether the document can be changed: commands that a person
@@ -3546,7 +4149,7 @@ mod tests {
 
     /// The windows a restore opens for `state`.
     fn restored(state: serde_json::Value) -> Hub {
-        let mut hub = Hub { docs: Vec::new(), shared: shared(), untitled: 0, watch: None, next: 0 };
+        let mut hub = Hub::new(shared());
         hub.restore(serde_json::from_value::<Vec<SavedDoc>>(state).unwrap());
         hub
     }
@@ -3585,16 +4188,15 @@ mod tests {
         let path = scratch.path().join("Minutes.txt");
         let window = open(None);
         // Typed in, and its save under way, to close the window after.
-        let generation = on(&window, |d, _| {
-            let change = d.doc.replace(0..0, "Agenda", 0..0);
-            d.changed(change, 6..6);
-            d.saving = true;
-            d.after_save = After::Close;
+        let to = path.clone();
+        let generation = on(&window, move |d, _| {
+            typed(d, "Agenda");
+            d.work = Work::Writing { to, generation: d.doc.generation, after: After::Close };
             d.doc.generation
         });
         // What the save's worker answers where the disk refuses the styles.
         window.messenger().send(DocMsg::Saved(generation, path, Err(doc::testing::style_error())));
-        assert!(on(&window, |d, _| d.doc.edited() && !d.saving), "the document isn’t unsaved and at rest");
+        assert!(on(&window, |d, _| d.doc.edited() && !d.saving()), "the document isn’t unsaved and at rest");
         assert!(window.is_open(), "the window closed over a save that wrote nothing");
         for paragraph in super::styles_not_kept_said("Minutes.txt").split("\n\n") {
             assert!(says(paragraph), "the alert doesn’t say “{paragraph}”: {:?}", said());
@@ -3602,39 +4204,490 @@ mod tests {
         window.close();
     }
 
-    /// Closing an unsaved document and choosing Save closes it once the
-    /// save has answered. A letter typed while the worker was writing is
-    /// not in what was written: closing then would lose it without a
-    /// word, so the window stays, the letter unsaved, and asks again.
+    /// A window writes its file one save at a time, and closes only over
+    /// what it wrote. Each case holds a real writer before it touches
+    /// the file and asks for something else meanwhile. A second writer
+    /// beside the first could finish first and be overwritten by the
+    /// older text. A window that closed while its writer was out lost
+    /// what was typed since, or let an upgrade go ahead with the file
+    /// half made. A name chosen in Save As that is silently not written
+    /// leaves the person thinking they have a copy.
     #[test]
-    fn a_document_changed_while_its_save_was_written_is_asked_about_again_before_it_closes() {
+    fn a_window_writes_one_save_at_a_time_and_closes_only_over_what_it_wrote() {
         let _lint = olo_kit::lint::Lint::new();
         let scratch = tempfile::tempdir().unwrap();
-        let path = scratch.path().join("Minutes.txt");
-        let window = open(None);
-        // Typed in, closed and Save chosen: its save is under way (the
-        // answer is held here), to close the window after.
-        let generation = on(&window, |d, _| {
-            let change = d.doc.replace(0..0, "Agenda", 0..0);
-            d.changed(change, 6..6);
-            d.saving = true;
-            d.after_save = After::Close;
-            d.doc.generation
+        let dir = scratch.path();
+        let file = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "Agenda").unwrap();
+            path
+        };
+        let close_answered = |window: &WindowHandle<DocView>, choice: Unsaved| {
+            on(window, move |d, cx| {
+                let asked = d.path.clone();
+                d.unsaved_answered(asked, After::Close, Some(choice), cx);
+            })
+        };
+
+        // A slow save, a word typed while it is written, then Close.
+        // The writer that is out takes the closing, with no question
+        // yet and no second writer. When it answers, the word is
+        // unsaved, so the window stays and asks.
+        let slow = file("Slow.txt");
+        let window = open(Some(&slow));
+        settled(&window, "opened");
+        let release = hold_next(&window);
+        let asked_at_once = on(&window, |d, cx| {
+            typed(d, " one");
+            d.command("save", cx);
+            typed(d, " two");
+            d.command("close", cx);
+            d.asking
         });
-        // One more letter while the worker writes, then its answer.
-        on(&window, |d, _| {
-            let change = d.doc.replace(6..6, "s", 6..6);
-            d.changed(change, 7..7);
+        assert!(!asked_at_once, "closing asked about a document whose save was still being written");
+        released(&window, release, "a slow save, closed meanwhile");
+        assert_eq!(text_in(&slow), "Agenda one");
+        assert_eq!(answer(&window, |d| (d.doc.edited(), d.asking)), Some((true, true)), "the window closed over a word typed while its save was written, or didn’t ask about it");
+        // Answered Save: the word is written and the window closes.
+        let release = hold_next(&window);
+        close_answered(&window, Unsaved::Save);
+        released(&window, release, "asked and answered Save");
+        assert_eq!(text_in(&slow), "Agenda one two");
+        assert!(closed(&window), "the window stayed open after its save was written");
+
+        // The other order: the slow save answers first, then the
+        // question is answered Save.
+        let window = open(Some(&slow));
+        settled(&window, "opened again");
+        let release = hold_next(&window);
+        on(&window, |d, cx| {
+            typed(d, " three");
+            d.command("save", cx);
+            typed(d, " four");
         });
-        std::fs::write(&path, "Agenda").unwrap();
-        window.messenger().send(DocMsg::Saved(generation, path, Ok(())));
-        // (A window that closed gives no answer.)
-        let (tx, rx) = mpsc::channel();
-        window.update(move |d, _| {
-            let _ = tx.send((d.doc.text().to_owned(), d.doc.edited(), d.asking));
+        released(&window, release, "a slow save");
+        let release = hold_next(&window);
+        close_answered(&window, Unsaved::Save);
+        released(&window, release, "then closed and answered Save");
+        assert_eq!(text_in(&slow), "Agenda one two three four");
+        assert!(closed(&window));
+
+        // The question open, a Save started, and the question answered
+        // Don’t Save while that writer is out: the window waits for the
+        // writer all the same, and an upgrade with it.
+        let kept = file("Kept.txt");
+        let window = open(Some(&kept));
+        settled(&window, "opened");
+        let guard = on(&window, |d, _| d.saving_said.clone());
+        let release = hold_next(&window);
+        on(&window, |d, cx| {
+            typed(d, " one");
+            d.command("save", cx);
         });
-        assert_eq!(rx.recv_timeout(HANG_GUARD).ok(), Some(("Agendas".to_owned(), true, true)), "the window closed over a letter typed while its save was written, or didn’t ask about it");
+        close_answered(&window, Unsaved::DontSave);
+        assert_eq!(answer(&window, |d| d.saving()), Some(true), "Don’t Save closed the window over a writer that was out");
+        assert!(guard.load(Ordering::Relaxed), "an upgrade wouldn’t wait for the save");
+        released(&window, release, "answered Don’t Save while it was written");
+        assert_eq!(text_in(&kept), "Agenda one");
+        assert!(closed(&window));
+
+        // A writer out, and a name chosen in Save As: the copy isn't
+        // written, and StyledEdit says so once. Closing, answered Save,
+        // then goes to the writer that is out, and the refusal is still
+        // there when the window has closed.
+        let (first, copy) = (file("First.txt"), dir.join("Second writer.txt"));
+        let window = open(Some(&first));
+        settled(&window, "opened");
+        let release = hold_next(&window);
+        let name = copy.clone();
+        on(&window, move |d, cx| {
+            typed(d, " one");
+            d.command("save", cx);
+            d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx);
+        });
+        close_answered(&window, Unsaved::Save);
+        assert_eq!(said_times(&super::not_saved_while_busy_said("Second writer.txt")), 1, "{:?}", said());
+        released(&window, release, "a name chosen beside a writer");
+        assert!(!copy.exists(), "a second writer ran beside the first");
+        assert_eq!(text_in(&first), "Agenda one");
+        assert!(closed(&window));
+        assert_eq!(said_times(&super::not_saved_while_busy_said("Second writer.txt")), 1, "the refusal went with the window that closed: {:?}", said());
+
+        // Nothing unsaved, and a copy being written under another name.
+        // The close box, Close and Quit all wait for it, and so does an
+        // upgrade. Written, the window closes.
+        let (clean, copy) = (file("Clean.txt"), dir.join("Clean copy.txt"));
+        let window = open(Some(&clean));
+        settled(&window, "opened");
+        let guard = on(&window, |d, _| d.saving_said.clone());
+        let release = hold_next(&window);
+        let name = copy.clone();
+        let by_its_box = on(&window, move |d, cx| {
+            d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx);
+            let by_its_box = d.close_requested(cx);
+            d.command("close", cx);
+            by_its_box
+        });
+        window.messenger().send(DocMsg::Leave);
+        assert!(!by_its_box, "the close box closed the window over a copy that was being written");
+        assert_eq!(answer(&window, |d| d.saving()), Some(true), "Close or Quit closed the window over a copy that was being written");
+        assert!(guard.load(Ordering::Relaxed), "an upgrade wouldn’t wait for the copy");
+        released(&window, release, "closed while a copy was written");
+        assert_eq!(text_in(&copy), "Agenda");
+        assert!(closed(&window) && !guard.load(Ordering::Relaxed));
+
+        // The same where the copy can't be written (no such folder):
+        // the window says so and stays, and an upgrade waits no longer.
+        let nowhere = dir.join("No such folder").join("Nowhere.txt");
+        let window = open(Some(&clean));
+        settled(&window, "opened");
+        let guard = on(&window, |d, _| d.saving_said.clone());
+        let release = hold_next(&window);
+        on(&window, move |d, cx| {
+            d.chosen(Purpose::SaveAs(After::Nothing), Some(nowhere), cx);
+            d.close_requested(cx);
+        });
+        released(&window, release, "closed while a copy that fails was written");
+        assert_eq!(answer(&window, |d| d.saving()), Some(false), "the window closed over a copy that couldn’t be written");
+        assert!(!guard.load(Ordering::Relaxed));
+        let not_saved = olo_kit::tr!("“{}” couldn't be saved. {}", "Nowhere.txt", "").to_string();
+        assert!(says(not_saved.trim_end()), "{:?}", said());
         window.close();
+        close_what_is_left();
+    }
+
+    /// A window reads its file one read at a time, never beside a
+    /// writer, and an answer about a document it no longer holds changes
+    /// nothing. A second read answered after the first erased what was
+    /// typed between them. A Revert confirmed for the file a document
+    /// had, taken after Save As moved it to another, threw away what
+    /// had come into it since. A name chosen in Save As while the file
+    /// was read, or after it couldn't be, was dropped without a word.
+    #[test]
+    fn a_window_reads_its_file_once_at_a_time_and_old_answers_change_nothing() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let file = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "Agenda").unwrap();
+            path
+        };
+        let revert_confirmed = |window: &WindowHandle<DocView>, asked: Option<PathBuf>| on(window, move |d, cx| d.revert_confirmed(asked, cx));
+
+        // Revert to Saved, confirmed twice before the read answers: one
+        // read serves both (a second, had it started, would have taken
+        // the spare hold). What is typed after its answer stays.
+        let twice = file("Twice.txt");
+        let window = open(Some(&twice));
+        settled(&window, "opened");
+        on(&window, |d, _| typed(d, " draft"));
+        let release = hold_next(&window);
+        revert_confirmed(&window, Some(twice.clone()));
+        let spare = hold_next(&window);
+        revert_confirmed(&window, Some(twice.clone()));
+        assert!(on(&window, |d, _| d.held.take().is_some()), "a second read was started beside the first");
+        drop(spare);
+        released(&window, release, "reverted");
+        assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), "Agenda");
+        on(&window, |d, _| typed(d, "s"));
+        settled(&window, "typed after the revert");
+        assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), "Agendas", "an answer from a second read erased what was typed after the first");
+        window.close();
+
+        // Revert confirmed while a copy is written under another name:
+        // nothing is read beside the writer, and the document is the
+        // copy's from then, so the Revert is dropped. (Read all the
+        // same, the first file's answer found a window on another path
+        // and left it reading for good.)
+        let (from, to) = (file("From.txt"), dir.join("To.txt"));
+        let window = open(Some(&from));
+        settled(&window, "opened");
+        let release = hold_next(&window);
+        let name = to.clone();
+        on(&window, move |d, cx| {
+            typed(d, " draft");
+            d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx);
+        });
+        revert_confirmed(&window, Some(from.clone()));
+        released(&window, release, "reverted while a copy was written");
+        assert_eq!(on(&window, |d, _| (d.path.clone(), d.loading(), d.doc.text().to_owned())), (Some(to.clone()), false, "Agenda draft".to_owned()));
+        assert_eq!((text_in(&from).as_str(), text_in(&to).as_str()), ("Agenda", "Agenda draft"));
+        // A picture comes into the copy. Then the two questions that
+        // were open about the first file are answered, Revert and Don’t
+        // Save: both are about a document this no longer is.
+        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48))));
+        let with_picture = on(&window, |d, _| (d.doc.text().to_owned(), d.doc.generation, d.doc.edited()));
+        assert!(with_picture.2, "the picture didn’t come into the document");
+        let asked = Some(from.clone());
+        on(&window, move |d, cx| {
+            d.revert_confirmed(asked.clone(), cx);
+            d.unsaved_answered(asked, After::Close, Some(Unsaved::DontSave), cx);
+        });
+        assert_eq!(
+            answer(&window, |d| (d.doc.text().to_owned(), d.doc.generation, d.doc.edited(), d.loading())),
+            Some((with_picture.0, with_picture.1, true, false)),
+            "an answer about the file the document had threw away what came into the one it has"
+        );
+        window.close();
+
+        // A name chosen in Save As while the file is read again isn't
+        // written, and the window says so. The read then fails (its
+        // folder can't be searched any more) and the window waits for
+        // the app to close it: a name chosen in that moment is refused
+        // the same way, and nothing is written or held for an upgrade.
+        // (Skipped for an account that may search any folder.)
+        let shut = dir.join("Shut");
+        std::fs::create_dir(&shut).unwrap();
+        let inside = shut.join("Inside.txt");
+        std::fs::write(&inside, "Agenda").unwrap();
+        let window = open(Some(&inside));
+        settled(&window, "opened");
+        let guard = on(&window, |d, _| d.saving_said.clone());
+        let release = hold_next(&window);
+        let (during, after) = (dir.join("During the read.txt"), dir.join("After it failed.txt"));
+        let (again, name) = (inside.clone(), during.clone());
+        on(&window, move |d, cx| {
+            d.load(again, cx);
+            d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx);
+        });
+        searchable(&shut, false);
+        if std::fs::metadata(&inside).is_err() {
+            released(&window, release, "a read that fails");
+            let name = after.clone();
+            on(&window, move |d, cx| d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx));
+            let times = ["During the read.txt", "After it failed.txt"].map(|name| said_times(&super::not_saved_while_busy_said(name)));
+            assert_eq!(times, [1, 1], "{:?}", said());
+            window.messenger().send(DocMsg::Close);
+            assert!(closed(&window));
+            assert!(!during.exists() && !after.exists(), "a copy was written from a document whose file was being read, or couldn’t be");
+            assert!(!guard.load(Ordering::Relaxed));
+        } else {
+            drop(release);
+            window.close();
+        }
+        searchable(&shut, true);
+
+        // A copy exported while the file is first read. The window holds
+        // an empty document then, and the export wrote that over the
+        // file named: the document's own, here. The Export commands are
+        // greyed meanwhile, and a name chosen in an Export panel that
+        // was already open isn't written: StyledEdit says so once.
+        let original = file("Exported.txt");
+        let (window, release) = open_reading(&original);
+        let name = original.clone();
+        let greyed = on(&window, move |d, cx| {
+            let greyed = ["pdf", "docx", "odt", "rtf", "md", "html"].map(|format| !d.may_run(&format!("export:{format}")));
+            d.chosen(Purpose::Export(Format::Markdown), Some(name), cx);
+            greyed
+        });
+        assert_eq!(greyed, [true; 6], "an export could be asked for while the file was read");
+        released(&window, release, "an export during the first read");
+        assert_eq!(said_times(&super::not_exported_said("Exported.txt")), 1, "{:?}", said());
+        assert_eq!(text_in(&original), "Agenda", "an export made while the file was read was written over it");
+        assert!(on(&window, |d, _| d.may_run("export:md") && d.doc.text() == "Agenda"), "the document read can't be exported");
+        window.close();
+        close_what_is_left();
+    }
+
+    /// A document's panels close with its window, and a name chosen in
+    /// one is handled exactly once, whichever comes first: the name or
+    /// the window's closing. A panel is a window on a looper of its own.
+    /// A Save As panel stayed open when its document closed, and a name
+    /// chosen in it then went to a window that had gone: nothing was
+    /// written and nothing was said. A name chosen as the window closed
+    /// waited in the window's queue behind the close, and was dropped
+    /// the same way.
+    #[test]
+    fn a_documents_panels_close_with_it_and_a_name_chosen_is_handled_once() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        // A document with unsaved typing and its Save As panel open. The
+        // panel offers the document's own name.
+        let with_panel = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "Agenda").unwrap();
+            let window = open(Some(&path));
+            settled(&window, "opened");
+            let panel = on(&window, |d, cx| {
+                typed(d, " one");
+                d.ask_panel(Purpose::SaveAs(After::Nothing), cx);
+                match &d.panels.last().expect("the panel it opened").window {
+                    PanelWindow::File(panel) => panel.clone(),
+                    PanelWindow::Print(_) => unreachable!("a file panel was asked for"),
+                }
+            });
+            (path, window, panel)
+        };
+        let refused = |name: &str| said_times(&super::not_saved_while_busy_said(name));
+
+        // The window closes with its panel open: the panel closes too.
+        // The cancellation the closing panel sends says nothing.
+        let (path, window, panel) = with_panel("Closes.txt");
+        window.close();
+        ended(&panel, "a panel whose document closed");
+        assert_eq!(refused("Closes.txt"), 0, "{:?}", said());
+        assert_eq!(text_in(&path), "Agenda");
+
+        // The window closes first. The name is chosen in a panel that
+        // hasn't yet taken the window's request to close.
+        let (path, window, panel) = with_panel("Window first.txt");
+        let go = paused(&panel);
+        choose(&panel);
+        window.close();
+        ended(&window, "a document closed with its panel stopped");
+        let _ = go.send(());
+        ended(&panel, "a panel that chose a name after its document closed");
+        assert_eq!(refused("Window first.txt"), 1, "{:?}", said());
+        assert_eq!(text_in(&path), "Agenda");
+
+        // The name is chosen first. The window's close is ahead of it in
+        // the window's queue.
+        let (path, window, panel) = with_panel("Name first.txt");
+        let go = paused(&window);
+        window.close();
+        choose(&panel);
+        ended(&panel, "a panel that chose a name");
+        let _ = go.send(());
+        ended(&window, "a document closed ahead of a chosen name");
+        assert_eq!(refused("Name first.txt"), 1, "{:?}", said());
+        assert_eq!(text_in(&path), "Agenda");
+        close_what_is_left();
+    }
+
+    /// StyledEdit keeps no window of its own: it ends when its last
+    /// window closes. A name refused in Save As as the last document
+    /// closes is said in an alert of the app's, which keeps StyledEdit
+    /// running until it is answered. Said in an alert of the document's,
+    /// it closed with the document and nobody read it.
+    ///
+    /// (A program of the test's own: `own_program`.)
+    #[test]
+    fn a_refused_name_is_still_said_when_the_last_document_has_closed() {
+        if !own_program("a_refused_name_is_still_said_when_the_last_document_has_closed") {
+            return;
+        }
+        let program_ended = olo_kit::lint::program_that_ends(|_| {});
+        let scratch = tempfile::tempdir().unwrap();
+        let (path, copy) = (scratch.path().join("Last.txt"), scratch.path().join("Copy.txt"));
+        std::fs::write(&path, "Agenda").unwrap();
+        let window = open(Some(&path));
+        settled(&window, "opened");
+        let release = hold_next(&window);
+        let name = copy.clone();
+        on(&window, move |d, cx| {
+            typed(d, " one");
+            d.command("save", cx);
+            d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx);
+            d.leave(After::Close, cx);
+        });
+        released(&window, release, "the last document's save");
+        ended(&window, "the last document closing");
+        assert_eq!(said_times(&super::not_saved_while_busy_said("Copy.txt")), 1, "the refusal went with the last document: {:?}", said());
+        assert!(!olo_kit::is_quitting() && olo_kit::window_count() == 1, "StyledEdit is ending with the refusal unread");
+        assert!(!copy.exists());
+        assert_eq!(text_in(&path), "Agenda one");
+
+        // Quit closes the alert, and StyledEdit ends.
+        olo_kit::close_all_and_quit();
+        program_ended.recv_timeout(HANG_GUARD).expect("StyledEdit ran on with no window open");
+    }
+
+    /// A file chosen in Import as the last document closes still opens
+    /// as a document, and one that can't be read is still said. The file
+    /// is read on a worker, and StyledEdit ends with its last window: it
+    /// ended before the worker answered, so nothing opened and nothing
+    /// was said. StyledEdit expects the window from the moment it starts
+    /// the read (`Hub::import`).
+    #[test]
+    fn a_file_imported_as_the_last_document_closes_opens_or_is_said_not_to() {
+        if !own_program("a_file_imported_as_the_last_document_closes_opens_or_is_said_not_to") {
+            return;
+        }
+        let program_ended = styled_edit();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let (last, notes, missing) = (dir.join("Last.txt"), dir.join("Notes.md"), dir.join("Missing.md"));
+        std::fs::write(&last, "Agenda").unwrap();
+        std::fs::write(&notes, "Minutes").unwrap();
+
+        // Notes.md is chosen in Import as Last.txt, the only document,
+        // closes. The read is held, and StyledEdit runs on for it.
+        let window = opened(&last);
+        let (release, answered) = hold_import();
+        chosen_as_it_closed(&window, Purpose::Import, &notes);
+        assert_eq!(files(&documents()), [], "the closed document is still listed");
+        assert!(!olo_kit::is_quitting() && olo_kit::window_count() == 1, "StyledEdit is ending with a file being imported");
+        imported(release, answered);
+        let documents_now = documents();
+        assert_eq!(files(&documents_now), [None], "the file imported as the last document closed opened no document");
+        let document = documents_now[0].1.clone();
+        assert_eq!(on(&document, |d, _| d.doc.text().to_owned()), "Minutes");
+        assert_eq!(olo_kit::window_count(), 1, "the document counts once: the window StyledEdit expected is given back");
+
+        // The same with a file that can't be read: the alert says so,
+        // and StyledEdit runs on for it. (Last.txt is opened again for
+        // its panel, which lists the folder of the document it belongs
+        // to, and the imported document closes first.)
+        let window = opened(&last);
+        document.close();
+        ended(&document, "the imported document closing");
+        let (release, answered) = hold_import();
+        chosen_as_it_closed(&window, Purpose::Import, &missing);
+        assert_eq!(files(&documents()), [], "the closed documents are still listed");
+        imported(release, answered);
+        let why = std::fs::read(&missing).unwrap_err().to_string();
+        let not_imported = olo_kit::tr!("“{}” couldn't be imported. {}", "Missing.md", why).to_string();
+        assert_eq!(said_times(&not_imported), 1, "{:?}", said());
+        assert!(!olo_kit::is_quitting() && olo_kit::window_count() == 1, "StyledEdit is ending with the alert unread");
+
+        // Quit closes the alert, and StyledEdit ends.
+        olo_kit::close_all_and_quit();
+        program_ended.recv_timeout(HANG_GUARD).expect("StyledEdit ran on with no window open");
+    }
+
+    /// A file chosen in Open as its own document closes is shown again,
+    /// in a new window. The app heard of the choice before it heard that
+    /// the document had closed: it found the file open, brought the
+    /// closing window forward, and no window showed the file. Chosen as
+    /// another document closes, a file that is open keeps its window and
+    /// gets no second one.
+    #[test]
+    fn a_file_chosen_in_open_as_its_document_closes_is_shown_again() {
+        if !own_program("a_file_chosen_in_open_as_its_document_closes_is_shown_again") {
+            return;
+        }
+        let program_ended = styled_edit();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let (agenda, budget) = (dir.join("Agenda.txt"), dir.join("Budget.txt"));
+        std::fs::write(&agenda, "Agenda").unwrap();
+        std::fs::write(&budget, "Budget").unwrap();
+
+        // Agenda.txt is chosen in its own document's Open panel as that
+        // document, the only one, closes.
+        let first = opened(&agenda);
+        chosen_as_it_closed(&first, Purpose::Open, &agenda);
+        let documents_now = documents();
+        assert_eq!(files(&documents_now), [Some(agenda.clone())], "no window shows the file chosen as its document closed");
+        let again = documents_now[0].1.clone();
+        settled(&again, "opened again");
+        assert_eq!(on(&again, |d, _| d.doc.text().to_owned()), "Agenda");
+        assert_eq!(olo_kit::window_count(), 1);
+
+        // Agenda.txt is chosen in Budget.txt's Open panel as Budget.txt
+        // closes: the window that shows Agenda.txt is the one there is.
+        let other = opened(&budget);
+        chosen_as_it_closed(&other, Purpose::Open, &agenda);
+        let documents_now = documents();
+        assert_eq!(files(&documents_now), [Some(agenda.clone())], "a file that was open was opened a second time, or lost its window");
+        assert!(documents_now[0].1.id() == again.id() && !closed(&again), "the file's window was replaced");
+        assert_eq!(olo_kit::window_count(), 1);
+
+        // StyledEdit still ends with its last document.
+        again.close();
+        program_ended.recv_timeout(HANG_GUARD).expect("StyledEdit ran on with no window open");
     }
 
     /// A file whose stored styles can't be read shows as plain text that
@@ -3659,7 +4712,7 @@ mod tests {
         // Save writes nothing to it: it asks where instead.
         assert!(!on(&window, |d, cx| {
             d.command("save", cx);
-            d.saving
+            d.saving()
         }));
         window.close();
 
@@ -3726,7 +4779,7 @@ mod tests {
             assert!(!says(&alert_about("Locked.txt")), "what the window said before the upgrade is said again: {:?}", said());
             assert!(!on(window, |d, cx| {
                 d.command("save", cx);
-                d.saving
+                d.saving()
             }));
             window.close();
             // The same of one whose styles the window knew nothing
@@ -3770,13 +4823,13 @@ mod tests {
             d.checking_styles = true;
             d.command("save", cx);
         });
-        assert!(on(window, |d, _| !d.saving && d.doc.edited()), "Save wrote a file whose styles hadn’t been looked at");
+        assert!(on(window, |d, _| !d.saving() && d.doc.edited()), "Save wrote a file whose styles hadn’t been looked at");
         assert_eq!(std::fs::read(&unlooked).unwrap(), stored);
         let path = unlooked.clone();
         // The answer comes while Save As is open: it saves nothing by
         // itself. The next Save writes the file.
         on(window, move |d, cx| d.styles_looked_at(path.clone(), stamp(&path), Ok(false), cx));
-        assert!(on(window, |d, _| !d.saving && d.doc.edited()), "the answer about the file saved the document by itself");
+        assert!(on(window, |d, _| !d.saving() && d.doc.edited()), "the answer about the file saved the document by itself");
         assert_eq!(std::fs::read(&unlooked).unwrap(), stored);
         on(window, |d, cx| {
             d.command("save", cx);
@@ -3803,7 +4856,7 @@ mod tests {
             d.checking_styles = true;
             d.styles_looked_at(path, looked_at, Ok(false), cx);
             d.command("save", cx);
-            !d.saving
+            !d.saving()
         });
         assert!(asked_where, "an answer older than the file let Save write over styles nobody had looked at");
         settled(window, "its styles torn before the answer came");
@@ -3841,7 +4894,7 @@ mod tests {
                     d.changed(change, 5..5);
                 }
                 // (The read under way, its answer held here.)
-                d.loading = true;
+                d.work = Work::Reading(d.path.clone().unwrap());
             });
             damaged(dir, appeared.file_name().unwrap().to_str().unwrap());
             let stored = std::fs::read(&appeared).unwrap();
@@ -3852,7 +4905,7 @@ mod tests {
             assert!(says(&alert_about(&super::file_name(&appeared))), "{road}: {:?}", said());
             assert!(!on(&window, |d, cx| {
                 d.command("save", cx);
-                d.saving
+                d.saving()
             }));
             assert_eq!(std::fs::read(&appeared).unwrap(), stored, "{road}");
             window.close();
@@ -3868,12 +4921,14 @@ mod tests {
         settled(&window, "read whole");
         let (read_at, read) = (stamp(&overtaken), doc::load(&overtaken).map(Box::new));
         doc::testing::damage_styles(&overtaken);
+        reading(&window);
         window.messenger().send(DocMsg::Loaded(overtaken.clone(), read_at, read));
         settled(&window, "torn after it was read");
         assert_kept_as_read(&window, "torn after it was read");
         assert!(says(&alert_about("Overtaken.txt")), "{:?}", said());
         let (read_at, read) = (stamp(&overtaken), doc::load(&overtaken).map(Box::new));
         doc::testing::damage_styles(&overtaken);
+        reading(&window);
         window.messenger().send(DocMsg::Loaded(overtaken.clone(), read_at, read));
         settled(&window, "mended after it was read");
         assert!(on(&window, |d, _| d.doc.runs().iter().any(|run| run.style.bold)), "mended after it was read, the document doesn’t show its styles");
@@ -3899,7 +4954,7 @@ mod tests {
             assert!(!can_be_changed(window), "a file that couldn’t be opened became a new document that can be changed");
             assert!(!on(window, |d, cx| {
                 d.command("save", cx);
-                d.saving
+                d.saving()
             }));
             assert_eq!(std::fs::read(&inside).unwrap(), stored);
             window.close();
@@ -3911,7 +4966,7 @@ mod tests {
             let late = shut.join("Late.txt");
             let window = open(Some(&late));
             settled(&window, "opened where nothing is");
-            on(&window, |d, _| d.loading = true);
+            reading(&window);
             damaged(&shut, "Late.txt");
             searchable(&shut, false);
             window.messenger().send(DocMsg::Loaded(late.clone(), Stamp::Missing, Err(std::io::ErrorKind::NotFound.into())));
@@ -3940,7 +4995,7 @@ mod tests {
             assert!(!can_be_changed(window), "an answer about styles that couldn’t be checked left the file writable");
             assert!(!on(window, |d, cx| {
                 d.command("save", cx);
-                d.saving
+                d.saving()
             }));
             assert_eq!(std::fs::read(&hidden).unwrap(), stored);
             window.close();

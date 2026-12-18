@@ -35223,3 +35223,9 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 이 로그인은 {}의 Token Manager에 속하며 다른 세션에 영향을 주지 않습니다.
+
+StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.
+StyledEdit가 이 문서를 아직 읽거나 저장하는 중이어서 사본이 저장되지 않았습니다. “다른 이름으로 저장…”을 다시 선택하세요.
+
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit가 문서를 아직 읽는 중이었거나 창이 닫혀서 아무것도 내보내지 않았습니다.

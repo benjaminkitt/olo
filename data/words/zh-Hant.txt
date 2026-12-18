@@ -35223,3 +35223,9 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 此登入屬於 {} 上的 Token Manager，不會影響你的其他工作階段。
+
+StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.
+StyledEdit 當時仍在讀取或儲存此文件，因此未能儲存副本。請再次選擇「另存新檔…」。
+
+StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit 當時仍在讀取文件，或文件視窗已關閉，因此未匯出任何內容。

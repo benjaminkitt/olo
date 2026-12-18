@@ -1144,6 +1144,41 @@ pub fn proxy() -> Proxy {
     PROXY.get().cloned().unwrap_or_else(|| Proxy::new(|_| {}))
 }
 
+/// Sets up what other threads send the app ([`proxy`]): each message is
+/// taken on the app's looper and given to its [`message_handler`].
+/// [`run`] calls it before the app's startup. The lint's program calls it
+/// for a test that needs an app's message path
+/// (`lint::program_that_ends`).
+pub(crate) fn carry_messages(app: &mut AppCx) {
+    let messenger = olo_interface::app_kit::Messenger::new(app.looper().handle(), |looper, message: Box<dyn Any + Send>| {
+        // Deskbar's Quit, for the app's own quit path.
+        if message.is::<crate::roster::QuitAsked>() {
+            crate::roster::quit_asked(&mut AppCx::on(looper));
+            return;
+        }
+        // A launch forwarded from another process is told the app
+        // took it, or dropped unanswered (so that process opens a
+        // copy of its own) if the app is ending or has nothing to
+        // take it with, or the process gave up.
+        let has_handler = looper.state::<Messages>().is_some_and(|m| m.handler.is_some());
+        if let Some(launch) = message.downcast_ref::<olo_kit_base::instance::Launch>()
+            && (olo_interface::is_quitting() || !has_handler || !takes_launches() || !launch.take())
+        {
+            return;
+        }
+        let Some(mut handler) = looper.state_mut::<Messages>().and_then(|m| m.handler.take()) else { return };
+        handler(message, &mut AppCx::on(looper));
+        if let Some(messages) = looper.state_mut::<Messages>()
+            && messages.handler.is_none()
+        {
+            messages.handler = Some(handler);
+        }
+    });
+    let _ = PROXY.set(Proxy::new(move |message| {
+        messenger.send(message);
+    }));
+}
+
 /// Takes the messages sent through [`proxy`], on the app's looper.
 pub fn message_handler(app: &mut AppCx, handler: impl FnMut(Box<dyn Any + Send>, &mut AppCx) + 'static) {
     let looper = app.looper();
@@ -1289,34 +1324,7 @@ pub fn run(app_id: &str, build: impl FnOnce(&mut AppCx)) {
     olo_interface::run(app_id, |app| {
         crate::agent::init();
         crate::upgrade::init();
-        // What other threads send the app, taken on its looper.
-        let messenger = olo_interface::app_kit::Messenger::new(app.looper().handle(), |looper, message: Box<dyn Any + Send>| {
-            // Deskbar's Quit, for the app's own quit path.
-            if message.is::<crate::roster::QuitAsked>() {
-                crate::roster::quit_asked(&mut AppCx::on(looper));
-                return;
-            }
-            // A launch forwarded from another process is told the app
-            // took it, or dropped unanswered (so that process opens a
-            // copy of its own) if the app is ending or has nothing to
-            // take it with, or the process gave up.
-            let has_handler = looper.state::<Messages>().is_some_and(|m| m.handler.is_some());
-            if let Some(launch) = message.downcast_ref::<olo_kit_base::instance::Launch>()
-                && (olo_interface::is_quitting() || !has_handler || !takes_launches() || !launch.take())
-            {
-                return;
-            }
-            let Some(mut handler) = looper.state_mut::<Messages>().and_then(|m| m.handler.take()) else { return };
-            handler(message, &mut AppCx::on(looper));
-            if let Some(messages) = looper.state_mut::<Messages>()
-                && messages.handler.is_none()
-            {
-                messages.handler = Some(handler);
-            }
-        });
-        let _ = PROXY.set(Proxy::new(move |message| {
-            messenger.send(message);
-        }));
+        carry_messages(app);
         build(app)
     });
     // (Launches from now on start a copy of their own at once.) What the

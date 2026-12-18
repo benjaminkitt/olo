@@ -4,6 +4,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-18
+
+### StyledEdit says when a copy wasn’t saved
+
+*01:06* — A name chosen in Save As while StyledEdit was still reading or saving the document was dropped without a word. StyledEdit now shows this alert, and one like it for a name chosen in Export while the document was being read. The alert belongs to the app, so it stays open when the document’s window closes.
+
+![StyledEdit says when a copy wasn’t saved](2026-12-18/010624-stylededit-says-when-a-copy-wasn-t-saved.png)
+
 ## 2026-12-17
 
 ### Drag guide from the keyboard

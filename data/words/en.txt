@@ -11739,3 +11739,5 @@ Token Manager: “{}” couldn’t be written: {}
 Token Manager: “{}” couldn’t be taken away: {}
 This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.
+StyledEdit was still reading the document, or its window closed, so nothing was exported.

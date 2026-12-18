@@ -9785,7 +9785,16 @@ compositor would) and judged at the size it ends at, in
 light and dark, at 1×, 1.5× and 2× (the scale changed on the open
 window, as a display's change does), reviewed on its own looper
 (`review_window`). The look is the program's, so one `Lint` works at a
-time. `build` is `Fn(&mut Cx<V>) -> V + Clone + Send`.
+time. `build` is `Fn(&mut Cx<V>) -> V + Clone + Send`. The lint's
+program stays running with no window open.
+`lint::program_that_ends(startup)` starts the same headless program
+without that, for a test of what an app does as its last window closes.
+`startup` runs on the app's looper with the app's message path set up
+(`app::carry_messages`, which `run` uses too), so the handler it gives
+`message_handler` takes what the test's windows and workers send through
+`proxy()`. In the lint's own program such a message is dropped. A
+program runs once in a process, so such a test runs itself again as a
+child process.
 `crates/kit/tests/lint.rs` lints the kit's own form (and checks that
 every look and scale was drawn), Terminal's tab strip, and that `Due`
 wakes its view once. Each
@@ -19732,6 +19741,56 @@ A save answers for the generation it wrote. When the document has
 changed since (a letter typed while the worker was writing), it is
 unsaved again, and what was to follow the save, closing or reverting,
 asks about those changes first (`DocView::saved`, through `leave`).
+
+A window does one thing with its file at a time (`Work`): it reads the
+file, writes it, or waits to be closed after a failed read. `load`
+starts no read while a read or a write is under way, and `save` starts
+no second writer. Requests made while the window is busy are handled
+immediately; none are queued to run later. Save does nothing while the
+file is being read. While a writer is running, what was to follow a Save
+(closing or reverting) attaches to that writer (`writer_takes`). Closing
+with the close box, Close, or Quit attaches to that writer too, so the
+window and an upgrade wait until the file is written. A name chosen in
+Save As while the window is busy is not written, and StyledEdit shows an
+alert of the app's own (`app_error`), which stays open if the window
+closes. The Export commands are greyed while the file is being read or
+the window waits to be closed (`can_export`), and a name chosen then in
+an Export panel that was already open is not written and gets an alert
+of the same kind. The Save As panel carries what follows it
+(`Purpose::SaveAs`). The two alerts, Save changes and Revert to Saved,
+carry the path they were asked about, and the window drops an answer for
+any other path. The tests hold the next worker before it touches the
+file (`hold_next`), driving these orders with real readers and writers.
+
+A document's file panels and its Print panel are windows on loopers of
+their own, and they close with the document's window. Each panel leaves
+its answer in a box of its own (`AnswerBox`) and wakes the window with
+the panel's id (`DocMsg::Answered`), so an answer keeps its place in the
+window's queue. A closing window tells the app it has closed
+(`ToHub::Closed`), then marks each box, then closes the panel. An answer
+that was waiting, or one that arrives afterwards, is handled once
+without the window (`Asked::left_behind`): a file to open or import goes
+to the app, a name chosen in Save As or Export gets the alert a busy
+window would have shown, and a picture or a print job is dropped. The
+app has forgotten the document by then, so a file chosen in Open that is
+the closing document's own opens in a new window, and one that another
+document shows brings that document forward.
+
+An import reads its file on a worker, and the document, or the alert
+that the file couldn't be read, opens when the worker answers. The app
+expects that window from the moment it starts the read (`Hub::import`,
+`olo_kit::expect_window`), and gives it up once the document or the
+alert is asked for. StyledEdit ends with its last window, so without
+this an import chosen as the last document closed ended it with nothing
+opened. Quit while an import is still being read asks the open
+documents to close, and the imported document opens afterwards.
+
+The tests of what happens as the last document closes, and of what the
+app does with what its windows send it, each run in a program of their
+own that ends (`own_program`, `olo_kit::lint::program_that_ends`), with
+the real `Hub::message`. Two seams exist only in a test build: a hold on
+an import's worker (`Hub::held`) and a message that runs a closure on
+the hub (`ToHub::Test`).
 
 `doc.rs` is the model and is unit-tested. The app is on olo-kit, laid
 out as the Viewer: each document is its window's own view, `DocView`,

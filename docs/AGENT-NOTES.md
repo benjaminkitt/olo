@@ -1858,6 +1858,28 @@ at once, 15 of 194 runs failed in the three menu tests: that flush, a key sent b
 first frame, or a window's tree read before it. `flush_now()` now returns false while a
 view of the window is in use, and the same stress passed 192 of 192.
 
+### A closed window's looper outlives it by a moment, and `is_open()` asks the looper (2026-12-18, one-op)
+
+`WindowHandle::is_open()` says whether the window's looper still runs, not whether the
+window has closed. A window closes inside one turn of its looper (`with_window`:
+`window_closing`, then its surface and its count go), and the looper ends at its next
+idle turn. For those few microseconds another thread still reads the window as open.
+StyledEdit's app looper did: it took an Open sent by a closing document, found the
+document "open" and raised it. A test of that order passes or fails by which thread is
+quicker. The first failing run of
+`a_file_chosen_in_open_as_its_document_closes_is_shown_again` passed on the old code,
+because the looper had usually ended by the time the app looked.
+
+Fix the order in the test. Close the window with `window.with(|cx| { cx.close_window();
+cx.looper().defer(…) })`, and have the deferred closure tell the test and wait on a
+channel. A looper takes what it deferred before it looks at anything else, its idle turn
+included, so the closure runs after the window has closed and holds the looper for as
+long as the test needs (StyledEdit's `chosen_as_it_closed`). A closure posted behind the
+close doesn't do: after 4 ms of work (`BUSY_FOR`) the looper runs its idle turn first
+and ends with the post unread. In the app, never decide by `is_open()` what a message
+from the window itself can tell you: StyledEdit's document says `Closed` before anything
+else it sends as it goes.
+
 ### A test of a band, a light under the pointer or a colour reads what the window drew (2026-12-17, K3)
 
 `review::drawn_parts(cx)` (the kit's own tests; `pub(crate)`) answers what a window drew, in

@@ -113,25 +113,58 @@ impl std::fmt::Display for Found {
 fn program() {
     static STARTED: OnceLock<()> = OnceLock::new();
     STARTED.get_or_init(|| {
-        // SAFETY: said before the display thread (which reads it) starts;
-        // tests that lint are the only ones that start it.
-        unsafe { std::env::set_var("OLO_HEADLESS", "1") };
-        // In the language `$OLO_LANGUAGE` names (English unless): German's
-        // longer words checked against every window, as the person sees
-        // them. (Not started here, a lint run "in German" checked English.)
-        olo_kit_base::words::start("");
-        let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("lint-app".into())
-            .spawn(move || {
-                olo_interface::run("olo.lint", |_| {
-                    olo_interface::stay_resident();
-                    let _ = tx.send(());
-                })
-            })
-            .expect("a thread");
-        let _ = rx.recv_timeout(Duration::from_secs(20));
+        let _ = start(true, |_| {});
     });
+}
+
+/// Starts the headless program and returns a receiver that hears when
+/// the program has ended. A `resident` program stays with no window
+/// open, as the lint needs between its windows. `startup` runs on the
+/// app's looper before this returns.
+fn start(resident: bool, startup: impl FnOnce(&mut crate::AppCx) + Send + 'static) -> mpsc::Receiver<()> {
+    // SAFETY: said before the display thread (which reads it) starts;
+    // tests that lint are the only ones that start it.
+    unsafe { std::env::set_var("OLO_HEADLESS", "1") };
+    // In the language `$OLO_LANGUAGE` names (English unless): German's
+    // longer words checked against every window, as the person sees
+    // them. (Not started here, a lint run "in German" checked English.)
+    olo_kit_base::words::start("");
+    let (tx, rx) = mpsc::channel();
+    let (ended_tx, ended) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("lint-app".into())
+        .spawn(move || {
+            olo_interface::run("olo.lint", move |app| {
+                if resident {
+                    olo_interface::stay_resident();
+                }
+                startup(app);
+                let _ = tx.send(());
+            });
+            let _ = ended_tx.send(());
+        })
+        .expect("a thread");
+    let _ = rx.recv_timeout(Duration::from_secs(20));
+    ended
+}
+
+/// Starts a headless program that ends when its last window closes, as
+/// an app does, for a test of what an app does then. The receiver
+/// returned hears when the program has ended. A program runs once in a
+/// process and the lint's own stays with no window open, so a test that
+/// calls this runs in a process of its own.
+///
+/// `startup` runs on the app's looper as an app's own does in
+/// [`run`](crate::run), with the app's message path set up: what the
+/// test's windows and workers send through [`proxy`](crate::proxy)
+/// reaches the handler `startup` gives
+/// [`message_handler`](crate::message_handler). The lint's own program
+/// has no such path, and a message sent there is dropped.
+pub fn program_that_ends(startup: impl FnOnce(&mut crate::AppCx) + Send + 'static) -> mpsc::Receiver<()> {
+    start(false, |app| {
+        crate::app::carry_messages(app);
+        startup(app);
+    })
 }
 
 static ONE: Mutex<()> = Mutex::new(());
