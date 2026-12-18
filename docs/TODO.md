@@ -20921,26 +20921,6 @@ spaces when another filter changes. Four tests, each failing on main
   Colors” and “Colors…” beside eighteen strings with “Colour”. New
   words use “Colour”. Choose one spelling for English with Ben, then
   change the keys and every catalog together.
-- **Show the drag guide from the keyboard (issue #127, feature).**
-  One shortcut, Ctrl+Alt+Cmd+G in every key profile, shows the
-  placement guide for the focused window on its display, in the
-  corner it has during a drag. The window stays put and the pointer
-  is left alone. The letters place, swap and unlock as in a drag, in
-  both tiling modes. Escape, a click, a change of focus or the
-  shortcut again closes it and changes nothing. It works with the
-  drag guide switched off in Preferences, has no timeout, and leaves
-  moving between displays to the Move keys. Opening it must not
-  start an Auto-Tiling move (`shell/snap.rs` `snap_begin` does). It
-  is listed with the tiling shortcuts and can be rebound, and agents
-  run it by name and read the guide's state. The reporter offered to
-  build it and has this design (2026-12-17); otherwise it is the
-  features lane's.
-  A contributor sent pull request #130 for it on 2026-12-17 at 21:53 UTC
-  (one commit, 27 files, 414 lines added). pr-agent-4 takes it after
-  #125 through the `external-pr` skill: the malice review first, then
-  the product review against the design on the issue, the lead's design
-  review from pictures and two readings of `input_handler.rs` and
-  `shell/snap.rs`, which sit on app_server's input path.
 - **Browser: one control that clears every site's cached files.**
   Found missing on 2026-12-17 while deciding to keep the engine's
   own settings page out of Olo: Clear History… removes visits and
@@ -37373,6 +37353,15 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Show the drag guide from the keyboard (issue #127).**~~
+  Pull request #130, merged in `038e09925`. Ctrl+Alt+Cmd+G shows the
+  guide for the focused window without moving it or the pointer. Its
+  letters place, swap and unlock in both tiling modes. Escape, a click,
+  a change of focus or the shortcut again closes the guide. The shortcut
+  works even when the guide is off for dragging, and can be changed in
+  Keyboard preferences. A swipe closes the guide as it begins. A caller
+  asking for the guide by name must check the window and the keyboard
+  flag before sending a letter, since a second request closes the guide.
 - ~~**olo-secrets answers success only for a change it wrote (P0, older
   fault).**~~ `5f09f56ec`, on its third pass. With the store's folder
   unwritable the service logged the failed save and still answered
