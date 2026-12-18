@@ -20227,8 +20227,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 上传已停止：主机上没有留下任何内容。
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-已上传到 {} 的文件夹（现在显示的是另一个智能体，因此没有输入任何内容）：{}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+已上传，未输入内容：现在显示的是另一个智能体。位于 {} 的文件夹：{}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+已上传，未输入内容：那个终端已结束。位于 {} 的文件夹：{}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+已上传，未输入内容：终端现在不接收文本。位于 {} 的文件夹：{}
 
 Uploading Olo’s host helper failed.
 上传 Olo 主机辅助程序失败。

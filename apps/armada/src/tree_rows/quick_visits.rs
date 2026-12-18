@@ -81,6 +81,7 @@ fn connect(window: Window, version: u8, name: &'static str) -> Desktop {
                     cols: *cols,
                     rows: *rows,
                     seq: rx.recv_timeout(WAIT).expect("release the snapshot"),
+                    ended: false,
                 }
             }
             Request::AnswerCurrent(a) => {
@@ -285,9 +286,10 @@ fn quick_visit_changes_on_a_tab_round_trip_cancel_relock_and_reattach() {
     let out = d.visits();
     assert!(matches!(out.as_slice(), [(n, None)] if *n > first));
     tab(MainTab::Agent);
+    let seq = d.snapshot(Some(82));
     let back = d.visible(seq);
     assert!(back > out[0].0);
-    release(back);
+    release(back, seq);
 
     let toggle = || {
         ask(&d.window, |app, cx| assert!(app.command("agent.toggle_lock", cx)));
@@ -315,7 +317,7 @@ fn quick_visit_changes_on_a_tab_round_trip_cancel_relock_and_reattach() {
     toggle();
     let locked = d.visible(seq);
     assert!(locked > after_cancel);
-    release(locked);
+    release(locked, seq);
     ask(&d.window, |app, cx| app.message(Msg::ShowAgent("sam".into()), cx));
     assert!(matches!(d.visits().as_slice(), [(n, None)] if *n > locked));
     let (stale, reply) = d.attached.recv_timeout(WAIT).expect("the first reattach");
@@ -500,6 +502,7 @@ fn quick_an_old_visit_cannot_confirm_a_new_choice() {
     let tab = |t: MainTab| ask(&d.window, move |app, cx| app.message(Msg::SelectTab(t.index()), cx));
     tab(MainTab::Board);
     tab(MainTab::Agent);
+    let seq = d.snapshot(Some(82));
     let back = d.visible(seq);
     assert!(back > visit);
     d.current(back, seq, Some("back"));

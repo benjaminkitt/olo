@@ -20307,8 +20307,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 अपलोड रोका गया: होस्ट पर इसका कुछ भी नहीं बचा।
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-{} के फ़ोल्डर में अपलोड किया गया (अब कोई दूसरा एजेंट दिख रहा है, इसलिए कुछ टाइप नहीं हुआ): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+अपलोड हो गया, कुछ टाइप नहीं हुआ: अब कोई दूसरा एजेंट दिख रहा है। {} के फ़ोल्डर में: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+अपलोड हो गया, कुछ टाइप नहीं हुआ: वह टर्मिनल समाप्त हो गया। {} के फ़ोल्डर में: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+अपलोड हो गया, कुछ टाइप नहीं हुआ: टर्मिनल अभी टेक्स्ट नहीं ले रहा। {} के फ़ोल्डर में: {}
 
 Uploading Olo’s host helper failed.
 Olo होस्ट सहायक अपलोड करना विफल रहा.

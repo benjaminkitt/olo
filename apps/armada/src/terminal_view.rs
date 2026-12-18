@@ -61,6 +61,9 @@ use olo_rex_vt::{
 };
 
 mod copied;
+mod picture;
+mod pastes;
+pub(crate) use pastes::Ticket;
 mod links;
 pub use links::{FoundPath, PathAsk, PathLook};
 mod scroll_bar;
@@ -88,7 +91,7 @@ pub type OnResize = Rc<dyn Fn(u16, u16, &mut WindowCx)>;
 pub type OnColors = Rc<dyn Fn(&TerminalTheme, &mut WindowCx)>;
 /// Files for the terminal's program: dropped on it (their paths), or offered by the
 /// clipboard to a paste (none: the window reads it), which the window puts on the host.
-pub type OnFiles = Rc<dyn Fn(Option<Vec<std::path::PathBuf>>, &mut WindowCx)>;
+pub type OnFiles = Rc<dyn Fn(Ticket, Option<Vec<std::path::PathBuf>>, &mut WindowCx)>;
 
 /// Who may write in a terminal.
 #[derive(Clone, Debug, PartialEq)]
@@ -220,6 +223,7 @@ pub enum TermMsg {
     Wake,
     /// What the clipboard held, to paste.
     Paste(String),
+    Clipboard(Ticket, Option<String>),
     /// A Kitty picture decoded, for the frame it was missing from.
     Picture(u64, (u32, u64), Option<Arc<RenderImage>>),
     /// A command of the terminal's own menu.
@@ -233,9 +237,14 @@ pub enum TermMsg {
 /// Interactive terminal widget: Olo's shared terminal pane over a `GhosttyTerminal`.
 pub struct TerminalView {
     drawn: RefCell<Drawn>,
+    held: Option<picture::Held>,
+    pastes: pastes::Pastes,
     visual: PaneVisualState,
     /// What is typed here and drawn ahead of the host's echo, and what it draws now.
     predict: Predictor,
+    // A receipt from the previous screen can arrive after replace().
+    prediction_base: u64,
+    last_prediction: u64,
     overlay: Option<Overlay>,
     /// When the predictions next wait on time, and the timer that says so.
     wake: Option<(Instant, olo_kit::TimerId)>,
@@ -256,6 +265,9 @@ pub struct TerminalView {
     pub(crate) redraw_time: Option<Instant>,
     /// Only a snapshot of this same run may keep the old frame on screen.
     run: Option<String>,
+    /// The app knows the run attached has ended ([`ArmadaApp::run_over`]): what is typed
+    /// reaches nothing, so it is neither sent nor drawn ahead of an echo.
+    run_over: bool,
     held_from_previous: bool,
     /// A complete screen in the render state, awaiting its first paint.
     staged: bool,
@@ -331,9 +343,13 @@ impl TerminalView {
         let term = GhosttyTerminal::new(cols, rows).expect("create GhosttyTerminal");
         let render = RenderState::new().expect("create RenderState");
         Self {
+            held: None,
+            pastes: Default::default(),
             drawn: RefCell::new(Drawn { term, render, frame: Frame::new(), mouse: None, mouse_held: None }),
             visual: PaneVisualState::default(),
             predict: Predictor::new(true),
+            prediction_base: 0,
+            last_prediction: 0,
             overlay: None,
             wake: None,
             look: TermLook::default(),
@@ -348,6 +364,7 @@ impl TerminalView {
             #[cfg(test)]
             redraw_time: None,
             run: None,
+            run_over: false,
             held_from_previous: false,
             staged: false,
             lock: Lock::Open,
@@ -451,7 +468,13 @@ impl TerminalView {
     /// Who may write in it is `lock` now, and its flag says so.
     fn put_lock(&mut self, lock: Lock) {
         *self.lock_said.borrow_mut() = lock.clone();
+        if std::mem::discriminant(&self.lock) != std::mem::discriminant(&lock) {
+            self.pastes.leave();
+        }
         self.lock = lock;
+        if !self.may_send(Sent::Typed) && let Some(h) = &mut self.held {
+            h.clear();
+        }
     }
 
     /// Who may write in it, kept as it changes: for the window's menus, which read it here
@@ -509,9 +532,14 @@ impl TerminalView {
             Lock::Locked(say) if say.redirect == Redirect::Bar => cx.emit(TerminalEvent::AskUnlock),
             Lock::Locked(say) => {
                 let view = cx.view_ref();
+                let visit = self.pastes.visit;
                 let _ = say.confirm(cx, move |choice, wcx| {
                     if *choice == Some(0) {
-                        view.send(wcx, TermMsg::Command("unlocked".into()));
+                        view.update(wcx, move |this, cx| {
+                            if this.pastes.visit == visit {
+                                this.message(TermMsg::Command("unlocked".into()), cx);
+                            }
+                        });
                     }
                 });
             }
@@ -536,6 +564,9 @@ impl TerminalView {
 
     /// Whether `sent` reaches the program, as the lock stands.
     fn may_send(&self, sent: Sent) -> bool {
+        if self.held.is_some() && sent != Sent::Typed {
+            return false;
+        }
         match self.lock {
             Lock::Open | Lock::Unlocked(_) => true,
             Lock::Fork | Lock::Ended { .. } => false,
@@ -627,6 +658,7 @@ impl TerminalView {
     /// Nothing shown: another terminal's copy is being asked for. (Kept meanwhile, its
     /// output was written over the last one's screen.)
     pub fn empty(&mut self, cx: &mut Cx<Self>) {
+        self.pastes.leave();
         self.paths.forget();
         let (cols, rows) = self.view_grid.unwrap_or((self.cols, self.rows));
         let Ok(mut term) = GhosttyTerminal::new(cols.max(8), rows.max(1)) else { return };
@@ -789,8 +821,8 @@ impl TerminalView {
     /// `term` in place of the copy shown: another terminal, nothing typed into the last one
     /// waited for here, its colours this app's, and nothing kept of how the last was drawn.
     fn replace(&mut self, mut term: GhosttyTerminal) {
-        self.predict = Predictor::new(true);
-        self.overlay = None;
+        self.held = None;
+        self.forget_predictions();
         self.updating_since = None;
         self.run = None;
         self.staged = false;
@@ -813,6 +845,14 @@ impl TerminalView {
         self.visual = PaneVisualState::default();
     }
 
+    /// Nothing typed so far is drawn ahead of its echo any more, and a late receipt for it
+    /// is passed over.
+    fn forget_predictions(&mut self) {
+        self.prediction_base = self.last_prediction;
+        self.predict = Predictor::new(true);
+        self.overlay = None;
+    }
+
     /// Where the copy is drawn in the pane's `inner` bounds. Where it has more rows than
     /// the pane (the host's terminal taller than this view, another window's size or rows
     /// lent), its rows above the pane's are left out, as few as keep its cursor's row and
@@ -826,7 +866,7 @@ impl TerminalView {
         // (Under the band its standing words take, as many rows fewer.)
         let band = self.band(m);
         let inner = Bounds { origin: olo_kit::point(inner.origin.x, inner.origin.y + px(band)), size: olo_kit::size(inner.size.width, inner.size.height - px(band)) };
-        let Some((_, pane_rows)) = self.view_grid.filter(|_| self.follows_host) else { return (inner, None) };
+        let Some((_, pane_rows)) = self.view_grid.filter(|_| self.follows_host || self.held.is_some()) else { return (inner, None) };
         let (cw, ch) = m.cell;
         let pane_rows = pane_rows.saturating_sub((band / ch).round() as u16);
         let excess = self.rows.saturating_sub(pane_rows);
@@ -918,6 +958,12 @@ impl TerminalView {
         let frame = &drawn.frame;
         let Some(id) = frame.order.first() else { return String::new() };
         frame.rows[id].row.cells.iter().map(|c| char::from_u32(c.codepoint).unwrap_or(' ')).collect::<String>().trim_end_matches([' ', '\0']).to_owned()
+    }
+
+    /// What the last paint drew of typing ahead of its echo, over the frame.
+    #[cfg(test)]
+    pub(crate) fn predicted(&self) -> String {
+        self.overlay.as_ref().map(|o| o.cells.iter().map(|(c, _)| *c).collect()).unwrap_or_default()
     }
 
     /// The copy's text, its history's too, as plain text.
@@ -1050,6 +1096,23 @@ impl TerminalView {
         if bytes.is_empty() || !self.may_send(Sent::Typed) {
             return;
         }
+        if self.pastes.waiting() {
+            return self.queue_key(bytes, key, cx);
+        }
+        self.write_typed(bytes, key, cx);
+    }
+
+    fn write_typed(&mut self, bytes: Vec<u8>, key: Option<olo_armada_proto::PtyKey>, cx: &mut Cx<Self>) {
+        let now = self.redraw_now();
+        if let Some(held) = &mut self.held {
+            held.push(bytes, key, now);
+            return;
+        }
+        // (Its run has ended: drawn ahead of an echo that never comes, a letter stayed on
+        // the last screen.)
+        if self.run_over {
+            return;
+        }
         // (Typing is at the live end: the view goes back to it.)
         {
             let mut drawn = self.drawn.borrow_mut();
@@ -1058,7 +1121,9 @@ impl TerminalView {
             }
         }
         let screen = self.caret_screen();
-        let (seq, changed) = self.predict.typed(&bytes, screen.as_ref(), Instant::now());
+        let (local, changed) = self.predict.typed(&bytes, screen.as_ref(), now);
+        let seq = self.prediction_base + local;
+        self.last_prediction = seq;
         if changed {
             cx.invalidate();
         }
@@ -1072,6 +1137,8 @@ impl TerminalView {
     /// What was typed up to `seq` leaves for the host now (an echo can't be back sooner
     /// than a round trip from this).
     pub fn typing_went(&mut self, seq: u64, cx: &mut Cx<Self>) {
+        if seq <= self.prediction_base || seq > self.last_prediction { return; }
+        let seq = seq - self.prediction_base;
         let now = Instant::now();
         self.predict.went(seq, now);
         self.wake_at(self.predict.stall_changes(now), cx);
@@ -1080,6 +1147,8 @@ impl TerminalView {
     /// The host has taken what was typed up to `seq`: what it then doesn't echo in time
     /// is given up.
     pub fn typing_answered(&mut self, seq: u64, cx: &mut Cx<Self>) {
+        if seq <= self.prediction_base || seq > self.last_prediction { return; }
+        let seq = seq - self.prediction_base;
         let now = Instant::now();
         let seen = self.predict.answered(seq, now);
         let (next, changed) = self.predict.tick(now);
@@ -1194,10 +1263,7 @@ impl TerminalView {
         }
         // (The cursor keys as the program asked for them: DECCKM, which vim, less and the
         // like set. Left off, their arrows were another program's.)
-        let modes = {
-            let drawn = self.drawn.borrow();
-            term_keys::Modes { app_cursor: drawn.term.dec_mode(1), kitty: drawn.term.kitty_keyboard_flags() != 0 }
-        };
+        let modes = self.key_modes();
         if let Some(bytes) = term_keys::bytes(key, modes) {
             if self.may_send(Sent::Typed) {
                 // (A key the kitty keyboard protocol says more of than these bytes, under any
@@ -1223,6 +1289,11 @@ impl TerminalView {
         }
     }
 
+    fn key_modes(&self) -> term_keys::Modes {
+        let drawn = self.drawn.borrow();
+        term_keys::Modes { app_cursor: drawn.term.dec_mode(1), kitty: drawn.term.kitty_keyboard_flags() != 0 }
+    }
+
     /// What is selected, to the clipboard.
     pub fn copy(&mut self, _cx: &mut Cx<Self>) {
         let text = self.drawn.borrow().term.selection_text().ok().flatten();
@@ -1236,20 +1307,36 @@ impl TerminalView {
     pub fn paste(&mut self, cx: &mut Cx<Self>) {
         // (Files copied, or a picture: the window's, put on the host and their paths typed.)
         if let Some(files) = self.on_files.clone().filter(|_| crate::transfers::offers_files()) {
-            files(None, cx);
+            files(self.reserve_paste(), None, cx);
             return;
         }
-        let to = cx.messenger();
-        olo_kit::clipboard::paste_item(move |item| {
-            if let Some(text) = item.and_then(|i| i.text()).filter(|t| !t.is_empty()) {
-                to.send(TermMsg::Paste(text));
-            }
-        });
+        olo_kit::clipboard::paste_item(self.text_reply(cx));
     }
 
-    /// `text` typed in as a paste is (the paths of files put on the host).
+    pub(crate) fn text_reply(&mut self, cx: &mut Cx<Self>) -> impl FnOnce(Option<olo_kit::ClipboardItem>) + Send + use<> {
+        let ticket = self.reserve_paste();
+        let to = cx.messenger();
+        move |item| {
+            to.send(TermMsg::Clipboard(ticket, item.and_then(|i| i.text())));
+        }
+    }
+
+    pub(crate) fn takes_paths(&self, attached: bool) -> bool {
+        if self.held.is_some() || self.pastes.waiting() {
+            return false;
+        }
+        let to_bar = matches!(&self.lock, Lock::Locked(say) if say.redirect == Redirect::Bar);
+        to_bar || (attached && self.may_send(Sent::Typed))
+    }
+
+    /// Insert text at its place among pending clipboard reads.
     pub fn paste_text(&mut self, text: String, cx: &mut Cx<Self>) {
-        self.message(TermMsg::Paste(text), cx);
+        if self.pastes.waiting() {
+            let ticket = self.reserve_paste();
+            self.paste_answer(ticket, Some(text), cx);
+        } else {
+            self.message(TermMsg::Paste(text), cx);
+        }
     }
 
     pub fn has_selection(&self) -> bool {
@@ -1362,7 +1449,15 @@ impl TerminalView {
             Lock::Open | Lock::Fork | Lock::Ended { was_live: false, .. } => menu,
         };
         let view = cx.view_ref();
-        olo_kit::menu::context_menu(cx, menu, e.position, move |command, wcx| view.send(wcx, TermMsg::Command(command.to_owned())));
+        let visit = self.pastes.visit;
+        olo_kit::menu::context_menu(cx, menu, e.position, move |command, wcx| {
+            let command = command.to_owned();
+            view.update(wcx, move |this, cx| {
+                if this.pastes.visit == visit {
+                    this.message(TermMsg::Command(command), cx);
+                }
+            });
+        });
         cx.stop_propagation();
     }
 
@@ -1394,17 +1489,20 @@ impl TerminalView {
         self.visual.drag_anchor.set(None);
     }
 
-    fn wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Cx<Self>) {
+    /// Where a wheel turned with `shift` goes on what the terminal shows now, as a local
+    /// terminal sends it: the history; the program that has the mouse; arrows for a pager
+    /// or an editor on the alternate screen that asked for them.
+    pub(super) fn wheel_goes(&self, shift: bool) -> Wheel {
+        let drawn = self.drawn.borrow();
+        let alternate = drawn.term.active_screen() == ScreenKind::Alternate;
+        mouse::wheel_goes(drawn.term.mouse_tracking(), shift, alternate, drawn.term.dec_mode(1007))
+    }
+
+    pub(crate) fn wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Cx<Self>) {
         let Some(metrics) = self.metrics.clone() else { return };
         let ch = metrics.cell.1;
         let delta = f32::from(e.delta.pixel_delta(px(ch)).y);
-        // Where a local terminal sends it: the history; the program that has the mouse;
-        // arrows for a pager or an editor on the alternate screen that asked for them.
-        let (goes, app_cursor) = {
-            let drawn = self.drawn.borrow();
-            let alternate = drawn.term.active_screen() == ScreenKind::Alternate;
-            (mouse::wheel_goes(drawn.term.mouse_tracking(), e.modifiers.shift, alternate, drawn.term.dec_mode(1007)), drawn.term.dec_mode(1))
-        };
+        let goes = self.wheel_goes(e.modifiers.shift);
         if goes == Wheel::Scrollback {
             self.visual.scroll_smooth(delta, ch, &mut self.drawn.borrow_mut().term);
             cx.invalidate();
@@ -1425,11 +1523,7 @@ impl TerminalView {
             }
             // (Keys: recalled history into an input, moved a chooser's mark, in a terminal
             // that said it was locked.)
-            Wheel::Arrows => {
-                if let Some(cb) = self.on_input.clone().filter(|_| self.may_send(Sent::Typed)) {
-                    cb(mouse::arrows(lines > 0, lines.unsigned_abs(), app_cursor), 0, cx);
-                }
-            }
+            Wheel::Arrows => self.wheel_arrows(lines, e.modifiers.shift, cx),
             Wheel::Scrollback | Wheel::Nothing => {}
         }
         cx.stop_propagation();
@@ -1448,6 +1542,7 @@ impl TerminalView {
         // Measure before rounding to whole rows. Using the current PTY
         // height would mistake a taller window's grid for our own.
         self.wanted_grid = if self.draft_height > 0.0 { Some(metrics.grid_size(w, h + self.draft_height, PADDING)) } else { self.view_grid };
+        if self.held.is_some() { return; }
         // (Following the host, its size is asked, and the copy made it as the host is.)
         if self.follows_host {
             self.tell_size(cx);
@@ -1508,7 +1603,7 @@ impl TerminalView {
             self.updating_since = None;
             None
         };
-        if held.is_none() || self.staged {
+        if self.held.is_none() && (held.is_none() || self.staged) {
             self.capture(held.is_some(), cx);
         }
         let mut wake = held.map(|left| now + left);
@@ -1539,6 +1634,7 @@ impl TerminalView {
     }
 
     fn capture(&mut self, held: bool, cx: &mut Cx<Self>) {
+        if self.held.is_some() { return; }
         let Drawn { term, render, frame, .. } = self.drawn.get_mut();
         let mut read = |frame: &mut Frame| {
             if !self.staged {
@@ -1661,15 +1757,22 @@ impl View for TerminalView {
                     cx.invalidate();
                 }
             }
+            TermMsg::Clipboard(ticket, text) => self.paste_answer(ticket, text, cx),
             // (Locked, to the place's field as typing goes: dropped, ⌘V did nothing.)
             TermMsg::Paste(text) if !self.may_send(Sent::Typed) => self.refused_text(text, cx),
             // (As libghostty puts a paste, Olo Rex Client's too: between the program's marks
             // where it asked for them, with nothing in it that could end them early or be
             // taken for keys, its lines as Returns otherwise.)
             TermMsg::Paste(text) => {
+                let now = self.redraw_now();
+                if let Some(held) = &mut self.held {
+                    held.paste(text, now);
+                    return;
+                }
                 let bracketed = self.drawn.borrow().term.bracketed_paste_mode();
                 match olo_rex_vt::encode_paste(&text, bracketed) {
-                    Ok(bytes) => self.send_bytes(bytes, cx),
+                    Ok(bytes) if !bytes.is_empty() => self.write_typed(bytes, None, cx),
+                    Ok(_) => {}
                     Err(_) => self.show_notice(olo_kit::tr!("Not pasted: it’s more than a terminal takes at once ({}).", olo_kit_base::files::format_size(text.len() as u64)), cx),
                 }
             }
@@ -1723,7 +1826,7 @@ impl View for TerminalView {
             .text_purpose(olo_kit::TextPurpose::Terminal)
             .on_drop(cx.listener(|this: &mut Self, paths: &olo_kit::ExternalPaths, cx| {
                 if let Some(files) = this.on_files.clone() {
-                    files(Some(paths.paths().to_vec()), cx);
+                    files(this.reserve_paste(), Some(paths.paths().to_vec()), cx);
                 }
             }))
             .child(
@@ -1754,7 +1857,7 @@ impl View for TerminalView {
                                 frame,
                                 theme,
                                 metrics,
-                                focused,
+                                focused: focused && this.held.is_none(),
                                 window_active: true,
                                 copy_mode: None,
                                 search_matches: &[],

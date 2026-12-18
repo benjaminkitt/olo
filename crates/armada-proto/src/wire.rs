@@ -2089,6 +2089,15 @@ pub enum Request {
     },
 
     // --- PTY Control & Screen Secrets ---
+    /// Same access checks and sequence as PtyAttach. Offered with preview v3.
+    PtyAttachPacked {
+        tree_id: String,
+        handle: String,
+        cols: u16,
+        rows: u16,
+        present: Option<u64>,
+        view_seq: Option<u64>,
+    },
     PtyAttach {
         tree_id: String,
         handle: String,
@@ -2599,6 +2608,16 @@ pub enum ResponseData {
     /// [`Request::PeopleHere`]'s.
     PeopleHere(Vec<crate::presence::PersonHere>),
     Notifications(Vec<QueuedNotification>),
+    PtyPacked {
+        pty_id: String,
+        snapshot: String,
+        cols: u16,
+        rows: u16,
+        seq: u64,
+        /// [`Self::PtyAttached`]'s `ended`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        ended: bool,
+    },
     PtyAttached {
         pty_id: String,
         /// Initial lossless GHOSTSNP or ANSI screen replay bytes.
@@ -2610,6 +2629,11 @@ pub enum ResponseData {
         /// [`ServerPush::PtyResized`]'s). None from a daemon that doesn't number them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seq: Option<u64>,
+        /// Its program had ended when the viewer was attached: the snapshot is its last
+        /// screen, and nothing typed there is read. An end after that is pushed to the
+        /// viewer ([`ServerPush::PtyExited`]). False from an older daemon.
+        #[serde(default, skip_serializing_if = "is_false")]
+        ended: bool,
     },
     /// A program's copy ([`Request::PtyCopyTake`]): its text, in base64 (any bytes the
     /// program gave, a third more on the wire, however many of them a JSON string would
@@ -2790,6 +2814,10 @@ pub enum ServerPush {
         tree_id: String,
         handle: String,
         code: i32,
+        /// The terminal that ended (its `pty_id`); the agent's next run has another. None
+        /// from an older daemon.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pty_id: Option<String>,
     },
     /// A program copied something in terminal `pty_id` (OSC 52): offered, never sent, to
     /// the app of a person whose terminal it may be ([`Request::PtyCopyTake`] `id`). Its

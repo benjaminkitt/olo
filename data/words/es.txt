@@ -20307,8 +20307,14 @@ Se detuvo la subida.
 Upload stopped: nothing of it is left on the host.
 Subida detenida: no queda nada de ella en el host.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-Subido a la carpeta de {} (ahora se muestra otro agente, así que no se escribió nada): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Subido, sin escribir nada: ahora se muestra otro agente. En la carpeta de {}: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Subido, sin escribir nada: ese terminal terminó. En la carpeta de {}: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+Subido, sin escribir nada: el terminal no acepta texto ahora. En la carpeta de {}: {}
 
 Uploading Olo’s host helper failed.
 Error al subir el asistente de host de Olo.

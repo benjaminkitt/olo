@@ -337,7 +337,7 @@ mod tests {
         assert!(old.fixed);
         assert_eq!(old.read(0), "word");
         input.revision += 1;
-        input.layout = Some(Layout { cursor: Some((4, 1)), wrapped: vec![(0, 4)], alternate: false });
+        input.layout = Some(Layout { cursor: Some((4, 1)), wrapped: vec![(0, 4)], alternate: false, appearance: None });
         let patch = input.changes(received.as_ref()).unwrap();
         assert!(patch.changed.is_empty() && patch.apply(&mut received, &tile));
         let normal = Screen::new(Arc::new(received.unwrap()), 7);

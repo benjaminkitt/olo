@@ -2259,7 +2259,7 @@ mod tests {
         through(&output, b"A");
         assert_eq!(wakes(), 0);
         let mut watch = preview::Preview::subscribe(&session.0).unwrap();
-        watch.capture(1, 0, 1, 38, 5).unwrap().unwrap();
+        watch.capture(1, 0, 1, 38, 5, false).unwrap().unwrap();
         advance(b"B");
         advance(b"C");
         assert_eq!(wakes(), 1);
@@ -2267,7 +2267,7 @@ mod tests {
         advance(b"D");
         assert_eq!(wakes(), 1, "unsubscribed worker woke");
         let mut slow = preview::Preview::subscribe(&session.0).unwrap();
-        slow.capture(2, 0, 2, 38, 5).unwrap().unwrap();
+        slow.capture(2, 0, 2, 38, 5, false).unwrap().unwrap();
         advance(b"E");
         assert_eq!(wakes(), 2);
         session.0.write_input(b"\n".to_vec()).unwrap();

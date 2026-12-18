@@ -24,10 +24,14 @@ use std::sync::mpsc;
 type Preview = (std::io::Lines<std::io::BufReader<UnixStream>>, UnixStream);
 
 struct HostFixture {
+    silent: Arc<std::sync::atomic::AtomicUsize>,
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+    version: Arc<std::sync::atomic::AtomicU8>,
     previews: mpsc::Receiver<Preview>,
     entry: HostEntry,
     listings: mpsc::Receiver<UnixStream>,
     marks: mpsc::Receiver<()>,
+    attach: Arc<Mutex<Option<mpsc::Receiver<ResponseData>>>>,
     private: mpsc::Receiver<&'static str>,
 }
 
@@ -43,25 +47,46 @@ impl HostFixture {
     }
 
     fn with_jobs(id: &'static str, lead: &'static str, path: &std::path::Path, version: u8, jobs: bool) -> Self {
+        Self::launch(id, lead, path, version, jobs, None)
+    }
+
+    fn launch(id: &'static str, lead: &'static str, path: &std::path::Path, version: u8, jobs: bool, preload: Option<mpsc::Receiver<()>>) -> Self {
+        let silent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let accepted = silent.clone();
+        let more = preload.is_some();
+        let gate = Arc::new(Mutex::new(preload));
+        let capability = Arc::new(std::sync::atomic::AtomicU8::new(version));
+        let advertised = capability.clone();
         let (preview, previews) = mpsc::channel();
         let listener = UnixListener::bind(path).unwrap();
         let (tx, listings) = mpsc::channel();
         let (read, marks) = mpsc::channel();
         let (record, private) = mpsc::channel();
+        let attach = Arc::new(Mutex::new(None::<mpsc::Receiver<ResponseData>>));
+        let replies = attach.clone();
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let end = stopped.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
-                let Some(Ok(first)) = lines.next() else { continue };
-                if first == "end" {
+                if end.load(std::sync::atomic::Ordering::Acquire) {
                     break;
                 }
-                if first.starts_with("HELM_PREVIEW ") {
-                    stream.set_read_timeout(Some(WAIT)).unwrap();
-                    let _ = preview.send((lines, stream));
-                    continue;
-                }
+                accepted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let accepted = accepted.clone();
+                let gate = gate.clone();
+                let preview = preview.clone();
+                let version = advertised.load(std::sync::atomic::Ordering::Acquire);
+                let replies = replies.clone();
                 let (tx, read, record) = (tx.clone(), read.clone(), record.clone());
                 std::thread::spawn(move || {
+                    let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
+                    let Some(Ok(first)) = lines.next() else { return };
+                    accepted.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    if first.starts_with("HELM_PREVIEW ") {
+                        stream.set_read_timeout(Some(WAIT)).unwrap();
+                        let _ = preview.send((lines, stream));
+                        return;
+                    }
                     let mut out = stream;
                     if first.starts_with("HELM ") {
                         let _ = tx.send(out);
@@ -88,13 +113,48 @@ impl HostFixture {
                             _ => {}
                         }
                         let data = match env.request {
+                            Request::PtyAttach { ref handle, .. } | Request::PtyAttachPacked { ref handle, .. } if handle == "c" => {
+                                let reply = replies.lock().unwrap().take();
+                                if let Some(reply) = reply {
+                                    record.send("Attach").unwrap();
+                                    let data = reply.recv_timeout(WAIT).unwrap();
+                                    record.send("Answer").unwrap();
+                                    data
+                                } else {
+                                    ResponseData::Ok
+                                }
+                            }
                             Request::ProfileGet { handle } => ResponseData::Profile(UserProfile { handle, ..Default::default() }),
                             Request::Hello { .. } => {
                                 ResponseData::Hello { status: status.clone(), profile: Default::default(), trees: vec![tree.clone()], presence: vec![], queued_notifications: vec![] }
                             }
                             Request::DaemonStatus => ResponseData::DaemonStatus(status.clone()),
+                            Request::TreeList if more => {
+                                let mut second = project("b", "Second", 2);
+                                second.lead = Some("lead".into());
+                                ResponseData::Trees(vec![tree.clone(), second])
+                            }
                             Request::TreeList => ResponseData::Trees(vec![tree.clone()]),
-                            Request::AgentList { .. } => ResponseData::Agents(vec![working("a", id, 2), working("c", id, 2)]),
+                            Request::AgentList { tree_id: Some(ref id), .. } if id == "b" => {
+                                let mut agents = vec![working("lead", "Second", 2), working("gone", "Second", 2)];
+                                for a in &mut agents { a.tree_id = "b".into(); }
+                                ResponseData::Agents(agents)
+                            }
+                            Request::PinList { ref tree_id } if tree_id == "b" => {
+                                if let Some(wait) = gate.lock().unwrap().take() {
+                                    record.send("Preload").unwrap();
+                                    wait.recv_timeout(WAIT).unwrap();
+                                }
+                                ResponseData::Pins(Vec::new())
+                            }
+                            Request::AgentList { .. } => {
+                                let mut agents = vec![working("a", id, 2), working("c", id, 2)];
+                                if version > 0 {
+                                    agents[0].pty_id = Some("pty-1".into());
+                                    agents[1].pty_id = Some("pty-2".into());
+                                }
+                                ResponseData::Agents(agents)
+                            }
                             Request::BoardGet { .. } => ResponseData::Board(Vec::new()),
                             Request::JobList { .. } if jobs => ResponseData::Jobs(vec![build(292)]),
                             Request::JobHistory { before, .. } if jobs => {
@@ -123,7 +183,7 @@ impl HostFixture {
                 });
             }
         });
-        Self { entry: local(id, path), listings, marks, private, previews }
+        Self { silent, version: capability, entry: local(id, path), listings, marks, private, previews, attach, stopped }
     }
 
     fn listing(&self, epoch: &str, lead: &str, note: &str) -> UnixStream {
@@ -144,9 +204,8 @@ impl HostFixture {
 
 impl Drop for HostFixture {
     fn drop(&mut self) {
-        if let Ok(mut peer) = UnixStream::connect(self.entry.socket_path.as_ref().unwrap()) {
-            let _ = writeln!(peer, "end");
-        }
+        self.stopped.store(true, std::sync::atomic::Ordering::Release);
+        let _ = UnixStream::connect(self.entry.socket_path.as_ref().unwrap());
     }
 }
 
@@ -471,12 +530,63 @@ fn helm_keeps_the_top_host_through_two_reloads_before_its_projects_arrive() {
 }
 
 #[test]
+fn a_held_project_refreshes_after_attach_or_its_deadline() {
+    use helm::{Key, Link, Message};
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("refresh");
+    let host = HostFixture::new("Studio", "c", &dir.join("studio.sock"));
+    let window = window_of(vec![host.entry.clone()]);
+    let _listing = host.listing("studio", "c", "Packing");
+    assert!(comes_saying(&window, "a", "Studio", || ()));
+    for outcome in ["snapshot", "failure", "deadline"] {
+        ask(&window, |app, cx| app.command("helm", cx));
+        assert!(comes_to_show(&window, "Packing"));
+        for _ in host.private.try_iter() {}
+        let (answer, reply) = mpsc::channel();
+        *host.attach.lock().unwrap() = Some(reply);
+        ask(&window, |app, cx| {
+            app.message(Msg::Helm(Message::Open(Key { host: "Studio".into(), tree: "t".into(), link: Link::Project(Some("c".into())) })), cx);
+        });
+        let next = || host.private.recv_timeout(WAIT).unwrap();
+        assert_eq!(next(), "Attach");
+        if outcome == "deadline" {
+            // Fire the window's deadline while the terminal pipe still waits.
+            ask(&window, |app, cx| app.refresh_visited_project(cx));
+            assert_eq!(next(), "AgentList");
+            answer.send(ResponseData::Ok).unwrap();
+        } else {
+            answer.send(if outcome == "snapshot" {
+                ResponseData::PtyAttached { pty_id: "live".into(), snapshot: b"Ready".to_vec(), cols: 80, rows: 24, seq: Some(1), ended: false }
+            } else {
+                ResponseData::Ok
+            }).unwrap();
+            assert_eq!(next(), "Answer");
+            assert_eq!(next(), "AgentList");
+        }
+        while next() != "VaultList" {}
+    }
+    window.close();
+}
+
+#[test]
 fn helm_replaces_only_the_interrupted_hosts_rows_and_jumps_once() {
     use helm::{Key, Link, Message};
     let _lint = olo_kit::lint::Lint::new();
     let dir = crate::test_dir::TestDir::new("helm");
     let a = HostFixture::new("Office", "a", &dir.join("a.sock"));
     let b = HostFixture::new("Studio", "c", &dir.join("b.sock"));
+    let (started, helpers) = mpsc::channel();
+    crate::transport::test_roads::shell_answers(&dir.join("b.sock"), move |cmd| {
+        if cmd.starts_with("uname -sm") {
+            let _ = started.send("helper");
+            (true, "olo-helper-there".into())
+        } else if cmd.contains("--protocol") {
+            let _ = started.send("protocol");
+            (true, "{}".into())
+        } else {
+            (true, "none".into())
+        }
+    });
     let window = window_of(vec![a.entry.clone(), b.entry.clone()]);
     let _first = a.listing("office", "a", "Testing");
     let mut second = b.listing("studio", "a", "Packing");
@@ -542,16 +652,20 @@ fn helm_replaces_only_the_interrupted_hosts_rows_and_jumps_once() {
     assert!(comes_to_show(&window, "Archive"));
     assert!(!olo_kit::lint::nodes(&window).iter().any(|n| n.name.as_ref().is_some_and(|s| s.contains("Keep this copy?"))), "a new request unfolded the list");
     let saved = ask(&window, |app, cx| app.helm.saved(cx));
-    click(Link::Project(Some("c".into())));
     let at_studio = |app: &ArmadaApp| !app.helm.active && app.connected_host_id.as_deref() == Some("Studio") && app.selected_agent.as_deref() == Some("c") && app.tab == MainTab::Agent;
-    wait(at_studio);
+    ask(&window, move |app, cx| {
+        app.message(Msg::Helm(Message::Open(Key { host: "Studio".into(), tree: "t".into(), link: Link::Project(Some("c".into())) })), cx);
+        assert!(at_studio(app), "Open Project waited for the network");
+    });
     ask(&window, |app, cx| app.command("back", cx));
     assert!(comes_to_show(&window, "Needs You (2)"));
     assert_eq!(ask(&window, |app, cx| app.helm.saved(cx)), saved);
     let state = ask(&window, |app, cx| app.save_state(cx).unwrap());
     assert!(!state.contains("Keep this copy?") && !state.contains("Restored"), "Helm wrote host previews to the reload file");
-    ask(&window, |app, cx| app.command("forward", cx));
-    wait(at_studio);
+    ask(&window, move |app, cx| {
+        app.command("forward", cx);
+        assert!(at_studio(app), "Forward waited for the network");
+    });
     window.close();
 
     assert!(a.marks.try_recv().is_err() && b.marks.try_recv().is_err());
@@ -571,15 +685,34 @@ fn helm_replaces_only_the_interrupted_hosts_rows_and_jumps_once() {
     assert!(comes_to_show(&window, "Needs You (1)"), "reload lost the host filter");
     assert!(!olo_kit::lint::nodes(&window).iter().any(|n| n.name.as_ref().is_some_and(|s| s.contains("Keep the old build?"))), "reload unfolded the requests");
     assert!(a.marks.try_recv().is_err() && b.marks.try_recv().is_err());
-    assert_eq!(a.private.try_iter().chain(b.private.try_iter()).collect::<Vec<_>>(), Vec::<&str>::new(), "restoring Helm loaded a foreground project");
+    for host in [&a, &b] {
+        let opened: Vec<_> = host.private.try_iter().collect();
+        assert!(opened.contains(&"AgentList") && opened.contains(&"VaultList") && opened.contains(&"ProviderList"), "the host did not preload its lists");
+        assert!(!opened.contains(&"Hello"), "background loading drained notifications");
+    }
     // Back put Studio ahead of Helm in history. Project must resume
     // Studio after the reload, even though Office came before Helm.
-    ask(&window, |app, cx| app.command("project", cx));
+    ask(&window, move |app, cx| {
+        app.command("project", cx);
+        assert!(at_studio(app), "Project waited for another reply before it could draw Studio");
+    });
     assert!(comes_saying(&window, "c", "Studio", || ()));
-    assert!(ask(&window, move |app, _| at_studio(app)));
-    let opened: Vec<_> = b.private.try_iter().collect();
-    assert!(opened.contains(&"VaultList") && opened.contains(&"ProviderList"), "Project did not load its own details");
     assert!(a.private.try_recv().is_err(), "a visit to Studio opened Office");
+    let guard = std::time::Instant::now() + WAIT;
+    while helpers.recv_timeout(guard.saturating_duration_since(std::time::Instant::now())).unwrap() != "protocol" {}
+    for _ in helpers.try_iter() {}
+    let before = ask(&window, |app, _| app.term_sync.attachment());
+    for tab in [MainTab::Board, MainTab::Screens] {
+        ask(&window, move |app, cx| app.message(Msg::SelectTab(tab.index()), cx));
+    }
+    for command in ["back", "forward", "helm", "project"] {
+        ask(&window, move |app, cx| app.command(command, cx));
+    }
+    ask(&window, move |app, _| {
+        assert!(!app.helm.active && app.tab == MainTab::Screens);
+        assert_eq!(app.term_sync.attachment(), before, "a hidden terminal was attached");
+    });
+    assert!(helpers.try_recv().is_err(), "returning to Screens started the helper again");
     window.close();
 }
 
@@ -641,7 +774,7 @@ fn helm_tiles_share_a_preview_only_while_a_window_shows_it() {
     use olo_armada_proto::helm_preview::{Frame, Reply, Request, Row};
     let _lint = olo_kit::lint::Lint::new();
     let dir = crate::test_dir::TestDir::new("helm");
-    let host = HostFixture::serving("Office", "a", &dir.join("office.sock"), olo_armada_proto::helm_preview::VERSION);
+    let host = HostFixture::serving("Office", "a", &dir.join("office.sock"), olo_armada_proto::helm_preview::WHOLE_VERSION);
     let (first, _a) = open_tiles(&host);
     let (mut lines, mut out) = host.previews.recv_timeout(WAIT).expect("a preview stream");
     let mut read = || serde_json::from_str::<Request>(&lines.next().expect("still connected").unwrap()).unwrap();
@@ -696,6 +829,30 @@ fn helm_tiles_share_a_preview_only_while_a_window_shows_it() {
     assert!(matches!(next(), Request::Watch { tiles, .. } if tiles.is_empty()));
     first.close();
     second.close();
+}
+
+#[test]
+fn reconnecting_after_an_upgrade_watches_the_second_terminal_too() {
+    use olo_armada_proto::helm_preview::{Request, VERSION, WHOLE_VERSION};
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("upgrade");
+    let host = HostFixture::serving("Office", "a", &dir.join("office.sock"), WHOLE_VERSION);
+    let (window, _listing) = open_tiles(&host);
+    let (mut old, _writer) = host.previews.recv_timeout(WAIT).unwrap();
+    let request = |line: std::io::Result<String>| serde_json::from_str::<Request>(&line.unwrap()).unwrap();
+    assert!(matches!(request(old.next().unwrap()), Request::Watch { tiles, .. } if tiles.len() == 1));
+    host.version.store(VERSION, std::sync::atomic::Ordering::Release);
+    ask(&window, |app, cx| {
+        let generation = app.connections.generation("Office").unwrap();
+        app.message(Msg::HostLost("Office".into(), generation), cx);
+    });
+    let _fresh = host.listing("upgraded", "a", "Running");
+    let (mut new, _writer) = host.previews.recv_timeout(WAIT).unwrap();
+    let Request::Terminals { terminals, .. } = request(new.next().unwrap()) else { panic!("still using the old watch") };
+    assert_eq!(terminals.len(), 2);
+    assert!(terminals.iter().any(|t| t.agent_id == "c" && t.pty_id == "pty-2"));
+    assert!(host.previews.try_recv().is_err(), "the tile opened a second stream");
+    window.close();
 }
 
 #[test]
@@ -852,5 +1009,205 @@ fn leads_all_tracks_arrivals_until_a_project_is_unchecked() {
     key("escape");
     send(&mut listing, Frame { epoch: "office".into(), cursor: 3, host: None, projects: vec![arrival(4, "Notes", "d")], removed: vec![] });
     assert!(comes_to_show(&window, "Leads: All (4)"));
+    window.close();
+}
+
+#[test]
+fn reconnecting_to_the_same_pty_discards_the_old_connections_typing() {
+    use olo_armada_proto::helm_preview::{Appearance, Frame, Layout, Row, VERSION};
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("lost-attach");
+    let host = HostFixture::serving("Office", "a", &dir.join("office.sock"), VERSION);
+    let window = window_of(vec![host.entry.clone()]);
+    let _listing = host.listing("first", "a", "Working");
+    assert!(comes_saying(&window, "c", "Office", || ()));
+    let block = || {
+        let (answer, reply) = mpsc::channel();
+        *host.attach.lock().unwrap() = Some(reply);
+        answer
+    };
+    let attached = || while host.private.recv_timeout(WAIT).unwrap() != "Attach" {};
+    let first = block();
+    let (tx, writer) = mpsc::channel();
+    ask(&window, move |app, cx| {
+        app.pty_tx = tx;
+        app.unlocked_terminals.insert(app.agent_key("t", "c"));
+        app.message(Msg::ShowAgent("c".into()), cx);
+    });
+    attached();
+    let second = block();
+    ask(&window, |app, cx| {
+        let picture = Frame {
+            watch: 1, tile: 0, revision: 1, seq: 1, frame_base: None,
+            source_cols: 80, source_rows: 1, top: 0, cols: 80, rows: 1, omitted_right: false,
+            layout: Some(Layout { cursor: None, alternate: false, wrapped: vec![], appearance: Some(Appearance {
+                cursor: None, shape: 2, wide: false, blinking: false, password: false,
+            }) }),
+            changed: vec![Row { y: 0, runs: vec![] }],
+        };
+        app.terminal.update(cx, |t, cx| {
+            t.redraw_time = Some(std::time::Instant::now());
+            t.begin_attach(Some("pty-2"), Some(&picture), cx);
+            t.paste_text("old".into(), cx);
+        });
+        let generation = app.connections.generation("Office").unwrap();
+        app.message(Msg::HostLost("Office".into(), generation), cx);
+    });
+    first.send(ResponseData::Ok).unwrap();
+    let _fresh = host.listing("second", "a", "Working");
+    attached();
+    second.send(ResponseData::PtyAttached { pty_id: "pty-2".into(), snapshot: b"Ready".to_vec(), cols: 80, rows: 24, seq: Some(2), ended: false }).unwrap();
+    let until = std::time::Instant::now() + WAIT;
+    while !ask(&window, |app, _| app.term_sync.numbered_pty() == Some("pty-2")) {
+        assert!(std::time::Instant::now() < until);
+    }
+    ask(&window, |app, cx| app.terminal.update(cx, |t, cx| t.paste_text("new".into(), cx)));
+    assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"new");
+    window.close();
+}
+
+#[test]
+fn helm_leaves_no_silent_local_requests_for_handover() {
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("handover");
+    let first = HostFixture::new("Office", "a", &dir.join("one.sock"));
+    let other = HostFixture::new("Studio", "c", &dir.join("two.sock"));
+    let window = window_of(vec![first.entry.clone(), other.entry.clone()]);
+    let _first = first.listing("first", "a", "First");
+    let _other = other.listing("other", "c", "Second");
+    ask(&window, |app, cx| app.command("helm", cx));
+    assert!(comes_to_show(&window, "Second"));
+    // Accepted connections still waiting for a first request hold up handover.
+    assert_eq!(other.silent.load(std::sync::atomic::Ordering::SeqCst), 0);
+    window.close();
+}
+
+#[test]
+fn opening_a_preloaded_project_keeps_the_removal_and_board_pushed_during_the_read() {
+    use helm::{Key, Link, Message};
+    let _lint = olo_kit::lint::Lint::new();
+    for decision in [false, true] {
+        let dir = crate::test_dir::TestDir::new("preload");
+        let (release, hold) = mpsc::channel();
+        let host = HostFixture::launch("Office", "a", &dir.join("office.sock"), 0, false, Some(hold));
+        let window = window_of(vec![host.entry.clone()]);
+        let mut listing = host.listing("office", "a", "Working");
+        let target = Target::Decision { id: "new".into() };
+        let row = Project {
+            tree: "b".into(), name: "Second".into(), handles: vec!["lead".into()],
+            lead: Some(Lead { id: "lead".into(), handle: "lead".into(), run: None, spawn: None, state: State::Working, note: "Testing".into() }),
+            requests: vec![Need { at: 1, by: None, text: "Ship today?".into(), target: target.clone() }],
+            ..Default::default()
+        };
+        send(&mut listing, Frame { epoch: "office".into(), cursor: 1, host: None, projects: vec![row], removed: vec![] });
+        while host.private.recv_timeout(WAIT).unwrap() != "Preload" {}
+        ask(&window, |app, cx| {
+            let generation = app.connections.generation("Office").unwrap();
+            let entries = vec![BoardEntry {
+                id: "new".into(), tree_id: "b".into(), section: BoardSection::DecisionsForOwner, text: "Ship today?".into(),
+                owner: None, updated_by: "lead".into(), updated_at: 2, updated_by_person: None, updated_by_known: None,
+            }];
+            for push in [
+                ServerPush::AgentRemoved { tree_id: "b".into(), agent_id: "gone".into(), handle: "gone".into() },
+                ServerPush::BoardUpdated { tree_id: "b".into(), entries },
+            ] {
+                app.message(Msg::HostPush("Office".into(), generation, Box::new(push)), cx);
+            }
+            app.command("helm", cx);
+        });
+        release.send(()).unwrap();
+        let end = std::time::Instant::now() + WAIT;
+        while !ask(&window, |app, _| app.held_project("Office", "b").is_some() && app.connections.helm("Office").unwrap().0.projects.iter().any(|p| p.tree == "b")) {
+            assert!(std::time::Instant::now() < end);
+        }
+        let first = ask(&window, move |app, cx| {
+            let link = if decision { Link::Request(target) } else { Link::Project(Some("lead".into())) };
+            app.message(Msg::Helm(Message::Open(Key { host: "Office".into(), tree: "b".into(), link })), cx);
+            (app.active_tree.clone(), app.agents.iter().any(|a| a.handle == "gone"), app.board.first().map(|e| e.id.clone()))
+        });
+        assert_eq!(first, (Some("b".into()), false, Some("new".into())));
+        window.close();
+    }
+}
+
+#[test]
+fn an_unrelated_board_update_leaves_a_full_terminal_watch_alone() {
+    use olo_armada_proto::helm_preview::{MAX_TILES, VERSION};
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("quiet-watch");
+    let host = HostFixture::serving("Office", "a", &dir.join("office.sock"), VERSION);
+    let window = window_of(vec![host.entry.clone()]);
+    let _listing = host.listing("office", "a", "Working");
+    let _stream = host.previews.recv_timeout(WAIT).unwrap();
+    let (before, after) = ask(&window, |app, cx| {
+        let generation = app.connections.generation("Office").unwrap();
+        let mut push = |app: &mut ArmadaApp, event| app.message(Msg::HostPush("Office".into(), generation, Box::new(event)), cx);
+        for n in 0..MAX_TILES {
+            let mut a = working(&format!("agent{n}"), "Working", 2);
+            a.pty_id = Some(format!("run{n}"));
+            push(app, ServerPush::AgentUpdated(a));
+        }
+        let before = app.connections.watch_counts("Office");
+        push(app, ServerPush::BoardUpdated { tree_id: "t".into(), entries: vec![] });
+        let mut a = working("agent5", "Waiting", 3);
+        a.pty_id = Some("run5".into());
+        a.state = AgentState::Idle;
+        push(app, ServerPush::AgentUpdated(a));
+        (before, app.connections.watch_counts("Office"))
+    });
+    assert!(before.0 > 0 && before.1 > 0);
+    assert_eq!(before, after, "rebuilt terminal lists or published another watch");
+    window.close();
+}
+
+#[test]
+fn a_full_watch_keeps_the_same_siblings_after_a_push_and_a_refresh() {
+    use olo_armada_proto::helm_preview::{MAX_TILES, Request, VERSION};
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("sibling-watch");
+    let host = HostFixture::serving("Office", "a", &dir.join("office.sock"), VERSION);
+    let window = window_of(vec![host.entry.clone()]);
+    let _listing = host.listing("office", "a", "Working");
+    let (mut lines, socket) = host.previews.recv_timeout(WAIT).unwrap();
+    socket.set_read_timeout(Some(WAIT)).unwrap();
+    let mut full_watch = || loop {
+        if let Request::Terminals { terminals, .. } = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap()
+            && terminals.len() == MAX_TILES
+        {
+            break terminals.into_iter().map(|t| t.agent_id).collect::<Vec<_>>();
+        }
+    };
+    let sibling = |handle: &str| {
+        let mut a = working(handle, "Working", 3);
+        a.pty_id = Some(format!("run-{handle}"));
+        a
+    };
+    let workers: Vec<_> = (1..=MAX_TILES).map(|n| format!("w{n}")).collect();
+    let mut agents: Vec<_> = workers.iter().map(|h| sibling(h)).collect();
+    agents.reverse();
+    let listing = |agents| FullSnapshot { active_tree: Some("t".into()), agents, project_only: true, ..Default::default() };
+    ask(&window, move |app, cx| {
+        app.command("helm", cx);
+        app.apply_snapshot(listing(agents), false, cx);
+    });
+    assert_eq!(full_watch(), workers);
+    ask(&window, move |app, cx| {
+        let generation = app.connections.generation("Office").unwrap();
+        app.message(Msg::HostPush("Office".into(), generation, Box::new(ServerPush::AgentUpdated(sibling("a")))), cx);
+    });
+    let from_push = full_watch();
+    let mut want = workers.clone();
+    want.insert(0, "a".into());
+    want.truncate(MAX_TILES);
+    assert_eq!(from_push, want);
+    let mut refreshed: Vec<_> = workers.iter().map(|h| sibling(h)).collect();
+    refreshed.push(sibling("a"));
+    refreshed.sort_by(|a, b| a.handle.cmp(&b.handle));
+    let (before, after) = ask(&window, move |app, cx| {
+        let before = app.connections.watch_counts("Office");
+        app.apply_snapshot(listing(refreshed), false, cx);
+        (before, app.connections.watch_counts("Office"))
+    });
+    assert_eq!(before, after, "the refresh replaced a current watch");
     window.close();
 }

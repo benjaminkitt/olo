@@ -29,7 +29,10 @@ impl Card {
             return None;
         }
         let (_, _, _, _, version) = connections.preview(&self.key.host)?;
-        let (max_cols, max_rows) = if version >= VERSION { WHOLE } else { LEGACY };
+        let (max_cols, max_rows) = if version >= olo_armada_proto::helm_preview::WHOLE_VERSION { WHOLE } else { LEGACY };
+        if version >= VERSION {
+            return Some(olo_armada_proto::helm_preview::Terminal { tree_id: self.key.tree.clone(), agent_id: lead.id.clone(), pty_id: lead.run.clone()? }.whole());
+        }
         let tile = Tile { tree_id: self.key.tree.clone(), lead_id: lead.id.clone(), run: lead.spawn?, pty_id: lead.run.clone()?, max_cols, max_rows };
         tile.valid().then_some(tile)
     }

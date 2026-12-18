@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-18
 
+### Armada says when pasted files weren’t typed
+
+*04:46* — The terminal for the agent “beta” ended while its file was uploading, so Armada typed nothing. The status line says that first and then names the folder. Its tip shows the full path.
+
+![Armada says when pasted files weren’t typed](2026-12-18/044624-armada-says-when-pasted-files-weren-t-typed.png)
+
 ### The row with the keyboard is the deeper band
 
 *04:14* — On a light panel or sidebar, the row chosen with the keyboard is now a step deeper than the row chosen without it, in the look's own hue. Before, on the left, clicking into the list made its chosen row paler, and in the BeOS look the two rows were the same grey. The dark looks keep their bands, except that Nord's row without the keyboard stands further from its ground.
@@ -61,6 +67,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 *19:40* — Sleep asks the login service to suspend the computer. If the service refuses, Deskbar shows the reason.
 
 ![Sleep in Deskbar’s Olo menu](2026-12-17/194011-sleep-in-deskbar-s-olo-menu.png)
+
+### Armada shows the last screen while the live terminal connects
+
+*19:27* — The first frame shows the latest screen Armada received for the agent “beta”. The hollow cursor fills when the live terminal takes the keyboard.
+
+![Armada shows the last screen while the live terminal connects](2026-12-17/192748-armada-shows-beta-while-the-live-terminal-connec.png)
+
+### Armada left the terminal blank between agents
+
+*19:27* — After switching to the agent “beta”, the pane waited for a fresh copy of its terminal. The test host held that reply for 800 ms.
+
+![Armada left the terminal blank between agents](2026-12-17/192748-armada-left-the-terminal-blank-between-agents.png)
 
 ### Browser in a horizontal third
 

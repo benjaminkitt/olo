@@ -20307,8 +20307,14 @@ Téléversement arrêté.
 Upload stopped: nothing of it is left on the host.
 Envoi arrêté : il n’en reste rien sur l’hôte.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-Envoyé dans le dossier de {} (un autre agent est affiché maintenant, donc rien n’a été saisi) : {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Envoyé, rien n’a été saisi : un autre agent est affiché maintenant. Dans le dossier de {} : {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Envoyé, rien n’a été saisi : ce terminal-là s’est terminé. Dans le dossier de {} : {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+Envoyé, rien n’a été saisi : le terminal n’accepte pas de texte en ce moment. Dans le dossier de {} : {}
 
 Uploading Olo’s host helper failed.
 Échec de l’envoi de l’auxiliaire d’hôte Olo.

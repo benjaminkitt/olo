@@ -12,7 +12,7 @@ mod grid;
 #[path = "helm_leads.rs"]
 mod leads;
 #[path = "helm_stream.rs"]
-mod stream;
+pub(super) mod stream;
 #[path = "helm_table.rs"]
 mod table;
 #[path = "helm_tiles.rs"]
@@ -178,7 +178,10 @@ impl ArmadaApp {
         match msg {
             Message::History(message) => return self.history_message(message, cx),
             Message::Received(id, generation) => {
-                if self.connections.take_helm(&id, generation) {
+                if let Some(changed) = self.connections.take_helm(&id, generation) {
+                    if changed {
+                        self.sync_previews(&id, cx);
+                    }
                     self.helm.prune(&self.connections);
                     if let Some((book, _)) = self.connections.helm(&id)
                         && book.live

@@ -37,12 +37,22 @@ impl ArmadaApp {
         self.navigation.leaving_mode(false);
         self.selected_files = None;
         self.navigation.restoring = false;
-        self.leave_host(cx);
+        // Helm hides the project. Its connection and listing still
+        // belong to this window when Project brings them back.
+        self.stopped_typing(cx);
+        self.jobs_pane.let_go();
+        if self.tab == MainTab::Screens {
+            self.screens_left(cx);
+        }
+        self.hide_agent_terminal(cx);
+        self.close_fill_sheet();
         self.elevation_timer(None, cx);
         // The terminal that had focus has left the window. Restore a saved
         // field or list over this fallback, even on a page with no rows.
         self.navigation.fallback.focus(cx);
         self.helm.restore(view, &self.config.hosts, cx);
+        self.keep_counting(cx);
+        self.say_where(cx);
     }
 
     pub(crate) fn restore_helm(&mut self, cx: &mut Cx<Self>) {

@@ -20307,8 +20307,14 @@ Upload gestopt.
 Upload stopped: nothing of it is left on the host.
 Upload gestopt: er blijft niets van over op de host.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-Geüpload naar de map van {} (er wordt nu een andere agent getoond, dus er is niets getypt): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Geüpload, niets getypt: er wordt nu een andere agent getoond. In de map van {}: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Geüpload, niets getypt: die terminal is gestopt. In de map van {}: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+Geüpload, niets getypt: de terminal accepteert nu geen tekst. In de map van {}: {}
 
 Uploading Olo’s host helper failed.
 Uploaden van Olo’s hosthulpprogramma mislukt.

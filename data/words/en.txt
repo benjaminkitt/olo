@@ -6740,7 +6740,9 @@ Upload failed. {}
 Upload stopped, but {} already in {}’s folder couldn’t be taken away: Agent ▸ Remove Pasted Files… removes them.
 Upload stopped.
 Upload stopped: nothing of it is left on the host.
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
 Uploading Olo’s host helper failed.
 Uploading Olo’s host helper…
 Uploading Olo’s screen helper failed.

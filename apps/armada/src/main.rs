@@ -496,8 +496,8 @@ enum Msg {
     /// The fill sheet's item, by the id of the one its menu showed at that row.
     SelectFillVaultItem(Option<String>),
     /// Attach `.1` of an agent's terminal (tree, handle) answered, over the connection it
-    /// was asked of.
-    Attached(std::sync::Weak<ArmadaConn>, u64, String, String, AttachAnswer),
+    /// was asked of; the last, the terminal's pty id where the host said it had ended.
+    Attached(std::sync::Weak<ArmadaConn>, u64, String, String, AttachAnswer, Option<String>),
     QuickAction(quick_answers::Action),
     QuickPanel(quick_answers::panel::Command),
     QuickReply(std::sync::Weak<ArmadaConn>, u64, olo_armada_proto::quick::Status),
@@ -515,6 +515,7 @@ enum Msg {
     // (Boxed, as the daemon's pushes below are: a whole snapshot of a host is over a
     // kilobyte, and every message would be as large.)
     HostPush(String, u64, Box<ServerPush>),
+    Preloaded(String, u64, String, Option<Box<FullSnapshot>>),
     HostLost(String, u64),
     Connected(String, u64, Result<Box<ConnectedPayload>, String>),
     /// A snapshot read on a connection: applied only while it is still the app's (one read
@@ -664,6 +665,7 @@ struct ConnectedPayload {
     pending: Option<vault_signing::Initial>,
     /// Its pushes, heard from before `snapshot` was asked: applied after it.
     hearing: transport::Hearing,
+    navigation_line: Option<Arc<transport::NavigationLine>>,
 }
 
 #[derive(Clone, Default)]
@@ -786,7 +788,8 @@ struct ArmadaApp {
     toast: Option<(String, bool)>,
     /// Files being put on the host, from a paste or a drop (`transfers.rs`).
     upload: Option<crate::transfers::Upload>,
-    toast_timer: Option<olo_kit::TimerId>,
+    /// The toast's timer, and how long it was set to stay.
+    toast_timer: Option<(olo_kit::TimerId, std::time::Duration)>,
     /// Auto Approve's countdowns as the daemon last told them, by agent, and when (its own
     /// clock's: counted on from when it came).
     counted: HashMap<String, (olo_armada_proto::AutoAnswer, std::time::Instant)>,
@@ -1044,6 +1047,13 @@ struct ArmadaApp {
     /// push, it was two requests and a redraw every look of the daemon's watch, 0.6 s,
     /// for each agent at work in another tree. Forgotten at each snapshot.
     other_live: HashMap<String, bool>,
+    /// The terminals the host said have ended, by a push (`ServerPush::PtyExited`) or in
+    /// the answer to an attach, each by its host (`host_key`) and pty id, the newest last.
+    /// The agent's own news says so a moment later, at the daemon's next look, and a
+    /// listing read before the end can still say it runs: no upload starts for one
+    /// meanwhile, and nothing held, pasted, typed or uploaded is written to it. A run's pty
+    /// id is never another run's, so a terminal kept longer than needed misleads nothing.
+    ended_ptys: std::collections::VecDeque<(String, String)>,
     /// The status and the trees are being asked for, and are to be asked for once more
     /// when that answer comes: an agent started or ended meanwhile. (One ask at a time:
     /// two answers could come back in either order, the older last, and a restore of a
@@ -1121,7 +1131,7 @@ impl ArmadaApp {
             view.finds_paths();
             view.on_key(on_key);
             view.set_look(terminal_look, cx);
-            view.on_files(Rc::new(move |dropped, wcx| view_ref_files.send(wcx, Msg::Files(crate::transfers::FilesMsg::Offered(dropped)))));
+            view.on_files(Rc::new(move |ticket, dropped, wcx| view_ref_files.send(wcx, Msg::Files(crate::transfers::FilesMsg::Offered(ticket, dropped)))));
             view.on_colors(Rc::new(move |theme, wcx| {
                 let rgb = |c: olo_rex_vt::Rgb| [c.r, c.g, c.b];
                 view_ref_colors.send(
@@ -1363,6 +1373,7 @@ impl ArmadaApp {
             hosts_dialog: None,
             hosts_dialog_told: Default::default(),
             other_live: HashMap::new(),
+            ended_ptys: Default::default(),
             status_asking: false,
             status_ask_again: false,
             desktop_heard_exists: false,
@@ -1553,6 +1564,9 @@ impl ArmadaApp {
     /// tab, the agent shown on the Agent tab, typing to it, its terminal unlocked.
     fn place_now(&self, cx: &Cx<Self>) -> olo_armada_proto::presence::Place {
         use olo_armada_proto::presence::{Place, PlaceTab};
+        if self.helm.active {
+            return Place::default();
+        }
         let Some(tree) = self.active_tree.clone() else { return Place::default() };
         let tab = match self.tab {
             MainTab::Agent => PlaceTab::Agent,
@@ -1897,15 +1911,22 @@ impl ArmadaApp {
     /// success for `SAID_FOR`, a failure for `FAILED_FOR`, or until another replaces it or
     /// another tree is shown. One timer, while it is said.
     fn say(&mut self, text: String, failed: bool, cx: &mut Cx<Self>) {
-        if let Some(timer) = self.toast_timer.take() {
+        self.say_for(text, failed, if failed { FAILED_FOR } else { SAID_FOR }, cx);
+    }
+
+    /// [`Self::say`] for `stay`: a toast whose whole is read in its tip (an upload's paths)
+    /// stays as long as a failure, in its own ink.
+    fn say_for(&mut self, text: String, failed: bool, stay: std::time::Duration, cx: &mut Cx<Self>) {
+        if let Some((timer, _)) = self.toast_timer.take() {
             cx.cancel(timer);
         }
         self.toast = Some((text, failed));
-        self.toast_timer = Some(cx.after_do(if failed { FAILED_FOR } else { SAID_FOR }, |app: &mut Self, cx| {
+        let timer = cx.after_do(stay, |app: &mut Self, cx| {
             app.toast = None;
             app.toast_timer = None;
             cx.invalidate();
-        }));
+        });
+        self.toast_timer = Some((timer, stay));
         cx.invalidate();
     }
 
@@ -1922,7 +1943,7 @@ impl ArmadaApp {
         // under a tree with neither. So was a question open: confirmed, it sent the last
         // tree's share with this one's name.)
         self.toast = None;
-        if let Some(timer) = self.toast_timer.take() {
+        if let Some((timer, _)) = self.toast_timer.take() {
             cx.cancel(timer);
         }
         self.pending_confirm = None;
@@ -1954,6 +1975,9 @@ impl ArmadaApp {
         // (Before any project has loaded, keep an agent asked for at launch (`--agent`)
         // or restored from saved state so the first snapshot does not wipe it to `lead`.)
         let asked_agent = if let Some(was) = self.active_tree.take() {
+            if let Some(id) = &self.connected_host_id {
+                self.connections.remember_project(id, &was, &left);
+            }
             self.left_projects.insert((host.clone(), was), left);
             None
         } else {
@@ -2320,6 +2344,11 @@ impl ArmadaApp {
             known.extend(had);
             olo_armada_proto::newest_views(snap.agents, &known)
         };
+        if let (Some(id), Some(tree)) = (self.connected_host_id.clone(), &self.active_tree)
+            && self.connections.listing_changed(&id, tree, &self.agents)
+        {
+            self.sync_previews(&id, cx);
+        }
         if self.current_agent().is_some() && std::mem::take(&mut self.open_remove) {
             cx.messenger().send(Msg::Remove(crate::remove_agent::RemoveMsg::Asked));
         }
@@ -2383,7 +2412,10 @@ impl ArmadaApp {
             };
             self.selected_agent = pick.map(|(first, _)| first.handle.clone());
         }
-        self.sync_terminal_for_selected(cx);
+        self.show_terminal(baseline, cx);
+        // (The listing may be the first to say that the run attached ended, or that the run
+        // after it is running: the terminal stays attached, and its view is told here.)
+        self.mark_run(cx);
         cx.invalidate();
     }
 
@@ -2507,9 +2539,13 @@ impl ArmadaApp {
     /// Hierarchical agent tree ordering (roots first, children indented under parent;
     /// siblings with attention/problems float to the top of their sibling group).
     fn ordered_agents(&self) -> Vec<(AgentView, usize)> {
+        Self::sidebar_agents(&self.agents)
+    }
+
+    fn sidebar_agents(agents: &[AgentView]) -> Vec<(AgentView, usize)> {
         let mut by_parent: HashMap<Option<String>, Vec<AgentView>> = HashMap::new();
-        let handles: std::collections::HashSet<&str> = self.agents.iter().map(|a| a.handle.as_str()).collect();
-        for a in &self.agents {
+        let handles: std::collections::HashSet<&str> = agents.iter().map(|a| a.handle.as_str()).collect();
+        for a in agents {
             let parent_key = a.parent_handle.as_ref().filter(|p| handles.contains(p.as_str())).cloned();
             by_parent.entry(parent_key).or_default().push(a.clone());
         }
@@ -2525,7 +2561,7 @@ impl ArmadaApp {
                 }
             }
         }
-        let mut out = Vec::with_capacity(self.agents.len());
+        let mut out = Vec::with_capacity(agents.len());
         walk(None, 0, &by_parent, &mut out);
         out
     }
@@ -2554,7 +2590,7 @@ impl ArmadaApp {
     /// The second's tick on while a countdown counts, off when none does (idle costs
     /// nothing).
     fn keep_counting(&mut self, cx: &mut Cx<Self>) {
-        let any = self.counted.values().any(|(told, at)| (at.elapsed().as_millis() as u64) < told.left_ms);
+        let any = !self.helm.active && self.counted.values().any(|(told, at)| (at.elapsed().as_millis() as u64) < told.left_ms);
         match (any, self.countdown_timer.is_some()) {
             (true, false) => self.countdown_timer = Some(cx.every(std::time::Duration::from_secs(1), || Msg::CountdownTick)),
             (false, true) => {
@@ -2570,7 +2606,7 @@ impl ArmadaApp {
     /// manager is shown in its place (where the person is on no agent: not for others to
     /// see as there, typing or unlocked, nor its news passed over as seen).
     pub(crate) fn agent_in_front(&self) -> Option<&str> {
-        if self.tab != MainTab::Agent || self.selected_files.is_some() {
+        if self.helm.active || self.tab != MainTab::Agent || self.selected_files.is_some() {
             return None;
         }
         self.selected_agent.as_deref()
@@ -2651,10 +2687,34 @@ impl ArmadaApp {
         .detach();
     }
 
-    fn sync_terminal_for_selected(&mut self, cx: &mut Cx<Self>) {
-        let Some(agent) = self.current_agent() else {
-            self.detach_agent_pty();
+    fn abandon_pending_terminal(&mut self, cx: &mut Cx<Self>) {
+        if self.terminal.update(cx, |t, cx| t.abandon_attach(cx)) {
             self.term_sync.show(None);
+        }
+    }
+
+    fn hide_agent_terminal(&mut self, cx: &mut Cx<Self>) {
+        self.abandon_pending_terminal(cx);
+        self.hide_preview();
+        self.detach_agent_pty();
+        self.term_sync.show(None);
+        self.resize_wanted = None;
+    }
+
+    fn sync_terminal_for_selected(&mut self, cx: &mut Cx<Self>) {
+        self.show_terminal(true, cx);
+    }
+
+    fn show_terminal(&mut self, refresh: bool, cx: &mut Cx<Self>) {
+        if self.installing_visit() {
+            return;
+        }
+        if self.helm.active || self.tab != MainTab::Agent || self.selected_files.is_some() {
+            self.hide_agent_terminal(cx);
+            return;
+        }
+        let Some(agent) = self.current_agent() else {
+            self.hide_agent_terminal(cx);
             self.terminal.update(cx, |t, cx| {
                 t.set_lock(Lock::Open, cx);
                 t.set_waiting(None, cx);
@@ -2670,6 +2730,13 @@ impl ArmadaApp {
             self.detach_agent_pty();
             self.resize_wanted = None;
         }
+        let picture = if another {
+            let frame = self.picture(&agent);
+            if let Some(id) = self.connected_host_id.clone() {
+                self.sync_previews(&id, cx);
+            }
+            frame
+        } else { None };
         let lock = self.terminal_lock(&agent);
         self.terminal.update(cx, |t, cx| {
             if !self.term_sync.denied() {
@@ -2677,9 +2744,12 @@ impl ArmadaApp {
             }
             if another {
                 t.set_waiting(None, cx);
-                t.empty(cx);
+                t.begin_attach(agent.pty_id.as_deref(), picture.as_deref(), cx);
             }
         });
+        if !refresh && !another {
+            return;
+        }
         let Some(n) = self.term_sync.ask() else { return };
         if !another {
             self.attach(n, &agent, cx);
@@ -2700,6 +2770,7 @@ impl ArmadaApp {
     fn attach(&mut self, n: u64, agent: &AgentView, cx: &mut Cx<Self>) {
         let Some(conn) = self.conn.clone() else {
             let _ = self.term_sync.answered(n, term_sync::Answer::Failed);
+            self.abandon_pending_terminal(cx);
             return;
         };
         let tree_id = agent.tree_id.clone();
@@ -2719,6 +2790,10 @@ impl ArmadaApp {
         let messenger = cx.messenger();
         let from_conn = Arc::downgrade(&conn);
         let from = from_conn.clone();
+        if self.term_sync.attached_pty().is_none() {
+            let run = self.term_sync.screen_pty().or(agent.pty_id.as_deref());
+            self.terminal.update(cx, |t, _| t.hold_input(run, false));
+        }
         self.quick_attaching(agent, view_seq);
         let decode = self.term_sync.decoder();
         let grid = self.terminal.read(cx).copy_size();
@@ -2730,37 +2805,62 @@ impl ArmadaApp {
         // (A start waiting for Codex has no terminal yet: said where it will be, with when
         // and why, never the daemon's "no live PTY" in red.)
         let waits = agent.start_waits.as_ref().map(|wait| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} starts at {}: {}.", handle, start_wait_time(wait), wait.why)));
+        let packed = self.status.as_ref().is_some_and(|s| s.helm_preview >= olo_armada_proto::helm_preview::VERSION);
         let (tree, who) = (tree_id.clone(), handle.clone());
         let (visit, project) = (self.connect_generation, self.project_generation);
         cx.work(
             move || match conn
-                .call_reply(Request::PtyAttach { tree_id: tree_id.clone(), handle: handle.clone(), cols, rows, present, view_seq })
+                .call_reply(if packed {
+                    Request::PtyAttachPacked { tree_id, handle: handle.clone(), cols, rows, present, view_seq }
+                } else {
+                    Request::PtyAttach { tree_id, handle: handle.clone(), cols, rows, present, view_seq }
+                })
                 .map(|reply| if reply.ok { Ok(reply.data.unwrap_or(ResponseData::Ok)) } else { Err((reply.error_code.unwrap_or_default(), reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into()))) })
             {
                 // (No answer at all: the connection's trouble, on the status line in a
                 // person's words, never the transport's in red.)
                 Err(trouble) => {
                     messenger.send(Msg::CallTrouble(from_conn, trouble));
-                    AttachAnswer::Failed
+                    (AttachAnswer::Failed, None)
                 }
-                Ok(Ok(ResponseData::PtyAttached { snapshot, pty_id, seq, .. })) => decode.answer(pty_id, seq, snapshot, grid),
-                Ok(Ok(_)) => AttachAnswer::Failed,
-                Ok(Err((code, why))) if matches!(code.as_str(), "forbidden" | "denied" | "unauthorized" | "no_channel") => AttachAnswer::Denied(why),
+                Ok(Ok(ResponseData::PtyPacked { snapshot, pty_id, seq, ended, .. })) if packed => {
+                    let over = ended.then(|| pty_id.clone());
+                    match olo_armada_proto::helm_preview::unpack(&snapshot, olo_rex_vt::MAX_SNAPSHOT_BYTES) {
+                        Some(bytes) => (decode.answer(pty_id, Some(seq), bytes, grid), over),
+                        None => (AttachAnswer::Failed, over),
+                    }
+                }
+                Ok(Ok(ResponseData::PtyAttached { snapshot, pty_id, seq, ended, .. })) => {
+                    let over = ended.then(|| pty_id.clone());
+                    (decode.answer(pty_id, seq, snapshot, grid), over)
+                }
+                Ok(Ok(_)) => (AttachAnswer::Failed, None),
+                Ok(Err((code, why))) if matches!(code.as_str(), "forbidden" | "denied" | "unauthorized" | "no_channel") => (AttachAnswer::Denied(why), None),
                 // (One that has never run, or whose terminal went with a restart of its
                 // host, has no screen to show: said where its screen would be. It was
                 // the daemon's "agent `big/w1` has no live PTY", in red in the status
                 // line, for choosing a tree whose first agent wasn't running.)
-                Ok(Err(_)) if !live || waits.is_some() => AttachAnswer::Said(waits.unwrap_or_else(|| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn't running. Start it to see its terminal.", handle)))),
+                Ok(Err(_)) if !live || waits.is_some() => (AttachAnswer::Said(waits.unwrap_or_else(|| format!("{}\r\n\x1b[?25l", olo_kit::tr!("{} isn't running. Start it to see its terminal.", handle)))), None),
                 // (Its program in the middle of drawing past the host's wait: shown when it
                 // next writes, said quietly over the pane, never "invalid value" in red.)
-                Ok(Err((code, _))) if code == "snapshot_err" => AttachAnswer::Refused,
+                Ok(Err((code, _))) if code == "snapshot_err" => (AttachAnswer::Refused, None),
                 Ok(Err((_, e))) => {
                     messenger.send(Msg::ActionResult(visit, project, Err(e)));
-                    AttachAnswer::Failed
+                    (AttachAnswer::Failed, None)
                 }
             },
-            move |answer| Msg::Attached(from, n, tree, who, answer),
+            move |(answer, over)| Msg::Attached(from, n, tree, who, answer, over),
         );
+    }
+
+    // A gap can also arrive while a refresh already has an attach in flight.
+    fn terminal_push(&mut self, pty: Option<&str>, seq: Option<u64>, change: term_sync::Change, cx: &mut Cx<Self>) {
+        let live = self.term_sync.attached_pty().is_some();
+        let dos = self.term_sync.pushed(pty, seq, change);
+        if live && self.term_sync.attached_pty().is_none() {
+            self.terminal.update(cx, |t, _| t.hold_input(self.term_sync.screen_pty(), true));
+        }
+        self.apply_term(dos, cx);
     }
 
     /// What the copy of the terminal shown is to do ([`term_sync`]), done.
@@ -2808,16 +2908,42 @@ impl ArmadaApp {
         self.terminal.update(cx, |t, cx| t.set_waiting(waiting, cx));
     }
 
+    // The list can be ahead of the screen or behind it. A notice has
+    // a grid too, but only a live attachment has a destination.
+    fn agent_terminal_target(&self) -> Option<(&str, &str, &str)> {
+        let (tree, handle) = self.term_sync.shown()?;
+        if self.term_sync.denied() || self.active_tree.as_deref() != Some(tree) || self.agent_in_front() != Some(handle) {
+            return None;
+        }
+        Some((tree, handle, self.term_sync.attached_pty()?))
+    }
+
+    fn write_terminal(&self, bytes: Vec<u8>, typed: bool, prediction: u64, keys: Vec<olo_armada_proto::PtyKey>) -> bool {
+        let Some((tree, handle, pty)) = self.agent_terminal_target() else { return false };
+        // (Its program has ended: what is typed or pasted reaches nothing there.)
+        if self.run_over(pty) {
+            return false;
+        }
+        self.pty_tx.send(PtyWrite {
+            tree_id: tree.to_owned(), handle: handle.to_owned(), pty_id: Some(pty.to_owned()),
+            bytes, typed, prediction, keys, host: self.host_key(), revoked: Some(self.term_sync.input()),
+        }).is_ok()
+    }
+
     /// The size the terminal shown wants asked of its host, one at a time.
     fn ask_resize(&mut self, cols: u16, rows: u16, cx: &mut Cx<Self>) {
-        let (Some(agent), Some(conn)) = (self.current_agent(), self.conn.clone()) else {
+        let (Some((tree, handle, _)), Some(conn)) = (self.agent_terminal_target(), self.conn.clone()) else {
             self.terminal.update(cx, |t, cx| t.resize_answered(cx));
             return;
         };
+        if self.resizing.is_some() {
+            self.resize_wanted = Some((cols, rows));
+            return;
+        }
+        let (tree_id, handle) = (tree.to_owned(), handle.to_owned());
         self.resize_asks += 1;
         let n = self.resize_asks;
         self.resizing = Some(n);
-        let (tree_id, handle) = (agent.tree_id, agent.handle);
         let (cell_w, cell_h) = self.terminal.read(cx).cell_px();
         cx.work(move || conn.call_reply(Request::PtyResize { tree_id, handle, cols, rows, cell_w, cell_h }).is_ok_and(|reply| reply.ok), move |set| Msg::PtyResizeAnswered(n, set));
     }
@@ -5394,8 +5520,6 @@ impl ArmadaApp {
         // is no reason to wait.)
         self.status_asking = false;
         self.status_ask_again = false;
-        // (The host's screens are asked for again, over this connection.)
-        self.screens_pane.reconnected();
         self.status = Some(payload.status);
         self.daemon_behind = payload.daemon_behind;
         self.person_on_command_line = payload.conn.person_on_command_line();
@@ -5428,6 +5552,7 @@ impl ArmadaApp {
         }) {
             self.people.present(conn);
         }
+        self.abandon_pending_terminal(cx);
         self.term_sync.connected_again();
         (self.resizing, self.resize_wanted) = (None, None);
         self.apply_snapshot(payload.snapshot, true, cx);
@@ -5441,10 +5566,7 @@ impl ArmadaApp {
         if self.tab == MainTab::TokenPool && self.program_list.state().single().is_none() && self.pool_account_list.state().single().is_none() {
             self.show_first_fault(cx);
         }
-        self.pool_pane = PoolPane::default();
         self.skills_pane = crate::providers::SkillsPane::default();
-        // (With the connection's own listing: `providers::Asked`.)
-        self.probe_pool(crate::providers::Asked::WithListing, cx);
         // (What was pushed while the host was listed, over the listing, as each
         // push is: an agent's news older than the listing's is passed over, as
         // ever; the rest, whole states told in the host's order, ends at the
@@ -5532,15 +5654,14 @@ impl ArmadaApp {
                     Some(RowKey::Screen(id)) => self.open_tree_screen(&id, cx),
                     Some(RowKey::Files(id)) => self.show_file_manager(id, cx),
                     Some(RowKey::Agent(handle)) => {
+                        self.selected_files = None;
+                        self.selected_agent = Some(handle);
                         if self.tab != MainTab::Agent {
                             self.handle(Msg::SelectTab(MainTab::Agent.index()), cx);
+                        } else {
+                            self.show_terminal(false, cx);
                         }
                         self.side_pane.show_rest();
-                        if self.selected_files.is_some() || self.selected_agent.as_ref() != Some(&handle) {
-                            self.selected_files = None;
-                            self.selected_agent = Some(handle);
-                            self.sync_terminal_for_selected(cx);
-                        }
                         // (The arrow keys keep the keyboard in the tree; where the window shows
                         // one pane at a time the tree gives way to the terminal, which takes it.)
                         self.terminal.update(cx, |t, cx| t.take_keyboard_if_none(cx));
@@ -5673,6 +5794,11 @@ impl ArmadaApp {
             Msg::SelectTab(i) => {
                 self.side_pane.show_rest();
                 let was = std::mem::replace(&mut self.tab, MainTab::from_index(i));
+                if self.tab == MainTab::Agent {
+                    self.show_terminal(false, cx);
+                } else if was == MainTab::Agent {
+                    self.hide_agent_terminal(cx);
+                }
                 if was == MainTab::Activity && self.tab != MainTab::Activity {
                     self.activity_left();
                 }
@@ -6332,8 +6458,14 @@ impl ArmadaApp {
                 self.quick.finished(number, current, status);
                 cx.invalidate();
             }
-            Msg::Attached(from, n, _, _, _) if !self.still_connected_by(&from) || !self.term_sync.asking(n) => {}
-            Msg::Attached(_, n, tree, handle, answer) => {
+            Msg::Attached(from, n, _, _, _, _) if !self.still_connected_by(&from) || !self.term_sync.asking(n) => {}
+            Msg::Attached(_, n, tree, handle, answer, over) => {
+                self.refresh_visited_project(cx);
+                // (Known before the answer is taken: its last screen is shown, and nothing
+                // held for it is sent.)
+                if let Some(pty) = over {
+                    self.pty_ended(pty, cx);
+                }
                 let answer = match answer {
                     AttachAnswer::Snapshot { pty_id, seq, bytes } => term_sync::Answer::Snapshot { pty_id, seq, bytes },
                     AttachAnswer::Denied(why) => {
@@ -6354,13 +6486,21 @@ impl ArmadaApp {
                     AttachAnswer::Refused => term_sync::Answer::Refused,
                     AttachAnswer::Said(words) => {
                         self.term_sync.notice();
-                        self.terminal.update(cx, |t, cx| t.load_content(words.as_bytes(), cx));
+                        self.terminal.update(cx, |t, cx| {
+                            t.end_visit();
+                            t.load_content(words.as_bytes(), cx);
+                        });
                         term_sync::Answer::Failed
                     }
                     AttachAnswer::Failed => term_sync::Answer::Failed,
                 };
                 let numbered = matches!(answer, term_sync::Answer::Snapshot { seq: Some(_), .. });
                 let denied = self.term_sync.denied();
+                if let term_sync::Answer::Snapshot { pty_id, .. } = &answer
+                    && self.term_sync.attached_pty().is_some_and(|old| old != pty_id)
+                {
+                    self.terminal.update(cx, |t, _| t.end_visit());
+                }
                 let dos = self.term_sync.answered(n, answer);
                 if denied && !self.term_sync.denied() && let Some(agent) = self.current_agent_ref() {
                     let lock = self.terminal_lock(agent);
@@ -6378,7 +6518,15 @@ impl ArmadaApp {
                 if numbered && self.term_sync.numbered_pty().is_some() {
                     self.quick.numbered(n);
                 }
+                // (What was held for a run that is over is let go, with the clipboard's text
+                // still asked for it.)
+                let run = self.term_sync.attached_pty().filter(|pty| !self.run_over(pty)).map(str::to_owned);
+                let held = self.terminal.update(cx, |t, cx| t.finish_picture(&dos, run.as_deref(), cx));
                 self.apply_term(dos, cx);
+                self.mark_run(cx);
+                if let Some(mut keys) = held && self.terminal.update(cx, |t, _| keys.encode(t)) {
+                    self.write_terminal(keys.bytes, true, 0, keys.keys);
+                }
             }
             // (Set, the copy is made that size by the host's push, in its place among what was
             // written; not set, the size the copy has is the host's from here.)
@@ -6408,6 +6556,7 @@ impl ArmadaApp {
             }
             Msg::Connected(id, generation, result) => self.dialed(id, generation, result, cx),
             Msg::HostPush(..) => unreachable!(),
+            Msg::Preloaded(id, generation, tree, snap) => self.preloaded(&id, generation, tree, snap, cx),
             Msg::KeysChannelEnded(number, again) => {
                 // (Another connection's, or one let go of: nothing to do.)
                 if number != self.keys_conn {
@@ -6608,16 +6757,14 @@ impl ArmadaApp {
                 // the copy's: `term_sync`.)
                 ServerPush::PtyOutput { tree_id, handle, bytes, pty_id, seq } => {
                     if self.selected_agent.as_deref() == Some(handle.as_str()) && self.active_tree.as_deref() == Some(tree_id.as_str()) {
-                        let dos = self.term_sync.pushed(pty_id.as_deref(), seq, term_sync::Change::Out(bytes));
-                        self.apply_term(dos, cx);
+                        self.terminal_push(pty_id.as_deref(), seq, term_sync::Change::Out(bytes), cx);
                     }
                 }
                 // (Never pushed: the attach answers with the snapshot.)
                 ServerPush::PtySnapshot { .. } => {}
                 ServerPush::PtyResized { tree_id, handle, pty_id, seq, cols, rows } => {
                     if self.selected_agent.as_deref() == Some(handle.as_str()) && self.active_tree.as_deref() == Some(tree_id.as_str()) {
-                        let dos = self.term_sync.pushed(Some(&pty_id), Some(seq), term_sync::Change::Size(cols, rows));
-                        self.apply_term(dos, cx);
+                        self.terminal_push(Some(&pty_id), Some(seq), term_sync::Change::Size(cols, rows), cx);
                     }
                 }
                 ServerPush::AgentUpdated(view) => {
@@ -6710,6 +6857,9 @@ impl ArmadaApp {
                         } else if ended_shown {
                             self.terminal.update(cx, |t, cx| t.write_vt(b"\x1b[?25l", cx));
                         }
+                        // (Its news may say the run shown has ended before the host's push does,
+                        // or where an older host sends none.)
+                        self.mark_run(cx);
                     } else if self.active_tree.as_deref() == Some(view.tree_id.as_str()) {
                         self.agents.push(view);
                     } else {
@@ -6752,6 +6902,7 @@ impl ArmadaApp {
                         && agent.state.is_live()
                         && self.attached_agent.as_ref().is_none_or(|(t, h, c, _)| *t != agent.tree_id || *h != agent.handle || *c != conn)
                     {
+                        self.abandon_pending_terminal(cx);
                         self.term_sync.connected_again();
                         self.sync_terminal_for_selected(cx);
                     }
@@ -6810,6 +6961,9 @@ impl ArmadaApp {
                 ServerPush::RemindersChanged { tree_id, handle } => self.tell_advanced(&tree_id, &handle, advanced::AdvancedMsg::RemindersChanged),
                 // (Pruned, by whoever did it: gone from the list here as from the host.)
                 ServerPush::AgentRemoved { tree_id, agent_id, handle } => self.told_removed(&tree_id, &agent_id, &handle, cx),
+                ServerPush::PtyExited { pty_id: Some(pty_id), .. } => self.pty_ended(pty_id, cx),
+                // (An older host names no run: it may be one before the run attached here, so
+                // its end is left to the agent's news.)
                 ServerPush::PtyExited { .. } => {}
                 // (A project made, renamed, given another folder or a lead, or taken away:
                 // by whoever did it, on any computer.)
@@ -6830,27 +6984,17 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             },
-            Msg::PtyBytes(..) | Msg::PtyKey(..) | Msg::PtyResized(..) | Msg::PtyColors { .. } | Msg::Terminal(_) if self.term_sync.denied() => {}
+            Msg::PtyColors { .. } | Msg::Terminal(_) if self.term_sync.denied() => {}
             Msg::PtyBytes(bytes, typed) => {
-                // (Keys typed, which are numbered: a mouse's report or the wheel's arrows,
-                // numbered 0, are no one typing.)
-                if typed != 0 {
+                if self.write_terminal(bytes, typed != 0, typed, Vec::new()) && typed != 0 {
                     self.typed(olo_armada_proto::presence::TypingInto::Terminal, cx);
                 }
-                if let Some(agent) = self.current_agent() {
-                    let _ = self.pty_tx.send(PtyWrite { tree_id: agent.tree_id, handle: agent.handle, bytes, typed, pty_id: agent.pty_id, host: self.host_key(), revoked: Some(self.term_sync.input()), keys: Vec::new() });
-                }
             }
-            // (In order with what is typed, by the one writer: its key named beside its
-            // bytes, for the host's terminal to put as its program asked.)
             Msg::PtyKey(bytes, key, typed) => {
-                if let Some(agent) = self.current_agent() {
-                    let _ = self.pty_tx.send(PtyWrite { tree_id: agent.tree_id, handle: agent.handle, bytes, typed, pty_id: agent.pty_id, host: self.host_key(), revoked: Some(self.term_sync.input()), keys: vec![key] });
-                }
+                self.write_terminal(bytes, typed != 0, typed, vec![key]);
             }
             Msg::PtyCopied { tree_id, handle, pty_id, text } => self.program_copied(&tree_id, &handle, &pty_id, text, cx),
             // (One at a time: asked meanwhile, the latest is asked when it is answered.)
-            Msg::PtyResized(cols, rows) if self.resizing.is_some() => self.resize_wanted = Some((cols, rows)),
             Msg::PtyResized(cols, rows) => self.ask_resize(cols, rows, cx),
             Msg::PtyColors { foreground, background, cursor, palette } => {
                 if let Some(agent) = self.current_agent()
@@ -7729,9 +7873,9 @@ struct PtyWrite {
     tree_id: String,
     handle: String,
     bytes: Vec<u8>,
-    /// Its number among what is typed in that terminal (the view's own count: what its
-    /// predictions are told of by); 0 for what isn't typing (a mouse report).
-    typed: u64,
+    typed: bool,
+    /// A held batch counts as typing on the host but has no local prediction.
+    prediction: u64,
     /// The terminal it was typed in, as the app knew it: sent again after a reconnect, it
     /// is written there or nowhere (it went to whatever terminal had the name then: another
     /// started in its place, or another host's, chosen meanwhile).
@@ -7836,7 +7980,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
         seq: u64,
         tree_id: String,
         handle: String,
-        typed: u64,
+        prediction: u64,
         host: String,
         request: Request,
         revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -7848,7 +7992,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
         seq: u64,
         tree_id: String,
         handle: String,
-        typed: u64,
+        prediction: u64,
         host: String,
         request: Request,
         revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -7889,7 +8033,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                     seq: item.seq,
                     tree_id: item.tree_id,
                     handle: item.handle,
-                    typed: item.typed,
+                    prediction: item.prediction,
                     host: item.host,
                     request: item.request,
                     revoked: item.revoked,
@@ -8020,7 +8164,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                             seq: item.seq,
                             tree_id: item.tree_id,
                             handle: item.handle,
-                            typed: item.typed,
+                            prediction: item.prediction,
                             host: item.host,
                             request: item.request,
                             revoked: item.revoked,
@@ -8101,7 +8245,8 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                                 let shift = write.bytes.len() as u32;
                                 write.keys.extend(more.keys.into_iter().map(|k| olo_armada_proto::PtyKey { at: k.at + shift, ..k }));
                                 write.bytes.extend_from_slice(&more.bytes);
-                                write.typed = write.typed.max(more.typed);
+                                write.typed |= more.typed;
+                                write.prediction = write.prediction.max(more.prediction);
                             }
                             other => {
                                 backlog.push_back(other);
@@ -8110,12 +8255,12 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                         }
                     }
                     seq += 1;
-                    let (of_tree, of_handle, typed, host) = (write.tree_id.clone(), write.handle.clone(), write.typed, write.host.clone());
-                    let request = Request::PtyInput { tree_id: write.tree_id, handle: write.handle, bytes: write.bytes, writer: Some(writer.clone()), seq, typed: typed > 0, pty_id: write.pty_id, keys: write.keys };
-                    if typed > 0 {
-                        told(TypingTold::Went(host.clone(), of_tree.clone(), of_handle.clone(), typed));
+                    let (of_tree, of_handle, prediction, host) = (write.tree_id.clone(), write.handle.clone(), write.prediction, write.host.clone());
+                    let request = Request::PtyInput { tree_id: write.tree_id, handle: write.handle, bytes: write.bytes, writer: Some(writer.clone()), seq, typed: write.typed, pty_id: write.pty_id, keys: write.keys };
+                    if prediction > 0 {
+                        told(TypingTold::Went(host.clone(), of_tree.clone(), of_handle.clone(), prediction));
                     }
-                    pending.push_back(PendingWrite { seq, tree_id: of_tree, handle: of_handle, typed, host, request, revoked: write.revoked, started: Instant::now() });
+                    pending.push_back(PendingWrite { seq, tree_id: of_tree, handle: of_handle, prediction, host, request, revoked: write.revoked, started: Instant::now() });
                     flush(&mut pipe, &mut pipe_id, &mut srtt, &mut last_progress, &mut in_flight, &mut pending, &mut retry_at, &mut consecutive_breaks);
                 }
                 Some(WriterEvent::Reply(from_pipe, reply)) => {
@@ -8149,8 +8294,8 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                         srtt = ((srtt.saturating_mul(7) + sample) / 8).clamp(Duration::from_millis(1), Duration::from_secs(2));
                     }
                     if reply.ok || !matches!(reply.error_code.as_deref(), Some("daemon_unreachable" | "handing_over")) {
-                        if front.typed > 0 {
-                            told(TypingTold::Answered(front.host.clone(), front.tree_id.clone(), front.handle.clone(), front.typed));
+                        if front.prediction > 0 {
+                            told(TypingTold::Answered(front.host.clone(), front.tree_id.clone(), front.handle.clone(), front.prediction));
                         }
                         if reply.error_code.as_deref() == Some("pty_gone") {
                             told(TypingTold::Gone(front.host, front.tree_id, front.handle));
@@ -8997,30 +9142,47 @@ fn fill_default_field(item: &VaultItemSummary) -> String {
 
 /// The host's state as the window shows it, of project `requested_tree` where it is shown;
 /// `asked`, of a listing asked again, the count of pushes the window had applied then.
-fn fetch_snapshot(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked: Option<u64>) -> Result<FullSnapshot, String> {
-    fetch_snapshot_until(conn, requested_tree, asked, std::time::Instant::now() + transport::CONNECT_WAIT, None)
+fn host_requests() -> [Request; 9] {
+    // Only the project choice depends on the trees and the daemon's
+    // capabilities. Send the other host reads in the same round trip.
+    [
+        Request::TreeList, Request::DaemonStatus, Request::SlotList, Request::LockList,
+        Request::PoolStatus, Request::ProviderList, Request::AgyAuthStatus, Request::ScreenList, Request::PresenceList,
+    ]
 }
 
-fn fetch_snapshot_until(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked: Option<u64>, deadline: std::time::Instant, dial: Option<&transport::SignIn>) -> Result<FullSnapshot, String> {
-    // (All of it over one line to the daemon: over the SSH fallback each `call` is a
-    // channel and a process on the host, and this is a dozen of them.)
+fn fetch_snapshot(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked: Option<u64>) -> Result<FullSnapshot, String> {
+    let deadline = std::time::Instant::now() + transport::CONNECT_WAIT;
     let mut link = conn.ordered();
-    let mut call = |request: Request| -> Result<ResponseData, String> {
-        let reply = link.ask(request, transport::remaining(deadline)?.min(transport::ANSWER_WAIT), dial)?;
-        if !reply.ok {
-            // HostName::trouble matches the English error and translates it for the status bar.
-            return Err(reply.error.unwrap_or_else(|| olo_kit::en!("daemon error").into()));
-        }
-        Ok(reply.data.unwrap_or(ResponseData::Ok))
+    let requests = host_requests();
+    let replies = if let Some(line) = conn.navigation_line() {
+        line.batch(requests, transport::remaining(deadline)?)?
+    } else {
+        requests.into_iter().map(|req| link.ask(req, transport::remaining(deadline)?.min(transport::ANSWER_WAIT), None)).collect::<Result<Vec<_>, _>>()?
     };
-    let trees = match call(Request::TreeList)? {
-        ResponseData::Trees(t) => t,
+    snapshot_from_host(conn, requested_tree, asked, deadline, None, replies)
+}
+
+fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, asked: Option<u64>, deadline: std::time::Instant, dial: Option<&transport::SignIn>, replies: Vec<olo_armada_proto::RpcReply>) -> Result<FullSnapshot, String> {
+    let mut link = conn.ordered();
+    let mut replies = replies.into_iter();
+    let first = replies.next().unwrap();
+    if !first.ok {
+        return Err(first.error.unwrap_or_else(|| olo_kit::en!("daemon error").into()));
+    }
+    let mut next = || replies.next().filter(|r| r.ok).and_then(|r| r.data);
+    let mut call = |request: Request| {
+        let wait = transport::remaining(deadline).ok()?.min(transport::ANSWER_WAIT);
+        link.ask(request, wait, dial).ok().filter(|r| r.ok)?.data
+    };
+    let trees = match first.data {
+        Some(ResponseData::Trees(t)) => t,
         _ => Vec::new(),
     };
     // (Read before the project is chosen: which are shown is the daemon's to say, whether it
     // makes projects.)
-    let status = match call(Request::DaemonStatus) {
-        Ok(ResponseData::DaemonStatus(status)) => Some(status),
+    let status = match next() {
+        Some(ResponseData::DaemonStatus(status)) => Some(status),
         _ => None,
     };
     let makes_projects = status.as_ref().is_some_and(|s| s.projects);
@@ -9031,43 +9193,30 @@ fn fetch_snapshot_until(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, 
         .filter(|id| projects::is_shown(&trees, id, makes_projects))
         .or_else(|| projects::shown(&trees, makes_projects).next().map(|t| t.tree_id.clone()));
 
-    let agents = match active_tree.clone() {
-        Some(tree_id) => match call(Request::AgentList { tree_id: Some(tree_id), tag: None, include_screens: false })? {
-            ResponseData::Agents(a) => a,
-            _ => Vec::new(),
-        },
-        None => Vec::new(),
-    };
-    let board = if let Some(tid) = active_tree.clone() {
-        match call(Request::BoardGet { tree_id: tid }) {
-            Ok(ResponseData::Board(b)) => b,
-            _ => Vec::new(),
+    let FullSnapshot { agents, board, jobs, vault, pins, .. } = match active_tree.clone() {
+        Some(tree) => fetch_project_until(conn, tree, asked, deadline, dial)?,
+        None => {
+            let vault = match call(Request::VaultList { tree_id: String::new(), agent_handle: None, from_shell: false }) {
+                Some(ResponseData::VaultSnapshot(v)) => v,
+                _ => VaultSnapshot::default(),
+            };
+            FullSnapshot { vault, ..Default::default() }
         }
-    } else {
-        Vec::new()
     };
-    let jobs = if let Some(tid) = active_tree.clone() {
-        match call(Request::JobList { tree_id: tid, listed: olo_armada_proto::JobsListed::Both }) {
-            Ok(ResponseData::Jobs(j)) => j,
-            _ => Vec::new(),
-        }
-    } else {
-        Vec::new()
-    };
-    let slots = match call(Request::SlotList) {
-        Ok(ResponseData::Slots(s)) => s,
+    let slots = match next() {
+        Some(ResponseData::Slots(s)) => s,
         _ => Vec::new(),
     };
-    let locks = match call(Request::LockList) {
-        Ok(ResponseData::Locks(l)) => l,
+    let locks = match next() {
+        Some(ResponseData::Locks(l)) => l,
         _ => Vec::new(),
     };
-    let pool = match call(Request::PoolStatus) {
-        Ok(ResponseData::PoolStatus(p)) => p,
+    let pool = match next() {
+        Some(ResponseData::PoolStatus(p)) => p,
         _ => PoolStatus::default(),
     };
-    let mut providers = match call(Request::ProviderList) {
-        Ok(ResponseData::Providers(p)) => p,
+    let mut providers = match next() {
+        Some(ResponseData::Providers(p)) => p,
         _ => Vec::new(),
     };
     // Keep a pending row blocked if the host cannot confirm its operation after reconnect.
@@ -9077,7 +9226,7 @@ fn fetch_snapshot_until(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, 
         {
             use olo_armada_proto::programs::{Action, Request as ProgramRequest};
             let query = ProgramRequest { target: status.target.clone(), action: Action::Status(op.id.clone()) };
-            if let Ok(ResponseData::AgentProgram(reply)) = call(Request::AgentProgram(Box::new(query)))
+            if let Some(ResponseData::AgentProgram(reply)) = call(Request::AgentProgram(Box::new(query)))
                 && reply.status.target.host == status.target.host
                 && reply.status.target.cli == program.cli
                 && reply.status.operation.as_ref().is_some_and(|new| new.id == op.id)
@@ -9086,25 +9235,16 @@ fn fetch_snapshot_until(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, 
             }
         }
     }
-    let agy_auth = match call(Request::AgyAuthStatus) {
-        Ok(ResponseData::AgyAuthStatus(a)) => a,
+    let agy_auth = match next() {
+        Some(ResponseData::AgyAuthStatus(a)) => a,
         _ => AgyAuthStatus::default(),
     };
-    let vault = match call(Request::VaultList { tree_id: active_tree.clone().unwrap_or_default(), agent_handle: None, from_shell: false }) {
-        Ok(ResponseData::VaultSnapshot(v)) => v,
-        _ => VaultSnapshot::default(),
-    };
-    let screens = match call(Request::ScreenList) {
-        Ok(ResponseData::Screens(s)) => s,
+    let screens = match next() {
+        Some(ResponseData::Screens(s)) => s,
         _ => Vec::new(),
     };
-    let presence = match call(Request::PresenceList) {
-        Ok(ResponseData::Presence(p)) => p,
-        _ => Vec::new(),
-    };
-    // (A daemon from before Agent Pins refuses the request: none, then.)
-    let pins = match active_tree.clone().map(|tree_id| call(Request::PinList { tree_id })) {
-        Some(Ok(ResponseData::Pins(pins))) => pins,
+    let presence = match next() {
+        Some(ResponseData::Presence(p)) => p,
         _ => Vec::new(),
     };
     // Optional requests may be refused by an older host. A deadline reached
@@ -9117,34 +9257,34 @@ fn fetch_snapshot_until(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, 
 /// its agents, board, jobs, Vault and pins, five requests where [`fetch_snapshot`] makes
 /// fourteen.
 fn fetch_project(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>) -> Result<FullSnapshot, String> {
-    let mut link = conn.ordered();
-    let mut call = |request: Request| -> Result<ResponseData, String> {
-        let reply = link.call_reply(request, std::time::Duration::from_secs(30))?;
-        if !reply.ok {
-            return Err(reply.error.unwrap_or_else(|| olo_kit::en!("daemon error").into()));
-        }
-        Ok(reply.data.unwrap_or(ResponseData::Ok))
+    fetch_project_until(conn, tree, asked, std::time::Instant::now() + transport::CONNECT_WAIT, None)
+}
+
+fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>, deadline: std::time::Instant, dial: Option<&transport::SignIn>) -> Result<FullSnapshot, String> {
+    let requests = [
+        Request::AgentList { tree_id: Some(tree.clone()), tag: None, include_screens: false },
+        Request::BoardGet { tree_id: tree.clone() },
+        Request::JobList { tree_id: tree.clone(), listed: olo_armada_proto::JobsListed::Both },
+        Request::VaultList { tree_id: tree.clone(), agent_handle: None, from_shell: false },
+        Request::PinList { tree_id: tree.clone() },
+    ];
+    let replies = if let Some(line) = conn.navigation_line() {
+        line.batch(requests, transport::remaining(deadline)?)?
+    } else {
+        let mut link = conn.ordered();
+        requests.into_iter().map(|req| link.ask(req, transport::remaining(deadline)?.min(transport::ANSWER_WAIT), dial)).collect::<Result<Vec<_>, _>>()?
     };
-    let agents = match call(Request::AgentList { tree_id: Some(tree.clone()), tag: None, include_screens: false })? {
-        ResponseData::Agents(a) => a,
-        _ => Vec::new(),
-    };
-    let board = match call(Request::BoardGet { tree_id: tree.clone() }) {
-        Ok(ResponseData::Board(b)) => b,
-        _ => Vec::new(),
-    };
-    let jobs = match call(Request::JobList { tree_id: tree.clone(), listed: olo_armada_proto::JobsListed::Both }) {
-        Ok(ResponseData::Jobs(j)) => j,
-        _ => Vec::new(),
-    };
-    let vault = match call(Request::VaultList { tree_id: tree.clone(), agent_handle: None, from_shell: false }) {
-        Ok(ResponseData::VaultSnapshot(v)) => v,
-        _ => VaultSnapshot::default(),
-    };
-    let pins = match call(Request::PinList { tree_id: tree.clone() }) {
-        Ok(ResponseData::Pins(pins)) => pins,
-        _ => Vec::new(),
-    };
+    let mut answers = replies.into_iter();
+    let first = answers.next().unwrap();
+    if !first.ok {
+        return Err(first.error.unwrap_or_else(|| olo_kit::en!("daemon error").into()));
+    }
+    let mut next = || answers.next().filter(|r| r.ok).and_then(|r| r.data);
+    let agents = match first.data { Some(ResponseData::Agents(a)) => a, _ => Vec::new() };
+    let board = match next() { Some(ResponseData::Board(b)) => b, _ => Vec::new() };
+    let jobs = match next() { Some(ResponseData::Jobs(j)) => j, _ => Vec::new() };
+    let vault = match next() { Some(ResponseData::VaultSnapshot(v)) => v, _ => VaultSnapshot::default() };
+    let pins = match next() { Some(ResponseData::Pins(p)) => p, _ => Vec::new() };
     Ok(FullSnapshot { agents, board, jobs, vault, pins, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
 }
 
@@ -11615,6 +11755,7 @@ mod tree_rows {
                 snapshot,
                 pending: None,
                 hearing: transport::Hearing::none(),
+                navigation_line: None,
             };
             app.show_connected(payload, Vec::new(), cx);
         };
@@ -12515,7 +12656,7 @@ mod tree_rows {
             app.sync_terminal_for_selected(cx);
             assert!(!app.agent_lock_visible());
             let attached = AttachAnswer::Snapshot { pty_id: "one".into(), seq: None, bytes: Vec::new() };
-            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached), cx);
+            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached, None), cx);
             assert!(app.command("agent.toggle_lock", cx));
         });
         ask(&window, |app, cx| {
@@ -12531,7 +12672,7 @@ mod tree_rows {
             assert!(app.unlocked_terminals.is_empty());
             assert!(!app.agent_lock_visible());
             let attached = AttachAnswer::Snapshot { pty_id: "one".into(), seq: None, bytes: Vec::new() };
-            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached), cx);
+            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached, None), cx);
             assert!(app.command("agent.toggle_lock", cx));
         });
         ask(&window, |app, cx| {
@@ -12566,7 +12707,7 @@ mod tree_rows {
             app.choose_agent("sam".into());
             app.sync_terminal_for_selected(cx);
             let attached = AttachAnswer::Snapshot { pty_id: "one".into(), seq: None, bytes: b"Which day? Monday or Tuesday?".to_vec() };
-            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached), cx);
+            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), attached, None), cx);
             cx.invalidate();
         });
         let nodes = olo_kit::lint::nodes(&window);
@@ -12605,7 +12746,7 @@ mod tree_rows {
             let old = app.asking.as_ref().expect("the first warning").question.clone();
             app.message(Msg::ShowAgent("sam".into()), cx);
             let again = AttachAnswer::Snapshot { pty_id: "one".into(), seq: None, bytes: b"Which day?".to_vec() };
-            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), again), cx);
+            app.message(Msg::Attached(Arc::downgrade(app.conn.as_ref().unwrap()), app.term_sync.attachment(), "t".into(), "sam".into(), again, None), cx);
             assert!(app.asking.is_none(), "the old warning stayed open across an attach");
             old
         });
@@ -15169,7 +15310,7 @@ mod heard_while_listed {
                                 let asks = asking.load(std::sync::atomic::Ordering::SeqCst);
                                 ResponseData::Jobs(vec![job("j1", "migrate", asks), job("j2", "seed", false)])
                             }
-                            Request::PtyAttach { handle, cols, rows, .. } => ResponseData::PtyAttached { pty_id: format!("pty-{handle}"), snapshot: b"Apply? [y/N] ".to_vec(), cols, rows, seq: None },
+                            Request::PtyAttach { handle, cols, rows, .. } => ResponseData::PtyAttached { pty_id: format!("pty-{handle}"), snapshot: b"Apply? [y/N] ".to_vec(), cols, rows, seq: None, ended: false },
                             // (Each copy taken, by its number, beside the socket: `copy-N`.)
                             Request::PtyCopyTake { id, .. } => {
                                 let mut taken = std::fs::OpenOptions::new().create(true).append(true).open(taken_at.clone()).unwrap();
@@ -15373,6 +15514,13 @@ mod heard_while_listed {
         window.close();
     }
 
+    fn background_connected(events: &std::sync::mpsc::Receiver<Seen>) {
+        // Presence and the profile travel on separate sockets. Only the
+        // selected host may receive Hello and drain notifications.
+        let pair = [events.recv_timeout(WAIT).unwrap(), events.recv_timeout(WAIT).unwrap()];
+        assert!(matches!(pair, [Seen::Hearing, Seen::Profile] | [Seen::Profile, Seen::Hearing]), "{pair:?}");
+    }
+
     #[test]
     fn both_hosts_stay_subscribed_across_a_round_trip() {
         let _lint = olo_kit::lint::Lint::new();
@@ -15383,10 +15531,9 @@ mod heard_while_listed {
         let first = observed_host(&a, true, vec![], vec![], vec![], Some(ta));
         let second = observed_host(&b, true, vec![], vec![], vec![], Some(tb));
         let window = window_of(vec![local("A", &a), local("B", &b)]);
-        for (events, first) in [(&ra, Seen::Hello), (&rb, Seen::Profile)] {
-            assert_eq!(events.recv_timeout(WAIT), Ok(first), "only the selected host may drain notifications");
-            assert_eq!(events.recv_timeout(WAIT), Ok(Seen::Hearing));
-        }
+        assert_eq!(ra.recv_timeout(WAIT), Ok(Seen::Hello));
+        assert_eq!(ra.recv_timeout(WAIT), Ok(Seen::Hearing));
+        background_connected(&rb);
         let expect = |events: &std::sync::mpsc::Receiver<Seen>, expected| loop {
             let event = events.recv_timeout(WAIT).unwrap();
             if event == expected {
@@ -15430,8 +15577,7 @@ mod heard_while_listed {
         let _first = host(&a, true, vec![], vec![], vec![]);
         let second = observed_host(&b, true, vec![], vec![], vec![], Some(tx));
         let window = window_of(vec![local("A", &a), local("B", &b)]);
-        assert_eq!(rx.recv_timeout(WAIT), Ok(Seen::Profile));
-        assert_eq!(rx.recv_timeout(WAIT), Ok(Seen::Hearing));
+        background_connected(&rx);
         assert!(comes_saying(&window, "a", "as listed", || ()));
         let original = ask(&window, |app, _| Arc::downgrade(app.conn.as_ref().unwrap()));
         let pin = serde_json::from_value(serde_json::json!({
@@ -15455,10 +15601,7 @@ mod heard_while_listed {
         let _second = observed_host(&b, true, vec![], vec![], vec![], Some(tx.clone()));
         let _third = observed_host(&c, true, vec![], vec![], vec![], Some(tx));
         let window = window_of(vec![local("A", &a), local("B", &b)]);
-        let connected = || {
-            assert_eq!(rx.recv_timeout(WAIT), Ok(Seen::Profile));
-            assert_eq!(rx.recv_timeout(WAIT), Ok(Seen::Hearing));
-        };
+        let connected = || background_connected(&rx);
         connected();
         assert!(comes_saying(&window, "a", "first", || first(ServerPush::AgentUpdated(working("a", "first", 3)))));
         let original = ask(&window, |app, _| Arc::downgrade(app.conn.as_ref().unwrap()));
@@ -15895,7 +16038,10 @@ mod heard_while_listed {
         let (asked, asks) = std::sync::mpsc::channel::<()>();
         let (go, goes) = std::sync::mpsc::channel::<()>();
         let (asked, goes) = (Mutex::new(asked), Mutex::new(goes));
-        crate::transport::test_roads::shell_answers(&sock, move |_| {
+        crate::transport::test_roads::shell_answers(&sock, move |cmd| {
+            if cmd.starts_with("uname -sm") {
+                return (false, String::new());
+            }
             let goes = goes.lock().unwrap();
             let _ = asked.lock().unwrap().send(());
             let _ = goes.recv();
@@ -16106,9 +16252,8 @@ mod command_keys {
         None
     }
 
-    /// A window showing agent `a` (a `cli` one) in the Agent tab, no host connected (as
-    /// while one connects), its terminal holding the keyboard; what is sent to its program,
-    /// heard.
+    /// Agent a has an attached terminal and the keyboard. The test reads what
+    /// the window sends to its program.
     fn on_agent(cli: CliKind) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<PtyWrite>) {
         let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
@@ -16119,8 +16264,14 @@ mod command_keys {
             app.active_tree = Some("t".into());
             app.agents = vec![serde_json::from_value(serde_json::json!({ "agent_id": "a", "handle": "a", "tree_id": "t", "cli": cli, "cwd": "/var/tmp", "state": AgentState::Working, "updated_at": 0 })).unwrap()];
             app.choose_agent("a".into());
-            app.sync_terminal_for_selected(cx);
             app.tab = MainTab::Agent;
+            app.agents[0].pty_id = Some("shell".into());
+            let lock = app.terminal_lock(&app.agents[0]);
+            app.terminal.update(cx, |t, cx| t.set_lock(lock, cx));
+            app.term_sync.show_agent(app.host_key(), None, &app.agents[0]);
+            let n = app.term_sync.ask().unwrap();
+            let dos = app.term_sync.answered(n, term_sync::Answer::Snapshot { pty_id: "shell".into(), seq: None, bytes: vec![] });
+            app.apply_term(dos, cx);
             cx.invalidate();
         });
         to_terminal(&window);
@@ -16651,7 +16802,8 @@ mod terminal_typing_and_status_tests {
             tree_id: "site".into(),
             handle: "term-1".into(),
             bytes: vec![byte],
-            typed,
+            typed: typed != 0,
+            prediction: typed,
             pty_id: Some("pty-1".into()),
             host: "test-host".into(),
             revoked: None,

@@ -20227,8 +20227,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 アップロードを停止しました。ホストには何も残っていません。
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-{} のフォルダーにアップロードしました（いまは別のエージェントが表示されているため、何も入力していません）：{}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+アップロード済み、入力なし：いまは別のエージェントが表示されています。{} のフォルダー内：{}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+アップロード済み、入力なし：そのターミナルは終了しました。{} のフォルダー内：{}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+アップロード済み、入力なし：いまはターミナルがテキストを受け付けていません。{} のフォルダー内：{}
 
 Uploading Olo’s host helper failed.
 Olo ホストヘルパーのアップロードに失敗しました。

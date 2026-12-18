@@ -1087,7 +1087,7 @@ impl ArmadaApp {
     /// The tab in front, in the window the person is using: what it lists is seen now,
     /// and kept new on the rows until the tab is left.
     pub(crate) fn activity_looked(&mut self, cx: &mut Cx<Self>) {
-        if self.tab != MainTab::Activity || !cx.is_window_active() || self.activity.older {
+        if self.helm.active || self.tab != MainTab::Activity || !cx.is_window_active() || self.activity.older {
             return;
         }
         let unseen: Vec<&ActivityItem> = self.activity.items.iter().filter(|i| !i.seen && !i.archived).collect();

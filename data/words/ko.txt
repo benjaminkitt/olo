@@ -20227,8 +20227,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 업로드를 중지했습니다. 호스트에 남은 것은 없습니다.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-{} 폴더에 업로드했습니다(지금은 다른 에이전트가 표시되어 있어 아무것도 입력하지 않았습니다): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+업로드됨, 입력 없음: 지금은 다른 에이전트가 표시되어 있습니다. {} 폴더: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+업로드됨, 입력 없음: 그 터미널이 종료되었습니다. {} 폴더: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+업로드됨, 입력 없음: 지금은 터미널에서 텍스트를 받을 수 없습니다. {} 폴더: {}
 
 Uploading Olo’s host helper failed.
 Olo 호스트 도우미 업로드에 실패했습니다.

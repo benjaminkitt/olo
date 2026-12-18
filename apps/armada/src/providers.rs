@@ -146,6 +146,23 @@ pub(crate) enum Asked {
     Told,
 }
 
+impl PoolPane {
+    pub(super) fn probe_host(&mut self, host: &HostEntry, conn: &Arc<ArmadaConn>, asked: fn(u64) -> Asked, cx: &mut Cx<ArmadaApp>) {
+        let host_id = host.id.clone();
+        if host.is_local() && desktop_pool(host) {
+            return;
+        }
+        let number = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.probe = Some(number);
+        let asked = asked(number);
+        let (shell, messenger) = (conn.shell(), cx.messenger());
+        crate::transport::shell_runtime().spawn(async move {
+            let stood = remote::probe(&shell).await;
+            messenger.send(Msg::PoolStood(host_id, stood, asked));
+        });
+    }
+}
+
 /// The askings of the pool's program, numbered (`Asked`).
 static PROBES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -168,18 +185,9 @@ impl ArmadaApp {
     /// desktop app's, or no host is connected), `asked` with a listing of the host or alone
     /// (`Asked::WithListing` or `Asked::Alone`, given its number).
     pub(crate) fn probe_pool(&mut self, asked: fn(u64) -> Asked, cx: &mut Cx<Self>) {
-        let (Some(conn), Some(host_id)) = (self.conn.clone(), self.connected_host_id.clone()) else { return };
-        if self.pool_is_the_desktops() {
-            return;
+        if let (Some(conn), Some(host)) = (&self.conn, &self.connected_host) {
+            self.pool_pane.probe_host(host, conn, asked, cx);
         }
-        let number = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        self.pool_pane.probe = Some(number);
-        let asked = asked(number);
-        let (shell, messenger) = (conn.shell(), cx.messenger());
-        crate::transport::shell_runtime().spawn(async move {
-            let stood = remote::probe(&shell).await;
-            messenger.send(Msg::PoolStood(host_id, stood, asked));
-        });
     }
 
     pub(crate) fn providers_message(&mut self, msg: ProvidersMsg, cx: &mut Cx<Self>) {
@@ -364,6 +372,12 @@ impl ArmadaApp {
     /// before the host was changed, is nothing), to what was `asked`.
     pub(crate) fn pool_stood(&mut self, host_id: String, stood: Result<PoolStands, String>, asked: Asked, cx: &mut Cx<Self>) {
         if self.connected_host_id.as_deref() != Some(host_id.as_str()) {
+            if let Some(pool) = self.connections.parked_pool(&host_id)
+                && let Asked::WithListing(n) | Asked::Alone(n) = asked
+                && pool.probe == Some(n)
+            {
+                pool.stands = Some(stood);
+            }
             return;
         }
         // (To an asking made again since: the answer coming is newer.)

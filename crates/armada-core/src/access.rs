@@ -777,6 +777,7 @@ impl ArmadaEngine {
             | Request::PinDrawn { .. }
             | Request::NotificationsDrain { .. }
             | Request::AnswerCurrent(_)
+            | Request::PtyAttachPacked { .. }
             | Request::PtyAttach { .. }
             | Request::PtyInput { .. }
             | Request::PtyCopyTake { .. }

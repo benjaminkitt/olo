@@ -45693,15 +45693,59 @@ one line at a time in the focused tile's value. No terminal text enters
 saved window state. With Fixed grid, Shift+Left and Shift+Right pan
 inside the terminal. Open Project for the full history.
 
-The client reads `DaemonStatus.helm_preview` once per connection. Version 2
-requests the whole grid with limits of 500 columns and 300 rows. A v1
-peer in either direction uses the original single-line frames up to
-160 columns and 60 rows. On a cropped preview, the new client shows
-the size and an update hint in the tile value. Hosts without previews
-show status only. A v2 frame can carry a complete `layout` with soft
-wrap boundaries, cursor position and the active screen. The client
-reflows only the primary screen with known boundaries. Older frames
-and alternate screens keep their grid. Helm never resizes a PTY.
+**Switching projects and terminals.** On connection Armada opens two
+ordered RPC streams for navigation. One carries terminal requests and
+connection probes (plus the initial `Hello` or background `DaemonStatus`
+on a local connection). The other reads the host lists in one batch and
+each project's lists in another. Each stream holds at most 128
+outstanding requests. A shorter wait detaches only the caller, leaving
+its place in the queue so the reader discards the late reply. Overflow,
+or the oldest request passing its full deadline (at least 30 seconds),
+starts a reconnect on call or timeout. Armada starts the Agent Screens
+feed when the host connects. Opening a loaded project from Helm or
+history draws from memory. The refresh waits up to 400 ms for an agent
+click. If an attach is pending, its answer starts the refresh even on
+failure. After two seconds the refresh starts anyway. Changing pages
+does not attach a hidden terminal. The terminal stream carries detach
+and attach. The remote bridge opens a socket to the daemon for each RPC.
+Keystrokes use their own ordered stream. The daemon sends live terminal
+output on the presence stream.
+
+The client reads `DaemonStatus.helm_preview` once per connection.
+Version 3 lets the account watch up to 64 terminals per host. The pane
+and visible Helm tiles come first, then recently visited terminals, then
+the rest in tree order, parents first. A `Terminals` request names the
+project, agent and PTY. The daemon checks the operator and the current
+run on every capture and send. Jobs still attach live. A `Priority`
+update changes the order without replacing the watch. A `Received`
+receipt returns credit for one line. At most two 8 KiB lines of pictures
+can be outstanding, even across a watch change. The worker defers
+hidden pictures while the presence queue has output.
+
+The client keeps the last complete picture in memory. Only visible tiles
+need a redraw when a picture arrives. The terminal pane can paint it
+immediately with the ordinary Rex painter and an unfocused cursor. A
+missing or oversized picture leaves the pane blank until attach. Images,
+links and concealed text belong to the live terminal. In an unlocked
+pane, whether or not a picture is shown, Armada holds up to 64 KiB of
+typing for one attach. It discards the batch on overflow, a lock, a
+failed attach or a change of PTY. The batch expires two seconds after
+the first key. Output on the same PTY leaves the keys intact. The client
+sends them in order as ordinary numbered input once the live terminal is
+in place.
+
+With v3, `PtyAttachPacked` returns the same snapshot and sequence as
+`PtyAttach`, with the snapshot compressed with LZ4 and encoded in
+base64. Older peers use the original byte array and watch visible tiles
+only. Version 2 requests the whole grid with limits of 500 columns and
+300 rows. A v1 peer in either direction uses the original single-line
+frames up to 160 columns and 60 rows. On a cropped preview, the new
+client shows the size and an update hint in the tile value. Hosts
+without previews show status only. A v2 frame can carry a complete
+`layout` with soft wrap boundaries, cursor position and the active
+screen. The client reflows only the primary screen with known
+boundaries. Older frames and alternate screens keep their grid. Helm
+never resizes a PTY.
 
 The host sends changes from the last acknowledged screen. For v2 it
 packs large frames with LZ4 and splits them across lines of at most
@@ -45710,7 +45754,7 @@ connection. The worker rotates between tiles and checks access before
 each send. The receiver applies a revision only when complete. A new
 watch, revocation or disconnect discards unfinished revisions. Quiet
 terminals wake the worker on output or exit. Hidden windows release
-their watches.
+their tile interests. The v3 connection keeps its background watch.
 
 A full preview can use up to 192 KiB packed, 4 MiB of JSON and 2 MiB
 of retained text and runs. When a screen exceeds a limit, the host sends
@@ -53250,9 +53294,33 @@ in it is a fixture, a demo or a painted stand-in):
     short window), and types the
     paths through the terminal's own paste (between bracketed-paste
     marks where the program asked) only if the same agent's same run
-    is still shown. Where files given to the terminal go is chosen in
-    one place, `ArmadaApp::terminal_files` (the terminal's lock turns
-    it: a locked agent's terminal gives them to the message bar). A
+    is still shown and the host hasn't said that run ended. Otherwise
+    a toast says that nothing was typed, why, and in whose folder the
+    files are, with the paths in its tip; it stays as long as a
+    failure does (`FAILED_FOR`). The app checks that the run is live
+    before it starts the upload; the host itself takes files into the
+    folder of an agent that isn't running. The app learns that a run
+    ended in three ways. `ServerPush::PtyExited` names the run's
+    `pty_id` and reaches only the windows attached to it. The answer
+    to an attach (`PtyAttached`, `PtyPacked`) says `ended`, read after
+    the window is registered as a viewer: an end before that is in the
+    answer, and one after it is pushed to the window. The app keeps the
+    last 64 ended runs by host and pty id (`ArmadaApp::ended_ptys`)
+    and never clears one, since a run's id is never another run's.
+    The agent's news counts too while it names that run and says the
+    agent isn't running (`ArmadaApp::run_over`); it isn't kept in the
+    list. Nothing held, pasted or typed is written to an ended run,
+    and its last screen stays shown. Typing there isn't drawn ahead of
+    an echo, and what was drawn that way goes when the run ends.
+    Mixed versions have one limit each way. An older host names no run
+    in `PtyExited` and says nothing of an end in an attach, so a newer
+    app learns of the end from the agent's news at the daemon's next
+    look; an upload that finishes before then types its paths into the
+    ended run, where nothing reads them, and no toast says so. An older
+    app reads neither field, and has that limit with any host. Where
+    files given to the terminal go is chosen in one place,
+    `ArmadaApp::terminal_files` (the terminal's lock turns it: a locked
+    agent's terminal gives them to the message bar). A
     write or read that waits on the host does so a quarter second at a
     time (an answer's line read on from where a timed-out read left it),
     so Stop is heard while a host takes nothing or says nothing, and 90

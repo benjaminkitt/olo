@@ -20467,8 +20467,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 Отправка остановлена: на хосте от неё ничего не осталось.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-Отправлено в папку {} (сейчас показан другой агент, поэтому ничего не введено): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Отправлено, ничего не введено: сейчас показан другой агент. В папке {}: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Отправлено, ничего не введено: тот терминал завершился. В папке {}: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+Отправлено, ничего не введено: терминал сейчас не принимает текст. В папке {}: {}
 
 Uploading Olo’s host helper failed.
 Не удалось загрузить хост-помощник Olo.

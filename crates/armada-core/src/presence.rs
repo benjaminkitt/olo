@@ -11,7 +11,7 @@ use std::{
     os::unix::net::UnixStream,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -45,7 +45,7 @@ fn charge(push: &ServerPush, scoped: bool) -> usize {
 #[derive(Clone)]
 pub(crate) enum Sender {
     Plain(mpsc::SyncSender<ServerPush>),
-    Presence { tx: mpsc::SyncSender<Box<ServerPush>>, left: Arc<AtomicUsize>, scoped: bool },
+    Presence { tx: mpsc::SyncSender<Box<ServerPush>>, left: Arc<OutputQueue>, scoped: bool },
 }
 
 impl From<mpsc::SyncSender<ServerPush>> for Sender {
@@ -60,9 +60,9 @@ impl Sender {
             Self::Plain(tx) => tx.try_send(push).map_err(|_| ()),
             Self::Presence { tx, left, scoped } => {
                 let cost = charge(&push, *scoped);
-                left.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(cost)).map_err(|_| ())?;
+                left.credit.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(cost)).map_err(|_| ())?;
                 tx.try_send(Box::new(push)).map_err(|_| {
-                    left.fetch_add(cost, Ordering::Relaxed);
+                    left.release(cost);
                 })
             }
         }
@@ -122,6 +122,113 @@ pub(crate) enum Drawer {
     Older,
     /// No app is connected.
     Nobody,
+}
+
+#[cfg(test)]
+pub(crate) fn stalled_output() -> (OutputBudget, impl Fn(), impl FnOnce(), Arc<AtomicUsize>) {
+    let queue = OutputQueue::new();
+    let count = Arc::new(AtomicUsize::new(0));
+    let n = count.clone();
+    let budget = OutputBudget { queue: queue.clone(), wake: Arc::new(move || { n.fetch_add(1, Ordering::Relaxed); }) };
+    let (tx, rx) = mpsc::sync_channel(2);
+    let sender = Sender::Presence { tx, left: queue.clone(), scoped: true };
+    let writer = Writer(queue.clone());
+    sender.try_send(ServerPush::SlotsChanged).unwrap();
+    let drain = move || {
+        queue.release(charge(&rx.try_recv().unwrap(), true));
+        sender.try_send(ServerPush::SlotsChanged).unwrap();
+    };
+    (budget, drain, move || drop(writer), count)
+}
+
+type OnDrain = dyn Fn() + Send + Sync;
+
+pub(crate) struct OutputQueue {
+    credit: AtomicUsize,
+    closed: AtomicBool,
+    armed: AtomicBool,
+    waiters: Mutex<Vec<std::sync::Weak<OnDrain>>>,
+}
+
+impl OutputQueue {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            credit: AtomicUsize::new(BUDGET),
+            closed: AtomicBool::new(false),
+            armed: AtomicBool::new(false),
+            waiters: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn release(&self, cost: usize) {
+        if self.credit.fetch_add(cost, Ordering::SeqCst) + cost == BUDGET {
+            self.drained();
+        }
+    }
+
+    fn drained(&self) {
+        if self.armed.load(Ordering::SeqCst) {
+            let mut waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+            self.armed.store(false, Ordering::SeqCst);
+            for wake in waiters.drain(..).filter_map(|w| w.upgrade()) {
+                wake();
+            }
+        }
+    }
+}
+
+// Dropping the writer also releases workers when a failed write leaves
+// pushes in the channel or the writer thread could not start.
+struct Writer(Arc<OutputQueue>);
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.0.closed.store(true, Ordering::SeqCst);
+        self.0.drained();
+    }
+}
+
+pub(crate) struct OutputBudget {
+    queue: Arc<OutputQueue>,
+    wake: Arc<OnDrain>,
+}
+
+impl OutputBudget {
+    pub(crate) fn defer(&self) -> bool {
+        let q = &self.queue;
+        let busy = || !q.closed.load(Ordering::SeqCst) && q.credit.load(Ordering::SeqCst) < BUDGET;
+        if !busy() {
+            return false;
+        }
+        let mut waiters = q.waiters.lock().unwrap_or_else(|e| e.into_inner());
+        // Arm before checking again. A concurrent drain either sees this
+        // flag or has already returned the credit we read below.
+        q.armed.store(true, Ordering::SeqCst);
+        if !busy() {
+            q.armed.store(!waiters.is_empty(), Ordering::SeqCst);
+            return false;
+        }
+        let wake = Arc::downgrade(&self.wake);
+        waiters.retain(|w| w.strong_count() != 0);
+        if !waiters.iter().any(|w| w.ptr_eq(&wake)) {
+            waiters.push(wake);
+        }
+        true
+    }
+}
+
+impl ArmadaEngine {
+    pub(crate) fn preview_budget(&self, conn: u64, handle: &str) -> Option<OutputBudget> {
+        let reg = self.people.shared.reg.lock().unwrap_or_else(|e| e.into_inner());
+        let c = reg.conns.get(&conn)?;
+        match &c.tx {
+            Sender::Presence { left, .. } if c.user.handle == handle => {
+                let worker = std::thread::current();
+                Some(OutputBudget { queue: left.clone(), wake: Arc::new(move || worker.unpark()) })
+            }
+            _ => None,
+        }
+    }
 }
 
 impl People {
@@ -570,7 +677,7 @@ impl ArmadaEngine {
         // Reserve pointers only. Even a quiet viewer used to reserve room for
         // 512 copies of the largest ServerPush variant.
         let (tx, rx) = mpsc::sync_channel(BUDGET / SMALLEST);
-        let left = Arc::new(AtomicUsize::new(BUDGET));
+        let left = OutputQueue::new();
         let tx = Sender::Presence { tx, left: left.clone(), scoped: presenting.scoped_pty };
         let draws_pins = presenting.draws.iter().any(|d| d == olo_armada_proto::presence::DRAWS_PIN);
         let scoped_pty = presenting.scoped_pty;
@@ -581,10 +688,11 @@ impl ArmadaEngine {
         }
         self.ports_join(conn, handle, presenting.ports, presenting.via.unwrap_or_default());
         // (Pushes on a thread of their own, as they come; this one reads what the app says.)
+        let budget = Writer(left);
         let wrote = std::thread::Builder::new().name("armada-present".into()).spawn(move || {
             let mut writer = writer;
             while let Ok(push) = rx.recv() {
-                left.fetch_add(charge(&push, scoped_pty), Ordering::Relaxed);
+                budget.0.release(charge(&push, scoped_pty));
                 let Ok(json) = push.for_wire(presenting.wire).to_json_line(scoped_pty) else { continue };
                 if writer.write_all(format!("{json}\n").as_bytes()).is_err() {
                     break;

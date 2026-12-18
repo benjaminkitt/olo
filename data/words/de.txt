@@ -20307,8 +20307,14 @@ Upload gestoppt.
 Upload stopped: nothing of it is left on the host.
 Hochladen angehalten: Nichts davon bleibt auf dem Host.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-In den Ordner von {} hochgeladen (jetzt wird ein anderer Agent gezeigt, daher wurde nichts eingetippt): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Hochgeladen, nichts eingetippt: ein anderer Agent wird gezeigt. Im Ordner von {}: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Hochgeladen, nichts eingetippt: jenes Terminal wurde beendet. Im Ordner von {}: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+Hochgeladen, nichts eingetippt: das Terminal nimmt gerade keinen Text an. Im Ordner von {}: {}
 
 Uploading Olo’s host helper failed.
 Hochladen des Olo-Host-Hilfsprogramms fehlgeschlagen.

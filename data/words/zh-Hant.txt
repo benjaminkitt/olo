@@ -20227,8 +20227,14 @@ Upload stopped.
 Upload stopped: nothing of it is left on the host.
 上傳已停止：主機上沒有留下任何內容。
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-已上傳到 {} 的資料夾（現在顯示的是另一個智慧代理，因此沒有輸入任何內容）：{}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+已上傳，未輸入內容：現在顯示的是另一個智慧代理。位於 {} 的資料夾：{}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+已上傳，未輸入內容：那個終端機已結束。位於 {} 的資料夾：{}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+已上傳，未輸入內容：終端機現在不接收文字。位於 {} 的資料夾：{}
 
 Uploading Olo’s host helper failed.
 上傳 Olo 主機輔助程式失敗。

@@ -20307,8 +20307,14 @@ Caricamento interrotto.
 Upload stopped: nothing of it is left on the host.
 Caricamento fermato: sull’host non ne resta nulla.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-Caricato nella cartella di {} (ora è mostrato un altro agente, quindi non è stato digitato nulla): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Caricato, niente digitato: ora è mostrato un altro agente. Nella cartella di {}: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Caricato, niente digitato: quel terminale è terminato. Nella cartella di {}: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+Caricato, niente digitato: il terminale ora non accetta testo. Nella cartella di {}: {}
 
 Uploading Olo’s host helper failed.
 Caricamento dell’helper host di Olo non riuscito.

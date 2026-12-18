@@ -1252,7 +1252,7 @@ impl ArmadaApp {
     /// they hadn't seen as they are (`ActivityPage::pins_new`) are seen now, on the host,
     /// for every app of theirs; marked by their titles until the tab is left.
     pub(crate) fn pins_looked(&mut self, cx: &mut Cx<Self>) {
-        if self.tab != MainTab::Pins || !cx.is_window_active() {
+        if self.helm.active || self.tab != MainTab::Pins || !cx.is_window_active() {
             return;
         }
         let unseen = std::mem::take(&mut self.activity.pins_new);

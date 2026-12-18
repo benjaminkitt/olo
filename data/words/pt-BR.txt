@@ -20307,8 +20307,14 @@ Envio interrompido.
 Upload stopped: nothing of it is left on the host.
 Envio parado: nada dele ficou no host.
 
-Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}
-Enviado para a pasta de {} (outro agente está sendo mostrado agora, então nada foi digitado): {}
+Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}
+Enviado, nada digitado: outro agente está sendo mostrado agora. Na pasta de {}: {}
+
+Uploaded, nothing typed: that terminal ended. In {}’s folder: {}
+Enviado, nada digitado: aquele terminal terminou. Na pasta de {}: {}
+
+Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}
+Enviado, nada digitado: o terminal não está aceitando texto agora. Na pasta de {}: {}
 
 Uploading Olo’s host helper failed.
 Falha ao enviar o auxiliar de host do Olo.

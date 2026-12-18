@@ -89,7 +89,7 @@ mod pin_press;
 #[path = "ports.rs"]
 pub(crate) mod ports;
 #[path = "presence.rs"]
-mod presence;
+pub(crate) mod presence;
 #[path = "quick_channel.rs"]
 mod quick_channel;
 #[path = "projects.rs"]
@@ -1595,7 +1595,7 @@ impl ArmadaEngine {
                             // (Its copy went with it: nothing more is offered of it.)
                             offered.remove(&pty_id);
                             letting_go.remove(&pty_id);
-                            send(ServerPush::PtyExited { tree_id, handle, code });
+                            send(ServerPush::PtyExited { tree_id, handle, code, pty_id: Some(pty_id) });
                         }
                         Some(PtyEvent::Copied { pty_id, tree_id, handle, id, bytes, too_long, typist, slot }) => {
                             if !too_long {
@@ -5061,6 +5061,7 @@ impl ArmadaEngine {
     fn dispatch(&self, caller: &CallerContext, req: Request) -> Result<ResponseData, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
         self.refuse_agent_road(caller, &req)?;
+        let packed = matches!(req, Request::PtyAttachPacked { .. });
         match req {
             Request::Hello { protocol_version, client_name: _, user } => {
                 if protocol_version != PROTOCOL_VERSION {
@@ -5885,7 +5886,8 @@ impl ArmadaEngine {
             Request::NotificationsDrain { user_handle } => Ok(ResponseData::Notifications(self.db.drain_notifications(&user_handle).map_err(dbe)?)),
 
             // --- PTY Attach / Input / Resize ---
-            Request::PtyAttach { tree_id, handle, cols, rows, present, view_seq } => {
+            Request::PtyAttachPacked { tree_id, handle, cols, rows, present, view_seq }
+            | Request::PtyAttach { tree_id, handle, cols, rows, present, view_seq } => {
                 let quick = present.and_then(|conn| self.people.quick(conn));
                 if let Some(app) = &quick
                     && !caller.user.as_ref().is_some_and(|user| app.belongs_to(user))
@@ -5931,7 +5933,16 @@ impl ArmadaEngine {
                 if let Some(terminal) = terminal {
                     let _ = terminal.set(sess.pty_id.clone());
                 }
-                Ok(ResponseData::PtyAttached { pty_id: sess.pty_id.clone(), snapshot: shot.bytes, cols: shot.cols, rows: shot.rows, seq: Some(shot.seq) })
+                // (Read after the viewer was registered above: its program's end came before
+                // this, and is said here, or comes after, and is pushed to the viewer. Ended
+                // before it was attached, it was told to nobody, and an app back from another
+                // agent typed into it what was meant for a live run.)
+                let ended = !sess.is_alive();
+                if packed {
+                    let snapshot = olo_armada_proto::helm_preview::pack(&shot.bytes);
+                    return Ok(ResponseData::PtyPacked { pty_id: sess.pty_id.clone(), snapshot, cols: shot.cols, rows: shot.rows, seq: shot.seq, ended });
+                }
+                Ok(ResponseData::PtyAttached { pty_id: sess.pty_id.clone(), snapshot: shot.bytes, cols: shot.cols, rows: shot.rows, seq: Some(shot.seq), ended })
             }
 
             Request::PtyInput { tree_id, handle, bytes, writer, seq, typed, pty_id, keys } => {

@@ -13,11 +13,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use olo_armada_proto::files::{self as f, FileAnswer, FileAsk, PastedFile, size_said};
-use olo_armada_proto::{AgentState, Request, ResponseData};
+use olo_armada_proto::{AgentView, Request, ResponseData};
 use olo_kit::{Cx, Element, IntoElement as _, ParentElement as _, Styled as _, div, px};
 use olo_kit_base::metrics as m;
 
 use crate::transport::ArmadaConn;
+use crate::terminal_view::Ticket;
 use crate::{ArmadaApp, Msg};
 
 /// What the clipboard holds, as a paste takes it.
@@ -154,12 +155,21 @@ pub struct Upload {
 }
 
 #[derive(Clone, Debug)]
+pub struct Offer {
+    ticket: Ticket,
+    target: Target,
+    from: Option<std::sync::Weak<ArmadaConn>>,
+    fork: bool,
+    running: bool,
+}
+
+#[derive(Clone, Debug)]
 pub enum FilesMsg {
     /// Files dropped on the terminal (their paths), or a paste there that the clipboard
     /// offers files or a picture to (none: it is read).
-    Offered(Option<Vec<PathBuf>>),
+    Offered(Ticket, Option<Vec<PathBuf>>),
     /// What the clipboard held, pasted into `Dest`.
-    Pasted(Dest, Clipboard),
+    Pasted(Box<Offer>, Clipboard),
     Progress(Progress),
     Done(Target, Uploaded),
     Stop,
@@ -543,20 +553,113 @@ fn typed(paths: &[String]) -> String {
     paths.iter().map(|p| f::sh_quote(p) + " ").collect()
 }
 
+/// How many ended terminals are kept ([`ArmadaApp::ended_ptys`]).
+const ENDED_KEPT: usize = 64;
+
 impl ArmadaApp {
+    /// The host connected to said that its terminal `pty_id` ended: by a push
+    /// (`ServerPush::PtyExited`) or in the answer to an attach. Where it is the terminal
+    /// attached here, the view is told ([`Self::mark_run`]); another run's input is left
+    /// alone. An older host's push names no terminal and is never passed here: it may be of
+    /// a run before the one attached, or come before any attach.
+    pub(crate) fn pty_ended(&mut self, pty_id: String, cx: &mut Cx<Self>) {
+        let ended = (self.host_key(), pty_id);
+        if !self.ended_ptys.contains(&ended) {
+            if self.ended_ptys.len() == ENDED_KEPT {
+                self.ended_ptys.pop_front();
+            }
+            self.ended_ptys.push_back(ended);
+        }
+        self.mark_run(cx);
+    }
+
+    /// Whether the run `pty` has ended: the host said so by its id, or an agent listed with
+    /// that run has news that it isn't running. The news says nothing of the run after it,
+    /// which has another id.
+    pub(crate) fn run_over(&self, pty: &str) -> bool {
+        self.pty_over(pty) || self.agents.iter().any(|a| a.pty_id.as_deref() == Some(pty) && !a.state.is_live())
+    }
+
+    /// Tells the terminal view whether the run attached has ended. When it has just ended,
+    /// the view lets go of the text asked of the clipboard for it, the keys queued behind
+    /// that text and what it drew of typing ahead of the echo.
+    pub(crate) fn mark_run(&mut self, cx: &mut Cx<Self>) {
+        let over = self.term_sync.attached_pty().is_some_and(|pty| self.run_over(pty));
+        self.terminal.update(cx, |t, cx| t.set_run_over(over, cx));
+    }
+
+    /// Whether the host connected to said that its terminal `pty` ended. Nothing says
+    /// otherwise afterwards: a run's pty id is never another run's.
+    pub(crate) fn pty_over(&self, pty: &str) -> bool {
+        let host = self.host_key();
+        self.ended_ptys.iter().any(|(h, p)| p == pty && *h == host)
+    }
+
+    /// Whether `agent`'s terminal takes what is pasted: running by its news, and not one
+    /// that the host connected to said has ended since.
+    fn running(&self, agent: &AgentView) -> bool {
+        let Some(pty) = agent.pty_id.as_deref() else { return false };
+        agent.has_pty && agent.state.is_live() && !self.pty_over(pty)
+    }
+
+    fn paste_agent(&self, target: &Target) -> Option<&AgentView> {
+        if self.host_key() != target.host || self.agent_in_front()? != target.handle {
+            return None;
+        }
+        self.current_agent_ref().filter(|a| a.tree_id == target.tree_id)
+    }
+
+    pub(crate) fn file_reply(&self, ticket: Ticket, cx: &mut Cx<Self>) -> Option<impl FnOnce(Clipboard) + Send + use<>> {
+        if !self.terminal.update(cx, |t, _| t.awaits_paste(ticket)) {
+            return None;
+        }
+        let agent = self.current_agent_ref()?;
+        let target = Target {
+            host: self.host_key(), tree_id: agent.tree_id.clone(), handle: agent.handle.clone(),
+            pty_id: agent.pty_id.clone(), into: self.terminal_files(),
+        };
+        let offer = Box::new(Offer {
+            ticket, target, from: self.conn.as_ref().map(Arc::downgrade),
+            fork: agent.lineage.read_only_fork,
+            running: self.running(agent),
+        });
+        let to = cx.messenger();
+        Some(move |got| { to.send(Msg::Files(FilesMsg::Pasted(offer, got))); })
+    }
+
     pub(crate) fn files_message(&mut self, msg: FilesMsg, cx: &mut Cx<Self>) {
         match msg {
-            FilesMsg::Offered(Some(paths)) => self.files_message(FilesMsg::Pasted(self.terminal_files(), Clipboard::Files(paths)), cx),
-            FilesMsg::Offered(None) => {
-                let (to, into) = (cx.messenger(), self.terminal_files());
-                read_clipboard(move |got| {
-                    to.send(Msg::Files(FilesMsg::Pasted(into, got)));
-                });
+            FilesMsg::Offered(ticket, paths) => {
+                let Some(reply) = self.file_reply(ticket, cx) else { return };
+                match paths {
+                    Some(paths) => reply(Clipboard::Files(paths)),
+                    None => read_clipboard(reply),
+                }
             }
-            FilesMsg::Pasted(Dest::Terminal, Clipboard::Text(text)) => self.terminal.update(cx, |t, cx| t.paste_text(text, cx)),
-            FilesMsg::Pasted(_, Clipboard::Nothing) => {}
-            FilesMsg::Pasted(into, Clipboard::Files(paths)) => self.start_upload(into, paths.into_iter().map(Source::Path).collect(), cx),
-            FilesMsg::Pasted(into, Clipboard::Picture { mime, bytes }) => self.start_upload(into, vec![Source::Bytes { name: picture_name(&mime), bytes: bytes.into() }], cx),
+            FilesMsg::Pasted(offer, got) => {
+                let ticket = offer.ticket;
+                if !self.terminal.update(cx, |t, _| t.awaits_paste(ticket)) {
+                    return;
+                }
+                let connected = match &offer.from {
+                    Some(from) => self.still_connected_by(from),
+                    None => self.conn.is_none(),
+                };
+                if !connected || self.paste_agent(&offer.target).is_none_or(|a| a.pty_id != offer.target.pty_id) {
+                    self.terminal.update(cx, |t, _| t.end_visit());
+                    return;
+                }
+                let sources = match got {
+                    Clipboard::Text(text) => return self.terminal.update(cx, |t, cx| t.paste_answer(ticket, Some(text), cx)),
+                    Clipboard::Nothing => vec![],
+                    Clipboard::Files(paths) => paths.into_iter().map(Source::Path).collect(),
+                    Clipboard::Picture { mime, bytes } => vec![Source::Bytes { name: picture_name(&mime), bytes: bytes.into() }],
+                };
+                self.terminal.update(cx, |t, cx| t.paste_answer(ticket, None, cx));
+                if !sources.is_empty() {
+                    self.start_upload(*offer, sources, cx);
+                }
+            }
             FilesMsg::Progress(progress) => {
                 if let Some(upload) = &mut self.upload {
                     upload.progress = progress;
@@ -662,20 +765,20 @@ impl ArmadaApp {
         Dest::Terminal
     }
 
-    fn start_upload(&mut self, into: Dest, sources: Vec<Source>, cx: &mut Cx<Self>) {
+    fn start_upload(&mut self, offer: Offer, sources: Vec<Source>, cx: &mut Cx<Self>) {
         let say = |this: &mut Self, said: &str, cx: &mut Cx<Self>| {
             this.toast = Some((said.to_owned(), true));
             cx.invalidate();
         };
-        let Some(agent) = self.current_agent() else { return };
-        if agent.lineage.read_only_fork {
-            return say(self, &olo_kit::tr!("{} is a read-only fork: nothing is pasted into it.", agent.handle), cx);
+        let Offer { target, from, fork, running: was_running, .. } = offer;
+        if fork {
+            return say(self, &olo_kit::tr!("{} is a read-only fork: nothing is pasted into it.", target.handle), cx);
         }
         // (Its paths would be typed into a terminal nobody reads: the files wait for a run.)
-        if !agent.has_pty || matches!(agent.state, AgentState::Stopped | AgentState::Done | AgentState::Exited { .. }) {
-            return say(self, &olo_kit::tr!("{} isn’t running: start it to paste files into it.", agent.handle), cx);
+        if !was_running || !self.paste_agent(&target).is_some_and(|a| self.running(a)) {
+            return say(self, &olo_kit::tr!("{} isn’t running: start it to paste files into it.", target.handle), cx);
         }
-        let Some(conn) = self.conn.clone() else { return say(self, olo_kit::tr!("Not connected to olo-armadad."), cx) };
+        let Some(conn) = from.and_then(|c| c.upgrade()) else { return say(self, olo_kit::tr!("Not connected to olo-armadad."), cx) };
         if !self.status.as_ref().is_some_and(|s| s.files) {
             return say(self, olo_kit::tr!("This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files."), cx);
         }
@@ -685,7 +788,6 @@ impl ArmadaApp {
         if sources.len() > f::PASTE_MAX_FILES {
             return say(self, &olo_kit::tr!("{} files at once is more than Olo Agent Armada pastes ({} at most).", sources.len(), f::PASTE_MAX_FILES), cx);
         }
-        let target = Target { host: self.host_key(), tree_id: agent.tree_id.clone(), handle: agent.handle.clone(), pty_id: agent.pty_id.clone(), into };
         let stop = Arc::new(AtomicBool::new(false));
         let first = match &sources[..] {
             [Source::Path(p), ..] => p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -708,8 +810,6 @@ impl ArmadaApp {
     /// What arrived typed where it was pasted, if that is still there to type into; what
     /// didn't, said once.
     fn uploaded(&mut self, target: Target, uploaded: Uploaded, cx: &mut Cx<Self>) {
-        let here = self.host_key() == target.host && self.current_agent().is_some_and(|a| a.tree_id == target.tree_id && a.handle == target.handle && a.pty_id == target.pty_id);
-        let arrived = uploaded.paths.len();
         if uploaded.stopped {
             let left = uploaded.left.len();
             let said = if left == 0 {
@@ -725,17 +825,7 @@ impl ArmadaApp {
             self.toast = Some((said, false));
             return;
         }
-        if arrived > 0 {
-            if here {
-                let text = typed(&uploaded.paths);
-                match target.into {
-                    Dest::Terminal => self.terminal.update(cx, |t, cx| t.paste_text(text, cx)),
-                }
-            } else if uploaded.failed.is_none() {
-                let at = uploaded.paths.iter().map(|p| f::sh_quote(p)).collect::<Vec<_>>().join(" ");
-                self.toast = Some((olo_kit::tr!("Uploaded to {}’s folder (another agent is shown now, so nothing was typed): {}", target.handle, at), false));
-            }
-        }
+        let paths = if uploaded.paths.is_empty() { None } else { self.give_paths(&target, &uploaded.paths, cx) };
         if let Some(why) = uploaded.failed {
             // (The one whose end the host never said, which couldn't be taken away either.)
             let said = if uploaded.left.is_empty() {
@@ -743,8 +833,33 @@ impl ArmadaApp {
             } else {
                 format!("{why} {}", olo_kit::tr!("One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes it.", target.handle))
             };
-            self.toast = Some((said, true));
+            let said = match paths {
+                Some(paths) => format!("{said} {paths}"),
+                None => said,
+            };
+            self.say(said, true, cx);
+        } else if let Some(paths) = paths {
+            self.say_for(paths, false, crate::FAILED_FOR, cx);
         }
+    }
+
+    fn give_paths(&mut self, target: &Target, paths: &[String], cx: &mut Cx<Self>) -> Option<String> {
+        let quoted = typed(paths);
+        let at = quoted.trim_end();
+        let Some(agent) = self.paste_agent(target) else {
+            return Some(olo_kit::tr!("Uploaded, nothing typed: another agent is shown now. In {}’s folder: {}", target.handle, at));
+        };
+        if !self.running(agent) || agent.pty_id != target.pty_id {
+            return Some(olo_kit::tr!("Uploaded, nothing typed: that terminal ended. In {}’s folder: {}", target.handle, at));
+        }
+        let attached = self.conn.is_some() && self.agent_terminal_target().is_some_and(|(_, _, pty)| Some(pty) == target.pty_id.as_deref());
+        if self.term_sync.denied() || !self.terminal.read(cx).takes_paths(attached) {
+            return Some(olo_kit::tr!("Uploaded, nothing typed: the terminal isn’t taking text now. In {}’s folder: {}", target.handle, at));
+        }
+        match target.into {
+            Dest::Terminal => self.terminal.update(cx, |t, cx| t.paste_text(quoted, cx)),
+        }
+        None
     }
 
     /// How the upload under way for the agent shown stands, under its terminal: how far
@@ -863,7 +978,7 @@ mod tests {
 
     fn conn(sock: PathBuf) -> Arc<ArmadaConn> {
         let user = olo_armada_proto::UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: olo_armada_proto::AuthLevel::LocalPeer { uid: 0 } };
-        Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::new(std::sync::atomic::AtomicU64::new(1)), wait: crate::transport::ANSWER_WAIT })
+        Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Arc::default(), wait: crate::transport::ANSWER_WAIT })
     }
 
     /// A paste stopped on its second file while the host, having kept the first, says

@@ -33,6 +33,12 @@ pub struct Stream {
     watch: u64,
     slots: Vec<Slot>,
     turn: usize,
+    visible_turn: usize,
+    detailed: bool,
+    awaiting_priority: bool,
+    outstanding: usize,
+    visible: Vec<u16>,
+    outputs: Vec<crate::engine::presence::OutputBudget>,
     revision: u64,
     sent: VecDeque<Sent>,
     #[cfg(test)]
@@ -76,6 +82,16 @@ fn current(engine: &ArmadaEngine, caller: &CallerContext, tile: &Tile) -> Option
     if caller.principal != Principal::Operator || caller.user.is_none() {
         return None;
     }
+    // A v3 watch names the exact terminal that an operator can attach.
+    // The PTY ID changes on restart, including for personal terminals.
+    if tile.run == 0 {
+        let agent = engine.db.get_agent_by_id(&tile.lead_id).ok()?;
+        if agent.manifest.tree_id != tile.tree_id {
+            return None;
+        }
+        let pty = engine.ptys.get(&tile.tree_id, &agent.manifest.handle)?;
+        return (pty.is_alive() && pty.pty_id == tile.pty_id && pty.job.is_none()).then_some(pty);
+    }
     let ep = engine.endpoints.of_principal(&tile.lead_id, tile.run)?;
     if ep.tree_id != tile.tree_id {
         return None;
@@ -103,6 +119,12 @@ impl Stream {
             watch: 0,
             slots: Vec::new(),
             turn: 0,
+            visible_turn: 0,
+            detailed: false,
+            awaiting_priority: false,
+            outstanding: 0,
+            visible: Vec::new(),
+            outputs: Vec::new(),
             revision: 0,
             sent: VecDeque::new(),
             #[cfg(test)]
@@ -114,11 +136,37 @@ impl Stream {
     /// watch can follow it, even if the old frame was never acknowledged.
     pub fn command(&mut self, request: Request) -> Result<Option<Reply>, &'static str> {
         match request {
-            Request::Watch { watch, tiles } => {
-                if watch <= self.watch || tiles.len() > MAX_TILES || tiles.iter().enumerate().any(|(i, t)| !t.valid() || tiles[..i].contains(t)) {
+            Request::Received if self.detailed && self.outstanding > 0 => {
+                self.outstanding -= 1;
+                Ok(None)
+            }
+            Request::Priority { watch, visible, channels } if self.detailed && self.watch == watch => {
+                if visible.len() > self.slots.len() || channels.len() > MAX_TILES || visible.iter().any(|&i| i as usize >= self.slots.len()) {
+                    return Err("invalid preview priorities");
+                }
+                self.awaiting_priority = false;
+                self.visible = visible;
+                self.outputs.clear();
+                if let Some(user) = &self.caller.user {
+                    self.outputs.extend(channels.into_iter().filter_map(|id| self.engine.preview_budget(id, &user.handle)));
+                }
+                Ok(None)
+            }
+            Request::Priority { .. } | Request::Received => Err("unexpected preview receipt"),
+            watch @ (Request::Watch { .. } | Request::Terminals { .. }) => {
+                let (watch, tiles, detailed) = match watch {
+                    Request::Terminals { watch, terminals } => (watch, terminals.into_iter().map(|t| t.whole()).collect(), true),
+                    Request::Watch { watch, tiles } => (watch, tiles, false),
+                    _ => unreachable!(),
+                };
+                if watch <= self.watch || (self.watch > 0 && self.detailed != detailed)
+                    || tiles.len() > MAX_TILES || tiles.iter().enumerate().any(|(i, t)| !(if detailed { t.valid_terminal() } else { t.valid() }) || tiles[..i].contains(t)) {
                     return Err("invalid preview watch");
                 }
                 self.watch = watch;
+                self.detailed = detailed;
+                self.awaiting_priority = detailed;
+                self.visible.clear();
                 let mut old = std::mem::take(&mut self.slots);
                 old.retain(|slot| tiles.contains(&slot.tile));
                 for tile in tiles {
@@ -174,6 +222,9 @@ impl Stream {
     }
 
     fn poll_while(&mut self, now: Instant, allowed: impl Fn() -> bool) -> Next {
+        if self.awaiting_priority {
+            return Next::Sleep(None);
+        }
         while self.sent.front().is_some_and(|s| s.at + SECOND <= now) {
             self.sent.pop_front();
         }
@@ -189,9 +240,18 @@ impl Stream {
             used -= charge.bytes;
         }
         let mut wake = None;
-        for _ in 0..self.slots.len() {
-            let i = self.turn % self.slots.len();
-            self.turn = i + 1;
+        let count = self.slots.len();
+        // Each group keeps its own place. A busy pane can take the
+        // first credit every time without choosing who gets the second.
+        let (front, back) = (self.visible_turn, self.turn);
+        let mut busy = None;
+        for step in 0..count * 2 {
+            let visible = step < count;
+            let start = if visible { front } else { back };
+            let i = (start + step) % count;
+            if self.visible.contains(&(i as u16)) != visible {
+                continue;
+            }
             let tile = i as u16;
             let slot = &mut self.slots[i];
             if slot.reported {
@@ -205,6 +265,14 @@ impl Stream {
                 return slot.unavailable(self.watch, tile);
             }
             if slot.pending {
+                continue;
+            }
+            // A line earns its credit back only after the client has
+            // read it. A new watch cannot buy another burst.
+            if self.detailed && self.outstanding >= olo_armada_proto::helm_preview::CREDIT {
+                continue;
+            }
+            if !visible && *busy.get_or_insert_with(|| self.outputs.iter().any(|out| out.defer())) {
                 continue;
             }
             let last = self.sent.iter().rev().find(|s| s.pty == slot.tile.pty_id);
@@ -228,7 +296,7 @@ impl Stream {
                 {
                     self.captures += 1;
                 }
-                let full = match source.capture(self.watch, tile, self.revision + 1, slot.tile.max_cols, slot.tile.max_rows) {
+                let full = match source.capture(self.watch, tile, self.revision + 1, slot.tile.max_cols, slot.tile.max_rows, self.detailed) {
                     Ok(None) => continue,
                     Ok(Some(full)) => full,
                     Err(_) => return slot.unavailable(self.watch, tile),
@@ -262,9 +330,17 @@ impl Stream {
             if current(&self.engine, &self.caller, &slot.tile).is_none() || !allowed() {
                 return slot.unavailable(self.watch, tile);
             }
+            if visible {
+                self.visible_turn = i + 1;
+            } else {
+                self.turn = i + 1;
+            }
             let bytes = slot.pieces.pop_front().expect("at least one packet per frame");
             self.sent.push_back(Sent { at: now, pty: slot.tile.pty_id.clone(), bytes: bytes.len() });
             slot.pending = slot.pieces.is_empty();
+            if self.detailed {
+                self.outstanding += 1;
+            }
             return Next::Send(bytes);
         }
         Next::Sleep(wake)
@@ -353,8 +429,13 @@ impl ArmadaEngine {
                     }
                 }
                 if let Ok(request) = rx.try_recv() {
-                    if let Request::Watch { tiles, .. } = &request {
-                        if tiles.is_empty() {
+                    let empty = match &request {
+                        Request::Watch { tiles, .. } => Some(tiles.is_empty()),
+                        Request::Terminals { terminals, .. } => Some(terminals.is_empty()),
+                        _ => None,
+                    };
+                    if let Some(empty) = empty {
+                        if empty {
                             guard = None;
                         } else if guard.is_none() {
                             guard = Some(listen(PreviewWake(wake.clone()))?);
@@ -666,6 +747,115 @@ mod tests {
         again.recheck(&person());
         denied(&mut again);
     }
+    /// Both attaches show the same run, and say whether its program had ended: an app back
+    /// from another agent was told of the end by nothing else, and typed into it. (Ended,
+    /// its last screen is still shown.)
+    #[test]
+    fn packed_and_legacy_attaches_show_the_same_run() {
+        use olo_armada_proto::{Request as Ask, ResponseData, RpcEnvelope, helm_preview::unpack};
+        let (engine, _dir) = host();
+        let agent = Lead::start(&engine, "one");
+        let call = |request| engine.handle(RpcEnvelope { id: 1, caller: person(), request });
+        let both = || {
+            let plain = call(Ask::PtyAttach { tree_id: "one".into(), handle: "lead".into(), cols: 0, rows: 0, present: None, view_seq: None });
+            let Some(ResponseData::PtyAttached { snapshot, pty_id, seq: Some(seq), ended, .. }) = plain.data else { panic!("legacy attach failed: {:?}", plain.error) };
+            let packed = call(Ask::PtyAttachPacked { tree_id: "one".into(), handle: "lead".into(), cols: 0, rows: 0, present: None, view_seq: None });
+            let Some(ResponseData::PtyPacked { snapshot: wire, pty_id: id, seq: at, ended: over, .. }) = packed.data else { panic!("packed attach failed: {:?}", packed.error) };
+            assert_eq!((&id, at, over), (&pty_id, seq, ended));
+            assert_eq!(unpack(&wire, snapshot.len()).as_ref(), Some(&snapshot));
+            assert!(unpack(&wire, snapshot.len() - 1).is_none());
+            (pty_id, snapshot, ended)
+        };
+        let (live, screen, ended) = both();
+        assert!(!ended && live == agent.tile.pty_id);
+        agent.pty.terminate(Duration::from_secs(5));
+        // (Terminate can return before the reader has marked the run ended; its end event
+        // comes after that mark.)
+        const EXIT_HANG_GUARD: Duration = Duration::from_secs(75);
+        let end = Instant::now() + EXIT_HANG_GUARD;
+        while !matches!(agent.output.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the run's end event never came"), PtyEvent::Exited { .. }) {}
+        let (over, last, ended) = both();
+        assert!(ended, "an ended run was attached as live");
+        assert_eq!((over, last), (live, screen), "not the ended run's last screen");
+    }
+
+    #[test]
+    fn a_terminal_watch_prioritizes_the_pane_and_limits_unread_bytes_across_switches() {
+        use olo_armada_proto::helm_preview::{CREDIT, Terminal};
+        let (engine, _dir) = host();
+        let agents = ["one", "two", "three"].map(|tree| Lead::start(&engine, tree));
+        let terminals: Vec<_> = agents.iter().map(|a| Terminal::from(&a.tile)).collect();
+        let now = Instant::now();
+        let mut stream = Stream::new(engine.clone(), person());
+        stream.command(Request::Terminals { watch: 1, terminals: terminals.clone() }).unwrap();
+        assert!(matches!(stream.poll(now), Next::Sleep(None)), "an unprioritized watch sent a frame");
+        stream.command(Request::Priority { watch: 1, visible: vec![2], channels: vec![] }).unwrap();
+        let first = frame(&mut stream, now);
+        assert_eq!(first.tile, 2);
+        assert!(first.layout.as_ref().unwrap().appearance.is_some());
+        let second = frame(&mut stream, now);
+        assert_ne!(first.tile, second.tile);
+        assert!(matches!(stream.poll(now), Next::Sleep(None)), "a third line got ahead of a key");
+        stream.command(Request::Terminals { watch: 2, terminals }).unwrap();
+        stream.command(Request::Priority { watch: 2, visible: vec![0], channels: vec![] }).unwrap();
+        assert!(matches!(stream.poll(now + SECOND), Next::Sleep(None)), "replacing a watch reset its credit");
+        for _ in 0..CREDIT {
+            stream.command(Request::Received).unwrap();
+        }
+        for _ in 0..agents.len() {
+            let f = frame(&mut stream, now + SECOND);
+            stream.command(Request::Received).unwrap();
+            receipt(&mut stream, &f, true);
+        }
+        assert!(matches!(stream.poll(now + SECOND), Next::Sleep(None)), "a quiet terminal scheduled a wake");
+        let mut hidden = Vec::new();
+        for round in 1..agents.len() {
+            for agent in &agents {
+                agent.write(&format!("round {round}"));
+            }
+            let at = now + SECOND + INTERVAL * round as u32;
+            let pane = frame(&mut stream, at);
+            assert_eq!(pane.tile, 0);
+            let other = frame(&mut stream, at);
+            assert!(!hidden.contains(&other.tile), "a busy pane starved a hidden terminal");
+            hidden.push(other.tile);
+            for f in [pane, other] {
+                stream.command(Request::Received).unwrap();
+                receipt(&mut stream, &f, true);
+            }
+        }
+        stream.recheck(&CallerContext::agent("other"));
+        for _ in 0..agents.len() {
+            let Next::Send(bytes) = stream.poll(now + SECOND) else { panic!("access revocation left a cached terminal") };
+            assert!(matches!(serde_json::from_slice(&bytes).unwrap(), Reply::Unavailable { .. }));
+        }
+        agents[0].write("private");
+        assert!(matches!(stream.poll(now + SECOND + INTERVAL), Next::Sleep(None)));
+    }
+
+    #[test]
+    fn hidden_frames_sleep_until_the_presence_writer_drains_or_closes() {
+        let (engine, _dir) = host();
+        let agent = Lead::start(&engine, "one");
+        let mut stream = Stream::new(engine, person());
+        let terminals = vec![olo_armada_proto::helm_preview::Terminal::from(&agent.tile)];
+        stream.command(Request::Terminals { watch: 1, terminals }).unwrap();
+        stream.command(Request::Priority { watch: 1, visible: vec![], channels: vec![] }).unwrap();
+        let (budget, drain, close, wakes) = crate::engine::presence::stalled_output();
+        stream.outputs.push(budget);
+        let now = Instant::now();
+        for _ in 0..3 {
+            assert!(matches!(stream.poll(now), Next::Sleep(None)));
+        }
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        drain();
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+        assert!(matches!(stream.poll(now), Next::Sleep(None)));
+        close();
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+        assert_eq!(frame(&mut stream, now).tile, 0);
+    }
+
     #[test]
     fn busy_previews_share_the_host_budget_across_replacements() {
         let (engine, _dir) = host();
