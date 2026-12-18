@@ -1075,15 +1075,65 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.suppressed_keys = suppressed_keys;
         // A letter held in a text field shows its accents (`accents`).
         self.accents_typed(keycode, state, typed);
-        // Handed to the program with the keyboard: followed to the display.
+        // Handed to the program with the keyboard: its window is in use,
+        // and the key is followed to the display.
         if state == KeyState::Pressed
             && matches!(action, KeyAction::None)
             && !alone
-            && let Some(surface) = keyboard.current_focus().and_then(|focus| focus.wl_surface().map(std::borrow::Cow::into_owned))
+            && let Some(focus) = keyboard.current_focus()
         {
-            self.follow_to_display(crate::felt::What::Key, &surface, time);
+            self.key_reached(&focus);
+            if let Some(surface) = focus.wl_surface().map(std::borrow::Cow::into_owned) {
+                self.follow_to_display(crate::felt::What::Key, &surface, time);
+            }
         }
         action
+    }
+
+    /// A key went to `focus`: its window, or the window of the pop-up
+    /// that has the keyboard, is in use (`WindowMeta::in_use`).
+    fn key_reached(&self, focus: &crate::focus::KeyboardFocusTarget) {
+        use crate::focus::KeyboardFocusTarget;
+        match focus {
+            KeyboardFocusTarget::Window(w) => {
+                if let Some(meta) = w.user_data().get::<crate::desktop::WindowMeta>() {
+                    meta.in_use.set(true);
+                }
+            }
+            KeyboardFocusTarget::Popup(p) => {
+                if let Ok(root) = smithay::desktop::find_popup_root_surface(p) {
+                    self.surface_reached(&root);
+                }
+            }
+            KeyboardFocusTarget::Bundle(_) | KeyboardFocusTarget::LayerSurface(_) | KeyboardFocusTarget::Surface(_) => {}
+        }
+    }
+
+    /// A press landed on `target`: the window it is part of (its tab and
+    /// frame, a subsurface, a pop-up) is in use (`WindowMeta::in_use`).
+    pub(crate) fn press_reached(&self, target: &PointerFocusTarget) {
+        match target {
+            PointerFocusTarget::SSD(ssd) => ssd.0.meta().in_use.set(true),
+            PointerFocusTarget::WlSurface(surface) => self.surface_reached(surface),
+        }
+    }
+
+    /// `surface`'s window, up from subsurfaces and pop-ups as
+    /// `pointer_misses` goes, marked in use. A layer has none.
+    fn surface_reached(&self, surface: &crate::focus::WlSurface) {
+        let mut s = surface.clone();
+        for _ in 0..16 {
+            if let Some(parent) = smithay::wayland::compositor::get_parent(&s) {
+                s = parent;
+            } else if let Some(root) = self.popups.find_popup(&s).and_then(|p| smithay::desktop::find_popup_root_surface(&p).ok()) {
+                s = root;
+            } else {
+                break;
+            }
+        }
+        if let Some(w) = self.window_for_surface(&s) {
+            w.meta().in_use.set(true);
+        }
     }
 
     /// A key or a button press handed to `surface`'s program is followed
@@ -1171,11 +1221,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let pointer = self.pointer.clone();
         pointer.button(self, &ButtonEvent { button, state: state.try_into().unwrap(), serial, time });
         pointer.frame(self);
-        // Handed to the program under the pointer: followed to the display.
+        // Handed to the window under the pointer: it is in use, and the
+        // press is followed to the display.
         if state == wl_pointer::ButtonState::Pressed
-            && let Some(surface) = pointer.current_focus().and_then(|focus| focus.wl_surface().map(std::borrow::Cow::into_owned))
+            && let Some(under) = pointer.current_focus()
         {
-            self.follow_to_display(crate::felt::What::Click, &surface, time);
+            self.press_reached(&under);
+            if let Some(surface) = under.wl_surface().map(std::borrow::Cow::into_owned) {
+                self.follow_to_display(crate::felt::What::Click, &surface, time);
+            }
         }
     }
 
@@ -1822,6 +1876,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.touch_screens.begin(source, raw, touch_slot, output, Route::Native);
         let serial = SCOUNTER.next_serial();
         self.update_keyboard_focus(touch_location, serial);
+        if let Some((target, _)) = &under {
+            self.press_reached(target);
+        }
         self.touch_sent = true;
         handle.down(self, under, &DownEvent { slot: touch_slot, location: touch_location, serial, time });
     }

@@ -304,6 +304,9 @@ impl<BackendData: Backend> TabletToolTarget<AnvilState<BackendData>> for Pointer
         tool_descriptor: &smithay::backend::input::TabletToolDescriptor,
         event: &smithay::input::tablet::tool::DownEvent,
     ) {
+        // (A pen tip going down is a press on what the pen is over: its
+        // window is in use. The mouse pointer can be on another window.)
+        data.press_reached(self);
         self.inner_tablet_tool_target().down(seat, data, tool_descriptor, event);
     }
 

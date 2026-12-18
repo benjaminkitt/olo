@@ -2020,7 +2020,20 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   --over=HANDLE`). A window opened over its parent that then sizes
   itself (the look, fitted to its picture once loaded) is centred over
   it again, until it's moved or the person resizes it (app_server
-  `keep_centred`, `WindowMeta::centred`).
+  `keep_centred`, `WindowMeta::centred`), or until a press lands on it
+  or a key goes to it (`WindowMeta::in_use`). A press on its tab, its
+  frame or one of its pop-ups counts, and so does a key typed in one of
+  its pop-ups. A key app_server keeps as a shortcut and a modifier
+  pressed alone do not count. Once the window is in use, a change of its
+  own size keeps its top and its middle across (`keep_top`), held
+  inside the display's usable area, 8 points from its right and bottom
+  edges (`ON_SCREEN_MARGIN`, the distance `keep_on_screen` keeps). It
+  moves up only as far as keeps its foot on the area and stays there
+  when it shrinks, and it goes back to its middle across when it narrows
+  again. A window opened in the middle
+  of its display keeps its top the same way once in use. The mark stays
+  until the window closes, and a placing over its parent again gives it
+  a new top.
 * **A terminal's keys** (Terminal): a window that consumes the keyboard
   itself takes key events before the menus (its `key_down`), lets the
   menus' own shortcuts through (`menu::shortcut_command`) and shows
@@ -11941,9 +11954,10 @@ left by Deskbar and other panels on the destination display. As in
 Center Window, an odd point goes to the right or bottom. If another
 window on that workspace has the same centre or top left, it tries
 the next 24-point step. A window that changes its own size keeps its
-centre until the user moves or resizes it. `keep_centred` checks the
-size before looking up the location. Dialogs follow their parent while
-they have one.
+centre until the user moves or resizes it, or starts to use it: then
+it keeps its top (the **Dialogs** entry in "Writing an app" describes
+`WindowMeta::in_use`). `keep_centred` checks the size before looking up
+the location. Dialogs follow their parent while they have one.
 
 Saved frames, alerts, torn-off tabs, groups, tiles, zoom and full screen
 keep their own placement rules. An older client can omit the field

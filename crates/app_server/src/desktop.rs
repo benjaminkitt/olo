@@ -72,9 +72,19 @@ pub enum Centre {
 pub struct Centred {
     pub on: Centre,
     pub frame: Rectangle<i32, Logical>,
+    /// Twice its middle across, as placed before the display's edge held
+    /// it in: a window in use keeps this middle as its width changes
+    /// (`layout::keep_centred`), so narrowing again takes it back there.
+    pub middle2: i32,
 }
 
 impl Centred {
+    /// Placed at `frame`, whose left edge was `x` before the display's
+    /// edge held it in.
+    pub fn placed(on: Centre, frame: Rectangle<i32, Logical>, x: i32) -> Self {
+        Self { on, frame, middle2: 2 * x + frame.size.w }
+    }
+
     /// The new frame if the client changed its size. Looking up a
     /// location walks the windows in stacking order.
     pub fn resized(self, size: Size<i32, Logical>, locate: impl FnOnce() -> Option<Point<i32, Logical>>) -> Option<Rectangle<i32, Logical>> {
@@ -135,6 +145,10 @@ pub struct WindowMeta {
     pub pending_move: Cell<Option<smithay::utils::Serial>>,
     /// The last frame we chose, until the user moves or resizes it.
     pub centred: Cell<Option<Centred>>,
+    /// A press has landed on it (on its tab or frame too, or on one of its
+    /// pop-ups), or a key went to it: from then on a change of its own
+    /// size keeps its top (`layout::keep_centred`). Never cleared.
+    pub in_use: Cell<bool>,
     /// Being moved over another of its app's windows (`window_drop`):
     /// drawn see-through, so the place it would go into shows under it.
     pub ghost: Cell<bool>,
@@ -344,6 +358,7 @@ impl WindowElement {
             was: Cell::new(0),
             pending_move: Cell::new(None),
             centred: Cell::new(None),
+            in_use: Cell::new(false),
             ghost: Cell::new(false),
             restored_part: Cell::new(None),
             left_among: Default::default(),
@@ -4327,7 +4342,7 @@ mod settings_tests {
         let frame = Rectangle::new((80, 60).into(), (640, 360).into());
         let mut lookups = 0;
         for on in [Centre::Display, Centre::Parent] {
-            let window = Centred { on, frame };
+            let window = Centred::placed(on, frame, frame.loc.x);
             let mut locate = || {
                 lookups += 1;
                 Some(frame.loc)

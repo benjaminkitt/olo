@@ -653,8 +653,16 @@ fn menus_of<S: PartialEq>(ended: bool, root: Option<&S>, taking: Option<&S>) -> 
 /// smaller: its right and bottom edges brought in, then its left and top
 /// (one wider or taller than the area at the area's left or top).
 fn kept_in(frame: smithay::utils::Rectangle<i32, smithay::utils::Logical>, area: smithay::utils::Rectangle<i32, smithay::utils::Logical>) -> smithay::utils::Point<i32, smithay::utils::Logical> {
-    let x = frame.loc.x.min(area.loc.x + area.size.w - frame.size.w).max(area.loc.x);
-    let y = frame.loc.y.min(area.loc.y + area.size.h - frame.size.h).max(area.loc.y);
+    held_in(frame, area, 0)
+}
+
+/// Like [`kept_in`], with the right and bottom edges `margin` inside the
+/// area's. A window placed in the middle of its display is held
+/// `super::ON_SCREEN_MARGIN` inside: `keep_on_screen` moves a window that
+/// is closer to those edges, and a moved window loses its anchor.
+fn held_in(frame: smithay::utils::Rectangle<i32, smithay::utils::Logical>, area: smithay::utils::Rectangle<i32, smithay::utils::Logical>, margin: i32) -> smithay::utils::Point<i32, smithay::utils::Logical> {
+    let x = frame.loc.x.min(area.loc.x + area.size.w - frame.size.w - margin).max(area.loc.x);
+    let y = frame.loc.y.min(area.loc.y + area.size.h - frame.size.h - margin).max(area.loc.y);
     smithay::utils::Point::from((x, y))
 }
 
@@ -1232,7 +1240,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // an odd gap goes on the right or bottom.
         let centre = |size: Size<i32, Logical>| usable.loc + Point::from(((usable.size.w - size.w) / 2, (usable.size.h - size.h) / 2));
         let centred = centre(size);
-        let at = |i: i32| kept_in(Rectangle::new(centred + Point::from((i * CASCADE, i * CASCADE)), size), usable);
+        let at = |i: i32| held_in(Rectangle::new(centred + Point::from((i * CASCADE, i * CASCADE)), size), usable, super::ON_SCREEN_MARGIN);
         let mapped = self.space.element_location(window).is_some();
         let others: Vec<_> = if mapped {
             self.space.elements().filter(|w| *w != window).filter_map(|w| self.space.element_geometry(w)).collect()
@@ -1250,8 +1258,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // even window miss each other by a point.
         let free = |p: Point<i32, Logical>| !others.iter().any(|o| o.loc == p || o.loc - centre(o.size) == p - centred);
         let steps = ((usable.size.h / 3) / CASCADE).max(1);
-        let to = at((0..steps).find(|&i| free(at(i))).unwrap_or(0));
-        window.meta().centred.set(Some(Centred { on: Centre::Display, frame: Rectangle::new(to, size) }));
+        let step = (0..steps).find(|&i| free(at(i))).unwrap_or(0);
+        let to = at(step);
+        window.meta().centred.set(Some(Centred::placed(Centre::Display, Rectangle::new(to, size), centred.x + step * CASCADE)));
         if mapped {
             self.space.relocate_element(window, to);
         } else {
@@ -1268,8 +1277,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub(crate) fn keep_in_middle(&mut self, window: &WindowElement, was: Rectangle<i32, Logical>, size: Size<i32, Logical>) {
         let Some(area) = self.window_output(window).and_then(|o| self.usable_area(&o)) else { return };
         let middle = was.loc + was.size.downscale(2).to_point();
-        let to = kept_in(Rectangle::new(middle - size.downscale(2).to_point(), size), area);
-        window.meta().centred.set(Some(Centred { on: Centre::Display, frame: Rectangle::new(to, size) }));
+        let at = middle - size.downscale(2).to_point();
+        let to = held_in(Rectangle::new(at, size), area, super::ON_SCREEN_MARGIN);
+        window.meta().centred.set(Some(Centred::placed(Centre::Display, Rectangle::new(to, size), at.x)));
         self.space.relocate_element(window, to);
     }
 
