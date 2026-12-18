@@ -453,13 +453,14 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             let (was, was_exclusive) = states.data_map.get_or_insert(|| LayerShown(std::cell::Cell::new((false, false)))).0.replace((shown, exclusive));
             (shown && !was, exclusive && !was_exclusive, was_exclusive && c.keyboard_interactivity == KeyboardInteractivity::None)
         });
-        // Deskbar takes Escape during a drag and gives the keyboard
-        // back without unmapping. A menu may already have taken it.
+        // A layer that had the keyboard and wants it no more gives it
+        // back to the window in front without unmapping: Deskbar once it
+        // has taken Escape for a drag, or any other layer that took the
+        // keyboard for a while. A menu may already have taken it.
         if released
             && !crate::rescue::active()
             && let Some(crate::focus::KeyboardFocusTarget::LayerSurface(layer)) = self.seat.get_keyboard().and_then(|k| k.current_focus())
             && layer.wl_surface() == surface
-            && layer.namespace() == "deskbar"
         {
             self.focus_topmost();
         }

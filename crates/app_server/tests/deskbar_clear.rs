@@ -406,6 +406,29 @@ fn pager_hands_the_keyboard_back_without_closing_the_bar() {
     menu.destroy();
 }
 
+/// Not only Deskbar: any layer that took the keyboard (an assistant's
+/// bubble while it listens) gives it back to the window in front when it
+/// wants it no more, and stays up.
+#[test]
+fn any_layer_hands_the_keyboard_back_when_it_lets_go() {
+    use zwlr_layer_surface_v1::KeyboardInteractivity::{Exclusive, None as Off};
+    let server = TestServer::start();
+    let mut window = FloatWindow::open(&server, "Notes", "notes", 240, 160);
+    let focused = || server.list_windows().iter().any(|w| w.focused && w.title == "Notes");
+    wait_until(&server, &mut [&mut window], "focused window", |_| focused().then_some(()));
+    let mut bubble = FakeLayer::open_layer(&server, Layer::Overlay, "bubble", Anchor::Bottom, 0, 200, 60);
+    let mut keyboard = |mode| {
+        bubble.layer.set_keyboard_interactivity(mode);
+        bubble.surface.commit();
+        bubble.queue.roundtrip(&mut bubble.app).unwrap();
+    };
+    keyboard(Exclusive);
+    assert!(!focused(), "the bubble didn't take the keyboard");
+    keyboard(Off);
+    assert!(focused(), "the bubble kept the keyboard after letting it go");
+    bubble.destroy();
+}
+
 #[test]
 fn pager_only_updates_the_display_that_changed() {
     use olo_protocol::{
