@@ -35529,8 +35529,17 @@ Este inicio de sesión pertenece a Token Manager y no afectará a tus otras sesi
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Este inicio de sesión pertenece a Token Manager en {} y no afectará a tus otras sesiones.
 
-StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.
-StyledEdit seguía leyendo o guardando este documento, así que la copia no se guardó. Vuelve a elegir «Guardar como…».
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit seguía leyendo o guardando el documento, así que la copia no se guardó.
+
+The document closed before the copy could be saved.
+El documento se cerró antes de que se pudiera guardar la copia.
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+No se pudo leer el archivo del documento, así que la copia no se guardó.
+
+The document’s file couldn’t be read, so nothing was exported.
+No se pudo leer el archivo del documento, así que no se exportó nada.
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 StyledEdit seguía leyendo el documento o su ventana se cerró, así que no se exportó nada.

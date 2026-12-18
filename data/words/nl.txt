@@ -35524,8 +35524,17 @@ Deze aanmelding hoort bij Token Manager en verstoort uw andere sessies niet.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Deze aanmelding hoort bij Token Manager op {} en verstoort uw andere sessies niet.
 
-StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.
-StyledEdit was dit document nog aan het lezen of opslaan, dus de kopie is niet opgeslagen. Kies opnieuw ‘Opslaan als…’.
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit was het document nog aan het lezen of opslaan, dus de kopie is niet opgeslagen.
+
+The document closed before the copy could be saved.
+Het document is gesloten voordat de kopie kon worden opgeslagen.
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+Het bestand van het document kon niet worden gelezen, dus de kopie is niet opgeslagen.
+
+The document’s file couldn’t be read, so nothing was exported.
+Het bestand van het document kon niet worden gelezen, dus er is niets geëxporteerd.
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 StyledEdit was het document nog aan het lezen of het venster is gesloten, dus er is niets geëxporteerd.

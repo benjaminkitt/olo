@@ -35524,8 +35524,17 @@ Diese Anmeldung gehört zu Token Manager und stört Ihre anderen Sitzungen nicht
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Diese Anmeldung gehört zu Token Manager auf {} und stört Ihre anderen Sitzungen nicht.
 
-StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.
-StyledEdit hat dieses Dokument noch gelesen oder gesichert, daher wurde die Kopie nicht gesichert. Wählen Sie erneut „Sichern unter …“.
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit hat das Dokument noch gelesen oder gesichert, daher wurde die Kopie nicht gesichert.
+
+The document closed before the copy could be saved.
+Das Dokument wurde geschlossen, bevor die Kopie gesichert werden konnte.
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+Die Datei des Dokuments konnte nicht gelesen werden, daher wurde die Kopie nicht gesichert.
+
+The document’s file couldn’t be read, so nothing was exported.
+Die Datei des Dokuments konnte nicht gelesen werden, daher wurde nichts exportiert.
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 StyledEdit hat das Dokument noch gelesen oder das Fenster wurde geschlossen, daher wurde nichts exportiert.

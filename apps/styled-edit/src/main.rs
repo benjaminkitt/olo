@@ -1977,16 +1977,16 @@ enum Asked {
 impl Asked {
     /// Handles an answer whose window has closed. A file to open or
     /// import goes to the app, which needs no document for it. A name
-    /// chosen in Save As or Export gets the alert a busy window would
-    /// have given, from the app, so the person who pressed Save knows
-    /// that nothing was written. A picture has no document to go into, a
+    /// chosen in Save As or Export gets an alert from the app that says
+    /// the document closed, so the person who pressed Save knows that
+    /// nothing was written. A picture has no document to go into, a
     /// closed document is not printed, and a cancelled panel chose
     /// nothing.
     fn left_behind(self) {
         match self {
             Asked::File(Purpose::Open, Some(path)) => to_hub(ToHub::Open(path)),
             Asked::File(Purpose::Import, Some(path)) => to_hub(ToHub::Import(path)),
-            Asked::File(Purpose::SaveAs(_), Some(path)) => app_error(not_saved_while_busy_said(&file_name(&path))),
+            Asked::File(Purpose::SaveAs(_), Some(path)) => app_error(not_saved_closed_said(&file_name(&path))),
             Asked::File(Purpose::Export(_), Some(path)) => app_error(not_exported_said(&file_name(&path))),
             Asked::File(Purpose::Picture, _) | Asked::File(_, None) | Asked::Print(_) => {}
         }
@@ -2532,17 +2532,44 @@ const ANY_DOCUMENT: [&str; 16] =
     ["new", "open", "import", "print", "close", "quit", "revert", olo_kit::tracker::COMMAND, "find", "find-again", "find-previous", "find-selection", "spelling", "copy", "select-all", "open-link"];
 
 /// Alert text shown when a name chosen in Save As couldn't be written
-/// because the window was busy with the document's file.
+/// because the window was busy with the document's file. It names
+/// nothing to do in the window, which a Close that followed the writer
+/// can have closed before the alert is read.
 fn not_saved_while_busy_said(name: &str) -> String {
-    let why = olo_kit::words::tr("StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.");
+    let why = olo_kit::words::tr("StyledEdit was still reading or saving the document, so the copy wasn’t saved.");
+    olo_kit::tr!("“{}” couldn't be saved. {}", name, why).to_string()
+}
+
+/// Alert text shown when a name chosen in Save As reached a document
+/// whose window had closed.
+fn not_saved_closed_said(name: &str) -> String {
+    let why = olo_kit::words::tr("The document closed before the copy could be saved.");
+    olo_kit::tr!("“{}” couldn't be saved. {}", name, why).to_string()
+}
+
+/// Alert text shown when a name chosen in Save As reached a window
+/// whose file couldn't be read and which waits to be closed. The read
+/// that failed can be the first, with nothing in the window, or a later
+/// one (Revert, a file changed on disk), with the text the window had
+/// still in it. The sentence is true of both.
+fn not_saved_unread_said(name: &str) -> String {
+    let why = olo_kit::words::tr("The document’s file couldn’t be read, so the copy wasn’t saved.");
     olo_kit::tr!("“{}” couldn't be saved. {}", name, why).to_string()
 }
 
 /// Alert text shown when a name chosen in an Export panel couldn't be
-/// written because the window was reading the document's file, was
-/// waiting to be closed, or had closed.
+/// written because the window was reading the document's file or had
+/// closed.
 fn not_exported_said(name: &str) -> String {
     let why = olo_kit::words::tr("StyledEdit was still reading the document, or its window closed, so nothing was exported.");
+    olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
+}
+
+/// Alert text shown when a name chosen in an Export panel reached a
+/// window whose file couldn't be read, on the first read or a later
+/// one. That window can still be open.
+fn not_exported_unread_said(name: &str) -> String {
+    let why = olo_kit::words::tr("The document’s file couldn’t be read, so nothing was exported.");
     olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
 }
 
@@ -2696,7 +2723,8 @@ impl DocView {
     fn cant_open(&mut self, path: &Path, e: &std::io::Error) {
         // The app closes the window on a later turn. Until then, start no
         // reader or writer; a name chosen in an already-open Save As or
-        // Export panel is refused with an alert.
+        // Export panel is refused with an alert that says the file
+        // couldn't be read.
         self.work = Work::Closing;
         self.read_only = true;
         to_hub(ToHub::Failed(self.id, olo_kit::tr!("“{}” couldn't be opened. {}", file_name(path), e)));
@@ -2791,6 +2819,11 @@ impl DocView {
         // One writer at a time, and none beside a reader.
         match (&self.work, &to) {
             (Work::Idle, _) => {}
+            // A name chosen in Save As once the file couldn't be read:
+            // what the window holds isn't the file (nothing, or the text
+            // from before a read that failed), so no copy is written,
+            // and StyledEdit says the file couldn't be read.
+            (Work::Closing, Some(name)) => return app_error(not_saved_unread_said(&file_name(name))),
             // A name chosen in Save As while the window reads or writes
             // isn't written: what it holds is about to be replaced, or
             // a writer is out that could finish after this one. The
@@ -3101,7 +3134,8 @@ impl DocView {
     /// is read the window holds an empty document (or the one before a
     /// Revert), and an export made then wrote that to the name chosen:
     /// over the document's own file, when that was the name. A window
-    /// waiting to be closed after a failed read holds nothing to copy.
+    /// waiting to be closed after a failed read holds nothing, or the
+    /// text from before that read: neither is the file.
     fn can_export(&self) -> bool {
         !matches!(self.work, Work::Reading(_) | Work::Closing)
     }
@@ -3115,7 +3149,8 @@ impl DocView {
         // The Export commands are greyed then (`may_run`). This is a name
         // chosen in an Export panel that was already open.
         if !self.can_export() {
-            return app_error(not_exported_said(&file_name(&to)));
+            let said = if matches!(self.work, Work::Closing) { not_exported_unread_said } else { not_exported_said };
+            return app_error(said(&file_name(&to)));
         }
         let done = cx.messenger();
         if format == Format::Pdf {
@@ -4432,11 +4467,14 @@ mod tests {
         window.close();
 
         // A name chosen in Save As while the file is read again isn't
-        // written, and the window says so. The read then fails (its
-        // folder can't be searched any more) and the window waits for
-        // the app to close it: a name chosen in that moment is refused
-        // the same way, and nothing is written or held for an upgrade.
-        // (Skipped for an account that may search any folder.)
+        // written, and StyledEdit says it was still reading. The read
+        // then fails (its folder can't be searched any more) and the
+        // window, still open with the text it had, waits for the app
+        // to close it. A name chosen in Save As or in Export in that
+        // moment is refused too, and the alert says the file couldn't
+        // be read: it is no longer being read, and the window isn't
+        // empty. Nothing is written or held for an upgrade. (Skipped
+        // for an account that may search any folder.)
         let shut = dir.join("Shut");
         std::fs::create_dir(&shut).unwrap();
         let inside = shut.join("Inside.txt");
@@ -4445,7 +4483,7 @@ mod tests {
         settled(&window, "opened");
         let guard = on(&window, |d, _| d.saving_said.clone());
         let release = hold_next(&window);
-        let (during, after) = (dir.join("During the read.txt"), dir.join("After it failed.txt"));
+        let (during, after, exported) = (dir.join("During the read.txt"), dir.join("After it failed.txt"), dir.join("Exported after it failed.md"));
         let (again, name) = (inside.clone(), during.clone());
         on(&window, move |d, cx| {
             d.load(again, cx);
@@ -4454,13 +4492,24 @@ mod tests {
         searchable(&shut, false);
         if std::fs::metadata(&inside).is_err() {
             released(&window, release, "a read that fails");
-            let name = after.clone();
-            on(&window, move |d, cx| d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx));
-            let times = ["During the read.txt", "After it failed.txt"].map(|name| said_times(&super::not_saved_while_busy_said(name)));
-            assert_eq!(times, [1, 1], "{:?}", said());
+            let (name, export) = (after.clone(), exported.clone());
+            let waiting = on(&window, move |d, cx| {
+                d.chosen(Purpose::SaveAs(After::Nothing), Some(name), cx);
+                d.chosen(Purpose::Export(Format::Markdown), Some(export), cx);
+                matches!(d.work, Work::Closing)
+            });
+            assert!(waiting, "the window wasn’t waiting to be closed after its read failed");
+            let times = [
+                said_times(&super::not_saved_while_busy_said("During the read.txt")),
+                said_times(&super::not_saved_unread_said("After it failed.txt")),
+                said_times(&super::not_exported_unread_said("Exported after it failed.md")),
+            ];
+            assert_eq!(times, [1, 1, 1], "{:?}", said());
+            let alerts = ["After it failed.txt", "Exported after it failed.md"].map(|name| said().iter().filter(|said| said.contains(name)).count());
+            assert_eq!(alerts, [1, 1], "a name refused after the read failed was given a second explanation: {:?}", said());
             window.messenger().send(DocMsg::Close);
             assert!(closed(&window));
-            assert!(!during.exists() && !after.exists(), "a copy was written from a document whose file was being read, or couldn’t be");
+            assert!(!during.exists() && !after.exists() && !exported.exists(), "a copy was written from a document whose file was being read, or couldn’t be");
             assert!(!guard.load(Ordering::Relaxed));
         } else {
             drop(release);
@@ -4520,7 +4569,9 @@ mod tests {
             });
             (path, window, panel)
         };
-        let refused = |name: &str| said_times(&super::not_saved_while_busy_said(name));
+        // (These documents are idle: the alert says the document closed,
+        // not that it was being read or saved.)
+        let refused = |name: &str| said_times(&super::not_saved_closed_said(name));
 
         // The window closes with its panel open: the panel closes too.
         // The cancellation the closing panel sends says nothing.

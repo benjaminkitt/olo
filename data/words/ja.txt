@@ -35224,8 +35224,17 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 このサインインは {} の Token Manager 専用で、ほかのセッションには影響しません。
 
-StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.
-StyledEditがこのドキュメントを読み込み中または保存中だったため、コピーは保存されませんでした。もう一度「名前を付けて保存…」を選んでください。
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEditがドキュメントを読み込み中または保存中だったため、コピーは保存されませんでした。
+
+The document closed before the copy could be saved.
+コピーを保存する前にドキュメントが閉じました。
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+ドキュメントのファイルを読み込めなかったため、コピーは保存されませんでした。
+
+The document’s file couldn’t be read, so nothing was exported.
+ドキュメントのファイルを読み込めなかったため、何もエクスポートされませんでした。
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 StyledEditがドキュメントを読み込み中だったか、ウィンドウが閉じたため、何もエクスポートされませんでした。

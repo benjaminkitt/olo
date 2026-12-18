@@ -35224,8 +35224,17 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 此登录属于 {} 上的 Token Manager，不会影响你的其他会话。
 
-StyledEdit was still reading or saving this document, so the copy wasn’t saved. Choose Save As… again.
-StyledEdit 当时仍在读取或保存此文档，因此未能保存副本。请再次选择“另存为…”。
+StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit 当时仍在读取或保存文档，因此未能保存副本。
+
+The document closed before the copy could be saved.
+在保存副本之前，文档已关闭。
+
+The document’s file couldn’t be read, so the copy wasn’t saved.
+未能读取文档文件，因此未能保存副本。
+
+The document’s file couldn’t be read, so nothing was exported.
+未能读取文档文件，因此未导出任何内容。
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 StyledEdit 当时仍在读取文档，或文档窗口已关闭，因此未导出任何内容。
