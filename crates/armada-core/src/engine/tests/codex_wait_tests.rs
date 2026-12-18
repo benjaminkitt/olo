@@ -1604,18 +1604,33 @@ fn the_watcher_drains_codexs_inbox_when_both_senders_found_the_writer_busy() {
 
 #[test]
 fn a_codex_picker_between_paste_and_return_keeps_the_brief_or_message_first() {
-    for brief in [true, false] {
+    // (Each in both orders, held so: the next message sent before the
+    // watcher reads the picker, and sent after it has recorded the picker
+    // as a box.)
+    for (brief, watcher_first) in [(true, false), (true, true), (false, false), (false, true)] {
         let menu = include_str!("../../../../agent-screen/tests/fixtures/codex-0.177.1-models.txt");
         let rig = CodexWaitPty::new(CliKind::Codex, false, menu, false);
         let key = ("site".to_owned(), "builder".to_owned());
         let words = "Sort the pears";
+        let case = format!("brief {brief}, watcher first {watcher_first}");
         let (mode, prompt) = if brief { ("brief-cover", "  Ready") } else { ("cover", "• Working") };
         rig.draw(mode);
         until("the initial prompt", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains(prompt)));
+        if !brief {
+            // (Recorded before the watcher can be held: held on the screen
+            // alone, it kept the agent as it started, Idle, one run in three.)
+            until("the watcher recorded the turn", HANG_GUARD_SECS, &|| matches!(rig.state(), AgentState::Working));
+        }
 
         // Make the picker appear between the paste and the writer's
         // check for Return, even if the program is slow to read the paste.
         let writer = rig.eng.with_run(&key, |m| m.codex_send.clone());
+        // (Sent before the watcher reads the picker: a message's writer is
+        // its request, so the watcher is held before it starts. A brief's
+        // writer is the watcher's own look, so its next look is held once
+        // the brief is pasted.)
+        let held_before = (!brief && !watcher_first).then(|| rig.hold_watcher());
+        let mut held_after_brief = None;
         std::thread::scope(|scope| {
             let hold = &rig.eng.submit_hold;
             hold.hold(key.clone());
@@ -1626,23 +1641,55 @@ fn a_codex_picker_between_paste_and_return_keeps_the_brief_or_message_first() {
                 scope.spawn(|| rig.send(words));
             }
             assert!(hold.reached(HANG_GUARD_SECS), "the writer never pasted the first input");
+            if brief && !watcher_first {
+                rig.eng.look_hold.hold(key.clone());
+                held_after_brief = Some(HeldDelivery(&rig.eng.look_hold));
+            }
             until("the program read the paste", HANG_GUARD_SECS, &|| rig.keys().ends_with(b"\x1b[201~"));
             rig.draw("menu");
             until("the picker covered the paste", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains("Select Model and Effort")));
         });
         until("the first writer finished", HANG_GUARD_SECS, &|| writer.try_lock().is_ok());
+        let held_after = if watcher_first {
+            until("the watcher recorded the picker", HANG_GUARD_SECS, &|| rig.state().on_box());
+            Some(rig.hold_watcher())
+        } else {
+            if brief {
+                assert!(rig.eng.look_hold.reached(HANG_GUARD_SECS), "the watcher never looked again after the brief");
+            }
+            None
+        };
+        let state = rig.state();
+        assert!(rig.visible(|s| s.contains("Select Model and Effort")), "{case}");
         let next = rig.send("Keep the seeds");
-        assert_eq!(next.status, DeliveryStatus::StoredInInbox);
-        assert!(!rig.all_queued_bytes().contains(&b'\r'));
+        if watcher_first {
+            assert!(matches!(state, AgentState::WaitingQuestion(_)), "{case}: {state:?}");
+            assert_eq!(next.status, DeliveryStatus::HeldWaitingApproval, "{case}");
+            assert_eq!(next.kept_because, None, "{case}");
+        } else {
+            assert!(matches!(state, AgentState::Working), "{case}: {state:?}");
+            assert_eq!(next.status, DeliveryStatus::StoredInInbox, "{case}");
+            // (Its reason isn't pinned: it is NotTaken today, given after the
+            // typed road waits out the first input's line still in flight,
+            // though this message is never typed. It is to be BehindKept, a
+            // fix of its own.)
+        }
+        let keys = rig.all_queued_bytes();
+        let typed = String::from_utf8_lossy(&keys);
+        assert!(!keys.contains(&b'\r'), "{case}");
+        assert_eq!(typed.matches(words).count(), 1, "{case}");
+        assert!(!typed.contains("Keep the seeds"), "{case}");
+        assert_eq!(kept_ids(&rig.eng, "builder"), std::slice::from_ref(&next.msg_id), "{case}");
+        drop((held_before, held_after_brief, held_after));
         // Update with the paste hidden. The new daemon may only
         // finish that paste when it sees those same words again.
         let plan = rig.eng.codex_submissions();
-        assert!(matches!(plan.values().next(), Some((_, _, deliver::CodexSubmission::Draft { .. }))), "{plan:?}");
-        assert!(!serde_json::to_string(&plan).unwrap().contains(words));
+        assert!(matches!(plan.values().next(), Some((_, _, deliver::CodexSubmission::Draft { .. }))), "{case}: {plan:?}");
+        assert!(!serde_json::to_string(&plan).unwrap().contains(words), "{case}");
         rig.eng.with_run(&key, |m| m.typed = None);
         rig.eng.take_up_submissions(plan);
         rig.eng.reconcile_after_adopt();
-        assert_eq!(kept_ids(&rig.eng, "builder"), std::slice::from_ref(&next.msg_id));
+        assert_eq!(kept_ids(&rig.eng, "builder"), std::slice::from_ref(&next.msg_id), "{case}");
         rig.draw("restore");
         until("the paste reappeared", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains(words) || s.contains("  Ready")));
         until("Return for the restored paste", HANG_GUARD_SECS, &|| rig.keys().ends_with(b"\r") && rig.visible(|s| s.contains("  Ready")));
@@ -1654,11 +1701,14 @@ fn a_codex_picker_between_paste_and_return_keeps_the_brief_or_message_first() {
         }
         rig.wait_for_redraw_check();
         let keys = rig.all_queued_bytes();
-        assert_eq!(String::from_utf8_lossy(&keys).matches(words).count(), 1);
-        assert_eq!(keys.iter().filter(|&&b| b == b'\r').count(), 1);
-        assert_eq!(kept_ids(&rig.eng, "builder"), std::slice::from_ref(&next.msg_id));
+        assert_eq!(String::from_utf8_lossy(&keys).matches(words).count(), 1, "{case}");
+        assert_eq!(keys.iter().filter(|&&b| b == b'\r').count(), 1, "{case}");
+        assert_eq!(kept_ids(&rig.eng, "builder"), std::slice::from_ref(&next.msg_id), "{case}");
         rig.draw("done");
         until("the next message after the first turn", HANG_GUARD_SECS, &|| rig.visible(|s| s.contains(&next.msg_id)));
+        let keys = rig.all_queued_bytes();
+        assert_eq!(String::from_utf8_lossy(&keys).matches("Keep the seeds").count(), 1, "{case}");
+        assert_eq!(keys.iter().filter(|&&b| b == b'\r').count(), 2, "{case}");
     }
 }
 
