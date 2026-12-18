@@ -92,8 +92,9 @@ other work (`MAIL-M2`).
    ```
    Look at every picture it lists, zoomed in, as a designer would (the
    CLAUDE.md rules on pixels, scales, windows that fit, tiling). You read
-   everything; the code reviewer and the copy agent read beside you
-   (§ 3), and you start no other. Put every finding,
+   everything; the code reviewer, the copy agent and, where the UX
+   changed, the item's designer read beside you (§ 3), and you start no
+   other. Put every finding,
    checked against the code, in `CODE-fix.md` and send `FIX CODE`; read
    the fix's snapshot the same way. Twice back with findings: stop and
    agree the design again before a third pass. When it is right,
@@ -103,27 +104,32 @@ other work (`MAIL-M2`).
    lead's own `docs/TODO.md` commits between don't count). Then land it
    (§ 4) and hand over the next item at once.
 
-## 3. The review: you, the code reviewer and the copy agent
+## 3. The review: you, the code reviewer, the copy agent and the designer
 
-Ben, 2026-12-17: "the lead, as fable 5.2 xhigh should review all work,
-and a seperate astra 6.3 xhigh agent should do code review. and an agy
-neon 4 xhigh should be in charge of writing copy/prose/prompts and also
-reviewing that stuff". You (`olo/olo-lead`) read every line and look at
-every picture. The builder sends its review package (the patch or commit
-ids with a SHA-256, the base commit, what it is for, the tests run, and
-pictures where the UX or the words changed) to `olo/olo-lead`,
-`olo/code-review` and, where words changed, `olo/copy`, all at once.
-`olo/code-review` answers `CODE OK` or findings, and `olo/copy` answers
-`COPY OK` or the text as it should read, each to the sender and to
+Ben, 2026-12-18: "default reviewer should be the lead agent itself, with
+a second review by astra 6.3 xhigh and, for any prose/copy, agy neon 4
+xhigh." You (`olo/olo-lead`) are the first reviewer: you read every line
+and look at every picture. The builder sends its review package (the
+patch or commit ids with a SHA-256, the base commit, what it is for, the
+tests run, and pictures where the UX or the words changed) to
+`olo/olo-lead`, `olo/code-review`, `olo/copy` (where words changed), and
+the item's designer (where the UX changed), all at once.
+`olo/code-review` answers `CODE OK` or findings, `olo/copy` answers
+`COPY OK` or the text as it should read, and the designer answers
+`DESIGN OK` or what differs from its design, each to the sender and to
 `olo/olo-lead`. The lead decides which findings go back as `FIX`.
 Nothing is committed until `olo/olo-lead` has given the lead's approval,
-and the lead gives it only with `CODE OK` and, where words changed,
-`COPY OK` in hand. The builder then commits, and its `READY` gives the
-commit id and names the lead's approval, `CODE OK` and `COPY OK` (or
-says that no words changed). UX design and UX code are done only by an
-agent on Claude Fable 5.2 at `xhigh`, and a builder on another model
-does the technical implementation under it. The rules are in `CLAUDE.md`
-("Reviews", and "UX design and UX code are Fable's").
+and the lead gives it only with `CODE OK` and, where they apply, `COPY
+OK` and `DESIGN OK` in hand. The builder then commits, and its `READY`
+gives the commit id and names the lead's approval, `CODE OK`, `COPY OK`
+(or says that no words changed) and `DESIGN OK` (or says that the UX did
+not change). Design spikes and all UX design are done only by a
+designer, an agent on Claude Fable 5.2 at `xhigh`. A builder on Claude
+Opus 5.5 at `xhigh` writes all the code to that design, the UX code too,
+and decides no UX itself. You design nothing yourself, whatever model
+you run: you give every design to a designer. The rules are in
+`CLAUDE.md` ("Reviews", "Which model", and "Design is Fable's, building
+is Opus's").
 
 From 2026-12-07 to 2026-12-17 no reviewing agent was started for an item
 (`tools/dev/pair review` and `tools/dev/astra-review` are retired and

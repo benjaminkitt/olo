@@ -52,8 +52,9 @@ failing run on the old code is made only when the lead asks.
 5. Check your work (below), then send `READY CODE` with your report.
 6. The lead reads every line of a snapshot of the working tree, and
    looks at every picture. On the Armada host `olo/code-review` and
-   `olo/copy` read the same package (`CLAUDE.md`, "Reviews"). What it
-   finds comes back as `FIX CODE`.
+   `olo/copy` read the same package, and where you changed the UX its
+   designer looks at your pictures (`CLAUDE.md`, "Reviews"). What they
+   find comes back as `FIX CODE`.
 7. Once it is right the lead sends `COMMIT CODE`. Make **one commit**
    on `main` with only that item's paths, and answer `COMMITTED CODE
    HASH`.

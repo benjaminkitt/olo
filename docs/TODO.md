@@ -343,36 +343,62 @@ something nobody here has is in "Blocked", with what it waits for.
   the lead as FOUND, then the pin `voice-assist` with the pictures, the
   stages, the costs and the decisions that are Ben's. Nothing is built
   before his review. The Gemini account type is agreed with design-tp2.
-- **Who designs, builds and reviews (Ben's rules of 2026-12-17, in
-  force).** Ben at 20:23 UTC: "i want to make sure that moving forward
-  ALL ux design and coding is done by fable 5.2 xhigh and then astra
-  6.3 can be used for the actual technical implementation of things,
-  e.g. making it work once fable 5.2 xhigh has done the ux work. and
-  then the lead, as fable 5.2 xhigh should review all work, and a
-  seperate astra 6.3 xhigh agent should do code review. and an agy
-  neon 4 xhigh should be in charge of writing copy/prose/prompts and
-  also reviewing that stuff." At 20:25 UTC: "anytime astra 6.3 xhigh
-  gets a false cyber trigger you can ask it to please continue and if
-  it still refuses / gets flagged then switch it to fable 5.2 xhigh".
-  At 20:30 UTC: "never stop or pause if you think an agent might run
-  out of quota, but if any agent does run out of quota and is unable
-  to proceed then pause all agents do not substitute an alternative
-  unless explicitly instructed to do so by a human". Done by 20:38
-  UTC: `code-review` (Codex, GPT 6.3 Astra, `xhigh`) and `copy`
+- **Who designs, builds and reviews (Ben's rules of 2026-12-17, changed
+  by him on 2026-12-18, in force).** Ben on 2026-12-17 at 20:23 UTC: "i
+  want to make sure that moving forward ALL ux design and coding is done
+  by fable 5.2 xhigh and then astra 6.3 can be used for the actual
+  technical implementation of things, e.g. making it work once fable 5.2
+  xhigh has done the ux work. and then the lead, as fable 5.2 xhigh
+  should review all work, and a seperate astra 6.3 xhigh agent should do
+  code review. and an agy neon 4 xhigh should be in charge of writing
+  copy/prose/prompts and also reviewing that stuff." At 20:25 UTC:
+  "anytime astra 6.3 xhigh gets a false cyber trigger you can ask it to
+  please continue and if it still refuses / gets flagged then switch it
+  to fable 5.2 xhigh". At 20:30 UTC: "never stop or pause if you think
+  an agent might run out of quota, but if any agent does run out of
+  quota and is unable to proceed then pause all agents do not substitute
+  an alternative unless explicitly instructed to do so by a human". Done
+  by 20:38 UTC: `code-review` (Codex, GPT 6.3 Astra, `xhigh`) and `copy`
   (Antigravity, Gemini 4 Neon, `xhigh`) started with their briefs;
-  `ux-1` (Claude Fable 5.2, `xhigh`) started for the UX part of the
-  Bugs lane and of outside pull requests; the rule set as a standing
-  reminder on every working agent and on the lead; the same sent to
-  the shiftup-v2 lead at Ben's word of 20:36 UTC. No agent changed
-  model: Save All's UX code went to design-saveall and Token Manager's
-  to design-tp2, each with a seam agreed with its builder. The rules
-  are in `CLAUDE.md` ("Reviews", "Writing in Olo", "UX design and UX
-  code are Fable's", "Quota", "A Codex agent stopped by a false
-  content notice") and in the `olo-pair`, `external-pr` and
-  `github-issues` skills, read twice and passed by `copy`.
-  `tools/dev/agents` and `tools/dev/pair` belong to the retired minder
-  flow and the pair flow that is set aside, and start nothing, so they
-  stay as they are.
+  `ux-1` (Claude Fable 5.2, `xhigh`) started for the UX part of the Bugs
+  lane and of outside pull requests; the rule set as a standing reminder
+  on every working agent and on the lead; the same sent to the
+  shiftup-v2 lead at Ben's word of 20:36 UTC. No agent changed model:
+  Save All's UX code went to design-saveall and Token Manager's to
+  design-tp2, each with a seam agreed with its builder. The rules went
+  into `CLAUDE.md` ("Reviews", "Writing in Olo", "UX design and UX code
+  are Fable's", "Quota", "A Codex agent stopped by a false content
+  notice") and into the `olo-pair`, `external-pr` and `github-issues`
+  skills, read twice and passed by `copy`. `tools/dev/agents` and
+  `tools/dev/pair` belong to the retired minder flow and the pair flow
+  that is set aside, and start nothing, so they stay as they are.
+  Ben changed the rules on 2026-12-18 at 00:47 UTC: "the lead agent is
+  up to me to set the harness/model and i can make it whatever i want
+  and you should not worry about it or try to change it. design spikes
+  and visual/ux design should be done by fable 5.2 xhigh unless i tell
+  you otherwise. default builder type should be opus 5.5 xhigh. default
+  reviewer should be the lead agent itself, with a second review by
+  astra 6.3 xhigh and, for any prose/copy, agy neon 4 xhigh." The lead
+  applies it as follows: designers on Fable 5.2 do the design spikes and
+  all UX design, and builders on Opus 5.5 write all the code, the UX
+  code too. The item's designer then checks the builder's pictures and
+  answers `DESIGN OK`, under Ben's word of 2026-12-17 that a Fable agent
+  reviews any UX another model builds. Ben was told this reading at
+  01:09 UTC and can change it back. Done between 01:00 and 01:04 UTC:
+  `builder-23`, `pr-agent-2`, `pr-agent-3` and `pr-agent-4` moved from
+  Codex to Claude Code on Opus 5.5 at `xhigh`, each from a hand-over
+  note into a fresh conversation, and `ux-1` moved from Fable 5.2 to
+  Opus 5.5 in its own conversation, after it had checked pass 3's
+  pictures of #130 as their designer. `browser-1` stays on Fable 5.2,
+  where Ben put it by name. The four designers, `code-review` and `copy`
+  were on their models already. Code a designer had written before the
+  rule is finished by that designer: the second FIX A1 delta, the K5 kit
+  commit with the icon's place, and StyledEdit's one-op.
+  From the project colour and the Backup pane on, a designer hands its
+  design to a builder. The rules are now in `CLAUDE.md` ("Reviews",
+  "Which model", "Design is Fable's, building is Opus's") and in the
+  same three skills. The standing reminders of the lead and of every
+  working agent carry the change, and the shiftup-v2 lead has it too.
 - **A1's eight findings from the code reviewer (five P2, three P3,
   before the release).** Found on 83ea48349 by `code-review` after the
   lead had approved it; design-fable reproduces each and mends them in
