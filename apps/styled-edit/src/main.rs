@@ -17,6 +17,9 @@ mod markdown;
 mod pages;
 mod pictures;
 mod table;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 use std::{
     cell::RefCell,

@@ -265,7 +265,7 @@ pub fn absolute(runs: &mut [crate::doc::Run], doc: &Path) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -276,8 +276,60 @@ mod tests {
         assert_eq!(fit((100, 2000), 468.0, 600.0), (30.0, 600.0));
     }
 
+    /// `hold` keeps pictures in `holding()`, which is the account's cache unless
+    /// XDG_CACHE_HOME names another folder, and a running test must not change the
+    /// environment of the tests beside it. So this runs test `test` (its name in this
+    /// program) again in a child process whose cache, home and TMPDIR are a private test
+    /// folder. In that child it returns None, and the test goes on. In the parent it
+    /// returns the folder once the child has passed, with what the child held still in it.
+    /// The folder is removed when it is dropped.
+    pub(crate) fn own_cache(test: &str) -> Option<tempfile::TempDir> {
+        const CHILD: &str = "OLO_TEST_OWN_CACHE";
+        const CACHE_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+        if std::env::var(CHILD).as_deref() == Ok(test) {
+            return None;
+        }
+        let dir = crate::test_dir::new("se-cache-");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--test-threads=1"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", dir.path())
+            .env("XDG_CACHE_HOME", dir.path().join("cache"))
+            .env("TMPDIR", dir.path())
+            .env(CHILD, test)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // (The child's output ends when it exits; one that hangs is ended by its PID.)
+        let mut output = child.stdout.take().unwrap();
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut log = String::new();
+            let _ = std::io::Read::read_to_string(&mut output, &mut log);
+            let _ = done.send(log);
+        });
+        let Ok(log) = ended.recv_timeout(CACHE_HANG_GUARD) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the cache hang guard expired: {test} ran past {} s in its own cache", CACHE_HANG_GUARD.as_secs());
+        };
+        let ran = child.wait().unwrap();
+        assert!(ran.success() && log.contains("1 passed"), "{test} in its own cache: {log}");
+        Some(dir)
+    }
+
+    /// The pictures a test's child held in its own cache (`own_cache`).
+    pub(crate) fn held_in(dir: &tempfile::TempDir) -> usize {
+        std::fs::read_dir(dir.path().join("cache/olo/styled-edit/pictures")).map_or(0, |d| d.count())
+    }
+
     #[test]
     fn saved_paths_are_relative_and_held_ones_copied() {
+        if let Some(dir) = own_cache("pictures::tests::saved_paths_are_relative_and_held_ones_copied") {
+            assert_eq!(held_in(&dir), 1, "its held picture kept in its own cache");
+            return;
+        }
         use crate::doc::{Picture, Run, Style};
         let dir = std::env::temp_dir().join(format!("se-pictures-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

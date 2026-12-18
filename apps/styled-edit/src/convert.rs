@@ -1040,6 +1040,10 @@ mod tests {
 
     #[test]
     fn pictures_in_every_format() {
+        if let Some(dir) = crate::pictures::tests::own_cache("convert::tests::pictures_in_every_format") {
+            assert_eq!(crate::pictures::tests::held_in(&dir), 1, "the picture read back kept in its own cache");
+            return;
+        }
         let (text, runs, paras, file) = with_picture();
         // Word and the others: a picture paragraph, centred, its bytes.
         let rich = to_rich(&text, &runs, &paras, Align::Left);
