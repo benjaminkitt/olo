@@ -306,6 +306,9 @@ pub(crate) struct WindowCore {
     /// What's done once the window has next drawn what changed
     /// (`WindowCx::after_flush`).
     pub(crate) after_flush: Vec<NextFrame>,
+    /// What's done once every element a layout moved has heard where it
+    /// went (`WindowCx::after_bounds`).
+    pub(crate) after_bounds: Vec<NextFrame>,
     /// Views invalidated for the next frame (`Cx::invalidate_at_frame`),
     /// kept while the stage waits to draw one, and since when.
     pub(crate) at_frame: Vec<ViewId>,
@@ -809,6 +812,7 @@ impl WindowCore {
             views_out: 0,
             next_frame: Vec::new(),
             after_flush: Vec::new(),
+            after_bounds: Vec::new(),
             at_frame: Vec::new(),
             sight_marks: Vec::new(),
             held_since: None,
@@ -1618,6 +1622,11 @@ impl<'a> WindowCx<'a> {
                 listener(&bounds, self);
             }
             self.core.current = None;
+        }
+        // (What they queued. What those queue waits until listeners are
+        // next told.)
+        for f in std::mem::take(&mut self.core.after_bounds) {
+            f(self);
         }
     }
 
@@ -3619,6 +3628,19 @@ impl<'a> WindowCx<'a> {
     /// back at once keeps it from being so).
     pub fn after_flush(&mut self, f: impl FnOnce(&mut WindowCx) + 'static) {
         self.core.after_flush.push(Box::new(f));
+    }
+
+    /// Does `f` once the listeners of the elements this layout moved have
+    /// all heard where they went (`on_bounds_changed`), before anything
+    /// is drawn: for a listener that weighs its element's place against
+    /// another's. They are told parent first, so a window's root hears its
+    /// new size before its content says how tall it is, or says nothing
+    /// when its bounds stayed. Asked from a bounds listener, `f` runs
+    /// once that layout's listeners are done. Asked anywhere else, from
+    /// such an `f` too, it waits until a layout next tells a listener,
+    /// which may never come.
+    pub fn after_bounds(&mut self, f: impl FnOnce(&mut WindowCx) + 'static) {
+        self.core.after_bounds.push(Box::new(f));
     }
 
     /// Does `f` as the next frame starts: an animation's next step.

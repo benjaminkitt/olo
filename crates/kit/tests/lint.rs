@@ -892,6 +892,8 @@ fn ui_lint_sized_rows_are_made_where_they_show() {
 struct Fills {
     /// The body's height as last drawn.
     body: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The least height its content needs, all of it.
+    least: f32,
 }
 
 impl View for Fills {
@@ -899,7 +901,8 @@ impl View for Fills {
 
     fn body(&mut self, _: &mut Cx<Self>) -> Element {
         let body = self.body.clone();
-        div().size_full().flex().flex_col().child(olo_kit::canvas(move |_, b| body.set(f32::from(b.size.height))).w_full().flex_1().min_h(px(0.0))).child(div().w_full().h(px(40.0)).flex_shrink_0())
+        let picture = olo_kit::canvas(move |_, b| body.set(f32::from(b.size.height))).w_full().flex_1().min_h(px(0.0));
+        div().size_full().min_h(px(self.least)).flex().flex_col().child(picture).child(div().w_full().h(px(40.0)).flex_shrink_0())
     }
 }
 
@@ -942,6 +945,52 @@ fn ui_lint_a_fitted_window_past_the_screen_keeps_what_fills_it() {
         assert!(height <= 300.5, "asked {tall} tall, the window is {height}, past the room (300)");
         assert!(body >= height - 40.5, "asked {tall} tall, its body is {body} of a window {height} tall: laid out to nothing");
     }
+    window.close();
+}
+
+/// A window that fits what it shows, sized by its app as Quick Look sizes
+/// itself to each picture, takes any height its content fits, a smaller
+/// one too, its body filling it. Its root hears its new size before its
+/// content says how tall it was laid out: the Frame asked for the old
+/// height again, and Quick Look grew with a tall picture and never shrank
+/// for a shorter one. Asked for less than its content needs, it grows
+/// back to that: straight from a taller size, from exactly that size
+/// (where the content's bounds stay and nothing more is said of them), and
+/// for a need that is half a point more than the window, one device pixel
+/// at 2×.
+#[test]
+fn ui_lint_a_fitted_window_its_app_makes_smaller_stays_smaller() {
+    struct Room;
+    impl Drop for Room {
+        fn drop(&mut self) {
+            olo_kit::lint::set_room_for_tests(None);
+        }
+    }
+    let _lint = Lint::new();
+    olo_kit::lint::set_room_for_tests(Some(600.0));
+    let _room = Room;
+    let window = olo_kit::open_window(WindowOptions::new("Fits", 400.0, 200.0).dialog(), |_| Fills { least: 300.0, ..Fills::default() });
+    ask(&window, |_, cx| cx.set_headless_scale(2.0));
+    olo_kit::lint::settle(&window);
+    assert_eq!(ask(&window, |_, cx| cx.scale_factor()), 2.0);
+    // A tall picture, a shorter one, one shorter than the content; then
+    // the content's own height, and shorter again.
+    for (asked, wanted) in [(420.0, 420.0), (320.0, 320.0), (220.0, 300.0), (420.0, 420.0), (300.0, 300.0), (220.0, 300.0)] {
+        ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(400.0), px(asked))));
+        olo_kit::lint::settle(&window);
+        let (height, body) = ask(&window, |v, cx| (f32::from(cx.viewport_size().height), v.body.get()));
+        assert!((height - wanted).abs() <= 0.5, "asked {asked} tall, the window is {height}, not {wanted}");
+        assert!((body - (height - 40.0)).abs() <= 0.5, "asked {asked} tall, its body is {body} of a window {height} tall");
+    }
+    // Content half a point taller than the window.
+    ask(&window, |v, cx| {
+        v.least = 300.5;
+        cx.invalidate();
+    });
+    olo_kit::lint::settle(&window);
+    let (height, body) = ask(&window, |v, cx| (f32::from(cx.viewport_size().height), v.body.get()));
+    assert!((height - 301.0).abs() <= 0.25, "its content needs 300.5, the window is {height}, not 301");
+    assert!((body - (height - 40.0)).abs() <= 0.5, "its body is {body} of a window {height} tall");
     window.close();
 }
 

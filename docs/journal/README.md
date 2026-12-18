@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-18
 
+### Quick Look shrinks for a shorter picture
+
+*14:18* — Stepping from a 900 × 1800 picture to an 1800 × 420 one, Quick Look kept the tall window (left), the wide picture centred in empty space. It now takes the wide picture’s height (right).
+
+![Quick Look shrinks for a shorter picture](2026-12-18/141817-quick-look-shrinks-for-a-shorter-picture.png)
+
 ### Armada says when pasted files weren’t typed
 
 *04:46* — The terminal for the agent “beta” ended while its file was uploading, so Armada typed nothing. The status line says that first and then names the folder. Its tip shows the full path.

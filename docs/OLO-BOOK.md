@@ -483,6 +483,16 @@ Prefer `msg` and `msg_with`: everything that happens to the view then
 reads as one `match` in `message`. Use `listener` when the answer must
 be now (a press that starts a drag).
 
+`on_bounds_changed` is told only when the element's bounds changed,
+and parents are told before their children. A listener that weighs one
+element's place against another's, both from the same layout, waits
+for the rest with `cx.after_bounds(f)`, which runs once that layout's
+listeners are done and before anything is drawn. The kit's window
+frame does this: its root hears the window's new size before its
+content says how tall it is, or says nothing. Asked anywhere but in a
+bounds listener, `f` waits until a layout next tells one, which may
+never come.
+
 - `.hover(|s| ..)`, `.active(|s| ..)`, `.focus(|s| ..)` restyle an
   element under the pointer, pressed, or with the keyboard, with no
   handler and no `body`: the window draws that node again by itself.

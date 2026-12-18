@@ -9489,6 +9489,19 @@ Studio Display beside a shorter laptop panel: the Frame scrolled it,
 asked once, and the next picture's size stayed, its picture laid out
 to nothing under a scroll bar (Ben, 2026-11-14: "i just get an empty
 window"; `ui_lint_a_fitted_window_past_the_screen_keeps_what_fills_it`).
+A window the person or the app sizes keeps any height its content fits,
+a smaller one too. Layout tells parents before children, so the Frame
+hears the window's new size (`Sized`) before its content says how tall
+it was laid out (`Measured`), and the content says nothing when its
+bounds stayed (made only wider, it still says so, at the same height).
+The Frame follows once, after both (`WindowCx::after_bounds`,
+`FrameMessage::Laid`), before anything is drawn. Followed at `Sized`, a
+window whose content's box fills it took the old height as its
+content's need and asked for it again: Quick Look grew with a tall
+picture and never shrank for a shorter one. Made shorter than its
+content needs, it grows back to that, from a taller size or from
+exactly that one
+(`ui_lint_a_fitted_window_its_app_makes_smaller_stays_smaller`).
 Layer surfaces, lock screens and full screen windows are the screen's
 or the app's to size.
 
