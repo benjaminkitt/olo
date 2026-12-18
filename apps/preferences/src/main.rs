@@ -235,6 +235,11 @@ fn keep_server_support(new: &mut Settings, before: &Settings) {
     p.unlock_with_screen_omitted = before.security.passwords.unlock_with_screen_omitted;
 }
 
+/// Separate backup paths from panel names in Preferences arguments.
+fn files_and_panels(args: &[String]) -> (Vec<&String>, Vec<&String>) {
+    args.iter().filter(|a| !a.starts_with('-')).partition(|a| backup::is_backup_name(a))
+}
+
 impl Prefs {
     /// Changes the settings: app_server is sent them, and every window
     /// showing them is drawn again. (Not connected yet: nothing to change.)
@@ -375,8 +380,7 @@ impl Prefs {
                 _ => rest.push(a.clone()),
             }
         }
-        let (files, panels): (Vec<&String>, Vec<&String>) =
-            rest.iter().filter(|a| !a.starts_with('-')).partition(|a| [backup::EXTENSION, backup::OLD_EXTENSION].iter().any(|x| a.ends_with(&format!(".{x}"))));
+        let (files, panels) = files_and_panels(&rest);
         if panels.is_empty() && files.is_empty() {
             self.open_launcher(None);
         }

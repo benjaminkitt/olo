@@ -2618,8 +2618,8 @@ Weil
 Before
 Vorher
 
-Before import {}.{}
-Vor dem Import {}.{}
+Before import {}
+Vor dem Import {}
 
 Before the first action.
 Vor der ersten Aktion.
@@ -35448,3 +35448,24 @@ Die Website-Liste konnte nicht auf den Datenträger geschrieben werden. Die Webs
 
 The site list couldn’t be written to disk. The site stays in the list.
 Die Website-Liste konnte nicht auf den Datenträger geschrieben werden. Die Website bleibt in der Liste.
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Backup konnte vorher keine Kopie von „{}“ sichern. Es wurde nichts geändert, da der Import nicht rückgängig gemacht werden könnte.
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+Anmelde-Schlüsselbund: Seine eigenen Dateien aus diesem Backup wurden nicht importiert, daher bleibt der Anmelde-Schlüsselbund dieses Computers unverändert. Passwortgeschützte Backups importieren die eigenen Passwörter und Anmeldungen von Olo weiterhin über den Schlüsselbund.
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: Backup konnte vorher keine Kopie aus dem Anmelde-Schlüsselbund sichern. Es wurde nichts geändert, da der Import nicht rückgängig gemacht werden könnte.
+
+Another import is already running. Wait for it to finish, then try again.
+Ein anderer Import läuft bereits. Warten Sie, bis er fertig ist, und versuchen Sie es dann erneut.
+
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+Token Pool: Backup kann das Ersetzen des Schlüssels auf diesem Computer ohne mindestens eine seiner Dateien nicht rückgängig machen. Es wurde nichts geändert. Stellen Sie zuerst die lokalen Dateien wieder her oder entfernen Sie die Markierung bei Token Pool.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: Das Schreiben in den Anmelde-Schlüsselbund ist fehlgeschlagen, und Backup konnte nicht prüfen, ob sich der Wert geändert hat. Importieren Sie „{}“, um den vorherigen Zustand wiederherzustellen.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: Das Schreiben in den Anmelde-Schlüsselbund ist fehlgeschlagen, und Backup konnte nicht prüfen, ob der Wert gesichert wurde. Importieren Sie die Sicherung erneut, sobald der Anmelde-Schlüsselbund antwortet.

@@ -2618,8 +2618,8 @@ Porque
 Before
 Antes
 
-Before import {}.{}
-Antes de importar {}.{}
+Before import {}
+Antes de importar {}
 
 Before the first action.
 Antes de la primera acción.
@@ -35453,3 +35453,24 @@ No se pudo escribir la lista de sitios en el disco. El sitio queda como estaba.
 
 The site list couldn’t be written to disk. The site stays in the list.
 No se pudo escribir la lista de sitios en el disco. El sitio permanece en la lista.
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Copia de seguridad no pudo guardar primero una copia de «{}». No se cambió nada porque la importación no podría deshacerse.
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+Llavero de inicio de sesión: sus propios archivos en esta copia de seguridad no se importaron, así que el llavero de inicio de sesión de este ordenador queda como está. Las copias de seguridad selladas con una contraseña siguen importando las contraseñas e inicios de sesión de Olo a través del llavero.
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: Copia de seguridad no pudo guardar primero una copia desde el llavero de inicio de sesión. No se cambió nada porque la importación no podría deshacerse.
+
+Another import is already running. Wait for it to finish, then try again.
+Ya hay otra importación en curso. Espera a que termine y vuelve a intentarlo.
+
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+Token Pool: Copia de seguridad no puede deshacer el reemplazo de la clave de este equipo sin al menos uno de sus archivos aquí. No se cambió nada. Restaura primero los archivos locales o deja sin marcar Token Pool.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: falló la escritura en el llavero de inicio de sesión y Copia de seguridad no pudo comprobar si el valor cambió. Importa «{}» para restaurar lo que había antes.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: falló la escritura en el llavero de inicio de sesión y Copia de seguridad no pudo comprobar si el valor se guardó. Vuelve a importar la copia de seguridad cuando el llavero de inicio de sesión responda.

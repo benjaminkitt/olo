@@ -2618,8 +2618,8 @@ Motivo
 Before
 Prima
 
-Before import {}.{}
-Prima dell’importazione {}.{}
+Before import {}
+Prima dell’importazione {}
 
 Before the first action.
 Prima della prima azione.
@@ -35453,3 +35453,24 @@ Impossibile scrivere l’elenco dei siti sul disco. Il sito resta invariato.
 
 The site list couldn’t be written to disk. The site stays in the list.
 Impossibile scrivere l’elenco dei siti sul disco. Il sito resta nell’elenco.
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Backup non ha potuto salvare prima una copia di “{}”. Non è stato modificato nulla, perché l’importazione non si potrebbe annullare.
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+Portachiavi di accesso: i suoi file presenti in questo backup non sono stati importati, quindi il portachiavi di accesso di questo computer resta com’è. I backup protetti da una password continuano a importare le password e gli accessi propri di Olo tramite il portachiavi.
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: Backup non ha potuto salvare prima una copia dal portachiavi di accesso. Non è stato modificato nulla, perché l’importazione non si potrebbe annullare.
+
+Another import is already running. Wait for it to finish, then try again.
+Un’altra importazione è già in corso. Attendi che termini, poi riprova.
+
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+Token Pool: Backup non può annullare la sostituzione della chiave di questo computer senza almeno uno dei suoi file qui. Non è stato modificato nulla. Ripristina prima i file locali oppure lascia deselezionato Token Pool.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: la scrittura nel portachiavi di accesso non è riuscita e Backup non ha potuto verificare se il valore è cambiato. Importa «{}» per ripristinare ciò che c’era prima.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: la scrittura nel portachiavi di accesso non è riuscita e Backup non ha potuto verificare se il valore è stato salvato. Importa di nuovo il backup quando il portachiavi di accesso risponde.

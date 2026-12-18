@@ -2618,8 +2618,8 @@ Parce que
 Before
 Avant
 
-Before import {}.{}
-Avant l’import {}.{}
+Before import {}
+Avant l’import {}
 
 Before the first action.
 Avant la première action.
@@ -35452,3 +35452,24 @@ La liste des sites n’a pas pu être écrite sur le disque. Le site reste tel q
 
 The site list couldn’t be written to disk. The site stays in the list.
 La liste des sites n’a pas pu être écrite sur le disque. Le site reste dans la liste.
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Sauvegarde n’a pas pu enregistrer d’abord une copie de « {} ». Rien n’a été modifié, car l’import ne pourrait pas être annulé.
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+Trousseau de session : ses propres fichiers contenus dans cette sauvegarde n’ont pas été importés, le trousseau de session de cet ordinateur reste donc tel quel. Les sauvegardes scellées par un mot de passe continuent d’importer les mots de passe et connexions propres à Olo via le trousseau.
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{} : Sauvegarde n’a pas pu enregistrer d’abord une copie depuis le trousseau de session. Rien n’a été modifié, car l’import ne pourrait pas être annulé.
+
+Another import is already running. Wait for it to finish, then try again.
+Un autre import est déjà en cours. Attendez qu’il se termine, puis réessayez.
+
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+Token Pool : Sauvegarde ne peut pas annuler le remplacement de la clé de cet ordinateur sans au moins un de ses fichiers ici. Rien n’a été modifié. Restaurez d’abord les fichiers locaux ou laissez Token Pool décoché.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{} : l’écriture dans le trousseau de session a échoué et Sauvegarde n’a pas pu vérifier si la valeur a changé. Importez « {} » pour restaurer ce qui était présent auparavant.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{} : l’écriture dans le trousseau de session a échoué et Sauvegarde n’a pas pu vérifier si la valeur a été enregistrée. Importez à nouveau la sauvegarde dès que le trousseau de session répond.

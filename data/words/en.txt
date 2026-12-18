@@ -866,7 +866,7 @@ Battery Saver at {}% · {} resumes on AC
 Be the SSH agent (ssh, git)
 Because
 Before
-Before import {}.{}
+Before import {}
 Before the first action.
 Begin
 Begun by /clear from one of these
@@ -11714,3 +11714,10 @@ Preferences couldn’t remove this site.
 Preferences or another copy of Browser is still changing the site list. The site stays as it was. Try again in a moment.
 The site list couldn’t be written to disk. The site stays as it was.
 The site list couldn’t be written to disk. The site stays in the list.
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+Another import is already running. Wait for it to finish, then try again.
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.

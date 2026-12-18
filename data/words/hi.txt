@@ -2618,8 +2618,8 @@ Because
 Before
 पहले
 
-Before import {}.{}
-आयात से पहले {}।{}
+Before import {}
+आयात से पहले {}
 
 Before the first action.
 पहली कार्रवाई से पहले।
@@ -35451,3 +35451,24 @@ The site list couldn’t be written to disk. The site stays as it was.
 
 The site list couldn’t be written to disk. The site stays in the list.
 साइट सूची डिस्क पर लिखी नहीं जा सकी। साइट सूची में ही है।
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+बैकअप पहले “{}” की कॉपी नहीं सहेज सका। कुछ भी नहीं बदला गया, क्योंकि आयात को पहले जैसा नहीं किया जा सकता था।
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+लॉगिन कीरिंग: इस बैकअप में मौजूद इसकी अपनी फ़ाइलें आयात नहीं की गईं, इसलिए इस कंप्यूटर का लॉगिन कीरिंग जैसा है वैसा ही रहता है। पासवर्ड से सुरक्षित बैकअप अब भी कीरिंग के ज़रिए Olo के अपने पासवर्ड और लॉगिन आयात करते हैं।
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: बैकअप पहले लॉगिन कीरिंग से कॉपी नहीं सहेज सका। कुछ भी नहीं बदला गया, क्योंकि आयात को पहले जैसा नहीं किया जा सकता था।
+
+Another import is already running. Wait for it to finish, then try again.
+एक और आयात पहले से चल रहा है। इसके पूरा होने का इंतज़ार करें, फिर दोबारा कोशिश करें।
+
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+Token Pool: बैकअप यहाँ इसकी कम से कम एक स्थानीय फ़ाइल के बिना इस कंप्यूटर की कुंजी बदलने को पहले जैसा नहीं कर सकता। कुछ भी नहीं बदला गया। पहले स्थानीय फ़ाइलें पुनर्स्थापित करें, या Token Pool को अचयनित छोड़ दें।
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: लॉगिन कीरिंग में लिखना विफल रहा, और बैकअप यह जाँच नहीं सका कि मान बदला है या नहीं। पहले जैसी स्थिति वापस लाने के लिए “{}” आयात करें।
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: लॉगिन कीरिंग में लिखना विफल रहा, और बैकअप यह जाँच नहीं सका कि मान सहेजा गया या नहीं। लॉगिन कीरिंग के जवाब देने पर बैकअप को फिर से आयात करें।

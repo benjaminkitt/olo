@@ -10706,29 +10706,98 @@ lint at a time).
   the resolved settings and state directories are the same place or one
   sits inside the other. That check runs before taking the pool lock,
   walking files or opening the input (and before prompting for a
-  password on the CLI). `--inspect` still works. During the walk,
-  Backup also checks the identities of both roots, every `LEFT_OUT`
-  name, vaults (including both pool files) and `app_server.json`, and
-  refuses without writing if a second path such as a hard link or bind
-  mount reaches one of them. This guards ordinary setup mistakes, not a
-  file system arranged to mislead Backup: it does not catch a bind mount
-  of a subfolder inside a `LEFT_OUT` directory, a missing import target
+  password on the CLI). `--inspect` still works. During the walk, Backup
+  also checks the identities of both roots, every `LEFT_OUT` name,
+  vaults (including both pool files) and `app_server.json`, and refuses
+  without writing if a second path such as a hard link or bind mount
+  reaches one of them. A protected name that is a dangling link also
+  refuses, and a root that does not exist yet uses its nearest existing
+  folder. This guards ordinary setup mistakes, not a file system
+  arranged to mislead Backup: it does not catch a bind mount of a
+  subfolder inside a `LEFT_OUT` directory, a missing import target
   reached through a bind mount, or a mirror that gives the same files
   different device or inode numbers (such as an overlay or a second
   network mount of the same export).
-  Import reads the manifest and shows what it holds by part in the
-  Import box's list (`Manifest::parts`), asks for the password if it's sealed, and opens it before
-  replacing anything (a wrong one changes nothing); it then saves what
-  is there to `state_dir()/backups` (the last five; sealed with a key
-  kept in the login keyring, `Seal::Keyring`, secrets and all, so an
-  import can be undone by importing that, here only), replaces each file
-  atomically, keeping its mode (names outside the two roots are
-  refused; files the backup lacks are left alone), and puts its secrets
-  in the keyring. Made on another computer (`Manifest::from_elsewhere`),
-  a backup is moved in: paths under the old home folder are moved to
-  this one's (`rehome`: where it's a path's start and a whole name),
-  displays known by their port rather than their monitor are left out
-  of app_server's settings (`without_connectors`,
+  Every backup skips file names that are not valid UTF-8 in `collect`
+  (and logs them), so one name cannot stand in for another. The login
+  keyring's own files (`config/secrets.store` and
+  `config/secrets.login`) are in `LEFT_OUT`, Backup neither exports nor
+  imports `SECRETS_KEY` (and no longer lists "Programs' Secrets"), and
+  import never writes either file even from older backups, recording one
+  note when a backup holds them (`Manifest::omitted_login` records that
+  for the Import pane); Olo's own secrets still travel individually
+  through the login keyring in a sealed backup. Import reads the
+  manifest and shows what it holds by part in the Import box's list
+  (`Manifest::parts`), asks for the password if it's sealed, and takes
+  one exclusive lock for its whole run (derived from the roots, outside
+  the backups folder and never backed up) before opening the backup's
+  contents; a second import refuses at once without changing anything.
+  After opening the backup (a wrong password changes nothing), import
+  saves what is there to `state_dir()/backups` (the last five; sealed
+  with a key kept in the login keyring, `Seal::Keyring`, secrets and
+  all, so an import can be undone by importing that, here only). An
+  import keeps its own backup and key even if the clock moved back, and
+  imports in the same second use numbered names. Pruning skips this
+  import's automatic backup and its input by device and inode (never
+  deleting a key either names), and deletes a keyring key only after
+  inspecting every regular file left in the backups folder regardless of
+  name (any file that cannot be inspected keeps every key). A copy of an
+  automatic backup kept outside the backups folder opens only while a
+  backup that names its key remains in that folder. Before publishing
+  the automatic backup, storing its key, pruning, updating keyring
+  secrets or replacing any file, Backup checks that every existing local
+  file, GPU tuning file (for a Power import), and keyring value the
+  import would replace or delete is captured in that draft (counting
+  both pool files when either is restored and leaving out the three pool
+  signal files). Replacing a different local Token Pool key also
+  requires at least one local pool file in that draft; when neither file
+  exists here, Backup refuses before changing anything because an undo
+  backup cannot record both files as absent. Keyring values are found by
+  searching every collection (including locked items, creating no
+  collection or alias), comparing the item's full attributes (excluding
+  `xdg:schema`) after `SearchItems` and again right before `SetSecret`
+  or `Delete`, and refusing on more than one match, a non-exact match,
+  or an item in the memory-only session collection. A backup entry with
+  no attributes, duplicate attribute names, `xdg:schema`,
+  `application=olo` and `purpose=backup-key` (Backup's own
+  automatic-backup key), or an unknown entry holding all of a `KEPT`
+  identity's attributes is refused as damaged before changing anything.
+  Unknown secrets outside `KEPT` are grouped under "A secret" across the
+  summary, selection, and import. Values that will be replaced are
+  listed once up front, captured even if not in `KEPT`, and verified by
+  attributes and bytes; if the draft cannot be sealed while values are
+  listed, the import refuses instead of falling back to an open draft.
+  If any target is missed or reading the existing GPU tuning file fails,
+  the import refuses without changing anything and names the file or
+  secret part. At write time, a keyring value is replaced only if what
+  is there still matches the draft or already matches the incoming
+  value: an existing item is updated in place (`Item.SetSecret`), while
+  a new item goes to a persistent collection (the default collection, or
+  `login` when there is no default or default points to the session
+  collection, without changing the alias; also used by `store_in`), and
+  the write is verified with another lookup. After a store error, Backup
+  checks with a lookup whether the incoming value landed anyway; if that
+  lookup also fails, Backup reports that it could not verify the write
+  and tells the person to import the undo backup when replacing an
+  existing value, or to import the backup again once the login keyring
+  answers when adding a new one. Backup also removes the draft's own
+  random key if its store reports an error before refusing or falling
+  back. Ordinary export still skips unreadable entries (and logs if the
+  Power plan cannot be read). This check does not cover another program
+  replacing a file after the last check. Automatic backup names take
+  only the stem from the catalog (`Before import {}`), and code adds any
+  collision number and `.olo-backup`. `is_backup_name` and
+  `mime::from_name` also recognise older backups ending in `。olo-backup`
+  (`ja`, `zh-Hans`, `zh-Hant`) or `।olo-backup` (`hi`) so pruning counts
+  them and Tracker and the command line still open them; the Import
+  panel's filter does not list those older endings. Import then replaces
+  each file atomically, keeping its mode (names outside the two roots
+  are refused; files the backup lacks are left alone), and puts its
+  secrets in the keyring. Made on another computer
+  (`Manifest::from_elsewhere`), a backup is moved in: paths under the
+  old home folder are moved to this one's (`rehome`: where it's a path's
+  start and a whole name), displays known by their port instead of their
+  monitor are left out of app_server's settings (`without_connectors`,
   `olo_protocol::is_connector_key`: on another computer "eDP-1" is
   another panel), Telegram's sign-in stays behind (each computer signs
   in as itself: `Carry::SameComputer`), the Token Pool's accounts come
@@ -10736,8 +10805,8 @@ lint at a time).
   store: each sign-in renews itself, and two computers renewing one sign
   each other out), and a vault whose key the backup lacks stays as it is
   here. What didn't come along, or came differently, is said
-  (`Imported::notes`: also Bluetooth pairings and Touch ID
-  fingerprints, the computer's own, and a Mac keyboard profile).
+  (`Imported::notes`: also Bluetooth pairings and Touch ID fingerprints,
+  the computer's own, and a Mac keyboard profile).
   A sealed backup also takes the saved Wi-Fi networks along, with their
   passwords (`olo_system::network::saved_wifi`: NetworkManager's
   `GetSettings` and `GetSecrets`, which ask polkit, so Olo's agent may

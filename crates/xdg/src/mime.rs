@@ -166,7 +166,9 @@ pub const SETTINGS_BACKUP: &str = "application/x-olo-backup";
 pub fn from_name(name: &str) -> Option<String> {
     // Ours (or Tabula's, from before the rename), which no
     // shared-mime-info database knows.
-    if name.to_lowercase().ends_with(".olo-backup") || name.to_lowercase().ends_with(".tabula-backup") {
+    // Keep these endings in step with Preferences' backup::is_backup_name.
+    let lower = name.to_ascii_lowercase();
+    if [".olo-backup", ".tabula-backup", "。olo-backup", "।olo-backup"].iter().any(|suffix| lower.ends_with(*suffix)) {
         return Some(SETTINGS_BACKUP.into());
     }
     // The person's own kinds first (Preferences ▸ Default Apps).
@@ -335,6 +337,13 @@ mod tests {
         assert_eq!(sniff("héllo".as_bytes()), "text/plain");
         assert_eq!(for_url("https://example.com"), "x-scheme-handler/https");
         assert_eq!(for_url("mailto:a@b"), "x-scheme-handler/mailto");
+    }
+
+    #[test]
+    fn old_automatic_backups_open_in_preferences() {
+        for name in ["14.30.12。olo-backup", "14.30.12।olo-backup"] {
+            assert_eq!(from_name(name).as_deref(), Some(SETTINGS_BACKUP));
+        }
     }
 
     #[test]

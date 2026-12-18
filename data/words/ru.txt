@@ -2644,8 +2644,8 @@ Because
 Before
 До
 
-Before import {}.{}
-До импорта {}.{}
+Before import {}
+До импорта {}
 
 Before the first action.
 До первого действия.
@@ -36051,3 +36051,24 @@ The site list couldn’t be written to disk. The site stays as it was.
 
 The site list couldn’t be written to disk. The site stays in the list.
 Не удалось записать список сайтов на диск. Сайт остаётся в списке.
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Резервное копирование не смогло сначала сохранить копию «{}». Ничего не изменено, так как импорт нельзя было бы отменить.
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+Связка ключей для входа: её собственные файлы из этой резервной копии не импортированы, поэтому связка ключей этого компьютера остаётся без изменений. Резервные копии, защищённые паролем, по-прежнему импортируют собственные пароли и данные входа Olo через связку ключей.
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: Резервное копирование не смогло сначала сохранить копию из связки ключей для входа. Ничего не изменено, так как импорт нельзя было бы отменить.
+
+Another import is already running. Wait for it to finish, then try again.
+Другой импорт уже выполняется. Дождитесь его окончания и попробуйте снова.
+
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+Token Pool: Резервное копирование не может отменить замену ключа этого компьютера, если здесь нет хотя бы одного его файла. Ничего не изменено. Сначала восстановите локальные файлы или снимите флажок с Token Pool.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: не удалось записать в связку ключей для входа, и Резервное копирование не смогло проверить, изменилось ли значение. Импортируйте «{}», чтобы восстановить прежние данные.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: не удалось записать в связку ключей для входа, и Резервное копирование не смогло проверить, сохранилось ли значение. Импортируйте резервную копию снова, когда связка ключей для входа ответит.

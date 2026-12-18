@@ -2605,8 +2605,8 @@ Because
 Before
 変更前
 
-Before import {}.{}
-インポート前 {}。{}
+Before import {}
+インポート前 {}
 
 Before the first action.
 最初の操作の前です。
@@ -35148,3 +35148,24 @@ The site list couldn’t be written to disk. The site stays as it was.
 
 The site list couldn’t be written to disk. The site stays in the list.
 サイトリストをディスクに書き込めませんでした。サイトはリストに残ります。
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+バックアップが先に「{}」のコピーを保存できませんでした。インポートを元に戻せないため、何も変更していません。
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+ログインキーリング：このバックアップに含まれるログインキーリング自身のファイルはインポートされなかったため、このコンピューターのログインキーリングはそのまま残ります。パスワードで保護されたバックアップでは、Olo 自身のパスワードとログイン情報は引き続きキーリング経由でインポートされます。
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}：バックアップが先にログインキーリングからコピーを保存できませんでした。インポートを元に戻せないため、何も変更していません。
+
+Another import is already running. Wait for it to finish, then try again.
+別のインポートがすでに実行中です。終わってからもう一度お試しください。
+
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+Token Pool：ローカルファイルが1つもない状態では、このコンピューターの鍵の置き換えをバックアップで元に戻せません。何も変更していません。先にローカルファイルを復元するか、Token Poolのチェックを外してください。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}：ログインキーリングへの書き込みに失敗し、値が変更されたかどうかをバックアップで確認できませんでした。元の状態に戻すには「{}」をインポートしてください。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}：ログインキーリングへの書き込みに失敗し、値が保存されたかどうかをバックアップで確認できませんでした。ログインキーリングが応答するようになったら、バックアップをもう一度インポートしてください。

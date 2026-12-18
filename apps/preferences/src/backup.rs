@@ -76,6 +76,13 @@ use crate::{Msg, PanelView, form::Ui, panel};
 pub const EXTENSION: &str = "olo-backup";
 /// Backups made before the rename (Tabula), which still import.
 pub const OLD_EXTENSION: &str = "tabula-backup";
+
+/// Recognise backup names, including the separators older catalogs translated.
+pub fn is_backup_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [".olo-backup", ".tabula-backup", "。olo-backup", "।olo-backup"].iter().any(|suffix| lower.ends_with(*suffix))
+}
+
 const FORMAT: &str = "olo-backup";
 const OLD_FORMAT: &str = "tabula-backup";
 const VERSION: u32 = 2;
@@ -95,6 +102,8 @@ const KEEP: usize = 5;
 /// machine-local CA private keys / certificates / lock / shell helper files
 /// (each machine generates and manages its own local proxy trust material).
 const LEFT_OUT: &[&str] = &[
+    "config/secrets.store",
+    "config/secrets.login",
     "state/backups",
     "state/screens",
     "config/pool-ca.key",
@@ -174,10 +183,6 @@ fn normal(name: &Path) -> Option<String> {
 /// The Token Pool's pair, as kept in a backup.
 const POOL_PAIR: [&str; 2] = ["config/pool.vault", "config/pool-later.vault"];
 
-/// The pool's key as the keyring had it before a restore put the backup's
-/// there (its label, attributes and value, if there was one): put back
-/// should the pair's restore fail.
-type KeyBefore = (String, Vec<(String, String)>, Option<Vec<u8>>);
 /// The GPUs' tuning and what each power mode puts them on, in a backup:
 /// the computer's own, kept by root (`gpu_tuning::FILE`), not in the
 /// settings' folders.
@@ -189,8 +194,7 @@ pub const POWER_PART: &str = "Power (Preferences)";
 /// that come or stay together (Astra's and Neon's reviews, 2026-11-28: a
 /// keyless backup left this computer's vault and wrote its sidecar over,
 /// which the pool then set aside as another key's).
-const VAULTS: &[(&str, secrets::Kept)] =
-    &[("config/passwords.vault", secrets::PASSWORDS_KEY), ("config/pool.vault", secrets::POOL_KEY), ("config/pool-later.vault", secrets::POOL_KEY), ("config/secrets.store", secrets::SECRETS_KEY)];
+const VAULTS: &[(&str, secrets::Kept)] = &[("config/passwords.vault", secrets::PASSWORDS_KEY), ("config/pool.vault", secrets::POOL_KEY), ("config/pool-later.vault", secrets::POOL_KEY)];
 
 /// What a backup holds.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -209,6 +213,9 @@ pub struct Manifest {
     /// The keyring's secrets it holds, by what they are ("Passwords").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<String>,
+    /// Whether the login keyring's files or key were left out when reading the manifest.
+    #[serde(skip)]
+    pub omitted_login: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -302,8 +309,12 @@ impl Here<'static> {
 /// and what each power mode puts them on (`gpu_tuning::FILE`, set by
 /// `olo-gpu-tune` through polkit; tests use their own).
 pub trait System: Sync {
+    /// The local time used in an automatic backup's name.
+    fn now(&self) -> jiff::Zoned {
+        jiff::Zoned::now()
+    }
     /// The tuning kept, as its file has it (None: there's none).
-    fn tuning(&self) -> Option<Vec<u8>>;
+    fn tuning(&self) -> io::Result<Option<Vec<u8>>>;
     /// Keep `tuning` and apply it (polkit asks for an administrator's
     /// password first).
     fn set_tuning(&self, tuning: &Tuning) -> Result<(), String>;
@@ -313,8 +324,12 @@ pub trait System: Sync {
 pub struct Root;
 
 impl System for Root {
-    fn tuning(&self) -> Option<Vec<u8>> {
-        std::fs::read(gpu_tuning::FILE).ok()
+    fn tuning(&self) -> io::Result<Option<Vec<u8>>> {
+        match std::fs::read(gpu_tuning::FILE) {
+            Ok(data) => Ok(Some(data)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
     }
     fn set_tuning(&self, tuning: &Tuning) -> Result<(), String> {
         restore_tuning(tuning).map(|_| ())
@@ -366,7 +381,8 @@ pub trait Keyring: Sync {
     /// There is one to keep secrets in.
     fn available(&self) -> bool;
     fn lookup(&self, attributes: &[(&str, &str)]) -> Result<Option<Vec<u8>>, String>;
-    fn store(&self, label: &str, attributes: &[(&str, &str)], secret: &[u8]) -> Result<(), String>;
+    fn find(&self, attributes: &[(&str, &str)]) -> Result<Option<Vec<u8>>, String>;
+    fn put_secret(&self, label: &str, attributes: &[(&str, &str)], expected: Option<&[u8]>, secret: &[u8]) -> Result<(), String>;
     fn delete(&self, attributes: &[(&str, &str)]) -> Result<(), String>;
 }
 
@@ -380,11 +396,14 @@ impl Keyring for Login {
     fn lookup(&self, attributes: &[(&str, &str)]) -> Result<Option<Vec<u8>>, String> {
         secrets::lookup(attributes).map_err(|e| e.to_string())
     }
-    fn store(&self, label: &str, attributes: &[(&str, &str)], secret: &[u8]) -> Result<(), String> {
-        secrets::store(label, attributes, secret).map_err(|e| e.to_string())
+    fn find(&self, attributes: &[(&str, &str)]) -> Result<Option<Vec<u8>>, String> {
+        secrets::find(attributes).map_err(|e| e.to_string())
+    }
+    fn put_secret(&self, label: &str, attributes: &[(&str, &str)], expected: Option<&[u8]>, secret: &[u8]) -> Result<(), String> {
+        secrets::put(label, attributes, expected, secret).map_err(|e| e.to_string())
     }
     fn delete(&self, attributes: &[(&str, &str)]) -> Result<(), String> {
-        secrets::delete(attributes).map(|_| ()).map_err(|e| e.to_string())
+        secrets::delete_exact(attributes).map_err(|e| e.to_string())
     }
 }
 
@@ -402,9 +421,77 @@ impl Secret {
         self.attributes.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
     }
 
+    fn what(&self) -> &'static str {
+        self.kept().map_or("A secret", |k| k.what)
+    }
+
+    fn valid(&self) -> bool {
+        let attrs = self.attrs();
+        let mut names = std::collections::HashSet::new();
+        !attrs.is_empty()
+            && attrs.iter().all(|(k, _)| *k != "xdg:schema" && names.insert(*k))
+            && !(attrs.contains(&("application", "olo")) && attrs.contains(&("purpose", "backup-key")))
+            && !secrets::KEPT.iter().any(|k| attrs.len() > k.attributes.len() && k.attributes.iter().all(|a| attrs.contains(a)))
+    }
+
     /// Which of Olo's it is, if one this Olo knows.
     fn kept(&self) -> Option<secrets::Kept> {
         secrets::KEPT.iter().copied().find(|k| k.attributes.len() == self.attributes.len() && k.attributes.iter().all(|(a, b)| self.attributes.iter().any(|(x, y)| x == a && y == b)))
+    }
+}
+
+enum InstallError {
+    Refused(String),
+    Uncertain { replaced: bool },
+}
+
+/// An incoming secret and the local value found before the undo backup.
+struct Change<'a> {
+    item: &'a Secret,
+    before: Option<Zeroizing<Vec<u8>>>,
+    incoming: Zeroizing<Vec<u8>>,
+}
+
+fn missed_key(what: &str) -> String {
+    olo_kit::tr!("{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.", what)
+}
+
+fn find_key(keyring: &dyn Keyring, attrs: &[(&str, &str)], what: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    keyring.find(attrs).map(|v| v.map(Zeroizing::new)).map_err(|e| {
+        tracing::warn!("backup: couldn't check {} in the login keyring: {e}", what);
+        missed_key(what)
+    })
+}
+
+impl Change<'_> {
+    fn replaced(&self) -> Option<&[u8]> {
+        self.before.as_ref().map(|v| v.as_slice()).filter(|v| *v != self.incoming.as_slice())
+    }
+    /// Return true only if the import changed the value and rollback may need to undo it.
+    fn install(&self, keyring: &dyn Keyring) -> Result<bool, InstallError> {
+        let attrs = self.item.attrs();
+        let now = keyring.find(&attrs).map_err(InstallError::Refused)?.map(Zeroizing::new);
+        if now.as_ref() == Some(&self.incoming) {
+            return Ok(false);
+        }
+        if now != self.before {
+            return Err(InstallError::Refused(olo_kit::words::tr("this computer's key couldn't be saved first").to_string()));
+        }
+        match keyring.put_secret(&self.item.label, &attrs, self.replaced(), &self.incoming) {
+            Ok(()) => Ok(true),
+            Err(e) => {
+                let uncertain = InstallError::Uncertain { replaced: self.replaced().is_some() };
+                let Ok(after) = keyring.find(&attrs) else { return Err(uncertain) };
+                let after = after.map(Zeroizing::new);
+                if after.as_ref() == Some(&self.incoming) {
+                    Ok(true)
+                } else if after == self.before {
+                    Err(InstallError::Refused(e))
+                } else {
+                    Err(uncertain)
+                }
+            }
+        }
     }
 }
 
@@ -534,10 +621,10 @@ fn parts_with(roots: &[(&'static str, PathBuf)], system: &dyn System, disk: &dyn
         let size = std::fs::metadata(&path).map_or(0, |m| m.len());
         add_to(&mut parts, app_of(&name), size);
     }
-    if let Some(tuning) = system.tuning() {
+    if let Ok(Some(tuning)) = system.tuning() {
         add_to(&mut parts, POWER_PART.into(), tuning.len() as u64);
     }
-    for k in secrets::KEPT {
+    for k in secrets::KEPT.iter().filter(|k| **k != secrets::SECRETS_KEY) {
         let part = part_of_secret(k.what);
         if !parts.iter().any(|p| p.0 == part) {
             parts.push((part, 0, 0));
@@ -572,9 +659,6 @@ fn app_of(path: &str) -> String {
             "signatures" => return "Viewer".into(),
             "desktop" => return "Tracker".into(),
             "palette" => return "Palette".into(),
-            // (olo-secrets' store, in the part its key is; the Token Pool's
-            // sidecar with its vault, in its part.)
-            "secrets" => return secrets::SECRETS_KEY.what.into(),
             "pool-later" => return secrets::POOL_KEY.what.into(),
             _ => {}
         }
@@ -805,7 +889,11 @@ fn collect(roots: &[(&'static str, PathBuf)], protected: &Protected<'_>) -> Resu
                 let path = e.path();
                 let Ok(t) = e.file_type() else { continue };
                 let Ok(rel) = path.strip_prefix(dir) else { continue };
-                let named = format!("{name}/{}", rel.to_string_lossy());
+                let Some(rel) = rel.to_str() else {
+                    tracing::info!("backup: skipping {}: the name is not valid UTF-8", path.display());
+                    continue;
+                };
+                let named = format!("{name}/{rel}");
                 if left_out(&named) {
                     continue;
                 }
@@ -907,12 +995,28 @@ pub type Progress<'a> = &'a dyn Fn(u64, u64);
 /// Write a backup of `roots` to `dest` (atomically), sealed as `how`
 /// says; a sealed one takes the keyring's secrets along. `here` is this
 /// computer (`Origin::here`).
+#[cfg(test)]
 pub fn export(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here: &Here, progress: Progress, cancel: &AtomicBool) -> Result<Manifest, String> {
     export_only(roots, dest, how, here, &Choice::all(), progress, cancel)
 }
 
 /// [`export`], of the parts `choice` has.
 pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here: &Here, choice: &Choice, progress: Progress, cancel: &AtomicBool) -> Result<Manifest, String> {
+    write_backup(roots, dest, how, here, Include::Parts(choice), progress, cancel)
+}
+
+/// What to include in an export, or what an undo backup must save first.
+enum Include<'a> {
+    Parts(&'a Choice),
+    Undo(&'a [&'a Path], &'a [Change<'a>]),
+}
+
+fn write_backup(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here: &Here, include: Include, progress: Progress, cancel: &AtomicBool) -> Result<Manifest, String> {
+    let all = Choice::all();
+    let choice = match include {
+        Include::Parts(choice) => choice,
+        Include::Undo(..) => &all,
+    };
     check_roots(roots)?;
     let keyring = here.keyring;
     let mut files = Vec::new();
@@ -950,15 +1054,29 @@ pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, h
         }
     }
     // The GPUs' tuning, from outside the settings' folders.
-    if choice.has(POWER_PART)
-        && let Some(bytes) = here.system.tuning()
-    {
-        files.push(FileEntry { path: GPUS.into(), size: bytes.len() as u64 });
-        data.push((GPUS.into(), Zeroizing::new(bytes), 0o644));
+    if choice.has(POWER_PART) {
+        match here.system.tuning() {
+            Ok(Some(bytes)) => {
+                files.push(FileEntry { path: GPUS.into(), size: bytes.len() as u64 });
+                data.push((GPUS.into(), Zeroizing::new(bytes), 0o644));
+            }
+            Ok(None) => {}
+            Err(e) => tracing::info!("backup: skipping {}: {e}", gpu_tuning::FILE),
+        }
     }
+    let changes = match include {
+        Include::Undo(targets, changes) => {
+            verify_undo(roots, targets, &files)?;
+            if changes.iter().any(|c| c.item.kept() == Some(secrets::POOL_KEY) && c.replaced().is_some()) && !files.iter().any(|file| POOL_PAIR.contains(&file.path.as_str())) {
+                return Err(olo_kit::words::tr("Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.").to_string());
+            }
+            changes
+        }
+        Include::Parts(_) => &[],
+    };
     // The key, and the keyring's secrets, if it's sealed.
     let created = jiff::Timestamp::now();
-    let (key, sealing) = match how {
+    let (mut key, sealing) = match how {
         Seal::Open => (None, None),
         Seal::Passphrase(words) => {
             let salt = random::<16>();
@@ -968,28 +1086,36 @@ pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, h
         Seal::Keyring => {
             let id: String = random::<8>().iter().map(|b| format!("{b:02x}")).collect();
             let key = Zeroizing::new(random::<32>());
-            let stamp = olo_kit::when::full(created.as_second(), olo_kit::when::twenty_four_hour());
-            keyring.store(&olo_kit::tr!("Olo settings before an import ({})", stamp), &backup_key_attrs(&id), key.as_ref())?;
             (Some(key), Some(Sealing { with: "keyring".into(), salt: id, m_kib: 0, passes: 0 }))
         }
     };
     let mut kept = Vec::new();
-    // (No keyring: sealed even so, with no secrets of its in it.)
+    let mut whats: Vec<String> = Vec::new();
+    let undo = matches!(include, Include::Undo(..));
     if key.is_some() && keyring.available() {
-        for k in secrets::KEPT.iter().filter(|k| choice.has(&part_of_secret(k.what))) {
-            match keyring.lookup(k.attributes) {
-                Ok(Some(value)) => {
-                    kept.push((k, Secret { label: k.label.into(), attributes: k.attributes.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), secret: b64().encode(&value) }))
+        let mut capture = |what: &str, label: &str, attrs: &[(&str, &str)]| -> Result<(), String> {
+            let value = if undo { find_key(keyring, attrs, what)? } else { keyring.lookup(attrs).map_err(|e| olo_kit::tr!("The login keyring couldn't be read: {}", e))?.map(Zeroizing::new) };
+            if let Some(value) = value {
+                kept.push(Secret { label: label.into(), attributes: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), secret: b64().encode(&value) });
+                if !whats.iter().any(|w| w == what) {
+                    whats.push(what.into());
                 }
-                Ok(None) => {}
-                Err(e) => return Err(olo_kit::tr!("The login keyring couldn't be read: {}", e)),
             }
+            Ok(())
+        };
+        for k in secrets::KEPT.iter().filter(|k| **k != secrets::SECRETS_KEY && choice.has(&part_of_secret(k.what))) {
+            capture(k.what, k.label, k.attributes)?;
+        }
+        for c in changes.iter().filter(|c| c.replaced().is_some() && c.item.kept().is_none()) {
+            capture(c.item.what(), &c.item.label, &c.item.attrs())?;
         }
     }
-    let mut whats: Vec<String> = Vec::new();
-    for (k, _) in &kept {
-        if !whats.iter().any(|w| w == k.what) {
-            whats.push(k.what.into());
+    for change in changes {
+        if let Some(before) = change.replaced() {
+            let saved = kept.iter().find(|s| s.attributes.len() == change.item.attributes.len() && s.attributes.iter().all(|a| change.item.attributes.contains(a)));
+            if !saved.is_some_and(|s| s.secret == b64().encode(before)) {
+                return Err(missed_key(change.item.what()));
+            }
         }
     }
     // The saved Wi-Fi networks, with their passwords: in a backup sealed
@@ -1003,7 +1129,27 @@ pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, h
     if wifi.as_ref().is_some_and(|w| !w.networks.is_empty()) {
         whats.push(olo_kit::words::tr("Wi-Fi networks").into());
     }
-    let manifest = Manifest { format: FORMAT.into(), version: VERSION, created: created.to_string(), files, from: Some(here.origin.clone()), sealed: sealing, secrets: whats };
+    let mut manifest =
+        Manifest { omitted_login: false, format: FORMAT.into(), version: VERSION, created: created.to_string(), files, from: Some(here.origin.clone()), sealed: sealing, secrets: whats };
+    if let (Some(s), Some(bytes)) = (&manifest.sealed, &key)
+        && s.with == "keyring"
+    {
+        let stamp = olo_kit::when::full(created.as_second(), olo_kit::when::twenty_four_hour());
+        let attrs = backup_key_attrs(&s.salt);
+        if let Err(e) = keyring.put_secret(&olo_kit::tr!("Olo settings before an import ({})", stamp), &attrs, None, bytes.as_ref()) {
+            let _ = keyring.delete(&attrs);
+            if !undo {
+                return Err(e);
+            }
+            if let Some(c) = changes.iter().find(|c| c.replaced().is_some()) {
+                return Err(missed_key(c.item.what()));
+            }
+            tracing::info!("backup: the settings before couldn't be sealed ({e}); saved open, without the keyring's secrets");
+            key = None;
+            manifest.sealed = None;
+            manifest.secrets.clear();
+        }
+    }
     let total = manifest.bytes();
     let partial = dest.with_file_name(format!(".{}.partial", dest.file_name().unwrap_or_default().to_string_lossy()));
     let write = || -> Result<(), String> {
@@ -1030,7 +1176,7 @@ pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, h
                 // The files and the secrets, in a tar of their own, sealed.
                 let mut inner = tar::Builder::new(zstd::Encoder::new(Vec::new(), 9).map_err(|e| e.to_string())?);
                 each(&mut |name, bytes, mode| append(&mut inner, name, bytes, mode))?;
-                let secrets = Zeroizing::new(serde_json::to_vec(&kept.iter().map(|(_, s)| s).collect::<Vec<_>>()).map_err(|e| e.to_string())?);
+                let secrets = Zeroizing::new(serde_json::to_vec(&kept).map_err(|e| e.to_string())?);
                 append(&mut inner, SECRETS, &secrets, 0o600)?;
                 if let Some(w) = &wifi {
                     append(&mut inner, WIFI, &Zeroizing::new(serde_json::to_vec(w).map_err(|e| e.to_string())?), 0o600)?;
@@ -1042,8 +1188,8 @@ pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, h
         let enc = tar.into_inner().map_err(|e| e.to_string())?;
         enc.finish().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())
     };
-    match write() {
-        Ok(()) => std::fs::rename(&partial, dest).map_err(|e| e.to_string()).map(|()| manifest),
+    match write().and_then(|()| std::fs::rename(&partial, dest).map_err(|e| e.to_string())) {
+        Ok(()) => Ok(manifest),
         Err(e) => {
             let _ = std::fs::remove_file(&partial);
             if let Some(s) = &manifest.sealed
@@ -1085,7 +1231,10 @@ pub fn inspect(path: &Path) -> Result<Manifest, String> {
     }
     let mut json = String::new();
     first.read_to_string(&mut json).map_err(|_| not_backup())?;
-    let manifest: Manifest = serde_json::from_str(&json).map_err(|_| not_backup())?;
+    let mut manifest: Manifest = serde_json::from_str(&json).map_err(|_| not_backup())?;
+    manifest.omitted_login = manifest.secrets.iter().any(|what| what == secrets::SECRETS_KEY.what) || manifest.files.iter().any(|f| login_file(Path::new(&f.path)));
+    manifest.secrets.retain(|what| what != secrets::SECRETS_KEY.what);
+    manifest.files.retain(|f| !login_file(Path::new(&f.path)));
     if manifest.format != FORMAT && manifest.format != OLD_FORMAT {
         return Err(not_backup());
     }
@@ -1093,6 +1242,10 @@ pub fn inspect(path: &Path) -> Result<Manifest, String> {
         return Err(olo_kit::words::tr("This backup was made by a newer Olo.").into());
     }
     Ok(manifest)
+}
+
+fn login_file(path: &Path) -> bool {
+    path == Path::new("config/secrets.store") || path == Path::new("config/secrets.login")
 }
 
 /// Where a file named `name` in a backup goes, if it is one of ours.
@@ -1244,7 +1397,7 @@ fn contents(src: &Path, manifest: &Manifest, passphrase: Option<&str>, keyring: 
         }
         _ => {
             let bytes =
-                keyring.lookup(&backup_key_attrs(&how.salt))?.ok_or_else(|| olo_kit::words::tr("Its key isn't in this login keyring: it opens only on the computer that made it.").to_string())?;
+                keyring.find(&backup_key_attrs(&how.salt))?.ok_or_else(|| olo_kit::words::tr("Its key isn't in this login keyring: it opens only on the computer that made it.").to_string())?;
             Zeroizing::new(bytes.as_slice().try_into().map_err(|_| olo_kit::words::tr("Its key is damaged.").to_string())?)
         }
     };
@@ -1315,65 +1468,53 @@ pub fn import(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Option<
 /// `Carry`).
 pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Option<&str>, here: &Here, choice: &Choice, progress: Progress, cancel: &AtomicBool) -> Result<Imported, String> {
     check_roots(roots)?;
+    // Lock the state folder for the whole import, including pruning.
+    let state = &roots[1].1;
+    if !state.try_exists().map_err(|e| unreadable(state, e).to_string())? {
+        collect(roots, &Protected::new(roots, &Disk)?)?;
+        std::fs::create_dir_all(state).map_err(|e| e.to_string())?;
+    }
+    let guard = std::fs::File::open(state).map_err(|e| unreadable(state, e).to_string())?;
+    match guard.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Err(olo_kit::words::tr("Another import is already running. Wait for it to finish, then try again.").to_string()),
+        Err(std::fs::TryLockError::Error(e)) => return Err(e.to_string()),
+    }
+    let input = Disk.identity(src).map_err(|e| unreadable(src, e).to_string())?;
     let keyring = here.keyring;
     let manifest = inspect(src)?;
     let elsewhere = manifest.from_elsewhere(&here.origin);
     let old_home = manifest.from.as_ref().map(|f| f.home.clone()).filter(|h| !h.is_empty() && *h != here.origin.home);
     // Opened first, so a wrong password replaces nothing.
     let mut files: Vec<(PathBuf, u32, Zeroizing<Vec<u8>>)> = Vec::new();
+    let mut skipped_login = manifest.omitted_login;
     let Sealed { secrets: mut kept, wifi } = contents(src, &manifest, passphrase, keyring, |name, mode, bytes| {
         // (By its name as the file it's written to is found: `normal`.)
         let Some(name) = normal(name) else {
             tracing::info!("backup: ignoring {}", name.display());
             return Ok(());
         };
-        if choice.has(&app_of(&name)) {
+        if login_file(Path::new(&name)) {
+            skipped_login = true;
+        } else if choice.has(&app_of(&name)) {
             files.push((PathBuf::from(name), mode, bytes));
         }
         Ok(())
     })?;
-    kept.retain(|s| choice.has(&part_of_secret(s.kept().map_or(s.label.as_str(), |k| k.what))));
+    if kept.iter().any(|s| !s.valid()) {
+        return Err(olo_kit::words::tr("The backup is damaged.").to_string());
+    }
+    kept.retain(|s| match s.kept() {
+        Some(k) if k == secrets::SECRETS_KEY => {
+            skipped_login = true;
+            false
+        }
+        _ => choice.has(&part_of_secret(s.what())),
+    });
     let wifi = wifi.filter(|_| choice.has(WIFI_PART));
     let mut notes = Vec::new();
-    // No keyring here to keep them in: as if the backup had none (and so
-    // the vaults they open stay as they are, on another computer).
-    if !kept.is_empty() && !keyring.available() {
-        kept.clear();
-        notes.push(olo_kit::words::tr("Passwords and sign-ins: there's no login keyring here to keep them in, so they didn't come along.").to_string());
-    }
-    // What is there, so this can be undone: sealed with a key in the
-    // keyring, secrets and all; open, without them, if there is no
-    // keyring (and then no secret is replaced).
-    check_roots(roots)?;
-    let protected = Protected::new(roots, &Disk)?;
-    for (name, ..) in &files {
-        if !left_out(&name.to_string_lossy()) {
-            protected.check_target(roots, name)?;
-        }
-    }
-    let before = match backups_dir(roots) {
-        Some(dir) if !collect(roots, &protected)?.is_empty() || !kept.is_empty() => {
-            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let stamp = jiff::Zoned::now().strftime("%Y-%m-%d %H.%M.%S").to_string();
-            let path = dir.join(olo_kit::tr!("Before import {}.{}", stamp, EXTENSION));
-            let sealed = export(roots, &path, &Seal::Keyring, here, &|_, _| {}, cancel).map(|_| true);
-            match sealed {
-                Ok(s) => Some((path, s)),
-                Err(e) if !cancel.load(Ordering::Relaxed) => {
-                    tracing::info!("backup: the settings before couldn't be sealed ({e}); saved open, without the keyring's secrets");
-                    export(roots, &path, &Seal::Open, here, &|_, _| {}, cancel)?;
-                    Some((path, false))
-                }
-                Err(e) => return Err(e),
-            }
-        }
-        _ => None,
-    };
-    if let Some(dir) = backups_dir(roots) {
-        prune(&dir, keyring);
-    }
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Cancelled.".into());
+    if skipped_login {
+        notes.push(olo_kit::words::tr("Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.").to_string());
     }
     // The vaults that come only with their keys: on another computer, a
     // backup without one leaves this computer's vault as it is.
@@ -1393,7 +1534,78 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     }
     let [pool_vault, sidecar] = POOL_PAIR;
     let has = |f: &str| files.iter().any(|(n, ..)| n == Path::new(f));
-    let saved_before = before.as_ref().is_some_and(|(_, sealed)| *sealed);
+    let pool_files: Vec<&str> = POOL_PAIR.into_iter().filter(|f| has(f) && !skip.contains(f)).collect();
+
+    check_roots(roots)?;
+    let protected = Protected::new(roots, &Disk)?;
+    let mut targets = Vec::new();
+    for (name, ..) in &files {
+        let shown = name.to_string_lossy();
+        if !left_out(&shown) && !skip.contains(&shown.as_ref()) && !POOL_PAIR.contains(&shown.as_ref()) && name != Path::new(GPUS) {
+            targets.push(name.as_path());
+        }
+    }
+    if !pool_files.is_empty() {
+        targets.extend(POOL_PAIR.map(Path::new));
+    }
+    for name in &targets {
+        protected.check_target(roots, name)?;
+    }
+    let mut changes = Vec::new();
+    for item in &kept {
+        let k = item.kept();
+        let what = item.what();
+        if k == Some(secrets::POOL_KEY) && pool_files.is_empty() {
+            continue;
+        }
+        if elsewhere && k.is_none_or(|k| k.carry == Carry::SameComputer) {
+            notes.push(olo_kit::tr!("{}: sign in again on this computer (each computer signs in as itself).", what));
+            continue;
+        }
+        let incoming = Zeroizing::new(b64().decode(&item.secret).map_err(|_| olo_kit::words::tr("The backup is damaged.").to_string())?);
+        let before = find_key(keyring, &item.attrs(), what)?;
+        changes.push(Change { item, before, incoming });
+    }
+    let mut now = Tuning::default();
+    if has(GPUS)
+        && let Some(bytes) = here.system.tuning().map_err(|e| {
+            tracing::warn!("backup: couldn't read {}: {e}", gpu_tuning::FILE);
+            missed(Path::new(gpu_tuning::FILE))
+        })?
+    {
+        now = serde_json::from_slice(&bytes).map_err(|e| {
+            tracing::warn!("backup: couldn't parse {}: {e}", gpu_tuning::FILE);
+            missed(Path::new(gpu_tuning::FILE))
+        })?;
+        targets.push(Path::new(GPUS));
+    }
+    let before = match backups_dir(roots) {
+        Some(dir) if !collect(roots, &protected)?.is_empty() || !changes.is_empty() || targets.contains(&Path::new(GPUS)) => Some(save_before(roots, &dir, here, cancel, &targets, &changes)?),
+        _ => {
+            verify_undo(roots, &targets, &[])?;
+            if let Some(c) = changes.iter().find(|c| c.replaced().is_some()) {
+                return Err(missed_key(c.item.what()));
+            }
+            None
+        }
+    };
+    if let Some(dir) = backups_dir(roots) {
+        let mut protected = vec![input];
+        if let Some(path) = &before {
+            protected.push(Disk.identity(path).map_err(|e| unreadable(path, e).to_string())?);
+        }
+        prune(&dir, keyring, &protected, manifest.sealed.as_ref().map(|s| s.salt.as_str()));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Cancelled.".into());
+    }
+    let uncertain = |what: &str, replaced: bool| {
+        if !replaced {
+            return olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.", what);
+        }
+        let undo = before.as_deref().expect("a replacement has an undo backup");
+        olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.", what, undo.display())
+    };
     // The Token Pool's pair, with its key, put back as one before anything
     // else (Astra's second review, 2026-11-28, #6): its key in the keyring
     // first, or found the same there, else the pair left as it is here; the
@@ -1405,38 +1617,16 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     // the second, #5; Neon's, #10), all of it saved first, `before`; and a
     // pool running now told to open them again (#17).
     let (mut pool_written, mut written) = (0usize, 0usize);
-    let pool_files: Vec<&str> = POOL_PAIR.into_iter().filter(|f| has(f) && !skip.contains(f)).collect();
     if !pool_files.is_empty() {
         let lock = pool_lock(roots);
-        let key = kept.iter().find(|s| s.kept() == Some(secrets::POOL_KEY));
-        let mut key_before: Option<KeyBefore> = None;
-        let installed = match key {
-            None => Ok(()),
-            Some(_) if elsewhere && secrets::POOL_KEY.carry == Carry::SameComputer => Err(String::new()),
-            Some(s) => {
-                let value = Zeroizing::new(b64().decode(&s.secret).map_err(|_| olo_kit::words::tr("The backup is damaged.").to_string())?);
-                let attrs = s.attrs();
-                match keyring.lookup(&attrs)? {
-                    Some(now) if now == value.as_slice() => Ok(()),
-                    Some(_) if !saved_before => Err(olo_kit::words::tr("this computer's key couldn't be saved first").to_string()),
-                    now => {
-                        let owned: Vec<(String, String)> = attrs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
-                        key_before = Some((s.label.clone(), owned, now));
-                        keyring.store(&s.label, &attrs, &value)
-                    }
-                }
-            }
-        };
-        match installed {
-            Err(why) => {
+        let key = changes.iter().find(|c| c.item.kept() == Some(secrets::POOL_KEY));
+        match key.map_or(Ok(false), |c| c.install(keyring)) {
+            Err(InstallError::Uncertain { replaced }) => return Err(uncertain(secrets::POOL_KEY.what, replaced)),
+            Err(InstallError::Refused(why)) => {
                 skip.extend(POOL_PAIR);
-                notes.push(if why.is_empty() {
-                    olo_kit::words::tr("Token Pool: left as it is here.").to_string()
-                } else {
-                    olo_kit::tr!("Token Pool: left as it is here, as its key couldn't be put in the login keyring ({}).", why)
-                });
+                notes.push(olo_kit::tr!("Token Pool: left as it is here, as its key couldn't be put in the login keyring ({}).", why));
             }
-            Ok(()) => {
+            Ok(changed) => {
                 let dest = |f: &str| target(roots, Path::new(f));
                 let was: Vec<(PathBuf, Option<Vec<u8>>)> = POOL_PAIR
                     .iter()
@@ -1499,10 +1689,10 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                             None => std::fs::remove_file(d),
                         };
                     }
-                    if let Some((label, attrs, old)) = key_before {
-                        let attrs: Vec<(&str, &str)> = attrs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-                        let _ = match old {
-                            Some(old) => keyring.store(&label, &attrs, &old),
+                    if let Some(c) = key.filter(|_| changed) {
+                        let attrs = c.item.attrs();
+                        let _ = match c.replaced() {
+                            Some(old) => keyring.put_secret(&c.item.label, &attrs, Some(&c.incoming), old),
                             None => keyring.delete(&attrs),
                         };
                     }
@@ -1556,31 +1746,13 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         done += bytes.len() as u64;
         progress(done, total);
     }
-    // The keyring's secrets: each replaced, unless it is a sign-in of the
-    // other computer's own, or the one here couldn't be saved first. (The
-    // pool's key went with its pair, above.)
-    let mut stored = usize::from(pool_written > 0 && kept.iter().any(|s| s.kept() == Some(secrets::POOL_KEY)));
-    for s in kept.iter().filter(|s| s.kept() != Some(secrets::POOL_KEY)) {
-        let kept_as = s.kept();
-        let what = kept_as.map_or("A secret", |k| k.what);
-        if elsewhere && kept_as.is_none_or(|k| k.carry == Carry::SameComputer) {
-            notes.push(olo_kit::tr!("{}: sign in again on this computer (each computer signs in as itself).", what));
-            continue;
-        }
-        let value = Zeroizing::new(b64().decode(&s.secret).map_err(|_| olo_kit::words::tr("The backup is damaged.").to_string())?);
-        let attrs = s.attrs();
-        let now = keyring.lookup(&attrs)?;
-        if now.as_deref() == Some(value.as_slice()) {
-            stored += 1;
-            continue;
-        }
-        if now.is_some() && !saved_before {
-            notes.push(olo_kit::tr!("{}: left as it is here, as this computer's couldn't be saved first.", what));
-            continue;
-        }
-        match keyring.store(&s.label, &attrs, &value) {
-            Ok(()) => stored += 1,
-            Err(e) => notes.push(olo_kit::tr!("{}: the login keyring didn't take it ({}). Import the backup again once it does.", what, e)),
+    let mut stored = usize::from(pool_written > 0 && has_secret(&secrets::POOL_KEY));
+    for change in changes.iter().filter(|c| c.item.kept() != Some(secrets::POOL_KEY)) {
+        let what = change.item.what();
+        match change.install(keyring) {
+            Ok(_) => stored += 1,
+            Err(InstallError::Refused(e)) => notes.push(olo_kit::tr!("{}: the login keyring didn't take it ({}). Import the backup again once it does.", what, e)),
+            Err(InstallError::Uncertain { replaced }) => notes.push(uncertain(what, replaced)),
         }
     }
     // The saved Wi-Fi networks this computer hasn't saved (one it has
@@ -1613,7 +1785,6 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     // computer, only what each power mode puts them on: each GPU's own
     // clocks are this one's.
     if let Some(bytes) = gpus {
-        let now: Tuning = here.system.tuning().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         match serde_json::from_slice::<Tuning>(&bytes) {
             Ok(theirs) => {
                 // (The driver's limits are this computer's, noted as it's set.)
@@ -1648,7 +1819,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
             );
         }
     }
-    Ok(Imported { manifest, files: written, secrets: stored, before: before.map(|(p, _)| p), settings, notes })
+    Ok(Imported { manifest, files: written, secrets: stored, before, settings, notes })
 }
 
 /// A, B and C (unquoted).
@@ -1682,23 +1853,112 @@ fn write_atomic(dest: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     std::fs::rename(&tmp, dest)
 }
 
+fn missed(path: &Path) -> String {
+    olo_kit::tr!("Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.", path.display())
+}
+
+/// Every local file the import would replace or delete must be in the undo backup.
+fn verify_undo(roots: &[(&'static str, PathBuf)], targets: &[&Path], saved: &[FileEntry]) -> Result<(), String> {
+    let captured: std::collections::HashSet<_> = saved.iter().map(|f| Path::new(&f.path)).collect();
+    for &name in targets {
+        if captured.contains(name) {
+            continue;
+        }
+        if name == Path::new(GPUS) {
+            return Err(missed(Path::new(gpu_tuning::FILE)));
+        }
+        if let Some(path) = target(roots, name)
+            && !matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        {
+            return Err(missed(&path));
+        }
+    }
+    Ok(())
+}
+
+/// Publish the finished backup under its localized timestamped name,
+/// adding a number if another import already used it.
+fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cancel: &AtomicBool, targets: &[&Path], changes: &[Change<'_>]) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    use std::os::unix::fs::PermissionsExt;
+    let staging = tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(dir).map_err(|e| e.to_string())?;
+    let mut draft = tempfile::NamedTempFile::new_in(staging.path()).map_err(|e| e.to_string())?.into_temp_path();
+    let manifest = write_backup(roots, &draft, &Seal::Keyring, here, Include::Undo(targets, changes), &|_, _| {}, cancel)?;
+    let publish = || -> io::Result<PathBuf> {
+        std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(0o600))?;
+        let stamp = here.system.now().strftime("%Y-%m-%d %H.%M.%S").to_string();
+        let stem = olo_kit::tr!("Before import {}", stamp);
+        for n in 1..=u32::MAX {
+            let suffix = if n == 1 { String::new() } else { format!(" {n}") };
+            let path = dir.join(format!("{stem}{suffix}.{EXTENSION}"));
+            match draft.persist_noclobber(&path) {
+                Ok(()) => return Ok(path),
+                Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => draft = e.path,
+                Err(e) => return Err(e.error),
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
+    };
+    publish().map_err(|e| {
+        if let Some(seal) = &manifest.sealed {
+            let _ = here.keyring.delete(&backup_key_attrs(&seal.salt));
+        }
+        e.to_string()
+    })
+}
+
 /// Keep only the newest automatic backups (and the keys of those gone).
-fn prune(dir: &Path, keyring: &dyn Keyring) {
+fn prune(dir: &Path, keyring: &dyn Keyring, protected: &[Identity], input_salt: Option<&str>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     let mut all: Vec<(std::time::SystemTime, PathBuf)> = entries
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().ends_with(EXTENSION) || e.file_name().to_string_lossy().ends_with(OLD_EXTENSION))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| is_backup_name(&e.file_name().to_string_lossy()))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     all.sort();
-    let extra = all.len().saturating_sub(KEEP);
-    for (_, p) in all.into_iter().take(extra) {
-        if let Ok(Some(s)) = inspect(&p).map(|m| m.sealed)
-            && s.with == "keyring"
-        {
-            let _ = keyring.delete(&backup_key_attrs(&s.salt));
+    // Count active backups toward the five, but never remove one or its key.
+    let mut removed = std::collections::HashSet::new();
+    let mut extra = all.len().saturating_sub(KEEP);
+    for (_, p) in all {
+        if extra == 0 {
+            break;
         }
-        let _ = std::fs::remove_file(p);
+        let Ok(id) = Disk.identity(&p) else { continue };
+        if protected.contains(&id) {
+            continue;
+        }
+        let seal = inspect(&p).ok().and_then(|m| m.sealed);
+        if std::fs::remove_file(&p).is_ok() {
+            extra -= 1;
+            if let Some(s) = seal
+                && s.with == "keyring"
+            {
+                removed.insert(s.salt);
+            }
+        }
+    }
+    // A copy of a backup shares the same key. Check the remaining backups before deleting that key.
+    if removed.is_empty() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries {
+        let Ok(entry) = entry else { return };
+        let Ok(kind) = entry.file_type() else { return };
+        if !kind.is_file() {
+            continue;
+        }
+        let Ok(m) = inspect(&entry.path()) else { return };
+        if let Some(s) = m.sealed {
+            removed.remove(&s.salt);
+        }
+    }
+    if let Some(salt) = input_salt {
+        removed.remove(salt);
+    }
+    for salt in removed {
+        let _ = keyring.delete(&backup_key_attrs(&salt));
     }
 }
 
@@ -2411,7 +2671,14 @@ mod tests {
 
     /// A keyring of the test's own.
     #[derive(Default)]
-    struct Memory(Mutex<Items>, std::sync::atomic::AtomicBool);
+    struct Memory {
+        items: Mutex<Items>,
+        refuse_store: AtomicBool,
+        missing: Mutex<Option<(secrets::Kept, usize)>>,
+        unavailable: Mutex<Option<usize>>,
+        error_after_store: AtomicBool,
+        fail_readback: AtomicBool,
+    }
 
     fn key_of(attrs: &[(&str, &str)]) -> Vec<(String, String)> {
         let mut k: Vec<(String, String)> = attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
@@ -2421,20 +2688,50 @@ mod tests {
 
     impl Keyring for Memory {
         fn available(&self) -> bool {
+            let mut missed = self.unavailable.lock().unwrap();
+            if let Some(n) = missed.as_mut() {
+                if *n == 0 {
+                    *missed = None;
+                    return false;
+                }
+                *n -= 1;
+            }
             true
         }
         fn lookup(&self, attributes: &[(&str, &str)]) -> Result<Option<Vec<u8>>, String> {
-            Ok(self.0.lock().unwrap().get(&key_of(attributes)).map(|(_, v)| v.clone()))
+            let mut missed = self.missing.lock().unwrap();
+            if let Some((k, n)) = missed.as_mut()
+                && key_of(k.attributes) == key_of(attributes)
+            {
+                if *n == 0 {
+                    *missed = None;
+                    return Ok(None);
+                }
+                *n -= 1;
+            }
+            Ok(self.items.lock().unwrap().get(&key_of(attributes)).map(|(_, v)| v.clone()))
         }
-        fn store(&self, label: &str, attributes: &[(&str, &str)], secret: &[u8]) -> Result<(), String> {
-            if self.1.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        fn find(&self, attributes: &[(&str, &str)]) -> Result<Option<Vec<u8>>, String> {
+            if !self.available() {
+                return Err("there is no keyring".into());
+            }
+            self.lookup(attributes)
+        }
+        fn put_secret(&self, label: &str, attributes: &[(&str, &str)], _: Option<&[u8]>, secret: &[u8]) -> Result<(), String> {
+            if self.refuse_store.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 return Err("refused".into());
             }
-            self.0.lock().unwrap().insert(key_of(attributes), (label.into(), secret.to_vec()));
+            self.items.lock().unwrap().insert(key_of(attributes), (label.into(), secret.to_vec()));
+            if (attributes == secrets::POOL_KEY.attributes || attributes == secrets::GITHUB.attributes) && self.error_after_store.swap(false, Ordering::Relaxed) {
+                if self.fail_readback.swap(false, Ordering::Relaxed) {
+                    *self.unavailable.lock().unwrap() = Some(0);
+                }
+                return Err("refused".into());
+            }
             Ok(())
         }
         fn delete(&self, attributes: &[(&str, &str)]) -> Result<(), String> {
-            self.0.lock().unwrap().remove(&key_of(attributes));
+            self.items.lock().unwrap().remove(&key_of(attributes));
             Ok(())
         }
     }
@@ -2444,11 +2741,11 @@ mod tests {
             self.lookup(k.attributes).unwrap()
         }
         fn put(&self, k: secrets::Kept, v: &[u8]) {
-            self.store(k.label, k.attributes, v).unwrap();
+            self.put_secret(k.label, k.attributes, None, v).unwrap();
         }
         /// The next thing stored refused (the keyring locked as it's asked).
         fn refuse_store_once(&self) {
-            self.1.store(true, std::sync::atomic::Ordering::SeqCst);
+            self.refuse_store.store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -2462,7 +2759,10 @@ mod tests {
         fn lookup(&self, _: &[(&str, &str)]) -> Result<Option<Vec<u8>>, String> {
             Ok(None)
         }
-        fn store(&self, _: &str, _: &[(&str, &str)], _: &[u8]) -> Result<(), String> {
+        fn find(&self, _: &[(&str, &str)]) -> Result<Option<Vec<u8>>, String> {
+            Err("there is no keyring".into())
+        }
+        fn put_secret(&self, _: &str, _: &[(&str, &str)], _: Option<&[u8]>, _: &[u8]) -> Result<(), String> {
             Err("there is no keyring".into())
         }
         fn delete(&self, _: &[(&str, &str)]) -> Result<(), String> {
@@ -2480,8 +2780,11 @@ mod tests {
     struct NoSystem;
 
     impl System for NoSystem {
-        fn tuning(&self) -> Option<Vec<u8>> {
-            None
+        fn now(&self) -> jiff::Zoned {
+            "2026-12-17T14:30:12[UTC]".parse().unwrap()
+        }
+        fn tuning(&self) -> io::Result<Option<Vec<u8>>> {
+            Ok(None)
         }
         fn set_tuning(&self, _: &Tuning) -> Result<(), String> {
             Err("not here".into())
@@ -2493,8 +2796,8 @@ mod tests {
     struct Tuned(Mutex<Option<Vec<u8>>>, Mutex<Vec<Tuning>>);
 
     impl System for Tuned {
-        fn tuning(&self) -> Option<Vec<u8>> {
-            self.0.lock().unwrap().clone()
+        fn tuning(&self) -> io::Result<Option<Vec<u8>>> {
+            Ok(self.0.lock().unwrap().clone())
         }
         fn set_tuning(&self, tuning: &Tuning) -> Result<(), String> {
             *self.0.lock().unwrap() = Some(serde_json::to_vec(tuning).unwrap());
@@ -2568,7 +2871,7 @@ mod tests {
             let no = AtomicBool::new(false);
             olo_kit::clock::set_twenty_four_hour(true);
             let mut manifest = export(&roots, &file, &Seal::Keyring, &on(&memory, &here("/home/sam", "Blue")), &|_, _| {}, &no).unwrap();
-            let items = memory.0.lock().unwrap();
+            let items = memory.items.lock().unwrap();
             let label = &items.values().next().unwrap().0;
             assert!(label.contains(&manifest.created_text()), "{label}");
             manifest.created = "2026-11-14T15:21:00Z".into();
@@ -2794,6 +3097,530 @@ mod tests {
         assert!(import(&roots, &incoming, None, &here, &|_, _| {}, &no).is_err());
         assert_eq!(std::fs::read_link(link).unwrap(), key);
         assert!(!state.join("backups").exists());
+    }
+
+    #[test]
+    fn import_leaves_everything_alone_if_an_existing_target_cannot_be_saved_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let (base, source) = dirs("incomplete-source");
+        let no = AtomicBool::new(false);
+        let keys = Memory::default();
+        keys.put(secrets::PASSWORDS_KEY, b"incoming key");
+        let incoming = base.path().join("incoming.olo-backup");
+        let from = on(&keys, &here("/home/alice", "mac"));
+        write_atomic(&source[0].1.join("passwords.vault"), b"incoming vault", 0o600).unwrap();
+        write_atomic(&source[1].1.join("local/�.json"), b"incoming", 0o600).unwrap();
+        export(&source, &incoming, &words("pw"), &from, &|_, _| {}, &no).unwrap();
+
+        let open = base.path().join("open.olo-backup");
+        export(&source, &open, &Seal::Open, &from, &|_, _| {}, &no).unwrap();
+        for unreadable_folder in [false, true] {
+            let (_base, roots) = dirs("incomplete-local");
+            let vault = roots[0].1.join("passwords.vault");
+            let path = roots[1].1.join("local/�.json");
+            let local = Memory::default();
+            let to = on(&local, &here("/home/alice", "mac"));
+            write_atomic(&path, b"original", 0o600).unwrap();
+            if !unreadable_folder {
+                use std::os::unix::ffi::OsStrExt;
+                std::fs::write(path.with_file_name(std::ffi::OsStr::from_bytes(b"\xff.json")), b"other").unwrap();
+                local.put(secrets::PASSWORDS_KEY, b"local key");
+                write_atomic(&vault, b"local vault", 0o600).unwrap();
+            }
+            let (hidden, mode, restore) = if unreadable_folder { (path.parent().unwrap(), 0o300, 0o700) } else { (path.as_path(), 0o000, 0o600) };
+            std::fs::set_permissions(hidden, std::fs::Permissions::from_mode(mode)).unwrap();
+            let readable = if unreadable_folder { std::fs::read_dir(hidden).is_ok() } else { std::fs::read(hidden).is_ok() };
+            if readable {
+                std::fs::set_permissions(hidden, std::fs::Permissions::from_mode(restore)).unwrap();
+                continue;
+            }
+            let (file, password) = if unreadable_folder { (&open, None) } else { (&incoming, Some("pw")) };
+            let result = import(&roots, file, password, &to, &|_, _| {}, &no);
+            std::fs::set_permissions(hidden, std::fs::Permissions::from_mode(restore)).unwrap();
+            assert!(result.unwrap_err().contains(path.to_str().unwrap()));
+            assert_eq!(std::fs::read(&path).unwrap(), b"original");
+            if unreadable_folder {
+                assert!(!vault.exists());
+                assert!(local.items.lock().unwrap().is_empty());
+            } else {
+                assert_eq!(local.get(secrets::PASSWORDS_KEY).unwrap(), b"local key");
+                assert_eq!(std::fs::read(&vault).unwrap(), b"local vault");
+                assert_eq!(local.items.lock().unwrap().len(), 1);
+            }
+            let dir = backups_dir(&roots).unwrap();
+            assert!(!dir.exists() || std::fs::read_dir(dir).unwrap().next().is_none());
+        }
+    }
+
+    #[test]
+    fn an_omitted_pool_partner_must_be_saved_before_it_is_deleted() {
+        let (base, source) = dirs("partner-source");
+        let (_other, roots) = dirs("partner-target");
+        let no = AtomicBool::new(false);
+        let keys = Memory::default();
+        let here = on(&keys, &here("/home/alice", "mac"));
+        let incoming = base.path().join("incoming.olo-backup");
+        write_atomic(&source[0].1.join("pool.vault"), b"new", 0o600).unwrap();
+        write_atomic(&source[1].1.join("terminal.json"), b"new", 0o600).unwrap();
+        export(&source, &incoming, &Seal::Open, &here, &|_, _| {}, &no).unwrap();
+        let partner = roots[0].1.join("pool-later.vault");
+        write_atomic(&roots[0].1.join("pool.vault"), b"old", 0o600).unwrap();
+        std::fs::write(base.path().join("other"), b"held").unwrap();
+        std::os::unix::fs::symlink(base.path().join("other"), &partner).unwrap();
+        let error = import(&roots, &incoming, None, &here, &|_, _| {}, &no).unwrap_err();
+        assert!(error.contains(partner.to_str().unwrap()), "{error}");
+        assert_eq!(std::fs::read(roots[0].1.join("pool.vault")).unwrap(), b"old");
+        let mut only = Choice::all();
+        only.left_out.insert(app_of("config/pool.vault"));
+        import_only(&roots, &incoming, None, &here, &only, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(roots[1].1.join("terminal.json")).unwrap(), b"new");
+        assert!(partner.is_symlink());
+    }
+
+    #[test]
+    fn every_catalog_makes_an_undo_name_that_preferences_opens() {
+        crate::test_language::in_language("en", || {
+            for language in &olo_kit::words::LANGUAGES {
+                olo_kit::words::set(language.code);
+                let (base, roots) = dirs("localized");
+                let keys = Memory::default();
+                let here = on(&keys, &here("/home/alice", "mac"));
+                let undo = save_before(&roots, base.path(), &here, &AtomicBool::new(false), &[], &[]).unwrap();
+                assert_eq!(undo.extension().unwrap(), EXTENSION, "{}", undo.display());
+            }
+            let args = ["backup", "14.30.12。olo-backup", "14.30.12।olo-backup", "old.tabula-backup", "new.olo-backup"].map(String::from);
+            let (files, panels) = crate::files_and_panels(&args);
+            assert_eq!(files, args[1..].iter().collect::<Vec<_>>());
+            assert_eq!(panels, [&args[0]]);
+        });
+    }
+
+    #[test]
+    fn import_keeps_its_undo_backup_after_the_clock_moves_back() {
+        let (base, from) = dirs("clock-source");
+        let (_other, roots) = dirs("clock-destination");
+        let no = AtomicBool::new(false);
+        let source = Memory::default();
+        let local = Memory::default();
+        let there = on(&source, &here("/home/alice", "source"));
+        let here = on(&local, &here("/home/alice", "destination"));
+        let incoming = base.path().join("incoming.olo-backup");
+        let vault = roots[0].1.join("passwords.vault");
+        source.put(secrets::PASSWORDS_KEY, b"new key");
+        local.put(secrets::PASSWORDS_KEY, b"old key");
+        write_atomic(&from[0].1.join("passwords.vault"), b"new vault", 0o600).unwrap();
+        write_atomic(&vault, b"old vault", 0o600).unwrap();
+        export(&from, &incoming, &words("pw"), &there, &|_, _| {}, &no).unwrap();
+        let dir = backups_dir(&roots).unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        let future = std::time::SystemTime::now() + Duration::from_secs(86400);
+        for i in 0..KEEP {
+            let separator = ["。", "।", "."][i.min(2)];
+            let previous = dir.join(format!("old-{i}{separator}{EXTENSION}"));
+            export(&roots, &previous, &Seal::Keyring, &here, &|_, _| {}, &no).unwrap();
+            std::fs::File::open(&previous).unwrap().set_modified(future).unwrap();
+        }
+        let oldest = dir.join(format!("old-0。{EXTENSION}"));
+        let seal = inspect(&oldest).unwrap().sealed.unwrap();
+        let undo = import(&roots, &incoming, Some("pw"), &here, &|_, _| {}, &no).unwrap().before.unwrap();
+        assert_eq!(local.get(secrets::PASSWORDS_KEY).unwrap(), b"new key");
+        assert_eq!(std::fs::read(&vault).unwrap(), b"new vault");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), KEEP);
+        assert!(!oldest.exists());
+        assert!(local.lookup(&backup_key_attrs(&seal.salt)).unwrap().is_none());
+        import(&roots, &undo, None, &here, &|_, _| {}, &no).unwrap();
+        assert_eq!(local.get(secrets::PASSWORDS_KEY).unwrap(), b"old key");
+        assert_eq!(std::fs::read(&vault).unwrap(), b"old vault");
+    }
+
+    #[test]
+    fn older_backups_leave_the_login_keyring_and_its_wrapper_together() {
+        let (base, source) = dirs("keyring-source");
+        let keys = Memory::default();
+        let no = AtomicBool::new(false);
+        let me = on(&keys, &here("/home/alice", "here"));
+        keys.put(secrets::SECRETS_KEY, b"incoming key");
+        keys.put(secrets::GITHUB, b"sign-in");
+        write_atomic(&source[0].1.join("secrets.store"), b"incoming store", 0o600).unwrap();
+        write_atomic(&source[0].1.join("secrets.login"), b"incoming wrapper", 0o600).unwrap();
+        write_atomic(&source[1].1.join("terminal.json"), b"incoming", 0o600).unwrap();
+        let mut m = export(&source, &base.path().join("new.olo-backup"), &words("pw"), &me, &|_, _| {}, &no).unwrap();
+        assert_eq!(m.files.len(), 1);
+        assert_eq!(m.secrets, [secrets::GITHUB.what]);
+        m.sealed = None;
+        m.secrets.clear();
+        let old = base.path().join("old.olo-backup");
+        let mut archive = tar::Builder::new(zstd::Encoder::new(std::fs::File::create(&old).unwrap(), 1).unwrap());
+        for name in ["config/secrets.store", "config/secrets.login"] {
+            m.files.push(FileEntry { path: name.into(), size: 8 });
+        }
+        append(&mut archive, MANIFEST, &serde_json::to_vec(&m).unwrap(), 0o644).unwrap();
+        for f in &m.files {
+            append(&mut archive, &f.path, b"incoming", 0o600).unwrap();
+        }
+        archive.into_inner().unwrap().finish().unwrap();
+        let listed = inspect(&old).unwrap();
+        assert!(listed.omitted_login);
+        assert_eq!(listed.parts(), [("Terminal".into(), 1, 8)]);
+        for computer in ["here", "elsewhere"] {
+            let (_dest, roots) = dirs("keyring-destination");
+            let store = roots[0].1.join("secrets.store");
+            let wrapper = roots[0].1.join("secrets.login");
+            write_atomic(&store, b"local store", 0o600).unwrap();
+            write_atomic(&wrapper, b"local wrapper", 0o600).unwrap();
+            let local = Memory::default();
+            let imported = import(&roots, &old, None, &on(&local, &here("/home/alice", computer)), &|_, _| {}, &no).unwrap();
+            assert_eq!(imported.files, 1);
+            assert_eq!(std::fs::read(&store).unwrap(), b"local store");
+            assert_eq!(std::fs::read(&wrapper).unwrap(), b"local wrapper");
+            assert_eq!(std::fs::read(roots[1].1.join("terminal.json")).unwrap(), b"incoming");
+            if computer == "here" {
+                assert_eq!(imported.notes.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn undo_refuses_without_the_service_at_the_start() {
+        missing_key(None, Some(0));
+    }
+
+    #[test]
+    fn undo_refuses_without_the_service_at_capture() {
+        missing_key(None, Some(2));
+    }
+
+    #[test]
+    fn undo_refuses_a_missing_key_at_capture() {
+        missing_key(Some(secrets::PASSWORDS_KEY), None);
+        missing_key(Some(secrets::POOL_KEY), None);
+    }
+
+    fn missing_key(miss: Option<secrets::Kept>, unavailable: Option<usize>) {
+        let (base, source) = dirs("missing-key-source");
+        let no = AtomicBool::new(false);
+        let incoming = base.path().join("incoming.olo-backup");
+        let keys = Memory::default();
+        for &(name, key) in VAULTS {
+            keys.put(key, b"incoming key");
+            write_atomic(&target(&source, Path::new(name)).unwrap(), b"incoming vault", 0o600).unwrap();
+        }
+        export(&source, &incoming, &words("pw"), &on(&keys, &here("/home/source", "source")), &|_, _| {}, &no).unwrap();
+        let (_dest, roots) = dirs("missing-key-destination");
+        let local = Memory::default();
+        for &(name, key) in VAULTS {
+            local.put(key, b"local key");
+            write_atomic(&target(&roots, Path::new(name)).unwrap(), b"local vault", 0o600).unwrap();
+        }
+        let me = on(&local, &here("/home/local", "local"));
+        *local.missing.lock().unwrap() = miss.map(|k| (k, 1));
+        *local.unavailable.lock().unwrap() = unavailable;
+        let result = import(&roots, &incoming, Some("pw"), &me, &|_, _| {}, &no);
+        for &(name, key) in VAULTS {
+            assert_eq!(local.get(key).unwrap(), b"local key", "{name}");
+            assert_eq!(std::fs::read(target(&roots, Path::new(name)).unwrap()).unwrap(), b"local vault");
+        }
+        assert!(result.is_err());
+        assert_eq!(local.items.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn undo_an_import_cannot_prune_another_import() {
+        let (_base, roots) = dirs("busy");
+        let (base, source) = dirs("busy-source");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let first = base.path().join("first.olo-backup");
+        let second = base.path().join("second.olo-backup");
+        for (backup, value) in [(&first, b"one"), (&second, b"two")] {
+            write_atomic(&source[1].1.join("terminal.json"), value, 0o600).unwrap();
+            export(&source, backup, &Seal::Open, &me, &|_, _| {}, &no).unwrap();
+        }
+        let called = std::cell::Cell::new(false);
+        import(
+            &roots,
+            &first,
+            None,
+            &me,
+            &|_, _| {
+                called.set(true);
+                assert!(import(&roots, &second, None, &me, &|_, _| {}, &no).is_err());
+            },
+            &no,
+        )
+        .unwrap();
+        assert!(called.get());
+        assert_eq!(std::fs::read(roots[1].1.join("terminal.json")).unwrap(), b"one");
+    }
+
+    fn sealed_item(path: &Path, attrs: &[(&str, &str)]) {
+        let mut inner = tar::Builder::new(zstd::Encoder::new(Vec::new(), 1).unwrap());
+        let item = Secret { label: "Example".into(), attributes: attrs.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), secret: b64().encode(b"incoming") };
+        append(&mut inner, SECRETS, &serde_json::to_vec(&[item]).unwrap(), 0o600).unwrap();
+        append(&mut inner, "state/terminal.json", b"new", 0o600).unwrap();
+        let mut archive = tar::Builder::new(zstd::Encoder::new(std::fs::File::create(path).unwrap(), 1).unwrap());
+        let salt = random::<16>();
+        let key = passphrase_key("fixture", &salt, ARGON_M_KIB, ARGON_PASSES).unwrap();
+        let manifest = Manifest {
+            format: FORMAT.into(),
+            version: VERSION,
+            created: jiff::Timestamp::now().to_string(),
+            from: None,
+            files: vec![FileEntry { path: "state/terminal.json".into(), size: 3 }],
+            sealed: Some(Sealing { with: "passphrase".into(), salt: b64().encode(salt), m_kib: ARGON_M_KIB, passes: ARGON_PASSES }),
+            secrets: vec!["A secret".into()],
+            omitted_login: false,
+        };
+        append(&mut archive, MANIFEST, &serde_json::to_vec(&manifest).unwrap(), 0o644).unwrap();
+        append(&mut archive, SEALED, &seal(&key, &inner.into_inner().unwrap().finish().unwrap()), 0o600).unwrap();
+        archive.into_inner().unwrap().finish().unwrap();
+    }
+
+    #[test]
+    fn undo_leaves_an_unchecked_secret_alone() {
+        let (base, roots) = dirs("other-secret");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let input = base.path().join("input.olo-backup");
+        let attrs = &[("service", "example")];
+        sealed_item(&input, attrs);
+        let terminal = roots[1].1.join("terminal.json");
+        write_atomic(&terminal, b"old", 0o600).unwrap();
+        keys.put_secret("Example", attrs, None, b"original").unwrap();
+        let undo = import(&roots, &input, Some("fixture"), &me, &|_, _| {}, &no).unwrap().before.unwrap();
+        assert!(inspect(&undo).unwrap().parts().iter().any(|p| p.0 == "A secret"));
+        let mut choice = Choice::all();
+        choice.set("A secret", false);
+        import_only(&roots, &undo, None, &me, &choice, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(terminal).unwrap(), b"old");
+        assert_eq!(keys.lookup(attrs).unwrap().unwrap(), b"incoming");
+    }
+
+    #[test]
+    fn undo_rejects_ambiguous_secret_attributes_before_changing_files() {
+        let (base, roots) = dirs("bad-attributes");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let input = base.path().join("input.olo-backup");
+        for attrs in [
+            &[("a", "b"), ("a", "c")][..],
+            &[],
+            &[("xdg:schema", "extra")],
+            &[("application", "olo"), ("purpose", "backup-key"), ("backup", "fixture")],
+            &[("application", "olo"), ("purpose", "secrets-key"), ("extra", "value")],
+            &[("application", "tabula-pool"), ("purpose", "pool-key"), ("extra", "value")],
+        ] {
+            sealed_item(&input, attrs);
+            assert!(import(&roots, &input, Some("fixture"), &me, &|_, _| {}, &no).is_err(), "{attrs:?}");
+            assert!(keys.items.lock().unwrap().is_empty());
+            assert!(!roots[1].1.join("terminal.json").exists());
+        }
+    }
+
+    #[test]
+    fn undo_needs_a_local_pool_file_before_replacing_a_different_key() {
+        let (base, roots) = dirs("absent-pool");
+        let (_src, source) = dirs("incoming-pool");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let input = base.path().join("input.olo-backup");
+        keys.put(secrets::POOL_KEY, b"incoming");
+        write_atomic(&source[0].1.join("pool.vault"), b"incoming", 0o600).unwrap();
+        export(&source, &input, &words("pw"), &me, &|_, _| {}, &no).unwrap();
+        keys.put(secrets::POOL_KEY, b"local");
+        let file = roots[0].1.join("pool.vault");
+        let later = roots[0].1.join("pool-later.vault");
+        assert!(import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).is_err());
+        assert_eq!(keys.get(secrets::POOL_KEY).unwrap(), b"local");
+        assert!(!file.exists() && !later.exists());
+        write_atomic(&later, b"local sidecar", 0o600).unwrap();
+        let undo = import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).unwrap().before.unwrap();
+        assert!(file.exists() && !later.exists());
+        import(&roots, &undo, None, &me, &|_, _| {}, &no).unwrap();
+        assert!(!file.exists());
+        assert_eq!(std::fs::read(later).unwrap(), b"local sidecar");
+        assert_eq!(keys.get(secrets::POOL_KEY).unwrap(), b"local");
+    }
+
+    #[test]
+    fn undo_advises_retry_after_an_unverified_first_write() {
+        for k in [secrets::POOL_KEY, secrets::GITHUB] {
+            let (base, roots) = dirs("first-write");
+            let (_src, source) = dirs("first-write-source");
+            let incoming = Memory::default();
+            let no = AtomicBool::new(false);
+            let input = base.path().join("input.olo-backup");
+            let origin = here("/home/local", "local");
+            incoming.put(k, b"new key");
+            if k == secrets::POOL_KEY {
+                write_atomic(&source[0].1.join("pool.vault"), b"new vault", 0o600).unwrap();
+            }
+            export(&source, &input, &words("pw"), &on(&incoming, &origin), &|_, _| {}, &no).unwrap();
+            let keys = Memory::default();
+            let me = on(&keys, &origin);
+            keys.error_after_store.store(true, Ordering::Relaxed);
+            keys.fail_readback.store(true, Ordering::Relaxed);
+            let first = import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no);
+            let advice = if k == secrets::POOL_KEY {
+                assert!(!roots[0].1.join("pool.vault").exists());
+                first.unwrap_err()
+            } else {
+                first.unwrap().notes.join(" ")
+            };
+            assert!(advice.contains("again") && !advice.contains(".olo-backup"), "{advice}");
+            let retry = import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).unwrap();
+            assert_eq!(retry.secrets, 1);
+            assert_eq!(keys.get(k).unwrap(), b"new key");
+            if k == secrets::POOL_KEY {
+                assert_eq!(std::fs::read(roots[0].1.join("pool.vault")).unwrap(), b"new vault");
+            }
+        }
+    }
+
+    #[test]
+    fn undo_is_named_when_the_pool_key_cannot_be_checked_after_a_write() {
+        let (base, roots) = dirs("uncertain");
+        let (_src, source) = dirs("uncertain-source");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let input = base.path().join("input.olo-backup");
+        keys.put(secrets::POOL_KEY, b"new key");
+        write_atomic(&source[0].1.join("pool.vault"), b"new vault", 0o600).unwrap();
+        export(&source, &input, &words("pw"), &me, &|_, _| {}, &no).unwrap();
+        keys.put(secrets::POOL_KEY, b"old key");
+        let file = roots[0].1.join("pool.vault");
+        write_atomic(&file, b"old vault", 0o600).unwrap();
+        keys.error_after_store.store(true, Ordering::Relaxed);
+        keys.fail_readback.store(true, Ordering::Relaxed);
+        let error = import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).unwrap_err();
+        let undo = std::fs::read_dir(backups_dir(&roots).unwrap()).unwrap().next().unwrap().unwrap().path();
+        assert!(error.contains(undo.to_str().unwrap()), "{error}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"old vault");
+        import(&roots, &undo, None, &me, &|_, _| {}, &no).unwrap();
+        assert_eq!(keys.get(secrets::POOL_KEY).unwrap(), b"old key");
+    }
+
+    #[test]
+    fn undo_installing_a_key_then_reporting_an_error_keeps_the_pair_usable() {
+        let (_base, roots) = dirs("reported");
+        let (base, source) = dirs("reported-source");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let input = base.path().join("input.olo-backup");
+        keys.put(secrets::POOL_KEY, b"new key");
+        write_atomic(&source[0].1.join("pool.vault"), b"new vault", 0o600).unwrap();
+        export(&source, &input, &words("pw"), &me, &|_, _| {}, &no).unwrap();
+        keys.put(secrets::POOL_KEY, b"old key");
+        let file = roots[0].1.join("pool.vault");
+        write_atomic(&file, b"old vault", 0o600).unwrap();
+        keys.error_after_store.store(true, Ordering::Relaxed);
+        let undo = import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).unwrap().before.unwrap();
+        assert_eq!(keys.get(secrets::POOL_KEY).unwrap(), b"new key");
+        assert_eq!(std::fs::read(&file).unwrap(), b"new vault");
+        import(&roots, &undo, None, &me, &|_, _| {}, &no).unwrap();
+        assert_eq!(keys.get(secrets::POOL_KEY).unwrap(), b"old key");
+        assert_eq!(std::fs::read(&file).unwrap(), b"old vault");
+    }
+
+    #[test]
+    fn undo_a_failed_import_keeps_its_source_for_retry() {
+        retry(false);
+    }
+
+    #[test]
+    fn undo_a_failed_import_keeps_an_external_copys_key_for_retry() {
+        retry(true);
+    }
+
+    fn retry(external: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let (_base, roots) = dirs("retry");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let dir = backups_dir(&roots).unwrap();
+        let file = roots[1].1.join("local/terminal.json");
+        write_atomic(&file, b"earlier", 0o600).unwrap();
+        let input = save_before(&roots, &dir, &me, &no, &[], &[]).unwrap();
+        std::fs::File::open(&input).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        write_atomic(&file, b"current", 0o600).unwrap();
+        for _ in 1..KEEP {
+            save_before(&roots, &dir, &me, &no, &[], &[]).unwrap();
+        }
+        let input = if external {
+            let path = _base.path().join("copy");
+            std::fs::copy(input, &path).unwrap();
+            path
+        } else {
+            input
+        };
+        let parent = file.parent().unwrap();
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let can_write = std::fs::File::create(parent.join("probe")).is_ok();
+        let result = import(&roots, &input, None, &me, &|_, _| {}, &no);
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if can_write {
+            return;
+        }
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"current");
+        import(&roots, &input, None, &me, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"earlier");
+    }
+
+    #[test]
+    fn undo_pruning_a_copy_keeps_the_key_of_the_other_backup() {
+        let (_base, roots) = dirs("copied");
+        let dir = backups_dir(&roots).unwrap();
+        let keys = Memory::default();
+        let here = on(&keys, &here("/home/alice", "mac"));
+        let no = AtomicBool::new(false);
+        let target = roots[1].1.join("terminal.json");
+        write_atomic(&target, b"before", 0o600).unwrap();
+        let undo = save_before(&roots, &dir, &here, &no, &[], &[]).unwrap();
+        let copy = dir.join("copy.olo-backup");
+        let retained = dir.join("saved copy");
+        std::fs::rename(&undo, &retained).unwrap();
+        std::fs::copy(&retained, &copy).unwrap();
+        std::fs::File::open(&copy).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        for n in 0..KEEP {
+            export(&roots, &dir.join(format!("{n}.olo-backup")), &Seal::Keyring, &here, &|_, _| {}, &no).unwrap();
+        }
+        write_atomic(&target, b"after", 0o600).unwrap();
+        prune(&dir, &keys, &[], None);
+        assert!(!copy.exists());
+        import(&roots, &retained, None, &here, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), b"before");
+    }
+
+    #[test]
+    fn two_imports_in_one_second_keep_both_undo_backups() {
+        let (base, source) = dirs("one-second-source");
+        let (_base, roots) = dirs("one-second-target");
+        let no = AtomicBool::new(false);
+        let keys = Memory::default();
+        let here = on(&keys, &here("/home/alice", "mac"));
+        let incoming = base.path().join("incoming.olo-backup");
+        write_atomic(&source[0].1.join("terminal.json"), b"new", 0o600).unwrap();
+        export(&source, &incoming, &Seal::Open, &here, &|_, _| {}, &no).unwrap();
+        let local = roots[0].1.join("terminal.json");
+        let run = |bytes: &[u8]| {
+            write_atomic(&local, bytes, 0o600).unwrap();
+            import(&roots, &incoming, None, &here, &|_, _| {}, &no).unwrap().before.unwrap()
+        };
+        let first = run(b"first");
+        let second = run(b"second");
+        assert_eq!(second.file_stem().unwrap().to_string_lossy(), format!("{} 2", first.file_stem().unwrap().to_string_lossy()));
+        for (path, expected) in [(first, "first"), (second, "second")] {
+            import(&roots, &path, None, &here, &|_, _| {}, &no).unwrap();
+            assert_eq!(std::fs::read_to_string(&local).unwrap(), expected);
+        }
     }
 
     #[test]
@@ -3116,13 +3943,10 @@ mod tests {
         write_atomic(&other[0].1.join("pool.vault"), b"pool, key Q", 0o600).unwrap();
         let b = Memory::default();
         b.put(secrets::POOL_KEY, b"key Q");
-        // (No keyring to seal the settings before in: saved open, the
-        // secrets here not saved first, so none is replaced.)
         b.refuse_store_once();
-        let i = import(&other, &sealed, Some("pw"), &on(&b, &here("/home/x", "other")), &|_, _| {}, &no).unwrap();
+        assert!(import(&other, &sealed, Some("pw"), &on(&b, &here("/home/x", "other")), &|_, _| {}, &no).is_err());
         assert_eq!(std::fs::read(other[0].1.join("pool.vault")).unwrap(), b"pool, key Q", "the vault put back without its key");
         assert_eq!(b.get(secrets::POOL_KEY).unwrap(), b"key Q");
-        assert!(i.notes.iter().any(|n| n.starts_with("Token Pool: left as it is here")), "{:?}", i.notes);
     }
 
     /// An open backup has no keys: on another computer it leaves the
@@ -3145,8 +3969,8 @@ mod tests {
         assert!(i.notes.iter().any(|n| n.starts_with("Passwords: left as it is")), "{:?}", i.notes);
     }
 
-    /// With no keyring, what was there is saved open, and the keyring's
-    /// secrets (none to read) aren't replaced.
+    /// Without a keyring, an undo backup can still save ordinary files,
+    /// but an import that needs to store a key is refused.
     #[test]
     fn without_a_keyring() {
         let (base, roots) = dirs("nokeyring");
@@ -3158,17 +3982,14 @@ mod tests {
         export(&roots, &file, &Seal::Open, &on(&None_, &me), &|_, _| {}, &no).unwrap();
         let i = import(&roots, &file, None, &on(&None_, &me), &|_, _| {}, &no).unwrap();
         assert!(inspect(i.before.as_ref().unwrap()).unwrap().sealed.is_none());
-        // A sealed one from another computer: its files, not its
-        // secrets, and so not the vault they'd open.
         let k = Memory::default();
         k.put(secrets::PASSWORDS_KEY, b"key A");
         write_atomic(&roots[0].1.join("passwords.vault"), b"vault A", 0o600).unwrap();
         let sealed = base.path().join("s.olo-backup");
         export(&roots, &sealed, &words("pw"), &on(&k, &me), &|_, _| {}, &no).unwrap();
         write_atomic(&roots[0].1.join("passwords.vault"), b"vault here", 0o600).unwrap();
-        let i = import(&roots, &sealed, Some("pw"), &on(&None_, &here("/home/x", "other")), &|_, _| {}, &no).unwrap();
+        assert!(import(&roots, &sealed, Some("pw"), &on(&None_, &here("/home/x", "other")), &|_, _| {}, &no).is_err());
         assert_eq!(std::fs::read(roots[0].1.join("passwords.vault")).unwrap(), b"vault here");
-        assert!(i.notes.iter().any(|n| n.contains("no login keyring")), "{:?}", i.notes);
         assert!(export(&roots, &base.path().join("k.olo-backup"), &Seal::Keyring, &on(&None_, &me), &|_, _| {}, &no).is_err());
     }
 
@@ -3293,7 +4114,7 @@ mod tests {
         let names: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
         // Its apps' files, and what goes only in a sealed backup
         // (DiskBackup's key and its Google sign-in among them).
-        assert_eq!(names, ["DiskBackup", "GitHub", "Passwords", "Programs’ Secrets", "Telegram", "Terminal", "Token Pool", WIFI_PART]);
+        assert_eq!(names, ["DiskBackup", "GitHub", "Passwords", "Telegram", "Terminal", "Token Pool", WIFI_PART]);
         assert_eq!(parts.iter().find(|p| p.0 == "Terminal").map(|p| (p.1, p.2)), Some((1, 2)));
     }
 
@@ -3358,6 +4179,32 @@ mod tests {
         assert_eq!(app_of("state/notifications/history.json"), "Notifications");
         assert_eq!(app_of("config/deskcalc.json"), "DeskCalc");
         assert_eq!(app_of("config/some-thing.json"), "Some thing");
+    }
+
+    #[test]
+    fn power_alone_can_be_undone_without_any_local_settings() {
+        let (base, source) = dirs("power-only");
+        let (_other, roots) = dirs("power-local");
+        let no = AtomicBool::new(false);
+        let keys = Memory::default();
+        let mut incoming = Tuning::default();
+        incoming.plan.chosen.insert("balanced/0000:01:00.0".into(), "cooler".into());
+        let mut previous = incoming.clone();
+        previous.plan.chosen.insert("balanced/0000:01:00.0".into(), "fastest".into());
+        let system = Tuned::default();
+        let here = Here { system: &system, keyring: &keys, networks: &NoNets, origin: here("/home/ben", "thinkpad") };
+        let file = base.path().join("power.olo-backup");
+        *system.0.lock().unwrap() = Some(serde_json::to_vec(&incoming).unwrap());
+        export(&source, &file, &Seal::Open, &here, &|_, _| {}, &no).unwrap();
+        *system.0.lock().unwrap() = Some(serde_json::to_vec(&previous).unwrap());
+        let changed = import(&roots, &file, None, &here, &|_, _| {}, &no).unwrap();
+        assert_eq!(system.1.lock().unwrap().as_slice(), [incoming]);
+        import(&roots, &changed.before.unwrap(), None, &here, &|_, _| {}, &no).unwrap();
+        assert_eq!(system.1.lock().unwrap().last(), Some(&previous));
+        *system.0.lock().unwrap() = Some(b"{".to_vec());
+        let err = import(&roots, &file, None, &here, &|_, _| {}, &no).unwrap_err();
+        assert!(err.contains(gpu_tuning::FILE));
+        assert_eq!(system.0.lock().unwrap().as_deref(), Some(b"{".as_slice()));
     }
 
     /// The GPUs' tuning, kept by root outside the settings' folders, goes

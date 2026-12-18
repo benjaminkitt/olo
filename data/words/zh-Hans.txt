@@ -2605,8 +2605,8 @@ Because
 Before
 修改前
 
-Before import {}.{}
-导入前 {}。{}
+Before import {}
+导入前 {}
 
 Before the first action.
 第一项操作之前。
@@ -35148,3 +35148,24 @@ The site list couldn’t be written to disk. The site stays as it was.
 
 The site list couldn’t be written to disk. The site stays in the list.
 无法将网站列表写入磁盘。该网站仍留在列表中。
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+备份无法先保存“{}”的副本。由于无法撤销此次导入，未作任何更改。
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+登录密钥环：未导入此备份中属于密钥环本身的文件，因此这台电脑的登录密钥环保持不变。使用密码加密的备份仍会通过密钥环导入 Olo 自身的密码和登录信息。
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}：备份无法先从登录密钥环保存副本。由于无法撤销此次导入，未作任何更改。
+
+Another import is already running. Wait for it to finish, then try again.
+另一个导入正在运行。请等待其完成后再重试。
+
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+Token Pool：本地缺少相关文件时，备份无法撤销替换此计算机密钥的操作。未作任何更改。请先恢复本地文件，或取消勾选 Token Pool。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}：写入登录密钥环失败，且备份无法确认该值是否已更改。请导入“{}”以恢复原有内容。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}：写入登录密钥环失败，且备份无法确认该值是否已保存。请在登录密钥环响应后重新导入备份。

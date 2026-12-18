@@ -2618,8 +2618,8 @@ Reden
 Before
 Voor
 
-Before import {}.{}
-Voor de import {}.{}
+Before import {}
+Voor de import {}
 
 Before the first action.
 Vóór de eerste actie.
@@ -35448,3 +35448,24 @@ De sitelijst kon niet naar schijf worden geschreven. De site blijft ongewijzigd.
 
 The site list couldn’t be written to disk. The site stays in the list.
 De sitelijst kon niet naar schijf worden geschreven. De site blijft in de lijst.
+
+Backup couldn’t save a copy of “{}” first. Nothing was changed, since the import couldn’t be undone.
+Back-up kon niet eerst een kopie van ‘{}’ opslaan. Er is niets gewijzigd, omdat de import niet ongedaan kon worden gemaakt.
+
+Login keyring: its own files in this backup weren’t imported, so this computer’s login keyring stays as it is. Backups sealed with a password still import Olo’s own passwords and sign-ins through the keyring.
+Aanmeldsleutelbos: de eigen bestanden ervan uit deze back-up zijn niet geïmporteerd, dus de aanmeldsleutelbos van deze computer blijft ongewijzigd. Back-ups met wachtwoordbeveiliging blijven Olo’s eigen wachtwoorden en logins via de sleutelbos importeren.
+
+{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
+{}: Back-up kon niet eerst een kopie uit de aanmeldsleutelbos opslaan. Er is niets gewijzigd, omdat de import niet ongedaan kon worden gemaakt.
+
+Another import is already running. Wait for it to finish, then try again.
+Er is al een andere import bezig. Wacht tot die klaar is en probeer het dan opnieuw.
+
+Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
+Token Pool: Back-up kan het vervangen van de sleutel van deze computer niet ongedaan maken zonder ten minste één lokaal bestand ervan hier. Er is niets gewijzigd. Zet eerst de lokale bestanden terug of laat Token Pool uitgevinkt.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
+{}: schrijven naar de aanmeldsleutelbos is mislukt en Back-up kon niet controleren of de waarde is gewijzigd. Importeer ‘{}’ om terug te zetten wat er eerder stond.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
+{}: schrijven naar de aanmeldsleutelbos is mislukt en Back-up kon niet controleren of de waarde is opgeslagen. Importeer de back-up opnieuw zodra de aanmeldsleutelbos reageert.
