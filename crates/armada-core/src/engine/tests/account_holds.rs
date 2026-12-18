@@ -1,4 +1,5 @@
 use super::*;
+use olo_armada_proto::AgyLoginState;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::os::unix::net::UnixListener;
@@ -189,7 +190,13 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
     eng.agy_auth.override_cli(agy, waiting);
     let original = home.join(".gemini/antigravity-cli/antigravity-oauth-token");
     std::fs::create_dir_all(original.parent().unwrap()).unwrap();
-    std::fs::write(&original, "sam").unwrap();
+    // (The host already holds the very sign-in the stand-in will write, so only the hold's
+    // refusal can keep the late sign-in from reading as installed. An install renames a new
+    // file into place, so the same bytes in another file would still show it.)
+    let signed_in = r#"{"token":{"access_token":"fake"},"auth_method":"consumer"}"#;
+    std::fs::write(&original, signed_in).unwrap();
+    let held = || std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&original).unwrap());
+    let first = held();
     for submit in [false, true] {
         *answer.lock().unwrap() = row(json!({"claude":"managed"}));
         let login = eng.agy_auth.start_login_for(agy).unwrap();
@@ -203,10 +210,10 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
         } else {
             let staging = root.join(format!("state/provider-signin-agy-{id}")).join(".gemini/antigravity-cli");
             std::fs::create_dir_all(&staging).unwrap();
-            std::fs::write(staging.join("antigravity-oauth-token"), r#"{"token":{"access_token":"fake"}}"#).unwrap();
+            std::fs::write(staging.join("antigravity-oauth-token"), signed_in).unwrap();
         }
         until("the old sign-in ended", HANG_GUARD_SECS, &|| matches!(state(), AgyLoginState::Cancelled | AgyLoginState::Failed | AgyLoginState::Completed));
-        assert!(std::fs::read_to_string(&original).unwrap() == "sam", "a late sign-in replaced the host account");
+        assert!(std::fs::read_to_string(&original).unwrap() == signed_in && held() == first, "a late sign-in replaced the host account");
         assert_ne!(state(), AgyLoginState::Completed);
     }
     *answer.lock().unwrap() = json!({"version":3, "account_pool_revision":1});

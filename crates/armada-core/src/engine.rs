@@ -11,7 +11,7 @@ use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use olo_armada_proto::{
-    AgentManifest, AgentState, AgentView, AgyLoginState, ArmadaEvent, CallerContext, CliKind, DaemonStatus, DeliveryStatus, ENV_AGENT, ENV_SESSION, ENV_SOCK, ENV_TREE, EventKind, InboxItem,
+    AgentManifest, AgentState, AgentView, ArmadaEvent, CallerContext, CliKind, DaemonStatus, DeliveryStatus, ENV_AGENT, ENV_SESSION, ENV_SOCK, ENV_TREE, EventKind, InboxItem,
     MessageEnvelope, PROTOCOL_VERSION, PoolStatus, ProviderConfigInfo, Request, ResponseData, RpcEnvelope, RpcReply, ScreenFillDestination, SendReceipt, ServerPush, SessionLineage, TargetSelector,
     VaultItemDetail, VaultSecretValue, VaultSnapshot, VerbResult, WaitState, new_id, now_ms,
 };
@@ -405,8 +405,6 @@ pub struct ArmadaEngine {
     people: presence::People,
     /// Per-provider last launch timestamp (for per-provider start staggering).
     last_provider_start: Mutex<HashMap<String, Instant>>,
-    /// Login IDs whose completion has already triggered a seamless rolling restart.
-    restarted_logins: Mutex<HashSet<String>>,
     /// Agents deferred for restart until their current turn reaches `Idle` (never kill mid-turn!).
     pending_restarts: Mutex<HashMap<(String, String), (String, CallerContext)>>,
     /// The agents whose run is being started or ended now, by what, and who waits for it
@@ -1373,7 +1371,6 @@ impl ArmadaEngine {
             ports: ports::Ports::default(),
             people,
             last_provider_start: Mutex::new(HashMap::new()),
-            restarted_logins: Mutex::new(HashSet::new()),
             pending_restarts: Mutex::new(HashMap::new()),
             runs_held: Mutex::new(HashMap::new()),
             runs_freed: olo_sync::Condvar::new(),
@@ -6117,7 +6114,7 @@ impl ArmadaEngine {
 
             Request::ProviderLoginStart { cli } => {
                 self.require_lead_or_operator(None, caller, "provider_login_start")?;
-                let sess = self.agy_auth.start_login_for(cli).map_err(|e| ("provider_auth_error".into(), e))?;
+                let sess = self.agy_auth.start_login_as(cli, caller.clone()).map_err(|e| ("provider_auth_error".into(), e))?;
                 let _ = self.db.record_audit(caller.user.as_ref(), "provider_login_start", cli.as_str(), serde_json::json!({ "login_id": sess.login_id }));
                 Ok(ResponseData::AgyLoginSession(sess))
             }
@@ -6126,14 +6123,13 @@ impl ArmadaEngine {
 
             Request::AgyLoginStart => {
                 self.require_lead_or_operator(None, caller, "agy_login_start")?;
-                let sess = self.agy_auth.start_login().map_err(|e| ("agy_auth_error".into(), e))?;
+                let sess = self.agy_auth.start_login_as(CliKind::Antigravity, caller.clone()).map_err(|e| ("agy_auth_error".into(), e))?;
                 let _ = self.db.record_audit(caller.user.as_ref(), "agy_login_start", &sess.login_id, serde_json::Value::Null);
                 Ok(ResponseData::AgyLoginSession(sess))
             }
 
             Request::AgyLoginPoll { login_id } => {
                 let sess = self.agy_auth.poll_login(&login_id).map_err(|e| ("agy_auth_error".into(), e))?;
-                self.maybe_restart_after_login(&sess, caller.clone());
                 Ok(ResponseData::AgyLoginSession(sess))
             }
 
@@ -6141,7 +6137,6 @@ impl ArmadaEngine {
                 self.require_lead_or_operator(None, caller, "agy_login_submit_code")?;
                 let sess = self.agy_auth.submit_code(&login_id, &code).map_err(|e| ("agy_auth_error".into(), e))?;
                 let _ = self.db.record_audit(caller.user.as_ref(), "agy_login_submit_code", &login_id, serde_json::json!({ "state": sess.state, "email": sess.email }));
-                self.maybe_restart_after_login(&sess, caller.clone());
                 Ok(ResponseData::AgyLoginSession(sess))
             }
 
@@ -9188,16 +9183,10 @@ impl ArmadaEngine {
         }
     }
 
-    fn maybe_restart_after_login(&self, sess: &olo_armada_proto::AgyLoginSession, caller: CallerContext) {
-        if sess.state != AgyLoginState::Completed {
-            return;
-        }
-        let mut seen = self.restarted_logins.lock().unwrap();
-        if !seen.insert(sess.login_id.clone()) {
-            return;
-        }
-        drop(seen);
-        let cli = sess.cli.unwrap_or(CliKind::Antigravity);
+    /// Restarts `cli`'s live agents after a direct sign-in installed its account, for
+    /// `caller`, who started that sign-in. The sign-in's install calls it, once, and nothing
+    /// else does.
+    pub(crate) fn restart_after_sign_in(&self, cli: CliKind, caller: CallerContext) {
         if self.admit_program(cli).is_err() {
             return;
         }

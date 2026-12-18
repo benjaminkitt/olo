@@ -8012,6 +8012,35 @@ above is of the days before). What met:
   hand cursor, not an arrow — do not misread it in screenshots as web
   `PointingHand` (`FollowLink`), which is only requested over actual links.
 
+**Antigravity (`agy` 1.6.0) sign-in files and line-mode sign-in** (2026-12-18):
+- `agy` 1.6.0 keeps a sign-in in one of two files in `~/.gemini/antigravity-cli/`.
+  It reads `antigravity-oauth-token-unified` while
+  `~/.gemini/antigravity-unified-session` exists, and `antigravity-oauth-token`
+  while it does not, never both. It tests the marker with a plain `stat`, which
+  follows a link. Both files hold the same `StoredToken` JSON, and the file
+  reader accepts only `auth_method` `"consumer"`. Any other value, or none,
+  gives "unrecognized saved credential format".
+- `agy login --no-browser` prints the link on one line, then "Paste the
+  authorization code (or full callback URL) and press Enter:". Under a PTY it
+  reads the code whole (216 characters tried) and exits 0 when signed in, or 1
+  with one `Error: …` line. Google out of reach gives `Error: token exchange
+  failed: Post "https://oauth2.googleapis.com/token": …` (and a log line with
+  "network error"); a refused code gives `oauth2: "invalid_grant"`. An
+  account with more than one plan gets "Select a plan:" and "Enter plan number
+  (1-N, or q to cancel): " first; agy may already have saved a token by then.
+  `agy login --status` exits 0 when signed in.
+- `agy login --help` prints to stderr. In a fresh home, `--help` and `login
+  --status` write nothing, and `login --no-browser` writes nothing while it
+  waits for the code. It saves the token once the code is accepted, which
+  can come before the plan list, as above. The full-screen `agy` writes its
+  settings, logs, caches and conversations into `$HOME/.gemini` (folders
+  0755, most files 0644).
+- To probe `agy` safely, give it a home of its own under your temporary
+  folder, `DBUS_SESSION_BUS_ADDRESS` at a socket that isn't there, made-up
+  codes and tokens, and `https_proxy` at a closed port such as
+  `http://127.0.0.1:9`, so nothing reaches Google. `strace -f -e
+  trace=openat,newfstatat` shows which token file it reads.
+
 **Antigravity (`agy` 1.5.18) keyring, sign-in isolation & `jato` target binaries** (2026-11-28):
 - `agy` 1.5.18 stores its OAuth sign-in in the login keyring (`service=gemini`,
   `username=antigravity`, the same `StoredToken` JSON as its file) and reads

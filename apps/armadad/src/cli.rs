@@ -5,10 +5,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use olo_armada_proto::{
-    AgentManifest, AgentState, AgyLoginState, AuthLevel, BoardSection, CallerContext, CliKind, DEFAULT_HOST_USER, ENV_AGENT, ENV_SESSION, ENV_TREE, Effort, MessageEnvelope, Request, ResponseData,
+    AgentManifest, AgentState, AgyLoginSession, AgyLoginState, AuthLevel, BoardSection, CallerContext, CliKind, DEFAULT_HOST_USER, ENV_AGENT, ENV_SESSION, ENV_TREE, Effort, MessageEnvelope, Request, ResponseData,
     RpcEnvelope, RpcReply, ScreenFillDestination, TargetSelector, TreeManifest, UserIdentity, VaultFieldPayload, WaitState, new_id, now_ms,
 };
 use olo_armada_proto::activity::{ActivityKind, ActivitySort, ActivitySortBy, ActivityState};
@@ -3576,6 +3576,9 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             if let Some(ref detail) = s.detail {
                 println!("  {detail}");
             }
+            if let Some(ref warning) = s.warning {
+                println!("  warning: {warning}");
+            }
             if let Some(ref err) = s.error {
                 println!("  error: {err}");
             }
@@ -3783,7 +3786,7 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
     };
     let rpc = |id: u64, request: Request| unix_rpc(&sock, &RpcEnvelope { id, caller: caller.clone(), request });
 
-    let mut sess = match rpc(1, Request::ProviderLoginStart { cli }) {
+    let sess = match rpc(1, Request::ProviderLoginStart { cli }) {
         Ok(r) if r.ok => match r.data {
             Some(ResponseData::AgyLoginSession(s)) => s,
             _ => {
@@ -3801,18 +3804,20 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
         }
     };
 
-    let mut seq = 2u64;
-    for _ in 0..40 {
-        if sess.auth_url.is_some() || matches!(sess.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) {
-            break;
+    let mut seq = 1u64;
+    // (On until the daemon has the link, and for Codex its device code too, or the sign-in
+    // has ended.)
+    let starting = |s: &AgyLoginSession| s.error.is_none() && (s.state == AgyLoginState::Starting || (cli == CliKind::Codex && s.state == AgyLoginState::AwaitingCode && s.device_code.is_none()));
+    let sess = match follow_login(&rpc, &mut seq, sess, starting, LOGIN_ASK_EVERY) {
+        Ok(sess) => sess,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
         }
-        std::thread::sleep(std::time::Duration::from_millis(250));
-        if let Ok(r) = rpc(seq, Request::AgyLoginPoll { login_id: sess.login_id.clone() })
-            && let Some(ResponseData::AgyLoginSession(s)) = r.data
-        {
-            sess = s;
-        }
-        seq += 1;
+    };
+    // (A sign-in that has already ended, or has an error, asks nothing more of the person.)
+    if matches!(sess.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) || sess.error.is_some() {
+        return signed_in(cli, sess);
     }
 
     let Some(ref url) = sess.auth_url else {
@@ -3823,56 +3828,57 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
     println!("\nOpen this URL in your browser to sign in to {}:\n\n  {url}\n", cli.as_str());
     if let Some(ref dc) = sess.device_code {
         println!("Enter this one-time code in your browser:  {dc}\nWaiting for approval…");
-        for _ in 0..240 {
-            if matches!(sess.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) {
-                break;
+        let approving = |s: &AgyLoginSession| !matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) && s.error.is_none();
+        return match follow_login(&rpc, &mut seq, sess, approving, Duration::from_secs(1)) {
+            Ok(s) => signed_in(cli, s),
+            Err(e) => {
+                eprintln!("error: {e}");
+                1
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            seq += 1;
-            if let Ok(pr) = rpc(seq, Request::AgyLoginPoll { login_id: sess.login_id.clone() })
-                && let Some(ResponseData::AgyLoginSession(next)) = pr.data
-            {
-                sess = next;
-            }
-        }
-        if sess.state == AgyLoginState::Completed {
-            println!("Signed in as {} (live {} agents restarting seamlessly with verified resume).", sess.email.as_deref().unwrap_or("authenticated"), cli.as_str());
-            return 0;
-        }
-        eprintln!("error: {}", sess.error.or(sess.detail).unwrap_or_else(|| "sign-in failed".into()));
-        return 1;
+        };
     }
 
     print!("Paste the authorization code and press Enter (empty to cancel): ");
     let _ = io::stdout().flush();
     let mut code = String::new();
+    seq += 1;
     if io::stdin().read_line(&mut code).is_err() || code.trim().is_empty() {
-        let _ = rpc(seq, Request::AgyLoginCancel { login_id: sess.login_id });
-        println!("Cancelled. Existing account unchanged.");
-        return 1;
+        // (The provider can finish while the prompt waits, so the cancel's answer says how the
+        // sign-in ended. Only a cancelled one left the account as it was.)
+        return match rpc(seq, Request::AgyLoginCancel { login_id: sess.login_id }) {
+            Ok(r) if r.ok => match r.data {
+                Some(ResponseData::AgyLoginSession(s)) if s.state == AgyLoginState::Cancelled => {
+                    println!("Cancelled. Existing account unchanged.");
+                    1
+                }
+                Some(ResponseData::AgyLoginSession(s)) => signed_in(cli, s),
+                _ => {
+                    eprintln!("error: unexpected response from olo-armadad");
+                    1
+                }
+            },
+            Ok(r) => {
+                eprintln!("error: {}", r.error.unwrap_or_else(|| "unexpected response from olo-armadad".into()));
+                1
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                1
+            }
+        };
     }
 
     match rpc(seq, Request::AgyLoginSubmitCode { login_id: sess.login_id.clone(), code: code.trim().to_owned() }) {
         Ok(r) if r.ok => {
-            if let Some(ResponseData::AgyLoginSession(mut s)) = r.data {
-                for _ in 0..60 {
-                    if matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) {
-                        break;
+            if let Some(ResponseData::AgyLoginSession(s)) = r.data {
+                // (Exchanging: on until the daemon has installed the sign-in or it has ended.)
+                return match follow_login(&rpc, &mut seq, s, |s| s.state == AgyLoginState::Exchanging && s.error.is_none(), LOGIN_ASK_EVERY) {
+                    Ok(s) => signed_in(cli, s),
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        1
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    seq += 1;
-                    if let Ok(pr) = rpc(seq, Request::AgyLoginPoll { login_id: s.login_id.clone() })
-                        && let Some(ResponseData::AgyLoginSession(next)) = pr.data
-                    {
-                        s = next;
-                    }
-                }
-                if s.state == AgyLoginState::Completed {
-                    println!("Signed in as {} (live {} agents restarting seamlessly with verified resume).", s.email.as_deref().unwrap_or("authenticated"), cli.as_str());
-                    return 0;
-                }
-                eprintln!("error: {}", s.error.or(s.detail).unwrap_or_else(|| "sign-in failed".into()));
-                return 1;
+                };
             }
             1
         }
@@ -3885,6 +3891,47 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
             1
         }
     }
+}
+
+/// How often `oa agy login` and `oa provider login` ask the daemon how a sign-in stands
+/// while they wait.
+const LOGIN_ASK_EVERY: Duration = Duration::from_millis(500);
+
+/// Asks the daemon how sign-in `sess` stands every `every` while `keep_on` holds, and gives
+/// its last answer. It keeps no count of its own: the daemon ends a sign-in it has waited on
+/// for ten minutes.
+fn follow_login(
+    rpc: &impl Fn(u64, Request) -> Result<RpcReply, String>,
+    seq: &mut u64,
+    mut sess: AgyLoginSession,
+    keep_on: impl Fn(&AgyLoginSession) -> bool,
+    every: Duration,
+) -> Result<AgyLoginSession, String> {
+    while keep_on(&sess) {
+        std::thread::sleep(every);
+        *seq += 1;
+        let reply = rpc(*seq, Request::AgyLoginPoll { login_id: sess.login_id.clone() })?;
+        match reply.data {
+            Some(ResponseData::AgyLoginSession(next)) if reply.ok => sess = next,
+            _ => return Err(reply.error.unwrap_or_else(|| "unexpected response from olo-armadad".into())),
+        }
+    }
+    Ok(sess)
+}
+
+/// What `oa agy login` and `oa provider login` say of a sign-in that has ended, and their
+/// exit code.
+fn signed_in(cli: CliKind, s: AgyLoginSession) -> i32 {
+    if s.state == AgyLoginState::Completed {
+        println!("Signed in as {} (live {} agents restarting with verified resume).", s.email.as_deref().unwrap_or("authenticated"), cli.as_str());
+        // (Signed in all the same: a later step failed, and the person has something to do.)
+        if let Some(warning) = s.warning {
+            eprintln!("warning: {warning}");
+        }
+        return 0;
+    }
+    eprintln!("error: {}", s.error.or(s.detail).unwrap_or_else(|| "sign-in failed".into()));
+    1
 }
 
 #[cfg(test)]

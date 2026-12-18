@@ -421,7 +421,9 @@ enum Msg {
     /// Close on the notice's whole, shown from the menu bar's line.
     HideSettingsNotice,
     OpenProviderLoginDialog(CliKind),
-    ProviderAuthUpdated(u64, CliKind, AgyAuthStatus),
+    /// A direct sign-in has finished on the host, with what the host said if a later step
+    /// failed.
+    ProviderAuthUpdated(u64, CliKind, AgyAuthStatus, Option<provider_login_dialog::Warned>),
     SetProviderPool(CliKind, bool),
     /// The Launch Lead Agent dialog, its harness chosen where one is given.
     OpenLaunchLeadDialog(Option<CliKind>),
@@ -6160,14 +6162,23 @@ impl ArmadaApp {
                     is_local,
                     conn,
                     current,
-                    Arc::new(move |c, status| {
-                        messenger.send(Msg::ProviderAuthUpdated(visit, c, status));
+                    Arc::new(move |c, status, warned| {
+                        messenger.send(Msg::ProviderAuthUpdated(visit, c, status, warned));
                     }),
                 );
             }
-            Msg::ProviderAuthUpdated(visit, cli, status) => {
+            Msg::ProviderAuthUpdated(visit, cli, status, warned) => {
                 if visit != self.connect_generation {
                     return;
+                }
+                // (Signed in, though a later step failed: the account is in use, and what is
+                // left for the person to do is said over the window, in the host's words.)
+                if let Some(warned) = warned {
+                    let said = match warned.outcome {
+                        Some(outcome) => format!("{outcome}\n\n{}", warned.warning),
+                        None => warned.warning,
+                    };
+                    let _ = olo_kit::widgets::open_alert(cx, "Olo Agent Armada", "warning", &said, &["OK"], |_, _| {});
                 }
                 let email = status.email.clone().unwrap_or_else(|| "authenticated".into());
                 if cli == CliKind::Antigravity {
@@ -10813,6 +10824,39 @@ mod tree_rows {
             let (side, foot) = ((card.x + card.width) - (keep.x + keep.width + ring), (card.y + card.height) - (keep.y + keep.height + ring));
             assert!((side - foot).abs() * scale <= 1.0, "{scale}×: the ring {side} from the card's side, {foot} from its foot");
         }
+        window.close();
+    }
+
+    /// A sign-in that finished with a warning says so over the main window, in an alert with
+    /// only OK: the account it signed in to, then what is left to do. (Fault: the warning
+    /// reached nobody, so a sign-in file left behind went unknown, 2026-12-18 review.)
+    #[test]
+    fn a_sign_in_with_a_warning_says_so_in_an_alert() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = app_on_a_host(1060.0, 680.0);
+        let warning = "The new account is in use, though the older sign-in file at ~/.gemini/antigravity-cli/antigravity-oauth-token could not be removed: Is a directory (os error 21). You can remove that file by hand.";
+        let outcome = "Signed in to Antigravity as new@example.com.".to_owned();
+        let status = AgyAuthStatus { signed_in: true, email: Some("new@example.com".into()), ..Default::default() };
+        let warned = provider_login_dialog::Warned { outcome: Some(outcome.clone()), warning: warning.into() };
+        ask(&window, move |app, cx| {
+            let visit = app.connect_generation;
+            app.message(Msg::ProviderAuthUpdated(visit, CliKind::Antigravity, status, Some(warned)), cx);
+        });
+        let guard = std::time::Instant::now() + WAIT;
+        let said = loop {
+            let looked_for = outcome.clone();
+            let alerts = olo_kit::ask_windows(WAIT, move |cx| {
+                let names: Vec<String> = olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect();
+                names.contains(&looked_for).then_some(names)
+            });
+            if let Some(names) = alerts.into_iter().next() {
+                break names;
+            }
+            assert!(std::time::Instant::now() < guard, "no alert said the sign-in");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(said.iter().any(|n| n == warning), "the warning: {said:?}");
+        assert!(said.iter().any(|n| n == olo_kit::words::tr("OK")), "its OK: {said:?}");
         window.close();
     }
 

@@ -1,6 +1,6 @@
 //! A private peer answers the test binary's wire requests. No provider runs.
 use olo_armada_proto::{
-    CliKind, Request, ResponseData, RpcEnvelope, RpcReply, ServerPush,
+    AgyLoginSession, CliKind, Request, ResponseData, RpcEnvelope, RpcReply, ServerPush,
     account_login::{self as login, Kind},
     presence::{PRESENT_HEADER, Presenting},
     provider_accounts::{Command as Ask, REVISION, Snapshot},
@@ -302,4 +302,59 @@ fn adding_an_account_keeps_the_terminal_out_of_json_and_reattaches_before_saving
     }
     let denied = run(&["account", "add", "codex", "--json"], None, |_, _| panic!("attempted login without a terminal"));
     assert!(!denied.status.success());
+}
+
+/// A sign-in that installed its account with a warning says it signed in on stdout and the
+/// warning on stderr, and exits 0: the account is in use. (Fault: the warning reached
+/// nobody, so a sign-in file left behind went unknown, 2026-12-18 review.)
+#[test]
+fn a_sign_in_with_a_warning_says_it_on_stderr_and_succeeds() {
+    let warning = "The new account is in use, though the folder could not be synced to disk: Input/output error (os error 5). The sign-in could be lost if the host loses power before the disk writes it.";
+    let out = run(&["login", "agy"], None, |line, socket| {
+        rpc(line, socket, |req| match req {
+            Request::ProviderLoginStart { cli: CliKind::Antigravity } => RpcReply::ok(
+                1,
+                ResponseData::AgyLoginSession(
+                    serde_json::from_value(json!({"login_id": "l1", "cli": "antigravity", "state": "completed", "email": "new@example.com", "detail": "Signed in to Antigravity as new@example.com.", "warning": warning})).unwrap(),
+                ),
+            ),
+            other => panic!("unexpected request {other:?}"),
+        });
+    });
+    let (said, warned) = (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap());
+    assert!(out.status.success(), "{said}{warned}");
+    assert!(said.starts_with("Signed in as new@example.com "), "{said}");
+    assert_eq!(warned, format!("warning: {warning}\n"));
+}
+
+/// An empty line at the code prompt cancels, and the cancel's answer says how the sign-in
+/// ended. The provider can finish while the prompt waits, so a sign-in that completed reads
+/// as signed in, with its warning, and a cancel the host refused says nothing of the
+/// account. (Fault: `oa` dropped the answer and always said “Cancelled. Existing account
+/// unchanged.”, 2026-12-18 review.)
+#[test]
+fn an_empty_code_line_reports_how_the_sign_in_ended() {
+    let warning = "The new account is in use, though the folder could not be synced to disk: Input/output error (os error 5). The sign-in could be lost if the host loses power before the disk writes it.";
+    let session = |state: &str| -> AgyLoginSession {
+        serde_json::from_value(json!({"login_id": "l1", "cli": "claude", "state": state, "auth_url": "https://claude.invalid/sign-in", "email": "new@example.com", "warning": (state == "completed").then_some(warning)})).unwrap()
+    };
+    for (answer, code, out, err) in [
+        ("completed", 0, "Signed in as new@example.com ", format!("warning: {warning}\n")),
+        ("cancelled", 1, "Cancelled. Existing account unchanged.", String::new()),
+        ("refused", 1, "", "error: unknown provider login session ID\n".to_owned()),
+    ] {
+        let ran = run(&["login", "claude"], None, |line, socket| {
+            rpc(line, socket, |req| match req {
+                Request::ProviderLoginStart { cli: CliKind::Claude } => RpcReply::ok(1, ResponseData::AgyLoginSession(session("awaiting_code"))),
+                Request::AgyLoginCancel { login_id } if login_id == "l1" && answer == "refused" => RpcReply::err(1, "not_found", "unknown provider login session ID"),
+                Request::AgyLoginCancel { login_id } if login_id == "l1" => RpcReply::ok(1, ResponseData::AgyLoginSession(session(answer))),
+                other => panic!("unexpected request {other:?}"),
+            });
+        });
+        let (said, warned) = (String::from_utf8(ran.stdout).unwrap(), String::from_utf8(ran.stderr).unwrap());
+        assert_eq!(ran.status.code(), Some(code), "{answer}: {said}{warned}");
+        let said = said.rsplit_once("(empty to cancel): ").map_or(said.as_str(), |(_, after)| after);
+        assert!(said.starts_with(out) && (answer == "cancelled" || !said.contains("unchanged")), "{answer}: {said}");
+        assert_eq!(warned, err, "{answer}");
+    }
 }

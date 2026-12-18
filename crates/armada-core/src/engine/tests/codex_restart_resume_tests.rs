@@ -1,4 +1,5 @@
 use super::*;
+use olo_armada_proto::AgyLoginState;
 use crate::engine::codex_filter_handover::{Episode, Phase};
 use olo_armada_proto::harness_change::{HarnessChoice, HarnessEffort};
 use std::path::PathBuf;
@@ -554,4 +555,73 @@ fn rolling_restart_rechecks_working_under_run_hold_and_defers() {
             && rig.eng.ptys.get("site", "coder").is_some_and(|s| s.pty_id != run1_pty && s.is_alive())
     });
     let _ = &rig.rollout;
+}
+
+/// A direct sign-in restarts its program's live agents once, put down to the person who
+/// started it, whoever asks about it after, or if nobody does. The agent here is busy, so
+/// each restart shows as one deferral that waits for its turn to end. (Faults: Start, Poll,
+/// SubmitCode and Cancel could each set off the restart, so whoever first saw Completed had it
+/// put down to them, and a set of seen sign-ins that grew by one with each sign-in kept it to
+/// once, 2026-12-18 review.)
+#[test]
+fn a_sign_in_restarts_its_agents_once_for_whoever_started_it() {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let rig = RestartRig::new();
+    std::fs::write(rig.work.join("init-1"), "working").unwrap();
+    rig.start_coder(rig.manifest());
+    let state = || rig.eng.db.get_agent("site", "coder").unwrap().state;
+    until("the coder is Working", HANG_GUARD_SECS, &|| state() == AgentState::Working);
+
+    // (Codex signs in with the agent's own program, so the stand-in signs in when asked to
+    // log in and is the rig's Codex otherwise.)
+    let agent = shell_quote(&rig.work.join("fake-codex-restart").to_string_lossy());
+    let gate = rig.work.join("gate");
+    let sign_in = |name: &str, wait: &str| {
+        let body = format!(
+            "#!/bin/sh\ncase \" $* \" in *' login '*) ;; *) exec {agent} \"$@\";; esac\n{wait}mkdir -p \"$CODEX_HOME\"\nprintf '%s' '{{\"tokens\":{{\"access_token\":\"tok\"}}}}' > \"$CODEX_HOME/auth.json\"\nexec /bin/cat\n"
+        );
+        rig.eng.agy_auth.override_cli(CliKind::Codex, write_fake_script(&rig.work, name, &body));
+    };
+    let deferred = || {
+        events_of(&rig.eng, EventKind::DaemonNotice).into_iter().filter(|e| e.payload["deferred_restart"] == true && e.payload["reason"] == "direct provider account switched").count()
+    };
+    let put_down_to = || {
+        let pending = rig.eng.pending_restarts.lock().unwrap_or_else(|e| e.into_inner());
+        pending.get(&("site".into(), "coder".into())).and_then(|(_, caller)| caller.user.as_ref().map(|u| u.handle.clone()))
+    };
+    let start = |who: &str| {
+        let reply = ask(&rig.eng, &person(who), Request::ProviderLoginStart { cli: CliKind::Codex });
+        let Some(ResponseData::AgyLoginSession(sess)) = reply.data else { panic!("{reply:?}") };
+        sess
+    };
+
+    sign_in("fake-codex-sign-in", "");
+    let first = start("ana");
+    until("the sign-in deferred the busy coder's restart", HANG_GUARD_SECS, &|| deferred() == 1);
+    assert_eq!(put_down_to().as_deref(), Some("ana"));
+    for asked in [Request::AgyLoginPoll { login_id: first.login_id.clone() }, Request::AgyLoginCancel { login_id: first.login_id.clone() }] {
+        let reply = ask(&rig.eng, &person("bo"), asked);
+        let Some(ResponseData::AgyLoginSession(sess)) = reply.data else { panic!("{reply:?}") };
+        assert_eq!(sess.state, AgyLoginState::Completed, "{sess:?}");
+    }
+    assert_eq!((deferred(), put_down_to().as_deref()), (1, Some("ana")), "asking again restarted the agents again, or for someone else");
+
+    // (Approved later, with nobody asking: the install itself restarts them.)
+    let path = std::ffi::CString::new(gate.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: `path` is a valid C string for the call's length.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    sign_in("fake-codex-sign-in-later", &format!("exec 3<>{}\nread -r x <&3\n", shell_quote(&gate.to_string_lossy())));
+    let later = start("cy");
+    assert_eq!(later.state, AgyLoginState::Starting, "{later:?}");
+    let opened = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&gate);
+    std::io::Write::write_all(&mut opened.expect("the stand-in had ended"), b"go\n").unwrap();
+    until("the later sign-in deferred one more restart", HANG_GUARD_SECS, &|| deferred() == 2);
+    assert_eq!(put_down_to().as_deref(), Some("cy"));
+    let stop = Request::AgentStop { tree_id: "site".into(), handle: "coder".into(), tree_subtree: false };
+    assert!(ask(&rig.eng, &CallerContext::operator(), stop).ok);
+}
+
+/// `s` as one word for `/bin/sh`.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
 }
