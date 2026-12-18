@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-18
 
+### The row with the keyboard is the deeper band
+
+*04:14* — On a light panel or sidebar, the row chosen with the keyboard is now a step deeper than the row chosen without it, in the look's own hue. Before, on the left, clicking into the list made its chosen row paler, and in the BeOS look the two rows were the same grey. The dark looks keep their bands, except that Nord's row without the keyboard stands further from its ground.
+
+![The row with the keyboard is the deeper band](2026-12-18/041419-the-row-with-the-keyboard-is-the-deeper-band.png)
+
+### A sidebar without icons starts its names at the inset
+
+*04:14* — A sidebar in which no row has an icon, a dot or a check mark no longer keeps an empty space for one. The five sections of Armada's Advanced window, the sections of a Rex host in Preferences and any list of names under headings now start at the sidebar's inset. Before, on the left, the names sat 22 points in and looked like icons that had failed to load. A sidebar with an icon, a dot or a check mark on any row is unchanged.
+
+![A sidebar without icons starts its names at the inset](2026-12-18/041419-a-sidebar-without-icons-starts-its-names-at-the-.png)
+
 ### A download's notice keeps Show in Tracker after Browser quits
 
 *03:20* — Notifications now shows a finished download in Tracker itself. The button stays on the notice in History after Browser has quit, and it works after the window that downloaded the file has closed. Before, it did nothing once that window had closed.

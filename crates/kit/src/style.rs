@@ -1559,36 +1559,245 @@ pub fn label_runs_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align
     }
 }
 
-/// A list's selection over `ground` (its rows' ground): the selection's
-/// colour where the list has the keyboard; where it hasn't (its window
-/// not in front, or the keyboard in a field or a pane beside it), in a
-/// light look as light but with half its colour, as a list out of focus
-/// greys, and in a dark look halfway back to the ground. So the one place
-/// typing goes is the one in full colour, and the other still stands out.
-/// (A third of the way back in both was a step of a few levels on a light
-/// panel, where the light look's selection, made for white lists, is
-/// already pale, and as strong as a focused one on a dark panel: Opus's
-/// look at Rex's sidebar, whose keyboard is never its own.) Its rows keep
-/// their own words' colours on it: [`selection_text`].
+/// A list's selection over `ground` (its rows' ground), with the
+/// keyboard (`focused`) and without it (its window not in front, or the
+/// keyboard in a field or a pane beside it).
+///
+/// On any ground the row chosen with the keyboard is never nearer the
+/// ground than the row chosen without it. It is the same row a step
+/// deeper, on the same side of the ground and in the look's own hue: the
+/// one place typing goes is the strongest band, and a press that gives
+/// the list the keyboard deepens the chosen row.
+///
+/// Without the keyboard:
+/// - In a light look, this shifts `ground` towards the look's highlight
+///   until it is [`UNFOCUSED_STEP`] lightness units darker than `ground`.
+///   (The light selection, made for white lists, is a step of two or
+///   three on a panel.)
+/// - In a dark look, this places the selection halfway between `ground`
+///   and `list_selected_background`, or further away from `ground` along
+///   that line when the midpoint is less than [`UNFOCUSED_LEAST`] from
+///   `ground` in CIE L*a*b* distance (on a panel, Nord's midpoint was 3.7
+///   from the ground beside a hovered row at 2.3).
+///
+/// With the keyboard, it uses the look's own selection when that already
+/// stands [`KEYBOARD_STEP`] beyond the unfocused row: on a white list,
+/// and in most dark looks. Elsewhere it goes further. In a light look it
+/// moves from the selection towards the look's highlight until it is
+/// [`KEYBOARD_STEP`] lightness units darker than the unfocused row. In a
+/// dark look it continues past the selection along the line from `ground`
+/// until it stands [`KEYBOARD_STEP`] further from `ground` than the
+/// unfocused row, in CIE L*a*b* distance. (On a sidebar the look's own
+/// selection was lighter than the unfocused row in 26 of the 28 light
+/// looks, and lighter than the sidebar itself in four; on a panel it was
+/// lighter than the unfocused row in 17. So clicking into the list made
+/// the chosen row fade: Preferences, Mail and Armada's sidebars,
+/// 2026-12-17. In the BeOS look the two rows were the same grey.)
+///
+/// A person can change a look's colours (Preferences ▸ Themes ▸
+/// Customize…), and then the look may not supply those steps. A
+/// highlight lighter than the panels gives a light look nothing darker
+/// to move towards, a dark look's selection can be darker than its
+/// ground, and Documents and a highlight of different hues can mix to a
+/// grey. (With Documents #9ac5e2 and Highlight #ff6600 the keyboard's
+/// row was that grey, nearer grey panels than the row on its way to the
+/// orange.) So a pair of rows is kept only where it stands and can be
+/// read:
+/// - It stands where the row without the keyboard is
+///   [`UNFOCUSED_LEAST`] from `ground` in CIE L*a*b* distance and the
+///   keyboard's row [`KEYBOARD_STEP`] further, the same way from it
+///   (each less [`STEP_SLACK`]).
+/// - It can be read where words read at 4.5:1 on `ground` are read at
+///   4.5:1 on their row: a row's own words on the row without the
+///   keyboard, the selection's on the row with it. Words under 4.5:1 on
+///   `ground` are the look's to mend, and no row is turned down for
+///   them.
+///
+/// The rows are the first of these pairs that does both:
+/// 1. The mode's own steps, above. A look whose ink is on the other
+///    side of `ground` from the one its mode expects (dark panels with
+///    light ink in a light look) has none.
+/// 2. Towards the look's highlight itself, whichever side of `ground`
+///    it is on. Without the keyboard that is a light look's step,
+///    [`UNFOCUSED_STEP`] lightness units, or halfway to the highlight
+///    where halfway is nearer (a pale highlight), and never under
+///    [`UNFOCUSED_LEAST`] from `ground`. With the keyboard it is the
+///    highlight. A pale yellow highlight on grey panels stays the colour
+///    of the row typing goes to, and so does that orange. This needs
+///    the highlight [`UNFOCUSED_LEAST`] and [`KEYBOARD_STEP`] from
+///    `ground`.
+/// 3. `ground` itself taken towards black or white, whichever side the
+///    look's ink is on: [`UNFOCUSED_STEP`] lightness units without the
+///    keyboard and [`KEYBOARD_STEP`] more with it. (With Panels #c8c8c8
+///    and Highlight #c0c0c0, both rows were the sidebar's own grey.)
+/// 4. The same steps away from the ink. (A grey ink, #4b4b4b on those
+///    panels, is read at 4.8:1 on the sidebar, and at 4.0:1 and 3.6:1
+///    on the two rows towards it.)
+///
+/// Where no pair can be read, the rows are the first pair that stands.
+/// An ink only just read on white, #767676, loses contrast on any row a
+/// white list can have, so that list keeps the look's own selection.
+///
+/// The last four answers are kept ([`BANDS`]): a list paints its chosen
+/// rows together, and each asks for the same band.
+///
+/// Its rows keep their own words' colours on it: [`selection_text`].
 pub fn selection_ground(palette: &Palette, ground: olo_theme::Rgba, focused: bool) -> olo_theme::Rgba {
-    let sel = palette.list_selected_background;
-    if focused {
-        sel
-    } else if palette.mode == olo_theme::ThemeMode::Dark {
-        olo_theme::mix(sel, ground, 0.5)
-    } else {
-        // (From the ground towards the look's highlight until it is
-        // `UNFOCUSED_STEP` lightness units under it: the light selection,
-        // made for white lists, is a step of two or three on a panel. On
-        // a white list it stays paler than the focused selection.)
-        let (target, toward) = (lightness(ground) - UNFOCUSED_STEP, palette.menu_selected_background);
-        let (mut near, mut far) = (0.0f32, 1.0f32);
+    let of: BandsOf = (palette.mode == olo_theme::ThemeMode::Dark, ground, palette.list_selected_background, palette.menu_selected_background, palette.panel_text, palette.list_selected_item_text);
+    let bands = BANDS.with(|kept| {
+        let mut all = kept.get();
+        if let Some((_, bands)) = all.iter().flatten().find(|(was, _)| *was == of) {
+            return *bands;
+        }
+        let bands = selection_bands(of);
+        all.rotate_right(1);
+        all[0] = Some((of, bands));
+        kept.set(all);
+        bands
+    });
+    bands[focused as usize]
+}
+
+/// What [`selection_ground`]'s answer depends on: whether the look is
+/// dark, the ground, and the look's selection, highlight, ink and
+/// selection's words.
+type BandsOf = (bool, olo_theme::Rgba, olo_theme::Rgba, olo_theme::Rgba, olo_theme::Rgba, olo_theme::Rgba);
+
+/// One answer of [`selection_ground`]: what it was asked for, and its
+/// rows without the keyboard and with it.
+type Bands = (BandsOf, [olo_theme::Rgba; 2]);
+
+thread_local! {
+    /// [`selection_ground`]'s last four answers, the newest first. They
+    /// are kept by their colours, so a look changed while the program
+    /// runs, or a colour changed within a look, is a new entry.
+    static BANDS: std::cell::Cell<[Option<Bands>; 4]> = const { std::cell::Cell::new([None; 4]) };
+}
+
+/// [`selection_ground`]'s two rows, without the keyboard and with it,
+/// worked out: the first of its roads whose pair stands and can be read.
+fn selection_bands((dark, ground, sel, highlight, ink, words): BandsOf) -> [olo_theme::Rgba; 2] {
+    use olo_theme::{Rgba, contrast, mix};
+    // (The least `t` from `from` to `to` at which `reached` holds: it
+    // holds from there on. Every caller has checked that it holds at `to`.)
+    let least = |from: f32, to: f32, at: &dyn Fn(f32) -> Rgba, reached: &dyn Fn(Rgba) -> bool| {
+        let (mut near, mut far) = (from, to);
         for _ in 0..12 {
             let t = (near + far) / 2.0;
-            if lightness(olo_theme::mix(ground, toward, t)) > target { near = t } else { far = t }
+            if reached(at(t)) { far = t } else { near = t }
         }
-        olo_theme::mix(ground, toward, far)
+        at(far)
+    };
+    let level = lightness(ground);
+    let from = lab(ground);
+    let off = |c: Rgba| {
+        let c = lab(c);
+        [c[0] - from[0], c[1] - from[1], c[2] - from[2]]
+    };
+    let far = |c: Rgba| distance(lab(c), from);
+    // (What a pair must keep, whichever road gave it. It stands: the row
+    // without the keyboard is seen on the ground, and the keyboard's
+    // row is a step further from it, the same way.)
+    let stands = |&[without, with]: &[Rgba; 2]| {
+        let (a, b) = (off(without), off(with));
+        far(without) >= UNFOCUSED_LEAST - STEP_SLACK && far(with) >= far(without) + KEYBOARD_STEP - STEP_SLACK && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.0
+    };
+    // (And it can be read: words read at 4.5:1 on the ground are read
+    // on their row too, a row's own on the row without the keyboard and
+    // the selection's on the row with it.)
+    let read = |words: Rgba, on: Rgba| contrast(words, ground) < 4.5 || contrast(words, on) >= 4.5;
+    let reads = |&[without, with]: &[Rgba; 2]| read(ink, without) && read(words, with);
+    // (The side of the ground the ink is on: the mode's own steps go
+    // that way, as the row under the pointer does.)
+    let up = lightness(ink) > level;
+    // The mode's own steps, from the look's selection and highlight.
+    let own = || {
+        if up != dark {
+            return None;
+        }
+        if dark {
+            if lightness(sel) <= level {
+                return None;
+            }
+            let line = |t: f32| mix(ground, sel, t);
+            let half = mix(sel, ground, 0.5);
+            let without = if far(half) >= UNFOCUSED_LEAST {
+                half
+            } else if far(line(3.0)) >= UNFOCUSED_LEAST {
+                least(0.5, 3.0, &line, &|c| far(c) >= UNFOCUSED_LEAST)
+            } else {
+                return None;
+            };
+            let needed = far(without) + KEYBOARD_STEP;
+            let with = if far(sel) >= needed {
+                sel
+            } else if far(line(4.0)) >= needed {
+                least(1.0, 4.0, &line, &|c| far(c) >= needed)
+            } else {
+                return None;
+            };
+            Some([without, with])
+        } else {
+            let top = lightness(highlight);
+            let darker = |from: Rgba, target: f32| least(0.0, 1.0, &|t| mix(from, highlight, t), &|c| lightness(c) <= target);
+            let target = level - UNFOCUSED_STEP;
+            if top > target {
+                return None;
+            }
+            let without = darker(ground, target);
+            let target = lightness(without) - KEYBOARD_STEP;
+            let with = if lightness(sel) <= target {
+                sel
+            } else if top <= target {
+                darker(sel, target)
+            } else {
+                return None;
+            };
+            Some([without, with])
+        }
+    };
+    // Towards the highlight itself, whichever side it is on: without
+    // the keyboard a light look's step in lightness, or halfway there
+    // where halfway is nearer, and the highlight with it.
+    let hue = || {
+        let reach = far(highlight) - KEYBOARD_STEP;
+        if reach < UNFOCUSED_LEAST {
+            return None;
+        }
+        let line = |t: f32| mix(ground, highlight, t);
+        let side = (lightness(highlight) - level).signum();
+        let stepped = |c: Rgba| (lightness(c) - level) * side >= UNFOCUSED_STEP;
+        let half = line(0.5);
+        let near = if stepped(half) { least(0.0, 0.5, &line, &stepped) } else { half };
+        let without = if (UNFOCUSED_LEAST..=reach).contains(&far(near)) { near } else { least(0.0, 1.0, &line, &|c| far(c) >= UNFOCUSED_LEAST) };
+        Some([without, highlight])
+    };
+    // The ground itself, towards white (`up`) or black, where that end
+    // is as far as the two steps need.
+    let grey = |up: bool| {
+        let end = if up { olo_theme::WHITE } else { olo_theme::BLACK };
+        let step = |from: Rgba, by: f32| {
+            let target = lightness(from) + if up { by } else { -by };
+            let reached = |c: Rgba| if up { lightness(c) >= target } else { lightness(c) <= target };
+            reached(end).then(|| least(0.0, 1.0, &|t| mix(from, end, t), &reached))
+        };
+        let without = step(ground, UNFOCUSED_STEP)?;
+        Some([without, step(without, KEYBOARD_STEP)?])
+    };
+    // (Grey goes towards the ink first, as the mode's own steps go.)
+    let roads: [&dyn Fn() -> Option<[Rgba; 2]>; 4] = [&own, &hue, &|| grey(up), &|| grey(!up)];
+    let mut standing = None;
+    for road in roads {
+        if let Some(rows) = road().filter(stands) {
+            if reads(&rows) {
+                return rows;
+            }
+            standing.get_or_insert(rows);
+        }
     }
+    // (One grey pair always stands: no ground is within nine lightness
+    // units of both black and white.)
+    standing.unwrap_or([ground; 2])
 }
 
 /// How far under its ground a light look's selection without the keyboard
@@ -1596,11 +1805,52 @@ pub fn selection_ground(palette: &Palette, ground: olo_theme::Rgba, focused: boo
 /// on a panel to be seen at 1× (`selection_ground`).
 const UNFOCUSED_STEP: f32 = 6.0;
 
+/// Minimum CIE L*a*b* distance ([`distance`]) between a dark look's
+/// unfocused selection and its ground. Dark selections often stand out
+/// more by hue than by lightness (such as Platinum and AmigaOS on a
+/// panel), so the floor measures lightness and colour together.
+const UNFOCUSED_LEAST: f32 = 6.0;
+
+/// How much further the focused row stands from the ground than the
+/// unfocused row ([`selection_ground`]): in lightness for a light look,
+/// and in CIE L*a*b* distance for a dark look. Three units read as a
+/// distinct band at 1× (for example, the BeOS look's greys 190 and 181).
+const KEYBOARD_STEP: f32 = 3.0;
+
+/// How far under [`UNFOCUSED_LEAST`] and [`KEYBOARD_STEP`] a pair of rows
+/// may be and still stand. The roads count some steps in lightness and
+/// some in distance, and a colour is whole numbers, so a pair a road
+/// made to its step is not turned down for a fraction of a unit. (The
+/// stock looks' nearest rows are 6.09 from the ground and 3.13 apart.)
+/// The row under the pointer has the same leave past half the chosen
+/// row's distance ([`hovered_ground`]): its step is counted in
+/// lightness and its bound in distance.
+const STEP_SLACK: f32 = 0.5;
+
 /// A colour's CIE lightness, 0 to 100: steps of it look alike on a dark
 /// ground and a light one, which steps of a colour's levels don't.
 fn lightness(c: olo_theme::Rgba) -> f32 {
     let y = olo_theme::luminance(c);
     116.0 * if y > 0.008856 { y.cbrt() } else { 7.787 * y + 16.0 / 116.0 } - 16.0
+}
+
+/// A colour in CIE L*a*b*: its lightness, and where it is between green
+/// and red and between blue and yellow.
+fn lab(c: olo_theme::Rgba) -> [f32; 3] {
+    let f = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (f(c[0]), f(c[1]), f(c[2]));
+    let (x, y, z) = ((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+    let t = |v: f32| if v > 0.008856 { v.cbrt() } else { 7.787 * v + 16.0 / 116.0 };
+    [116.0 * t(y) - 16.0, 500.0 * (t(x) - t(y)), 200.0 * (t(y) - t(z))]
+}
+
+/// How far apart two colours look: the distance between them in CIE
+/// L*a*b* ([`lab`]).
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 /// The ground of the row under the pointer, in a list drawn on a
@@ -1611,26 +1861,56 @@ fn lightness(c: olo_theme::Rgba) -> f32 {
 /// It is `ground` taken towards the panel's ink (darker in a light
 /// look, lighter in a dark one, as the selection goes), with none of
 /// the selection's colour, until it is half as far from `ground` in
-/// lightness as a row chosen without the keyboard. Never less than
-/// [`LIT_LEAST`], so it is seen where a dark look's selection is close
-/// to its ground in lightness and stands out by its colour (Platinum's
-/// and AmigaOS's, on a panel). (Rows under the pointer were a tenth of
-/// the way from the panel to black in every look: heavier than the
-/// chosen row in a light look, where a row chosen without the keyboard
-/// was paler than the one under the pointer and the lit row read as
-/// the chosen one, and darker than the ground in a dark look, where
-/// the selection is lighter. Preferences' General beside a lit
-/// Appearance, 2026-12-17.)
+/// lightness as a row chosen without the keyboard. A person's own
+/// colours can put that chosen row on the other side of `ground` from
+/// the ink (a pale highlight on grey panels), or leave an ink that is
+/// read at 4.5:1 on `ground` and not on a row nearer it. This row then
+/// goes the other way, towards white or black, where that side has the
+/// room. Never less than [`LIT_LEAST`], so it is seen where a dark
+/// look's selection is close to its ground in lightness and stands out
+/// by its colour (Platinum's and AmigaOS's, on a panel). Either way it
+/// stops where it is half as far from `ground` in colour as that
+/// chosen row, with [`STEP_SLACK`] to spare. Lightness alone can be a
+/// long way in colour: from pure yellow panels, two units of it are
+/// most of the way to white, 70 from the panel where the chosen row is
+/// 10, and towards a blue ink three units of it are as far from grey
+/// panels as the chosen row is. (Rows under
+/// the pointer were a tenth of the way from the panel to black in every
+/// look: heavier than the chosen row in a light look, where a row
+/// chosen without the keyboard was paler than the one under the pointer
+/// and the lit row read as the chosen one, and darker than the ground
+/// in a dark look, where the selection is lighter. Preferences' General
+/// beside a lit Appearance, 2026-12-17.)
 pub fn hovered_ground(palette: &Palette, ground: olo_theme::Rgba) -> olo_theme::Rgba {
     let from = lightness(ground);
-    let chosen = (lightness(selection_ground(palette, ground, false)) - from).abs();
-    let step = (chosen / 2.0).max(LIT_LEAST);
-    let (mut near, mut far) = (0.0f32, 1.0f32);
-    for _ in 0..12 {
-        let t = (near + far) / 2.0;
-        if (lightness(olo_theme::mix(ground, palette.panel_text, t)) - from).abs() < step { near = t } else { far = t }
+    let at = lab(ground);
+    let ink = palette.panel_text;
+    let row = selection_ground(palette, ground, false);
+    let chosen = lightness(row) - from;
+    let step = (chosen.abs() / 2.0).max(LIT_LEAST);
+    let most = (distance(lab(row), at) / 2.0 + STEP_SLACK).max(LIT_LEAST);
+    let reached = |c: olo_theme::Rgba| (lightness(c) - from).abs() >= step || distance(lab(c), at) >= most;
+    let towards = |to: olo_theme::Rgba| {
+        let (mut near, mut far) = (0.0f32, 1.0f32);
+        for _ in 0..12 {
+            let t = (near + far) / 2.0;
+            if reached(olo_theme::mix(ground, to, t)) { far = t } else { near = t }
+        }
+        olo_theme::mix(ground, to, far)
+    };
+    let lit = towards(ink);
+    // (The other way where the chosen row is seen on that side, or the
+    // ink is read on the ground and would not be on this row.)
+    let to_ink = lightness(ink) - from;
+    let other_side = chosen * to_ink < 0.0 && chosen.abs() >= LIT_LEAST;
+    let unread = olo_theme::contrast(ink, ground) >= 4.5 && olo_theme::contrast(ink, lit) < 4.5;
+    if other_side || unread {
+        let away = towards(if to_ink > 0.0 { olo_theme::BLACK } else { olo_theme::WHITE });
+        if reached(away) {
+            return away;
+        }
     }
-    olo_theme::mix(ground, palette.panel_text, far)
+    lit
 }
 
 /// The least the row under the pointer stands from its ground, in CIE

@@ -4463,8 +4463,8 @@ it.
   own left line carried up (it was a point left of it, in every list).
 - `widgets::ColumnListView::new(id, &model, columns, rows, cell)`:
   BColumnListView, its state in a `ListModel` entity the app keeps
-  (its selection, and a sidebar's, in full colour only where it has the
-  keyboard, a third of the way back to its ground where it hasn't:
+  (its selection, and a sidebar's, is strongest where it has the
+  keyboard and a step back towards its ground where it hasn't:
   `style::selection_ground(p, ground, focused)`, which a list drawn by an
   app takes too, Rex's Sessions and Activity, whose keyboard is its pane's)
   (`ListModel::new(cx, multiple)`; `state` is the shared
@@ -5954,7 +5954,13 @@ it.
   label).value(v)` and `Row::heading(label)`, `sidebar::height(rows)`,
   `sidebar::width(rows)` (what shows each row whole in the language
   shown, for a sidebar of a few fixed rows: a width set for English cut
-  two of the Advanced window's three sections in Russian), `.sections()`
+  two of the Advanced window's three sections in Russian). Rows keep a
+  16-point space for an icon before their labels only when at least one
+  row has an icon, a dot or a check mark: a sidebar of names alone, such
+  as a window's sections, starts them at its inset under its headings,
+  and `width` omits that space. (Until 2026-12-18 every sidebar kept it,
+  and the five sections of Armada's Advanced window looked like missing
+  icons.) `.sections()`
   where its rows name pages, as tabs do (a name cut short, or a heading
   run past its row, is then a `text-cut` the review finds; a list of
   things, to-do lists or screens, may be cut, its whole in a tip), its `ground`
@@ -6069,6 +6075,54 @@ it.
   panel ground asks `style::hovered_ground(p, ground)` for its colour under
   the pointer, beside `style::selection_ground` for the chosen row, as
   Mail's mailboxes do. No row copies the colours.
+  **The row chosen with the keyboard is never nearer the ground than
+  the row chosen without it**, on a sidebar, a panel or a list's own
+  ground. `selection_ground(p, ground, true)` uses the look's own
+  selection where that already stands a step beyond the unfocused row:
+  on a white list, and in most dark looks. On a light panel or sidebar
+  it moves from the selection towards the look's highlight until it is 3
+  lightness units darker than the unfocused row (the default look's
+  sidebar: 162 193 242 with the keyboard, 183 202 227 without; the BeOS
+  look's greys, 181 and 190). In a dark look the unfocused row sits
+  halfway between the ground and the selection, or further from the
+  ground when needed to stay at least 6 CIE L*a*b* units away (such as
+  Nord on a panel), and the focused row is at least 3 units further
+  still. Until 2026-12-18 the keyboard's row used the look's selection
+  on every ground, which is made for a white list: on a sidebar it was
+  lighter than the unfocused row in 26 of the 28 light looks, so
+  clicking into the list made the chosen row fade. Screenshots do not
+  show Night Light, so
+  `the_row_with_the_keyboard_is_the_deeper_band_in_every_look` applies
+  its default 3,600 K gains and checks the band order under them too.
+  A person's own colours (Preferences ▸ Themes ▸ Customize…) may not
+  supply those steps: a highlight lighter than the panels, a dark
+  look's selection darker than its ground, or Documents and a highlight
+  whose mix is a grey. So a pair of rows is kept only where it stands
+  (the row without the keyboard 6 from the ground in CIE L*a*b*
+  distance, the keyboard's row 3 further and the same way, each less
+  half a unit of slack) and can be read (words read at 4.5:1 on the
+  ground are read at 4.5:1 on their row). Where the look's own steps
+  give no such pair, the rows go towards the highlight itself,
+  whichever side of the ground it is on: 6 lightness units without the
+  keyboard, or halfway there where that is nearer, and the highlight
+  with it. A pale yellow highlight on grey panels stays the keyboard's
+  row, and so does an orange beside blue Documents. That needs the
+  highlight 9 from the ground. Where the highlight is the ground's own
+  colour or close to it, both rows are the ground itself taken towards
+  black or white, 6 lightness units without the keyboard and 3 more
+  with it: towards the side the look's ink is on, or away from it
+  where a grey ink could not be read there. Where no pair can be read
+  (an ink only just read on a white list), the rows are the first pair
+  that stands, so that list keeps the look's own selection
+  (`a_persons_own_colours_keep_both_rows`). The row under the pointer
+  goes the way the chosen row goes, and away from the ink where its
+  words could be read on the ground and not a step nearer the ink.
+  Either way it stops half as far from the ground in colour as the
+  chosen row: on yellow panels two units of lightness are most of the
+  way to white.
+  `selection_ground` keeps its last four answers by the colours they
+  were asked for, so the chosen rows a list paints together work the
+  band out once.
 - `widgets::SidePane` and `side_divider(&pane, x, top, height, name,
   on_change)` (a pane beside the rest the person sizes and puts away:
   a chat list, a source list, an inspector): the view keeps a

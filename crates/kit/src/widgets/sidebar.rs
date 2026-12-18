@@ -175,12 +175,25 @@ pub fn height(rows: &[Row]) -> f32 {
     top_of(rows, rows.len())
 }
 
-/// How wide a sidebar must be to show each of `rows` whole, in the language shown: its
-/// widest row (icon, words and value with their insets; a heading's capitals) and its
-/// edge. For a sidebar of a few fixed rows whose words are longer in some languages: a
-/// width set for English cut two of the Advanced window's three sections in Russian.
+/// Whether `rows` reserve space for an icon before their labels (true
+/// when any non-heading row has an icon or a dot). A sidebar of names
+/// alone, such as a window's sections, starts them at its inset under its
+/// headings. (Previously every row reserved that space, so the five
+/// sections of Armada's Advanced window sat 22 points inside the inset
+/// and looked like missing icons; Ben, 2026-12-17.)
+fn icon_place(rows: &[Row]) -> bool {
+    rows.iter().any(|row| !row.heading && (!row.icon.is_empty() || row.dot.is_some()))
+}
+
+/// How wide a sidebar must be to show every row whole in the current
+/// language: its widest row (including icon space only when `icon_place`
+/// is true, plus label, value, count and insets; or a heading's capitals)
+/// and its edge. For a sidebar of a few fixed rows whose words are longer
+/// in some languages: a width set for English cut two of the Advanced
+/// window's three sections in Russian.
 pub fn width(rows: &[Row]) -> f32 {
     let (plain, bold) = (style::ui_font(FontWeight::NORMAL), style::ui_font(FontWeight::BOLD));
+    let icon = if icon_place(rows) { 16.0 + m::TIGHT } else { 0.0 };
     let widest = rows
         .iter()
         .map(|row| {
@@ -190,7 +203,7 @@ pub fn width(rows: &[Row]) -> f32 {
             } else {
                 let value = value(style::PLAIN_SIZE);
                 let count = row.count.as_ref().map_or(0.0, |(figures, _)| style::count_width(figures) + m::TIGHT);
-                16.0 + 6.0 + f32::from(style::text_width(row.label.clone(), style::PLAIN_SIZE, plain.clone())) + value + count
+                icon + f32::from(style::text_width(row.label.clone(), style::PLAIN_SIZE, plain.clone())) + value + count
             }
         })
         .fold(0.0, f32::max);
@@ -507,6 +520,8 @@ impl Sidebar {
         let controls = checked.filter(|_| on_reorder.is_none() && !rows.iter().any(|r| r.heading));
         let checked = controls.is_some();
         let pitch = if checked { 28.0 } else { ROW };
+        // A checked list's check mark uses the icon space.
+        let icons = checked || icon_place(&rows);
         // A resize or extra filters can hide the same checked row.
         let reveal = chosen.map(|chosen| (chosen, controls.map(|h| (cx.viewport_size().height, h))));
         if state.revealed.replace(reveal) != reveal
@@ -525,7 +540,7 @@ impl Sidebar {
                 return div().h(px(tall)).flex_shrink_0();
             }
             let selected = !row.heading && (chosen == Some(i) || also.contains(&i));
-            let key = style::key((row, checked, selected, selected && focused));
+            let key = style::key((row, checked, icons, selected, selected && focused));
             let painted = row.clone();
             let symbol = symbols.clone();
             let el = control_canvas(move |g, r, state| {
@@ -574,7 +589,7 @@ impl Sidebar {
                     }
                 }
                 let value_w = row.value.as_ref().map_or(0.0, |v| f32::from(style::text_width(v.clone(), style::PLAIN_SIZE, plain.clone())) + m::SPACING);
-                let left = icon.right() + px(if checked { m::STACK } else { m::TIGHT });
+                let left = if icons { icon.right() + px(if checked { m::STACK } else { m::TIGHT }) } else { icon.left() };
                 let mut right = r.right() - px(inset);
                 // Its count, last: the disc on the middle of the name's
                 // capitals, in its own colour on a chosen row too.
@@ -1035,6 +1050,241 @@ mod tests {
             }
         }
         assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// In every look, light and dark, on a sidebar's ground, a panel's
+    /// and the look's own list ground: the row chosen with the keyboard
+    /// stands a step further from the ground than the unfocused row and
+    /// on the same side of it in lightness, the unfocused row keeps a
+    /// minimum step, selection text remains readable on the focused row,
+    /// and a white list keeps the look's own selection. The order also
+    /// holds under Night Light, which screenshots do not capture; this
+    /// test applies the default 3,600 K gains (`night::white_point`).
+    /// (On a sidebar the look's own selection was lighter than the
+    /// unfocused row in 26 of the 28 light looks, so clicking into the
+    /// list made the chosen row fade; in four it was lighter than the
+    /// sidebar itself, in the BeOS look the two rows were the same grey,
+    /// and Nord's dark unfocused row stood 3.7 from a panel.)
+    #[test]
+    fn the_row_with_the_keyboard_is_the_deeper_band_in_every_look() {
+        const NIGHT: [f32; 3] = [1.0, 0.769, 0.585];
+        let mut faults = Vec::new();
+        for theme in olo_theme::looks::THEMES {
+            for mode in [olo_theme::ThemeMode::Light, olo_theme::ThemeMode::Dark] {
+                let p = olo_theme::looks::palette(theme.id, mode);
+                for (list, ground) in [("a sidebar", ground_rgba(&p)), ("a panel", p.panel_background), ("a list", p.list_background)] {
+                    let (without, with) = (style::selection_ground(&p, ground, false), style::selection_ground(&p, ground, true));
+                    let which = format!("{} {mode:?}, {list}", theme.id);
+                    for (when, gains, step) in [("by day", [1.0; 3], 2.5), ("at night", NIGHT, 1.5)] {
+                        let seen = |c: olo_theme::Rgba| lab(style::c([(c[0] as f32 * gains[0]).round() as u8, (c[1] as f32 * gains[1]).round() as u8, (c[2] as f32 * gains[2]).round() as u8, c[3]]));
+                        let (g, u, f) = (seen(ground), seen(without), seen(with));
+                        let far = |c: [f32; 3]| ((c[0] - g[0]).powi(2) + (c[1] - g[1]).powi(2) + (c[2] - g[2]).powi(2)).sqrt();
+                        if far(f) < far(u) + step {
+                            faults.push(format!("{which}, {when}: the row with the keyboard is {:.1} from the ground in colour, the row without it {:.1}", far(f), far(u)));
+                        }
+                        if (f[0] - g[0]) * (u[0] - g[0]) <= 0.0 {
+                            faults.push(format!("{which}, {when}: the row with the keyboard is {:+.1} in lightness from the ground, the row without it {:+.1}", f[0] - g[0], u[0] - g[0]));
+                        }
+                        if when == "by day" && far(u) < 5.5 {
+                            faults.push(format!("{which}: the row without the keyboard is {:.1} from the ground in colour", far(u)));
+                        }
+                    }
+                    let reads = olo_theme::contrast(p.list_selected_item_text, with);
+                    if reads < 4.5 {
+                        faults.push(format!("{which}: the selection's words are {reads:.1}:1 on the row with the keyboard"));
+                    }
+                    if ground == olo_theme::WHITE && with != p.list_selected_background {
+                        faults.push(format!("{which}: a white list's row with the keyboard is {with:?}, the look's selection {:?}", p.list_selected_background));
+                    }
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// A person's own colours (Preferences ▸ Themes ▸ Customize…) keep
+    /// both rows. On a sidebar's ground, a panel's and the look's list
+    /// ground, the row chosen without the keyboard stands a step off the
+    /// ground and the row chosen with it a step further the same way.
+    /// The row under the pointer stops short of both. A row's own words
+    /// can be read on the row without the keyboard, and the selection's
+    /// words on the keyboard's row wherever they can be read on the
+    /// ground. The row under the pointer goes the way the chosen row
+    /// goes and leaves the words readable. It stops short on vivid
+    /// panels and towards a vivid ink too, where a small step in
+    /// lightness is a long way in colour. A highlight that stands clear
+    /// of its panels stays the keyboard's row, lighter than them or
+    /// darker, and where Documents and the highlight are of different
+    /// hues too. A highlight the colour of its panels, or close to it,
+    /// leaves grey steps towards the ink, or away from it where a grey
+    /// ink could not be read on them. An ink only just read on white
+    /// leaves the look's own rows, a white list's selection among them:
+    /// no row there can hold its words. (With Panels #c8c8c8 and Highlight
+    /// #c0c0c0, giving a list the keyboard left its chosen row the
+    /// sidebar's own grey. So did a dark look with Panels #282828,
+    /// Documents #242424 and Highlight #272727. Each search ended on a
+    /// colour no further from the ground than where it began.)
+    /// The first case changes the highlight alone, so its sidebar has
+    /// the stock look's ground: the rows kept for the stock look must
+    /// not be given for it.
+    #[test]
+    fn a_persons_own_colours_keep_both_rows() {
+        use olo_theme::ThemeMode::{Dark, Light};
+        /// Where a case's rows must go on a sidebar and on a panel.
+        #[derive(PartialEq)]
+        enum Rows {
+            /// Grey steps towards the ink.
+            TowardsInk,
+            /// Grey steps away from the ink.
+            AwayFromInk,
+            /// The highlight itself with the keyboard.
+            Highlight,
+            /// The stock look's own rows, on every ground: no row can
+            /// hold the ink's words.
+            Own,
+            /// Either, by what can be read.
+            Either,
+        }
+        let stock = olo_theme::looks::palette("classic", Light);
+        let side = ground_rgba(&stock);
+        let stock_rows = (style::selection_ground(&stock, side, false), style::selection_ground(&stock, side, true));
+        let as_its_sidebar = format!("#{:02x}{:02x}{:02x}", side[0], side[1], side[2]);
+        let cases = [
+            ("a highlight the colour of its sidebar", Light, vec![("highlight", as_its_sidebar.as_str())], Rows::TowardsInk),
+            ("grey panels and a highlight as light", Light, vec![("panel", "#c8c8c8"), ("document", "#ffffff"), ("highlight", "#c0c0c0")], Rows::TowardsInk),
+            ("grey panels and a highlight a shade darker", Light, vec![("panel", "#c8c8c8"), ("document", "#ffffff"), ("highlight", "#b6b6b6")], Rows::TowardsInk),
+            ("a highlight paler than its panels", Light, vec![("panel", "#dcdcdc"), ("highlight", "#fff2a8")], Rows::Highlight),
+            ("grey panels, a highlight as light and a grey ink", Light, vec![("panel", "#c8c8c8"), ("document", "#ffffff"), ("highlight", "#c0c0c0"), ("ink", "#4b4b4b")], Rows::AwayFromInk),
+            ("documents and a highlight of different hues", Light, vec![("panel", "#d5d5d5"), ("document", "#9ac5e2"), ("highlight", "#ff6600")], Rows::Highlight),
+            ("a dark look in one grey", Dark, vec![("panel", "#282828"), ("document", "#242424"), ("highlight", "#272727")], Rows::TowardsInk),
+            ("a dark look whose highlight is darker than its panels", Dark, vec![("panel", "#282828"), ("document", "#242424"), ("highlight", "#101010")], Rows::Highlight),
+            ("an ink only just read on white", Light, vec![("ink", "#767676")], Rows::Own),
+            ("yellow panels, a paler highlight and a grey ink", Light, vec![("panel", "#ffff00"), ("highlight", "#ffff80"), ("ink", "#707070")], Rows::Either),
+            ("grey panels, a highlight their colour and a blue ink", Light, vec![("panel", "#dcdcdc"), ("highlight", "#dcdcdc"), ("ink", "#0000ff")], Rows::Either),
+            ("a light look with dark panels and light ink", Light, vec![("panel", "#303030"), ("document", "#202020"), ("ink", "#e8e8e8")], Rows::Either),
+            ("a dark look with light panels and dark ink", Dark, vec![("panel", "#d8d8d8"), ("document", "#ffffff"), ("ink", "#202020")], Rows::Either),
+        ];
+        let of = |c: olo_theme::Rgba| lab(style::c(c));
+        let mut faults = Vec::new();
+        for (case, mode, colours, rows) in cases {
+            let mut custom = olo_theme::looks::Custom::default();
+            for (role, colour) in colours {
+                custom.colors_mut(mode).insert(role.into(), colour.into());
+            }
+            let p = olo_theme::looks::customized("classic", &custom, mode);
+            for (list, ground) in [("a sidebar", ground_rgba(&p)), ("a panel", p.panel_background), ("a list", p.list_background)] {
+                let (without, with) = (style::selection_ground(&p, ground, false), style::selection_ground(&p, ground, true));
+                let which = format!("{case}, {list}");
+                // (How far each stands from the ground, in CIE L*a*b*.)
+                let from = of(ground);
+                let off = |c: olo_theme::Rgba| [of(c)[0] - from[0], of(c)[1] - from[1], of(c)[2] - from[2]];
+                let far = |c: olo_theme::Rgba| off(c).iter().map(|v| v * v).sum::<f32>().sqrt();
+                let under = style::hovered_ground(&p, ground);
+                let (chosen, typed, lit) = (far(without), far(with), far(under));
+                if chosen < 5.5 {
+                    faults.push(format!("{which}: the row without the keyboard is {chosen:.1} from the ground"));
+                }
+                let same_way = off(without).iter().zip(off(with)).map(|(a, b)| a * b).sum::<f32>() > 0.0;
+                if typed < chosen + 2.5 || !same_way {
+                    faults.push(format!("{which}: the row with the keyboard is {typed:.1} from the ground, the row without it {chosen:.1} (the same way: {same_way})"));
+                }
+                if lit < 1.5 || lit > 0.7 * chosen {
+                    faults.push(format!("{which}: the row under the pointer is {lit:.1} from the ground, the row chosen without the keyboard {chosen:.1}"));
+                }
+                // (It goes the chosen row's way, where that row is the
+                // pointer's least step from the ground in lightness.)
+                let (lighter, chosen_lighter) = (off(under)[0], off(without)[0]);
+                if chosen_lighter.abs() >= 2.0 && lighter * chosen_lighter <= 0.0 {
+                    faults.push(format!("{which}: the row under the pointer is {lighter:+.1} in lightness from the ground, the chosen row {chosen_lighter:+.1}"));
+                }
+                // (Where they can be read on the ground itself. A dark look
+                // makes its selection's words towards white whatever its
+                // ink, so on light panels they can't be read there either.)
+                let (reads, on_ground) = (olo_theme::contrast(p.list_selected_item_text, with), olo_theme::contrast(p.list_selected_item_text, ground));
+                if rows != Rows::Own && on_ground >= 4.5 && reads < 4.5 {
+                    faults.push(format!("{which}: the selection's words are {reads:.1}:1 on the row with the keyboard, {on_ground:.1}:1 on the ground"));
+                }
+                // (And a row's own words on the row without it and on the
+                // row under the pointer.)
+                for (row, on) in [("the row without the keyboard", without), ("the row under the pointer", under)] {
+                    let (own, on_ground) = (olo_theme::contrast(p.panel_text, on), olo_theme::contrast(p.panel_text, ground));
+                    if rows != Rows::Own && on_ground >= 4.5 && own < 4.5 {
+                        faults.push(format!("{which}: a row's own words are {own:.1}:1 on {row}, {on_ground:.1}:1 on the ground"));
+                    }
+                }
+                let stock_here = (style::selection_ground(&stock, ground, false), style::selection_ground(&stock, ground, true));
+                if rows == Rows::Own && (without, with) != stock_here {
+                    faults.push(format!("{which}: its rows are {:?}, the stock look's {stock_here:?}", (without, with)));
+                }
+                if rows != Rows::Own && ground == side && (without, with) == stock_rows {
+                    faults.push(format!("{which}: its rows are the stock look's, {stock_rows:?}"));
+                }
+                if list == "a list" {
+                    continue;
+                }
+                // (Which way its rows go, in lightness towards the ink.)
+                let to_ink = (of(p.panel_text)[0] - from[0]).signum();
+                let (down, further) = (off(without)[0] * to_ink, off(with)[0] * to_ink);
+                if rows == Rows::TowardsInk && (down < 5.5 || further < down + 2.5) {
+                    faults.push(format!("{which}: its rows are {down:+.1} and {further:+.1} in lightness towards the ink"));
+                }
+                if rows == Rows::AwayFromInk && (down > -5.5 || further > down - 2.5) {
+                    faults.push(format!("{which}: its rows are {down:+.1} and {further:+.1} in lightness towards the ink, where its words can't be read"));
+                }
+                if rows == Rows::Highlight && with != p.menu_selected_background {
+                    faults.push(format!("{which}: the row with the keyboard is {with:?}, the look's highlight {:?}", p.menu_selected_background));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// A sidebar whose rows are `rows`, 200 points wide.
+    struct Listed {
+        rows: Vec<Row>,
+    }
+
+    impl View for Listed {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let list = Sidebar::new("listed", self.rows.clone(), 1).build(cx);
+            div().size_full().flex().flex_row().child(div().w(px(200.0)).h_full().flex_shrink_0().child(list)).child(div().flex_1()).into_element()
+        }
+    }
+
+    /// A sidebar of names alone (a window's sections) starts them at its
+    /// inset, where its headings start, and is measured without an icon's
+    /// place. One with an icon or a dot on any row keeps the place on
+    /// every row, so its names line up. (Every sidebar kept the place:
+    /// the five sections of Armada's Advanced window stood 22 points in
+    /// from the inset and looked like missing icons.) The test reads
+    /// each name from its row, because `Row::new` puts it in the language
+    /// the run is in.
+    #[test]
+    fn names_start_at_the_inset_where_no_row_has_an_icon() {
+        let _lint = crate::lint::Lint::new();
+        let names = || vec![Row::heading("Agent"), Row::new("", "Reminders"), Row::new("", "Keep It Going")];
+        let mut dotted = names();
+        dotted.push(Row::new("", "Conversation").dot(olo_theme::Hue::Blue));
+        let mut pictured = names();
+        pictured.push(Row::new("application", "Conversation"));
+        let place = 16.0 + m::TIGHT;
+        for (which, rows, inset) in [("names alone", names(), m::WINDOW_INSET), ("one row with a dot", dotted, m::WINDOW_INSET + place), ("one row with an icon", pictured, m::WINDOW_INSET + place)] {
+            let measured = width(&rows);
+            let heading = rows[0].label.to_uppercase();
+            let labels: Vec<SharedString> = rows[1..].iter().map(|row| row.label.clone()).collect();
+            let window = crate::open_window(crate::WindowOptions::new("Listed", 320.0, 160.0), move |_| Listed { rows });
+            let parts = crate::lint::drawn(&window, crate::review::drawn_parts);
+            let left = |label: &str| parts.texts.iter().find(|t| t.label == label).unwrap_or_else(|| panic!("{which}: “{label}” isn't drawn: {:?}", parts.texts)).rect.left();
+            assert!((left(&heading) - m::WINDOW_INSET).abs() <= 0.5, "{which}: the heading starts at {}", left(&heading));
+            for name in &labels {
+                assert!((left(name) - inset).abs() <= 0.5, "{which}: “{name}” starts at {}, not {inset}", left(name));
+            }
+            let longest = labels.iter().map(|name| f32::from(style::text_width(name.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)))).fold(0.0, f32::max);
+            assert_eq!(measured, (inset + longest + m::WINDOW_INSET + 1.0).ceil(), "{which}: the width its rows need");
+            window.close();
+        }
     }
 
     /// A sidebar `wide` points wide whose heading has a value.
