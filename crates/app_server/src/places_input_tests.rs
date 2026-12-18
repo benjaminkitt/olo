@@ -261,14 +261,30 @@ fn command_is_still_held_while_command_left_sends_home() {
         app.app_id(&mut rig, "editor");
         let w = rig.state.all_windows().pop().unwrap();
         rig.state.focus_window(&w);
-        show_places(&mut rig);
-        app.take_keys(&mut rig);
-        const LEFT: u32 = 105;
-        const HOME: u32 = 102;
-        rig.state.press_physical(&[COMMAND, LEFT, A]);
-        let keys = app.take_keys(&mut rig);
-        assert!(keys.contains(&HOME) && keys.contains(&A), "{keys:?}");
-        assert!(rig.state.snap_info().keyboard && !info(&rig, &w).tiled);
+        for guide in [false, true] {
+            if guide {
+                show_places(&mut rig);
+            }
+            app.take_keys(&mut rig);
+            const LEFT: u32 = 105;
+            const HOME: u32 = 102;
+            let press = |rig: &mut Rig, key| assert!(rig.state.synthetic_input(Input::Key { key, pressed: true }));
+            press(&mut rig, COMMAND);
+            assert_eq!(app.take_modifiers(&mut rig).last(), Some(&4));
+            press(&mut rig, LEFT);
+            assert!(app.take_keys(&mut rig).contains(&HOME));
+            assert_eq!(app.take_modifiers(&mut rig).last(), Some(&0));
+            press(&mut rig, A);
+            let keys = app.take_keys(&mut rig);
+            assert_eq!(app.take_modifiers(&mut rig), [4], "the editor saw a plain A instead of Select All");
+            assert_eq!(keys, [crate::keymap::code::RIGHTCTRL, A]);
+            for key in [A, LEFT, COMMAND] {
+                assert!(rig.state.synthetic_input(Input::Key { key, pressed: false }));
+            }
+            assert_eq!(app.take_modifiers(&mut rig), [0]);
+            assert_eq!(rig.state.snap_info().keyboard, guide);
+            assert!(!info(&rig, &w).tiled);
+        }
     });
 }
 

@@ -614,12 +614,44 @@ impl Keymap {
         }
     }
 
-    /// Lift ⌘'s Ctrl for a key that stands for an unmodified one.
+    /// End the modifiers supplied by a Command translation, such as
+    /// Alt for Back. Keep the translated key itself (the first entry)
+    /// down until the physical key comes up.
+    fn finish_translation(&mut self, out: &mut Vec<Out>) {
+        let mut modifiers = Vec::new();
+        for h in self.held.values_mut().filter(|h| h.restore_ctrl) {
+            h.restore_ctrl = false;
+            if h.release.len() > 1 {
+                modifiers.extend(h.release.drain(1..));
+            }
+        }
+        for modifier in modifiers {
+            self.emit_release(modifier, out);
+        }
+    }
+
+    /// Only the latest translation puts Ctrl back. A previous key
+    /// may still be down when the next one takes over.
     fn lift_ctrl(&mut self, h: &mut Held, out: &mut Vec<Out>) {
+        if self.cmd_keys == 0 {
+            return;
+        }
         if self.cmd_ctrl {
             self.cmd_ctrl = false;
             self.emit_release(CMD_CTRL, out);
-            h.restore_ctrl = true;
+        } else {
+            self.finish_translation(out);
+        }
+        h.restore_ctrl = true;
+    }
+
+    /// Command+Left sends Home, but a following Command+A still
+    /// means Select All while Left is held.
+    fn restore_command_ctrl(&mut self, out: &mut Vec<Out>) {
+        if self.cmd_keys > 0 && !self.cmd_ctrl {
+            self.finish_translation(out);
+            self.cmd_ctrl = true;
+            self.emit_press(CMD_CTRL, out);
         }
     }
 
@@ -628,10 +660,12 @@ impl Keymap {
     /// before the others are let go of, and those stay up until another
     /// key needs them (`restore_lifted`), so a ⌥ chord never looks like a
     /// tap of ⌥ (Firefox shows its menu bar on one). ⌘'s Ctrl, when it isn't
-    /// wanted, comes back as this key is let go of.
+    /// wanted, comes back when the next chord needs it or this key goes up.
     fn stand_for(&mut self, h: &mut Held, with: &[[u32; 2]], to: u32, out: &mut Vec<Out>) {
         let wanted = |k: u32| with.iter().any(|pair| pair.contains(&k));
-        if !wanted(CMD_CTRL) {
+        if wanted(CMD_CTRL) {
+            self.restore_command_ctrl(out);
+        } else {
             self.lift_ctrl(h, out);
         }
         let mut pressed = Vec::new();
@@ -733,10 +767,7 @@ impl Keymap {
         let mut h = Held { sup: super_key(key), ..Held::default() };
         if command_key(key, opts) {
             self.cmd_keys += 1;
-            if !self.cmd_ctrl {
-                self.cmd_ctrl = true;
-                self.emit_press(CMD_CTRL, out);
-            }
+            self.restore_command_ctrl(out);
             h.cmd = true;
             self.held.insert(key, h);
             return;
@@ -955,6 +986,7 @@ impl Keymap {
                         self.tap_shifted(to, out);
                     } else {
                         // Ctrl+Home/End: the start and end of the document.
+                        self.restore_command_ctrl(out);
                         self.emit_press(to, out);
                         h.release.push(to);
                     }
@@ -963,6 +995,7 @@ impl Keymap {
                 BACKSPACE if mac && !ctrl => {
                     if terminal {
                         // Ctrl+U: the shell's "delete to start of line".
+                        self.restore_command_ctrl(out);
                         self.emit_press(U, out);
                         h.release.push(U);
                     } else {
@@ -979,6 +1012,7 @@ impl Keymap {
                 LEFT | RIGHT | UP | DOWN | HOME | END | PAGEUP | PAGEDOWN | BACKSPACE | DELETE if !opts.mac() => false,
                 _ if terminal && !shift && !ctrl => {
                     // ⌘C in a terminal is Ctrl+Shift+C (copy), not ^C.
+                    self.restore_command_ctrl(out);
                     self.emit_press(LEFTSHIFT, out);
                     self.emit_press(key, out);
                     h.release.extend([key, LEFTSHIFT]);
@@ -989,6 +1023,9 @@ impl Keymap {
             if handled {
                 self.held.insert(key, h);
                 return;
+            }
+            if !olo_protocol::shortcuts::MODIFIER_KEYS.contains(&key) {
+                self.restore_command_ctrl(out);
             }
         }
         self.emit_press(key, out);
@@ -1019,13 +1056,16 @@ impl Keymap {
         }
         if h.cmd {
             self.cmd_keys = self.cmd_keys.saturating_sub(1);
-            if self.cmd_keys == 0 && self.cmd_ctrl {
-                self.cmd_ctrl = false;
-                self.emit_release(CMD_CTRL, out);
+            if self.cmd_keys == 0 {
+                if self.cmd_ctrl {
+                    self.cmd_ctrl = false;
+                    self.emit_release(CMD_CTRL, out);
+                } else {
+                    self.finish_translation(out);
+                }
             }
-        } else if h.restore_ctrl && self.cmd_keys > 0 && !self.cmd_ctrl {
-            self.cmd_ctrl = true;
-            self.emit_press(CMD_CTRL, out);
+        } else if h.restore_ctrl {
+            self.restore_command_ctrl(out);
         }
         if let Some(sw) = self.switching
             && !self.holding(sw.hold)
@@ -1134,6 +1174,80 @@ mod tests {
         assert_eq!(r.down(C), [Key(C, true)]);
         assert_eq!(r.up(C), [Key(C, false)]);
         assert_eq!(r.up(LEFTMETA), [Key(RIGHTCTRL, false)]);
+    }
+
+    #[test]
+    fn command_reaches_the_next_key_before_a_translated_key_goes_up() {
+        let cases: &[(Focus, &[u32])] = &[
+            (Focus::Browser, &[LEFTBRACE]),
+            (Focus::Browser, &[RIGHTBRACE]),
+            (Focus::Other, &[LEFT]),
+            (Focus::Other, &[RIGHT]),
+            (Focus::Terminal, &[UP]),
+            (Focus::Terminal, &[DOWN]),
+            (Focus::Other, &[BACKSPACE]),
+            (Focus::Browser, &[LEFTBRACE, RIGHTBRACE]),
+            (Focus::Browser, &[LEFT, LEFTBRACE]),
+            (Focus::Browser, &[LEFTBRACE, LEFT]),
+        ];
+        for &(focus, held) in cases {
+            for reverse in [false, true] {
+                let mut release = held.to_vec();
+                if reverse {
+                    release.reverse();
+                }
+                for command_at in 0..=release.len() {
+                    release.insert(command_at, LEFTMETA);
+                    // Overlap A with every prefix of the releases.
+                    for a_at in 0..=release.len() {
+                        let mut r = Rig::new();
+                        r.focus = focus;
+                        let mut down = Vec::new();
+                        let mut send = |key, pressed| {
+                            for event in if pressed { r.down(key) } else { r.up(key) } {
+                                match event {
+                                    Key(k, true) => {
+                                        assert!(!down.contains(&k), "duplicate press of {k}");
+                                        down.push(k);
+                                    }
+                                    Key(k, false) => {
+                                        assert!(down.contains(&k), "unmatched release of {k}");
+                                        down.retain(|&i| i != k);
+                                    }
+                                    other => panic!("unexpected action {other:?}"),
+                                }
+                            }
+                            down.clone()
+                        };
+                        let mods = |keys: Vec<u32>| keys.into_iter().filter(|k| MODIFIERS.contains(k)).collect::<Vec<_>>();
+                        send(LEFTMETA, true);
+                        for &key in held {
+                            let expected = if matches!(key, LEFTBRACE | RIGHTBRACE) { &[LEFTALT][..] } else { &[] };
+                            assert_eq!(mods(send(key, true)), expected, "Command+{key} during {held:?}");
+                        }
+                        for &key in &release[..a_at] {
+                            send(key, false);
+                        }
+                        let at_a = send(A, true);
+                        assert!(at_a.contains(&A));
+                        let expected = if command_at < a_at {
+                            &[][..]
+                        } else if focus == Focus::Terminal {
+                            &[RIGHTCTRL, LEFTSHIFT][..]
+                        } else {
+                            &[RIGHTCTRL][..]
+                        };
+                        assert_eq!(mods(at_a), expected, "A during {held:?} after releasing {:?}", &release[..a_at]);
+                        send(A, false);
+                        for &key in &release[a_at..] {
+                            send(key, false);
+                        }
+                        assert!(down.is_empty(), "still held after {release:?}: {down:?}");
+                    }
+                    release.remove(command_at);
+                }
+            }
+        }
     }
 
     /// Next / Previous Tab set to ⌥Tab / ⌥⇧Tab, as they once were.
