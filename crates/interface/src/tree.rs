@@ -192,7 +192,11 @@ impl WindowCore {
                 let layout = node.layout;
                 self.layout.mark_dirty(layout);
             }
-            if node.paints() {
+            // (A node that drew something before is drawn again too. Its
+            // new look may draw nothing, as a row whose background came
+            // with the pointer does once the pointer leaves, and its old
+            // drawing would stay on screen.)
+            if node.paints() || node.behind.is_some() || node.over.is_some() {
                 self.mark_paint(id);
             }
         }
