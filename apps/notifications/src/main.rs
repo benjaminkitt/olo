@@ -3079,19 +3079,69 @@ mod tests {
             assert!(!ScreenNow::read().shared, "a film playing on a receiver isn't a share");
             play(true).write().expect("write the live show's play");
             assert!(ScreenNow::read().shared, "a screen shown live on a receiver is");
+            // A FIFO left among the plays is skipped, not waited on: the
+            // centre reads the folder as each notification comes.
+            use std::os::unix::ffi::OsStrExt as _;
+            let fifo = std::ffi::CString::new(olo_protocol::airplay::dir().join("stray.json").as_os_str().as_bytes()).expect("the FIFO's path");
+            assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "make a FIFO among the plays");
+            assert!(ScreenNow::read().shared, "a screen shown live on a receiver is, a FIFO beside its play");
+            // A title as long as the command line allows, written as
+            // olo-airplay writes it: still a play, read in full.
+            let long = olo_protocol::airplay::Playing { title: "\"".repeat(33_000), ..play(true) };
+            long.write().expect("write the play with a long title");
+            assert!(ScreenNow::read().shared, "a screen shown live under a long title is");
+            assert!(olo_protocol::airplay::all().iter().any(|p| p.title == long.title), "the play with a long title is read");
+            // A file over the limit is skipped, though it says it plays.
+            let mut over = serde_json::to_vec(&play(true)).expect("the play, in JSON");
+            over.resize(8 * 1024 * 1024 + 1, b' ');
+            std::fs::write(olo_protocol::airplay::path_of(std::process::id()), over).expect("write a play over the limit");
+            assert!(!ScreenNow::read().shared, "a play's file over the limit is skipped");
             return;
         }
         let dir = tempfile::tempdir().expect("a runtime folder");
         let named = dir.path().join("olo-airplay");
         std::os::unix::fs::symlink(std::env::current_exe().expect("this test's program"), &named).expect("link it as olo-airplay");
-        let out = std::process::Command::new(&named)
+        let mut child = std::process::Command::new(&named)
             .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
             .env(AS_A_PLAY, "1")
             .env("XDG_RUNTIME_DIR", dir.path())
             .env_remove("OLO_AIRPLAY_DIR")
-            .output()
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
             .expect("run the test as olo-airplay");
-        let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success() && said.contains("1 passed"), "the test as olo-airplay:\n{said}");
+        // Its output, read to the end on threads of their own, then its
+        // exit, both waited for no longer than the hang guard. The exit is
+        // waited for without reaping the copy (`WNOWAIT`), so that its
+        // number stays its own until `child.wait()` below.
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let (mut out, mut err) = (child.stdout.take().expect("its output"), child.stderr.take().expect("its errors"));
+        let pid = child.id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::Read as _;
+            let errors = std::thread::spawn(move || {
+                let mut said = Vec::new();
+                let _ = err.read_to_end(&mut said);
+                said
+            });
+            let mut said = Vec::new();
+            let _ = out.read_to_end(&mut said);
+            said.extend(errors.join().unwrap_or_default());
+            // SAFETY: siginfo_t is plain data, all zeros a valid value.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            while unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } == -1
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+            {}
+            let _ = tx.send(said);
+        });
+        let said = rx.recv_timeout(HANG_GUARD);
+        if said.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait().expect("the test as olo-airplay, ended");
+        let said = String::from_utf8_lossy(&said.unwrap_or_else(|_| panic!("the test as olo-airplay didn't end within {HANG_GUARD:?}"))).into_owned();
+        assert!(status.success() && said.contains("1 passed"), "the test as olo-airplay:\n{said}");
     }
 }
