@@ -35541,3 +35541,255 @@ The document’s file couldn’t be read, so nothing was exported.
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 StyledEdit अभी दस्तावेज़ पढ़ रहा था या उसकी विंडो बंद हो गई, इसलिए कुछ भी निर्यात नहीं हुआ।
+
+Import stopped part-way
+आयात बीच में रुक गया
+
+Import stopped part-way.
+आयात बीच में रुक गया।
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+जब बैकअप Token Manager की फ़ाइलें लिख रहा था, तब लॉगिन कीरिंग में Token Manager की कुंजी बदल गई।
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+बैकअप द्वारा Token Manager की फ़ाइलें लिखने के बाद लॉगिन कीरिंग में Token Manager की कुंजी मौजूद नहीं थी।
+
+Token Manager’s accounts here are the backup’s.
+यहाँ Token Manager के खाते बैकअप के हैं।
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+यहाँ Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प बैकअप के हैं।
+
+Token Manager’s key in the login keyring here is the backup’s.
+यहाँ लॉगिन कीरिंग में Token Manager की कुंजी बैकअप की है।
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+यहाँ Token Manager के खाते, Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प बैकअप के हैं।
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+यहाँ Token Manager के खाते और लॉगिन कीरिंग में उसकी कुंजी बैकअप के हैं।
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+यहाँ Token Manager के Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी बैकअप के हैं।
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+यहाँ Token Manager के खाते, Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी बैकअप के हैं।
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+बैकअप पुष्टि नहीं कर सका कि Token Manager की कुंजी सहेजी गई या नहीं।
+
+Token Manager’s accounts aren’t here, and the backup has none.
+Token Manager के खाते यहाँ नहीं हैं, और बैकअप में कोई नहीं है।
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प यहाँ नहीं हैं, और बैकअप में कोई नहीं है।
+
+Token Manager’s accounts are missing.
+Token Manager के खाते मौजूद नहीं हैं।
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प मौजूद नहीं हैं।
+
+Token Manager’s key is missing from the login keyring.
+लॉगिन कीरिंग में Token Manager की कुंजी मौजूद नहीं है।
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager के खाते, Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प मौजूद नहीं हैं।
+
+Token Manager’s accounts and its key in the login keyring are missing.
+Token Manager के खाते और लॉगिन कीरिंग में उसकी कुंजी मौजूद नहीं हैं।
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager के Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी मौजूद नहीं हैं।
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager के खाते, Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी मौजूद नहीं हैं।
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के खाते में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+बैकअप ने लॉगिन कीरिंग में Token Manager की कुंजी में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उसे वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के खाते, Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के खाते और लॉगिन कीरिंग में उसकी कुंजी में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+बैकअप ने Token Manager के खाते, Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी में ऐसा मान पढ़ा जो न इस कंप्यूटर का है और न बैकअप का, इसलिए उन्हें वैसा ही छोड़ दिया।
+
+Backup couldn’t check Token Manager’s accounts.
+बैकअप Token Manager के खाते की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+बैकअप Token Manager के Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+बैकअप लॉगिन कीरिंग में Token Manager की कुंजी की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+बैकअप Token Manager के खाते, Antigravity खाते और “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+बैकअप Token Manager के खाते और लॉगिन कीरिंग में उसकी कुंजी की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+बैकअप Token Manager के Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी की जाँच नहीं कर सका।
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+बैकअप Token Manager के खाते, Antigravity खाते, “उपयोग क्रेडिट कभी इस्तेमाल न करें” विकल्प और लॉगिन कीरिंग में उसकी कुंजी की जाँच नहीं कर सका।
+
+The rest of Token Manager is as it was.
+Token Manager का बाकी हिस्सा पहले जैसा ही है।
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager किसी दूसरे सेट की कुंजी से खाते नहीं खोल सकता।
+
+Token Manager’s saved Antigravity accounts came in paused.
+Token Manager के सहेजे गए Antigravity खाते रुके हुए आए हैं।
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager अगली बार खोलने पर अपने खाते रोक देगा। उन्हें Token Manager में चालू करें।
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager अगली बार खोलने पर अपने सहेजे गए Antigravity खाते रोक देगा।
+
+1 of the backup’s files was already written here.
+बैकअप की 1 फ़ाइल यहाँ पहले ही लिखी जा चुकी थी।
+
+{} of the backup’s files were already written here.
+बैकअप की {} फ़ाइलें यहाँ पहले ही लिखी जा चुकी थीं।
+
+It was new here.
+यह यहाँ नई थी।
+
+All of them were new here.
+वे सभी यहाँ नई थीं।
+
+1 of them was new here.
+उनमें से 1 यहाँ नई थी।
+
+{} of them were new here.
+उनमें से {} यहाँ नई थीं।
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+बैकअप की डेस्कटॉप सेटिंग्स डिस्क पर सहेजी गई हैं, और चल रहा डेस्कटॉप उन पर अपनी सेटिंग्स सहेज सकता है।
+
+A backup made before the import is saved in “{}”.
+आयात से पहले बनाया गया एक बैकअप “{}” में सहेजा गया है।
+
+Import it to put Token Manager back as it was.
+Token Manager को पहले जैसा करने के लिए उसे आयात करें।
+
+Import it to put back the file that was replaced.
+बदली गई फ़ाइल को वापस लाने के लिए उसे आयात करें।
+
+Import it to put back the {} files that were replaced.
+बदली गई {} फ़ाइलों को वापस लाने के लिए उसे आयात करें।
+
+Import it to put back Token Manager and the file that was replaced.
+Token Manager और बदली गई फ़ाइल को वापस लाने के लिए उसे आयात करें।
+
+Import it to put back Token Manager and the {} files that were replaced.
+Token Manager और बदली गई {} फ़ाइलों को वापस लाने के लिए उसे आयात करें।
+
+The file that was new here stays.
+जो फ़ाइल यहाँ नई थी, वह यहीं रहेगी।
+
+The files that were new here stay.
+जो फ़ाइलें यहाँ नई थीं, वे यहीं रहेंगी।
+
+Import “{}” again once the file can be written.
+फ़ाइल लिखे जाने लायक होने पर “{}” को फिर से आयात करें।
+
+Import “{}” again once the file can be removed.
+फ़ाइल हटाए जाने लायक होने पर “{}” को फिर से आयात करें।
+
+Import “{}” again once the login keyring answers.
+लॉगिन कीरिंग के जवाब देने पर “{}” को फिर से आयात करें।
+
+Or import “{}” again once the file can be written.
+या फ़ाइल लिखे जाने लायक होने पर “{}” को फिर से आयात करें।
+
+Or import “{}” again once the file can be removed.
+या फ़ाइल हटाए जाने लायक होने पर “{}” को फिर से आयात करें।
+
+Or import “{}” again once the login keyring answers.
+या लॉगिन कीरिंग के जवाब देने पर “{}” को फिर से आयात करें।
+
+Import “{}” again.
+“{}” को फिर से आयात करें।
+
+Or import “{}” again.
+या “{}” को फिर से आयात करें।
+
+Backup couldn’t lock Token Manager’s files: {}
+बैकअप Token Manager की फ़ाइलों को लॉक नहीं कर सका: {}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager: “{}” कोई सामान्य फ़ाइल नहीं है जिसे बैकअप पढ़ सके।
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+बैकअप के काम करते समय Token Manager की फ़ाइलें बदल गईं। बैकअप को फिर से आयात करें।
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager: यहाँ कोई बदलाव नहीं हुआ, क्योंकि जाँच के समय लॉगिन कीरिंग में बैकअप की कुंजी पहले से मौजूद थी।
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager: यहाँ कोई बदलाव नहीं हुआ, क्योंकि जाँच के समय लॉगिन कीरिंग में कोई दूसरी कुंजी थी।
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager: यहाँ कोई बदलाव नहीं हुआ, क्योंकि जाँच के समय लॉगिन कीरिंग में इसकी पिछली कुंजी नहीं थी।
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager: यहाँ कोई बदलाव नहीं हुआ, क्योंकि लॉगिन कीरिंग पढ़ा नहीं जा सका।
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+बैकअप द्वारा Token Manager की फ़ाइलें लिखने के बाद लॉगिन कीरिंग पढ़ा नहीं जा सका।
+
+The login keyring reported an error while saving Token Manager’s key.
+Token Manager की कुंजी सहेजते समय लॉगिन कीरिंग ने एक त्रुटि की सूचना दी।
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+यदि Token Manager चल रहा है, तो वह अगली बार सहेजने के बजाय अपनी फ़ाइलें फिर से लोड करेगा। आखिरी बार सहेजने के बाद नवीनीकृत खाते में फिर से साइन इन करना पड़ सकता है।
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+बैकअप यह नहीं जाँच सका कि Token Manager अपने खाते रोकेगा या किसी खाते में फिर से साइन इन करने को कहेगा।
+
+Import it to put back Token Manager’s files and key.
+Token Manager की फ़ाइलें और कुंजी वापस लाने के लिए उसे आयात करें।
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager अगली बार खुलने पर अपने खाते फिर भी रोक सकता है। उन्हें वहीं चालू करें।
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager अगली बार खुलने पर अपने सहेजे गए Antigravity खाते फिर भी रोक सकता है।
+
+The login keyring isn’t running.
+लॉगिन कीरिंग चल नहीं रहा है।
+
+The login keyring is locked.
+लॉगिन कीरिंग लॉक है।
+
+The login keyring didn’t answer.
+लॉगिन कीरिंग ने जवाब नहीं दिया।
+
+There is no login keyring.
+कोई लॉगिन कीरिंग उपलब्ध नहीं है।
+
+The login keyring reported an error.
+लॉगिन कीरिंग ने एक त्रुटि की सूचना दी।
+
+Backup couldn’t read your passwords and sign-ins. {}
+बैकअप आपके पासवर्ड और साइन इन नहीं पढ़ सका। {}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}: सहेजा नहीं जा सका। {} लॉगिन कीरिंग तैयार होने पर बैकअप को फिर से आयात करें।

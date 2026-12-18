@@ -35238,3 +35238,255 @@ The document’s file couldn’t be read, so nothing was exported.
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 StyledEditがドキュメントを読み込み中だったか、ウィンドウが閉じたため、何もエクスポートされませんでした。
+
+Import stopped part-way
+インポートが途中で停止しました
+
+Import stopped part-way.
+インポートが途中で停止しました。
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+バックアップが Token Manager のファイルを書き込んでいる間に、ログインキーリング内の Token Manager の鍵が変更されました。
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+バックアップが Token Manager のファイルを書き込んだ後、ログインキーリングに Token Manager の鍵がありませんでした。
+
+Token Manager’s accounts here are the backup’s.
+ここにある Token Manager のアカウント はバックアップの内容になっています。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+ここにある Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定 はバックアップの内容になっています。
+
+Token Manager’s key in the login keyring here is the backup’s.
+ここにある ログインキーリング内の Token Manager の鍵 はバックアップの内容になっています。
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+ここにある Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定 はバックアップの内容になっています。
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+ここにある Token Manager のアカウントとログインキーリング内の鍵 はバックアップの内容になっています。
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+ここにある Token Manager の Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 はバックアップの内容になっています。
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+ここにある Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 はバックアップの内容になっています。
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+バックアップは Token Manager の鍵が保存されたかどうかを確認できませんでした。
+
+Token Manager’s accounts aren’t here, and the backup has none.
+Token Manager のアカウントはここになく、バックアップにも含まれていません。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定はここになく、バックアップにも含まれていません。
+
+Token Manager’s accounts are missing.
+Token Manager のアカウント がありません。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定 がありません。
+
+Token Manager’s key is missing from the login keyring.
+ログインキーリングに Token Manager の鍵がありません。
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定 がありません。
+
+Token Manager’s accounts and its key in the login keyring are missing.
+Token Manager のアカウントとログインキーリング内の鍵 がありません。
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager の Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 がありません。
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 がありません。
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager のアカウント がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+バックアップは ログインキーリング内の Token Manager の鍵 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager のアカウントとログインキーリング内の鍵 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager の Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+バックアップは Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 がこのコンピューターのものでもバックアップのものでもないことを確認したため、そのまま残しました。
+
+Backup couldn’t check Token Manager’s accounts.
+バックアップは Token Manager のアカウント を確認できませんでした。
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+バックアップは Token Manager の Antigravity アカウントと「使用クレジットを使わない」設定 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+バックアップは ログインキーリング内の Token Manager の鍵 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+バックアップは Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+バックアップは Token Manager のアカウントとログインキーリング内の鍵 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+バックアップは Token Manager の Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 を確認できませんでした。
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+バックアップは Token Manager のアカウント、Antigravity アカウント、「使用クレジットを使わない」設定、ログインキーリング内の鍵 を確認できませんでした。
+
+The rest of Token Manager is as it was.
+Token Manager の残りの部分は元のままです。
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager は別のセットの鍵ではアカウントを開けません。
+
+Token Manager’s saved Antigravity accounts came in paused.
+Token Manager に保存されていた Antigravity アカウントは一時停止状態で取り込まれました。
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager は次にアカウントを開くときに一時停止します。Token Manager で有効にしてください。
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager は次に開くときに保存されている Antigravity アカウントを一時停止します。
+
+1 of the backup’s files was already written here.
+バックアップのファイル 1 件がすでにここへ書き込まれました。
+
+{} of the backup’s files were already written here.
+バックアップのファイル {} 件がすでにここへ書き込まれました。
+
+It was new here.
+これはここでは新しいファイルでした。
+
+All of them were new here.
+いずれもここでは新しいファイルでした。
+
+1 of them was new here.
+そのうち 1 件は新しいファイルでした。
+
+{} of them were new here.
+そのうち {} 件は新しいファイルでした。
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+バックアップのデスクトップ設定はディスクに保存されていますが、実行中のデスクトップが自身の設定で上書きする場合があります。
+
+A backup made before the import is saved in “{}”.
+インポート前に作成したバックアップは「{}」に保存されています。
+
+Import it to put Token Manager back as it was.
+そのファイルをインポートすると Token Manager を元の状態に戻せます。
+
+Import it to put back the file that was replaced.
+そのファイルをインポートすると置き換えられたファイルを戻せます。
+
+Import it to put back the {} files that were replaced.
+そのファイルをインポートすると置き換えられた {} 件のファイルを戻せます。
+
+Import it to put back Token Manager and the file that was replaced.
+そのファイルをインポートすると Token Manager と置き換えられたファイルを戻せます。
+
+Import it to put back Token Manager and the {} files that were replaced.
+そのファイルをインポートすると Token Manager と置き換えられた {} 件のファイルを戻せます。
+
+The file that was new here stays.
+ここで新しく追加されたファイルはそのまま残ります。
+
+The files that were new here stay.
+ここで新しく追加されたファイルはそのまま残ります。
+
+Import “{}” again once the file can be written.
+ファイルに書き込めるようになったら、「{}」をもう一度インポートしてください。
+
+Import “{}” again once the file can be removed.
+ファイルを削除できるようになったら、「{}」をもう一度インポートしてください。
+
+Import “{}” again once the login keyring answers.
+ログインキーリングが応答するようになったら、「{}」をもう一度インポートしてください。
+
+Or import “{}” again once the file can be written.
+または、ファイルに書き込めるようになったら、「{}」をもう一度インポートしてください。
+
+Or import “{}” again once the file can be removed.
+または、ファイルを削除できるようになったら、「{}」をもう一度インポートしてください。
+
+Or import “{}” again once the login keyring answers.
+または、ログインキーリングが応答するようになったら、「{}」をもう一度インポートしてください。
+
+Import “{}” again.
+「{}」をもう一度インポートしてください。
+
+Or import “{}” again.
+または、「{}」をもう一度インポートしてください。
+
+Backup couldn’t lock Token Manager’s files: {}
+バックアップは Token Manager のファイルをロックできませんでした：{}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager：「{}」はバックアップが読み取れる通常のファイルではありません。
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+バックアップの処理中に Token Manager のファイルが変更されました。バックアップをもう一度インポートしてください。
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager：確認した時点でログインキーリングにすでにバックアップの鍵が入っていたため、ここでは元のまま残しました。
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager：確認した時点でログインキーリングに別の鍵が入っていたため、ここでは元のまま残しました。
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager：確認した時点でログインキーリングに以前の鍵がなくなっていたため、ここでは元のまま残しました。
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager：ログインキーリングを読み取れなかったため、ここでは元のまま残しました。
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+バックアップが Token Manager のファイルを書き込んだ後、ログインキーリングを読み取れませんでした。
+
+The login keyring reported an error while saving Token Manager’s key.
+Token Manager の鍵の保存中にログインキーリングからエラーが報告されました。
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+Token Manager が起動中の場合、次回は保存せずにファイルを再読み込みします。前回の保存以降に更新されたアカウントは再サインインが必要になる場合があります。
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+バックアップは、Token Manager がアカウントを一時停止するか、再サインインを求めるかを確認できませんでした。
+
+Import it to put back Token Manager’s files and key.
+そのファイルをインポートすると Token Manager のファイルと鍵を戻せます。
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager は次回開くときもアカウントを一時停止する場合があります。そこで有効に戻してください。
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager は次回開くときも保存されている Antigravity アカウントを一時停止する場合があります。
+
+The login keyring isn’t running.
+ログインキーリングが起動していません。
+
+The login keyring is locked.
+ログインキーリングがロックされています。
+
+The login keyring didn’t answer.
+ログインキーリングから応答がありませんでした。
+
+There is no login keyring.
+ログインキーリングがありません。
+
+The login keyring reported an error.
+ログインキーリングからエラーが報告されました。
+
+Backup couldn’t read your passwords and sign-ins. {}
+バックアップはパスワードとログイン情報を読み取れませんでした。{}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}：保存できませんでした。{} ログインキーリングの準備ができたら、バックアップをもう一度インポートしてください。

@@ -35543,3 +35543,255 @@ Não foi possível ler o arquivo do documento, então nada foi exportado.
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 O StyledEdit ainda estava lendo o documento ou a janela foi fechada, então nada foi exportado.
+
+Import stopped part-way
+Importação interrompida no meio
+
+Import stopped part-way.
+Importação interrompida no meio.
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+A chave do Token Manager no chaveiro de sessão mudou enquanto o Backup gravava os arquivos do Token Manager.
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+A chave do Token Manager estava ausente no chaveiro de sessão depois que o Backup gravou os arquivos do Token Manager.
+
+Token Manager’s accounts here are the backup’s.
+As contas do Token Manager aqui são do backup.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+As contas Antigravity e a opção “Nunca usar créditos de uso” do Token Manager aqui são do backup.
+
+Token Manager’s key in the login keyring here is the backup’s.
+A chave do Token Manager no chaveiro de sessão aqui é do backup.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+As contas, as contas Antigravity e a opção “Nunca usar créditos de uso” do Token Manager aqui são do backup.
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+As contas do Token Manager e a chave dele no chaveiro de sessão aqui são do backup.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+As contas Antigravity, a opção “Nunca usar créditos de uso” e a chave do Token Manager no chaveiro de sessão aqui são do backup.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+As contas, as contas Antigravity, a opção “Nunca usar créditos de uso” e a chave do Token Manager no chaveiro de sessão aqui são do backup.
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+O Backup não conseguiu confirmar se a chave do Token Manager foi salva.
+
+Token Manager’s accounts aren’t here, and the backup has none.
+As contas do Token Manager não estão aqui, e o backup não tem nenhuma.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+As contas Antigravity e a opção “Nunca usar créditos de uso” do Token Manager não estão aqui, e o backup não tem nenhuma.
+
+Token Manager’s accounts are missing.
+As contas do Token Manager estão ausentes.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+As contas Antigravity e a opção “Nunca usar créditos de uso” do Token Manager estão ausentes.
+
+Token Manager’s key is missing from the login keyring.
+A chave do Token Manager está ausente no chaveiro de sessão.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+As contas, as contas Antigravity e a opção “Nunca usar créditos de uso” do Token Manager estão ausentes.
+
+Token Manager’s accounts and its key in the login keyring are missing.
+As contas do Token Manager e a chave dele no chaveiro de sessão estão ausentes.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+As contas Antigravity, a opção “Nunca usar créditos de uso” e a chave do Token Manager no chaveiro de sessão estão ausentes.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+As contas, as contas Antigravity, a opção “Nunca usar créditos de uso” e a chave do Token Manager no chaveiro de sessão estão ausentes.
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+O Backup leu as contas do Token Manager como algo que não é nem deste computador nem do backup e as deixou como estão.
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+O Backup leu as contas Antigravity e a opção “Nunca usar créditos de uso” do Token Manager como algo que não é nem deste computador nem do backup e as deixou como estão.
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+O Backup leu a chave do Token Manager no chaveiro de sessão como algo que não é nem deste computador nem do backup e a deixou como está.
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+O Backup leu as contas, as contas Antigravity e a opção “Nunca usar créditos de uso” do Token Manager como algo que não é nem deste computador nem do backup e as deixou como estão.
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+O Backup leu as contas do Token Manager e a chave dele no chaveiro de sessão como algo que não é nem deste computador nem do backup e as deixou como estão.
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+O Backup leu as contas Antigravity, a opção “Nunca usar créditos de uso” e a chave do Token Manager no chaveiro de sessão como algo que não é nem deste computador nem do backup e as deixou como estão.
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+O Backup leu as contas, as contas Antigravity, a opção “Nunca usar créditos de uso” e a chave do Token Manager no chaveiro de sessão como algo que não é nem deste computador nem do backup e as deixou como estão.
+
+Backup couldn’t check Token Manager’s accounts.
+O Backup não conseguiu verificar as contas do Token Manager.
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+O Backup não conseguiu verificar as contas Antigravity e a opção “Nunca usar créditos de uso” do Token Manager.
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+O Backup não conseguiu verificar a chave do Token Manager no chaveiro de sessão.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+O Backup não conseguiu verificar as contas, as contas Antigravity e a opção “Nunca usar créditos de uso” do Token Manager.
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+O Backup não conseguiu verificar as contas do Token Manager e a chave dele no chaveiro de sessão.
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+O Backup não conseguiu verificar as contas Antigravity, a opção “Nunca usar créditos de uso” e a chave do Token Manager no chaveiro de sessão.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+O Backup não conseguiu verificar as contas, as contas Antigravity, a opção “Nunca usar créditos de uso” e a chave do Token Manager no chaveiro de sessão.
+
+The rest of Token Manager is as it was.
+O restante do Token Manager está como estava.
+
+Token Manager can’t open accounts with a key from another set.
+O Token Manager não consegue abrir contas com uma chave de outro conjunto.
+
+Token Manager’s saved Antigravity accounts came in paused.
+As contas Antigravity salvas do Token Manager foram importadas em pausa.
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+O Token Manager pausará as contas na próxima vez que abri-las. Ative-as no Token Manager.
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+O Token Manager pausará as contas Antigravity salvas na próxima vez que abri-las.
+
+1 of the backup’s files was already written here.
+1 arquivo do backup já foi gravado aqui.
+
+{} of the backup’s files were already written here.
+{} arquivos do backup já foram gravados aqui.
+
+It was new here.
+Ele era novo aqui.
+
+All of them were new here.
+Todos eles eram novos aqui.
+
+1 of them was new here.
+1 deles era novo aqui.
+
+{} of them were new here.
+{} deles eram novos aqui.
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+As configurações da área de trabalho do backup estão salvas no disco, e a área de trabalho em execução pode salvar as próprias configurações por cima delas.
+
+A backup made before the import is saved in “{}”.
+Um backup feito antes da importação está salvo em “{}”.
+
+Import it to put Token Manager back as it was.
+Importe esse arquivo para colocar o Token Manager de volta como estava.
+
+Import it to put back the file that was replaced.
+Importe esse arquivo para restaurar o arquivo que foi substituído.
+
+Import it to put back the {} files that were replaced.
+Importe esse arquivo para restaurar os {} arquivos que foram substituídos.
+
+Import it to put back Token Manager and the file that was replaced.
+Importe esse arquivo para restaurar o Token Manager e o arquivo que foi substituído.
+
+Import it to put back Token Manager and the {} files that were replaced.
+Importe esse arquivo para restaurar o Token Manager e os {} arquivos que foram substituídos.
+
+The file that was new here stays.
+O arquivo que era novo aqui permanece.
+
+The files that were new here stay.
+Os arquivos que eram novos aqui permanecem.
+
+Import “{}” again once the file can be written.
+Importe “{}” novamente quando o arquivo puder ser gravado.
+
+Import “{}” again once the file can be removed.
+Importe “{}” novamente quando o arquivo puder ser removido.
+
+Import “{}” again once the login keyring answers.
+Importe “{}” novamente quando o chaveiro de sessão responder.
+
+Or import “{}” again once the file can be written.
+Ou importe “{}” novamente quando o arquivo puder ser gravado.
+
+Or import “{}” again once the file can be removed.
+Ou importe “{}” novamente quando o arquivo puder ser removido.
+
+Or import “{}” again once the login keyring answers.
+Ou importe “{}” novamente quando o chaveiro de sessão responder.
+
+Import “{}” again.
+Importe “{}” novamente.
+
+Or import “{}” again.
+Ou importe “{}” novamente.
+
+Backup couldn’t lock Token Manager’s files: {}
+O Backup não conseguiu bloquear os arquivos do Token Manager: {}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager: “{}” não é um arquivo comum que o Backup possa ler.
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+Os arquivos do Token Manager mudaram enquanto o Backup trabalhava. Importe o backup novamente.
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager: mantido como está aqui, porque o chaveiro de sessão já continha a chave do backup quando o Backup verificou.
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager: mantido como está aqui, porque o chaveiro de sessão continha uma chave diferente quando o Backup verificou.
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager: mantido como está aqui, porque o chaveiro de sessão não continha mais a chave anterior quando o Backup verificou.
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager: mantido como está aqui, porque não foi possível ler o chaveiro de sessão.
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+Não foi possível ler o chaveiro de sessão depois que o Backup gravou os arquivos do Token Manager.
+
+The login keyring reported an error while saving Token Manager’s key.
+O chaveiro de sessão relatou um erro ao salvar a chave do Token Manager.
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+Se o Token Manager estiver aberto, ele recarregará seus arquivos em vez de salvar na próxima vez. Uma conta renovada desde o último salvamento pode exigir novo login.
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+O Backup não conseguiu verificar se o Token Manager pausará as contas ou pedirá para fazer login novamente.
+
+Import it to put back Token Manager’s files and key.
+Importe esse arquivo para restaurar os arquivos e a chave do Token Manager.
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+O Token Manager ainda pode pausar as contas na próxima vez que abrir. Reative-as lá.
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+O Token Manager ainda pode pausar as contas Antigravity salvas na próxima vez que abrir.
+
+The login keyring isn’t running.
+O chaveiro de sessão não está em execução.
+
+The login keyring is locked.
+O chaveiro de sessão está bloqueado.
+
+The login keyring didn’t answer.
+O chaveiro de sessão não respondeu.
+
+There is no login keyring.
+Não há nenhum chaveiro de sessão.
+
+The login keyring reported an error.
+O chaveiro de sessão relatou um erro.
+
+Backup couldn’t read your passwords and sign-ins. {}
+O Backup não conseguiu ler suas senhas e logins. {}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}: não pôde ser salvo. {} Importe o backup novamente quando o chaveiro de sessão estiver pronto.

@@ -35238,3 +35238,255 @@ The document’s file couldn’t be read, so nothing was exported.
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 StyledEdit 當時仍在讀取文件，或文件視窗已關閉，因此未匯出任何內容。
+
+Import stopped part-way
+匯入中途停止
+
+Import stopped part-way.
+匯入中途停止。
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+備份寫入 Token Manager 的檔案期間，登入鑰匙圈中 Token Manager 的金鑰發生了變化。
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+備份寫入 Token Manager 的檔案後，登入鑰匙圈中缺少 Token Manager 的金鑰。
+
+Token Manager’s accounts here are the backup’s.
+這裡的 Token Manager 的帳號 來自該備份。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+這裡的 Token Manager 的 Antigravity 帳號和「永不使用用量額度」選項 來自該備份。
+
+Token Manager’s key in the login keyring here is the backup’s.
+這裡的 登入鑰匙圈中 Token Manager 的金鑰 來自該備份。
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+這裡的 Token Manager 的帳號、Antigravity 帳號和「永不使用用量額度」選項 來自該備份。
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+這裡的 Token Manager 的帳號和登入鑰匙圈中的金鑰 來自該備份。
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+這裡的 Token Manager 的 Antigravity 帳號、「永不使用用量額度」選項和登入鑰匙圈中的金鑰 來自該備份。
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+這裡的 Token Manager 的帳號、Antigravity 帳號、「永不使用用量額度」選項和登入鑰匙圈中的金鑰 來自該備份。
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+備份未能確認 Token Manager 的金鑰是否已儲存。
+
+Token Manager’s accounts aren’t here, and the backup has none.
+此處沒有 Token Manager 的帳號，且該備份中也沒有。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+此處沒有 Token Manager 的 Antigravity 帳號和「永不使用用量額度」選項，且該備份中也沒有。
+
+Token Manager’s accounts are missing.
+缺少 Token Manager 的帳號。
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+缺少 Token Manager 的 Antigravity 帳號和「永不使用用量額度」選項。
+
+Token Manager’s key is missing from the login keyring.
+登入鑰匙圈中缺少 Token Manager 的金鑰。
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+缺少 Token Manager 的帳號、Antigravity 帳號和「永不使用用量額度」選項。
+
+Token Manager’s accounts and its key in the login keyring are missing.
+缺少 Token Manager 的帳號和登入鑰匙圈中的金鑰。
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+缺少 Token Manager 的 Antigravity 帳號、「永不使用用量額度」選項和登入鑰匙圈中的金鑰。
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+缺少 Token Manager 的帳號、Antigravity 帳號、「永不使用用量額度」選項和登入鑰匙圈中的金鑰。
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+備份讀取到 Token Manager 的帳號 既不屬於此電腦也不屬於該備份，因此保留了原狀。
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+備份讀取到 Token Manager 的 Antigravity 帳號和「永不使用用量額度」選項 既不屬於此電腦也不屬於該備份，因此保留了原狀。
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+備份讀取到 登入鑰匙圈中 Token Manager 的金鑰 既不屬於此電腦也不屬於該備份，因此保留了原狀。
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+備份讀取到 Token Manager 的帳號、Antigravity 帳號和「永不使用用量額度」選項 既不屬於此電腦也不屬於該備份，因此保留了原狀。
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+備份讀取到 Token Manager 的帳號和登入鑰匙圈中的金鑰 既不屬於此電腦也不屬於該備份，因此保留了原狀。
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+備份讀取到 Token Manager 的 Antigravity 帳號、「永不使用用量額度」選項和登入鑰匙圈中的金鑰 既不屬於此電腦也不屬於該備份，因此保留了原狀。
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+備份讀取到 Token Manager 的帳號、Antigravity 帳號、「永不使用用量額度」選項和登入鑰匙圈中的金鑰 既不屬於此電腦也不屬於該備份，因此保留了原狀。
+
+Backup couldn’t check Token Manager’s accounts.
+備份未能檢查 Token Manager 的帳號。
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+備份未能檢查 Token Manager 的 Antigravity 帳號和「永不使用用量額度」選項。
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+備份未能檢查 登入鑰匙圈中 Token Manager 的金鑰。
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+備份未能檢查 Token Manager 的帳號、Antigravity 帳號和「永不使用用量額度」選項。
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+備份未能檢查 Token Manager 的帳號和登入鑰匙圈中的金鑰。
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+備份未能檢查 Token Manager 的 Antigravity 帳號、「永不使用用量額度」選項和登入鑰匙圈中的金鑰。
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+備份未能檢查 Token Manager 的帳號、Antigravity 帳號、「永不使用用量額度」選項和登入鑰匙圈中的金鑰。
+
+The rest of Token Manager is as it was.
+Token Manager 的其餘部分保持原狀。
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager 無法用另一組金鑰開啟帳號。
+
+Token Manager’s saved Antigravity accounts came in paused.
+Token Manager 中儲存的 Antigravity 帳號匯入後處於暫停狀態。
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager 下次開啟帳號時會將其暫停。請在 Token Manager 中啟用。
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager 下次開啟時會暫停儲存的 Antigravity 帳號。
+
+1 of the backup’s files was already written here.
+備份中有 1 個檔案已寫入此處。
+
+{} of the backup’s files were already written here.
+備份中有 {} 個檔案已寫入此處。
+
+It was new here.
+它是這裡新增的檔案。
+
+All of them were new here.
+它們全都是這裡新增的檔案。
+
+1 of them was new here.
+其中 1 個是這裡新增的。
+
+{} of them were new here.
+其中 {} 個是這裡新增的。
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+備份中的桌面設定已儲存到磁碟，但正在執行的桌面可能會用自己的設定將其覆寫。
+
+A backup made before the import is saved in “{}”.
+匯入前建立的備份已儲存在「{}」中。
+
+Import it to put Token Manager back as it was.
+匯入該檔案可將 Token Manager 恢復原狀。
+
+Import it to put back the file that was replaced.
+匯入該檔案可還原被取代的檔案。
+
+Import it to put back the {} files that were replaced.
+匯入該檔案可還原被取代的 {} 個檔案。
+
+Import it to put back Token Manager and the file that was replaced.
+匯入該檔案可還原 Token Manager 和被取代的檔案。
+
+Import it to put back Token Manager and the {} files that were replaced.
+匯入該檔案可還原 Token Manager 和被取代的 {} 個檔案。
+
+The file that was new here stays.
+此處新增的檔案會保留。
+
+The files that were new here stay.
+此處新增的檔案會保留。
+
+Import “{}” again once the file can be written.
+待檔案可寫入後，請再次匯入「{}」。
+
+Import “{}” again once the file can be removed.
+待檔案可移除後，請再次匯入「{}」。
+
+Import “{}” again once the login keyring answers.
+請在登入鑰匙圈回應後再次匯入「{}」。
+
+Or import “{}” again once the file can be written.
+或者待檔案可寫入後，再次匯入「{}」。
+
+Or import “{}” again once the file can be removed.
+或者待檔案可移除後，再次匯入「{}」。
+
+Or import “{}” again once the login keyring answers.
+或者在登入鑰匙圈回應後再次匯入「{}」。
+
+Import “{}” again.
+請再次匯入「{}」。
+
+Or import “{}” again.
+或者再次匯入「{}」。
+
+Backup couldn’t lock Token Manager’s files: {}
+備份未能鎖定 Token Manager 的檔案：{}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager：「{}」不是備份可讀取的普通檔案。
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+備份執行時 Token Manager 的檔案發生了變化。請再次匯入該備份。
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager：檢查時登入鑰匙圈中已有該備份的金鑰，因此此處保持原狀。
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager：檢查時登入鑰匙圈中存有不同的金鑰，因此此處保持原狀。
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager：檢查時登入鑰匙圈中已沒有原先的金鑰，因此此處保持原狀。
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager：無法讀取登入鑰匙圈，因此此處保持原狀。
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+備份寫入 Token Manager 的檔案後，無法讀取登入鑰匙圈。
+
+The login keyring reported an error while saving Token Manager’s key.
+儲存 Token Manager 的金鑰時登入鑰匙圈回報了錯誤。
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+正在執行的 Token Manager 下次會重新載入檔案而不是儲存。自上次儲存以來續約的帳號可能需要重新登入。
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+備份無法檢查 Token Manager 是會暫停帳號，還是會要求重新登入帳號。
+
+Import it to put back Token Manager’s files and key.
+匯入該檔案可還原 Token Manager 的檔案和金鑰。
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager 下次開啟時仍可能會暫停帳號。屆時請在其中重新啟用。
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager 下次開啟時仍可能會暫停儲存的 Antigravity 帳號。
+
+The login keyring isn’t running.
+登入鑰匙圈未執行。
+
+The login keyring is locked.
+登入鑰匙圈已鎖定。
+
+The login keyring didn’t answer.
+登入鑰匙圈未回應。
+
+There is no login keyring.
+沒有登入鑰匙圈。
+
+The login keyring reported an error.
+登入鑰匙圈回報了錯誤。
+
+Backup couldn’t read your passwords and sign-ins. {}
+備份無法讀取您的密碼與登入資訊。{}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}：無法儲存。{} 請在登入鑰匙圈準備就緒後再次匯入該備份。

@@ -107,6 +107,39 @@ fn pinned(conn: &Connection) -> zbus::Result<String> {
 /// What's said of a keyring that left the bus as it was asked.
 const LEFT: &str = "the keyring left the bus";
 
+/// What's said of a keyring that stayed locked after it was asked to open.
+const LOCKED: &str = "the keyring stayed locked";
+
+/// What's said where no keyring keeps secrets.
+const NO_KEYRING: &str = "there is no keyring";
+
+/// What went wrong with the login keyring, as one of a few fixed
+/// sentences for logs and for what people read (Preferences translates
+/// them: `data/words`). Never the service's own message or error name: a
+/// service can put any text there, a secret's too (code review,
+/// 2026-12-18).
+pub fn trouble(e: &zbus::Error) -> &'static str {
+    let name = match e {
+        zbus::Error::MethodError(name, ..) => name.as_str(),
+        _ => "",
+    };
+    let ours = match e {
+        zbus::Error::Failure(why) => why.as_str(),
+        _ => "",
+    };
+    if gone(e) {
+        "The login keyring isn’t running."
+    } else if ours == LOCKED || name == "org.freedesktop.Secret.Error.IsLocked" {
+        "The login keyring is locked."
+    } else if ours == NO_ANSWER || matches!(name, "org.freedesktop.DBus.Error.NoReply" | "org.freedesktop.DBus.Error.Timeout" | "org.freedesktop.DBus.Error.TimedOut") {
+        "The login keyring didn’t answer."
+    } else if ours == NO_KEYRING {
+        "There is no login keyring."
+    } else {
+        "The login keyring reported an error."
+    }
+}
+
 /// Whether `e` says the keyring asked left the bus (or was never on it).
 fn gone(e: &zbus::Error) -> bool {
     match e {
@@ -427,7 +460,7 @@ fn lookup_in(conn: &Connection, keyring: &str, attributes: &[(&str, &str)]) -> R
         (None, Some(item)) => {
             let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc.call("Unlock", &(vec![&item],))?;
             if !run_prompt(conn, keyring, &prompt)? {
-                return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+                return Err(zbus::Error::Failure(LOCKED.into()));
             }
             item
         }
@@ -495,7 +528,7 @@ fn lookup_login_in(conn: &Connection, keyring: &str, attributes: &[(&str, &str)]
     let (opened, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc.call("Unlock", &(vec![&collection],))?;
     // (Neither opened nor a prompt to open it: it stays locked.)
     if (prompt.as_str() == "/" && opened.is_empty()) || !run_prompt(conn, keyring, &prompt)? {
-        return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+        return Err(zbus::Error::Failure(LOCKED.into()));
     }
     // (A prompt answered: it was locked, and is open now.)
     *unlocked |= prompt.as_str() != "/";
@@ -512,7 +545,7 @@ fn lookup_login_in(conn: &Connection, keyring: &str, attributes: &[(&str, &str)]
 pub fn store(label: &str, attributes: &[(&str, &str)], secret: &[u8]) -> Result<()> {
     let conn = bus::session()?;
     if !available(conn) {
-        return Err(zbus::Error::Failure("there is no keyring".into()));
+        return Err(zbus::Error::Failure(NO_KEYRING.into()));
     }
     with_keyring(conn, |keyring| store_in(conn, keyring, label, attributes, secret))
 }
@@ -550,7 +583,7 @@ fn find_item(conn: &Connection, owner: &str, attributes: &[(&str, &str)]) -> Res
     if !locked.is_empty() {
         let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc.call("Unlock", &(&locked,))?;
         if !run_prompt(conn, owner, &prompt)? {
-            return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+            return Err(zbus::Error::Failure(LOCKED.into()));
         }
     }
     let proxy = Proxy::new(conn, owner.to_owned(), &item, ITEM)?;
@@ -579,7 +612,7 @@ pub fn delete_exact(attributes: &[(&str, &str)]) -> Result<()> {
         }
         let prompt: OwnedObjectPath = item.call("Delete", &())?;
         if !run_prompt(conn, owner, &prompt)? {
-            return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+            return Err(zbus::Error::Failure(LOCKED.into()));
         }
         Ok(())
     })
@@ -657,7 +690,7 @@ fn create_item(conn: &Connection, keyring: &str, label: &str, attributes: &[(&st
     let secret = outgoing(&session, secret, "application/octet-stream".into())?;
     let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = col.call("CreateItem", &(props, secret, replace))?;
     if !run_prompt(conn, keyring, &prompt)? {
-        return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+        return Err(zbus::Error::Failure(LOCKED.into()));
     }
     Ok(())
 }
@@ -727,7 +760,7 @@ fn passwords_item(conn: &Connection, owner: &str) -> Result<Option<LegacyItem>> 
     if !locked.is_empty() {
         let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) = svc.call("Unlock", &(&locked,))?;
         if !run_prompt(conn, owner, &prompt)? {
-            return Err(zbus::Error::Failure("the keyring stayed locked".into()));
+            return Err(zbus::Error::Failure(LOCKED.into()));
         }
         found = locked;
     }
@@ -913,7 +946,7 @@ mod tests {
             zbus::message::Message::method_call("/", "x").unwrap().build(&()).unwrap(),
         );
         assert!(super::gone(&unknown) && super::gone(&zbus::Error::Failure(super::LEFT.into())));
-        assert!(!super::gone(&zbus::Error::Failure("the keyring stayed locked".into())));
+        assert!(!super::gone(&zbus::Error::Failure(super::LOCKED.into())));
     }
 
     /// Peer to peer, the keyring is the service's name; on a bus it's its

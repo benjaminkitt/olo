@@ -4900,11 +4900,17 @@ it.
   strip), a Status to agents: Armada's pin `callout`),
   `widgets::alert_card(tone, title, detail, actions)` (a question asked
   in place, beside what it is about, as an inline confirmation is:
-  BeOS's alert set into the view, the tone's 32-point mark, a bold
-  title, the consequence, `actions` (a `button_row`, the safe answer the
-  default) on the right under them, on `Tone::fill` in 1 point of the
-  tone's ink, its words wrapped, an "Alert" to agents: Preferences' IMAP
-  tab's Remove Account),
+  BeOS's alert set into the view, the tone's 32-point mark (the alerts'
+  own icons: "info", "warning", and "stop" for a failure, never the
+  banner's round cross), a bold title, the consequence, `actions` (a
+  `button_row`, the safe answer the default) on the right under them, on
+  `Tone::fill` in 1 point of the tone's ink, its words wrapped, an empty
+  line in `detail` parting two paragraphs `TIGHT` apart (a single line
+  end stays a line break), an "Alert" to agents named by its title, the
+  whole `detail` its value: Preferences' IMAP tab's Remove Account,
+  Browser's download prompt), and `widgets::alert_card_plain(tone,
+  title, detail)`, the same with nothing to press (no button row, its
+  words ending `SPACING` above its edge: an outcome to read in place),
   `widgets::countdown_box(lead, text, id, on_stop)` (something about
   to be done by itself, with Stop: a small panel of one line, edged as
   a button is, 6 points of padding all round, `lead` (a mark) before
@@ -10889,7 +10895,75 @@ lint at a time).
   random key if its store reports an error before refusing or falling
   back. Ordinary export still skips unreadable entries (and logs if the
   Power plan cannot be read). This check does not cover another program
-  replacing a file after the last check. Automatic backup names take
+  replacing an ordinary file after the last check.
+  Token Manager's pair and key go in first, as one (`put_pool`), under
+  its store lock held to the last check. The undo backup records each
+  file of the pair (its SHA-256 and mode, or its absence) under that
+  lock too. It holds every part, the pair too wherever it's here, so
+  it isn't made without the lock, even for an import that leaves Token
+  Manager alone. The import is
+  refused, with nothing changed, when the lock can't be taken, when the
+  pair no longer matches that record (Token Manager saved meanwhile),
+  or when one of the pair or a marker it writes isn't a plain file.
+  Next it reads the key. A key other than the one the undo backup
+  recorded (one that went missing since, too), or a failed read, leaves
+  Token Manager as it is, with a note, and the rest of the backup goes
+  in. Otherwise Backup writes `pool-restored.json`, the
+  arrival markers from another computer and the pair, removes the
+  file of the pair the backup lacks, and writes the key last, once. A
+  key that is already the backup's is read again and never written. The
+  keyring compares and writes in two calls, and a write that reported an
+  error can still land after the read that follows it. So Backup never
+  writes the key back. After an error, a read of the backup's key counts
+  as written, and any other read stops the import. On a failure Backup
+  puts back only what this import wrote, by a write or removal that
+  reported success, and still finds there. It removes a marker it wrote
+  only once the file the marker is for is back (`pool-restored.json`
+  once both are). A write that reported an error, and a file another
+  program changed or took away, stay as they are. Each piece is then
+  read again for the report, the key too where a file failed before
+  its step: another program can have changed it meanwhile. A marker
+  this import left counts as a change: `pool-restored.json` has a
+  running Token Manager refuse its next save and open its files again,
+  dropping sign-ins it hadn't saved, and an arrival marker pauses
+  whatever accounts Token Manager finds as it next opens, those an
+  import of the undo backup puts back too (an import leaves the markers
+  where they are). Once Token Manager's part is in or left as it is,
+  `put_pool` lets its lock go, and a running Token Manager can open,
+  save or take away its files before a later file fails. That failure
+  reads each of Token Manager's places again under the lock (all
+  unchecked without it), and the key, and says them as they are then
+  (`pool_now`). Nothing of that part is put back. A failed import is
+  refused (`ImportError::Refused`: nothing here changed, exit 1) or
+  stopped part-way (`ImportError::Left`: something of the backup's is
+  here, or Backup couldn't tell, exit 2).
+  `Left::paragraphs` says what failed, then what is here now: each of
+  Token Manager's pieces that is the backup's, missing, read as neither,
+  unchecked, or (the key after a reported error) possibly still being
+  written; each marker left and what it will do, or that Backup
+  couldn't check them; how many other files were written and how many
+  were new (one the undo backup holds is never new, even where another
+  program took it away just before Backup wrote it); and whether the
+  desktop's settings file was among them. No
+  `SetSettings` is sent, and the running desktop may save its own
+  settings over that file. Last comes what can put it right: the undo
+  backup, named, with what importing it would put back where Backup
+  would let it run from the state left (it never removes files that
+  were new here), and this backup again where its own checks would let
+  it. The undo backup is offered for Token Manager only where one of
+  its files or its key isn't as it was, and for the files only those it
+  holds (one another program made after it was saved isn't among
+  them). It isn't offered at all where it holds Token Manager's pair
+  and no key, and the pair here is no longer that one (`Undo::pair`):
+  it would put it back beside a key that can't open it. An import that
+  would bring Token Manager's part isn't offered while one of its places
+  isn't a plain file or can't be read, since `put_pool` would refuse it.
+  Each sentence is its own catalog entry, chosen by the set of pieces it
+  names, so no language joins the pieces itself. No error text from the
+  keyring service reaches a message or the log: `Login` turns each error
+  into one of a few fixed sentences (`olo_system::secrets::trouble`),
+  and `put_pool` says none at all.
+  Automatic backup names take
   only the stem from the catalog (`Before import {}`), and code adds any
   collision number and `.olo-backup`. `is_backup_name` and
   `mime::from_name` also recognise older backups ending in `。olo-backup`
@@ -10944,10 +11018,31 @@ lint at a time).
   while it saves what is there). `olo-preferences --export FILE
   [--sealed]`, `--inspect FILE` and `--import FILE` do the same without
   a window (a password read from stdin; `--only "Token Manager,Passwords"`
-  for some of the parts `--inspect` lists, in any case); opening a `.olo-backup`
+  for some of the parts `--inspect` lists, in any case). Each exits 0
+  when it worked and 1 when it didn't, with nothing changed. `--import`
+  exits 2 when it stopped part-way: stderr has "Import stopped
+  part-way." and each paragraph of what it left on a line of its own,
+  with the undo backup's full path, and nothing about an import goes to
+  stdout (`tests/backup_import.rs`). Opening a `.olo-backup`
   (`mime::SETTINGS_BACKUP`, kit `Kind::SettingsBackup`) shows it in the
   panel, ready to import (`backup::open_later`: the panel's window may
-  be made after). Tested with a real keyring on a private bus
+  be made after). After an import that stopped part-way, no backup is
+  chosen. The Import tab shows the paragraphs in a failure
+  `alert_card` (an Alert to agents) with Open in Tracker for the undo
+  backup (`import-left-undo`), and Import is off. A choice that fails
+  leaves the card, with the reason beside Import. The card goes only
+  when a backup has been read and is shown chosen. The parts chosen
+  for that import are kept, by part id, with the backup's identity:
+  device, inode, size and modified time, taken from the handle the
+  manifest was read through (`inspect_found`), and the manifest's
+  time. The same file chosen again, with Choose… or from Tracker,
+  comes back with its parts as they were left, and a part it didn't
+  list before comes unchecked. Any other file comes back with every
+  part checked. The next press of Import forgets them, and the
+  password is never kept
+  (`a_stopped_import_keeps_its_parts_for_the_same_file`). Errors name
+  the file Backup meant to write, never the random name of its draft
+  (`partial`). Tested with a real keyring on a private bus
   (`tools/dev/private-keyring`, and Passwords' ignored
   `through_a_backup` test making and opening a vault on each side).
 * Date & Time (`datetime.rs`) talks to systemd-timedated through

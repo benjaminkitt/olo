@@ -1203,7 +1203,10 @@ fn backup_options(rest: &[String]) -> Option<(bool, Option<Vec<String>>)> {
 
 /// `--export FILE [--sealed]`, `--inspect FILE` or `--import FILE`: a
 /// backup without a window, for agents and scripts; the exit code, or
-/// None for other flags. A sealed export (passwords and sign-ins with
+/// None for other flags. The code is 0 when it worked and 1 when it
+/// didn't, with nothing changed; an import that stopped part-way, with
+/// something of the backup's here or a piece Backup couldn't check, exits
+/// 2 and says what it left. A sealed export (passwords and sign-ins with
 /// it), and an import of one, read the backup's password from stdin.
 /// `--only "Token Manager,Passwords"`: of an export or import, those parts
 /// alone (the rest left out, or left as they are here).
@@ -1243,9 +1246,10 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
             let choice = choose(backup::parts_checked(&roots, &backup::Root)?)?;
             let how = if sealed { backup::Seal::Passphrase(passphrase()?) } else { backup::Seal::Open };
             backup::export_only(&roots, file, &how, &backup::Here::this(), &choice, &|_, _| {}, &no).map(|m| show(&m))
-        })(),
-        "--inspect" if !sealed && only.is_none() => backup::inspect(file).map(|m| show(&m)),
-        "--import" if !sealed => (|| {
+        })()
+        .map_err(|e| (e, 1)),
+        "--inspect" if !sealed && only.is_none() => backup::inspect(file).map(|m| show(&m)).map_err(|e| (e, 1)),
+        "--import" if !sealed => (|| -> Result<(), backup::ImportError> {
             let roots = backup::roots();
             backup::check_roots(&roots)?;
             let manifest = backup::inspect(file)?;
@@ -1267,14 +1271,19 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
                     let _ = c.request(&olo_protocol::Request::SetSettings { settings });
                 }
             })
-        })(),
+        })()
+        // (Stopped part-way: 2, so a script tells it from nothing changed.)
+        .map_err(|e| {
+            let code = if matches!(e, backup::ImportError::Left(_)) { 2 } else { 1 };
+            (e.to_string(), code)
+        }),
         _ => return None,
     };
     Some(match r {
         Ok(()) => 0,
-        Err(e) => {
+        Err((e, code)) => {
             eprintln!("olo-preferences: {e}");
-            1
+            code
         }
     })
 }

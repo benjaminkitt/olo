@@ -35238,3 +35238,255 @@ The document’s file couldn’t be read, so nothing was exported.
 
 StyledEdit was still reading the document, or its window closed, so nothing was exported.
 StyledEdit가 문서를 아직 읽는 중이었거나 창이 닫혀서 아무것도 내보내지 않았습니다.
+
+Import stopped part-way
+가져오기가 중간에 중단되었습니다
+
+Import stopped part-way.
+가져오기가 중간에 중단되었습니다.
+
+Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
+백업이 Token Manager 파일을 쓰는 동안 로그인 키 모음의 Token Manager 키가 변경되었습니다.
+
+Token Manager’s key was missing from the login keyring after Backup wrote Token Manager’s files.
+백업이 Token Manager 파일을 쓴 후 로그인 키 모음에 Token Manager 키가 없었습니다.
+
+Token Manager’s accounts here are the backup’s.
+여기의 Token Manager의 계정은 백업의 내용입니다.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+여기의 Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택은 백업의 내용입니다.
+
+Token Manager’s key in the login keyring here is the backup’s.
+여기의 로그인 키 모음의 Token Manager 키는 백업의 내용입니다.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice here are the backup’s.
+여기의 Token Manager의 계정, Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택은 백업의 내용입니다.
+
+Token Manager’s accounts and its key in the login keyring here are the backup’s.
+여기의 Token Manager의 계정과 로그인 키 모음의 키는 백업의 내용입니다.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+여기의 Token Manager의 Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키는 백업의 내용입니다.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring here are the backup’s.
+여기의 Token Manager의 계정, Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키는 백업의 내용입니다.
+
+Backup couldn’t confirm whether Token Manager’s key was saved.
+백업이 Token Manager 키가 저장되었는지 확인하지 못했습니다.
+
+Token Manager’s accounts aren’t here, and the backup has none.
+Token Manager의 계정이 여기에 없으며 백업에도 없습니다.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice aren’t here, and the backup has none.
+Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택이 여기에 없으며 백업에도 없습니다.
+
+Token Manager’s accounts are missing.
+Token Manager의 계정이 없습니다.
+
+Token Manager’s Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택이 없습니다.
+
+Token Manager’s key is missing from the login keyring.
+로그인 키 모음에 Token Manager 키가 없습니다.
+
+Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice are missing.
+Token Manager의 계정, Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택이 없습니다.
+
+Token Manager’s accounts and its key in the login keyring are missing.
+Token Manager의 계정과 로그인 키 모음의 키가 없습니다.
+
+Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager의 Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키가 없습니다.
+
+Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring are missing.
+Token Manager의 계정, Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키가 없습니다.
+
+Backup read Token Manager’s accounts as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 계정을 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택을 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s key in the login keyring as neither this computer’s nor the backup’s and left it as it is.
+백업이 로그인 키 모음의 Token Manager 키를 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 계정, Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택을 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s accounts and its key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 계정과 로그인 키 모음의 키를 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키를 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup read Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring as neither this computer’s nor the backup’s and left them as they are.
+백업이 Token Manager의 계정, Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키를 읽었을 때 이 컴퓨터의 것도 백업의 것도 아니어서 그대로 두었습니다.
+
+Backup couldn’t check Token Manager’s accounts.
+백업이 Token Manager의 계정을 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s Antigravity accounts and Never Use Usage Credits choice.
+백업이 Token Manager의 Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택을 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s key in the login keyring.
+백업이 로그인 키 모음의 Token Manager 키를 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts and Never Use Usage Credits choice.
+백업이 Token Manager의 계정, Antigravity 계정 및 ‘사용 크레딧 사용 안 함’ 선택을 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s accounts and its key in the login keyring.
+백업이 Token Manager의 계정과 로그인 키 모음의 키를 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+백업이 Token Manager의 Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키를 확인하지 못했습니다.
+
+Backup couldn’t check Token Manager’s accounts, Antigravity accounts, Never Use Usage Credits choice and key in the login keyring.
+백업이 Token Manager의 계정, Antigravity 계정, ‘사용 크레딧 사용 안 함’ 선택 및 로그인 키 모음의 키를 확인하지 못했습니다.
+
+The rest of Token Manager is as it was.
+Token Manager의 나머지 부분은 이전 그대로입니다.
+
+Token Manager can’t open accounts with a key from another set.
+Token Manager는 다른 세트의 키로 계정을 열 수 없습니다.
+
+Token Manager’s saved Antigravity accounts came in paused.
+Token Manager에 저장된 Antigravity 계정을 일시 정지 상태로 가져왔습니다.
+
+Token Manager will pause its accounts when it next opens them. Turn them on in Token Manager.
+Token Manager는 다음에 계정을 열 때 계정을 일시 정지합니다. Token Manager에서 켜세요.
+
+Token Manager will pause its saved Antigravity accounts when it next opens them.
+Token Manager는 다음에 열 때 저장된 Antigravity 계정을 일시 정지합니다.
+
+1 of the backup’s files was already written here.
+백업의 파일 1개가 이미 여기에 쓰였습니다.
+
+{} of the backup’s files were already written here.
+백업의 파일 {}개가 이미 여기에 쓰였습니다.
+
+It was new here.
+이 파일은 여기에 새로 추가된 것입니다.
+
+All of them were new here.
+모두 여기에 새로 추가된 파일입니다.
+
+1 of them was new here.
+그중 1개는 여기에 새로 추가된 것입니다.
+
+{} of them were new here.
+그중 {}개는 여기에 새로 추가된 것입니다.
+
+The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
+백업의 데스크톱 설정이 디스크에 저장되었으며, 실행 중인 데스크톱이 자체 설정으로 덮어쓸 수 있습니다.
+
+A backup made before the import is saved in “{}”.
+가져오기 전에 만든 백업이 ‘{}’에 저장되어 있습니다.
+
+Import it to put Token Manager back as it was.
+그 파일을 가져오면 Token Manager를 이전 상태로 되돌릴 수 있습니다.
+
+Import it to put back the file that was replaced.
+그 파일을 가져오면 교체된 파일을 되돌릴 수 있습니다.
+
+Import it to put back the {} files that were replaced.
+그 파일을 가져오면 교체된 파일 {}개를 되돌릴 수 있습니다.
+
+Import it to put back Token Manager and the file that was replaced.
+그 파일을 가져오면 Token Manager와 교체된 파일을 되돌릴 수 있습니다.
+
+Import it to put back Token Manager and the {} files that were replaced.
+그 파일을 가져오면 Token Manager와 교체된 파일 {}개를 되돌릴 수 있습니다.
+
+The file that was new here stays.
+여기에 새로 추가된 파일은 그대로 남습니다.
+
+The files that were new here stay.
+여기에 새로 추가된 파일들은 그대로 남습니다.
+
+Import “{}” again once the file can be written.
+파일에 쓸 수 있게 되면 ‘{}’ 파일을 다시 가져오세요.
+
+Import “{}” again once the file can be removed.
+파일을 제거할 수 있게 되면 ‘{}’ 파일을 다시 가져오세요.
+
+Import “{}” again once the login keyring answers.
+로그인 키 모음이 응답하면 ‘{}’ 파일을 다시 가져오세요.
+
+Or import “{}” again once the file can be written.
+또는 파일에 쓸 수 있게 되면 ‘{}’ 파일을 다시 가져오세요.
+
+Or import “{}” again once the file can be removed.
+또는 파일을 제거할 수 있게 되면 ‘{}’ 파일을 다시 가져오세요.
+
+Or import “{}” again once the login keyring answers.
+또는 로그인 키 모음이 응답하면 ‘{}’ 파일을 다시 가져오세요.
+
+Import “{}” again.
+‘{}’ 파일을 다시 가져오세요.
+
+Or import “{}” again.
+또는 ‘{}’ 파일을 다시 가져오세요.
+
+Backup couldn’t lock Token Manager’s files: {}
+백업이 Token Manager 파일을 잠그지 못했습니다: {}
+
+Token Manager: “{}” isn’t a plain file Backup can read.
+Token Manager: ‘{}’ 항목은 백업이 읽을 수 있는 일반 파일이 아닙니다.
+
+Token Manager’s files changed while Backup worked. Import the backup again.
+백업이 작업하는 동안 Token Manager의 파일이 변경되었습니다. 백업을 다시 가져오세요.
+
+Token Manager: left as it is here, because the login keyring already held the backup’s key when Backup checked it.
+Token Manager: 백업이 확인했을 때 로그인 키 모음에 이미 백업의 키가 들어 있어 그대로 두었습니다.
+
+Token Manager: left as it is here, because the login keyring held a different key when Backup checked it.
+Token Manager: 백업이 확인했을 때 로그인 키 모음에 다른 키가 들어 있어 그대로 두었습니다.
+
+Token Manager: left as it is here, because the login keyring no longer held its earlier key when Backup checked it.
+Token Manager: 백업이 확인했을 때 로그인 키 모음에 이전 키가 없어 그대로 두었습니다.
+
+Token Manager: left as it is here, because the login keyring couldn’t be read.
+Token Manager: 로그인 키 모음을 읽을 수 없어 그대로 두었습니다.
+
+The login keyring couldn’t be read after Backup wrote Token Manager’s files.
+백업이 Token Manager 파일을 쓴 후 로그인 키 모음을 읽을 수 없었습니다.
+
+The login keyring reported an error while saving Token Manager’s key.
+Token Manager 키를 저장하는 동안 로그인 키 모음에서 오류가 보고되었습니다.
+
+A running Token Manager will reload its files instead of saving next time. An account renewed since its last save may need signing in again.
+실행 중인 Token Manager는 다음번에 저장하는 대신 파일을 다시 불러옵니다. 마지막 저장 이후 갱신된 계정은 다시 로그인해야 할 수 있습니다.
+
+Backup couldn’t check whether Token Manager will pause its accounts or ask you to sign an account in again.
+백업이 Token Manager가 계정을 일시 정지할지, 아니면 다시 로그인하도록 요청할지 확인하지 못했습니다.
+
+Import it to put back Token Manager’s files and key.
+그 파일을 가져오면 Token Manager의 파일과 키를 되돌릴 수 있습니다.
+
+Token Manager may still pause its accounts when it next opens. Turn them back on there.
+Token Manager가 다음에 열릴 때 계정을 여전히 일시 정지할 수 있습니다. 거기서 다시 켜세요.
+
+Token Manager may still pause its saved Antigravity accounts when it next opens.
+Token Manager가 다음에 열릴 때 저장된 Antigravity 계정을 여전히 일시 정지할 수 있습니다.
+
+The login keyring isn’t running.
+로그인 키 모음이 실행되고 있지 않습니다.
+
+The login keyring is locked.
+로그인 키 모음이 잠겨 있습니다.
+
+The login keyring didn’t answer.
+로그인 키 모음이 응답하지 않았습니다.
+
+There is no login keyring.
+로그인 키 모음이 없습니다.
+
+The login keyring reported an error.
+로그인 키 모음에서 오류가 보고되었습니다.
+
+Backup couldn’t read your passwords and sign-ins. {}
+백업이 비밀번호 및 로그인 정보를 읽지 못했습니다. {}
+
+{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+{}: 저장하지 못했습니다. {} 로그인 키 모음이 준비되면 백업을 다시 가져오세요.
