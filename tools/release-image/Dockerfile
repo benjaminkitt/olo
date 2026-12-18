@@ -1,6 +1,6 @@
 # Olo's release built as on Fedora 44, the oldest Fedora a release is
 # for: its programs link Fedora's own libraries and glibc.
-FROM registry.fedoraproject.org/fedora:44
+FROM registry.fedoraproject.org/fedora:44@sha256:8e2256e118f77df3d5bda908af7ea84b5e45551af6864dc06288a80245468514
 RUN dnf -y install gcc gcc-c++ clang clang-libs clang-devel llvm-devel mold nasm pkgconf-pkg-config make perl m4 git git-lfs \
       'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(libinput)' 'pkgconfig(libudev)' 'pkgconfig(gbm)' 'pkgconfig(egl)' \
       'pkgconfig(libdrm)' 'pkgconfig(libseat)' 'pkgconfig(pixman-1)' 'pkgconfig(libdisplay-info)' 'pkgconfig(freetype2)' \

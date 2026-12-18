@@ -7338,6 +7338,19 @@ their host's"):
   which inside a container is the container): nothing in it reaches
   the network, and `dnf -q` says nothing of it. `podman run
   --http-proxy=false`.
+- **A tag in this account's podman store can name another
+  architecture's image (2026-12-17).** The store belongs to the podman
+  service and is shared with every project on this host, and
+  `registry.fedoraproject.org/fedora:44` there named an arm64 image
+  (eb4c1474b063, made 05:48 UTC that day).
+  `podman run --platform linux/amd64 --pull=never fedora:44 uname -m`
+  printed a warning and `aarch64`, exit 0: QEMU's emulation ran it, so
+  `--platform` on a run guards nothing, and a check that runs `true`
+  passes. Read an image's platform from its metadata (`podman image
+  inspect --format '{{.Os}}/{{.Architecture}}'`), name a base image by
+  its digest (`tools/image-pins`), and run a build by the id it
+  printed. Never retag or remove a shared name to mend it: other
+  projects share it too.
 - **The rig's far host is this computer**: its sessions had the
   person's own `PATH`, so their agents were "installed" there before
   any test put one (farhost.py keeps the person's folders off it

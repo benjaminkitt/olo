@@ -5,7 +5,7 @@
 # agent's sandbox shows as nobody's). The tests build it (cached
 # after the first time), start one each, sign in over SSH as the wizard does, and
 # remove it when they end.
-FROM registry.fedoraproject.org/fedora:44
+FROM registry.fedoraproject.org/fedora:44@sha256:8e2256e118f77df3d5bda908af7ea84b5e45551af6864dc06288a80245468514
 RUN dnf -y install systemd openssh-server openssh-clients sudo util-linux procps-ng && dnf clean all \
  && systemctl enable sshd.service \
  && systemctl mask systemd-logind.service getty.target console-getty.service \

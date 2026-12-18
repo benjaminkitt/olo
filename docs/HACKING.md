@@ -22979,10 +22979,13 @@ release's own (`OLO_RELEASE_WORK`; else `/var/tmp/olo-release` where
 that is the caller's, else `/var/tmp/olo-release-ACCOUNT`: a folder of
 the caller's own, no link, that nobody else can write (its group may,
 where that group is the caller's alone), made 0700 where it isn't
-there, or the script stops before writing anything); makes
+there, or the script stops before writing anything; one run uses it
+at a time: `flock` holds a lock on its `run.lock` while the run lasts,
+and a second run stops before it writes anything there); makes
 the five files with `tools/release.sh` in the same container; unpacks
 them as Setup does (the test above); unpacks Olo in plain Fedora 44
-and 45 containers and has `ldd` say no program lacks a library, and
+and 45 containers (each by its pin in `tools/image-pins`) and has
+`ldd` say no program lacks a library, and
 there makes olo-armada and olo-armadad from the bundle, and olo-armadad
 and `oa` as published for x86_64 hosts, panic (`OLO_CRASH_CHECK=panic`, above) and
 reads their crash reports: each must name the function that panicked
@@ -23009,23 +23012,65 @@ To update the pins in `tools/release-image/pinned-download.sh`, take
 rustup-init's SHA-256 from its Rust release archive's `.sha256` file
 and each AppImage runtime's SHA-256 from the asset digest of its tagged
 GitHub release.
-Where its containers run is chosen by trying, each try a real run of
-the image the release is built on (`tools/release-image`'s `FROM`)
-with a time limit of its own (`OLO_RELEASE_TRY_LIMIT`, 600 s: a pull on
-a slow line), the first that runs taken: docker; podman, rootless
-(where docker isn't podman already); `sudo -n docker` (never a password
-asked for; its own check 20 s); a machine (below), where `armada-vm
-road` says QEMU runs here directly. A daemon that never answers or a
-pull that never ends is passed over in its time, never waited on. The
-log names what was chosen and why each one before it was passed over;
+
+**Base images by digest.** `tools/image-pins` lists each base image
+that the release and its checks build on or run (Fedora 44 and 45,
+Debian 12, Alpine): its tag, and the digest that tag named for
+linux/amd64 when it was pinned. Each Containerfile's `FROM` names its
+image as `TAG@DIGEST` from that list (`crates/release`'s test
+`every_base_image_is_pinned`). A digest names one image of one
+platform. A bare tag in a store shared with another project can name
+an image of another architecture (fedora:44 named an arm64 image on
+this computer on 2026-12-17), and podman runs it under emulation with
+only a warning, even when it is given `--platform`. So every pull and
+build of the release and its checks asks for linux/amd64, and an image
+is taken only when its own metadata says linux/amd64. Containers run
+the image id that the build printed, so another build repointing the
+tag cannot redirect them (`tools/release-image/platform.sh`, which the
+release and its machine source; `tools/dev/armada-vm` and
+`apps/armada`'s host tests do the same). The release copies
+`tools/release-image` and `tools/image-pins` once, to a folder of the
+run's own in its work folder that goes when the run ends, and the
+probe, the prepared image's key and files, the build and the Fedora
+checks all read that copy, in the machine too, which shares the work
+folder at its own path. A release checks the copy against its
+commit and stops where they differ; a dry run of tools newer than its
+commit builds with the tools' own copy and says so. Each release's log
+says which pin differs from the digest its registry gives for that tag
+now (`tools/dev/image-pins fresh`, which asks the registries and never
+fails the release); a different digest says the tag has moved, not
+which image is newer. To move a pin, run `tools/dev/image-pins
+fresh`, put the digest it prints in `tools/image-pins` and in each
+`FROM` that names that tag, run `crates/release`'s tests and the host
+tests that build the image (`apps/armada`'s `host_setup`, live), and
+commit the change on its own. A new Fedora 44 digest changes the key
+of the release's prepared image, so the next release prepares its
+machine again.
+
+Where its containers run is chosen by trying each runner in turn, the
+first that passes taken: docker; podman, rootless (where docker isn't
+podman already); `sudo -n docker` (never a password asked for; its own
+check 20 s); a machine (below), where `armada-vm road` says QEMU runs
+here directly. A try finds the image the release is built on
+(`tools/release-image`'s `FROM`) in the runner's store, or pulls it for
+linux/amd64; reads its platform from its metadata; and runs `true` in
+it, all within one time limit (`OLO_RELEASE_TRY_LIMIT`, 600 s: a pull on
+a slow line). A daemon that never answers or a pull that never ends is
+passed over in its time, never waited on. An image whose metadata names
+another platform stops the release there, in one line, before anything
+is built: the same pin names the same image to every runner. The log
+names what was chosen and why each one before it was passed over;
 `tools/publish-release.sh --choose-only` does that alone, says it, and
 builds, writes and publishes nothing, so the first real run of the
-choice is never a release's (`crates/release`'s test
+choice is never a release's (`crates/release`'s tests
 `the_release_chooses_where_its_containers_run_by_trying_each`, with
 fakes alone on its PATH: a docker that hangs, a podman that can't map
-its ids, a `sudo -n` that works). Where no container can run (an agent's session; or
-`OLO_RELEASE_MACHINE=1`, which skips the tries), the suite and the
-container steps run in a Fedora 44 machine of the release's own (`tools/dev/armada-vm up`
+its ids, a `sudo -n` that works; and
+`an_image_of_another_platform_stops_the_release_before_it_runs`, a
+podman whose image is arm64 and runs `true`). Where no container can run
+(an agent's session; or `OLO_RELEASE_MACHINE=1`, which skips the tries),
+the suite and the container steps run in a Fedora 44 machine of the
+release's own (`tools/dev/armada-vm up`
 over the release's prepared image, with its kept disk: both below; as
 many processors as `CARGO_BUILD_JOBS` says, else all, half its memory up
 to 96 GB, a 200 GB disk), started before the builds and going with the

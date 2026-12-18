@@ -1861,83 +1861,516 @@ if [ "$1" = --print ]; then echo "$root"; else cat >/dev/null; test -r "$root/li
         assert!(!local.join("settings.toml").exists() && !local.join("toolchains/other").exists());
     }
 
+    /// TAG@DIGEST, TAG's pin in tools/image-pins: the image every build and run of it names.
+    fn pinned(tag: &str) -> String {
+        let pins = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/image-pins")).unwrap();
+        pins.lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .find_map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
+                [t, digest] if t == tag => Some(format!("{t}@{digest}")),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("tools/image-pins has no pin for {tag}"))
+    }
+
+    /// How long a script these tests run may take before the test calls it hung. It only
+    /// ends a broken test: nothing here waits on time to pass.
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
+    /// A folder of fakes for a script run with it alone on its PATH, and the few real tools
+    /// the script needs linked beside them. A fake reaches the test's files beside its own
+    /// folder as "${0%/*}/../NAME", quoted, so no path is ever spliced into a script: the
+    /// test's folder can have a space or a quote in its name.
+    struct Fakes {
+        bin: PathBuf,
+    }
+
+    impl Fakes {
+        fn new(dir: &Path, real: &[&str]) -> Self {
+            let bin = dir.join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            for tool in real {
+                std::os::unix::fs::symlink(Path::new("/usr/bin").join(tool), bin.join(tool)).unwrap();
+            }
+            Self { bin }
+        }
+
+        fn fake(&self, name: &str, body: &str) {
+            let path = self.bin.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\nhere=\"${{0%/*}}/..\"\n{body}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// `tools/publish-release.sh --choose-only`, with the fakes alone on its PATH and
+    /// OLO_RELEASE_TRY_LIMIT `limit` seconds.
+    fn choose_only(dir: &Path, fakes: &Fakes, limit: &str) -> std::process::Output {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let t = std::time::Instant::now();
+        let mut child = std::process::Command::new("/bin/bash")
+            .arg(repo.join("tools/publish-release.sh"))
+            .arg("--choose-only")
+            .env_clear()
+            .env("PATH", &fakes.bin)
+            .env("HOME", dir.join("home"))
+            .env("OLO_RELEASE_TRY_LIMIT", limit)
+            .env("OLO_RELEASE_WORK", dir.join("work"))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        while child.try_wait().unwrap().is_none() {
+            if t.elapsed() > HANG_GUARD {
+                let _ = child.kill();
+                panic!("the chooser was still waiting after {HANG_GUARD:?}: a try that hangs was waited on");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        child.wait_with_output().unwrap()
+    }
+
+    /// The lines of the file NAME a test's fakes wrote, in its folder.
+    fn written(dir: &Path, name: &str) -> Vec<String> {
+        std::fs::read_to_string(dir.join(name)).unwrap_or_default().lines().map(str::to_owned).collect()
+    }
+
     /// The release chooses where its containers run by trying each in turn, and one that
     /// hangs is passed over in its time, never waited on: a docker whose daemon never
     /// answers held the release there for good. `--choose-only` says what it chose, a real
-    /// run of the release's image, and why each one before it was passed over, and makes
-    /// nothing. Fakes alone on its PATH: a docker that answers only as root, a podman that
-    /// can't map its ids, a `sudo -n` that works; then one that refuses as sudo does under
-    /// "no new privileges", whose why is its first line (its last, all that was said, says
-    /// only what a container's owner might change: the lead's run of 2026-12-09).
+    /// run of the release's image (FROM's second word, its tag and digest), and why each
+    /// one before it was passed over, and makes nothing. Fakes alone on its PATH: a docker
+    /// that answers only as root, a podman that can't map its ids, a `sudo -n` that works;
+    /// then one that refuses as sudo does under "no new privileges", whose why is its
+    /// first line (its last, all that was said, says only what a container's owner might
+    /// change: the lead's run of 2026-12-09).
     #[test]
     fn the_release_chooses_where_its_containers_run_by_trying_each() {
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let scratch = crate::test_dir::new("release-choose-");
         let dir = scratch.path();
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        let said = dir.join("said");
-        let fake = |name: &str, body: String| {
-            let path = bin.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        };
-        let said_at = said.display();
+        let fakes = Fakes::new(dir, &["dirname", "awk", "timeout", "grep", "tail", "date"]);
+        let base = pinned("registry.fedoraproject.org/fedora:44");
         // (Its client answers for itself, as docker's does; anything its daemon answers hangs.)
-        fake("docker", format!("[ \"$1\" = --version ] && {{ echo 'Docker version 27.3.1'; exit 0; }}\necho \"docker $*${{AS_ROOT:+ (as root)}}\" >> {said_at}\n[ -n \"$AS_ROOT\" ] && exit 0\nexec /usr/bin/sleep 1000\n"));
-        fake("podman", format!("echo \"podman $*\" >> {said_at}\necho 'Error: cannot set up namespace using \"/usr/bin/newuidmap\": exit status 1' >&2\nexit 125\n"));
-        let sudo_works = "[ \"$1\" = -n ] || { echo 'sudo: a password is required' >&2; exit 1; }\nshift\nAS_ROOT=1 exec \"$@\"\n";
-        for tool in ["dirname", "awk", "timeout", "grep", "tail"] {
-            std::os::unix::fs::symlink(Path::new("/usr/bin").join(tool), bin.join(tool)).unwrap();
-        }
-        let work = dir.join("work");
-        let choose = |sudo: &str| {
-            fake("sudo", sudo.to_owned());
-            let t = std::time::Instant::now();
-            let mut child = std::process::Command::new("/bin/bash")
-                .arg(repo.join("tools/publish-release.sh"))
-                .arg("--choose-only")
-                .env_clear()
-                .env("PATH", &bin)
-                .env("HOME", dir.join("home"))
-                .env("OLO_RELEASE_TRY_LIMIT", "2")
-                .env("OLO_RELEASE_WORK", &work)
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            while child.try_wait().unwrap().is_none() {
-                if t.elapsed() > Duration::from_secs(60) {
-                    let _ = child.kill();
-                    panic!("the chooser was still waiting after 60 s: a try that hangs was waited on");
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            child.wait_with_output().unwrap()
-        };
-        let out = choose(sudo_works);
+        fakes.fake(
+            "docker",
+            r#"[ "$1" = --version ] && { echo 'Docker version 27.3.1'; exit 0; }
+echo "docker $*${AS_ROOT:+ (as root)}" >> "$here/said"
+[ -n "$AS_ROOT" ] || exec /usr/bin/sleep 1000
+[ "$1 $2" = 'image inspect' ] && echo linux/amd64
+exit 0
+"#,
+        );
+        fakes.fake(
+            "podman",
+            r#"echo "podman $*" >> "$here/said"
+echo 'Error: cannot set up namespace using "/usr/bin/newuidmap": exit status 1' >&2
+exit 125
+"#,
+        );
+        fakes.fake("sudo", "[ \"$1\" = -n ] || { echo 'sudo: a password is required' >&2; exit 1; }\nshift\nAS_ROOT=1 exec \"$@\"\n");
+        let out = choose_only(dir, &fakes, "2");
         let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "--choose-only failed:\n{stdout}{stderr}");
         let lines: Vec<&str> = stdout.lines().collect();
         assert_eq!(
             lines,
             [
-                "publish-release: docker: passed over: timed out after 2 s pulling and running registry.fedoraproject.org/fedora:44",
-                "publish-release: podman: passed over: Error: cannot set up namespace using \"/usr/bin/newuidmap\": exit status 1",
-                "publish-release: chosen: sudo docker",
+                format!("publish-release: docker: passed over: timed out after 2 s pulling and running {base}"),
+                "publish-release: podman: passed over: Error: cannot set up namespace using \"/usr/bin/newuidmap\": exit status 1".to_owned(),
+                "publish-release: chosen: sudo docker".to_owned(),
             ],
             "{stderr}"
         );
-        let tried = std::fs::read_to_string(&said).unwrap();
-        assert!(tried.lines().any(|l| l == "docker run --rm registry.fedoraproject.org/fedora:44 true (as root)"), "the one chosen never ran the image:\n{tried}");
-        assert!(!work.exists(), "--choose-only made the release's work folder");
+        let tried = written(dir, "said");
+        assert!(tried.iter().any(|l| *l == format!("docker run --rm --platform linux/amd64 --pull=never {base} true (as root)")), "the one chosen never ran the image:\n{tried:#?}");
+        assert!(!dir.join("work").exists(), "--choose-only made the release's work folder");
 
-        let out = choose("echo 'sudo: The \"no new privileges\" flag is set, which prevents sudo from running as root.' >&2\necho 'sudo: If sudo is running in a container, you may need to adjust the container configuration to disable the flag.' >&2\nexit 1\n");
+        fakes.fake("sudo", "echo 'sudo: The \"no new privileges\" flag is set, which prevents sudo from running as root.' >&2\necho 'sudo: If sudo is running in a container, you may need to adjust the container configuration to disable the flag.' >&2\nexit 1\n");
+        let out = choose_only(dir, &fakes, "2");
         let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(
             stdout.lines().any(|l| l == "publish-release: sudo docker: passed over: sudo: The \"no new privileges\" flag is set, which prevents sudo from running as root."),
             "sudo's refusal isn't said by its why:\n{stdout}"
         );
+    }
+
+    /// An image of another platform is never taken: on 2026-12-17 fedora:44 in this
+    /// account's podman store, shared with another project, named an arm64 image, which
+    /// ran `true` emulated, and the release's probe chose podman with it. The image's own
+    /// metadata is read before anything runs, and the release stops there in a line, no
+    /// container started and no other runner tried (one pin names one image to each).
+    #[test]
+    fn an_image_of_another_platform_stops_the_release_before_it_runs() {
+        let scratch = crate::test_dir::new("release-platform-");
+        let dir = scratch.path();
+        let fakes = Fakes::new(dir, &["dirname", "awk", "timeout", "grep", "tail", "date"]);
+        let base = pinned("registry.fedoraproject.org/fedora:44");
+        fakes.fake(
+            "podman",
+            r#"echo "podman $*" >> "$here/said"
+[ "$1 $2" = 'image inspect' ] && echo linux/arm64
+exit 0
+"#,
+        );
+        let out = choose_only(dir, &fakes, "20");
+        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(!out.status.success(), "an arm64 image was taken:\n{stdout}{stderr}");
+        assert_eq!(
+            stdout.lines().collect::<Vec<_>>(),
+            ["publish-release: docker: passed over: not installed".to_owned(), format!("publish-release: podman: {base} is linux/arm64, not linux/amd64: nothing is built on it")],
+            "{stderr}"
+        );
+        let tried = written(dir, "said");
+        assert!(tried.iter().any(|l| *l == format!("podman image inspect --format {{{{.Os}}}}/{{{{.Architecture}}}} {base}")), "its metadata wasn't read:\n{tried:#?}");
+        assert!(!tried.iter().any(|l| l.starts_with("podman run")), "a container of the arm64 image was run:\n{tried:#?}");
+    }
+
+    /// A runner's try (find the image, pull it, read its platform, run it) has one time
+    /// limit for all its steps, OLO_RELEASE_TRY_LIMIT: given one each, a slow registry held
+    /// the release several times as long. The clock is the test's own, a fake `date` read
+    /// from a file, and every podman step takes 4 s of it; a fake `timeout` writes down the
+    /// time each step is allowed, and the program, and says 124, as `timeout` does, for a
+    /// step that took longer. With 10 s: 10 for finding it, 6 left for the pull, 2 for reading it, which
+    /// takes 4, and the runner is passed over with nothing run.
+    #[test]
+    fn a_runners_try_has_one_time_limit_for_all_its_steps() {
+        let scratch = crate::test_dir::new("release-try-limit-");
+        let dir = scratch.path();
+        let fakes = Fakes::new(dir, &["dirname", "awk", "grep", "tail", "cat"]);
+        let base = pinned("registry.fedoraproject.org/fedora:44");
+        std::fs::write(dir.join("clock"), "1000\n").unwrap();
+        fakes.fake("date", "[ \"$1\" = +%s ] && exec cat \"$here/clock\"\nexec /usr/bin/date \"$@\"\n");
+        fakes.fake(
+            "timeout",
+            r#"[ "$1" = -k ] && shift 2
+left=$1
+shift
+echo "$left $1" >> "$here/allowed"
+start=$(cat "$here/clock")
+out=$("$@")
+rc=$?
+[ $(( $(cat "$here/clock") - start )) -le "$left" ] || exit 124
+[ -z "$out" ] || printf '%s\n' "$out"
+exit $rc
+"#,
+        );
+        fakes.fake(
+            "podman",
+            r#"echo "podman $*" >> "$here/said"
+echo $(( $(cat "$here/clock") + 4 )) > "$here/clock"
+case "$1 $2" in
+'image inspect') [ -e "$here/pulled" ] && echo linux/amd64 && exit 0; exit 125 ;;
+'pull --platform') : > "$here/pulled" ;;
+esac
+exit 0
+"#,
+        );
+        let out = choose_only(dir, &fakes, "10");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(stdout.lines().any(|l| l == format!("publish-release: podman: passed over: timed out after 10 s pulling and running {base}")), "podman wasn't passed over in its one limit:\n{stdout}");
+        // (Each allowance with the program it was for: `armada-vm road`, tried after podman, has
+        // a limit of its own.)
+        let podman: Vec<String> = written(dir, "allowed").into_iter().filter(|l| l.ends_with(" podman")).collect();
+        assert_eq!(podman, ["10 podman", "6 podman", "2 podman"], "each step wasn't given what was left of the one limit");
+        let steps: Vec<String> = written(dir, "said").into_iter().filter(|l| !l.starts_with("podman info")).collect();
+        assert_eq!(
+            steps,
+            [
+                format!("podman image inspect --format {{{{.Os}}}}/{{{{.Architecture}}}} {base}"),
+                format!("podman pull --platform linux/amd64 {base}"),
+                format!("podman image inspect --format {{{{.Os}}}}/{{{{.Architecture}}}} {base}")
+            ],
+            "the try's steps weren't these three, with nothing run"
+        );
+    }
+
+    /// The release's containers run the image its build made, taken by the id that build
+    /// printed and checked for linux/amd64 (tools/release-image/platform.sh, which the
+    /// release and its machine source): its name is every build's on the computer, and
+    /// another build can point it at another image between this build and its run. Only a
+    /// full id is taken (64 hex digits, after "sha256:" where docker writes one): a name, a
+    /// shortened id and nothing at all are refused before anything is looked up. The
+    /// platform is read from what the inspect wrote on stdout, when it succeeded: a warning
+    /// on stderr spoils nothing, and a failed inspect is never read as a platform.
+    #[test]
+    fn a_build_is_taken_by_the_id_it_printed_and_its_platform() {
+        let scratch = crate::test_dir::new("release-build-id-");
+        let dir = scratch.path();
+        let fakes = Fakes::new(dir, &["awk", "cat"]);
+        let ours = "a".repeat(64);
+        // (The build prints what the test says, and another build points the name elsewhere at
+        // once; the inspect warns on stderr, then says the test's platform, with its exit.)
+        fakes.fake(
+            "podman",
+            r#"echo "podman $*" >> "$here/said"
+case "$1 $2" in
+'build -q') cat "$here/build-says"; echo bbbb > "$here/named" ;;
+'image inspect') echo 'WARNING: image platform (linux/arm64/v8) does not match the expected platform' >&2; cat "$here/platform"; exit "$(cat "$here/inspect-exit")" ;;
+esac
+exit 0
+"#,
+        );
+        let platform_sh = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/release-image/platform.sh");
+        let build = |says: &str, platform: &str, inspect_exit: u8| {
+            std::fs::write(dir.join("build-says"), says).unwrap();
+            std::fs::write(dir.join("platform"), platform).unwrap();
+            std::fs::write(dir.join("inspect-exit"), inspect_exit.to_string()).unwrap();
+            let _ = std::fs::remove_file(dir.join("said"));
+            let out = std::process::Command::new("/bin/sh")
+                .args(["-c", ". \"$0\" && image_build podman --build-arg UID=1 -t olo-fedora44-build ctx"])
+                .arg(&platform_sh)
+                .env_clear()
+                .env("PATH", &fakes.bin)
+                .output()
+                .unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).trim().to_owned(), String::from_utf8_lossy(&out.stderr).trim().to_owned(), written(dir, "said"))
+        };
+        let inspect = |id: &str| format!("podman image inspect --format {{{{.Os}}}}/{{{{.Architecture}}}} {id}");
+        let built = "podman build -q --platform linux/amd64 --build-arg UID=1 -t olo-fedora44-build ctx".to_owned();
+
+        let (code, stdout, stderr, tried) = build(&format!("{ours}\n"), "linux/amd64\n", 0);
+        assert_eq!((code, stdout.as_str()), (Some(0), ours.as_str()), "{stderr}");
+        assert_eq!(tried, [built.clone(), inspect(&ours)], "the build's own id wasn't the one checked");
+        let docker_id = format!("sha256:{ours}");
+        let (code, stdout, stderr, _) = build(&format!("{docker_id}\n"), "linux/amd64\n", 0);
+        assert_eq!((code, stdout.as_str()), (Some(0), docker_id.as_str()), "docker's form of an id wasn't taken: {stderr}");
+
+        let (code, stdout, stderr, _) = build(&format!("{ours}\n"), "linux/arm64\n", 0);
+        assert_eq!((code, stdout.as_str(), stderr.as_str()), (Some(3), "", format!("{ours} is linux/arm64, not linux/amd64").as_str()));
+        let (code, _, stderr, _) = build(&format!("{ours}\n"), "linux/amd64\n", 125);
+        assert_eq!((code, stderr.as_str()), (Some(1), format!("the platform of {ours} couldn't be read from its metadata").as_str()), "a failed inspect was read as a platform");
+
+        let short = format!("{}\n", &ours[..63]);
+        for says in ["", "olo-fedora44-build\n", "sha256:abcde\n", short.as_str()] {
+            let (code, _, stderr, tried) = build(says, "linux/amd64\n", 0);
+            assert_eq!((code, stderr.as_str()), (Some(1), format!("the build printed no image id: {}", if says.is_empty() { "nothing" } else { says.trim() }).as_str()), "{says:?} was taken as an id");
+            assert_eq!(tried, std::slice::from_ref(&built), "{says:?} was looked up");
+        }
+    }
+
+    /// Every image the release and its checks build on is named by its digest from
+    /// tools/image-pins, its tag then `@` and the digest, as FROM's second word: what
+    /// publish-release.sh reads as the image it probes. A FROM at a bare tag took an arm64
+    /// fedora:44 from a store shared with another project, and a digest moved in one place
+    /// and not the other builds on another image than the one pinned. The pins the code
+    /// asks for by tag (step 5's Fedoras, the host tests' Alpine) are there too.
+    #[test]
+    fn every_base_image_is_pinned() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pins = std::fs::read_to_string(repo.join("tools/image-pins")).unwrap();
+        let pinned: Vec<String> = pins
+            .lines()
+            .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+            .map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
+                [tag, digest] if digest.strip_prefix("sha256:").is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())) => format!("{tag}@{digest}"),
+                _ => panic!("tools/image-pins: a pin is a tag and its sha256 digest, not {l:?}"),
+            })
+            .collect();
+        for file in ["tools/release-image/Dockerfile", "tools/dev/armada-host/Containerfile", "tools/dev/armada-host/Containerfile.debian", "tools/dev/armada-host/Containerfile.vm-runner"] {
+            let text = std::fs::read_to_string(repo.join(file)).unwrap();
+            let from: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("FROM ")).collect();
+            assert!(!from.is_empty(), "{file} has no FROM");
+            for image in from {
+                assert!(pinned.iter().any(|p| p == image.trim()), "{file}: FROM {image} is no pin of tools/image-pins:\n{}", pinned.join("\n"));
+            }
+        }
+        for tag in ["registry.fedoraproject.org/fedora:44", "registry.fedoraproject.org/fedora:45", "docker.io/library/alpine:latest"] {
+            assert!(pinned.iter().any(|p| p.starts_with(&format!("{tag}@"))), "tools/image-pins has no pin for {tag}, which the release or a host test asks for by its tag");
+        }
+    }
+
+    /// armada-vm's podman road runs its machines in a runner image it builds once and
+    /// keeps, which can be of another platform (an arm64 Fedora, from a store shared with
+    /// another project, under the name it is built from) and would run QEMU emulated. One
+    /// kept of another platform stops `up` in a line before anything is run, built or
+    /// fetched. One built now is taken by the id its build printed: a build that prints
+    /// only the tag, which another build may have pointed at another image meanwhile, is
+    /// refused, and the tag isn't looked up again.
+    #[test]
+    fn a_kept_vm_runner_of_another_platform_starts_no_machine() {
+        if Path::new("/usr/libexec/qemu-kvm").exists() {
+            eprintln!("not tried: /usr/libexec/qemu-kvm is here, so armada-vm takes its direct road");
+            return;
+        }
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scratch = crate::test_dir::new("vm-runner-platform-");
+        let dir = scratch.path();
+        let fakes = Fakes::new(dir, &["ssh-keygen", "cat"]);
+        // (What the runner's tag names, where it names one; a build prints what the test
+        // says, and the tag then names another image, of linux/amd64.)
+        fakes.fake(
+            "podman",
+            r#"echo "podman $*" >> "$here/said"
+case "$1 $2" in
+'container exists') exit 1 ;;
+'image inspect') [ -e "$here/tag-names" ] || exit 125; cat "$here/tag-names" ;;
+'build --http-proxy=false') cat "$here/build-says"; echo "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb linux/amd64" > "$here/tag-names" ;;
+esac
+exit 0
+"#,
+        );
+        fakes.fake("curl", "echo \"curl $*\" >> \"$here/said\"\nexit 22\n");
+        let file = std::fs::read(repo.join("tools/dev/armada-host/Containerfile.vm-runner")).unwrap();
+        let hash: String = sha2::Sha256::digest(&file).iter().map(|b| format!("{b:02x}")).collect();
+        let tag = format!("olo-vm-runner:{}", &hash[..16]);
+        let up = |name: &str| {
+            let _ = std::fs::remove_file(dir.join("said"));
+            let out = std::process::Command::new(repo.join("tools/dev/armada-vm"))
+                .args(["up", name, "--image", "fedora44", "--ssh-port", "40001", "--quic-port", "40002"])
+                .env_clear()
+                .env("PATH", &fakes.bin)
+                .env("HOME", dir.join("home"))
+                .env("OLO_ARMADA_VM_ROOT", dir.join("vm"))
+                .output()
+                .unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stderr).trim().to_owned(), written(dir, "said"))
+        };
+        let ran = |tried: &[String]| tried.iter().any(|l| l.starts_with("podman run") || l.starts_with("curl"));
+
+        std::fs::write(dir.join("tag-names"), format!("{} linux/arm64\n", "c".repeat(64))).unwrap();
+        let (ok, stderr, tried) = up("t1");
+        assert!(!ok, "a machine was started on an arm64 runner:\n{stderr}");
+        assert_eq!(stderr, format!("armada-vm: {tag} is linux/arm64, not linux/amd64: no machine is started on it"));
+        assert!(!ran(&tried) && !tried.iter().any(|l| l.starts_with("podman build")), "something of the arm64 runner was run, or built, or fetched:\n{tried:#?}");
+
+        std::fs::remove_file(dir.join("tag-names")).unwrap();
+        std::fs::write(dir.join("build-says"), format!("{tag}\n")).unwrap();
+        let (ok, stderr, tried) = up("t2");
+        assert!(!ok, "a machine was started on what the runner's tag named after its build:\n{stderr}");
+        assert_eq!(stderr, format!("armada-vm: the build of {tag} printed no image id podman knows: {tag}"));
+        assert!(!ran(&tried), "a machine was started:\n{tried:#?}");
+        assert_eq!(tried.iter().filter(|l| l.starts_with("podman image inspect")).count(), 1, "the tag was looked up again after the build:\n{tried:#?}");
+    }
+
+    /// A run takes its work folder alone, for as long as it lasts: a second run started
+    /// meanwhile stops before it writes anything there, and says why. Two runs in one folder
+    /// shared one checkout, one log and one copy of the image's inputs, and a dry run from
+    /// another worktree could replace what a release had checked before it built. Once the
+    /// first lets go, the next run takes the folder. A run copies the image's inputs to a
+    /// folder of its own and removes only that: a work folder a person names can hold an
+    /// `image` or `image-commit` of theirs, which a run removed. (The test holds the lock
+    /// itself, and the run that gets it stops at the runner probe, on a podman whose image
+    /// is arm64.)
+    #[test]
+    fn a_run_takes_its_work_folder_alone_and_removes_only_what_it_made() {
+        fn listing(at: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+            let (mut all, mut todo) = (Vec::new(), vec![at.to_path_buf()]);
+            while let Some(folder) = todo.pop() {
+                for entry in std::fs::read_dir(&folder).unwrap() {
+                    let (path, meta) = entry.map(|e| (e.path(), e.metadata().unwrap())).unwrap();
+                    if meta.is_dir() {
+                        todo.push(path.clone());
+                    }
+                    all.push((path, meta.len(), meta.modified().unwrap()));
+                }
+            }
+            all.sort();
+            all
+        }
+        fn copy_folder(from: &Path, to: &Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for entry in std::fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    copy_folder(&entry.path(), &to.join(entry.file_name()));
+                } else {
+                    std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+                }
+            }
+        }
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let scratch = crate::test_dir::new("release-work-");
+        let dir = scratch.path();
+        // (The release's tools copied apart from the checkout, with stand-ins for its
+        // freshness report and armada-vm, and the fakes alone on its PATH with links to the
+        // few real tools the run needs: whatever a broken run does, it reaches no registry,
+        // no remote and no file of the checkout's. Where the fakes can't run, as on a noexec
+        // file system, the run stops at the first of them, with no real git, docker or
+        // podman behind them to find.)
+        let repo = dir.join("repo");
+        copy_folder(&checkout.join("tools/release-image"), &repo.join("tools/release-image"));
+        for file in ["tools/publish-release.sh", "tools/image-pins", "tools/release-notes-check", "tools/readme-changelog.py"] {
+            std::fs::copy(checkout.join(file), repo.join(file)).unwrap();
+        }
+        std::fs::create_dir_all(repo.join("tools/dev")).unwrap();
+        std::fs::write(repo.join("tools/dev/image-pins"), "import sys\nsys.exit(0)\n").unwrap();
+        std::fs::write(repo.join("tools/dev/armada-vm"), "import sys\nsys.exit('armada-vm: a stand-in, which starts nothing')\n").unwrap();
+        std::fs::write(
+            repo.join("README.md"),
+            "# Olo\n\nA desktop.\n\n<!-- visual-changelog:start -->\n<!-- release:start {\"tag\": \"v2026.12.01\", \"date\": \"2026-12-01\", \"title\": \"A first release\"} -->\n### `v2026.12.01` (2026-12-01)\n\nThis release adds a first window.\n<!-- release:end v2026.12.01 -->\n<!-- visual-changelog:end -->\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("notes.md"), "A check of the work folder's lock.\n\n## Fixes\n\n- Nothing is published.\n").unwrap();
+        let fakes = Fakes::new(dir, &["realpath", "dirname", "awk", "stat", "id", "flock", "mkdir", "date", "mktemp", "cp", "tee", "grep", "tail", "timeout", "rm"]);
+        fakes.fake("git", "[ \"$1\" = rev-parse ] && { echo \"$here/repo/.git\"; exit 0; }\necho 'git: a stand-in' >&2\nexit 1\n");
+        fakes.fake("docker", "echo 'Cannot connect to the Docker daemon' >&2\nexit 1\n");
+        fakes.fake("sudo", "echo 'sudo: a password is required' >&2\nexit 1\n");
+        fakes.fake("podman", "[ \"$1 $2\" = 'image inspect' ] && { echo linux/arm64; exit 0; }\necho 'podman: a stand-in, which runs nothing' >&2\nexit 125\n");
+        // (Made by join_paths, which keeps the folder's bytes and refuses a name with a colon,
+        // which would split the folder into two entries of PATH, neither of them the fakes.)
+        let path = std::env::join_paths([fakes.bin.as_path()]).unwrap_or_else(|e| panic!("{} can't be the one entry of PATH, so the run couldn't find its fakes: {e}", fakes.bin.display()));
+        let work = dir.join("work");
+        std::fs::DirBuilder::new().mode(0o700).create(&work).unwrap();
+        for theirs in ["image", "image-commit"] {
+            std::fs::create_dir(work.join(theirs)).unwrap();
+            std::fs::write(work.join(theirs).join("keep"), "a person's file\n").unwrap();
+        }
+        std::fs::write(work.join("publish.log"), "the last run's log\n").unwrap();
+        // (Its words to files, not pipes, and the run in a process group of its own, ended
+        // whole past HANG_GUARD: a flock that waited would hold a pipe open under it.)
+        let run = |name: &str| {
+            use std::os::unix::process::CommandExt as _;
+            let said = dir.join(format!("{name}.said"));
+            let to = std::fs::File::create(&said).unwrap();
+            let mut child = std::process::Command::new("/bin/bash")
+                .arg(repo.join("tools/publish-release.sh"))
+                .arg(dir.join("notes.md"))
+                .arg("--dry-run")
+                .env_clear()
+                .env("PATH", &path)
+                .env("HOME", dir.join("home"))
+                .env("CARGO_HOME", dir.join("cargo"))
+                .env("OLO_RELEASE_WORK", &work)
+                .env("OLO_RELEASE_TRY_LIMIT", "20")
+                .stdin(std::process::Stdio::null())
+                .stdout(to.try_clone().unwrap())
+                .stderr(to)
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            let t = std::time::Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if t.elapsed() > HANG_GUARD {
+                    let _ = rustix::process::kill_process_group(rustix::process::Pid::from_child(&child), rustix::process::Signal::KILL);
+                    let _ = child.wait();
+                    panic!("the {name} run was still going after {HANG_GUARD:?}: it waited for the lock:\n{}", std::fs::read_to_string(&said).unwrap_or_default());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            };
+            (status.code(), std::fs::read_to_string(&said).unwrap())
+        };
+
+        let held = std::fs::File::create(work.join("run.lock")).unwrap();
+        held.lock().unwrap();
+        let before = listing(&work);
+        let (code, said) = run("refused");
+        assert_eq!(code, Some(1), "{said}");
+        let busy = format!("publish-release: another run is using {}: wait for it to end, or give this run a work folder of its own with OLO_RELEASE_WORK", work.display());
+        assert!(said.lines().any(|l| l == busy), "{said}");
+        assert_eq!(listing(&work), before, "a run wrote in a work folder another run holds:\n{said}");
+        drop(held);
+
+        let (code, said) = run("next");
+        let base = pinned("registry.fedoraproject.org/fedora:44");
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains(&format!("failed: podman: {base} is linux/arm64, not linux/amd64: nothing is built on it")), "the next run didn't take the folder once it was let go:\n{said}");
+        for theirs in ["image", "image-commit"] {
+            assert_eq!(std::fs::read_to_string(work.join(theirs).join("keep")).ok().as_deref(), Some("a person's file\n"), "{theirs}/keep was removed:\n{said}");
+        }
+        let left: Vec<String> = std::fs::read_dir(&work).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("image.")).collect();
+        assert!(left.is_empty(), "the run's own folder was left behind: {left:?}");
     }
 
     /// The release's machine is given Olo's own limits (request 84), which

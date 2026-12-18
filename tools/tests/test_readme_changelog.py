@@ -403,9 +403,11 @@ class ReadmeChangelogTests(unittest.TestCase):
                 shutil.copy2(src, dst)
                 dst.chmod(dst.stat().st_mode | stat.S_IXUSR)
 
-            # Minimal Dockerfile so --choose-only can read FROM.
+            # Minimal Dockerfile so --choose-only can read FROM, beside the
+            # platform checks publish-release.sh sources.
             (tools_dir / "release-image").mkdir()
             (tools_dir / "release-image/Dockerfile").write_text("FROM example/test:1\n", encoding="utf-8")
+            shutil.copy2(PUBLISH.parent / "release-image/platform.sh", tools_dir / "release-image/platform.sh")
 
             # Deliberately broken README (em dash + missing changelog markers).
             (root / "README.md").write_text("# Broken \u2014 README\n", encoding="utf-8")

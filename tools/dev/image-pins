@@ -1,0 +1,135 @@
+#!/usr/bin/python3 -I
+"""Say which pinned base image differs from its registry's tag.
+
+  tools/dev/image-pins fresh [PINS]
+
+tools/image-pins names each base image that the release and its checks build
+on or run, as a tag and that tag's linux/amd64 digest when it was pinned.
+`fresh` asks each image's registry what its tag names for linux/amd64 now and
+prints a line for each pin as it is known: current, differs (with the
+registry's digest), or couldn't check (and why). A different digest says the
+tag has moved, not which image is newer. It changes nothing, and it exits 0
+whatever the registry answers, so a release can report its pins without
+failing on them. HACKING, "The Installer", says how to move a pin.
+"""
+import json
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+PLATFORM = ("linux", "amd64")
+ACCEPT = ", ".join([
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+])
+LISTS = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+# (Registries are asked directly: an agent's shell has Token Manager's proxy.)
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+TIMEOUT = 20
+# (A digest as a pin holds it, and as one is offered: sha256, 64 hex digits.)
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def pins(path: Path) -> list[tuple[str, str]]:
+    found = []
+    for n, line in enumerate(path.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        words = line.split()
+        if len(words) != 2 or not DIGEST.fullmatch(words[1]):
+            sys.exit(f"image-pins: {path}:{n}: a pin is a tag and its sha256 digest, not {line!r}")
+        found.append((words[0], words[1]))
+    return found
+
+
+def split(tag: str) -> tuple[str, str, str]:
+    """A tag's registry, repository and tag: docker.io's names are registry-1's, under library/ when bare."""
+    host, _, rest = tag.partition("/")
+    repo, _, name = rest.rpartition(":")
+    if host == "docker.io":
+        host = "registry-1.docker.io"
+        repo = repo if "/" in repo else f"library/{repo}"
+    return host, repo, name
+
+
+def get(url: str, token: str | None) -> tuple[bytes, dict]:
+    request = urllib.request.Request(url, headers={"Accept": ACCEPT, **({"Authorization": f"Bearer {token}"} if token else {})})
+    with OPENER.open(request, timeout=TIMEOUT) as answer:
+        return answer.read(), dict(answer.headers)
+
+
+def token_for(challenge: str) -> str:
+    """The anonymous pull token a Bearer challenge names (Docker Hub's; Fedora's asks for none)."""
+    kind, _, params = challenge.partition(" ")
+    if kind.lower() != "bearer":
+        raise ValueError(f"the registry asks for {kind} sign-in")
+    fields = {}
+    for part in params.split(","):
+        key, _, value = part.strip().partition("=")
+        fields[key] = value.strip('"')
+    realm = fields.pop("realm")
+    with OPENER.open(f"{realm}?{urllib.parse.urlencode(fields)}", timeout=TIMEOUT) as answer:
+        said = json.load(answer)
+    return said.get("token") or said["access_token"]
+
+
+def manifest(host: str, repo: str, ref: str, token: str | None) -> tuple[bytes, dict, str | None]:
+    url = f"https://{host}/v2/{repo}/manifests/{ref}"
+    try:
+        body, headers = get(url, token)
+    except urllib.error.HTTPError as e:
+        if e.code != 401 or token:
+            raise
+        token = token_for(e.headers.get("WWW-Authenticate", ""))
+        body, headers = get(url, token)
+    return body, headers, token
+
+
+def current(tag: str) -> str:
+    """The digest TAG names for linux/amd64 at its registry now."""
+    host, repo, name = split(tag)
+    body, headers, token = manifest(host, repo, name, None)
+    said = json.loads(body)
+    kind = said.get("mediaType") or headers.get("Content-Type", "")
+    if kind in LISTS or "manifests" in said:
+        found = next((entry.get("digest") for entry in said["manifests"] if (entry.get("platform", {}).get("os"), entry.get("platform", {}).get("architecture")) == PLATFORM), None)
+        if found is None:
+            raise ValueError(f"the registry lists no {'/'.join(PLATFORM)} image for it")
+    else:
+        # (A tag that names one image: its own platform, read from its configuration.)
+        config = said["config"]["digest"]
+        blob, _ = get(f"https://{host}/v2/{repo}/blobs/{config}", token)
+        p = json.loads(blob)
+        if (p.get("os"), p.get("architecture")) != PLATFORM:
+            raise ValueError(f"it names one image, for {p.get('os')}/{p.get('architecture')}")
+        found = next((v for k, v in headers.items() if k.lower() == "docker-content-digest"), None)
+    if not isinstance(found, str) or not DIGEST.fullmatch(found):
+        raise ValueError(f"the registry gave no digest a pin can hold: {found!r}")
+    return found
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if not args or args[0] != "fresh" or len(args) > 2:
+        sys.exit(__doc__.strip().splitlines()[2].strip())
+    path = Path(args[1]) if len(args) == 2 else Path(__file__).resolve().parent.parent / "image-pins"
+    for tag, pinned in pins(path):
+        try:
+            now = current(tag)
+        except Exception as e:  # (Whatever it is, said: this report never fails a release.)
+            print(f"image-pins: {tag}: couldn't check: {e}", flush=True)
+            continue
+        if now == pinned:
+            print(f"image-pins: {tag}: current, {pinned[:19]}", flush=True)
+        else:
+            print(f"image-pins: {tag}: differs from registry: pinned {pinned[:19]}, registry linux/amd64 is {now}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

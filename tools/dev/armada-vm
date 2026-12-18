@@ -50,10 +50,11 @@ each machine takes:
   at its own path; :ro read-only) is sam's to write where it is the
   caller's.
 - podman: QEMU in a rootless container (the runner image `olo-vm-runner`,
-  built from armada-host/Containerfile.vm-runner the first time), taken
-  where no QEMU is installed and podman can run (never in an agent's
-  sandbox), as it always was; --cpus, --disk, --share and --packages are
-  the direct road's.
+  built for linux/amd64 from armada-host/Containerfile.vm-runner the first
+  time, tagged by a digest of that file, and run by its id once its
+  metadata says linux/amd64), taken where no QEMU is installed and podman
+  can run (never in an agent's sandbox), as it always was; --cpus, --disk,
+  --share and --packages are the direct road's.
 
 Where neither can run, `up` says what to install.
 
@@ -169,6 +170,9 @@ SUMS = {"debian13": ("sha512", "https://cloud.debian.org/images/cloud/trixie/lat
 # "Module 9p not found in directory /lib/modules/6.12.118+deb13-cloud-amd64", 2026-12-08).
 NO_SHARES = {"debian13": "Debian's cloud kernel has no 9p"}
 RUNNER = "olo-vm-runner"
+# (What its containers are: an image of another architecture, an arm64
+# Fedora under a name shared with another project, runs too, emulated.)
+PLATFORM = "linux/amd64"
 HERE = Path(__file__).resolve().parent
 # (Downloads and builds go direct: this shell's proxy is Token Manager's.)
 DIRECT = {k: v for k, v in os.environ.items() if k.lower() not in ("https_proxy", "http_proxy", "all_proxy")}
@@ -384,10 +388,32 @@ def key() -> Path:
     return path
 
 
-def runner() -> None:
-    if run("podman", "image", "exists", RUNNER, check=False).returncode == 0:
-        return
-    run("podman", "build", "--http-proxy=false", "-q", "-t", RUNNER, "-f", str(HERE / "armada-host" / "Containerfile.vm-runner"), str(HERE / "armada-host"))
+def platform_of(image: str) -> str | None:
+    """IMAGE's id and OS/architecture as podman's store says them, or None where it has none."""
+    said = run("podman", "image", "inspect", "--format", "{{.Id}} {{.Os}}/{{.Architecture}}", image, check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    words = said.stdout.split()
+    return f"{words[0]} {words[1]}" if said.returncode == 0 and len(words) == 2 else None
+
+
+def runner() -> str:
+    """The runner image's id, of PLATFORM: the one tagged for this Containerfile (its tag
+    is a digest of the file, so a pin moved in it is a build of its own and no older name
+    is pointed elsewhere), else one built now and taken by the id the build printed."""
+    file = HERE / "armada-host" / "Containerfile.vm-runner"
+    tagged = f"{RUNNER}:{hashlib.sha256(file.read_bytes()).hexdigest()[:16]}"
+    found = platform_of(tagged)
+    if found is None:
+        built = run("podman", "build", "--http-proxy=false", "-q", "--platform", PLATFORM, "-t", tagged, "-f", str(file), str(HERE / "armada-host"), stdout=subprocess.PIPE, text=True)
+        # (Its id, 64 hex digits, after "sha256:" where podman writes one: a name or a
+        # shortened id is refused before it is looked up, as it may name another image.)
+        ident = built.stdout.split()[-1] if built.stdout.split() else ""
+        found = platform_of(ident) if re.fullmatch(r"(sha256:)?[0-9a-f]{64}", ident) else None
+        if found is None:
+            sys.exit(f"armada-vm: the build of {tagged} printed no image id podman knows: {built.stdout.strip() or 'nothing'}")
+    ident, platform = found.split()
+    if platform != PLATFORM:
+        sys.exit(f"armada-vm: {tagged} is {platform}, not {PLATFORM}: no machine is started on it")
+    return ident
 
 
 def image(name: str) -> Path:
@@ -440,7 +466,7 @@ def digest(path: Path, algorithm: str) -> str:
     return h.hexdigest()
 
 
-def seed(vm: Path, name: str, quic_port: int) -> Path:
+def seed(vm: Path, name: str, quic_port: int, runner_id: str) -> Path:
     pub = key().with_suffix(".pub").read_text().strip()
     user_data = f"""#cloud-config
 hostname: {name}
@@ -460,7 +486,7 @@ write_files:
     (vm / "user-data").write_text(user_data)
     (vm / "meta-data").write_text(f"instance-id: {name}-{int(time.time())}\nlocal-hostname: {name}\n")
     iso = vm / "seed.iso"
-    run("podman", "run", "--rm", "-v", f"{vm}:/seed:z", RUNNER, "genisoimage", "-quiet", "-output", "/seed/seed.iso", "-volid", "cidata", "-joliet", "-rock", "/seed/user-data", "/seed/meta-data")
+    run("podman", "run", "--rm", "--platform", PLATFORM, "--pull=never", "-v", f"{vm}:/seed:z", runner_id, "genisoimage", "-quiet", "-output", "/seed/seed.iso", "-volid", "cidata", "-joliet", "-rock", "/seed/user-data", "/seed/meta-data")
     return iso
 
 
@@ -531,10 +557,10 @@ def up(a) -> None:
         return up_direct(a, vm)
     with provisioning():
         key()
-        runner()
+        runner_id = runner()
         base = image(a.image)
-    run("podman", "run", "--rm", "-v", f"{ROOT}:/vm:z", RUNNER, "qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", f"/vm/images/{base.name}", f"/vm/{a.name}/disk.qcow2", "20G")
-    seed(vm, a.name, a.quic_port)
+    run("podman", "run", "--rm", "--platform", PLATFORM, "--pull=never", "-v", f"{ROOT}:/vm:z", runner_id, "qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", f"/vm/images/{base.name}", f"/vm/{a.name}/disk.qcow2", "20G")
+    seed(vm, a.name, a.quic_port, runner_id)
     cache = ",cache=unsafe" if a.disposable_disk else ""
     qemu = [
         "qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", str(a.memory), "-smp", "2",
@@ -546,7 +572,7 @@ def up(a) -> None:
     ]
     started = run("podman", "run", "-d", "--name", container(a.name), "--device", "/dev/kvm",
                   "-p", f"127.0.0.1:{a.ssh_port}:2222", "-p", f"127.0.0.1:{a.quic_port}:{a.quic_port}/udp",
-                  "-v", f"{ROOT}:/vm:z", RUNNER, *qemu, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                  "--platform", PLATFORM, "--pull=never", "-v", f"{ROOT}:/vm:z", runner_id, *qemu, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     if started.returncode != 0:
         sys.stderr.write(started.stderr)
         # (4: a port asked for was taken meanwhile; another pair may be tried. Its name

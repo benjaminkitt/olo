@@ -7892,6 +7892,31 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         vm: bool,
     }
 
+    /// The platform of every test host and every image a test runs: a name shared with
+    /// another project can point at an image of another architecture, and a container of
+    /// it runs anyway, emulated (podman only warns, even told `--platform`).
+    const PLATFORM: &str = "linux/amd64";
+
+    /// TAG@DIGEST, TAG's pin in tools/image-pins.
+    fn pinned(tag: &str) -> String {
+        include_str!("../../../tools/image-pins")
+            .lines()
+            .filter(|l| !l.trim_start().starts_with('#'))
+            .find_map(|l| match l.split_whitespace().collect::<Vec<_>>()[..] {
+                [t, digest] if t == tag => Some(format!("{t}@{digest}")),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("tools/image-pins has no pin for {tag}"))
+    }
+
+    /// What podman prints on stdout, where it succeeds; else all it said, stderr too.
+    /// (Read apart from stderr, where a warning would spoil an id or a platform.)
+    fn podman_stdout(args: &[&str]) -> Result<String, String> {
+        let out = Command::new("podman").args(args).stdin(Stdio::null()).output().expect("podman is needed for the live host tests");
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        if out.status.success() { Ok(stdout) } else { Err(format!("{}: {stdout}{}", out.status, String::from_utf8_lossy(&out.stderr))) }
+    }
+
     fn podman(args: &[&str], stdin: Option<&[u8]>) -> (bool, String) {
         let mut child = Command::new("podman")
             .args(args)
@@ -8116,13 +8141,24 @@ PROBE"#);
                 Image::Fedora => ("Containerfile", "localhost/olo-armada-host-test"),
                 Image::Debian12 => ("Containerfile.debian", "localhost/olo-armada-host-test-debian"),
             };
-            let (built, said) = podman(&["build", "-q", "--http-proxy=false", "-f", context.join(file).to_str().unwrap(), "-t", named, context.to_str().unwrap()], None);
-            assert!(built, "the test host's image did not build:\n{said}");
+            let said = podman_stdout(&["build", "-q", "--http-proxy=false", "--platform", PLATFORM, "-f", context.join(file).to_str().unwrap(), "-t", named, context.to_str().unwrap()])
+                .unwrap_or_else(|said| panic!("the test host's image did not build: {said}"));
+            // (Run by the id this build printed, once its metadata says PLATFORM: every
+            // checkout's tests build to this name, and another's build can point it elsewhere.)
+            let image = said
+                .lines()
+                .map(str::trim)
+                .rfind(|l| l.len() == 64 && l.bytes().all(|b| b.is_ascii_hexdigit()))
+                .unwrap_or_else(|| panic!("the test host's build printed no image id:\n{said}"))
+                .to_owned();
+            let platform = podman_stdout(&["image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", &image])
+                .unwrap_or_else(|said| panic!("the test host's image {image} has no platform podman can read: {said}"));
+            assert_eq!(platform.trim(), PLATFORM, "the test host's image {image} is not of {PLATFORM}");
 
             let dir = crate::test_dir::TestDir::new(tag);
             let key = dir.join("key");
             let unmask: &[&str] = if own_proc { &["--security-opt", "unmask=ALL"] } else { &[] };
-            let args = [&["--systemd=always", "-p", "127.0.0.1::22"][..], unmask, &[named]].concat();
+            let args = [&["--systemd=always", "-p", "127.0.0.1::22"][..], unmask, &["--platform", PLATFORM, "--pull=never", &image]].concat();
             let container = test_container::Container::start(dir.file_name().unwrap().to_str().unwrap(), &args);
             let name = container.id.clone();
             let mut host = Self { roads: None, _container: Some(container), name, port: 0, dir, known: Self::known_hosts(), login: "admin", key, vm: false };
@@ -10378,27 +10414,41 @@ printf 'made-up words' > /home/{who}/greeting && chown {who}: /home/{who}/greeti
         assert_eq!(recorded.installed_container_packages, missing, "the record names other packages than Set Up installed");
 
         // (Each run's words, to a log of its own: every step's exit, and what it was given.)
+        // (Alpine by its pin, pulled for PLATFORM and taken by its metadata: on another
+        // platform the log ends there with a failing step, as every step's failure is said,
+        // and nothing more is run.)
         let run = r#"name=$1
 dir=/home/olo-agent-armada/ctr
 log=$dir/$name.log
-img=docker.io/library/alpine:latest
+img=@ALPINE@
+platform=@PLATFORM@
 step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; [ $code = 0 ] || printf '%s\n' "$out" | tail -n 6 | sed 's/^/    /'; }
 {
   echo "CONTAINER_HOST=${CONTAINER_HOST:-none}"
-  step "run" podman run --rm $img true
+  step "pull" podman pull -q --platform $platform $img
+  found=$(podman image inspect --format '{{.Os}}/{{.Architecture}}' $img 2>/dev/null) || found=
+  if [ "$found" != "$platform" ]; then
+    echo "platform: exit 1"
+    echo "    $img is ${found:-not known}, not $platform"
+    echo "== end"
+    exit 1
+  fi
+  step "run" podman run --rm --platform $platform --pull=never $img true
   mkdir -p $dir/ctx-$name && printf 'FROM %s\nRUN echo %s > /made\n' $img $name > $dir/ctx-$name/Containerfile
-  step "build" podman build -q -t localhost/ctr-$(echo $name | tr A-Z a-z) $dir/ctx-$name
-  step "no network" podman run --rm --network none $img true
-  step "a memory limit" podman run --rm --memory 64m $img true
+  step "build" podman build -q --platform $platform -t localhost/ctr-$(echo $name | tr A-Z a-z) $dir/ctx-$name
+  step "no network" podman run --rm --platform $platform --pull=never --network none $img true
+  step "a memory limit" podman run --rm --platform $platform --pull=never --memory 64m $img true
   case $name in
-    A|B) step "left running" podman run -d --name keep-$name $img sleep 600 ;;
+    A|B) step "left running" podman run -d --platform $platform --pull=never --name keep-$name $img sleep 600 ;;
     C) step "stopped A's" podman stop -t 2 keep-A ;;
     S) step "stopped B's" podman stop -t 2 keep-B ;;
   esac
   echo "images: $(podman images --format '{{.Repository}}' 2>&1 | sort | tr '\n' ' ')"
   echo "== end"
 } > $log 2>&1
-"#;
+"#
+        .replace("@ALPINE@", &pinned("docker.io/library/alpine:latest"))
+        .replace("@PLATFORM@", PLATFORM);
         let (ok, out) = host.sh_in("mkdir -p /home/olo-agent-armada/ctr && cat > /home/olo-agent-armada/ctr/run.sh && chown -R olo-agent-armada: /home/olo-agent-armada/ctr", Some(run.as_bytes()));
         assert!(ok, "{out}");
         host.project("ctr");
