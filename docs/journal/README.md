@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-18
 
+### A screenshot pastes as the picture
+
+*21:49* — A screenshot taken with the shortcut now pastes into StyledEdit as the picture. Before, on the left, StyledEdit got the path of the saved file. A picture file copied in Tracker pastes as the picture too. The shortcut still copies the path as text, so a paste in a terminal types it.
+
+![A screenshot pastes as the picture](2026-12-18/214928-a-screenshot-pastes-as-the-picture.png)
+
 ### Quick Look shrinks for a shorter picture
 
 *14:18* — Stepping from a 900 × 1800 picture to an 1800 × 420 one, Quick Look kept the tall window (left), the wide picture centred in empty space. It now takes the wide picture’s height (right).

@@ -9,7 +9,8 @@
 //! `--silent [--window [ID]]` (⌘⇧3, Print Screen, Alt+Print Screen) saves one
 //! straight into the folder, as `screenshotN`, with no window; `--region`
 //! (⌘⇧4) lets you drag out part of the screen first (region.rs). However
-//! it is saved, the file's path goes on the clipboard, and it is told of
+//! it is saved, the picture goes on the clipboard with the file and its
+//! path as text, and it is told of
 //! in a notification in the screen's lower right, its picture to drag
 //! out as the file, open, copy, show in Tracker or delete (saved.rs; not
 //! with `--no-notification`, a script's, nor for the Screenshot portal's
@@ -825,10 +826,10 @@ impl View for Screenshot {
             Msg::Saved(r) => {
                 self.busy = None;
                 match r {
-                    // Done, as in Haiku: the window goes, and where the
-                    // picture went is on the clipboard (held, with no
-                    // window, until something else is copied; then the
-                    // app ends).
+                    // Done, as in Haiku: the window goes, and the picture
+                    // is on the clipboard with the file and where it went
+                    // (held, with no window, until something else is
+                    // copied; then the app ends).
                     Ok((path, id)) => {
                         self.holding = true;
                         cx.close_window();
@@ -844,8 +845,8 @@ impl View for Screenshot {
                                     notes = Some(p.send());
                                 }
                             };
-                            if let Err(e) = held_clipboard::hold_then(held_clipboard::text(&path.display().to_string()), &mut tell) {
-                                tracing::warn!("couldn't put where it went on the clipboard: {e}");
+                            if let Err(e) = held_clipboard::hold_then(saved::just_saved(&path, id), &mut tell) {
+                                tracing::warn!("couldn't put the screenshot on the clipboard: {e}");
                             }
                             tell();
                             saved::sent(notes.as_ref());
@@ -1060,9 +1061,11 @@ fn silent(window: bool, window_id: Option<olo_protocol::WindowId>) -> std::proce
     }
 }
 
-/// Saved with no window: say where, and put that on the clipboard, held
-/// until something else is copied (not with `--for-app`: the Screenshot
-/// portal's, which hands the file to the app that asked). It's told of
+/// Saved with no window: say where, and put the picture on the clipboard
+/// with the file and that path (a chat or an editor pastes the picture, a
+/// terminal the path), held until something else is copied (not with
+/// `--for-app`: the Screenshot portal's, which hands the file to the app
+/// that asked). It's told of
 /// in a notification once the path is on the clipboard (before, a Copy
 /// pressed at once was overwritten by the path), its actions coming
 /// back here while this holds it (saved.rs), and sent before this ends.
@@ -1081,8 +1084,8 @@ fn saved(path: &Path, id: olo_protocol::notifications::FileId) -> std::process::
             notes = Some(p.send());
         }
     };
-    if let Err(e) = held_clipboard::hold_then(held_clipboard::text(&said), &mut tell) {
-        eprintln!("olo-screenshot: couldn't copy where it went: {e}");
+    if let Err(e) = held_clipboard::hold_then(saved::just_saved(path, id), &mut tell) {
+        eprintln!("olo-screenshot: couldn't copy the screenshot: {e}");
     }
     // (No clipboard to hold: told all the same.)
     tell();

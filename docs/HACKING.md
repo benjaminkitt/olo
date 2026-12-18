@@ -47,7 +47,11 @@ like pixel alignment is.
    or the app's). Nor the clipboard: the
    program that copied writes it when it gets round to it (or never, if
    it's stuck), so Paste reads it with `cx.paste_item()` (or
-   `paste_as(types)` for one form) and puts it in when it comes, and a
+   `paste_as(types)` for one form, or `clipboard::paste_with_picture`
+   where a picture can go: the picture first, then the text, so a
+   screenshot or a picture file copied in Tracker pastes as the
+   picture and not as its path; `tools/dev/paste-picture-check` tries
+   it in StyledEdit) and puts it in when it comes, and a
    Paste item is enabled by `cx.clipboard_has_text()`, not a read; never
    `read_from_clipboard`.
 2. **Show progress and keep it live.** Long work shows what it is doing:
@@ -6599,7 +6603,9 @@ it.
   `Editor` and its text behind the `Document` trait (`text`, `spans`
   each paragraph's styles, `paragraph` its format: indents, spacing,
   alignment, a list's marker, a table's row, pictures, a shade, bar or
-  rule; `replace`, `copied`/`paste` for styles on the clipboard, `key`
+  rule; `replace`, `copied`/`paste` for styles on the clipboard,
+  `takes_pictures` for a document whose Paste takes a picture, which
+  is then read with `clipboard::paste_with_picture`, `key`
   for Return, Tab and Backspace it has its own meaning for, as a list's
   or a table's, `types` for what Return and Tab type instead,
   `link_at` for a link under the pointer)
@@ -17915,8 +17921,11 @@ made that much smaller, `frame`). The buttons are a spacing below the
 form's last row and the window as tall as that (`Layout::height`,
 `fits_content`): a fixed 276-point height had let "Save in:" slip under
 New screenshot and Save once the kit's rows grew. After
-Save the window closes and the app holds the path on the clipboard
-(`olo_kit_base::clipboard::hold`) until something else is copied, then
+Save the window closes and the app holds the picture on the clipboard
+with the file and its path as text, as the notification's Copy puts it
+(`saved::just_saved`; a chat, a web page or StyledEdit pastes the
+picture, a terminal or a text field the path), with
+`olo_kit_base::clipboard::hold` until something else is copied, then
 ends; the kit's clipboard offers images and data in their own MIME
 types (`ClipboardItem::from_entries`, `new_data`). The picture
 app_server writes for it (`olo-screenshot-PID.png` in the runtime

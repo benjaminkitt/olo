@@ -854,7 +854,8 @@ fn act_in(at: &Path, action: &str, path: &Path, receipt: FileId, slot: impl FnOn
     }
 }
 
-/// What Copy puts on the clipboard for the file saved as `receipt`: a
+/// What Copy puts on the clipboard for the file saved as `receipt` (and
+/// what a screenshot just saved puts there itself): a
 /// picture's bytes (read from that file, opened once; never past
 /// `COPY_MOST`, however it grows as it's read: then the file alone),
 /// then the file (a recording: the file alone).
@@ -873,6 +874,12 @@ fn copied(path: &Path, receipt: FileId, kind: Kind) -> Result<held_clipboard::Cl
     }
     clip.extend(held_clipboard::files(&[path.to_owned()], false));
     Ok(clip)
+}
+
+/// What a picture just saved puts on the clipboard: as its Copy does (the
+/// picture, the file, its path as text), else its path alone.
+pub fn just_saved(path: &Path, receipt: FileId) -> held_clipboard::Clip {
+    copied(path, receipt, Kind::Picture).unwrap_or_else(|_| held_clipboard::text(&path.display().to_string()))
 }
 
 #[cfg(test)]
