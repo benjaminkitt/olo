@@ -161,6 +161,8 @@ enum Stdin<'a> {
 enum Stdout {
     File,
     Pipe,
+    /// `/dev/full`, where every write fails.
+    Full,
 }
 
 /// `olo-op ARGS` in `dir`, with only `env` and the stand-in's socket in its
@@ -226,6 +228,10 @@ fn op_to(passwords: &Passwords, dir: &Path, env: &[(&str, &str)], args: &[&str],
             command.stdout(writer);
             (None, Some(reader))
         }
+        Stdout::Full => {
+            command.stdout(File::options().write(true).open("/dev/full").unwrap());
+            (None, None)
+        }
     };
     // SAFETY: umask in the child before exec is async-signal-safe.
     unsafe {
@@ -254,7 +260,7 @@ fn op_to(passwords: &Passwords, dir: &Path, env: &[(&str, &str)], args: &[&str],
             }
             bytes
         }
-        _ => unreachable!(),
+        (None, None) => Vec::new(),
     };
     Output { status, stdout, stderr: read(stderr) }
 }
@@ -383,6 +389,12 @@ o: {{{{ "text
 /// - a file mode that is missing, not octal or above 0777;
 /// - `-o` or `-i` with no file name;
 /// - a file that is there already, without --force;
+/// - a folder or a socket at the output's path, or a link to a socket,
+///   with or without --force, and a folder's name (`missing/`) where
+///   none is;
+/// - a file in a folder that isn't there or that op can't make files
+///   in, said before the question on a terminal, and a pipe op can't
+///   write into;
 /// - `--strict`, which Olo's op doesn't support yet.
 ///
 /// A variable outside a reference is no error.
@@ -420,6 +432,59 @@ fn what_op_cant_do_as_asked_stops_it_before_passwords_is_asked() {
     fails(&[], &["inject", "--strict", "-i", "in.tpl", "-o", "kept.env"], "", "op inject: --strict is not supported yet.");
     assert_eq!(std::fs::read_to_string(dir.join("kept.env")).unwrap(), "keep");
 
+    // A folder, with or without --force, by every command that writes one.
+    std::fs::create_dir(dir.join("folder")).unwrap();
+    for args in [
+        &["read", "op://dev/app/user", "-o", "folder"][..],
+        &["inject", "-i", "in.tpl", "-f", "-o", "folder"],
+        &["inject", "-i", "in.tpl", "-o", "folder/"],
+        &["document", "get", "notes", "-o", "folder"],
+        &["item", "template", "get", "Login", "-f", "-o", "folder"],
+    ] {
+        fails(&[], args, "", &format!("{} is a folder", args[args.len() - 1]));
+    }
+    for args in [
+        &["read", "op://dev/app/user", "-o", "missing/"][..],
+        &["read", "op://dev/app/user", "-f", "-o", "missing/"],
+        &["inject", "-i", "in.tpl", "-o", "missing/."],
+        &["inject", "-i", "in.tpl", "-f", "-o", "missing/."],
+    ] {
+        fails(&[], args, "", &format!("{}: No such file or directory (os error 2)", args[args.len() - 1]));
+    }
+    // A socket, or a link to one, with or without --force.
+    let _socket = std::os::unix::net::UnixListener::bind(dir.join("socket")).unwrap();
+    std::os::unix::fs::symlink("socket", dir.join("to-socket")).unwrap();
+    for args in [
+        &["read", "op://dev/app/user", "-o", "socket"][..],
+        &["inject", "-i", "in.tpl", "-f", "-o", "socket"],
+        &["read", "op://dev/app/user", "-o", "to-socket"],
+        &["document", "get", "notes", "-f", "-o", "to-socket"],
+    ] {
+        fails(&[], args, "", &format!("{} is a socket", args[args.len() - 1]));
+    }
+    // A file in a folder that isn't there, or that op can't make files in
+    // (root can, so that case is left to others). On a terminal, the file
+    // there isn't offered for replacing first.
+    fails(&[], &["read", "op://dev/app/user", "-o", "missing/out.txt"], "", "missing/out.txt: No such file or directory (os error 2)");
+    std::fs::create_dir(dir.join("locked")).unwrap();
+    std::fs::write(dir.join("locked/kept.env"), "keep").unwrap();
+    std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o500)).unwrap();
+    // SAFETY: geteuid only reads the process's ids.
+    if unsafe { libc::geteuid() } != 0 {
+        fails(&[], &["document", "get", "notes", "-f", "-o", "locked/new.txt"], "", "locked/new.txt: Permission denied (os error 13)");
+        let output = typing(&passwords, dir, &["inject", "-i", "in.tpl", "-o", "locked/kept.env"], "y\n");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr(&output).ends_with("locked/kept.env: Permission denied (os error 13)\n"), "{}", stderr(&output));
+        assert!(!stderr(&output).contains("overwrite it?"), "{}", stderr(&output));
+        // (Refused before it is opened, so no reader is needed.)
+        let pipe = std::ffi::CString::new(dir.join("pipe").into_os_string().into_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o400) }, 0);
+        fails(&[], &["read", "op://dev/app/user", "-o", "pipe"], "", "pipe: Permission denied (os error 13)");
+    }
+    std::fs::set_permissions(dir.join("locked"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("locked/kept.env")).unwrap(), "keep");
+
     assert_eq!(passwords.asked(), Vec::<String>::new());
 }
 
@@ -428,6 +493,11 @@ fn what_op_cant_do_as_asked_stops_it_before_passwords_is_asked() {
 /// is, where its variable is used and where other lines use it, and is
 /// masked in each. A quote that isn't closed leaves its line as written
 /// and the lines after it as lines of their own, never read as its value.
+/// A name with `@`, brackets, `:`, `+` or a `$` that isn't a variable is
+/// asked whole, as it is from the environment, and so is
+/// `op://dev/app/user:443`; one followed by a `{{ }}` block is a template,
+/// and text after a block is kept. `export` may be followed by a tab, a
+/// variable's own trailing spaces stay, and a CRLF line loses its `\r`.
 #[test]
 fn op_run_reads_env_files_as_1password_does_and_masks_what_it_put_in() {
     let dir = scratch();
@@ -436,7 +506,8 @@ fn op_run_reads_env_files_as_1password_does_and_masks_what_it_put_in() {
     let passwords = Passwords::start(dir, &[("op://dev/db/password", secret)]);
     std::fs::write(
         dir.join(".env"),
-        r#"# A comment
+        concat!(
+            r#"# A comment
 export PLAIN=plain value # a comment
 QUOTED="kept # in quotes" # a comment
 TRAILING="quoted" text
@@ -455,10 +526,22 @@ URL=postgres://app:$DB_PASS@db/app
 PAIR=op://dev/app/user:op://dev/db/password
 TEMPLATE=key={{ op://${STAGE}/app/key }}
 SPACES = "op://dev/aws/Access Keys/access_key_id"
+EMAIL_Q="op://Personal/user@example.com/password"
+PAREN_Q="op://Personal/My App (Prod)/password"
+COLON_Q="op://Personal/App:Prod/password"
+PLUS_Q="op://Personal/user+tag/password"
+PRICE=op://Personal/Price $5/password
+SUFFIX=op://dev/app/user {{ "suffix" }}
+PADDED="x  "
+COPIED=$PADDED
+PORTED=op://dev/app/user:443
+EXPLICIT={{ op://dev/app/user }}:443
 LABEL="not closed
 # $Vault is a comment, never read
 OK=yes
 "#,
+            "export\tTABBED=tab\nCRLF=crlf \r\n",
+        ),
     )
     .unwrap();
     let env = [("STAGE", "prod"), ("FROM_SHELL", "op://dev/shell/token"), ("VAULT", "a"), ("vault", "b")];
@@ -487,6 +570,14 @@ OK=yes
         "op://dev/db/password",
         "op://prod/app/key",
         "op://dev/aws/Access Keys/access_key_id",
+        "op://Personal/user@example.com/password",
+        "op://Personal/My App (Prod)/password",
+        "op://Personal/App:Prod/password",
+        "op://Personal/user+tag/password",
+        "op://Personal/Price $5/password",
+        "op://dev/app/user",
+        "op://dev/app/user:443",
+        "op://dev/app/user",
     ];
     assert_eq!(passwords.asked(), asked);
     let url = format!("postgres://app:{secret}@db/app");
@@ -509,6 +600,18 @@ OK=yes
         ("PAIR", pair.as_str()),
         ("TEMPLATE", "key=[op://prod/app/key]"),
         ("SPACES", "[op://dev/aws/Access Keys/access_key_id]"),
+        ("EMAIL_Q", "[op://Personal/user@example.com/password]"),
+        ("PAREN_Q", "[op://Personal/My App (Prod)/password]"),
+        ("COLON_Q", "[op://Personal/App:Prod/password]"),
+        ("PLUS_Q", "[op://Personal/user+tag/password]"),
+        ("PRICE", "[op://Personal/Price $5/password]"),
+        ("SUFFIX", "[op://dev/app/user] suffix"),
+        ("PADDED", "x  "),
+        ("COPIED", "x  "),
+        ("PORTED", "[op://dev/app/user:443]"),
+        ("EXPLICIT", "[op://dev/app/user]:443"),
+        ("TABBED", "tab"),
+        ("CRLF", "crlf"),
         ("LABEL", "\"not closed"),
         ("OK", "yes"),
         ("FROM_SHELL", "[op://dev/shell/token]"),
@@ -534,7 +637,9 @@ OK=yes
 /// bytes meanwhile, and one put where a pipe was: op fails and leaves no
 /// draft. --force is the control. On a terminal, op replaces a file only
 /// when the person says yes (Enter, y): not on n, and not on an unknown
-/// word followed by the end of input.
+/// word followed by the end of input. `/dev/null` is written into with
+/// or without --force. A write `/dev/full` refuses, as the file or as
+/// op's standard output, fails with its path.
 #[test]
 fn op_writes_a_file_only_where_it_may() {
     let dir = scratch();
@@ -582,6 +687,17 @@ fn op_writes_a_file_only_where_it_may() {
         assert!(output.status.success(), "{args:?}: {}", stderr(&output));
         let wanted = if args[0] == "read" { "s3cret" } else { filled };
         assert_eq!(String::from_utf8(output.stdout).unwrap(), wanted, "{args:?}");
+    }
+    // Another device, with or without --force: written into, as nothing
+    // there is replaced.
+    for args in [&["read", "op://dev/db/password", "-o", "/dev/null"][..], &["inject", "-i", "in.tpl", "-o", "/dev/null"], &["inject", "-f", "-i", "in.tpl", "-o", "/dev/null"]] {
+        let output = op(&passwords, dir, &[], args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+    }
+    for (out, stdout) in [("/dev/full", Stdout::File), ("/dev/stdout", Stdout::Full)] {
+        let output = op_to(&passwords, dir, &[], &["read", "op://dev/db/password", "-o", out], Stdin::Text(""), stdout);
+        assert_eq!(output.status.code(), Some(1), "{out}");
+        assert!(stderr(&output).ends_with(&format!("{out}: No space left on device (os error 28)\n")), "{out}: {}", stderr(&output));
     }
     passwords.asked();
 

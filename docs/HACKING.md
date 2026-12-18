@@ -35982,11 +35982,18 @@ command's output (`<concealed by 1Password>`, `text::Masker`) unless
 `document get` with `-o` write a file in mode 0600, or in the mode
 `--file-mode` gives (octal, at most 0777; without `-o` it is ignored, as
 in 1Password's op). Before Passwords is asked, op checks the mode and the
-path. A file there is replaced only with `--force` or the person's yes
-on a terminal (Enter, `y` or `yes`; `n`, `no` or the end of input
-refuse, and another word asks again). `document get` without `--force`
-replaces only an empty file. `-o` or `-i` with no file name is refused.
-Then op
+path. It refuses a folder there ("… is a folder"), and a socket or a
+link to one ("… is a socket"), with or without `--force`. A link to a
+folder is replaced like any link, but `link/` is the folder. A name
+ending in `/` or `/.` is refused whether a folder is there or not. It
+refuses a path it may not write: a file's folder must exist and take
+new files, and a device or pipe must take writes (`faccessat` by op's
+effective ids, so a read-only mount says no too). These checks come
+before any question on a terminal. A file there is replaced only with
+`--force` or the person's yes on a terminal (Enter, `y` or `yes`; `n`,
+`no` or the end of input refuse, and another word asks again).
+`document get` without `--force` replaces only an empty file. `-o` or
+`-i` with no file name is refused. Then op
 writes a draft beside the file (`.op-PID-N`), sets its mode exactly
 before any value goes in, and moves it into place. So a wider file that
 was there loses its permissions, the umask takes no bits away, and a
@@ -36000,10 +36007,11 @@ keeps and names anything else. So a write made through the path before
 that check is kept, but op can't see a program that already holds the
 file open and writes to it after the check. `/dev/stdout` is
 op's own output, with no path printed after it. Another device or pipe
-is written directly, once op has checked that the handle it opened is
-still the one it found, so a file put in its place is left alone.
-Errors look like op's
-(`[ERROR] date time message`, exit 1).
+(`/dev/null`, a FIFO) is written directly, with or without `--force`,
+since nothing there is replaced, once op has checked that the handle it
+opened is still the one it found, so a file put in its place is left
+alone. Every error writing the output names its path. Errors look like
+op's (`[ERROR] date time message`, exit 1).
 
 *References and variables, as 1Password's pages give them*
 (`apps/op/src/text.rs`). A template's references are `{{ op://… }}`
@@ -36029,13 +36037,24 @@ asked. So does one whose name two variables have in different cases. An
 - variables come from the environment and earlier lines, and an unset
   one stays as written;
 - a `\` stands for the `$ " ' \ #` or backtick after it;
-- in single quotes, neither variables nor `\` are read.
+- in single quotes, neither variables nor `\` are read;
+- a value with no quotes loses the spaces written at its ends (a CRLF
+  file's `\r` too), but not those a variable puts in (`B=$A`);
+- `export` may be followed by spaces or tabs.
 
 Each value is then read as a template, except a value that can be one
-whole reference: `op://`, three or four parts and an optional query,
-any of them with variables, so names with spaces work. Every reference
-is read before Passwords is asked, and a value from Passwords is never
-read again for references or variables.
+whole reference: `op://`, three or four parts of any characters but
+`/`, `?`, `{{` and control characters, and an optional query, any of
+them with variables. Such a value goes to Passwords whole, as a variable
+of the environment does. A name with spaces resolves. Passwords refuses
+a part with `@`, `:`, `+`, brackets or other characters and asks for
+that part's ID: the vault's, the item's, the section's or the field's.
+(Read as a template, `op://dev/app/user+tag` was cut at the `+` and gave
+the field `user` with `+tag` after it.) Text after a reference follows
+a block: `{{ op://dev/app/user }}:443`, where `op://dev/app/user:443`
+asks for the field `user:443`. Every reference is read before Passwords
+is asked, and a value from Passwords is never read again for references
+or variables.
 
 Three things 1Password's pages describe are not done yet, and are in
 docs/TODO.md:

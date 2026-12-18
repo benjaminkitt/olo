@@ -751,9 +751,14 @@ struct Output {
 impl Output {
     /// The output `a` names, if any: its mode, and what may be at its path
     /// when it is written. A file there is replaced with `--force`, or as
-    /// `unforced` says. Any error here comes before Passwords is asked.
+    /// `unforced` says. A device or pipe is written into, with or without
+    /// `--force`, since nothing there is replaced. A folder or a socket is
+    /// never written, nor a path op may not write: a device it can't
+    /// write, a file in a folder it can't make files in, or a folder that
+    /// isn't there named as one (`missing/`). Any error here comes before
+    /// Passwords is asked, and before the person is asked on a terminal.
     fn claim(a: &Args, unforced: Unforced) -> Result<Option<Output>> {
-        use std::os::unix::fs::MetadataExt;
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
         if !a.has(&["out-file", "o"]) {
             return Ok(None);
         }
@@ -768,18 +773,35 @@ impl Output {
         }
         let found = match std::fs::symlink_metadata(path) {
             Ok(found) => Some(found),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // (`missing/` and `missing/.` name a folder, not a free file
+            // name: their parent is `.`, where a draft would be made.)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.ends_with('/') && !path.ends_with("/.") => None,
             Err(e) => return Err(Fail(format!("{path}: {e}"))),
         };
-        let device = found.as_ref().and_then(|_| std::fs::metadata(path).ok()).filter(|m| !m.is_file() && !m.is_dir()).map(|m| Over::Device { dev: m.dev(), ino: m.ino() });
-        let over = device.unwrap_or(Over::Anything);
+        // (Not a link to one, which is replaced like any link; a path
+        // ending in `/` is the folder it leads to.)
+        if found.as_ref().is_some_and(|found| found.is_dir()) {
+            return Err(Fail(format!("{path} is a folder")));
+        }
+        // (What a link leads to counts here.)
+        let target = found.as_ref().and_then(|_| std::fs::metadata(path).ok());
+        if target.as_ref().is_some_and(|m| m.file_type().is_socket()) {
+            return Err(Fail(format!("{path} is a socket")));
+        }
+        let device = target.filter(|m| m.file_type().is_fifo() || m.file_type().is_char_device() || m.file_type().is_block_device()).map(|m| Over::Device { dev: m.dev(), ino: m.ino() });
+        if let Some(device) = device {
+            may_write(std::path::Path::new(path), libc::W_OK).map_err(|e| Fail(format!("{path}: {e}")))?;
+            return output(device);
+        }
+        // (The draft is made in the file's folder, then takes its name.)
+        let folder = std::path::Path::new(path).parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+        may_write(folder, libc::W_OK | libc::X_OK).map_err(|e| Fail(format!("{path}: {e}")))?;
         if a.has(&["force", "f"]) {
-            return output(over);
+            return output(Over::Anything);
         }
         let Some(found) = found else { return output(Over::Nothing) };
         match unforced {
             // (As 1Password's: never over a file with something in it.)
-            Unforced::Empty if device.is_some() => output(over),
             Unforced::Empty if found.is_file() && found.len() == 0 => output(Over::Empty),
             Unforced::Empty if found.is_file() => Err(Fail(format!("{path} already exists and isn’t empty: the document isn’t saved over it (--force does)"))),
             Unforced::Empty => Err(Fail(format!("{path} already exists: the document isn’t saved over it (--force does)"))),
@@ -790,7 +812,7 @@ impl Output {
                 if !agreed(path)? {
                     return Err(Fail("not replaced".into()));
                 }
-                output(over)
+                output(Over::Anything)
             }
         }
     }
@@ -807,20 +829,17 @@ impl Output {
         match self.over {
             Over::Stdout => {
                 let mut out = std::io::stdout().lock();
-                out.write_all(bytes)?;
-                out.flush()?;
-                return Ok(());
+                return out.write_all(bytes).and_then(|()| out.flush()).map_err(|e| self.failed(e));
             }
             Over::Device { dev, ino } => {
                 use std::os::unix::fs::MetadataExt;
                 // (Opened with no O_CREAT or O_TRUNC, so a file put there
                 // meanwhile is untouched until its kind is checked.)
-                let mut file = std::fs::OpenOptions::new().write(true).open(&self.path)?;
+                let mut file = std::fs::OpenOptions::new().write(true).open(&self.path).map_err(|e| self.failed(e))?;
                 if !file.metadata().is_ok_and(|m| m.dev() == dev && m.ino() == ino && !m.is_file() && !m.is_dir()) {
                     return Err(Fail(format!("{} changed while Passwords answered: nothing was written to it", self.path)));
                 }
-                file.write_all(bytes)?;
-                return Ok(());
+                return file.write_all(bytes).map_err(|e| self.failed(e));
             }
             Over::Nothing | Over::Anything | Over::Empty => {}
         }
@@ -840,16 +859,21 @@ impl Output {
             .map_err(|e| Fail(format!("{}: {e}", self.path)))?;
         if let Err(e) = file.set_permissions(std::fs::Permissions::from_mode(self.mode)).and_then(|()| file.write_all(bytes)) {
             let _ = std::fs::remove_file(&draft);
-            return Err(e.into());
+            return Err(self.failed(e));
         }
         match self.over {
             Over::Nothing => self.publish_new(&draft, target),
             Over::Empty => self.publish_over_empty(&draft, &file, bytes, target),
             _ => std::fs::rename(&draft, target).map_err(|e| {
                 let _ = std::fs::remove_file(&draft);
-                e.into()
+                self.failed(e)
             }),
         }
+    }
+
+    /// An error writing the output, after its path.
+    fn failed(&self, e: std::io::Error) -> Fail {
+        Fail(format!("{}: {e}", self.path))
     }
 
     /// Whether the output is our standard output, where no path is printed.
@@ -967,6 +991,19 @@ fn agreed(path: &str) -> Result<bool> {
             "n" | "no" => return Ok(false),
             _ => {}
         }
+    }
+}
+
+/// Whether op may use `path` as `mode` says (`W_OK`, and `X_OK` to make a
+/// file in a folder), by its effective ids as the write will be: a
+/// read-only mount says no too.
+fn may_write(path: &std::path::Path, mode: libc::c_int) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: a NUL-terminated path that outlives the call.
+    match unsafe { libc::faccessat(libc::AT_FDCWD, path.as_ptr(), mode, libc::AT_EACCESS) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
     }
 }
 
