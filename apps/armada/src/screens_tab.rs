@@ -3513,9 +3513,9 @@ mod tests {
         use crate::projects::test_host::drawn_sized;
         let _lint = olo_kit::lint::Lint::new();
         let (window, _dir) = stopped_screen_with_vault_sheet();
-        let (nodes, _) = drawn_sized(&window, 618.0, 357.0, |nodes| nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Check Focused Field")));
+        let (nodes, _) = drawn_sized(&window, 618.0, 357.0, |nodes| nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Check Focused Field"))));
         let cuts = screen_tree_ask(&window, |_, cx| cx.cut_texts());
-        for name in ["History", "Stats", "Vault Passwords"] {
+        for name in ["History", "Stats", "Vault Passwords"].map(olo_kit::words::tr) {
             assert!(nodes.iter().any(|n| n.role == "Tab" && n.name.as_deref() == Some(name) && !n.offscreen), "missing {name}");
             assert!(!cuts.iter().any(|(_, text)| text.as_ref() == name), "{name} was shortened beside the sheet");
         }
@@ -3740,13 +3740,13 @@ mod tests {
         let _lint = olo_kit::lint::Lint::new();
         let (window, _asked, _dir) = screens_on_a_host(|_| (true, String::new()));
         push_tree_screens(&window);
-        let shown = "Shared name · 1280 × 800 · running · builder";
+        let shown = &format!("Shared name · {} · {} · builder", olo_kit::tr!("{} × {}", 1280, 800), olo_kit::words::tr("running"));
         screen_tree_click(&window, shown, olo_kit::MouseButton::Left, 24.0);
         // (The page in front, the tree's chosen row, whether Agent Screens' own row is the
         // chosen one, and whether the tree has the keyboard.)
         let here = |window: &WindowHandle<ArmadaApp>| {
             screen_tree_ask(window, |_, _| ());
-            let page = olo_kit::lint::nodes(window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("Agent Screens") && n.selected == Some(true));
+            let page = olo_kit::lint::nodes(window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(olo_kit::words::tr("Agent Screens")) && n.selected == Some(true));
             screen_tree_ask(window, move |app, cx| {
                 let row = app.agent_list.state().single().and_then(|i| app.side_rows.get(i)).map(|r| r.key.clone());
                 (app.tab, row, page, app.agent_list.is_focused(cx))
@@ -4104,13 +4104,13 @@ mod tests {
         ask(&window, |app, cx| app.screens_message(ScreensMsg::ShowStopped(true), cx));
         press_row(&window, "api", olo_kit::MouseButton::Left, olo_kit::Modifiers::default());
         ask(&window, |app, cx| app.screens_message(ScreensMsg::Delete, cx));
-        assert!(says(&window, "Delete the Screen “api”?"), "Delete asked nothing");
+        assert!(says(&window, &olo_kit::tr!("Delete the Screen “{}”?", "api")), "Delete asked nothing");
         for action in [UpdateAction::ShowScreensTab, UpdateAction::UpdateAgentScreens] {
             ask(&window, move |app, cx| app.message(Msg::RunUpdateAction(action), cx));
             let kept = ask(&window, |app, _| (app.tab, matches!(app.pending_confirm, Some(ConfirmAction::DeleteScreens { .. }))));
             assert_eq!(kept, (MainTab::Screens, true), "{action:?} with Delete's question open");
         }
-        assert!(says(&window, "Delete the Screen “api”?"), "Delete's question isn't shown");
+        assert!(says(&window, &olo_kit::tr!("Delete the Screen “{}”?", "api")), "Delete's question isn't shown");
         window.close();
     }
 
@@ -4161,7 +4161,7 @@ mod tests {
             app.set_active_tree(Some("website".into()), cx);
         });
         ask(&window, |app, cx| app.screens_message(ScreensMsg::Delete, cx));
-        assert!(says(&window, "Delete the Screen “api”?"), "Delete asked nothing");
+        assert!(says(&window, &olo_kit::tr!("Delete the Screen “{}”?", "api")), "Delete asked nothing");
         ask(&window, |app, cx| {
             for s in app.screens.iter_mut().filter(|s| s.name == "api") {
                 s.tree_id = Some("billing".into());

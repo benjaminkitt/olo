@@ -5524,7 +5524,7 @@ impl View for ArmadaApp {
             self.navigation.cancel_visit();
             self.note_place(cx, true);
         }
-        let asked = self.asking_in_page();
+        let (asked, tab) = (self.asking_in_page(), self.tab);
         self.handle(msg, cx);
         self.sync_integrations(cx);
         self.check_question(cx);
@@ -5539,7 +5539,7 @@ impl View for ArmadaApp {
             alert.close(cx);
         }
         self.retire_request(cx);
-        self.keyboard_after(asked, cx);
+        self.keyboard_after(asked, tab, cx);
         self.tell_hosts_dialog();
         self.say_where(cx);
         self.quick_review_status();
@@ -5834,11 +5834,16 @@ impl ArmadaApp {
                 if let Some(agent) = place.agent {
                     self.choose_agent(agent);
                 }
-                if let Some(tab) = tab.filter(|t| *t != self.tab) {
+                let came_to = tab.filter(|t| *t != self.tab);
+                if let Some(tab) = came_to {
                     self.handle(Msg::SelectTab(tab.index()), cx);
                 }
                 self.keep_agent_row();
-                self.sync_terminal_for_selected(cx);
+                // (Coming to Agent shows the terminal, `SelectTab`: asked for again here, it
+                // was attached twice.)
+                if came_to != Some(MainTab::Agent) {
+                    self.sync_terminal_for_selected(cx);
+                }
                 self.side_pane.show_rest();
                 cx.invalidate();
             }
@@ -14857,8 +14862,14 @@ mod projects_shown {
 
     /// Someone else connected to the host, looking at project `tree`'s Status.
     fn someone_in(handle: &str, tree: &str) -> PresenceEntry {
+        someone(handle, tree, None)
+    }
+
+    /// `handle` in `tree`: at `agent` on its Agent page, or on Status with none.
+    fn someone(handle: &str, tree: &str, agent: Option<&str>) -> PresenceEntry {
         use olo_armada_proto::presence::{Place, PlaceTab, PresencePlace, PresenceVia};
-        let place = Place { tree_id: Some(tree.into()), tab: Some(PlaceTab::Board), agent: None, typing: None, unlocked: false };
+        let tab = if agent.is_some() { PlaceTab::Agent } else { PlaceTab::Board };
+        let place = Place { tree_id: Some(tree.into()), tab: Some(tab), agent: agent.map(Into::into), typing: None, unlocked: false };
         let places = vec![PresencePlace { conn: 7, since_ms: 0, via: PresenceVia::Ssh, place, typing_since_ms: None, changed_ms: 1 }];
         PresenceEntry {
             handle: handle.into(),
@@ -15044,6 +15055,23 @@ mod projects_shown {
         window.close();
     }
 
+    /// Waits for the first terminal asked for after `before` (the window's count of attaches,
+    /// `TermSync::attachment`) to be asked and answered, and gives the count then, the page
+    /// in front and the agent chosen. Its answer is when `TermSync` sends a second attach
+    /// that was asked for while the first was out.
+    fn one_attach(window: &WindowHandle<ArmadaApp>, before: u64) -> (u64, MainTab, Option<String>) {
+        let first = before + 1;
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let (waiting, now, tab, shown) = ask(window, move |app, _| (app.term_sync.asking(first), app.term_sync.attachment(), app.tab, app.selected_agent.clone()));
+            if now >= first && !waiting {
+                return (now, tab, shown);
+            }
+            assert!(std::time::Instant::now() < deadline, "no terminal was asked for and answered");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// Show Lead, and a terminal's answer, from another page attach the agent's terminal
     /// once: coming to Agent shows it. (Fault: Show Agent asked for the terminal again as
     /// the page came, and a second attach went when the first was answered.)
@@ -15060,21 +15088,34 @@ mod projects_shown {
                 assert!(app.command(if case == "Show Lead" { "lead.show" } else { "terminal.new" }, cx));
                 (before, handles)
             });
-            // (The first attach asked and answered: nothing is asked again.)
-            let first = before + 1;
-            let deadline = std::time::Instant::now() + WAIT;
-            let (tab, after, shown) = loop {
-                let (waiting, now, tab, shown) = ask(&window, move |app, _| (app.term_sync.asking(first), app.term_sync.attachment(), app.tab, app.selected_agent.clone()));
-                if now >= first && !waiting {
-                    break (tab, now, shown);
-                }
-                assert!(std::time::Instant::now() < deadline, "{case}: no attach was asked and answered");
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            };
+            let (after, tab, shown) = one_attach(&window, before);
             let came = shown.is_some_and(|h| if case == "Show Lead" { h == "shop-lead" } else { h.starts_with("term-") && !handles.contains(&h) });
-            assert_eq!((tab, came, after), (MainTab::Agent, true, first), "{case} from Vault: the page, the agent chosen and the attaches asked");
+            assert_eq!((tab, came, after), (MainTab::Agent, true, before + 1), "{case} from Vault: the page, the agent chosen and the attaches asked");
             window.close();
         }
+    }
+
+    /// Going from Vault to someone at an agent of this project (Who's Here) attaches the
+    /// agent's terminal once. (Fault: Go To Person asked for the terminal again after
+    /// `SelectTab` had shown it, and a second attach went when the first was answered.)
+    #[test]
+    fn going_to_someone_at_an_agent_attaches_its_terminal_once() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("go-to-once");
+        let (_asked, _b, window) = shop_and_another_host(&dir);
+        press_row(&window, olo_kit::words::tr("Vault"));
+        // (Told in the turn that reads them, as the location test tells them: a late listing
+        // of the host's would take them away again.)
+        let before = ask(&window, |app, cx| {
+            app.status.as_mut().expect("the host's status").presence_channel = true;
+            app.message(Msg::Push(Box::new(ServerPush::PresenceUpdated(vec![someone("kim", "shop", Some("shop-builder"))]))), cx);
+            let before = app.term_sync.attachment();
+            assert!(app.command("who.go:kim", cx));
+            before
+        });
+        let (after, tab, shown) = one_attach(&window, before);
+        assert_eq!((tab, shown.as_deref(), after), (MainTab::Agent, Some("shop-builder"), before + 1), "Go To Person from Vault: the page, the agent chosen and the attaches asked");
+        window.close();
     }
 
     /// View Screens and Update on the update notice bring Agent Screens forward as its row
@@ -15195,9 +15236,103 @@ mod projects_shown {
             })
         };
         assert_eq!(make(&window, made.clone()), (Some("amber".to_owned()), true, true), "Jade made while Vault asks");
-        assert!(comes_to_show(&window, "Made the project “Jade”, in /home/zoe/src/jade. Its id, for oa: jade"), "Jade's making isn't said");
+        assert!(comes_to_show(&window, &olo_kit::tr!("Made the project “{}”, in {}. Its id, for oa: {}", "Jade", "/home/zoe/src/jade", "jade")), "Jade's making isn't said");
         ask(&window, |app, cx| app.message(Msg::CancelConfirm, cx));
         assert_eq!(make(&window, made), (Some("jade".to_owned()), false, true), "Jade made with no question");
+        window.close();
+    }
+
+    /// Activity in front, listing two files shop-builder sent (notes.txt and plan.txt, seqs
+    /// 1 and 2), the first chosen with a click on its row.
+    fn activity_lists_two_files(window: &WindowHandle<ArmadaApp>) {
+        use crate::activity_tab::{ActivityMsg, Asked, Filter};
+        press_row(window, olo_kit::words::tr("Activity"));
+        ask(window, |app, cx| {
+            let file = |seq: u64, id: &str, name: &str| -> olo_armada_proto::activity::ActivityItem {
+                serde_json::from_value(serde_json::json!({
+                    "seq": seq, "seqs": [seq], "at_ms": 1_765_000_000_000_i64 - seq as i64, "since_ms": 1_765_000_000_000_i64, "kind": "file", "by": "shop-builder",
+                    "line": format!("shop-builder sent {name}"), "target": { "to": "file", "item_id": id }, "seen": true,
+                    "file": { "item_id": id, "tree_id": "shop", "from_handle": "shop-builder", "at_ms": 1_765_000_000_000_i64 - seq as i64, "name": name, "size": 5, "sha256": "00" }
+                }))
+                .unwrap()
+            };
+            let page = olo_armada_proto::activity::ActivityPage { total: 2, items: vec![file(1, "f1", "notes.txt"), file(2, "f2", "plan.txt")], marked: true, ..Default::default() };
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::Activity(ActivityMsg::Listed(from, Asked { tree: "shop".into(), filter: Filter::All, sort: None, past: false }, Ok(page))), cx);
+        });
+        ask(window, |_, _| ());
+        let row = olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|said| said.contains("notes.txt"))).expect("notes.txt's row");
+        click_at(window, point(px(row.x + row.width / 2.0), px(row.y + row.height / 2.0)));
+        assert_eq!(ask(window, |app, _| app.activity.selected.iter().copied().collect::<Vec<_>>()), vec![1], "a click on notes.txt's row");
+    }
+
+    /// A press and release of the left button at `at`, as a person clicks, each taken by
+    /// the display thread before the next.
+    fn click_at(window: &WindowHandle<ArmadaApp>, at: olo_kit::Point<Pixels>) {
+        ask(window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
+        ask(window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(WAIT).expect("the display thread takes the press");
+        ask(window, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(WAIT).expect("the display thread takes the release");
+        ask(window, |_, _| ());
+    }
+
+    /// The middle of the window's node with `role` and `name`, enabled, clicked.
+    fn click_node(window: &WindowHandle<ArmadaApp>, role: &str, name: &str) {
+        ask(window, |_, _| ());
+        let node = olo_kit::lint::nodes(window).into_iter().find(|n| n.role == role && n.name.as_deref() == Some(name) && n.enabled).unwrap_or_else(|| panic!("no {role} {name} to press"));
+        click_at(window, point(px(node.x + node.width / 2.0), px(node.y + node.height / 2.0)));
+    }
+
+    /// Activity's Remove File question, asked from the footer's button, gives the keyboard
+    /// back to Activity's list however it goes: Cancel clicked, Space on Cancel, Return,
+    /// Escape, and Remove File. Cancelled, the file stays chosen. Down then chooses the file
+    /// below. (Fault: the button that went with the question kept the keyboard, and Down
+    /// chose nothing.) Walked away from with the arrow keys in the sidebar's pages, the
+    /// question goes, nothing is removed, and the keyboard stays in the pages: Down shows
+    /// Vault, then MCPs & Skills. (Fault: Vault's list took the keyboard after the first Down,
+    /// and the second chose in it.)
+    #[test]
+    fn remove_files_cancelled_gives_activity_its_list_back() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-back");
+        let (asked, _b, window) = shop_and_another_host(&dir);
+        activity_lists_two_files(&window);
+        click_node(&window, "Button", olo_kit::words::tr("Remove File…"));
+        assert!(ask(&window, |app, _| app.activity.confirm.is_some()), "Remove File… asked nothing");
+        ask(&window, |_, cx| olo_kit::widgets::sidebar::focus(cx, shell::PAGES));
+        let mut walked = Vec::new();
+        for _ in 0..2 {
+            crate::projects::test_host::press_key(&window, "down");
+            walked.push(ask(&window, |app, _| (app.tab, app.activity.confirm.is_some())));
+        }
+        assert_eq!(walked, [(MainTab::Vault, false), (MainTab::Integrations, false)], "Down twice in the sidebar's pages while Activity asks");
+        assert!(!removed(&asked), "something was removed unasked");
+        let focused = |window: &WindowHandle<ArmadaApp>| olo_kit::lint::nodes(window).into_iter().find(|n| n.focused).map(|n| (n.role, n.name));
+        for case in ["Cancel clicked", "Space on Cancel", "Return", "Escape", "Remove File"] {
+            activity_lists_two_files(&window);
+            click_node(&window, "Button", olo_kit::words::tr("Remove File…"));
+            assert!(ask(&window, |app, _| app.activity.confirm.is_some()), "{case}: Remove File… asked nothing");
+            match case {
+                "Cancel clicked" => click_node(&window, "Button", olo_kit::words::tr("Cancel")),
+                "Space on Cancel" => {
+                    let cancel = Some(("Button".to_owned(), Some(olo_kit::words::tr("Cancel").to_owned())));
+                    for _ in 0..24 {
+                        if focused(&window) == cancel {
+                            break;
+                        }
+                        crate::projects::test_host::press_key(&window, "tab");
+                    }
+                    assert_eq!(focused(&window), cancel, "Tab never reached Cancel");
+                    crate::projects::test_host::press_key(&window, "space");
+                }
+                "Return" => crate::projects::test_host::press_key(&window, "enter"),
+                "Escape" => crate::projects::test_host::press_key(&window, "escape"),
+                _ => click_node(&window, "Button", olo_kit::words::tr("Remove File")),
+            }
+            let after = ask(&window, |app, cx| (app.activity.confirm.is_some(), app.activity.list.is_focused(cx), app.activity.selected.iter().copied().collect::<Vec<_>>()));
+            assert_eq!(after, (false, true, vec![1]), "{case}: the question, the list's keyboard and the file chosen");
+            crate::projects::test_host::press_key(&window, "down");
+            assert_eq!(ask(&window, |app, _| app.activity.selected.iter().copied().collect::<Vec<_>>()), vec![2], "{case}: Down in the list");
+        }
         window.close();
     }
 
@@ -15209,36 +15344,23 @@ mod projects_shown {
     /// answer.)
     #[test]
     fn leaving_activity_puts_its_question_away() {
-        use crate::activity_tab::{ActivityMsg, Asked, Filter};
+        use crate::activity_tab::ActivityMsg;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("activity-asked");
         let (asked, _b, window) = shop_and_another_host(&dir);
-        // (Activity listing a file shop-builder sent, chosen, and its Remove question asked.)
+        // (Its Remove question asked of the file chosen.)
         let asks = |window: &WindowHandle<ArmadaApp>| {
-            press_row(window, "Activity");
-            ask(window, |app, cx| {
-                let file: olo_armada_proto::activity::ActivityItem = serde_json::from_value(serde_json::json!({
-                    "seq": 1, "seqs": [1], "at_ms": 1_765_000_000_000_i64, "since_ms": 1_765_000_000_000_i64, "kind": "file", "by": "shop-builder",
-                    "line": "shop-builder sent notes.txt", "target": { "to": "file", "item_id": "f1" }, "seen": true,
-                    "file": { "item_id": "f1", "tree_id": "shop", "from_handle": "shop-builder", "at_ms": 1_765_000_000_000_i64, "name": "notes.txt", "size": 5, "sha256": "00" }
-                }))
-                .unwrap();
-                let page = olo_armada_proto::activity::ActivityPage { total: 1, items: vec![file], marked: true, ..Default::default() };
-                let from = Arc::downgrade(app.conn.as_ref().unwrap());
-                app.message(Msg::Activity(ActivityMsg::Listed(from, Asked { tree: "shop".into(), filter: Filter::All, sort: None, past: false }, Ok(page))), cx);
-                app.activity.selected = [1].into();
-                app.activity_sync_rows();
-                app.message(Msg::Activity(ActivityMsg::RemoveFiles), cx);
-            });
+            activity_lists_two_files(window);
+            ask(window, |app, cx| app.message(Msg::Activity(ActivityMsg::RemoveFiles), cx));
             assert!(ask(window, |app, _| app.activity.confirm.is_some()), "Remove Files asked nothing");
         };
         asks(&window);
         assert_eq!(ways_out(&window), DIMMED, "the ways out while Activity asks");
-        press_row(&window, "Vault");
+        press_row(&window, olo_kit::words::tr("Vault"));
         let left = ask(&window, |app, cx| (app.tab, app.question_open(), app.activity.confirm.is_some(), app.navigation.fallback.is_focused(cx)));
         assert_eq!(left, (MainTab::Vault, false, false, true), "Vault's row pressed while Activity asks");
         assert_eq!(ways_out(&window), LIT, "the ways out after leaving Activity");
-        press_row(&window, "Activity");
+        press_row(&window, olo_kit::words::tr("Activity"));
         assert!(ask(&window, |app, _| app.activity.confirm.is_none()), "Activity's question is back");
         // (The person tabs from the list to the question's buttons.)
         asks(&window);
@@ -15259,6 +15381,42 @@ mod projects_shown {
         while !ask(window, |app, _| app.selected_agent.clone()).is_some_and(|h| h.starts_with("term-") && !before.contains(&h)) {
             assert!(std::time::Instant::now() < until, "the terminal asked for was never chosen");
             std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// A terminal opened with New ▾ in the sidebar, from a terminal that has the keyboard,
+    /// and one opened with the New Terminal key from Status, each have the keyboard when
+    /// they come: the window's focused node is the terminal, on Agent. (QA's finding 009 on
+    /// 5367b7785: nothing had the keyboard after either.)
+    #[test]
+    fn a_new_terminal_from_new_or_its_key_has_the_keyboard() {
+        let _lint = olo_kit::lint::Lint::new();
+        let focused = |window: &WindowHandle<ArmadaApp>| {
+            ask(window, |_, _| ());
+            olo_kit::lint::nodes(window).into_iter().find(|n| n.focused).map(|n| n.role)
+        };
+        for case in ["New ▾ in the sidebar", "the New Terminal key from Status"] {
+            let dir = crate::test_dir::TestDir::new("new-terminal-keys");
+            let (_asked, _b, window) = shop_and_another_host(&dir);
+            let before = ask(&window, |app, _| app.agents.iter().map(|a| a.handle.clone()).collect::<Vec<_>>());
+            if case == "New ▾ in the sidebar" {
+                // (A terminal of the person's own with the keyboard first: an agent's locked
+                // terminal gives it to its Message field.)
+                assert!(ask(&window, |app, cx| app.command("terminal.new", cx)));
+                new_terminal_chosen(&window, &before);
+                assert_eq!(focused(&window).as_deref(), Some("Terminal"), "the first terminal has no keyboard to start with");
+                let before = ask(&window, |app, _| app.agents.iter().map(|a| a.handle.clone()).collect::<Vec<_>>());
+                click_node(&window, "Button", olo_kit::words::tr("New"));
+                assert!(ask(&window, |_, cx| olo_kit::menu::choose_shown(cx, "terminal.new")), "New ▾ offered no New Terminal");
+                new_terminal_chosen(&window, &before);
+            } else {
+                press_row(&window, olo_kit::words::tr("Status"));
+                crate::projects::test_host::press_key(&window, "ctrl-t");
+                new_terminal_chosen(&window, &before);
+            }
+            let tab = ask(&window, |app, _| app.tab);
+            assert_eq!((tab, focused(&window).as_deref()), (MainTab::Agent, Some("Terminal")), "{case}: the page and what has the keyboard");
+            window.close();
         }
     }
 
@@ -15475,9 +15633,9 @@ mod projects_shown {
         let window = window_on(vec![local_host("a", &sock)], None);
         assert!(comes_to(&window, "a", Some("shop")), "a's project isn't shown");
         let here = || ask(&window, |app, _| (app.tab, app.sidebar_query.clone()));
-        press_row(&window, "Status");
+        press_row(&window, olo_kit::words::tr("Status"));
         ask(&window, |app, cx| app.message(Msg::SidebarFiltered("build".into()), cx));
-        press_row(&window, "Vault");
+        press_row(&window, olo_kit::words::tr("Vault"));
         ask(&window, |app, cx| app.message(Msg::SidebarFiltered(String::new()), cx));
         assert_eq!(here(), (MainTab::Vault, String::new()));
         back_to(&window, MainTab::Board);
@@ -15524,7 +15682,7 @@ mod projects_shown {
         // the selected one, and whether the tree has the keyboard.)
         let here = || {
             ask(&window, |_, _| ());
-            let page = olo_kit::lint::nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("Agent Screens") && n.selected == Some(true));
+            let page = olo_kit::lint::nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(olo_kit::words::tr("Agent Screens")) && n.selected == Some(true));
             ask(&window, move |app, cx| {
                 let row = app.agent_list.state().single().and_then(|i| app.side_rows.get(i)).map(|r| r.key.clone());
                 (app.tab, row, page, app.agent_list.is_focused(cx))

@@ -2048,7 +2048,10 @@ rows are banded alike finds each row's fill by the row's place (what agents read
   Modifiers::default())`, `cx.headless_button(at, MouseButton::Left, down)` and
   `cx.headless_wheel(at, delta)`, each answering a receiver once what it sent is on the
   looper's queue. Wait on the receiver. What the test asks the window after that is taken
-  after the input and everything it caused.
+  after the input and everything it caused. `cx.headless_click(at)` answers nothing, so
+  what a test asks right after it can be taken before the click: Activity's row chosen by
+  the round before still read as chosen (2026-12-18). Click with a move, a press and a
+  release, each waited on (`click_at` in Armada's `projects_shown`).
 - Read the drawing as the window's flush ends: `lint::drawn(&window, review::drawn_parts)`,
   and `lint::drawn(&window, |cx| agent::tree(cx).nodes)` for what agents read. One answer,
   with no asking again. `drawn_parts` asked alone can meet a window that can't draw yet

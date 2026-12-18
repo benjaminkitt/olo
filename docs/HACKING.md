@@ -52249,8 +52249,13 @@ in it is a fixture, a demo or a painted stand-in):
   Another tab gives it to its own list (the Board's in List view, the
   Vault's items, the Screens list; Pins and Providers have none). A
   sheet or a confirmation that closes gives it back to the tab's
-  (`keyboard_after`), and the window's first connection, or one the
-  person asked for (a host chosen, Retry), gives it to the terminal; a
+  (`keyboard_after`). Activity's Remove Files question gives it back to
+  Activity's list when it is answered, and when it is cancelled the
+  rows stay chosen. A question put away because another page was
+  chosen leaves the keyboard where the choosing put it, so the arrow
+  keys walking the sidebar's pages go on down them. The window's first
+  connection, or one the person asked for (a host chosen, Retry),
+  gives it to the terminal; a
   connection made again by itself after a drop leaves it where it is (a
   person walking the tree had the next arrow sent to the agent), a push
   from the daemon never moves it, and nothing takes it from a field

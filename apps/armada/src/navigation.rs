@@ -151,14 +151,14 @@ impl ArmadaApp {
         self.settings_unread.is_some() || self.question_open()
     }
 
-    /// Whether the window is asking a question: a sheet or a confirmation in the page, an
-    /// alert about the agent shown (Full Permissions, Unlock), a project being started or
-    /// removed, a review, Activity's confirmation. Leaving the project would discard the
-    /// question unanswered, so the commands that leave it do nothing until it is answered.
-    /// (The agent's alert wasn't counted: a terminal that came chose itself, and the alert,
-    /// about an agent no longer chosen, closed unanswered.)
+    /// Whether the window is asking a question: a sheet or a confirmation in the page
+    /// (Activity's too, `asking_in_page`), an alert about the agent shown (Full
+    /// Permissions, Unlock), a project being started or removed, a review. Leaving the
+    /// project would discard the question unanswered, so the commands that leave it do
+    /// nothing until it is answered. (The agent's alert wasn't counted: a terminal that came
+    /// chose itself, and the alert, about an agent no longer chosen, closed unanswered.)
     pub(super) fn question_open(&self) -> bool {
-        self.asking_in_page() || self.asking.is_some() || self.starting_project.is_some() || self.removing.is_some() || self.review.is_some() || self.activity.confirm.is_some()
+        self.asking_in_page() || self.asking.is_some() || self.starting_project.is_some() || self.removing.is_some() || self.review.is_some()
     }
 
     pub(super) fn capture_navigation(&mut self, event: &olo_kit::KeyDownEvent, cx: &mut Cx<Self>) {
