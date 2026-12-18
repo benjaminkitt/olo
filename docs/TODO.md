@@ -20492,6 +20492,73 @@ spaces when another filter changes. Four tests, each failing on main
   local item even if it was never imported. Test a newer item, one
   with the same time and one changed here. Check which item an app
   finds after each import and after reopening the store.
+- **Backup Import can apply an unchecked part from a replaced file
+  (P1).** Choose an open backup A with a subset of parts, then replace
+  its path with a valid open backup B containing an extra part before
+  pressing Import (`apps/preferences/src/backup.rs:2216-2226`,
+  `1521-1538`, `574-586`). Because `Choice` stores exclusions instead
+  of the parts shown in the window, importing B overwrites local
+  settings for the extra part even though it never appeared to the
+  person. Store an explicit allow-list of chosen parts or verify the
+  file identity at import time, and test the replaced-file order.
+- **Release script ignores a non-zero exit 1 from the AppImage packer
+  (P2).** `tools/package-armada-appimage.sh:38-39,116` can exit 1
+  before writing the AppImage (for example if `mksquashfs` fails), but
+  `tools/release.sh:164-169` stops only for exit codes 3 or 4. With an
+  empty `dist`, `tools/publish-release.sh:1106-1111` skips the missing
+  AppImage and its checksums, so upload and checks can pass with no
+  standalone client. Stop on any non-zero exit and verify with a fake
+  packer returning 1 in a clean private output folder.
+- **Olo Passwords `SshKeysFor` returns all SSH keys before host
+  approval (P2).** `apps/passwords/src/store.rs:1333` lists every SSH
+  key for a host before the person approves the host. Return no keys
+  until the host is approved and test the unapproved case.
+- **Sidebar page rows outside Armada should expose role `Tab` (P2).**
+  Once the kit sidebar's page-row `Tab` flag lands for Armada, enable
+  it on Preferences panels with sidebars (Terminal, Rex, and the
+  rest), Rex host sections in Preferences, and Armada's Advanced
+  window. Keep object and source lists (To-Do lists, Mail mailboxes,
+  Armada agents) as `ListItem` or `Row`. Run `tools/dev/ui-lint`
+  across all layouts and update tests that count those rows as
+  `ListItem`.
+- **Backup export status lines are untranslated (P2).**
+  `apps/preferences/src/backup.rs:2247-2248` builds `Saved “{}”,
+  sealed.` and `Saved “{}”.` with `format!` instead of `olo_kit::tr!`,
+  and `Saved “{}”, sealed.` is absent from the 13 language catalogs.
+  Both sealed and unsealed exports report in English in every
+  language. Route both through `olo_kit::tr!` and add the missing
+  catalog entry across all 13 languages.
+- **Release Browser cleanup test can fail once with `Busy` under
+  parallel runs (P2).**
+  `crates/release/src/browser.rs:143-145,421`
+  (`cleanup_waits_for_a_committed_install_and_the_last_window`) failed
+  once with "Another Olo installation is running" during a full crate
+  test run and passed 20 follow-up runs. Check whether a child process
+  spawned concurrently by another test briefly inherits the Releases
+  lock file descriptor before `exec`, and make the lock test
+  deterministic.
+- **Armada pin preview rendering for folded pins with many pictures
+  (P2).** Rendering an agent's pin preview (`oa pin look`) in
+  `apps/armada/src/pin_draw.rs` left all 12 picture boxes empty on a
+  folded pin (and timed out past 5 s on first calls for a wide pin
+  with 8 pictures) because the folded tab does not hold the images
+  before the render deadline. Wait cleanly for pin pictures or load
+  them independently of the folded tab's cache.
+- **Armada `"Upload stopped"` toast has no stay timer (P3).** Route
+  `"Upload stopped"` in `apps/armada/src/transfers.rs` through `say`
+  (`SAID_FOR`) so it clears after a normal stay instead of lingering
+  until replaced or being cleared early by an earlier toast's timer.
+- **Backup failure card and ordinary files created after undo capture
+  (P3).** If another program creates an ordinary file after undo
+  capture and before a failed import overwrites it, Backup's failure
+  card counts it only under files written and does not say that the
+  undo backup does not hold it.
+- **Small follow-ups from review (P3).** Notifications `List` returns
+  an empty string before its first list; `app_server` click within a
+  few milliseconds of a new window mapping can hit the window beneath;
+  Mail mailboxes, Rex lists, and the replay list pass `focused=false`
+  to sidebar selection; dark looks with dark ink mix selection text
+  toward white (`crates/theme/src/looks.rs:950`).
 - **A layer hidden behind a window is still asked to draw (issue
   #129, P2).** A layer-shell client that asks for a frame on every
   redraw keeps getting a frame callback about once a second while an
