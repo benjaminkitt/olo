@@ -14092,10 +14092,38 @@ Escape puts everything back as it was before the drag began (floating
 frame, tile, zoom, or auto-tiled slot). Pressing a letter is the only way
 to place a window into a slot during a drag.
 
+**Showing it from the keyboard** (issue #127). The shortcut "Show the
+places the window can go" (`Shortcut::ShowPlaces`, id `show-places`) is
+⌃⌥⌘G in every profile. Preferences lists it under Halves and Quarters,
+where it can be changed. It shows the same guide for the focused window,
+in the same corner of that window's display, and moves neither the window
+nor the pointer. It works even when Dragging a Window has the guide
+switched off, because the person asked for the guide by name. The letters
+place, swap and unlock as they do during a move, in both tiling modes.
+`snap_keys_place` reads how the windows are arranged when the letter
+comes, since an app or an agent may have moved one while the guide was up.
+
+The guide stays up until one of these puts it away and leaves every
+window where it was (`snap_put_away`):
+
+- Escape, or the shortcut again;
+- a click or a touch;
+- the keyboard going to anything but the window (`snap_focus`, called
+  from `focus_changed`);
+- another shortcut, the overview, keyboard hints, or the screen locking.
+
+It has no timeout. While it is up it takes the keys that type, as a menu
+does: a key that types but isn't on the guide does nothing and reaches no
+window (`types`). Keys pressed with ⌃, ⌥ or ⌘, the function keys, Print,
+and the volume and brightness keys work as usual. The shortcut does
+nothing while a press or a move holds the pointer or a finger. Moving a
+window to another display stays with the Move keys.
+
 **Which windows.** Resizable windows that tile: not dialogs, alerts,
-fixed-size windows, PiP, or full-screen windows (`snaps`). Preferences ▸
+fixed-size windows, PiP, or full-screen windows (`placeable`). Preferences ▸
 Windows ▸ Dragging a Window ("Show the places a window can go",
-`TilingSettings::snap`) switches both the guide and its keys on or off.
+`TilingSettings::snap`) switches both the guide and its keys on or off
+for moves (`snaps`); the shortcut shows it either way.
 
 **In Auto-Tiling mode (locked slots)** (`shell/autotile.rs`, `shell/snap.rs`,
 `shell/deco.rs`, `osd.rs`, `apps/palette/src/window_menu.rs`; Ben,
@@ -14147,13 +14175,16 @@ cap's face shows under it (`hints::cap_raise`: found by drawing it, as
 the face's metrics say only where capitals stand); every other capital
 is where its capitals' height centres it (tested at every scale).
 
-**For agents**: `{"type":"snap"}` answers `SnapInfo`: the dragged window,
+**For agents**: `{"type":"snap"}` answers `SnapInfo`: the dragged window
+(or the one the shortcut showed the guide for, with `keyboard: true`),
 the display, `guide` (the guide panel's global logical rectangle),
 `pictures_made`, `elements_placed`, and `pads` (each key listed on the
 guide with its `letter`, `place`, `lock`, `inside: false`, and global
 logical `(x, y, width, height)` of its cap or row inside `guide`).
-Dragging uses `synthetic` pointer events and placing uses a key press;
-without dragging, use `run_shortcut` or `place`.
+Dragging uses `synthetic` pointer events and placing uses a key press.
+Without a drag, `run_shortcut` with `show-places` shows the guide for a
+key press to answer, and `run_shortcut` with a tile, or `place`, moves a
+window directly.
 
 **Gliding** (`glide.rs`; Ben: "windows should smoothly animate when they
 move not jarringly just redraw somewhere else"). A window put somewhere
@@ -14189,7 +14220,11 @@ glide (`glide_then_zoom`) leaves what the window unzooms to as it was
 `crates/app_server/tests/drag_guide.rs` and `tools/dev/snap-check` test
 pointer moves through every former hotspot, every guide key (`Q W E A S D
 Z X C`, swap `J`, `U` Unlock, `Escape`) in floating and Auto-Tiling modes,
-the setting switched off, idle and motion counts, and shortcut glides.
+the setting switched off, idle and motion counts, shortcut glides, and
+the guide's shortcut from an agent locking a slot.
+`places_input_tests.rs` presses the shortcut's keys on an in-process
+server and checks that putting the guide away moves nothing and that the
+keys the guide takes reach no window.
 
 ## Keyboard hints (app_server hints.rs, Preferences ▸ Keyboard ▸ Shortcuts)
 

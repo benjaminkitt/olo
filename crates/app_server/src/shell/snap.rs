@@ -27,10 +27,21 @@
 //! accent-blue slot picture. Pressing any listed letter places or swaps
 //! the window immediately and ends the move; Escape puts everything back.
 //!
-//! Nothing runs unless a window is being moved: the guide is built when a
-//! move begins (or crosses to another display), its pixmap is cached per
-//! scale, theme, and contents, pointer motion on the same display makes
-//! no pictures, and when no move is active zero elements are placed.
+//! Its shortcut (`Shortcut::ShowPlaces`, ⌃⌥⌘G in every profile; issue
+//! #127) shows the same guide for the focused window, in the same corner
+//! of that window's display, without moving the window or the pointer.
+//! It does so even when Preferences has the guide off for moves. The
+//! letters do what they do during a move. Escape, a click, the keyboard
+//! going to anything else, another shortcut or the shortcut again put the
+//! guide away and leave the window where it was; until then the guide
+//! stays up, as a menu does. While it is up, a key that types but isn't
+//! on the guide does nothing (`types`).
+//!
+//! Nothing runs unless the guide is up: it is built when a move begins
+//! (or crosses to another display) or its shortcut is pressed, its pixmap
+//! is cached per scale, theme, and contents, pointer motion on the same
+//! display makes no pictures, and with no guide up zero elements are
+//! placed.
 
 use std::{
     collections::HashMap,
@@ -317,6 +328,9 @@ pub struct Snap {
     shown_for: (f64, u64),
     /// True when `output` is in Auto-Tiling mode for the dragged window.
     auto: bool,
+    /// Up by its shortcut (`snap_toggle`), with no move: nothing holds the
+    /// window, and only a letter on the guide changes where it is.
+    by_keys: bool,
 }
 
 /// A swapped-out window's brief 1-second fade glow so the person sees where
@@ -566,11 +580,17 @@ where
 type BuiltGuide = (GuideLayout, Vec<(u64, Arranged)>, bool);
 
 impl<B: Backend + 'static> AnvilState<B> {
-    /// Whether the drag guide and its keys are active for `window`: any
-    /// resizable, non-floating-only window when Preferences ▸ Windows ▸
-    /// Dragging a Window is enabled.
+    /// Whether the drag guide and its keys are active for `window`'s move:
+    /// a window the guide places, when Preferences ▸ Windows ▸ Dragging a
+    /// Window is enabled.
     fn snaps(&self, window: &WindowElement) -> bool {
-        self.settings.tiling.snap && !Self::floats_always(window) && !window.meta().fullscreen.get() && !window.meta().pip.get() && super::tiling::resizable(window)
+        self.settings.tiling.snap && Self::placeable(window)
+    }
+
+    /// Whether the guide places `window`: a resizable window that isn't
+    /// floating-only, full screen or picture-in-picture.
+    fn placeable(window: &WindowElement) -> bool {
+        !Self::floats_always(window) && !window.meta().fullscreen.get() && !window.meta().pip.get() && super::tiling::resizable(window)
     }
 
     /// How `window` is arranged now (where it's going, if it's on its way).
@@ -675,10 +695,14 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Before a frame: rebuild the guide if the display's scale or theme
     /// changed while it is up, and clear it if the window closed or nothing
-    /// holds the move any longer.
+    /// holds the move any longer (a guide its shortcut put up has no move).
     pub fn snap_tick(&mut self) {
         let Some(snap) = self.snap.as_ref() else { return };
-        let held = self.pointer.is_grabbed() || self.seat.get_touch().is_some_and(|t| t.is_grabbed());
+        if snap.by_keys && !snap.window.alive() {
+            self.snap_put_away();
+            return;
+        }
+        let held = snap.by_keys || self.pointer.is_grabbed() || self.seat.get_touch().is_some_and(|t| t.is_grabbed());
         if !snap.window.alive() || !held {
             let window = snap.window.clone();
             self.snap_end(&window, End::Cancelled);
@@ -740,9 +764,81 @@ impl<B: Backend + 'static> AnvilState<B> {
             };
             self.snap_put(window, Rect::new(initial + (pointer - pressed).to_i32_round(), own));
         }
-        self.snap = Some(Snap { window: window.clone(), output, guide, others, picked: None, own, before, pre, shown_for: (0.0, 0), auto });
+        self.snap = Some(Snap { window: window.clone(), output, guide, others, picked: None, own, before, pre, shown_for: (0.0, 0), auto, by_keys: false });
         self.snap_show();
         Some(initial)
+    }
+
+    /// The guide's shortcut (`Shortcut::ShowPlaces`): the guide for
+    /// `window` on its display, as a move shows it, with nothing moved.
+    /// It comes up whether Preferences ▸ Windows ▸ Dragging a Window has
+    /// the guide on for moves or not, since the person asked for it by
+    /// name. If its shortcut put it up already, it goes. Not while a press
+    /// or a move holds the pointer or a finger, nor while the screen is
+    /// locked.
+    pub fn snap_toggle(&mut self, window: &WindowElement) {
+        if self.snap.as_ref().is_some_and(|s| s.by_keys) {
+            self.snap_put_away();
+            return;
+        }
+        if self.snap.is_some() || self.lock.locked() || self.pointer.is_grabbed() || self.seat.get_touch().is_some_and(|t| t.is_grabbed()) {
+            return;
+        }
+        let Some(snap) = self.snap_by_keys(window) else { return };
+        tracing::info!(window = window.id(), "drag guide shown by its shortcut");
+        self.snap = Some(snap);
+        self.snap_show();
+    }
+
+    /// The guide for `window` on the display it's on, as its shortcut puts
+    /// it up: the window where it is, its own size what a move would give
+    /// it back.
+    fn snap_by_keys(&self, window: &WindowElement) -> Option<Snap> {
+        if !window.alive() || !Self::placeable(window) {
+            return None;
+        }
+        let output = self.window_output(window)?;
+        let before = self.snap_arranged(window)?;
+        let pre = window.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow());
+        let (guide, others, auto) = self.snap_guide(window, &output, self.locked_slot_of(window))?;
+        let own = if !auto && (before.tile.is_some() || before.zoomed) { pre.map_or(before.frame.size, |k| k.size) } else { before.frame.size };
+        Some(Snap { window: window.clone(), output, guide, others, picked: None, own, before, pre, shown_for: (0.0, 0), auto, by_keys: true })
+    }
+
+    /// The guide its shortcut put up goes, and nothing else changes. A
+    /// move's guide stays: it goes as the move ends (`snap_end`).
+    pub fn snap_put_away(&mut self) {
+        if self.snap.take_if(|s| s.by_keys).is_some() {
+            self.snap_show();
+        }
+    }
+
+    /// The keyboard went to `target`. The guide its shortcut put up goes
+    /// unless the keyboard is still its window's (or the window's frame's,
+    /// for a window in a group of tabs).
+    pub fn snap_focus(&mut self, target: Option<&crate::focus::KeyboardFocusTarget>) {
+        use smithay::wayland::seat::WaylandFocus as _;
+        let Some(snap) = self.snap.as_ref().filter(|s| s.by_keys) else { return };
+        let its = match target {
+            Some(crate::focus::KeyboardFocusTarget::Bundle(w)) => *w == snap.window,
+            Some(t) => t.wl_surface().zip(snap.window.wl_surface()).is_some_and(|(a, b)| a == b),
+            None => false,
+        };
+        if !its {
+            self.snap_put_away();
+        }
+    }
+
+    /// A letter on the guide its shortcut put up: the window goes there as
+    /// it would during a move, and the guide goes. How the window and the
+    /// others on its display are arranged is read again now, since an app
+    /// or an agent can move them while the guide is up.
+    fn snap_keys_place(&mut self, place: Place) {
+        let Some(shown) = self.snap.take() else { return };
+        self.snap_show();
+        if let Some(now) = self.snap_by_keys(&shown.window) {
+            self.snap_keep(&now, place);
+        }
     }
 
     /// The frame `place` gives the window being moved (Standard mode).
@@ -778,7 +874,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// pressed) or restored it (Escape); false if it was let go by the
     /// pointer/finger with no key pressed.
     pub fn snap_end(&mut self, window: &WindowElement, how: End) -> bool {
-        let Some(snap) = self.snap.take_if(|s| s.window == *window) else { return false };
+        let Some(snap) = self.snap.take_if(|s| s.window == *window && !s.by_keys) else { return false };
         self.snap_show();
         match (how, snap.picked) {
             (End::Cancelled, _) => {
@@ -875,22 +971,46 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.glided(|s| s.set_frame(window, frame, false));
     }
 
-    /// A key while a window is moved: pressing any letter on the drag guide
-    /// places/swaps/unlocks the window immediately and ends the move. True
-    /// if the key was taken.
+    /// A key while the guide is up: pressing any letter on it places,
+    /// swaps or unlocks the window immediately (and ends the move, if the
+    /// window is being moved). True if the key was taken.
+    ///
+    /// Put up by its shortcut, the guide takes the keyboard as a menu
+    /// does: Escape puts it away, and a key that types (`types`) but isn't
+    /// on the guide does nothing. Keys pressed with ⌃, ⌥ or ⌘, function
+    /// keys, Print, volume and brightness keys go where they always go.
     pub fn snap_key(&mut self, key: u32, pressed: bool) -> bool {
         if !pressed {
-            return self.snap_key_up.take_if(|k| *k == key).is_some();
+            // (Its press was taken, so its release is too, even after the
+            // guide has gone.)
+            let Some(i) = self.snap_keys_up.iter().position(|k| *k == key) else { return false };
+            self.snap_keys_up.swap_remove(i);
+            return true;
         }
+        // Pressed again, its release went astray (the seat was taken while
+        // it was held): this press's release is whoever gets the press.
+        self.snap_keys_up.retain(|k| *k != key);
         let Some(snap) = self.snap.as_ref() else { return false };
         // With ⌃, ⌥ or ⌘ held it is a shortcut's key, not a guide key.
         if self.seat.get_keyboard().map(|k| k.modifier_state()).is_some_and(|m| m.ctrl || m.alt || m.logo) {
             return false;
         }
-        let Some(place) = crate::hints::letter(key).and_then(|c| snap.guide.place_for(c)) else { return false };
+        let place = crate::hints::letter(key).and_then(|c| snap.guide.place_for(c));
+        if snap.by_keys {
+            const ESC: u32 = 1;
+            match place {
+                Some(place) => self.snap_keys_place(place),
+                None if key == ESC => self.snap_put_away(),
+                None if types(key) => {}
+                None => return false,
+            }
+            self.snap_keys_up.push(key);
+            return true;
+        }
+        let Some(place) = place else { return false };
         self.snap.as_mut().unwrap().picked = Some(place);
         // Swallow the key release so nothing is typed into the focused window.
-        self.snap_key_up = Some(key);
+        self.snap_keys_up.push(key);
         // End the move grab so `snap_end` applies `picked` cleanly.
         let pointer = self.pointer.clone();
         if pointer.is_grabbed() {
@@ -932,8 +1052,25 @@ impl<B: Backend + 'static> AnvilState<B> {
                 .collect(),
             pictures_made,
             elements_placed,
+            keyboard: snap.by_keys,
         }
     }
+}
+
+/// Whether `key` types or moves the insertion point in a window: letters,
+/// digits and punctuation, Space, Return, Tab, Backspace, the keypad, the
+/// arrows and the keys around them. Escape, the modifiers, the function
+/// keys, Print and the lock keys are left out.
+fn types(key: u32) -> bool {
+    use olo_protocol::shortcuts::{MODIFIER_KEYS, assignable_alone};
+    const ESC: u32 = 1;
+    const NUM_LOCK: u32 = 69;
+    const SCROLL_LOCK: u32 = 70;
+    // (Codes up to 88 are the main block and the keypad, F1 to F12 among
+    // them; then the keypad's Enter, slash, equals and comma, and Home to
+    // Delete with the arrows.)
+    let typing = key <= 88 || matches!(key, 96 | 98 | 102..=111 | 117 | 121);
+    typing && !matches!(key, ESC | NUM_LOCK | SCROLL_LOCK) && !MODIFIER_KEYS.contains(&key) && !assignable_alone(key)
 }
 
 #[cfg(test)]

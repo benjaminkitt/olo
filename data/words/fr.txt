@@ -16392,6 +16392,9 @@ Afficher les autres notifications du téléphone
 Show the places a window can go
 Montrer les emplacements possibles d'une fenêtre
 
+Show the places the window can go
+Afficher les emplacements possibles de la fenêtre
+
 Show the time
 Afficher l'heure
 

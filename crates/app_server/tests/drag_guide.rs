@@ -1372,6 +1372,30 @@ fn drag_guide_keys_and_drop_in_auto_tiling() {
     b.destroy();
 }
 
+/// An agent puts the guide up with its shortcut (`show-places`) and reads
+/// it as a move's; in Auto-Tiling mode a slot's letter locks the window
+/// there, as during a move, with nothing moved before it.
+#[test]
+fn the_guides_shortcut_from_an_agent_locks_a_slot_in_auto_tiling() {
+    let server = TestServer::start("1280x800");
+    let (mut a, mut b, id_a, id_b, _) = open_pair(&server);
+    assert!(matches!(server.request(&Request::SetAutoTiling { on: Some(true), workspace: None, output: None }), Reply::AutoTiling { .. }));
+    wait_until(&server, &mut [&mut a, &mut b], "auto-tiling active", |s| (find_arranged(s, id_a).tiled && find_arranged(s, id_b).tiled).then_some(()));
+    let tile = wait_settled(&server, &mut [&mut a, &mut b], id_a).frame;
+
+    assert_eq!(server.request(&Request::RunShortcut { id: "show-places".into(), window: Some(id_a), output: None }), Reply::Ok);
+    let snap = server.snap();
+    assert!(snap.keyboard && snap.window == Some(id_a), "the shortcut's guide, for Alpha: {snap:?}");
+    assert!(snap.pads.iter().any(|p| p.letter == "Q" && p.lock), "Q locks the top left slot: {:?}", snap.pads);
+    pump_all(&mut [&mut a, &mut b]);
+    assert_eq!(find_win(&server, id_a).frame, tile, "nothing moved while the guide is up");
+
+    tap_key(&server, KEY_Q);
+    wait_until(&server, &mut [&mut a, &mut b], "Q locks Alpha top left", |s| (s.snap().window.is_none() && find_win(s, id_a).locked_slot == Some(Tile::TopLeft)).then_some(()));
+    a.destroy();
+    b.destroy();
+}
+
 /// The next grab starts before a cancelled move finishes returning. Test both
 /// an own-tile drop and a drop on another tile while the drawn frame lags the pointer.
 #[test]

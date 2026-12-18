@@ -281,10 +281,11 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub app_chords: Vec<(olo_protocol::Keys, Option<&'static str>, &'static str)>,
     pub chord_app: Option<(String, bool)>,
     pub chord_turn: u64,
-    /// A window being moved by its tab, and the places it can be let go
-    /// into (`shell::snap`); and the key that chose one, till it's let up.
+    /// A window being moved by its tab, or the one the guide's shortcut
+    /// was pressed for, and the places it can go (`shell::snap`); and the
+    /// keys the guide took, till they're let up.
     pub snap: Option<crate::shell::snap::Snap>,
-    pub snap_key_up: Option<u32>,
+    pub snap_keys_up: Vec<u32>,
     /// Windows on their way to a frame (`shell::glide`), and whether
     /// what puts a frame now (`set_frame`) is to glide it there.
     pub glides: Vec<crate::shell::glide::Glide>,
@@ -634,6 +635,9 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
         self.keymap.cancel_forwarded();
         // A tab's tip goes when something else comes forward (`tabtip`).
         self.tab_tip_hide();
+        // So does the guide its shortcut put up (`snap`), unless the
+        // keyboard is still its window's.
+        self.snap_focus(target);
         // The keyboard taken by the Palette, a layer, a menu, the lock
         // screen or a window that inhibits shortcuts: a group of shortcuts
         // waiting for its second key is let go of, so that key, pressed
@@ -1867,7 +1871,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             chord_app: None,
             chord_turn: 0,
             snap: None,
-            snap_key_up: None,
+            snap_keys_up: Vec::new(),
             glides: Vec::new(),
             glide_frames: false,
             glide_resizing: false,

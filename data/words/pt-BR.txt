@@ -16392,6 +16392,9 @@ Mostrar as outras notificações do celular
 Show the places a window can go
 Mostrar os lugares que uma janela pode ocupar
 
+Show the places the window can go
+Mostrar os lugares que a janela pode ocupar
+
 Show the time
 Mostrar a hora
 
