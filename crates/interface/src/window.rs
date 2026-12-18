@@ -590,7 +590,14 @@ pub(crate) fn deliver_to_view_if<V: View>(looper: &mut Looper, window: WindowId,
 }
 
 /// Opens a window on this looper, around the view `build` makes.
-pub(crate) fn open<V: View>(looper: &mut Looper, id: WindowId, params: WindowParams, title: SharedString, build: impl FnOnce(&mut Cx<V>) -> V) -> anyhow::Result<WindowId> {
+pub(crate) fn open<V: View>(
+    looper: &mut Looper,
+    id: WindowId,
+    params: WindowParams,
+    title: SharedString,
+    build: impl FnOnce(&mut Cx<V>) -> V,
+    count: Option<crate::app::Asked>,
+) -> anyhow::Result<WindowId> {
     let display = display();
     let link = WindowLink { looper: looper.handle(), id };
     let shell = params.layer_shell.is_some() || matches!(params.kind, crate::WindowKind::LayerShell | crate::WindowKind::SessionLock);
@@ -604,11 +611,11 @@ pub(crate) fn open<V: View>(looper: &mut Looper, id: WindowId, params: WindowPar
     let mut core = Box::new(WindowCore::new(id, opened, title));
     core.shell = shell;
     core.offscreen = offscreen;
-    install(looper, core, building, build);
+    install(looper, core, building, build, count);
     Ok(id)
 }
 
-fn install<V: View>(looper: &mut Looper, mut core: Box<WindowCore>, building: Instant, build: impl FnOnce(&mut Cx<V>) -> V) {
+fn install<V: View>(looper: &mut Looper, mut core: Box<WindowCore>, building: Instant, build: impl FnOnce(&mut Cx<V>) -> V, count: Option<crate::app::Asked>) {
     {
         let mut cx = WindowCx { core: &mut core, looper };
         let root = cx.new_view(build);
@@ -621,8 +628,15 @@ fn install<V: View>(looper: &mut Looper, mut core: Box<WindowCore>, building: In
     }
     // (Making its view is its first frame's work.)
     core.busy = building.elapsed();
+    // A window whose looper was started for it has counted since it
+    // was asked for, and takes that count over (`app::Asked`). A window
+    // opened on a looper that already runs is counted here: it is asked
+    // for and built in one turn of that looper.
     core.counted = true;
-    crate::app::window_opened();
+    match count {
+        Some(asked) => asked.taken(),
+        None => crate::app::window_opened(),
+    }
     if looper.state::<Windows>().is_none() {
         looper.set_state(Windows::default());
     }
@@ -2548,12 +2562,18 @@ impl<'a> WindowCx<'a> {
                     let mut core = Box::new(WindowCore::new(id, opened, "".into()));
                     pending.0 = None;
                     core.owner = Some(parent);
-                    install(looper, core, building, |cx| {
-                        if (w, h) != initial {
-                            cx.resize_window(size(px(w), px(h)));
-                        }
-                        view
-                    });
+                    install(
+                        looper,
+                        core,
+                        building,
+                        |cx| {
+                            if (w, h) != initial {
+                                cx.resize_window(size(px(w), px(h)));
+                            }
+                            view
+                        },
+                        None,
+                    );
                 });
             })
             .then_some(id)
@@ -2567,7 +2587,7 @@ impl<'a> WindowCx<'a> {
         // (Its parent, where it takes one, is this window: `WindowParams::opener`.)
         let mut params = spec.params();
         params.opener = Some(self.core.id);
-        let opened = open(self.looper, id, params, title, build);
+        let opened = open(self.looper, id, params, title, build, None);
         // (Making a window isn't this window's work for its next frame:
         // most of it is the display thread making a surface and a
         // renderer while the looper waits, and the rest the new window's
@@ -3604,7 +3624,7 @@ fn the_owner_can_close_before_a_tip_opens_even_if_its_looper_ends() {
     for gone in [false, true] {
         let mut looper = Looper::new("Shelf");
         let parent = display().next_window_id();
-        open(&mut looper, parent, crate::WindowSpec::new("Shelf", 200., 100.).params(), "Shelf".into(), |_| Owner).unwrap();
+        open(&mut looper, parent, crate::WindowSpec::new("Shelf", 200., 100.).params(), "Shelf".into(), |_| Owner, None).unwrap();
         let (release, wait) = mpsc::channel();
         display().post(move |_| {
             wait.recv_timeout(HANG_GUARD).expect("the owner can take input while the display is busy");

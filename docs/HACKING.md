@@ -3640,9 +3640,16 @@ An app calls `olo_kit::run(id, build)` and opens windows with
 its view inside a `Frame`, which paints the panel behind it, sets
 Olo's font (Noto Sans, 12 points) and the palette's text colour, and
 holds what a window has whatever it shows (its tips, a lit control,
-its menus for agents). It ends when its last window closes. `proxy()`
-gives any thread a `Proxy` to send messages the app takes in
-`message_handler` (a forwarded `instance::Launch`).
+its menus for agents). It ends when its last window closes. A window
+counts as open as soon as `open_window` is called, before its looper has
+built it, so an app doesn't end while a window is on its way (such as an
+alert opened as the last document closes). If opening or building the
+window fails, its count is released. When the count reaches zero, the
+app's looper reads it again before the app ends (`quit_if_empty`), so a
+window that fails while startup is still opening windows doesn't end
+the windows opened after it. `proxy()` gives any thread a `Proxy` to
+send messages the app takes in `message_handler` (a forwarded
+`instance::Launch`).
 
 **A window goes with its thread.** A panic in a view's handler unwinds
 the thread of the window's looper, and the window goes as if closed:
