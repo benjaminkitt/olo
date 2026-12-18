@@ -26856,6 +26856,128 @@ the switch that once handed them back to GNOME Keyring is gone.
   and the caller gets an error. If the rename succeeds and syncing the
   directory fails afterwards, `Store::save` logs the sync error and
   returns success, leaving the new data in place.
+  Collection aliases must be non-empty strings of ASCII letters, digits,
+  or underscores so they form valid D-Bus object path components. Calls
+  that set an alias (`SetAlias` and `CreateCollection`) reject invalid
+  names with `InvalidArgs` before changing anything; an empty alias in
+  `CreateCollection` still creates the collection without an alias, and
+  `ReadAlias` still answers no match. At startup, invalid aliases saved
+  by older versions are ignored without dropping any collections. The
+  name `session` stays reserved as both a collection id and an alias for
+  the built-in in-memory collection, even after deletion.
+- **Collection ids for GNOME Keyring's files** (`store.rs`, `main.rs`):
+  the items imported from a keyring file belong to that file's exact
+  stem bytes, and nothing else takes their collection's id. The store
+  stays format 1. Besides item identities, `Data.imported` holds three
+  kinds of marker. A marker has no newline, and every identity has at
+  least two:
+  - `source:HEX:ID` says that the file whose stem bytes are HEX owns
+    collection ID. It is written for every file imported, except `login`
+    and its case variants, which merge into the login collection by
+    name. Its value is 0 while the file has no collection here, and
+    otherwise the `created` time of the collection it owns (1 if that
+    time is 0). An import sets it for each collection it makes or
+    adopts, and deleting the collection here sets it back to 0.
+  - `lossy:HEX:ID` says that an older version stored a collection under
+    the lossy name whose UTF-8 bytes are HEX, and that it is kept as ID.
+    Its value is 1 until the files with that lossy name have been read
+    again.
+  - `split:HEX:ID` says that the file whose stem bytes are HEX owned
+    collection ID until it was split off (below). No other file takes
+    that id or copies its records.
+
+  An id is taken when a collection has it, a marker names it, or a
+  record in `imported`, `changed` or `deleted` names it as its
+  collection. New ids for imports and for `CreateCollection` skip every
+  taken id, so a deleted collection's id is never given to anything
+  else. A file without a marker keeps its stem as its id only when the
+  stem is a valid id that no other file's marker names, and one of these
+  holds: nothing has taken the id; no collection has it and an imported
+  record names it; or the collection that has it holds at least one
+  item, and every item is still unchanged since import, with no newline
+  in its label. Otherwise the file gets `keyring_HEX`, with underscores
+  added until the id is free. When its stem is a valid id that no marker
+  names, the imported records under the stem are copied there, so an
+  unchanged item deleted here stays deleted. If a person edited or
+  deleted items in a file's collection, that collection is therefore
+  treated as local: later changes from the file arrive in a collection
+  of their own beside it, and nothing is overwritten. A record with a
+  newline in its collection or its label can name either of two
+  collections, so it reserves both ids but proves neither.
+
+  A marker alone doesn't prove that the collection at its id is still
+  the file's, since an older version may have deleted that collection
+  and made a local one with the same id. Before an import or the startup
+  repair writes into a marked collection, two checks must pass: the
+  marker's value matches the collection's `created` time (1 for 0), and
+  no incoming item shares its attributes, whatever the labels, with an
+  item there that was added or changed here (`heal` keeps one item for
+  each set of attributes). An item counts as added or changed here when
+  its record doesn't have its time, or its identity is in `changed` or
+  `deleted`: a program can make two items with the same identity and
+  delete one, removing the identity from `changed`. If either check
+  fails, the file gets a new id as above, its records are copied there,
+  a `split:` marker reserves the old id, and the local collection keeps
+  its id, items and aliases. The import or repair that makes the file's
+  collection at the new id claims it, so later scans write into it, and
+  the file is split again only when an import meets another item made or
+  changed here. This covers an item edited here in a file's own
+  collection too: a newer copy from the file arrives in a collection of
+  its own instead of replacing the edit. A marked id with no live
+  collection is unclaimed, so the collection an import makes there is
+  claimed anew. When an import copies an item, a deletion here of an
+  item with its identity is no longer pending, and later updates write
+  into that item as usual.
+
+  A file can hold one item twice, with the same label and attributes. An
+  import counts only the first copy at the latest time, so an older copy
+  can't set the item's record back and restore an item deleted here.
+
+  At startup, a collection stored under an id that no D-Bus path can
+  hold gets the id its file owns. If an older version imported the file
+  again beside that owner after a downgrade, the copy is merged into the
+  owner when the owner passes the two checks above, and otherwise gets a
+  new id of its own. In a merge, an item whose record under the owner
+  has the same time is skipped, so a deletion or an edit here stands;
+  otherwise the newer of the two is kept, and an item new to the owner
+  gets a fresh number. A
+  stored id with U+FFFD could have come from several files, so its
+  collection, aliases and records are kept under an id of their own with
+  a `lossy:` marker, and a warning names both ids. At the next start
+  with the password, every file is read again as its own source, even if
+  unchanged. An item the person deleted from the kept collection is not
+  brought back, and duplicates between the kept collection and the
+  files' own collections are accepted. A record moves with a renamed id
+  only when a label follows the whole old id, and a record that can name
+  two collections also stays where it was.
+
+  A scan of GNOME Keyring's folder is complete when the folder was
+  listed and every entry read, or when there is no folder. After an
+  incomplete scan, `imported_at` keeps its value and a pending retry
+  stays pending, so the folder is read again at the next start with the
+  password. A folder that never becomes readable costs a failed listing
+  at each such start, and the records keep a repeated scan from bringing
+  back anything already copied or deleted. A file that doesn't open with
+  the password doesn't make a scan incomplete: it is listed as not
+  copied, as before. When a password is available, startup also retries
+  importing an old `session.keyring` without a file change until it has
+  been recovered.
+
+  Markers cannot stop an older version. After a downgrade, v2026.12.17
+  and earlier versions write into whatever collection has a file's raw
+  stem as its id, so they can put one file's items into the collection
+  another file owns, and they record the import as done. Those items
+  stay only in that collection until a later scan copies them into their
+  own. An item that an older version replaced in place keeps the newer
+  bytes, and the bytes it replaced are gone.
+
+  A record that an older version wrote when a stem or label has a
+  newline can also read as another stem and label split at a different
+  newline. Both readings are kept, so a deletion the record stands for
+  stays in force. When a file's item first arrives with the other
+  reading (that stem and label, the same attributes and the same time),
+  the import skips it. The item stays only in its file until its time
+  changes there, and the next scan after that copies it.
 - **The login password opens it** (`crates/pam-keyring`,
   `pam_olo_keyring.so`, in olo-login's password service in
   `pam_gnome_keyring`'s place: `-auth optional` after `password-auth`,

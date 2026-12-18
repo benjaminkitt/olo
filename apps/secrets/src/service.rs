@@ -43,12 +43,17 @@ const COLLECTION_LABEL: &str = "org.freedesktop.Secret.Collection.Label";
 pub type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
 
 #[derive(Debug, zbus::DBusError)]
-#[zbus(prefix = "org.freedesktop.Secret.Error")]
+#[zbus(prefix = "org.freedesktop")]
 pub enum Error {
     #[zbus(error)]
     ZBus(zbus::Error),
+    #[zbus(name = "DBus.Error.InvalidArgs")]
+    InvalidArgs(String),
+    #[zbus(name = "Secret.Error.IsLocked")]
     IsLocked(String),
+    #[zbus(name = "Secret.Error.NoSession")]
     NoSession(String),
+    #[zbus(name = "Secret.Error.NoSuchObject")]
     NoSuchObject(String),
 }
 
@@ -70,6 +75,16 @@ pub fn collection_path(id: &str) -> OwnedObjectPath {
 
 pub fn item_path(collection: &str, id: u64) -> OwnedObjectPath {
     path(format!("{ROOT}/collection/{collection}/{id}"))
+}
+
+fn check_alias(name: &str, target: Option<&str>) -> Result<()> {
+    if !store::valid_alias(name) {
+        return Err(Error::InvalidArgs("a keyring alias cannot be empty and must contain only ASCII letters, digits, or underscores".into()));
+    }
+    if name == store::SESSION && target != Some(store::SESSION) {
+        return Err(Error::InvalidArgs("the alias 'session' is reserved for the built-in temporary collection".into()));
+    }
+    Ok(())
 }
 
 fn alias_path(name: &str) -> OwnedObjectPath {
@@ -349,10 +364,12 @@ impl Service {
         let label = properties.get(COLLECTION_LABEL).and_then(|v| String::try_from(v.try_clone().ok()?).ok()).unwrap_or_default();
         let id = {
             let mut store = self.state.store();
-            if !alias.is_empty()
-                && let Some(id) = store.alias(alias)
-            {
-                return Ok((collection_path(id), none()));
+            if !alias.is_empty() {
+                let existing = store.alias(alias);
+                check_alias(alias, existing)?;
+                if let Some(id) = existing {
+                    return Ok((collection_path(id), none()));
+                }
             }
             let before = store.data.clone();
             let id = store.new_id(&label);
@@ -443,10 +460,12 @@ impl Service {
             let mut store = self.state.store();
             let before = store.data.clone();
             let new = if collection.as_str() == "/" {
+                check_alias(name, None)?;
                 store.data.aliases.remove(name);
                 false
             } else {
                 let Some(Target::Collection(id)) = State::target_in(&store, collection.as_str()) else { return Err(Error::NoSuchObject(format!("no collection {collection}"))) };
+                check_alias(name, Some(&id))?;
                 store.data.aliases.insert(name.to_owned(), id).is_none()
             };
             State::commit(&mut store, Some(before))?;
@@ -499,13 +518,11 @@ impl CollectionObj {
         let id = self.id()?;
         let gone = {
             let mut store = self.state.store();
-            let Some(i) = store.data.collections.iter().position(|c| c.id == id) else { return Err(Error::NoSuchObject(id)) };
-            let before = (id != store::SESSION || store.data.aliases.values().any(|v| *v == id)).then(|| store.data.clone());
-            let c = store.data.collections.remove(i);
-            store.data.aliases.retain(|_, v| *v != id);
-            for it in &c.items {
-                store.note_gone(&c.id, &it.label, &it.attributes);
+            if store.collection(&id).is_none() {
+                return Err(Error::NoSuchObject(id));
             }
+            let before = (id != store::SESSION || store.data.aliases.values().any(|v| *v == id)).then(|| store.data.clone());
+            let Some(c) = store.remove_collection(&id) else { return Err(Error::NoSuchObject(id)) };
             State::commit(&mut store, before)?;
             c.items.iter().map(|i| i.id).collect::<Vec<u64>>()
         };
