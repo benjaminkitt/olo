@@ -330,7 +330,8 @@ class Centre:
     def serving(self):
         from gi.repository import GLib
         try:
-            return self.notices() is not None
+            # Notifications answers an empty string until it has made its first list.
+            return bool(self.call("List").unpack()[0])
         except GLib.Error:
             return False
 

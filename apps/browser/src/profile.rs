@@ -2,7 +2,9 @@
 //! another without giving a page access to another profile's process.
 
 use crate::{
-    Msg, next_id, preferences,
+    Msg,
+    downloads::{Seen, Transfers},
+    next_id, preferences,
     session::{Library, Store, Writers},
 };
 use olo_browser::profiles::Folder;
@@ -19,9 +21,10 @@ use std::{
     },
 };
 
-struct Running {
+// A test puts a stand-in for the engine here.
+struct Running<E = Engine> {
     generation: u64,
-    engine: Engine,
+    engine: E,
     theme: PageTheme,
 }
 
@@ -49,9 +52,48 @@ pub struct Profile {
     pub agent: bool,
     #[cfg(any(debug_assertions, feature = "development"))]
     pub trace: crate::trace::Trace,
-    pub transfers: crate::downloads::Transfers,
+    pub transfers: Transfers,
     engine: Mutex<Option<Running>>,
     routes: Arc<Mutex<Routes>>,
+}
+
+// A profile's windows, its engine run and that run's downloads change
+// together. Their locks are taken in this order: `routes`, then
+// `engine`, then the downloads' own. A run begins and ends under
+// `engine`, and its downloads are emptied there as it ends. No message
+// goes to a window while `engine` or the downloads' lock is held.
+
+/// Adds `window` to its profile. Returns the library and the downloads
+/// as they are now. The last window's close empties the downloads under
+/// the same lock, so a window that comes as that one goes starts with
+/// none of them.
+fn enter(routes: &Mutex<Routes>, transfers: &Transfers, window: u64, target: Messenger<Msg>) -> (Arc<Library>, Seen) {
+    let mut routes = routes.lock().unwrap();
+    routes.windows.insert(window, target);
+    routes.active = Some(window);
+    (routes.library.clone(), transfers.seen())
+}
+
+/// Takes `window` away from its profile. The profile's last window
+/// takes the engine run with it: the run leaves `engine` and its
+/// downloads leave the list and the badge before another window can
+/// register. A window that registered first keeps the run. Returns the
+/// run that ended, for the caller to drop once the locks are free.
+fn leave<E>(routes: &Mutex<Routes>, engine: &Mutex<Option<Running<E>>>, transfers: &Transfers, hub: &AtomicU32, window: u64) -> Option<Running<E>> {
+    let mut routes = routes.lock().unwrap();
+    routes.windows.remove(&window);
+    routes.leaving.remove(&window);
+    if routes.active == Some(window) {
+        routes.active = routes.windows.keys().next().copied();
+    }
+    if !routes.windows.is_empty() {
+        return None;
+    }
+    let mut running = engine.lock().unwrap();
+    let ended = running.take();
+    transfers.end();
+    hub.store(0, Ordering::Release);
+    ended
 }
 
 pub struct Presentation {
@@ -126,7 +168,7 @@ impl Profile {
             folder,
             store,
             recent: Default::default(),
-            transfers: crate::downloads::Transfers::new(number, reports),
+            transfers: Transfers::new(number, reports),
             hub: AtomicU32::new(0),
             gpu: AtomicBool::new(false),
             high_resolution: AtomicBool::new(false),
@@ -135,11 +177,8 @@ impl Profile {
         })
     }
 
-    pub fn register(&self, window: u64, target: Messenger<Msg>) -> Arc<Library> {
-        let mut routes = self.routes.lock().unwrap();
-        routes.windows.insert(window, target);
-        routes.active = Some(window);
-        routes.library.clone()
+    pub fn register(&self, window: u64, target: Messenger<Msg>) -> (Arc<Library>, Seen) {
+        enter(&self.routes, &self.transfers, window, target)
     }
 
     pub fn register_player(&self, window: u64, target: Messenger<Msg>) {
@@ -173,18 +212,7 @@ impl Profile {
     }
 
     pub fn unregister(&self, window: u64) {
-        let mut routes = self.routes.lock().unwrap();
-        routes.windows.remove(&window);
-        routes.leaving.remove(&window);
-        if routes.active == Some(window) {
-            routes.active = routes.windows.keys().next().copied();
-        }
-        if routes.windows.is_empty() {
-            drop(routes);
-            self.engine.lock().unwrap().take();
-            self.transfers.disconnected();
-            self.hub.store(0, Ordering::Release);
-        }
+        drop(leave(&self.routes, &self.engine, &self.transfers, &self.hub, window));
     }
 
     pub fn activate(&self, window: u64) {
@@ -238,6 +266,9 @@ impl Profile {
         // The first window to start the Hub queues its theme before any
         // window can open a view, even while verification is in progress.
         engine.send(Command { id: None, view: 0, request: next_id(), action: Action::Theme(theme.clone()) })?;
+        // The receiver waits for this lock, so the list takes this run's updates from the
+        // first one on.
+        self.transfers.begin(generation);
         *running = Some(Running { generation, engine, theme });
         Ok(())
     }
@@ -304,13 +335,25 @@ impl Receiver {
                 return false;
             }
             if let Change::Lost(error) = event.change {
-                running.take();
-                drop(running);
+                // The run ends under the lock that begins the next one, and its downloads
+                // go with it.
+                let ended = running.take();
+                owner.transfers.end();
                 owner.hub.store(0, Ordering::Release);
-                owner.transfers.disconnected();
+                drop(running);
+                drop(ended);
                 owner.broadcast(|| Msg::DownloadsChanged(true));
                 owner.broadcast(|| Msg::Lost(error.clone()));
                 return false;
+            }
+            if let Change::Ready { hub, gpu } = event.change {
+                // Kept under the lock, so an ended run's late word cannot follow the next
+                // run's.
+                owner.hub.store(hub, Ordering::Release);
+                owner.gpu.store(gpu, Ordering::Release);
+                drop(running);
+                owner.broadcast(|| Msg::Ready);
+                return true;
             }
         }
         let Event { id, view, change } = event;
@@ -354,15 +397,12 @@ impl Receiver {
                 owner.broadcast(|| Msg::Checking(percent));
                 return true;
             }
-            Change::Ready { hub, gpu } => {
-                owner.hub.store(hub, Ordering::Release);
-                owner.gpu.store(gpu, Ordering::Release);
-                owner.broadcast(|| Msg::Ready);
-                return true;
-            }
             Change::Download(download) => {
-                let changed = owner.transfers.update(download, !owner.private && !owner.agent);
-                owner.broadcast(|| Msg::DownloadsChanged(changed));
+                // The window that closes last can end this run between the check above and
+                // here. The list then refuses the update, and no window is told of it.
+                if let Some(changed) = owner.transfers.update(self.generation, download, !owner.private && !owner.agent) {
+                    owner.broadcast(|| Msg::DownloadsChanged(changed));
+                }
                 return true;
             }
             other => other,
@@ -477,5 +517,87 @@ impl Receiver {
             #[cfg(any(debug_assertions, feature = "development"))]
             ticket,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::downloads::{Reports, under_way};
+    use std::{sync::mpsc, time::Duration};
+
+    // Ends a broken test. Nothing here is timed.
+    const HANG_GUARD: Duration = Duration::from_secs(75);
+
+    /// Stands in for an engine. Its end tells the test and then waits to be let go.
+    struct Held {
+        ending: mpsc::Sender<()>,
+        go: mpsc::Receiver<()>,
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            let _ = self.ending.send(());
+            let _ = self.go.recv_timeout(HANG_GUARD);
+        }
+    }
+
+    fn run(generation: u64, engine: Option<Held>) -> Option<Running<Option<Held>>> {
+        Some(Running { generation, engine, theme: PageTheme { dark: false, force_dark: false, exceptions: Arc::default() } })
+    }
+
+    /// The profile's last window closes on its looper while another window opens on its own.
+    #[test]
+    fn a_window_that_comes_as_the_last_one_goes_starts_with_no_downloads_and_keeps_its_engine() {
+        let looper = olo_kit::app_kit::Looper::new("windows");
+        let window = || Messenger::new(looper.handle(), |_, _: Msg| {});
+        let routes = Mutex::new(Routes::default());
+        let engine = Mutex::new(None);
+        let (reports, badge) = Reports::held();
+        let transfers = Transfers::new(1, reports);
+        let hub = AtomicU32::new(0);
+        let (ending, ended) = mpsc::channel();
+        let (go, held) = mpsc::channel();
+
+        // Two windows share an engine run that has a download under way.
+        enter(&routes, &transfers, 1, window());
+        enter(&routes, &transfers, 2, window());
+        transfers.begin(7);
+        *engine.lock().unwrap() = run(7, Some(Held { ending, go: held }));
+        hub.store(70, Ordering::Release);
+        assert_eq!(transfers.update(7, under_way(4), true), Some(true));
+        // One closes. The other keeps the engine and the download.
+        assert!(leave(&routes, &engine, &transfers, &hub, 2).is_none());
+        assert_eq!(engine.lock().unwrap().as_ref().map(|running| running.generation), Some(7));
+        assert_eq!((transfers.snapshot().len(), badge(), hub.load(Ordering::Acquire)), (1, 1, 70));
+
+        std::thread::scope(|scope| {
+            // A check that fails here lets the held engine go as it unwinds.
+            let go = go;
+            // The last window closes. Its engine's end is held, with the close that far.
+            let close = scope.spawn(|| drop(leave(&routes, &engine, &transfers, &hub, 1)));
+            ended.recv_timeout(HANG_GUARD).expect("the last window's close ended its engine");
+            // A blank window opens now. It starts with no download of the run that ended,
+            // and the badge has none.
+            let (_, mut seen) = enter(&routes, &transfers, 3, window());
+            assert!(seen.is_empty(), "a new window started with a download of the engine run that ended");
+            assert_eq!((badge(), hub.load(Ordering::Acquire)), (0, 0));
+            // The ended run's receiver still held an update. The list refuses it.
+            assert_eq!(transfers.update(7, under_way(4), true), None);
+            // The new window opens a page, which starts an engine run of its own.
+            {
+                let mut running = engine.lock().unwrap();
+                assert!(running.is_none(), "the new window found the engine of the run that ended");
+                transfers.begin(8);
+                *running = run(8, None);
+            }
+            go.send(()).unwrap();
+            close.join().unwrap();
+            // The first window's close is over. The new window still has its engine and has
+            // been shown nothing of the old run.
+            assert_eq!(engine.lock().unwrap().as_ref().map(|running| running.generation), Some(8));
+            assert!(!seen.refresh(&transfers) && seen.is_empty());
+            assert_eq!(badge(), 0);
+        });
     }
 }

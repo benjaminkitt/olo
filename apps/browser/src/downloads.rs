@@ -21,10 +21,58 @@ use zbus::zvariant::Value;
 pub type List = Arc<BTreeMap<u64, Arc<Download>>>;
 
 pub struct Transfers {
-    current: Mutex<List>,
+    current: Mutex<Current>,
     // The profile's number names its part of the badge to the worker.
     profile: u64,
     reports: Arc<Reports>,
+}
+
+/// The downloads of the profile's engine run. The run begins and ends
+/// under the engine's lock, and its list is emptied there as it ends,
+/// so the list is empty whenever no engine runs.
+#[derive(Default)]
+struct Current {
+    list: List,
+    // The engine run whose downloads these are. 0 while no engine runs.
+    run: u64,
+    // How many transfers this run has started. A window compares it
+    // with the number at its last look.
+    started: u64,
+}
+
+/// One window's copy of its profile's downloads.
+#[derive(Default)]
+pub struct Seen {
+    list: List,
+    run: u64,
+    started: u64,
+}
+
+impl std::ops::Deref for Seen {
+    type Target = List;
+
+    fn deref(&self) -> &List {
+        &self.list
+    }
+}
+
+impl Seen {
+    /// Takes the profile's downloads as they are now. True when the
+    /// engine run they belong to has started a transfer since this
+    /// window last looked. Each start is told once, at the first look
+    /// after it. A refresh that was queued before the transfer began
+    /// therefore cannot hide it, whether progress on another download
+    /// sent it or an engine run that has since ended. The count ends
+    /// with its run, so a transfer whose engine has ended, which has
+    /// no row left, is told to no one. Two runs can give a download
+    /// the same number, so the numbers are not compared.
+    pub fn refresh(&mut self, transfers: &Transfers) -> bool {
+        let now = transfers.seen();
+        // A run's count begins at zero.
+        let started = if now.run == self.run { now.started != self.started } else { now.started != 0 };
+        *self = now;
+        started
+    }
 }
 
 /// The app's worker for Deskbar's badge and the download notices. It
@@ -61,14 +109,36 @@ impl Transfers {
     }
 
     pub fn snapshot(&self) -> List {
-        self.current.lock().unwrap().clone()
+        self.current.lock().unwrap().list.clone()
     }
 
-    pub fn update(&self, download: Download, public: bool) -> bool {
+    /// The downloads as they are now, for a window to keep.
+    pub fn seen(&self) -> Seen {
+        let current = self.current.lock().unwrap();
+        Seen { list: current.list.clone(), run: current.run, started: current.started }
+    }
+
+    /// Engine run `run` begins. Its updates carry its number.
+    pub fn begin(&self, run: u64) {
+        self.current.lock().unwrap().run = run;
+    }
+
+    /// Takes an update from engine run `run` and says whether a download's status changed.
+    /// The profile's receiver can still hold an update after its run has ended. That one is
+    /// refused with `None`: it changes neither the list nor the badge, and no window is
+    /// told of it.
+    pub fn update(&self, run: u64, download: Download, public: bool) -> Option<bool> {
         let item = Arc::new(download);
-        let mut list = self.current.lock().unwrap();
-        let entries = Arc::make_mut(&mut list);
+        let mut current = self.current.lock().unwrap();
+        if current.run != run {
+            return None;
+        }
+        let current = &mut *current;
+        let entries = Arc::make_mut(&mut current.list);
         let previous = entries.insert(item.download, item.clone());
+        if previous.is_none() && !item.restored && item.status <= 1 {
+            current.started += 1;
+        }
         let changed = previous.is_none_or(|old| old.status != item.status);
         while entries.len() > RECENT {
             let Some(id) = entries.iter().find(|(_, d)| d.status > 1).map(|(id, _)| *id) else {
@@ -83,11 +153,12 @@ impl Transfers {
             let done = changed && crate::preferences::options().download_notifications && !item.restored && matches!(item.status, 2 | 4);
             worker.post(self.profile, Active::count(entries.values()), done.then_some(item));
         }
-        changed
+        Some(changed)
     }
 
-    pub fn disconnected(&self) {
-        *self.current.lock().unwrap() = List::default();
+    /// The engine run has ended. Its downloads leave the list and the badge.
+    pub fn end(&self) {
+        *self.current.lock().unwrap() = Current::default();
         self.leave();
     }
 
@@ -244,5 +315,71 @@ impl Worker {
             })
             .ok()?;
         Some(Self { pending, signal })
+    }
+}
+
+#[cfg(test)]
+impl Reports {
+    /// Reports with a worker that publishes nothing. The function gives the count the worker
+    /// would put on Deskbar's badge.
+    pub fn held() -> (Arc<Self>, impl Fn() -> i64) {
+        let pending = Arc::new(Mutex::new(Pending::default()));
+        let (signal, _) = mpsc::sync_channel(1);
+        let reports = Arc::new(Self(OnceLock::from(Some(Worker { pending: pending.clone(), signal }))));
+        (reports, move || pending.lock().unwrap().progress.active)
+    }
+}
+
+#[cfg(test)]
+pub fn under_way(download: u64) -> Download {
+    Download { download, restored: false, url: String::new(), path: String::new(), status: 0, received: 0, total: None, rate: None, resumable: false, error: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a window's handler of `Msg::DownloadsChanged` does with each refresh. A window
+    /// whose looper is busy handles its queued refreshes after the list has moved on.
+    #[test]
+    fn a_window_is_told_once_of_each_transfer_that_starts() {
+        let (reports, badge) = Reports::held();
+        let transfers = Transfers::new(1, reports);
+        let mut window = transfers.seen();
+        transfers.begin(7);
+        assert_eq!(transfers.update(7, under_way(4), true), Some(true));
+        assert!(window.refresh(&transfers));
+        // Progress on that download queues one refresh. A second download then starts and
+        // queues another. The window handles neither until both are in the list.
+        assert_eq!(transfers.update(7, Download { received: 9, ..under_way(4) }, true), Some(false));
+        assert_eq!(transfers.update(7, under_way(5), true), Some(true));
+        assert!(window.refresh(&transfers), "the refresh for progress hid the download that started after it");
+        assert!(!window.refresh(&transfers));
+        assert_eq!((window.len(), badge()), (2, 2));
+        // A second window looks now, and its looper is held from here on.
+        let mut held = transfers.seen();
+        // A third download starts, and the engine ends before either window handles the
+        // refresh for it. Nothing of that transfer is left to show.
+        assert_eq!(transfers.update(7, under_way(6), true), Some(true));
+        transfers.end();
+        assert_eq!(badge(), 0);
+        assert!(!window.refresh(&transfers), "a transfer whose engine had ended opened an empty list");
+        assert!(window.is_empty());
+        // Another engine run begins. The first run's receiver still held an update. It is
+        // refused, so no window is told.
+        transfers.begin(8);
+        assert_eq!(transfers.update(7, Download { received: 20, ..under_way(4) }, true), None);
+        assert_eq!((transfers.snapshot().len(), badge()), (0, 0));
+        // The new run shows a download from an earlier session again. That is no transfer
+        // starting, for the held window either.
+        assert_eq!(transfers.update(8, Download { restored: true, status: 2, ..under_way(9) }, true), Some(true));
+        assert!(!held.refresh(&transfers), "a transfer whose engine had ended opened the next run's old downloads");
+        assert_eq!((held.len(), badge()), (1, 0));
+        // The new run then starts a download with a number the first run used.
+        assert_eq!(transfers.update(8, under_way(4), true), Some(true));
+        assert!(window.refresh(&transfers), "the next run's first download was hidden");
+        assert!(held.refresh(&transfers));
+        assert!(!window.refresh(&transfers) && !held.refresh(&transfers));
+        assert_eq!((window.keys().collect::<Vec<_>>(), badge()), (vec![&4, &9], 1));
     }
 }

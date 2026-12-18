@@ -357,6 +357,44 @@ def check(desk, server, data, phase, scratch):
     assert desk.ipc("activate", id=one["id"])["type"] == "ok"
     desk.wait_title("First")
 
+    # A person can ask for Downloads to show when a transfer starts. Browser takes that
+    # preference together with the theme, and its menu says which theme it has.
+    def listed(name):
+        return any(node.get("name") == name for node in desk.nodes())
+
+    assert dark(one, True) and not listed("aster.dat")
+    settings = desk.ipc("get_settings")["settings"]
+    settings["appearance"]["theme"] = "light"
+    settings["browser"]["show_downloads"] = True
+    assert desk.ipc("set_settings", settings=settings)["type"] == "ok"
+    until(lambda: not dark(one, True), HANG_GUARD)
+    desk.navigate(base + "/held/cedar")
+    # The badge's counts for the other profile's downloads above may still be on their way here.
+    badge.reach(1, part, passing=range(BATCH + 1))
+    until(lambda: listed("cedar.dat"), HANG_GUARD)
+    print("Downloads showed by itself when a transfer started.")
+
+    # The profile's last window closes with that download under way. A blank window opened
+    # for the profile afterwards lists no download, and the badge counts none.
+    desk.key(125, 42, 17)
+    desk.button("Stop Downloads")
+    until(lambda: len(desk.windows()) == 1, HANG_GUARD)
+    badge.reach(0, passing=(1,))
+    desk.launch("profiles", "open", first, env=env)
+    blank = until(lambda: next((w for w in desk.windows() if w["id"] != two["id"] and desk.mapped(w)), None), HANG_GUARD)
+
+    def shown():
+        trees = [tree for tree in desk.ask(tree=True) if tree.get("title") == blank["title"]]
+        return {node.get("name") for node in trees[0]["nodes"]} if len(trees) == 1 else set()
+
+    # The menu's command opens Downloads in that window, wherever the pointer and the keyboard are.
+    until(lambda: any(e["command"] == "downloads" for e in desk.ask(menus_in=blank["surface"])["entries"]), HANG_GUARD)
+    assert desk.ask(invoke_in={"surface": blank["surface"], "command": "downloads"})["ok"]
+    until(lambda: "No downloads yet." in shown(), HANG_GUARD)
+    assert not {"cedar.dat", "aster.dat"} & shown()
+    assert all(count == 0 for count, _ in badge.shown[badge.read:]), badge.shown[badge.read:]
+    print("A blank window opened after the profile's last one closed listed no download.")
+
     for profile, label in [(first, "PrivateA"), (second, "PrivateB")]:
         desk.launch("--private", "--profile", profile, base + "/save/" + label, env=env)
         report("save", label)

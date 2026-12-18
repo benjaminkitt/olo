@@ -197,6 +197,50 @@ Each note: what to do, then why (what happened), then how to apply it.
   in a check, a script clicks an `<a download>` link for each after
   Notifications lists the notice for the one before (`BATCH_PAGE` in
   `tools/browser/profiles-check`).
+- **A click sent as a window appears can land on the window under
+  it.** In `tools/browser/profiles-check` a new Browser window was
+  focused, mapped and drawn (`Desktop.drawn`). A click on its
+  Downloads button still opened Downloads in the window beneath, in
+  2 runs of 15 (2026-12-18). For a window a check has opened a moment
+  ago, wait until `menus_in` lists the command for its surface, send
+  the command there (`desk.ask(invoke_in={"surface": …, "command":
+  …})`) and read that window's own tree.
+- **Notifications answers `List` with an empty string until it has
+  made its first list.** A check that starts Notifications waits for
+  an answer with text in it (`Centre.serving` in
+  `tools/browser/desktop.py`). Reading the first answer as JSON
+  failed 1 run of 27 (2026-12-18).
+- **Browser's receiver checks its engine run under the engine's lock
+  and acts after it has let the lock go.** Between the two, the
+  profile's last window can close and a new run can start. What the
+  receiver then writes has to carry its run's number (`generation`),
+  and the state it writes to has to refuse another run's number under
+  its own lock, as `Transfers::update` does. Without that, an update
+  held by an ended run's receiver put its download back into the
+  profile's list and onto the badge (2026-12-18). A word the receiver
+  only stores, as `Ready` does, is stored while it still holds the
+  engine's lock.
+- **A Browser profile's windows, its engine run and that run's
+  downloads change together** (`enter` and `leave` in
+  `apps/browser/src/profile.rs`). The last window's close holds
+  `routes` while it takes the run out of `engine` and empties the
+  downloads, so a window that registers as the last one goes gets
+  neither. The locks are taken in that order, `routes`, `engine`, then
+  the downloads' own, and no message is sent to a window under the
+  last two. While the close let `routes` go first, a new window could
+  copy the old run's downloads, or start a page on the engine that the
+  close then took. To hold a close in a test, `Running` takes a
+  stand-in for the engine whose `Drop` waits.
+- **A message to a Browser window says that something changed, never
+  what the window will find.** A busy window handles the message
+  after later changes, and it reads the list as it is then. The
+  window's own copy (`downloads::Seen`) says whether the list's
+  engine run has started a transfer since the window last looked.
+  While the window compared two copies of the list, a refresh queued
+  for progress on one download hid the start of the next, and
+  Downloads did not open for it. The count of starts belongs to the
+  run. While it outlived the run, a start whose engine had ended
+  opened an empty Downloads.
 - **Check both copies of FFmpeg.** Fedora 44 supplied libavcodec 62
   here. Ladybird built its own libavcodec 63 without H.264. A check
   limited to VP9 and AV1 missed a failure to install the H.264 picture

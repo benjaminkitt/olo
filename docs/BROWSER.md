@@ -234,6 +234,11 @@ finishes, then none. It then finishes 100 more downloads in one
 profile and chooses Show in Tracker on the other profile's notice.
 That step runs Olo's own Notifications on the test desktop's bus, so
 build it first with `jato build -p olo-notifications`.
+Next it turns on Show Downloads when a transfer starts, starts a
+download and waits for Downloads to open in that window. It closes
+that profile's last window with the download under way and opens a
+blank window for the profile. Downloads there lists nothing, and the
+badge shows no count.
 To check an upgrade and a return to an
 older Browser, set `OLO_BROWSER_OLD_ENGINE` and `OLO_BROWSER_OLD_KEY`
 to the staged set and development key from before profiles. The test

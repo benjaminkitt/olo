@@ -331,7 +331,7 @@ struct Browser {
     site_alert: Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>>,
     checking: Option<u8>,
     library: Arc<Library>,
-    downloads: downloads::List,
+    downloads: downloads::Seen,
     prompt: Option<Prompt>,
     credentials: Option<passwords::Popup>,
     files: Option<olo_kit::LocalWindow<olo_kit::file_panel::PanelView>>,
@@ -393,8 +393,7 @@ impl Browser {
         olo_kit::app_menu::on_about(cx, move |_| {
             target.send(Msg::Command("about-engine".into()));
         });
-        let library = profile.register(id, cx.messenger());
-        let downloads = profile.transfers.snapshot();
+        let (library, downloads) = profile.register(id, cx.messenger());
         let shown = cx.is_window_shown();
         for (i, tab) in tabs.iter_mut().enumerate() {
             tab.visibility(&profile, i == selected && shown);
@@ -924,13 +923,10 @@ impl View for Browser {
                 }
             }
             Msg::DownloadsChanged(status_changed) => {
-                let previous = std::mem::replace(&mut self.downloads, self.profile.transfers.snapshot());
-                if status_changed
-                    && self.showing_page()
-                    && cx.is_window_active()
-                    && preferences::options().show_downloads
-                    && self.downloads.iter().any(|(key, item)| !item.restored && item.status <= 1 && !previous.contains_key(key))
-                {
+                // The window may handle this after later changes to the list. Its own copy
+                // says whether a transfer has started since it last looked.
+                let started = self.downloads.refresh(&self.profile.transfers);
+                if started && self.showing_page() && cx.is_window_active() && preferences::options().show_downloads {
                     self.show_panel(Some(Panel::Downloads), cx);
                 } else if self.panel == Some(Panel::Downloads) || status_changed || matches!(self.prompt.as_ref().map(|p| &p.question), Some(prompt::Question::QuitDownloads(_))) {
                     cx.invalidate();
