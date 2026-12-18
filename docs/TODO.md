@@ -210,6 +210,12 @@ something nobody here has is in "Blocked", with what it waits for.
   the lead as FOUND, then the pin `voice-assist` with the pictures, the
   stages, the costs and the decisions that are Ben's. Nothing is built
   before his review. The Gemini account type is agreed with design-tp2.
+  On 2026-12-18 Ben asked to return to research and design around
+  OpenAI's GPT-Live-1.2 (`gpt-live-1.2`, `/v1/live/sessions`, full-duplex
+  audio and live video over WebRTC with client/Responses delegation,
+  aligned with TP2's OpenAI-compatible API accounts); the Phase 1
+  research and trial plan is done and live trials on isolated test
+  screens are underway under a $20 spend cap.
 - **Who designs, builds and reviews (Ben's rules of 2026-12-17, changed
   by him on 2026-12-18, in force).** Ben on 2026-12-17 at 20:23 UTC: "i
   want to make sure that moving forward ALL ux design and coding is done
@@ -20337,24 +20343,6 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
-- **`op`: stdout write errors panic (`exit 101` and crash report) or
-  silently exit 0 with nothing written on `/dev/full` (P1, pre-existing,
-  live QA on `7e0d311bc`).** `apps/op/src/main.rs` prints answers with
-  `println!`/`print!`, and `document_get` (`apps/op/src/main.rs:651`)
-  writes to buffered stdout with `write_all` without calling `flush()`.
-  Depending on stdout buffering and payload size, a newline or large
-  write triggers the error immediately (`print!`/`println!` panic with
-  `exit 101` and a crash report instead of `[ERROR]` and exit 1 as `-o
-  /dev/stdout` does; broken-pipe exit `141` comes from
-  `crates/crash/src/lib.rs:322-329`), while a short payload without a
-  newline (`document_get` at `:651`, or `read -n` and `inject` at
-  `:1031,1039,1071`) stays buffered and loses `ENOSPC` silently at exit
-  with exit 0 and 0 bytes written. Route all command stdout through a
-  checked helper that flushes stdout and maps write errors to `[ERROR]`
-  and exit 1 (preserving normal `SIGPIPE` exit 141 on closed pipes),
-  testing both short non-newline payloads and large or newline payloads
-  against `/dev/full` for `read`, `read -n`, `inject`, `document get`,
-  and list/get commands.
 - **StyledEdit: ordinary Save replaces an externally changed file
   without checking, and Word/OpenDocument export skips unreadable
   pictures (P1, pre-existing, separate from Save All and File-attributes
@@ -20416,19 +20404,45 @@ spaces when another filter changes. Four tests, each failing on main
   SSH keys, and `op` in Rex in stages after the release ships, tested in
   private homes with a fake 1Password desktop socket. Leave issue #131
   open until this work lands.
-- **Carried build scripts share `~/.cache/zig` and miss whole-build
-  caching (P2).** `crates/armadad-carried/build.rs` and
-  `crates/rex-link-carried/build.rs` (and any other carried build
-  scripts running `zig cc`) invoke Zig without isolating
-  `ZIG_GLOBAL_CACHE_DIR` or `ZIG_LOCAL_CACHE_DIR`. `jato why` reports
-  that `olo-armadad-carried`'s build script reads `~/.cache/zig/h/timestamp`
-  written by `olo-rex-link-carried`'s build script, stopping whole-build
-  caching of `olo-armada` (~19 minutes per test build). Give each
-  package and target triple its own sibling Zig global and local cache
-  folders outside both `CARGO_TARGET_DIR` and `OUT_DIR` (putting them
-  inside either directory still misses whole-build caching on Jato
-  0.22.272+), and verify repeat hits and empty-target restores with
-  `jato why`.
+- **StyledEdit: late picture worker replies and dropped pictures can
+  insert a styled picture into Markdown or source mode (P2,
+  pre-existing).** `apps/styled-edit/src/main.rs:647-653,903-916,
+  1706-1722,2855-2861,3443-3448` checks only `editable` on
+  `DocMsg::Picture`, so switching to Markdown or source before a paste
+  worker replies (or dropping a picture onto a source document) inserts
+  a styled picture whose save writes bare `U+FFFC`
+  (`apps/styled-edit/src/doc.rs:1037-1046`). Recheck receiving mode and
+  document before committing a late picture, and settle drops and stale
+  replies in design before building.
+- **StyledEdit: picture cache write failure or concurrent `.saving`
+  rename silently drops pasted pictures (P2, pre-existing).**
+  `apps/styled-edit/src/main.rs:647-654` and `pictures.rs:207-220` drop
+  a pasted picture silently when `pictures::hold` returns `None`, and
+  concurrent pastes of the same uncached image share one `.saving`
+  temporary name where a losing rename can drop one (and note the large
+  image copy on the looper at `main.rs:579,583`).
+- **Clipboard bridge (`kit-base` and `screen-pane`): `receive_all`
+  truncates >64 MiB representations silently and can stall on an open
+  pipe (P2, pre-existing).**
+  `crates/kit-base/src/clipboard.rs:172-186,276-289` and
+  `crates/screen-pane/src/clip.rs:56-69,102-114` read exactly `MOST`
+  (64 MiB) and forward a larger representation (such as a 70 MiB
+  Screenshot image within Screenshot's 128 MiB limit) as truncated;
+  detect overflow with one extra byte and drop incomplete
+  representations, and prevent an open sender pipe from stalling the
+  watch before the stop check at `:287`.
+- **`kit-base` and Tracker: `uri_list_paths` accepts foreign-host
+  `file://` URIs and malformed `%` escapes (P2, pre-existing).**
+  `crates/kit-base/src/files.rs:444-478` (`decode` and `uri_list_paths`)
+  strips any host despite its comment and keeps malformed `%` escapes
+  intact, letting Tracker paste
+  (`crates/folder-view/src/folder.rs:3258-3275` via
+  `crates/kit-base/src/clipboard.rs:68-79`, where `text/uri-list`
+  copies and a GNOME cut list can move) act on a local file of the same
+  path when a foreign `file://other-host/...` URI is pasted. Restrict
+  to empty authority or `localhost` (case-insensitive), reject
+  unescaped `?`/`#`, malformed `%` escapes, and `%00`, and decode raw
+  bytes with regression tests.
 - **Backup: `write_backup` reads file bytes and permissions in two
   separate path lookups (P2, pre-existing).**
   `apps/preferences/src/backup.rs:995-1014,1158-1168` collects regular
@@ -20466,21 +20480,22 @@ spaces when another filter changes. Four tests, each failing on main
   sign-in, and `"New Sign-In Link"` starts over without checking the
   in-hand sign-in (P2, pre-existing, accepted design).** Once the URL
   arrives, the paste form stops polling
-  (`apps/armada/src/provider_login_dialog.rs:105-115,155`) even though
-  the driver accepts a valid staged file without a code submission
-  (`crates/armada-core/src/agy_auth.rs:574-581`, e.g. if a provider
+  (`apps/armada/src/provider_login_dialog.rs:191-192,401-408`) even
+  though the driver accepts a valid staged file without a code
+  submission in non-line mode
+  (`crates/armada-core/src/agy_auth.rs:924-933`, e.g. if a provider
   completes via a local callback such as full-screen `agy` redirecting
   locally), leaving step 2 open over a changed account; `submit_code`
-  (`crates/armada-core/src/agy_auth.rs:328`) rejects a code whenever the
-  PTY is gone even if the account already changed; and
-  `ProviderLoginMsg::Restart => self.start_session(cx)`
-  (`provider_login_dialog.rs:269`) starts a new link without cancelling
-  and checking whether the in-hand sign-in already completed. Adopted
-  design: poll once a second while the paste form waits for a code
-  (without disturbing focus, typed input, or errors), let `submit_code`
-  return a finished session's outcome, and have `"New Sign-In Link"`
-  cancel the in-hand sign-in and inspect the reply first (handing on and
-  closing if `Completed`, otherwise starting the new link).
+  (`crates/armada-core/src/agy_auth.rs:399-403`) rejects a code
+  whenever the PTY is gone even if the account already changed; and
+  `ProviderLoginMsg::Restart` (`provider_login_dialog.rs:474`) starts a
+  new link without cancelling and checking whether the in-hand sign-in
+  already completed. Adopted design: poll once a second while the paste
+  form waits for a code (without disturbing focus, typed input, or
+  errors), let `submit_code` return a finished session's outcome, and
+  have `"New Sign-In Link"` cancel the in-hand sign-in and inspect the
+  reply first (handing on and closing if `Completed`, otherwise
+  starting the new link).
 - **Quick Look: arrow keys and Page Down do nothing on text and folder
   previews when focus is on the Quick Look window, stranding keyboard
   stepping (P2, pre-existing, live QA on `7e0d311bc`, accepted
@@ -20507,13 +20522,19 @@ spaces when another filter changes. Four tests, each failing on main
   `End` edit, `Up`/`Down` do nothing, `Page Up`/`Page Down` still
   scroll, and `Escape` leaves the field).
 - **Viewer: arrow keys do nothing on text, formatted documents, tables,
-  and listings when focus is on the Viewer window (P2, pre-existing).**
-  `apps/viewer/src/main.rs:1763` uses the same `PreviewView::arrows_free`
-  gate (`crates/preview/src/kit/mod.rs:794-796`), leaving arrows inert
-  on initial open when focus is on the preview window itself (while a
-  focused listing or table `ColumnListView` takes keys on click or Tab).
-  Apply the UX ruling for Viewer keyboard navigation and add window
-  tests covering both initial open and after clicking a row.
+  and listings when focus is on the Viewer window (P2, pre-existing,
+  accepted design).** `apps/viewer/src/main.rs:1763` uses the same
+  `PreviewView::arrows_free` gate
+  (`crates/preview/src/kit/mod.rs:794-796`), leaving arrows inert on
+  initial open when focus is on the preview window itself (while a
+  focused listing or table `ColumnListView` takes keys on click or Tab),
+  and PDFs (`apps/viewer/src/main.rs:1797-1807`, `pdfview.rs`) handle
+  page keys only and ignore arrows. Adopted design: scroll along
+  overflowing axes (48 pt text, 40 pt listings/tables/other) and step
+  along non-overflowing axes without stepping at scroll ends, enable PDF
+  arrows in Viewer, share non-focusable frameless `ColumnListView` with
+  Quick Look, and add window tests covering initial open and after
+  clicking a row.
 - **Armada: keys held past the 2 s window or 64 KiB cap drop silently
   (P2, live QA on `a698bac90`).** `finish_picture`
   (`apps/armada/src/terminal_view/picture.rs:150-170`) drops held
@@ -20543,12 +20564,6 @@ spaces when another filter changes. Four tests, each failing on main
   to native `ScrollView` lists and cross-window occlusion). Clip or
   mark offscreen rows and covered controls, and make `click` and `set`
   scroll offscreen native targets into view or refuse.
-- **Armada: `New ▸ New Terminal` and `Cmd+T` from Status leave keyboard
-  focus unset (P2, live QA on `5367b7785`).** Opening a new terminal
-  via sidebar `New ▸ New Terminal` (even from a focused terminal) or
-  via `Cmd+T` from Status rendered the prompt with `focused=null`,
-  dropping typed text until clicked. Verify on `bd15f4cb4` and the A1
-  follow-up and keep regression tests covering both paths.
 - **Preferences Backup (and `Ui::add`): disabled `TextControl` fields
   stay active and editable (P2, pre-existing, live QA on `a31d5d22c`).**
   `apps/preferences/src/form.rs:78-84,171-187,361-365` (`Ui::add`,
@@ -20677,42 +20692,6 @@ spaces when another filter changes. Four tests, each failing on main
   moves keyboard focus to controls outside a `ScrollView`'s visible
   region without scrolling them into view. Scheduled with the
   Antigravity plan-step build.
-- **Armada: Activity Remove File Cancel drops keyboard focus (P2,
-  reproduced during A1 testing; design settled).** Cancelling or
-  confirming Remove File on Activity leaves nothing focused after a
-  click or Space so Down stops moving (`apps/armada/src/activity_tab.rs:1394-1399`
-  clears `activity.confirm` on both `CancelRemove` and `ConfirmRemove`,
-  which `keyboard.rs:56-57,69-72` misses when restoring focus). Settled rule: return keyboard focus to Activity's
-  list (keeping the chosen rows on Cancel, and normal post-removal
-  selection on Confirm), unless a text field already holds focus. Fix
-  right after A1 lands and test with click, Space, Return, and Escape.
-- **Armada: Sign In to Antigravity and direct Codex dialog pre-existing
-  faults (P2/P3, caught during plan-step design and code review).**
-  `apps/armada/src/provider_login_dialog.rs`:
-  - `:90-95,141-159,269,285,363-366`: New Sign-In Link keeps the stale
-    URL, code, and "Completing…" button until the new session answers,
-    and after the answer refreshes only the URL field so an earlier
-    authorization code can stay in the field and keep Complete Sign-In
-    enabled for the new request.
-  - `:285`: Complete Sign-In stays enabled after a failed sign-in.
-  - `:290`: account header and right label sit 1 px off level at 2×.
-  - Direct Codex device-code dialog (`:90-95,125-130,149-155,243`;
-    `crates/armada-core/src/agy_auth.rs:238-242,311-313,360-372`): New
-    Sign-In Link while a device code is shown retains the old session so
-    `apply_session` skips starting polling for the new session, and a
-    late cancelled update from the old poll can replace the new session;
-    test two successive device-code sessions with the first cancellation
-    delivered last.
-  - Direct Codex device-code dialog (`:79-81,181-189,203,268,285,337-350,363-366`;
-    `agy_auth.rs:317-321`): Complete Sign-In is enabled with no typed
-    code and sends an empty code that the daemon rejects, and Return in
-    the manual code field sends `SubmitCode` directly even when the
-    button is disabled while busy (have `design-fable` settle which
-    controls stay enabled).
-  - Separately: `:333,360` daemon detail and error sentences display in
-    English in every language (not in `data/words`);
-    `apps/armadad/src/cli.rs:3839,3871` replace stock wording
-    ("seamlessly").
 - **Release: stage and publish byte-identical verified release
   artifacts (P2).** `tools/publish-release.sh:1222-1223,1393-1398`
   builds its own artifacts and goes straight to publication on a real
@@ -20874,13 +20853,6 @@ spaces when another filter changes. Four tests, each failing on main
   mark at 47 pt and name at 61 pt while a parent row (`lead`) draws its
   mark at 61 pt and name at 75 pt; align top-level rows on shared mark
   and name columns whenever any top row has a latch.
-- **Armada: `screens_tab` quarter-tile test hardcodes English labels
-  and times out under `OLO_LANGUAGE=de` (P3, pre-existing).**
-  `apps/armada/src/screens_tab.rs:3456-3460` waits for literal `"Check
-  Focused Field"` (plus `"History"` and `"Vault Passwords"`) while
-  German renders `"Aktives Feld prüfen"` (`data/words/de.txt:26063`),
-  causing `projects.rs:242-245` to time out. Look up the button, tabs,
-  and cuts through `tr`.
 - **Armada: minor UI polish and late-answer focus follow-up (P3,
   pre-existing).** German closing quote cut (`„other.txt…`) and
   half-tile 2× left-edge finding from instant-switching pictures;
@@ -20890,7 +20862,7 @@ spaces when another filter changes. Four tests, each failing on main
   `ProviderLoginDialog` repeats "waiting for link" in
   both the URL field hint and step 2's line, and a sign-in replaced by
   another start shows "Sign-in cancelled" instead of explaining that a
-  newer sign-in replaced it; `apps/armada/src/main.rs:6176` uses an em
+  newer sign-in replaced it; `apps/armada/src/main.rs:6192` uses an em
   dash in the "host account updated" status message (replace across all
   13 language catalogs); and a late terminal/lead answer stealing keyboard focus after the person
   has started typing elsewhere (separate from A1).
@@ -20960,30 +20932,24 @@ spaces when another filter changes. Four tests, each failing on main
   mismatch before opening the partial-install warning alert, and the
   sign-in dialog does not block switching hosts underneath it; include
   the host name in the alert and show it even after a host switch.
-- **Armada: `Msg::GoToPerson` attaches a terminal twice when switching
-  from another tab to an agent in the same project (P3, pre-existing
-  follow-up to `bd15f4cb4`).** From Vault, using Who's Here to follow
-  a person viewing an agent in the same project runs
-  `SelectTab(Agent)` and then `sync_terminal_for_selected`
-  (`apps/armada/src/main.rs:5816-5817,5834-5841`), so `SelectTab` asks
-  for the terminal (`:5848-5849`) and the second call forces another
-  request (`:2734-2735,2780-2783`), queuing a second full snapshot
-  (`term_sync.rs:226-229`). Skip the explicit sync when `SelectTab`
-  just showed `Agent`, matching `ShowAgent` (`:5889-5894`), and add a
-  one-attach regression test.
+- **Armada: direct sign-in dialog displays daemon detail and error
+  sentences untranslated (P3, pre-existing).**
+  `apps/armada/src/provider_login_dialog.rs:541,574-575` display daemon
+  detail and error sentences in English in every language rather than
+  catalogued strings in `data/words/`.
 - **Armada: direct sign-in daemon internal step names reach callers and
   the dialog error line raw (P3, pre-existing).**
-  `crates/armada-core/src/agy_auth.rs:247,268,325,336,801-812` return
+  `crates/armada-core/src/agy_auth.rs:455,480,396,407,1219-1223` return
   internal labels (`create staging dir`, `spawn … sign-in`,
   `unknown provider login session` from `submit_code`,
   `send authorization code`, `create/write/sync temp token file`,
   `install provider token`) that reach the dialog error line directly
-  (`apps/armada/src/provider_login_dialog.rs:203,244-247,359-360`).
-  `poll_login` (`:312`) and `cancel_login` (`:361`) return the same
-  raw `unknown provider login session` label to daemon callers (the
-  dialog currently ignores poll errors and cancel replies at
-  `:110-112,127-135,211-213,229-231`). Replace those raw daemon labels
-  with actionable user sentences.
+  (including failed current polls at
+  `apps/armada/src/provider_login_dialog.rs:334-340,379-381,449-452,
+  574-575`). `poll_login` (`:383`) and `cancel_login` (`:432`) return
+  the same raw `unknown provider login session` label to daemon callers
+  (the dialog handles `Completed` on cancel at `:118-125`). Replace
+  those raw daemon labels with actionable user sentences.
 - **Backup: `"Imported"` summary mixes English `format!` fragments into
   every non-English language (P3, pre-existing, live QA on
   `bd15f4cb4`).** `apps/preferences/src/backup.rs:3501-3507` builds
@@ -21062,25 +21028,34 @@ spaces when another filter changes. Four tests, each failing on main
   wrapping cleanly.
 - **Armada: starting an agent with an unsure conversation puts raw
   daemon `oa` CLI instructions and backticks into the status bar (P3,
-  pre-existing, live QA on `bd15f4cb4`).** `Agent ▸ Start` on an agent
-  whose conversation must be chosen displays
+  pre-existing, live QA on `bd15f4cb4`, accepted design).** `Agent ▸
+  Start` on an agent whose conversation must be chosen displays
   `crates/armada-core/src/follow.rs:739` raw in red (`"the conversation
   of \`{handle}\` is unsure…"` with `oa session use` / `oa session
-  list`). Map `conversation_to_choose` in Armada to a catalogued user
-  sentence pointing to the conversation pane across all 13 catalogs.
+  list`), and `Change Harness` Restart Now
+  (`crates/armada-core/src/change_harness.rs:77,202`,
+  `apps/armada/src/change_harness_dialog.rs:116`) surfaces the same raw
+  daemon text. Adopted design: on Start, show
+  `"{handle} wasn’t started. Choose its conversation first."` in
+  ordinary ink and open `Advanced…` at Conversation; on Change Harness
+  Restart Now, show `"Choose {handle}’s conversation in Advanced…
+  first."` across all 13 catalogs.
 - **Armada and `oa`: direct sign-in success line always says live agents
   are restarting even when Token Manager skips the restart (P3,
-  pre-existing).** `apps/armadad/src/cli.rs:3839,3871` and
-  `apps/armada/src/main.rs:6176` always announce live agent restarts on
+  pre-existing).** `apps/armadad/src/cli.rs:3926` and
+  `apps/armada/src/main.rs:6192` always announce live agent restarts on
   completion, even when Token Manager serves Claude or Codex and
-  `crates/armada-core/src/engine.rs:9094,9205-9207` skips the rolling
+  `crates/armada-core/src/engine.rs:9189-9196` skips the rolling
   restart. Report whether a restart was actually scheduled or skipped.
 - **Armada: disconnected alert card wraps its three action buttons into
   a cramped two-row stair-step at narrow width (P3, pre-existing, live
-  QA on `7e0d311bc`).** At 440×520 (Dark 1.5×), the disconnected card
-  puts `Manage Hosts…` left-aligned on row 1 and `Try Again` plus `Set
-  Up Host…` right-aligned directly below with tight vertical spacing.
-  Give wrapped button rows clear vertical gap and consistent alignment.
+  QA on `7e0d311bc`, accepted design).** At 440×520 (Dark 1.5×), the
+  disconnected card puts `Manage Hosts…` left-aligned on row 1 and `Try
+  Again` plus `Set Up Host…` right-aligned directly below with tight
+  vertical spacing. Adopted design: right-align wrapped rows, match
+  `Manage Hosts…` width to `Set Up Host…` inset by `DEFAULT_RING`, put
+  `10 pt` (`m::STACK`) between rows in 2-row and 3-row states, and put
+  `12 pt` (`m::SPACING`) above wrapped rows.
 - **Armada: `New Project…` dialog grows for `"Make the folder?"` and
   never shrinks back after answering (P3, pre-existing, live QA on
   `7e0d311bc`).** `apps/armada/src/project_dialog.rs:90` uses
@@ -21138,6 +21113,77 @@ spaces when another filter changes. Four tests, each failing on main
   `error seam` findings in `olo-screen review`. Align the horizontal
   scroll bar border to device pixels (`style::inset`) so it touches
   cleanly at 2×.
+- **Armada: Integrations editor dialog (`Add MCP Server`, `Import
+  Skill`, and edit) is a non-fixed fitted window that can grow without
+  shrinking back (P3, pre-existing).**
+  `apps/armada/src/integrations_tab/dialog.rs:64` opens with
+  `.fits_content()` without `fixed` (with scroller height derived from
+  rows at `:694`); audit for grow-and-stay behavior and make `fixed` if
+  appropriate, verifying German designed-width pictures at 1×, 1.5×,
+  and 2×.
+- **Words catalogs: ~580 lines in `data/words/en.txt` still use straight
+  apostrophes between letters instead of typographic `’` (P3,
+  pre-existing).** Found alongside straight-apostrophe UI strings in
+  Backup (examples include `apps/preferences/src/backup.rs:819,1083,
+  1173,1347,1352,1488,1871,1877,1919,1930,2187,2230,2243,2246,2256,2271,
+  2278,2499,3484,3811`); sweep keys consistently across all 13 catalogs.
+- **Carried build scripts: `std::env::vars()` panics on unrelated
+  non-UTF-8 environment values (P3, pre-existing).**
+  `apps/pool/build.rs:91`, `crates/armadad-carried/build.rs:157`,
+  `crates/diskbackup-host/build.rs:75`, and
+  `crates/rex-link-carried/build.rs:137` iterate `std::env::vars()` to
+  strip outer Cargo and compiler flags even though only variable names
+  are checked; switch to `std::env::vars_os()` checking names alone.
+- **`op`: `op run` masking pump treats read errors like EOF and masks
+  panicked stdout worker joins as success (P3, pre-existing).**
+  `apps/op/src/main.rs:1204,1217` ignores `from.read` errors and
+  `pump.join()` errors, so a successful child can exit 0 despite lost
+  output. Retry `ErrorKind::Interrupted`, propagate other read failures
+  distinctly from EOF, and do not turn a panicked worker join into `Ok`.
+- **`op`: non-UTF-8 CLI arguments panic in `std::env::args()` before
+  reporting an error (P3, pre-existing).** `apps/op/src/main.rs:52`
+  collects `std::env::args()`, panicking if a local path passed to
+  `inject -i` is not UTF-8. Switch to `std::env::args_os()` and return
+  a normal `[ERROR]` for unsupported non-UTF-8 arguments.
+- **`olo-pbpaste`: stdout write or flush errors (such as `/dev/full`)
+  exit 0 silently (P3, pre-existing).** `apps/pb/src/pbpaste.rs:17-22`
+  returns success after a failed write or flush on a nonempty clipboard.
+  Keep the quiet broken-pipe exit and report other output errors with a
+  non-zero status.
+- **Command palette: `"Search the web"` hardcodes Google instead of
+  reading Browser's chosen search provider (P3, pre-existing).**
+  `apps/palette/src/sources.rs:996,1014` (`Action::Search`,
+  `apps/palette/src/main.rs:422,633`) builds a fixed Google query URL
+  without consulting `BrowserSettings` (`browser.search` / provider).
+  Read Browser's selected search provider when constructing the URL.
+- **Screenshot and StyledEdit: pasted screenshot size doubles at 2×
+  because Screenshot writes no PNG `pHYs` density and StyledEdit assumes
+  96 DPI (P3, pre-existing).** PNG encoding in
+  `apps/screenshot/src/region.rs:489-493` (region shots) and
+  `crates/app_server/src/screenshot.rs:354` (ordinary shots, copied by
+  `apps/screenshot/src/capture.rs:277-279`) writes no `pHYs` chunk and
+  `apps/styled-edit/src/pictures.rs:165-171` (`fit`) assumes 96 px/in,
+  so a 200×100 pt region captured at 2× (400×200 px) pastes at
+  300×150 pt instead of 150×75 pt. Record capture scale in PNG `pHYs`
+  and honor image density in `fit`.
+- **Armada tests: `removed` helper sleeps 100 ms and `test_host::serve_on`
+  leaks its accept thread until test exit (P3, pre-existing).**
+  `apps/armada/src/main.rs:15062` calls
+  `apps/armada/src/projects.rs:398-400`, sleeping 100 ms and draining
+  only requests already received (so a delayed `DeliveryRemove` at
+  `activity_tab.rs:1403-1409` / `crates/interface/src/view.rs:734-738`
+  could escape a negative assertion); and `test_host::serve_on`
+  (`apps/armada/src/projects.rs:132-159`) loops on `listener.incoming()`
+  with no shutdown wake, leaking threads, sockets, and closures until
+  the test binary exits. Synchronize removal checks without a fixed
+  sleep and add a drop/shutdown guard to wake and join `serve_on`.
+- **Clippy pre-existing warnings in `crates/interface/build.rs`,
+  `crates/kit/src/editor/`, and `apps/screenshot/src/saved.rs` (P3,
+  pre-existing).** `crates/interface/build.rs:6` (`single_element_loop`,
+  blocking `clippy -D warnings` on `olo-interface`),
+  `crates/kit/src/editor/mod.rs:602,609,663` (`type_complexity`) and
+  `:731` (`new_without_default`), and
+  `apps/screenshot/src/saved.rs:251` (`needless_borrows_for_generic_args`).
 - **Armada core and `olo-armada-pty`: pre-existing clippy and musl
   compiler warnings (P3, pre-existing).**
   `crates/armada-core/src/account_mode.rs:405` triggers
@@ -21162,11 +21208,11 @@ spaces when another filter changes. Four tests, each failing on main
   unlike `headless_move`/`headless_button`; and additional Armada tests
   assert English literals under `OLO_LANGUAGE=de`
   (`apps/armada/src/screens_tab.rs:3864-3873`,
-  `apps/armada/src/main.rs:14907,14917,14951`, and
-  `:17835-17843,17887-17888` where `:9616-9617,9647` use the catalog).
+  `apps/armada/src/main.rs:14962,14972,15006`, and
+  `:18037-18045,18089-18090` where `:9632-9633,9663` use the catalog).
 - **Armada tests: pre-existing clippy `cloned_ref_to_slice_refs`
   warning in `engine.rs` (P3, pre-existing from `79c845bae`).**
-  `crates/armada-core/src/engine.rs:19260` writes
+  `crates/armada-core/src/engine.rs:19249` writes
   `assert_eq!(plan.affected[0].jobs,[queued.job_id.clone()])`; pass
   `std::slice::from_ref(&queued.job_id)` to clear the clippy warning.
 - **Backup: give `InstallError::Moved` its own catalogued sentence (P3,
@@ -21175,15 +21221,12 @@ spaces when another filter changes. Four tests, each failing on main
   across all 13 language catalogs. (Post-capture ordinary files on the
   failure card are tracked in the existing Backup entry below.)
 - **Armada: replace `AgyLoginPoll` waits with a long-poll
-  (`AgyLoginWait`) (P3, proposed cleanup).** On `a31d5d22c`,
-  `apps/armada/src/provider_login_dialog.rs` polls `AgyLoginPoll` in
-  three distinct waits: every 250 ms before the URL arrives (`:105-110`),
-  every 250 ms after code submission (`:207-215`), and every 1 s only
-  while a device code is shown (`:121-136,149-155`, which
-  `crates/armada-core/src/agy_auth.rs:613-623` extracts only for Codex;
-  Antigravity waiting for a pasted code does not poll every second).
-  Adding a blocking `AgyLoginWait` RPC after the `agy` 1.6.0 sign-in fix
-  lands will replace those polling loops.
+  (`AgyLoginWait`) (P3, proposed cleanup).** Historically (`a31d5d22c`),
+  `apps/armada/src/provider_login_dialog.rs` polled `AgyLoginPoll` in
+  three separate loops; on `a15099d8f`, the shared `follow` loop polls
+  at 500 ms and 1 s (`provider_login_dialog.rs:173-175,285,374-379,407,
+  428`). Adding a blocking `AgyLoginWait` RPC can replace that polling
+  loop.
 - **Preferences: format five untouched files (P3, noticed during Browser
   profiles prototype).** `jato cargo fmt -p olo-preferences` currently
   reformats five untouched files (`about.rs`, `datetime.rs`,
@@ -37997,6 +38040,47 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Antigravity sign-in: follow `agy` 1.6's token files and line mode
+  (P1, Commit 1).**~~ Reads and installs Antigravity's unified token
+  (`antigravity-oauth-token-unified` with `.gemini/antigravity-unified-session`)
+  or legacy token by `agy`'s own rule (replacing each file atomically
+  with synced steps, reporting partial-install warnings when cleanup or
+  sync fails after the new account is active), rejects non-`"consumer"`
+  `auth_method`, probes and runs `agy login --no-browser` with bounded
+  20 s help check and fixed-word error reporting, enforces single active
+  sign-in with locked install/cancel ordering and deferred rolling agent
+  restart owned by the starter when Token Manager does not serve the
+  provider, surfaces partial-install warnings via Armada's main window
+  alert (on the same host connection), `oa` interactive stderr, and
+  explicit `oa` poll/cancel stdout, and delivers completion once through
+  the dialog callback across cancel and replacement races (`a15099d8f`).
+- ~~**`op`: write each answer whole or say why, and end quietly when cut
+  off (P1).**~~ Routed `op` answer writes to stdout through checked
+  flushing helpers returning `Fail::Closed` (quiet exit 141 with normal
+  `Zeroizing` drops) on `EPIPE` and `[ERROR]` + exit 1 on write errors
+  like `/dev/full`, streamed `table` rows without allocating the whole
+  padded table, and fixed `op run`'s stdout masking pump to report
+  write errors cleanly even when pipe closure sends `SIGPIPE` to the
+  child while preserving independent child exit codes (`e3c916153`).
+- ~~**Armada: keyboard back to Activity's list, one attach for Go To
+  Person.**~~ Restored Activity list focus after Remove File dismisses,
+  scoped `keyboard_after` to the asking tab so sidebar navigation
+  (`Down` twice from Activity) keeps sidebar focus, stopped `GoToPerson`
+  double-attaching terminals, and fixed German lookups and `New Terminal`
+  focus tests (`e6206d5f7`).
+- ~~**Carried build scripts: give each worktree's nested Zig builds
+  caches of their own (P2).**~~ Added `zig_home` in `tools/carried.rs`
+  giving each checkout, target root, carried package, and Zig target its
+  own global and local cache directories under an absolute
+  `XDG_CACHE_HOME` or `HOME/.cache` (the measured root sits outside
+  `CARGO_TARGET_DIR` and `OUT_DIR`; if neither is absolute, Zig's own
+  default stays), updated all four carried build scripts and
+  `tools/dev/carried-build-check` (both architectures, profile reuse,
+  and separate-root isolation), and checked for zero path leaks across
+  the 10 carried binaries during review; whole-build repeat and
+  empty-target restore verification awaits Jato's fixes for the five
+  recorded misses (saved diagnostics and `adler2/out`, plus any
+  remaining archive-replacement misses once confirmed) (`4bd5c2cb7`).
 - ~~**Quick Look: image height stays tall after stepping back to a
   smaller image (P2).**~~ Added `WindowCx::after_bounds` in
   `crates/interface/src/window.rs` and `Frame::follow_when_laid` in
