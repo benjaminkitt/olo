@@ -857,7 +857,12 @@ Preferences keeps the saved choice visible when this computer must use
 a lower limit. If the next launch will change the limit, it shows both
 values. Browser holds a lock on a file in the display's runtime folder
 with the current limit in MiB. Preferences watches the file and ignores
-it after Browser exits, even if it crashed.
+it after Browser exits, even if it crashed. Several copies of Browser
+can run on one display, each with the limit of its own launch. The
+file has the limit of one of them. A copy leaves the file alone while
+another running copy holds its lock. It watches the file and writes
+its own limit there when that copy exits. A copy that cannot watch the
+file says so on standard error and never takes the file over.
 
 At 70% of its budget Browser trims caches and puts idle tabs to sleep.
 At 85%, or under system pressure from 65%, it frees eligible hidden
@@ -879,12 +884,14 @@ replacement can still receive a message. Use a signed development set.
 Run `tools/browser/page-memory-check "$TMPDIR/page-memory"` with a signed
 development set and a test desktop built from the same checkout. It
 checks the Hub timer when allocation notifications fail and the notice
-in Preferences when the limit changes or Browser quits. It restarts
-with Automatic and loads the same 832 MiB survey. It also checks that a
-reload reuses an identical downloaded font and that a different face
-of the same size takes effect. The renderer compares the validated
-font bytes with a recent face in its own process. It still fetches the
-font under the page's usual rules.
+in Preferences when the limit changes or Browser quits. It starts a
+second copy of Browser and checks that Preferences keeps the first
+copy's limit until the first copy quits. It restarts with Automatic
+and loads the same 832 MiB survey. It also checks that a reload reuses
+an identical downloaded font and that a different face of the same
+size takes effect. The renderer compares the validated font bytes with
+a recent face in its own process. It still fetches the font under the
+page's usual rules.
 
 Run `tools/browser/port-check` with the same setup. A frame receives a
 message through a transferred port after its first navigation reuses

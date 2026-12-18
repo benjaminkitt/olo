@@ -262,6 +262,16 @@ Each note: what to do, then why (what happened), then how to apply it.
   address have the same title. `desk.ask(hints=[SURFACE])` gives the
   controls of the window with that surface, in front or not. The
   fault check's `windows` case reads each window's notice that way.
+- **Two copies of Browser can run on one display with different page
+  limits.** A second copy starts with `OLO_NEW_INSTANCE=1`, as a
+  Cmd-click on Deskbar does, and takes its limit from the preference
+  at its own launch. One file name holds the limit Preferences reads
+  (`MemoryLimits::path()`), and only the lock on that file says a
+  Browser is running. A copy that renamed its file over a locked one
+  left the other copy holding a file with no name. When the newer copy
+  quit, Preferences read "no Browser running" while the older copy
+  still enforced its limit. A copy now leaves a locked file alone and
+  watches it (`Reading` in `apps/browser/src/memory.rs`, 2026-12-18).
 - **Check both copies of FFmpeg.** Fedora 44 supplied libavcodec 62
   here. Ladybird built its own libavcodec 63 without H.264. A check
   limited to VP9 and AV1 missed a failure to install the H.264 picture

@@ -6,10 +6,12 @@ use olo_protocol::browser::MemoryLimits;
 use olo_system::session_groups;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Seek, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process,
+    sync::{Arc, Mutex},
 };
 
 pub const MIB: u64 = 1024 * 1024;
@@ -124,15 +126,72 @@ fn family(group: Option<&Path>, inspect: bool, charged: bool) -> BTreeMap<u32, P
 pub struct Group {
     path: Option<PathBuf>,
     pub limits: MemoryLimits,
-    _reading: Option<File>,
+    _reading: Published,
     pub pressure: Option<File>,
     events: Option<File>,
 }
 
-// Preferences follows this one number. A stale file after a crash or
-// upgrade has no lock, so it cannot suggest a restart.
-fn publish_limit(mib: u32) -> io::Result<File> {
-    let path = MemoryLimits::path();
+/// The limit this copy of Browser enforces, for Preferences to read.
+///
+/// One file name on a display holds the number. Preferences uses it only
+/// while a running Browser holds the file's lock, so a file left by a
+/// crash or an upgrade cannot suggest a restart. Several copies of
+/// Browser can run on one display, each with the limit of its own
+/// launch. The copy that has the name keeps it, and another copy takes
+/// the name when that one exits.
+struct Reading {
+    path: PathBuf,
+    mib: u32,
+    held: Mutex<Option<File>>,
+}
+
+// The reading, and the watch that publishes it again.
+struct Published {
+    _reading: Arc<Reading>,
+    _watch: Option<olo_kit::watch::Watch>,
+}
+
+impl Reading {
+    /// Follows the name before the first look at it, so no copy's exit
+    /// is missed between the two.
+    fn follow(path: PathBuf, mib: u32) -> Published {
+        let reading = Arc::new(Self { path: path.clone(), mib, held: Mutex::default() });
+        let again = reading.clone();
+        let watch = olo_kit::watch::watch([path.clone()], move |_| again.publish());
+        if !watch.as_ref().is_some_and(|watch| watch.covers(&path)) {
+            // The kernel can refuse a watch. This copy then never hears that the copy with
+            // the name has quit, and leaves the name without a holder.
+            eprintln!("Browser could not watch {}. After another copy of Browser quits, Preferences may not show this copy's page limit.", path.display());
+        }
+        reading.publish();
+        Published { _reading: reading, _watch: watch }
+    }
+
+    /// Puts this copy's limit under the name unless a running copy has
+    /// its own there. Runs at launch and whenever the file under the
+    /// name changes or its holder closes it.
+    fn publish(&self) {
+        let mut held = self.held.lock().unwrap();
+        let ours = held.as_ref().and_then(|file| file.metadata().ok()).map(|data| (data.dev(), data.ino()));
+        match holder(&self.path) {
+            Some(file) if Some(file) == ours => {}
+            // Another copy has the name. Close a file of ours that lost it.
+            Some(_) => *held = None,
+            None => *held = write(&self.path, self.mib).ok(),
+        }
+    }
+}
+
+// The file under the name while a running Browser holds its lock.
+// Preferences applies the same test before it uses the number.
+fn holder(path: &Path) -> Option<(u64, u64)> {
+    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOCTTY;
+    let file = OpenOptions::new().read(true).custom_flags(flags.bits() as i32).open(path).ok()?;
+    let data = file.metadata().ok()?;
+    (data.is_file() && matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))).then_some((data.dev(), data.ino()))
+}
+
+fn write(path: &Path, mib: u32) -> io::Result<File> {
     let mut reading = tempfile::NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     reading.as_file().try_lock()?;
     reading.write_all(&mib.to_le_bytes())?;
@@ -188,7 +247,7 @@ impl Group {
         let path = own.as_deref().and_then(|dir| create_content(dir, limits.browser_bytes));
         let pressure = path.iter().chain(&own).find_map(|p| trigger(&p.join("memory.pressure"))).or_else(|| trigger(Path::new("/proc/pressure/memory")));
         let events = path.as_ref().and_then(|p| File::open(p.join("memory.events")).ok());
-        Self { path, limits, pressure, events, _reading: publish_limit(limits.page_mib).ok() }
+        Self { path, limits, pressure, events, _reading: Reading::follow(MemoryLimits::path(), limits.page_mib) }
     }
 
     /// The new worker is blocked on its launch packet. Every service
@@ -235,5 +294,52 @@ impl Drop for Group {
         if let Some(path) = &self.path {
             let _ = fs::remove_dir(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // What Preferences shows: the number, while a running Browser holds the file's lock.
+    fn shown(path: &Path) -> Option<u32> {
+        let mut file = File::open(path).ok()?;
+        let mut number = [0; 4];
+        matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)).then_some(())?;
+        file.read_exact(&mut number).ok()?;
+        Some(u32::from_le_bytes(number))
+    }
+
+    // A copy of Browser that opens its first page.
+    fn copy(path: &Path, mib: u32) -> Reading {
+        let reading = Reading { path: path.into(), mib, held: Mutex::default() };
+        reading.publish();
+        reading
+    }
+
+    /// Two copies of Browser run on one display. The preference changed between their launches.
+    #[test]
+    fn a_second_copy_of_browser_leaves_the_first_copys_limit_for_preferences() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("browser.limit");
+        let first = copy(&path, 512);
+        let second = copy(&path, 1024);
+        assert_eq!(shown(&path), Some(512), "a second copy replaced the limit of the copy that still runs");
+        drop(second);
+        assert_eq!(shown(&path), Some(512), "the first copy's limit went with the second copy");
+        // The first copy quits while another runs. That copy is told the file closed.
+        let third = copy(&path, 1024);
+        drop(first);
+        assert_eq!(shown(&path), None);
+        third.publish();
+        assert_eq!(shown(&path), Some(1024));
+        // A copy from an older release always takes the name. This copy lets it, and takes
+        // the name back when that copy quits.
+        let older = write(&path, 2048).unwrap();
+        third.publish();
+        assert_eq!(shown(&path), Some(2048));
+        drop(older);
+        third.publish();
+        assert_eq!(shown(&path), Some(1024));
     }
 }
