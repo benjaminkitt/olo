@@ -20485,6 +20485,19 @@ spaces when another filter changes. Four tests, each failing on main
   do new keys go and how does a feature say it needs a manager the
   person did not choose? Keep earlier items accessible. Leave the issue
   open for this work.
+- **Armada can upload a picture that was never pasted (P1).**
+  When the clipboard offers a picture alone, `paste_item` reads it
+  and finds no text. Then `read_clipboard` reads the clipboard again.
+  If the person copies another picture between the two reads, the
+  second one can go to the host. Use a single bounded read. Check the
+  picture sent when the clipboard changes, and count the reads.
+- **An import can overwrite a local item in the login keyring (P1).**
+  Files named `login` and its case variants still merge into the login
+  collection. If an item has the same label and core attributes as a
+  local item and is at least as recent, the import can replace the
+  local item even if it was never imported. Test a newer item, one
+  with the same time and one changed here. Check which item an app
+  finds after each import and after reopening the store.
 - **A layer hidden behind a window is still asked to draw (issue
   #129, P2).** A layer-shell client that asks for a frame on every
   redraw keeps getting a frame callback about once a second while an
@@ -20514,6 +20527,82 @@ spaces when another filter changes. Four tests, each failing on main
   a display's covered rectangles change. Nothing Olo ships makes
   such a surface, so it needs another program to meet. Accepted on
   2026-12-17.
+- **A window can report its first size as settled right before it
+  joins a group (P2).** A click sent then can miss. Check the order
+  in `shell/groups.rs` from the first frame to the group's resize.
+- **A keyboard hint can take the letter of a shortcut (P2).**
+  Control+Option+Command+G with hints up opened StyledEdit's Table
+  menu. Check both `hints_key` and `overview_key` with modifiers held.
+- **Restoring a window can bring it into Olo Rescue (P2).** Check
+  `restore_visible_tab` and `Request::Activate`. Both can bring back
+  a person's window and give it the keyboard while Rescue is up.
+- **Two shortcuts can hold the same key down (P2).** With the Mac
+  keymap, hold Command+Left in an editor and tap Up. The first
+  shortcut holds Home down. The second counts another press but
+  sends no Control+Home. Losing Shift+Home before a deletion can
+  join two lines instead of deleting to the start of the line.
+- **Copy in a terminal can shift the next letter (P2).** With the
+  Mac keymap, press Command+C, release Command and press A before
+  releasing C. The Shift sent for Copy can turn A into Shift+A.
+- **A shortcut can stay half entered after another command (P2).**
+  Press Command+D in Armada, then a key the desktop handles, then
+  H within five seconds. Choose Host still opens. Check a tiling
+  shortcut, a hint and the keyboard guide with a private window.
+- **A dialog moves when someone presses a tab (P2).** In Manage
+  Hosts, choosing Operator Identity moves the tabs down 54 or 55
+  points. Keep placing a window over its parent or in the middle
+  of the display until the first press or keystroke. After that,
+  a change to its own height keeps its top edge unless it needs
+  to move up to fit. Check Quick Look before anyone touches it.
+- **A run can lose its sockets while Armada remakes them (P2).**
+  The Agent Cut Off check twice failed at the second removal.
+  Check the gap in `endpoints.rs` between binding the sockets and
+  watching the new folder. A removal then could go unnoticed. Also
+  check what happens when adding the watch fails.
+- **Return can reach a terminal before an upload finishes (P2).**
+  Paste a file, then press Return while the file is still on its
+  way. The terminal can run the line without the file's path.
+  Settle how to handle that order separately from pasting text.
+- **Armada can discard an accepted paste in silence (P2).** A
+  terminal can lose its connection before writing the paste, or
+  time out waiting for the clipboard. Say when a paste was dropped
+  as the terminal already does when a paste is too large.
+- **A new terminal can leave a hidden screen under control (P2).**
+  When a terminal opens on another page, Armada can skip the work
+  it does when someone leaves Agent Screens by clicking a row.
+  Check an active grant, a grant on its way and a Stop waiting for
+  the helper. Also check what has the keyboard after the switch.
+  Check a new project separately, since it resets the screen pane.
+- **Activity can miss a changed pin after a page switch (P2).**
+  A direct page change can leave a seen pin among the new rows.
+  The next notice for it can then skip a refresh. Check the count
+  and the row on return. Agent Pins can also keep a stale “New” or
+  “Changed” mark after the host has heard that the pin was seen.
+- **A private Browser folder can outlive a stopped worker (P2).**
+  Seen twice in about 173 checks. A file made as the Hub stops
+  could explain why removal sometimes fails with “Directory not
+  empty”. Verify that order and check the folder before relaunch.
+- **Browser can stay open after a close request (P2).** In two
+  trials the window and seven processes were still there 15 seconds
+  after the server acknowledged Close. The full check has yet to
+  reproduce it. Trace the request through the app and the Hub.
+- **A saved value can be hidden by an older session item (P2).**
+  In a private keyring, saving a new GitHub token succeeds but a
+  lookup can still return the older value in the session collection.
+  Check lookup after a save and after reopening with synthetic data.
+- **A short Token Manager window can hide a result (P2).** At
+  530 × 357 points, French, Dutch, Italian, Spanish and Japanese
+  show neither the note nor the time. Use two rows when one lacks
+  room for the mark and the shortest name or for today's widest
+  time. Check both clocks and a host window in all 13 languages.
+- **Armada cannot switch projects with unreadable settings (P2).**
+  The location field stays disabled. Before the sidebar changed,
+  Switch Project could still open the picker. Check the current
+  host and another host. Settle what the field can offer when the
+  Helm is unavailable.
+- **A test can get either of two answers while waiting for Codex
+  (P2).** In `codex_wait_tests.rs` hold the two steps in each order.
+  Check when the message is stored and when it waits for approval.
 - **Browser's session check once read other stored values after a
   private window (P2 until explained).** On 2026-12-17 the first run
   of `tools/browser/session-check --private` on the fifteen-patch
@@ -20792,6 +20881,58 @@ spaces when another filter changes. Four tests, each failing on main
   written still use a straight apostrophe. The next sentence can
   use a curly one in the same alert. Update the keys together with
   their callers in StyledEdit and Viewer and all thirteen catalogs.
+- **A test of a whole app moving can pass while its child panics
+  (P3).** In `a_whole_app_replies_before_it_leaves` hold the child's
+  input open until it exits. Give the wait a named hang guard.
+- **An agent's test of an older daemon stops too early (P3).** In
+  `pin_cmd.rs` the check for a person's press refuses the test
+  before it asks the fake daemon its version. Reproduced in the
+  same test binary with and without the agent setting. Isolate the
+  fixture and keep the refusal for real agent calls.
+- **Backup mixes languages in German (P3).** The Import tab says
+  “on another computer” and “bytes” in English. Check the form of
+  address in the footer and the refusal together. At 1.5× and 2×
+  check the one-pixel difference between a part and its file count.
+- **Token Manager can show only an ellipsis for a name (P3).** An
+  account called “192.168.100.100” can lose every digit when the
+  kit keeps dotted numbers together. Allow cuts between characters
+  in account names. Keep letters with their marks and keep amounts,
+  counts and times whole. Check other names such as a Rex host's
+  address separately.
+- **A Japanese sentence can end after its first English word (P3).**
+  The kit cuts at spaces. In a quarter tile an error starting with
+  “Token Manager” became “Token…” with room for thirty characters
+  more. Check mixed Chinese, Japanese and Latin text, punctuation
+  and grouped numbers. In German a closing “ can also be read as
+  an opening quote and hide the rest of an upload error.
+- **Token Manager's list can hide a name after sign-in (P3).**
+  At 230 points tall the list scrolls to the foot of a row taller
+  than the list. The name goes out of sight. At 1.5× also check why
+  the group heading sits one pixel left of the rows and check their
+  spacing.
+- **Two Token Manager notes need a language check (P3).** At 346
+  points wide the German day summary ends abruptly at the list's
+  edge. The note about retrying an unsaved account every 30 seconds
+  has no entry in the catalogs.
+- **StyledEdit's ruler leaves too little room at 1.25× (P3).**
+  The eight numbers leave 2.4 points instead of 3 in a 12-point
+  band. The other four scales passed.
+- **Print can use the wrong text during a read (P3).** StyledEdit
+  prints what is in the window while it reads the file. Print as
+  the window closes can do nothing and give no explanation.
+- **An alert can open away from its document (P3).** An app's alert
+  can open in the middle of the display or over the open document
+  depending on when the file panel gives up the keyboard. Check
+  both orders in `place_alert`.
+- **Quit can leave a StyledEdit import running (P3).** If the last
+  window has gone, an import can open another after Quit. A read
+  that never answers can leave the app running with no window.
+  Test Quit during a write and an import that answers before the
+  last close. A cancelled Quit does not bring back a dropped import.
+- **Tracker opens a folder in silence when the file is gone (P3).**
+  Move a file after its notification arrives and choose Show in
+  Tracker. Check the empty selection and what the folder can say
+  about the missing file. Screenshot and Browser use the same path.
 - **Armada's attachment row (P3).** A file's size reads "(4 bytes)"
   in every language (`apps/armada/src/attachments.rs`, with the words
   from `crates/armada-proto/src/files.rs`), and at 1.5× a name is
