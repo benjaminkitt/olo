@@ -1319,6 +1319,15 @@ Each of these is here because breaking it cost a bug or a slow frame.
     ([the Be Book](../vendor/bebook/README.md), Tracker, the kits);
     keep what still makes sense, and use a better modern way where
     there is one.
+21. Extended file attributes (`user.*` xattrs) are only for small,
+    optional settings or transient metadata (removed when the transient
+    work finishes), never for content that belongs in the file or can
+    grow past filesystem limits (such as `ext4`'s ~4 KiB default total
+    per file). Litmus test: if backing up and restoring with a tool or
+    filesystem that drops xattrs would lose anything important that
+    cannot be regenerated, it belongs in the file, not an xattr. An
+    optional attribute write must be best-effort and must never make the
+    file save fail on filesystems without xattr support.
 
 ## Mistakes already made
 

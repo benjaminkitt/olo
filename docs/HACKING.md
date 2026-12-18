@@ -2855,6 +2855,29 @@ failure told to the person leaves the old file as it was.
 `store::write_private` gives it 0600 before the rename, for a file
 that may have been copied from elsewhere with a wider mode.
 
+**Extended file attributes (`user.*` xattrs) hold small, optional
+settings only.** Unlike BeOS's BFS, Linux filesystems vary widely in
+xattr support and size limits (`ext4` caps all xattrs on a file at
+roughly one 4 KiB block unless `ea_inode` is enabled; `FAT32`, `exFAT`,
+`NFSv3/4.0/4.1`, and standard `SSHFS` return `EOPNOTSUPP`; and plain
+`cp`, `tar`, `rsync`, Git, and zip drop xattrs by default). Use `user.*`
+xattrs only for small, bounded, optional per-file settings or transient
+metadata (such as StyledEdit's `user.olo.wrap`, small explicitly bounded
+non-RTF page settings where the format has no place for them, or
+in-progress download `user.olo.expected_size`). Remove transient
+attributes such as `user.olo.expected_size` when the download finishes.
+Do not pack content that belongs inside the file or can grow unboundedly
+into xattrs (rich formats such as RTF, Word, and OpenDocument keep
+styles and headers/footers inside the document). Litmus test: if backing
+up and restoring through a tool or filesystem that strips xattrs would
+lose anything important that cannot be regenerated, keep it inside the
+file instead. An optional attribute write must be best-effort and must
+never make the file save fail when the filesystem lacks xattr support.
+(StyledEdit's legacy attribute-styled format documented under StyledEdit
+below predates this rule; StyledEdit still reads and writes that legacy
+format while the move to Markdown/RTF is queued, so do not drop styles
+from existing attribute-styled files.)
+
 A window an app keeps one of (its main window, History, a review) is
 shown with `open_or_raise(kept, cx, options, build, keep)`: brought
 forward if it's open, else opened, `keep` handed the one showing; done
