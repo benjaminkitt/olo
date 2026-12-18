@@ -9945,12 +9945,15 @@ among what's pushed (the kits, Terminal, Deskbar, the widgets'
 providers), `tools/dev/rest-check` on those release builds: a spinner
 in a tab's title and what waits in an app changing, each ten times a
 second, and the desktop must stay at rest but for who shows it ("A
-change is news only to who shows it", under Fast and light; 45 s). Its
-desktop is the account's own (`restcheck-UID`: every account's test
-desktops share `/var/tmp/olo-dev`). Where it can measure nothing (its
-desktop didn't start), it says what stopped it in `tsession`'s words
-and exits 2, and the push says it couldn't run, never that the desktop
-didn't stay at rest. A finding stops it
+change is news only to who shows it", under Fast and light; 45 s). Each
+run's desktop is its own (`restcheck-UID-RANDOM`), and its folders are
+new for the run. Its scratch home goes under `TSESSION_DIR`, or else an
+absolute `TMPDIR` outside `/tmp`, or else `/var/tmp`. tsession keeps the
+desktop's folder under `TSESSION_DIR`, or `/var/tmp/olo-dev` when that
+is unset. A run stops and removes only what it started. Where it can
+measure nothing (its desktop didn't start), it says what stopped it in
+`tsession`'s words and exits 2, and the push says it couldn't run,
+never that the desktop didn't stay at rest. A finding stops it
 (`OLO_SKIP_UI_LINT=1` to push regardless, saying why). Each says how
 long its parts took. With everything built, the commit's lint takes
 8 s and a push 4 s: what's waited for beyond that is compiling. The

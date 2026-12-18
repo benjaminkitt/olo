@@ -10,10 +10,12 @@ the same private display. Each sample includes engine helpers with no
 display connection. Set TMPDIR and OLO_BROWSER_ENGINE to the scratch
 and signed package directories.
 
-A headless desktop of its own ("restcheck-UID": Deskbar with the Inbox and
-Calendar's The Day Ahead, the demo's calendars; HOME a folder of its own
-under /var/tmp), and two things that change ten times a second, each
-measured for N seconds (10):
+A headless desktop of its own ("restcheck-UID-RANDOM", a name no other
+session has: Deskbar with the Inbox and Calendar's The Day Ahead, the
+demo's calendars), its HOME in a new folder of the run's own within
+TSESSION_DIR, or else an absolute TMPDIR outside /tmp, or else /var/tmp,
+and two things that change ten times a second, each measured for N
+seconds (10):
 
   a title    a tab whose program turns a braille spinner in its title,
              as coding agents do. The window's title must stand still
@@ -37,6 +39,9 @@ measured (its desktop didn't start, Terminal or Deskbar's widgets never
 came).
 Programs come from target/debug; TSESSION_PROFILE=release for the
 release builds (what the person runs: the figures to put in a commit).
+A run stops only the desktop it started and removes only the folders it
+made. With --keep it leaves the desktop running, keeps its folders and
+prints their paths.
 """
 
 import collections
@@ -44,22 +49,26 @@ import ctypes
 import json
 import os
 import re
+import runpy
+import secrets
 import select
 import shutil
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TS = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
-# (The account's own: a desktop's folder, /var/tmp/olo-dev/NAME, is shared by every
-# account here, and another's "restcheck" of 2026-12-07 stood in the way of this one's
-# start, which the push's check then said was a desktop that didn't stay at rest.)
-NAME = f"restcheck-{os.getuid()}"
-SCRATCH = f"/var/tmp/olo-rest-check-{os.getpid()}"
+# (Set in main by own_desktop, new for each run. Another account's "restcheck" of
+# 2026-12-07 blocked this one's start, and a name that all of the account's runs shared
+# let one run's start stop another run's desktop, 2026-12-18.)
+NAME = SCRATCH = DESK = None
+# (Whether `tsession start` succeeded, which decides what --keep says it kept.)
+STARTED = [False]
 FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 TITLE = "Fix the login redirect | olo"
 
@@ -92,6 +101,94 @@ def ts(*a, check=True, most=180):
     return r.stdout
 
 
+def scratch_parent():
+    """Where the run's folder is made: TSESSION_DIR, where the run's desktop lives too, or
+    an absolute TMPDIR outside /tmp (memory), when set; /var/tmp otherwise."""
+    for var in ("TSESSION_DIR", "TMPDIR"):
+        p = os.environ.get(var, "")
+        if not os.path.isabs(p):
+            continue
+        p = os.path.normpath(p)
+        if var == "TMPDIR" and (p == "/tmp" or p.startswith("/tmp/")):
+            continue
+        return p
+    return "/var/tmp"
+
+
+def own_desktop():
+    """Make a new folder for the run, and reserve a desktop name that no session here has
+    by making the folder tsession keeps that desktop's files in. mkdir fails where the
+    folder exists, so two runs can't take the same name, and tsession uses this folder for
+    the name. Returns (name, the run's folder, the desktop's folder)."""
+    # (Read before anything is made. Where tsession-paths refuses TSESSION_DIR, its own
+    # exit, 1, would read to the push as a desktop that didn't stay at rest; couldnt ends
+    # the run with 2.)
+    try:
+        desks = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["paths"](os.getuid())[0]
+    except SystemExit as e:
+        couldnt(f"{e.code}; nothing was measured")
+    parent = scratch_parent()
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    if not os.path.isdir(desks):
+        os.makedirs(desks, mode=0o700, exist_ok=True)
+        # (Made as tsession makes it where it isn't private: every account's test desktops
+        # share it.)
+        if not os.environ.get("TSESSION_DIR"):
+            os.chmod(desks, 0o1777)
+    scratch = tempfile.mkdtemp(prefix="olo-rest-check-", dir=parent)
+    for _ in range(16):
+        name = f"restcheck-{os.getuid()}-{secrets.token_hex(4)}"
+        try:
+            os.mkdir(os.path.join(desks, name), 0o700)
+        except FileExistsError:
+            continue
+        except OSError as e:
+            os.rmdir(scratch)
+            couldnt(f"the desktop's folder couldn't be made in {desks} ({e.strerror}); nothing was measured")
+        return name, scratch, os.path.join(desks, name)
+    os.rmdir(scratch)
+    couldnt(f"no desktop name of its own was free in {desks}; nothing was measured")
+
+
+def let_go():
+    """Stop the run's desktop and remove the two folders made for it: the run's own, and
+    the one tsession keeps the desktop's files in (`tsession stop` leaves that one, and
+    each run has a new name). With --keep, leave all of it and print the paths. If the
+    stop fails, leave both folders, which hold the records a later stop needs, and say so.
+    Returns False when the stop failed, True otherwise."""
+    # (A start that failed part way can leave a record and a program running, such as the
+    # desktop's bus: env.json or a pid file in the desktop's folder.)
+    records = os.path.exists(os.path.join(DESK, "env.json")) or (os.path.isdir(DESK) and any(n.endswith(".pid") for n in os.listdir(DESK)))
+    if keep:
+        if STARTED[0]:
+            print(f"rest-check: kept the desktop {NAME}, its files in {DESK} and the run's folder {SCRATCH}. End the desktop "
+                  f"with `tsession stop {NAME}`, with the same TSESSION_DIR, and then remove both folders.", file=sys.stderr, flush=True)
+        elif records:
+            print(f"rest-check: the desktop {NAME} didn't finish starting, and some of its programs may still be running. Its "
+                  f"files in {DESK} and the run's folder {SCRATCH} were kept. End what started with `tsession stop {NAME}`, "
+                  "with the same TSESSION_DIR, and then remove both folders.", file=sys.stderr, flush=True)
+        else:
+            print(f"rest-check: the desktop {NAME} didn't start. Its files in {DESK} and the run's folder {SCRATCH} were kept: "
+                  "remove both folders when you have read them.", file=sys.stderr, flush=True)
+        return True
+    # (If the start never ran and left no record, there is nothing to stop, and the run's
+    # folder holds only an empty home.)
+    failed = False
+    if STARTED[0] or records:
+        try:
+            r = subprocess.run([*TS, "stop", NAME], env=ENV, capture_output=True, text=True, timeout=180)
+            failed = r.returncode != 0 and f"exit {r.returncode}, saying: " + ("\n".join(s.strip() for s in (r.stdout, r.stderr) if s.strip()) or "(nothing)")
+        except subprocess.TimeoutExpired:
+            failed = "it didn't end within 180 s"
+    if failed:
+        print(f"rest-check: `tsession stop {NAME}` failed ({failed}). Its files in {DESK} and the run's folder {SCRATCH} "
+              f"were left as they are: stop it again with the same TSESSION_DIR, and then remove both folders.", file=sys.stderr, flush=True)
+        return False
+    shutil.rmtree(DESK, ignore_errors=True)
+    shutil.rmtree(SCRATCH, ignore_errors=True)
+    return True
+
+
 def until(what, most=30.0):
     end = time.monotonic() + most
     while time.monotonic() < end:
@@ -103,10 +200,12 @@ def until(what, most=30.0):
 
 class Desktop:
     def __init__(self):
-        ts("stop", NAME, check=False)
-        shutil.rmtree(SCRATCH, ignore_errors=True)
         os.makedirs(f"{SCRATCH}/home")
-        ts("start", NAME, "1600x1000", "--session", "--shell", "--home", f"{SCRATCH}/home")
+        # (tsession ties a desktop that a tool starts to the tool, and stops it and removes
+        # its folder when the tool exits. With --keep no process owns the desktop, so it
+        # stays up; before, --keep kept only the home.)
+        ts("start", NAME, "1600x1000", "--session", "--shell", "--home", f"{SCRATCH}/home", *(("--owner", "none") if keep else ()))
+        STARTED[0] = True
         env = {}
         for line in ts("env", NAME).splitlines():
             if "=" in line:
@@ -115,7 +214,7 @@ class Desktop:
         self.display, self.socket = env["WAYLAND_DISPLAY"], env["OLO_SOCKET"]
         # (The session's runtime folder, as tsession names it: not this shell's. An Armada
         # agent's is a folder of its own, where Deskbar's widgets never came, 2026-12-08.)
-        runtime = env["XDG_RUNTIME_DIR"]
+        runtime = self.runtime = env["XDG_RUNTIME_DIR"]
         self.widgets = f"{runtime}/olo-glance/{self.display}"
         self.state = f"{runtime}/olo-state/notifications-{self.display}.json"
         settings = self.ipc({"type": "get_settings"}).get("settings", {})
@@ -144,11 +243,10 @@ class Desktop:
     def programs(self):
         """Each of the desktop's programs: its name, processor time and wake-ups so far."""
         out = {}
-        mine = (f"WAYLAND_DISPLAY={self.display}".encode(), f"OLO_GLANCE_DIR={self.widgets}".encode())
         for pid in filter(str.isdigit, os.listdir("/proc")):
             try:
                 with open(f"/proc/{pid}/environ", "rb") as f:
-                    if not any(m in f.read().split(b"\0") for m in mine):
+                    if not self.runs(f.read()):
                         continue
                 with open(f"/proc/{pid}/cmdline", "rb") as f:
                     cmd = f.read().split(b"\0")
@@ -164,6 +262,16 @@ class Desktop:
             except (OSError, ValueError, AttributeError):
                 continue
         return out
+
+    def runs(self, environ):
+        """Whether a program whose environment is `environ` (as /proc/PID/environ holds it)
+        belongs to this desktop: it has the desktop's display and runtime folder, or the
+        desktop's widgets folder (a provider with no display). The display alone is not
+        enough, because two desktops in private TSESSION_DIRs of one account can both be
+        wayland-1."""
+        have = set(environ.split(b"\0"))
+        display = {f"WAYLAND_DISPLAY={self.display}".encode(), f"XDG_RUNTIME_DIR={self.runtime}".encode()}
+        return display <= have or f"OLO_GLANCE_DIR={self.widgets}".encode() in have
 
     def measure(self):
         """What the desktop does in `seconds`: frames, title changes, programs, files replaced."""
@@ -202,9 +310,7 @@ class Desktop:
         return {"frames": frames / took, "titles": titles / took, "title": last, "programs": programs, "replaced": {k: v / took for k, v in replaced.items()}}
 
     def stop(self):
-        if not keep:
-            ts("stop", NAME, check=False)
-            shutil.rmtree(SCRATCH, ignore_errors=True)
+        return let_go()
 
 
 def say(case, m):
@@ -248,20 +354,19 @@ def wait_for_room(what):
 
 
 def main():
+    global NAME, SCRATCH, DESK
     if "--browser" in args:
-        import runpy
         runpy.run_path(os.path.join(ROOT, "tools/browser/rest"), run_name="__main__")
         return
+    NAME, SCRATCH, DESK = own_desktop()
     try:
         d = Desktop()
     except BaseException:
         # (Its start failed, or what it sets up never came: nothing of it is left, its
         # scratch home neither, but where `--keep` asks.)
-        if not keep:
-            ts("stop", NAME, check=False)
-            shutil.rmtree(SCRATCH, ignore_errors=True)
+        let_go()
         raise
-    wrong = []
+    wrong, stopped = [], False
     try:
         # A spinner in a tab's title.
         spin = f"{SCRATCH}/spin.sh"
@@ -315,10 +420,12 @@ def main():
             busy = f"; the machine was busy, processors short {short:.0f}% of the last 10 s" if short and short >= 25.0 else ""
             wrong.append(f"the Inbox's widget wasn't made again as its state changed (the check itself is off{busy})")
     finally:
-        d.stop()
+        stopped = d.stop()
     for w in wrong:
         print("rest-check: " + w)
-    sys.exit(1 if wrong else 0)
+    # (A desktop that couldn't be stopped is not a pass. Where nothing else was wrong, the
+    # run exits 2, and let_go has said why.)
+    sys.exit(1 if wrong else 0 if stopped else 2)
 
 
 try:

@@ -7145,8 +7145,10 @@ their host's"):
   start NAME` (or `stop`) there is refused, saying whose it is and
   leaving it alone (it failed as "app_server failed to start" before),
   so a check names its session by the account (`armfocus-UID`,
-  `armcopy-UID`, `restcheck-UID`: another account's `restcheck` of
-  2026-12-07 stopped every push's rest check here on 2026-12-08). A
+  `armcopy-UID`: another account's `restcheck` of 2026-12-07 stopped
+  every push's rest check here on 2026-12-08). The rest check gives
+  each run a name of its own (`restcheck-UID-RANDOM`), since a shared
+  name let one run's start stop another run of the same account. A
   check run from an agent's sandbox finds the session's sockets by
   `tsession env NAME`'s `XDG_RUNTIME_DIR`, never by its own (the
   sandbox's). And a window first comes up `settling`, its content not
