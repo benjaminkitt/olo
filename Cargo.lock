@@ -8814,6 +8814,7 @@ dependencies = [
  "olo-keychain",
  "olo-xdg",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

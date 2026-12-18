@@ -16,6 +16,7 @@
 mod text;
 
 use std::{
+    ffi::OsString,
     io::{IsTerminal, Read, Write},
     process::ExitCode,
     time::Duration,
@@ -87,6 +88,8 @@ const SWITCHES: &[&str] = &[
     "archive",
     "generate-password",
     "ssh-generate-key",
+    "no-warning",
+    "strict",
 ];
 
 impl Args {
@@ -610,19 +613,24 @@ fn template_list(a: &Args) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `--file-mode`, octal (0600 unless given).
+/// `--file-mode`: octal, at most 0777, and 0600 unless given. Only a
+/// file written with `--out-file` takes it, as in 1Password's op.
 fn file_mode(a: &Args) -> Result<u32> {
-    match a.get(&["file-mode"]) {
-        Some(m) => u32::from_str_radix(m.trim_start_matches("0o"), 8).map_err(|_| Fail(format!("“{m}” isn’t a file mode (as 0600)"))),
-        None => Ok(0o600),
+    if !a.has(&["file-mode"]) {
+        return Ok(0o600);
     }
+    let Some(given) = a.get(&["file-mode"]) else {
+        return Err(Fail("--file-mode needs a mode (as 0600)".into()));
+    };
+    u32::from_str_radix(given.trim_start_matches("0o"), 8).ok().filter(|&mode| mode <= 0o777).ok_or_else(|| Fail(format!("“{given}” isn’t a file mode (as 0600)")))
 }
 
 fn template_get(a: &Args, category: &str) -> Result<ExitCode> {
+    let output = Output::claim(a, Unforced::Asked)?;
     let v = ask(CliQuery::Template { category: Some(category.to_string()) })?;
     let text = serde_json::to_string_pretty(&v)? + "\n";
-    match a.get(&["out-file", "o"]) {
-        Some(path) => write_out_mode(path, text.as_bytes(), a.has(&["force", "f"]), file_mode(a)?)?,
+    match output {
+        Some(output) => output.write(text.as_bytes())?,
         None => print!("{text}"),
     }
     Ok(ExitCode::SUCCESS)
@@ -630,17 +638,12 @@ fn template_get(a: &Args, category: &str) -> Result<ExitCode> {
 
 fn document_get(a: &Args, key: &str) -> Result<ExitCode> {
     use base64::Engine;
+    let output = Output::claim(a, Unforced::Empty)?;
     let v = ask(CliQuery::DocumentGet { vault: a.get(&["vault"]).map(str::to_string), item: key.to_string(), include_archive: include_archive(a) })?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(s(&v, "content")).map_err(|e| Fail(format!("Passwords sent the document oddly: {e}")))?;
     let force = a.has(&["force", "f"]);
-    match a.get(&["out-file", "o"]) {
-        // (As 1Password's: never over a file with something in it.)
-        Some(path) => {
-            if !force && std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
-                return Err(Fail(format!("{path} already exists and isn’t empty: the document isn’t saved over it (--force does)")));
-            }
-            write_out_mode(path, &bytes, true, file_mode(a)?)?;
-        }
+    match output {
+        Some(output) => output.write(&bytes)?,
         None => {
             if std::io::stdout().is_terminal() && !force && std::str::from_utf8(&bytes).is_err() {
                 return Err(Fail("The document isn’t text: save it with --out-file FILE, or print it anyway with --force".into()));
@@ -670,18 +673,32 @@ fn env(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
+/// The environment.
+struct Environment {
+    /// Its variables that are text.
+    text: Vec<(String, String)>,
+    /// Those that aren't, which can hold no reference and go to a command
+    /// as they are.
+    other: Vec<(OsString, OsString)>,
+}
+
+fn environment() -> Environment {
+    let mut env = Environment { text: Vec::new(), other: Vec::new() };
+    for (key, value) in std::env::vars_os() {
+        match (key.into_string(), value.into_string()) {
+            (Ok(key), Ok(value)) => env.text.push((key, value)),
+            (key, value) => env.other.push((key.map_or_else(|k| k, OsString::from), value.map_or_else(|v| v, OsString::from))),
+        }
+    }
+    env
+}
+
 fn resolve(references: Vec<String>) -> Result<Vec<String>> {
     if references.is_empty() {
         return Ok(Vec::new());
     }
     let v = ask(CliQuery::Resolve { references })?;
     Ok(v.as_array().into_iter().flatten().map(|x| x.as_str().unwrap_or_default().to_string()).collect())
-}
-
-/// Write `text` to `path` (readable only by us, as `op` does), asking
-/// before replacing a file unless `force`.
-fn write_out(path: &str, text: &[u8], force: bool) -> Result<()> {
-    write_out_mode(path, text, force, 0o600)
 }
 
 /// A file `op` reads or writes, where a host's `op` may: anywhere for
@@ -699,33 +716,288 @@ fn host_file(path: &str) -> Result<&str> {
     if inside { Ok(path) } else { Err(Fail(format!("{path} is a file of the Olo desktop, not this host’s: not read or written for a host"))) }
 }
 
-fn write_out_mode(path: &str, text: &[u8], force: bool, mode: u32) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = host_file(path)?;
-    if !force && std::path::Path::new(path).exists() {
-        if !std::io::stdin().is_terminal() {
-            return Err(Fail(format!("{path} already exists: use --force to replace it")));
+/// Which file `--out-file` may replace without `--force`.
+#[derive(Clone, Copy)]
+enum Unforced {
+    /// One the person agrees to on a terminal; none otherwise.
+    Asked,
+    /// Only an empty one, as 1Password's `document get`.
+    Empty,
+}
+
+/// What op may find at the output's path when it writes it.
+#[derive(Clone, Copy, PartialEq)]
+enum Over {
+    /// Nothing: the name was free, so a file made there meanwhile is kept.
+    Nothing,
+    /// Anything: `--force`, or the person agreed.
+    Anything,
+    /// The empty file that was there, still empty.
+    Empty,
+    /// The device or pipe that was there (its device and inode numbers,
+    /// following links), still the same one, written as it is.
+    Device { dev: u64, ino: u64 },
+    /// Our own standard output (`/dev/stdout`).
+    Stdout,
+}
+
+/// The file `--out-file` names, checked before Passwords is asked.
+struct Output {
+    path: String,
+    mode: u32,
+    over: Over,
+}
+
+impl Output {
+    /// The output `a` names, if any: its mode, and what may be at its path
+    /// when it is written. A file there is replaced with `--force`, or as
+    /// `unforced` says. Any error here comes before Passwords is asked.
+    fn claim(a: &Args, unforced: Unforced) -> Result<Option<Output>> {
+        use std::os::unix::fs::MetadataExt;
+        if !a.has(&["out-file", "o"]) {
+            return Ok(None);
         }
-        eprint!("File {path} already exists, overwrite it? [Y/n] ");
-        let mut answer = String::new();
-        std::io::stdin().read_line(&mut answer)?;
-        if answer.trim().to_ascii_lowercase().starts_with('n') {
-            return Err(Fail("not replaced".into()));
+        let Some(path) = a.get(&["out-file", "o"]).filter(|path| !path.is_empty()) else {
+            return Err(Fail("--out-file needs a file name".into()));
+        };
+        let path = host_file(path)?;
+        let mode = file_mode(a)?;
+        let output = |over| Ok(Some(Output { path: path.to_string(), mode, over }));
+        if matches!(path, "/dev/stdout" | "/dev/fd/1" | "/proc/self/fd/1") {
+            return output(Over::Stdout);
+        }
+        let found = match std::fs::symlink_metadata(path) {
+            Ok(found) => Some(found),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(Fail(format!("{path}: {e}"))),
+        };
+        let device = found.as_ref().and_then(|_| std::fs::metadata(path).ok()).filter(|m| !m.is_file() && !m.is_dir()).map(|m| Over::Device { dev: m.dev(), ino: m.ino() });
+        let over = device.unwrap_or(Over::Anything);
+        if a.has(&["force", "f"]) {
+            return output(over);
+        }
+        let Some(found) = found else { return output(Over::Nothing) };
+        match unforced {
+            // (As 1Password's: never over a file with something in it.)
+            Unforced::Empty if device.is_some() => output(over),
+            Unforced::Empty if found.is_file() && found.len() == 0 => output(Over::Empty),
+            Unforced::Empty if found.is_file() => Err(Fail(format!("{path} already exists and isn’t empty: the document isn’t saved over it (--force does)"))),
+            Unforced::Empty => Err(Fail(format!("{path} already exists: the document isn’t saved over it (--force does)"))),
+            Unforced::Asked => {
+                if !std::io::stdin().is_terminal() {
+                    return Err(Fail(format!("{path} already exists: use --force to replace it")));
+                }
+                if !agreed(path)? {
+                    return Err(Fail("not replaced".into()));
+                }
+                output(over)
+            }
         }
     }
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(path)?;
-    f.write_all(text)?;
-    Ok(())
+
+    /// Writes `bytes`. A file is first written as a private draft beside
+    /// it, which gets exactly the mode before any byte goes in. The draft
+    /// then takes the path's place, so a wider file that was there keeps
+    /// none of its permissions, the umask takes no bits away, and a link
+    /// is replaced rather than written through. A file that came to a
+    /// free name meanwhile, or that gained bytes when only an empty one
+    /// may be replaced, is kept, and op fails.
+    fn write(&self, bytes: &[u8]) -> Result<()> {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        match self.over {
+            Over::Stdout => {
+                let mut out = std::io::stdout().lock();
+                out.write_all(bytes)?;
+                out.flush()?;
+                return Ok(());
+            }
+            Over::Device { dev, ino } => {
+                use std::os::unix::fs::MetadataExt;
+                // (Opened with no O_CREAT or O_TRUNC, so a file put there
+                // meanwhile is untouched until its kind is checked.)
+                let mut file = std::fs::OpenOptions::new().write(true).open(&self.path)?;
+                if !file.metadata().is_ok_and(|m| m.dev() == dev && m.ino() == ino && !m.is_file() && !m.is_dir()) {
+                    return Err(Fail(format!("{} changed while Passwords answered: nothing was written to it", self.path)));
+                }
+                file.write_all(bytes)?;
+                return Ok(());
+            }
+            Over::Nothing | Over::Anything | Over::Empty => {}
+        }
+        let target = std::path::Path::new(&self.path);
+        let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+        // (A name of its own, however long the output's is.)
+        let (draft, mut file) = (0..100)
+            .find_map(|n| {
+                let draft = dir.join(format!(".op-{}-{n}", std::process::id()));
+                match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&draft) {
+                    Ok(file) => Some(Ok((draft, file))),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(e) => Some(Err(e)),
+                }
+            })
+            .unwrap_or_else(|| Err(std::io::ErrorKind::AlreadyExists.into()))
+            .map_err(|e| Fail(format!("{}: {e}", self.path)))?;
+        if let Err(e) = file.set_permissions(std::fs::Permissions::from_mode(self.mode)).and_then(|()| file.write_all(bytes)) {
+            let _ = std::fs::remove_file(&draft);
+            return Err(e.into());
+        }
+        match self.over {
+            Over::Nothing => self.publish_new(&draft, target),
+            Over::Empty => self.publish_over_empty(&draft, &file, bytes, target),
+            _ => std::fs::rename(&draft, target).map_err(|e| {
+                let _ = std::fs::remove_file(&draft);
+                e.into()
+            }),
+        }
+    }
+
+    /// Whether the output is our standard output, where no path is printed.
+    fn is_stdout(&self) -> bool {
+        self.over == Over::Stdout
+    }
+
+    /// The draft at a name that was free, keeping any file made there
+    /// meanwhile: renamed with RENAME_NOREPLACE, or linked where the file
+    /// system can't do that. Where it can do neither, op refuses.
+    fn publish_new(&self, draft: &std::path::Path, target: &std::path::Path) -> Result<()> {
+        let linked = match rename2(draft, target, libc::RENAME_NOREPLACE) {
+            Ok(()) => return Ok(()),
+            Err(e) if unsupported(&e) => std::fs::hard_link(draft, target),
+            Err(e) => Err(e),
+        };
+        let removed = std::fs::remove_file(draft);
+        let path = &self.path;
+        match linked {
+            Ok(()) => removed.map_err(|e| Fail(format!("{}: {e}", draft.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(Fail(format!("{path} already exists: use --force to replace it"))),
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EPERM | libc::EOPNOTSUPP)) => Err(Fail(format!("{path} can’t be written safely on this file system: use --force to write it anyway"))),
+            Err(e) => Err(Fail(format!("{path}: {e}"))),
+        }
+    }
+
+    /// The draft over the empty file that was at the path (`document get`
+    /// without --force). The two swap places in one step
+    /// (RENAME_EXCHANGE), and swap back unless what came out is still an
+    /// empty file (`settle_exchange`).
+    fn publish_over_empty(&self, draft: &std::path::Path, file: &std::fs::File, written: &[u8], target: &std::path::Path) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let path = &self.path;
+        let ours = file.metadata().ok().map(|m| (m.dev(), m.ino()));
+        match rename2(draft, target, libc::RENAME_EXCHANGE) {
+            Ok(()) => {}
+            // (It went meanwhile: the name is free.)
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return self.publish_new(draft, target),
+            Err(e) => {
+                let _ = std::fs::remove_file(draft);
+                if unsupported(&e) {
+                    return Err(Fail(format!("{path} can’t be replaced safely on this file system: use --force to replace it anyway")));
+                }
+                return Err(Fail(format!("{path}: {e}")));
+            }
+        }
+        settle_exchange(draft, target, path, ours, written)
+    }
+}
+
+/// After the draft (`ours`: its device and inode numbers, holding
+/// `written`) and what was at `target` swapped places, what came out sits
+/// at the draft's name.
+/// - Still an empty file: it is removed, and the document stays.
+/// - Anything else: the two swap back. op then removes the draft's name
+///   only if it holds op's own file with exactly `written` in it. Anything
+///   else there is kept and named: a file put at `target` meanwhile, or
+///   op's file after a program wrote to it through `target`.
+///
+/// A check of names can't see everything. A program that already holds
+/// the empty file or op's file open can still write through that handle
+/// after op has looked. The draft's name can also change again between
+/// op's last check and the removal.
+fn settle_exchange(draft: &std::path::Path, target: &std::path::Path, path: &str, ours: Option<(u64, u64)>, written: &[u8]) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let out = std::fs::symlink_metadata(draft);
+    if out.as_ref().is_ok_and(|m| m.is_file() && m.len() == 0) {
+        return std::fs::remove_file(draft).map_err(|e| Fail(format!("{}: {e}", draft.display())));
+    }
+    let gained = out.is_ok_and(|m| m.is_file());
+    let what = if gained { "gained bytes" } else { "changed" };
+    let draft_shown = draft.display();
+    if let Err(e) = rename2(draft, target, libc::RENAME_EXCHANGE) {
+        return Err(Fail(match std::fs::symlink_metadata(draft) {
+            Ok(_) => format!("{path} {what} while the document was saved, and couldn’t be put back ({e}): it is at {draft_shown}"),
+            Err(_) => format!("{path} {what} while the document was saved, and couldn’t be put back ({e})"),
+        }));
+    }
+    // (O_NONBLOCK, so a pipe put there can't hold op up.)
+    let untouched = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(draft).is_ok_and(|file| {
+        let mut held = Vec::new();
+        file.metadata().is_ok_and(|m| m.is_file() && Some((m.dev(), m.ino())) == ours && m.len() == written.len() as u64)
+            && (&file).take(written.len() as u64 + 1).read_to_end(&mut held).is_ok()
+            && held == written
+    });
+    if !untouched {
+        return Err(Fail(format!("{path} {what} while the document was saved, so the document isn’t saved over it. What was written to {path} meanwhile is kept at {draft_shown}")));
+    }
+    let refused = if gained {
+        format!("{path} already exists and isn’t empty: the document isn’t saved over it (--force does)")
+    } else {
+        format!("{path} changed while the document was saved: the document isn’t saved over it (--force does)")
+    };
+    Err(Fail(match std::fs::remove_file(draft) {
+        Ok(()) => refused,
+        Err(e) => format!("{refused}. The document’s draft couldn’t be removed ({e}): it is at {draft_shown}"),
+    }))
+}
+
+/// The person's answer on a terminal to whether `path`, which is there
+/// already, may be replaced. Enter (the default), y or yes agree. n, no or
+/// the end of input refuse. Any other word asks again.
+fn agreed(path: &str) -> Result<bool> {
+    let mut answer = String::new();
+    loop {
+        eprint!("File {path} already exists, overwrite it? [Y/n] ");
+        std::io::stderr().flush()?;
+        answer.clear();
+        if std::io::stdin().read_line(&mut answer)? == 0 {
+            eprintln!();
+            return Ok(false);
+        }
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "" | "y" | "yes" => return Ok(true),
+            "n" | "no" => return Ok(false),
+            _ => {}
+        }
+    }
+}
+
+/// renameat2(2): `from` to `to`, as `flags` say.
+fn rename2(from: &std::path::Path, to: &std::path::Path, flags: libc::c_uint) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+    let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both paths are NUL-terminated and outlive the call.
+    match unsafe { libc::renameat2(libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), flags) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// Whether renameat2 failed because the file system lacks the flag.
+fn unsupported(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP))
 }
 
 fn read(a: &Args, reference: &str) -> Result<ExitCode> {
-    let reference = text::expand(reference, &env);
+    let reference = text::reference(reference, &environment().text)?;
+    let output = Output::claim(a, Unforced::Asked)?;
     let value = resolve(vec![reference])?.pop().unwrap_or_default();
     let newline = if a.has(&["no-newline", "n"]) { "" } else { "\n" };
-    match a.get(&["out-file", "o"]) {
-        Some(path) => {
-            write_out(path, value.as_bytes(), a.has(&["force", "f"]))?;
-            println!("{path}");
+    match output {
+        Some(output) => {
+            output.write(value.as_bytes())?;
+            if !output.is_stdout() {
+                println!("{}", output.path);
+            }
         }
         None => print!("{value}{newline}"),
     }
@@ -733,49 +1005,90 @@ fn read(a: &Args, reference: &str) -> Result<ExitCode> {
 }
 
 fn inject(a: &Args) -> Result<ExitCode> {
-    let template = match a.get(&["in-file", "i"]) {
+    // Olo's op doesn't yet check each value as 1Password's --strict does,
+    // so it refuses the flag before it reads, asks or writes anything.
+    if a.has(&["strict"]) {
+        return Err(Fail("op inject: --strict is not supported yet.".into()));
+    }
+    let source = match a.get(&["in-file", "i"]).filter(|path| !path.is_empty()) {
         Some(path) => std::fs::read_to_string(host_file(path)?).map_err(|e| format!("{path}: {e}"))?,
+        None if a.has(&["in-file", "i"]) => return Err(Fail("--in-file needs a file name".into())),
         None => {
             let mut t = String::new();
             std::io::stdin().read_to_string(&mut t)?;
             t
         }
     };
-    let values = resolve(text::references(&template, &env))?;
-    let out = text::fill(&template, &values);
-    match a.get(&["out-file", "o"]) {
-        Some(path) => {
-            write_out(path, out.as_bytes(), a.has(&["force", "f"]))?;
-            println!("{path}");
+    let template = text::Template::parse(&source);
+    let references = template.references(&environment().text)?;
+    let output = Output::claim(a, Unforced::Asked)?;
+    let values = resolve(references)?;
+    let out = template.fill(&mut values.iter());
+    match output {
+        Some(output) => {
+            output.write(out.as_bytes())?;
+            if !output.is_stdout() {
+                println!("{}", output.path);
+            }
         }
         None => print!("{out}"),
     }
     Ok(ExitCode::SUCCESS)
 }
 
-/// `op run`: the command, with `op://` values in its environment (from
-/// ours and `--env-file`s) replaced by the secrets, which are masked in
-/// its output unless `--no-masking`.
+/// `op run`: the command, with the secrets its environment refers to put
+/// in. A variable of ours whose value starts with `op://` gets its
+/// secret. An `--env-file`'s value is read whole where all of it can be
+/// one reference (so names with spaces work), and as a template
+/// otherwise. The secrets are masked in the command's output unless
+/// `--no-masking`.
 fn op_run(a: &Args) -> Result<ExitCode> {
     let Some((program, args)) = a.rest.split_first() else {
         return Err(Fail("op run needs a command: op run -- command [args]".into()));
     };
-    let mut vars: Vec<(String, String)> = std::env::vars().collect();
+    let Environment { text: mut vars, other } = environment();
+    let mut from_files: Vec<String> = Vec::new();
     for path in a.all(&["env-file"]) {
         let text = std::fs::read_to_string(host_file(path)?).map_err(|e| format!("{path}: {e}"))?;
-        for (k, v) in text::env_file(&text) {
+        for (k, v) in text::env_file(&text, &vars).map_err(|(key, e)| e.message(&format!("{path}: {key}")))? {
             vars.retain(|(x, _)| *x != k);
+            if !from_files.contains(&k) {
+                from_files.push(k.clone());
+            }
             vars.push((k, v));
         }
     }
-    let wanted: Vec<usize> = vars.iter().enumerate().filter(|(_, (_, v))| v.starts_with("op://")).map(|(i, _)| i).collect();
-    let values = resolve(wanted.iter().map(|&i| text::expand(&vars[i].1, &env)).collect())?;
-    for (&i, v) in wanted.iter().zip(&values) {
-        vars[i].1 = v.clone();
+    // Every reference is read before Passwords is asked, and its values
+    // are put in after, never read again.
+    let mut references = Vec::new();
+    let mut fills = Vec::new();
+    for (i, (key, value)) in vars.iter().enumerate() {
+        let from_file = from_files.contains(key);
+        let whole = if from_file { text::is_one_reference(value) } else { value.starts_with("op://") };
+        if whole {
+            references.push(text::reference(value, &vars)?);
+            fills.push((i, None));
+        } else if from_file {
+            let template = text::Template::parse(value);
+            references.extend(template.references(&vars)?);
+            fills.push((i, Some(template)));
+        }
+    }
+    let values = resolve(references)?;
+    let mut next = values.iter();
+    let filled: Vec<(usize, String)> = fills
+        .into_iter()
+        .map(|(i, template)| match template {
+            Some(template) => (i, template.fill(&mut next)),
+            None => (i, next.next().cloned().unwrap_or_default()),
+        })
+        .collect();
+    for (i, value) in filled {
+        vars[i].1 = value;
     }
     let mask = !a.has(&["no-masking"]) && !values.is_empty();
     let mut cmd = std::process::Command::new(program);
-    cmd.args(args).env_clear().envs(vars);
+    cmd.args(args).env_clear().envs(other).envs(vars);
     if mask {
         cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     }
@@ -835,7 +1148,9 @@ Usage:  op [command] [flags]
 Commands:
   read REFERENCE          Print the secret an op:// reference names
                           (-n: no newline, -o FILE: write it to FILE)
-  inject [-i IN] [-o OUT] Fill a template's {{ op://... }} references
+  inject [-i IN] [-o OUT] Fill a template's references: {{ op://... }}, and
+                          bare op://... ones too, comments included
+                          (--file-mode MODE: the file's mode, 0600 unless given)
   run [--env-file F] -- COMMAND
                           Run COMMAND with op:// values in its environment
                           filled in (masked in its output; --no-masking)
@@ -872,6 +1187,11 @@ Global flags:
 The first time a terminal session reaches for a secret, Passwords asks
 whether to allow it. Turn op off in Preferences > Security.
 ";
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 #[cfg(test)]
 mod tests {
@@ -986,5 +1306,101 @@ mod tests {
         assert!(!include_archive(&off));
         let default = args(&["item", "list"]);
         assert!(!include_archive(&default));
+    }
+
+    /// Whether the folder's file system swaps two names in one step
+    /// (RENAME_EXCHANGE).
+    fn exchanges(dir: &std::path::Path) -> bool {
+        let (a, b) = (dir.join("probe-a"), dir.join("probe-b"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        let swapped = match rename2(&a, &b, libc::RENAME_EXCHANGE) {
+            Ok(()) => true,
+            Err(e) if unsupported(&e) => false,
+            Err(e) => panic!("RENAME_EXCHANGE: {e}"),
+        };
+        std::fs::remove_file(&a).unwrap();
+        std::fs::remove_file(&b).unwrap();
+        swapped
+    }
+
+    /// What `settle_exchange` finds after `document get` swapped its draft
+    /// in for an empty file that gained bytes ("theirs"), when the path
+    /// changed again before op could swap back. The window is inside one
+    /// call, so the state after the exchange is set up here by hand: op's
+    /// document at the path, untouched, rewritten in place, replaced by a
+    /// third file, or gone. op removes only its own untouched draft. Every
+    /// other file stays whole, and the error says where it is. (Where the
+    /// file system can't swap, op refuses before any swap, and the swap
+    /// back here fails with each file left where it was.)
+    #[test]
+    fn an_undone_exchange_keeps_every_file_and_says_where() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = crate::test_dir::new("op-settle-");
+        let exchanges = exchanges(dir.path());
+        let (draft, target) = (dir.path().join(".op-1-0"), dir.path().join("doc.txt"));
+        let read = |path: &std::path::Path| std::fs::read_to_string(path).ok();
+        // "theirs" at the draft's name, and op's document at the path.
+        let swapped = || {
+            let _ = std::fs::remove_file(&draft);
+            let _ = std::fs::remove_file(&target);
+            std::fs::write(&draft, "theirs").unwrap();
+            std::fs::write(&target, "document").unwrap();
+            std::fs::metadata(&target).map(|m| (m.dev(), m.ino())).ok()
+        };
+        let settle = |ours, written: &[u8]| match settle_exchange(&draft, &target, "doc.txt", ours, written) {
+            Err(Fail(message)) => message,
+            Ok(()) => panic!("settled"),
+        };
+        let not_back = |message: &str, what: &str, case: &str| {
+            assert!(message.starts_with(&format!("doc.txt {what} while the document was saved, and couldn’t be put back (")), "{case}: {message}");
+            assert!(message.ends_with(&format!("): it is at {}", draft.display())), "{case}: {message}");
+        };
+        let kept = format!("doc.txt gained bytes while the document was saved, so the document isn’t saved over it. What was written to doc.txt meanwhile is kept at {}", draft.display());
+
+        // Untouched: "theirs" goes back, and op's draft goes.
+        let ours = swapped();
+        let message = settle(ours, b"document");
+        if exchanges {
+            assert_eq!(message, "doc.txt already exists and isn’t empty: the document isn’t saved over it (--force does)", "untouched");
+            assert_eq!((read(&target).as_deref(), draft.exists()), (Some("theirs"), false), "untouched");
+        } else {
+            not_back(&message, "gained bytes", "untouched");
+            assert_eq!((read(&target).as_deref(), read(&draft).as_deref()), (Some("document"), Some("theirs")), "untouched");
+        }
+
+        // Rewritten in place through the path, to as many bytes.
+        let ours = swapped();
+        std::fs::write(&target, "12345678").unwrap();
+        let message = settle(ours, b"document");
+        if exchanges {
+            assert_eq!(message, kept, "rewritten in place");
+            assert_eq!((read(&target).as_deref(), read(&draft).as_deref()), (Some("theirs"), Some("12345678")), "rewritten in place");
+        } else {
+            not_back(&message, "gained bytes", "rewritten in place");
+            assert_eq!((read(&target).as_deref(), read(&draft).as_deref()), (Some("12345678"), Some("theirs")), "rewritten in place");
+        }
+
+        // A third file put at the path.
+        let ours = swapped();
+        std::fs::write(dir.path().join("third"), "third").unwrap();
+        std::fs::rename(dir.path().join("third"), &target).unwrap();
+        let message = settle(ours, b"document");
+        if exchanges {
+            assert_eq!(message, kept, "a third file");
+            assert_eq!((read(&target).as_deref(), read(&draft).as_deref()), (Some("theirs"), Some("third")), "a third file");
+        } else {
+            not_back(&message, "gained bytes", "a third file");
+            assert_eq!((read(&target).as_deref(), read(&draft).as_deref()), (Some("third"), Some("theirs")), "a third file");
+        }
+
+        // Nothing at the path, and a folder where the empty file was.
+        swapped();
+        std::fs::remove_file(&draft).unwrap();
+        std::fs::remove_file(&target).unwrap();
+        std::fs::create_dir(&draft).unwrap();
+        std::fs::write(draft.join("kept"), "theirs").unwrap();
+        not_back(&settle(None, b"document"), "changed", "the path gone");
+        assert_eq!(read(&draft.join("kept")).as_deref(), Some("theirs"), "the path gone");
     }
 }

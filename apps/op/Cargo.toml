@@ -17,3 +17,6 @@ serde_json.workspace = true
 libc = "0.2"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile = "3"

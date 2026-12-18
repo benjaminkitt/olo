@@ -35941,8 +35941,73 @@ the finger's match did (Claim, VerifyStart, VerifyStatus match,
 VerifyStop, Release).
 `op run` passes the values in the environment and masks them in the
 command's output (`<concealed by 1Password>`, `text::Masker`) unless
-`--no-masking`; `inject` writes files 0600. Errors look like op's
+`--no-masking`. `inject`, `read`, `item template get` and
+`document get` with `-o` write a file in mode 0600, or in the mode
+`--file-mode` gives (octal, at most 0777; without `-o` it is ignored, as
+in 1Password's op). Before Passwords is asked, op checks the mode and the
+path. A file there is replaced only with `--force` or the person's yes
+on a terminal (Enter, `y` or `yes`; `n`, `no` or the end of input
+refuse, and another word asks again). `document get` without `--force`
+replaces only an empty file. `-o` or `-i` with no file name is refused.
+Then op
+writes a draft beside the file (`.op-PID-N`), sets its mode exactly
+before any value goes in, and moves it into place. So a wider file that
+was there loses its permissions, the umask takes no bits away, and a
+link is replaced rather than written through. A file made at a free name
+meanwhile is kept (`renameat2` with `RENAME_NOREPLACE`, or a hard link
+where the file system lacks it), and so is an empty one that gained
+bytes (`RENAME_EXCHANGE`, swapped back); op fails. Where the file system
+can do neither, op refuses unless `--force` is given. After a swap back,
+op removes its draft only if it still holds exactly the document, and
+keeps and names anything else. So a write made through the path before
+that check is kept, but op can't see a program that already holds the
+file open and writes to it after the check. `/dev/stdout` is
+op's own output, with no path printed after it. Another device or pipe
+is written directly, once op has checked that the handle it opened is
+still the one it found, so a file put in its place is left alone.
+Errors look like op's
 (`[ERROR] date time message`, exit 1).
+
+*References and variables, as 1Password's pages give them*
+(`apps/op/src/text.rs`). A template's references are `{{ op://… }}`
+and a bare `op://…` with no letter, digit, `-`, `+`, `\` or `.` before
+it. A bare one ends at the first character that isn't a letter, a digit,
+one of `- _ . / ?` or a variable, or `=` and `&` after its `?`.
+(1Password's page lists only `- ? _ .` and leaves out `/`, which every
+reference has.) `{{ "…" }}` gives the text in its quotes. Any other
+`{{ … }}` stays as written, and so does a `{{` that isn't closed on its
+line. A block, a quoted string in one and a `${…}` each end on the line
+they start on.
+Variables (`$NAME`, `${NAME}`, `${NAME:-default}`) are put in only
+inside a reference, so a template's own `$HOME` or `${PORT:-80}` goes out
+as written. A default is used when the variable is unset or empty.
+Names match in any case, but an exact match comes first. A reference
+whose variable isn't set and has no default stops op before Passwords is
+asked. So does one whose name two variables have in different cases. An
+`--env-file` follows 1Password's rules:
+- values in quotes keep their spaces and `#`, and can go over several
+  lines, with only a comment after the closing quote. Where the quote
+  isn't closed, or other text follows it, its line is read as a value
+  with no quotes and the lines after it as lines of their own;
+- variables come from the environment and earlier lines, and an unset
+  one stays as written;
+- a `\` stands for the `$ " ' \ #` or backtick after it;
+- in single quotes, neither variables nor `\` are read.
+
+Each value is then read as a template, except a value that can be one
+whole reference: `op://`, three or four parts and an optional query,
+any of them with variables, so names with spaces work. Every reference
+is read before Passwords is asked, and a value from Passwords is never
+read again for references or variables.
+
+Three things 1Password's pages describe are not done yet, and are in
+docs/TODO.md:
+- `op inject --strict` checks each value before writing. Our op refuses
+  the flag before it asks or writes anything.
+- `op inject` can give warnings, and `--no-warning` turns them off.
+  Our op takes `--no-warning` but gives no warnings.
+- An env file's key may hold variables (`${STAGE}_URL=`). Our op takes
+  the key as written.
 
 *Changes, as 1Password's own `op` makes them* (Ben, 2026-11-24: "make
 our op compatible and follow the same so that clients that know how to
