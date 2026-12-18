@@ -4599,7 +4599,13 @@ it.
   2026-11-17, "it always works if i drag by icon but only sometimes if
   i drag by the name". Anything that opens on a double click and can
   be dragged does it so: the press is kept, `opens`, and the release
-  opens); a right click keeps or
+  opens. A list whose rows can change while that press is held reads
+  its row with `pending_open_row` before they do, and where the row
+  shows another item after, forgets the press with
+  `cancel_pending_open`: let go, it opens, selects and drags nothing.
+  Armada's Agent Screens list does: a screen removed under the press
+  had the next one picked in its row, and the release opened that); a
+  right click keeps or
   makes the selection and calls `on_context` with where, and one past
   the rows (under the last, or anywhere in a list with none) calls
   `on_context_past_rows` with where, the selection left as it is (the
@@ -9558,6 +9564,17 @@ exactly that one
 (`ui_lint_a_fitted_window_its_app_makes_smaller_stays_smaller`).
 Layer surfaces, lock screens and full screen windows are the screen's
 or the app's to size.
+
+A dialog that holds fields and words only (a short form: New Project,
+Forward Port, Edit Vault Item, Add to the Vault, an alert) is `fixed`
+as well as fitted: it grows for a question or an error and is as short
+again once that goes. Fitted alone it only grows, so New Project kept
+the room Make the Folder? had taken, empty under its buttons, once the
+question was answered
+(`new_project_is_as_short_again_once_its_question_is_answered`). A
+dialog that holds a list, a tree or a picture the person may want
+larger (Choose a Folder, Import into the Vault, Review Request) stays
+resizable.
 
 A window the compositor holds (a side of it in a tile, maximized or
 full screen: Focus's zoom, auto-tiling) isn't the window's to size: it
@@ -45881,12 +45898,16 @@ the light and the name a step further in.
 - *One selection* (`banded_side_key`). A row of the tree has the band
   while the Agent page shows its agent or file manager, and while
   Agent Screens shows a screen that was opened directly (from its row
-  in the tree, Take Control, or a double press in the page's list;
-  `screen_opened`). On every other page the page's row has it and no
-  row of the tree is selected. Agent Screens' own row has it when the
-  page itself was chosen (its row, its number, the arrow keys),
-  whatever screen the page still shows. The agent or file manager
-  last shown is kept (`selected_agent`, `selected_files`), and its
+  in the tree, Take Control, or a double press or Return in the page's
+  list, regular or compact, `ScreensMsg::Opened`; `screen_opened`).
+  Only the one row picked opens: Return with none or several picked
+  opens nothing, as Open Screen is dimmed then, and neither does a
+  double press whose row news moved before it was let go. On every
+  other page the page's row has it and no row of the tree is selected.
+  Agent Screens' own row has it when the page itself was chosen (its
+  row, its number, the arrow keys), whatever screen the page still
+  shows. The agent or file manager last shown is kept
+  (`selected_agent`, `selected_files`), and its
   place brings it back.
 - *One list to the keyboard.* ↓ on the last page goes to the first
   row of the tree and ↑ on that row goes back (`Msg::PastPages`,
@@ -52330,7 +52351,12 @@ in it is a fixture, a demo or a painted stand-in):
   keys walking the tree leave it in the tree (the terminal takes it
   only where nothing has it: `TerminalView::take_keyboard_if_none`).
   Another tab gives it to its own list (the Board's in List view, the
-  Vault's items, the Screens list; Pins and Providers have none). A
+  Vault's items, the Screens list; Pins and Providers have none). Back
+  gives it to what had it when the page was left: the sidebar's rows
+  (`Focus::Agents`, the pages' as well as the tree's, as `here` reads
+  `pages_keys`), the page's list or its terminal; with the pages folded
+  into their menu since, the page's own. (Left from the pages, Back gave
+  the page's list the keyboard, and the next arrow moved in the list.) A
   sheet or a confirmation that closes gives it back to the tab's
   (`keyboard_after`). Activity's Remove Files question gives it back to
   Activity's list when it is answered, and when it is cancelled the

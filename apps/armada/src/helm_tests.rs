@@ -1221,3 +1221,64 @@ fn a_full_watch_keeps_the_same_siblings_after_a_push_and_a_refresh() {
     assert_eq!(before, after, "the refresh replaced a current watch");
     window.close();
 }
+
+/// Going from Helm to a project keeps Show Stopped as the person set it, and keeps the
+/// sidebar's search words when it goes back to the project they were typed in; another
+/// project starts with none. A stopped lead gone to with Show Stopped off, its handle
+/// matching the search, is listed as the agent chosen. (Every jump from Helm turned Show
+/// Stopped on and cleared the words.)
+#[test]
+fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
+    use helm::{Key, Link, Message};
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("helm-keeps");
+    // (Second's pins answered at once: its read isn't held.)
+    let (release, hold) = mpsc::channel();
+    release.send(()).unwrap();
+    let host = HostFixture::launch("Office", "a", &dir.join("office.sock"), 0, false, Some(hold));
+    let window = window_of(vec![host.entry.clone()]);
+    let mut listing = host.listing("office", "a", "Working");
+    let second = Project {
+        tree: "b".into(),
+        name: "Second".into(),
+        handles: vec!["lead".into()],
+        lead: Some(Lead { id: "lead".into(), handle: "lead".into(), run: None, spawn: None, state: State::Working, note: "Testing".into() }),
+        ..Default::default()
+    };
+    send(&mut listing, Frame { epoch: "office".into(), cursor: 1, host: None, projects: vec![second], removed: vec![] });
+    assert!(comes_saying(&window, "a", "Office", || ()));
+    ask(&window, |app, cx| {
+        app.message(Msg::SidebarFiltered("a".into()), cx);
+        app.message(Msg::SidebarShowStopped(false), cx);
+    });
+    // (Helm, then Open Project on `tree`'s row, its lead `lead`; once the visit is done,
+    // the project shown, the search words and Show Stopped.)
+    let open = |tree: &'static str, lead: &'static str| {
+        ask(&window, move |app, cx| {
+            app.command("helm", cx);
+            app.message(Msg::Helm(Message::Open(Key { host: "Office".into(), tree: tree.into(), link: Link::Project(Some(lead.into())) })), cx);
+        });
+        let until = std::time::Instant::now() + WAIT;
+        loop {
+            let (busy, now) = ask(&window, |app, _| (app.helm.active || app.navigation.waiting_for_test(), (app.active_tree.clone(), app.sidebar_query.clone(), app.sidebar_show_stopped)));
+            if !busy && now.0.as_deref() == Some(tree) {
+                return now;
+            }
+            assert!(std::time::Instant::now() < until, "Open Project never came to {tree}: {now:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let at = |tree: &str, words: &str| (Some(tree.to_owned()), words.to_owned(), false);
+    assert_eq!(open("t", "a"), at("t", "a"), "Open Project, back to the project the words were typed in");
+    ask(&window, |app, cx| {
+        let mut a = working("a", "Office", 3);
+        a.state = AgentState::Stopped;
+        app.message(Msg::Push(Box::new(ServerPush::AgentUpdated(a))), cx);
+    });
+    assert_eq!(open("t", "a"), at("t", "a"), "Open Project, its lead stopped");
+    ask(&window, |_, _| ());
+    let listed = ask(&window, |app, _| (app.selected_agent.clone(), app.side_rows.iter().any(|r| r.key.as_agent() == Some("a"))));
+    assert_eq!(listed, (Some("a".into()), true), "the stopped lead gone to, chosen and listed");
+    assert_eq!(open("b", "lead"), at("b", ""), "Open Project, another project");
+    window.close();
+}

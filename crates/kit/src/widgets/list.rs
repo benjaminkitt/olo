@@ -340,6 +340,27 @@ impl ListModel {
         RefMut::map(self.0.borrow_mut(), |m| &mut m.state)
     }
 
+    /// The row a double click's second press is held on, as `on_open`
+    /// will say it when the press is let go there; none while no such
+    /// press is held.
+    pub fn pending_open_row(&self) -> Option<usize> {
+        match &self.0.borrow().drag {
+            Some(Drag::Press { row: Some(r), open: true, band: false, .. }) => Some(*r),
+            _ => None,
+        }
+    }
+
+    /// Forgets the double click [`Self::pending_open_row`] says is held:
+    /// let go, it opens, selects and drags nothing. For rows changed under
+    /// the press, its row showing another item now (the one pressed gone,
+    /// or moved), which its release would otherwise open, and take alone.
+    pub fn cancel_pending_open(&self) {
+        let mut m = self.0.borrow_mut();
+        if matches!(m.drag, Some(Drag::Press { open: true, band: false, .. })) {
+            m.drag = None;
+        }
+    }
+
     /// The list’s scroll position. Use set_offset_once_laid_out to
     /// restore a visit after replacing the rows.
     pub fn scroll(&self) -> ScrollHandle {

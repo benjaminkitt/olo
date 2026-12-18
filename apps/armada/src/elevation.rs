@@ -108,7 +108,8 @@ pub(crate) fn select_admin(host: HostEntry, chosen: impl Fn(Credentials) + Send 
     });
     let first = usize::from(reference.is_some());
     let chosen = std::sync::Arc::new(chosen);
-    open_window(WindowOptions::new(title, 460.0, 1.0).fits_content().dialog(), move |cx| {
+    // (Fixed, as every short form is: HACKING, "Windows fit what they show".)
+    open_window(WindowOptions { fixed: true, ..WindowOptions::new(title, 460.0, 1.0).fits_content().dialog() }, move |cx| {
         let address = cx.new_view(|_| TextField::new().name("SSH Address").hint("user-with-sudo@host:22").with_text(admin.clone()));
         let reference = cx.new_view(|_| TextField::new().name("Password Item:").hint("op://Vault/Item").with_text(reference.clone().unwrap_or_default()));
         for field in [&address, &reference] {

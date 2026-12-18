@@ -2934,12 +2934,19 @@ impl<'a> WindowCx<'a> {
     /// or a Ctrl-click, as a list reads them off the press.
     #[doc(hidden)]
     pub fn headless_button_with(&self, at: Point<Pixels>, button: crate::MouseButton, down: bool, modifiers: Modifiers) -> std::sync::mpsc::Receiver<()> {
+        self.headless_clicks(at, button, down, modifiers, 1)
+    }
+
+    /// [`Self::headless_button_with`] as press `clicks` of a quick run, its release too: 2
+    /// for a double click's second press, which a list opens its row at the release of.
+    #[doc(hidden)]
+    pub fn headless_clicks(&self, at: Point<Pixels>, button: crate::MouseButton, down: bool, modifiers: Modifiers, clicks: usize) -> std::sync::mpsc::Receiver<()> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.on_display(move |window| {
             window.headless_input(if down {
-                crate::PlatformInput::MouseDown(crate::MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false })
+                crate::PlatformInput::MouseDown(crate::MouseDownEvent { button, position: at, modifiers, click_count: clicks, first_mouse: false })
             } else {
-                crate::PlatformInput::MouseUp(crate::MouseUpEvent { button, position: at, modifiers, click_count: 1 })
+                crate::PlatformInput::MouseUp(crate::MouseUpEvent { button, position: at, modifiers, click_count: clicks })
             });
             let _ = tx.send(());
         });

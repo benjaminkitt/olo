@@ -732,6 +732,9 @@ struct ArmadaApp {
     settings_notice: SettingsNotice,
     notice_key: olo_kit::FocusHandle,
     notice_drawn: std::cell::Cell<bool>,
+    /// The sidebar's pages, as a group: whether the keyboard is in them, for the place Back
+    /// comes back to (`Focus::Agents`).
+    pages_keys: olo_kit::FocusHandle,
     /// Where Start Fresh put the file it couldn't read: said in the notice's place till the
     /// person closes it.
     settings_aside: Option<std::path::PathBuf>,
@@ -1335,6 +1338,7 @@ impl ArmadaApp {
             settings_unread,
             settings_notice: SettingsNotice::Unread,
             notice_key: Default::default(),
+            pages_keys: Default::default(),
             notice_drawn: Default::default(),
             settings_aside: None,
             settings_notice_shown: false,
@@ -3771,7 +3775,7 @@ impl ArmadaApp {
                 .on_press(cx.msg(Msg::SidePagePressed))
                 .on_past_end(cx.msg_with(|down: &bool| Msg::PastPages(*down)))
                 .build(cx);
-            let mut held = div().relative().h(px(pages_h)).w_full().flex_shrink_0().child(pages);
+            let mut held = div().relative().h(px(pages_h)).w_full().flex_shrink_0().with_focus_handle(&self.pages_keys).child(pages);
             // Who else is in the project, on the agents' heading: after its word, in the
             // room its value leaves.
             let people = self.active_tree.as_deref().map(|t| self.people.in_tree(t).to_vec()).unwrap_or_default();
@@ -7686,7 +7690,7 @@ impl ArmadaApp {
     fn build_confirm_alert_for_tab(&self, tab: MainTab, cx: &mut Cx<Self>) -> Option<Element> {
         let action = self.pending_confirm.as_ref()?;
         let (title, detail, confirm_label): (String, String, SharedString) = match (tab, action) {
-            (MainTab::Vault, ConfirmAction::RemoveVaultItem { title, said, .. }) => (olo_kit::tr!("Remove “{}” from the Vault?", title), (*said).to_owned(), "Remove Item".into()),
+            (MainTab::Vault, ConfirmAction::RemoveVaultItem { title, said, .. }) => (olo_kit::tr!("Remove “{}” from the Vault?", title), olo_kit::words::tr(said).to_owned(), "Remove Item".into()),
 
             (MainTab::Vault, ConfirmAction::RemoveVaultItems { item_ids, .. }) => (
                 olo_kit::tr!("Remove {} Vault items?", item_ids.len()),
@@ -10857,6 +10861,56 @@ mod tree_rows {
         };
         assert!(said.iter().any(|n| n == warning), "the warning: {said:?}");
         assert!(said.iter().any(|n| n == olo_kit::words::tr("OK")), "its OK: {said:?}");
+        window.close();
+    }
+
+    /// Remove Item's question says what removing does in the person's language: its line
+    /// under the title, for an item of the Vault's own and one imported from a password
+    /// store. (Fault: that line stayed English, the title and buttons around it in German.)
+    /// Run alone, in a process of its own, as the window's other German is.
+    #[test]
+    fn the_vault_removal_question_reads_in_german() {
+        if !crate::projects::test_host::alone_in("de", "tree_rows::the_vault_removal_question_reads_in_german") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        assert_eq!(olo_kit::words::tr("working"), "arbeitet", "not in German: no German catalog in Olo's data?");
+        let (window, _asked, _dir) = app_on_a_host(1060.0, 680.0);
+        for imported in [false, true] {
+            ask(&window, move |app, cx| {
+                app.message(Msg::SelectTab(MainTab::Vault.index()), cx);
+                let item = VaultItemSummary {
+                    item_id: "v1".into(),
+                    tree_id: "t".into(),
+                    title: "Deploy key".into(),
+                    category: "ssh_key".into(),
+                    url: None,
+                    username: None,
+                    source_op_ref: imported.then(|| "op://Team/Deploy key".into()),
+                    field_keys: Vec::new(),
+                    tags: Vec::new(), key_use: None, ask_before_signing: None,
+                    created_by: "dana".into(),
+                    created_at: 1,
+                    updated_at: 1,
+                    added_by_agent: false,
+                    share: VaultShare::On,
+                };
+                let said = crate::vault_tab::removal_said(&item);
+                app.pending_confirm = Some(ConfirmAction::RemoveVaultItem { item_id: "v1".into(), title: "Deploy key".into(), said });
+                cx.invalidate();
+            });
+            let wanted = if imported { "Es bleibt im Passwortspeicher" } else { "Ändern Sie es dort, wo es verwendet wird." };
+            // (The lines it paints and its nodes' names: the question's wrapped line is one.)
+            let lines: Vec<String> = olo_kit::lint::drawn(&window, |cx| {
+                let mut said = olo_kit::review::drawn_lines(cx).into_iter().map(|(words, ..)| words).collect::<Vec<_>>();
+                said.extend(olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name));
+                said
+            });
+            // (Its node holds it whole; a painted line, the first 28 characters.)
+            let detail = lines.iter().filter(|l| l.starts_with("Agenten können es nicht mehr")).max_by_key(|l| l.len()).unwrap_or_else(|| panic!("no German line under the question: {lines:?}"));
+            assert!(detail.contains(wanted), "imported {imported}: {detail}");
+            assert!(!lines.iter().any(|l| l.starts_with("Agents stop")), "English left: {lines:?}");
+        }
         window.close();
     }
 
@@ -15700,19 +15754,26 @@ mod projects_shown {
         }
     }
 
+    /// Shop on host a, its lead and builder listed and the lead shown, in a window `height`
+    /// tall; and what the window asks of the host. Agent Screens asks the host's account for
+    /// its helper, which this host refuses, so that page draws no list.
+    fn shop_beside_agent_screens(dir: &crate::test_dir::TestDir, height: f32) -> (WindowHandle<ArmadaApp>, std::sync::mpsc::Receiver<Request>) {
+        let sock = dir.join("a.sock");
+        let agents = vec![in_project("shop", "shop-lead", None, AgentState::Idle, 1), in_project("shop", "shop-builder", Some("shop-lead"), AgentState::Idle, 1)];
+        let asked = host_of(&sock, Arc::new(Mutex::new(vec![project("shop", "Shop", 2)])), agents, true, None);
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        let window = window_tall(vec![local_host("a", &sock)], None, height);
+        assert!(comes_to(&window, "a", Some("shop")), "a's project isn't shown");
+        assert!(comes_to_rows(&window, &["shop-lead", "shop-builder"], false, Some("shop-lead")), "Shop's agents aren't listed");
+        (window, asked)
+    }
+
     fn back_to_agent_screens(rows: bool) {
         use crate::projects::test_host::press_key;
         use crate::sidebar_filter::RowKey;
         let _lint = olo_kit::lint::Lint::new();
         let dir = crate::test_dir::TestDir::new("screen-back-test");
-        let sock = dir.join("a.sock");
-        let agents = vec![in_project("shop", "shop-lead", None, AgentState::Idle, 1), in_project("shop", "shop-builder", Some("shop-lead"), AgentState::Idle, 1)];
-        let _a = host_of(&sock, Arc::new(Mutex::new(vec![project("shop", "Shop", 2)])), agents, true, None);
-        // (Agent Screens asks the host's account for its helper, which this host refuses.)
-        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
-        let window = window_tall(vec![local_host("a", &sock)], None, if rows { 680.0 } else { 400.0 });
-        assert!(comes_to(&window, "a", Some("shop")), "a's project isn't shown");
-        assert!(comes_to_rows(&window, &["shop-lead", "shop-builder"], false, Some("shop-lead")), "Shop's agents aren't listed");
+        let (window, _a) = shop_beside_agent_screens(&dir, if rows { 680.0 } else { 400.0 });
         // (shop-lead's screen, as the daemon lists it: a row of the tree under its agent.)
         ask(&window, |app, cx| {
             let screen: RemoteScreenInfo = serde_json::from_value(serde_json::json!({
@@ -15757,6 +15818,57 @@ mod projects_shown {
         assert_eq!(here(), (MainTab::Screens, None, true, false), "↓ from Providers");
         press_key(&window, "down");
         assert_eq!(here(), (MainTab::Agent, Some(RowKey::Agent("shop-lead".into())), false, true), "↓ from Agent Screens");
+        window.close();
+    }
+
+    /// Back to a page left with the keyboard in the sidebar's pages gives them the keyboard
+    /// again. From the first agent, ↑ shows Agent Screens and ↓ the agent again; after Back,
+    /// ↑ shows Providers and ↓ Agent Screens. With the window made short enough to fold the
+    /// pages into their menu before Back, the page has the keyboard. (Back recorded the
+    /// tree's keyboard and not the pages', so it gave the page the keyboard, and the next
+    /// arrow moved nothing in the sidebar.)
+    #[test]
+    fn back_to_a_page_left_from_the_pages_gives_them_the_keyboard() {
+        for fold in [false, true] {
+            back_from_the_pages(fold);
+        }
+    }
+
+    fn back_from_the_pages(fold: bool) {
+        use crate::projects::test_host::{drawn_sized, press_key};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pages-back-test");
+        let (window, _a) = shop_beside_agent_screens(&dir, 680.0);
+        // (The page in front, whether the sidebar's pages have the keyboard, and whether the
+        // tree has it.)
+        let here = || {
+            ask(&window, |_, _| ());
+            ask(&window, |app, cx| (app.tab, app.pages_keys.contains_focused(cx), app.agent_list.is_focused(cx)))
+        };
+        ask(&window, |app, cx| app.command("focus.tree", cx));
+        press_key(&window, "up");
+        assert_eq!(here(), (MainTab::Screens, true, false), "↑ from the first agent");
+        press_key(&window, "down");
+        assert_eq!(here(), (MainTab::Agent, false, true), "↓ from Agent Screens");
+        if fold {
+            let width = ask(&window, |_, cx| f32::from(cx.viewport_size().width));
+            drawn_sized(&window, width, 400.0, |_| true);
+            assert!(!ask(&window, |app, _| app.side_pages), "the pages still stand as rows 400 points tall");
+        }
+        back_to(&window, MainTab::Screens);
+        if fold {
+            // (No row of the pages to take it: the page has it, as when the page is chosen.
+            // This host has no helper, so the page draws no list, and the window holds it.)
+            assert_eq!(here(), (MainTab::Screens, false, false), "Back to Agent Screens, its pages in a menu");
+            assert!(ask(&window, |app, cx| app.navigation.fallback.is_focused(cx)), "after Back, the window doesn't hold the keyboard");
+            window.close();
+            return;
+        }
+        assert_eq!(here(), (MainTab::Screens, true, false), "Back to Agent Screens");
+        press_key(&window, "up");
+        assert_eq!(here(), (MainTab::TokenPool, true, false), "↑ after Back");
+        press_key(&window, "down");
+        assert_eq!(here(), (MainTab::Screens, true, false), "↓ from Providers");
         window.close();
     }
 

@@ -109,7 +109,8 @@ impl ArmadaApp {
                         to.send(Msg::Ports(Action::Done(visit, ticket, result)));
                     });
                 };
-                open_window(WindowOptions::new(tr("Forward Port"), 390.0, 1.0).dialog().child().fits_content(), move |cx| Add::new(Box::new(submit), cx));
+                // (Fixed, as every short form is: HACKING, "Windows fit what they show".)
+                open_window(WindowOptions { fixed: true, ..WindowOptions::new(tr("Forward Port"), 390.0, 1.0).dialog().child().fits_content() }, move |cx| Add::new(Box::new(submit), cx));
             }
             Action::Stop => {
                 let (Some(row), Some(conn)) = (self.selected_port(), self.conn.clone()) else { return };

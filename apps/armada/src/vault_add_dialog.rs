@@ -45,8 +45,10 @@ pub enum VaultAddMsg {
 
 impl VaultAddDialog {
     pub fn options() -> WindowOptions {
-        // (Its height its content's: the least given is less than any form needs.)
-        WindowOptions::new("Add to the Vault", 460.0, 120.0).dialog().child()
+        // (Its height its content's: the least given is less than any form needs. Fixed: it
+        // holds fields and words only, so it follows them both ways and is as short again
+        // once its error goes. Fitted alone, it grew and stayed grown.)
+        WindowOptions { fixed: true, ..WindowOptions::new("Add to the Vault", 460.0, 120.0).dialog().child() }
     }
 
     pub fn open(call: Caller, tree_id: String, reach: VaultReach, on_added: OnAdded) {
@@ -88,7 +90,7 @@ impl VaultAddDialog {
             fields.push(VaultFieldPayload { key: "password".into(), label: "Password".into(), value: password, secret: true });
         }
         if fields.is_empty() {
-            return Err("Enter a username, a password, or both.");
+            return Err(olo_kit::words::tr("Enter a username, a password, or both."));
         }
         let item = olo_armada_proto::VaultPrivateImport {
             tree_id: self.tree_id.clone(),
@@ -275,6 +277,31 @@ mod tests {
             for words in said.into_iter().chain([reach.screens(), reach.filling(), reach.nothing_to_fill()]).chain(reach.listed()) {
                 assert!(!words.to_lowercase().contains(never), "{snapshot}: says “{never}”: {words}");
             }
+        }
+    }
+
+    /// What Add says is missing reads in the person's language: no title, and a title with
+    /// neither a username nor a password. (Fault: the second was English in a German
+    /// dialog.) Run alone, in a process of its own, with German chosen.
+    #[test]
+    fn what_add_says_is_missing_reads_in_german() {
+        if !crate::projects::test_host::alone_in("de", "vault_add_dialog::tests::what_add_says_is_missing_reads_in_german") {
+            return;
+        }
+        // (The lint's setting up finds Olo's words.)
+        let mut lint = olo_kit::lint::Lint::new();
+        assert_eq!(olo_kit::words::tr("working"), "arbeitet", "not in German: no German catalog in Olo's data?");
+        for (title, wanted) in [("", "Geben Sie dem Objekt einen Titel."), ("Staging admin", "Geben Sie einen Benutzernamen, ein Passwort oder beides ein.")] {
+            let nodes = lint.tree_after(
+                &VaultAddDialog::options(),
+                |cx| VaultAddDialog::new(Arc::new(|_| Err("not sent".into())), "website".into(), VaultReach::Project, Arc::new(|_| {}), cx),
+                move |dialog, cx| {
+                    dialog.title.update(cx, |f, cx| f.set_text(title, cx));
+                    dialog.message(VaultAddMsg::Add, cx);
+                },
+            );
+            let errors: Vec<_> = nodes.iter().filter(|n| n.role == "Error").filter_map(|n| n.name.as_deref()).collect();
+            assert_eq!(errors, [wanted], "titled {title:?}");
         }
     }
 

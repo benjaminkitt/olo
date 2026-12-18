@@ -23,6 +23,9 @@ struct Destination {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 enum Focus {
+    /// The sidebar's rows: the pages' or the tree's. (Its name from before the pages were
+    /// counted, kept so a place saved then still reads. The pages weren't: Back to a page
+    /// left from them gave its list the keyboard, and the next arrow moved in the list.)
     Agents,
     Search,
     JobSearch,
@@ -273,7 +276,7 @@ impl ArmadaApp {
             job_filter: self.jobs_pane.query.clone(),
             activity_filter: self.activity.filter,
             screen_filter: self.screens_pane.query().to_owned(),
-            focus: if self.agent_list.is_focused(cx) {
+            focus: if self.agent_list.is_focused(cx) || self.pages_keys.contains_focused(cx) {
                 Focus::Agents
             } else if self.sidebar_search.read(cx).is_focused(cx) {
                 Focus::Search

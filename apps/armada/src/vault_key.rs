@@ -132,7 +132,8 @@ enum Edit {
 
 impl Editor {
     fn open(item: VaultItemSummary, generation: u64, send: olo_kit::Messenger<Msg>) {
-        open_window(WindowOptions::new("Edit Vault Item", 520.0, 1.0).dialog().child().fits_content(), move |cx| {
+        // (Fixed, as every short form is: HACKING, "Windows fit what they show".)
+        open_window(WindowOptions { fixed: true, ..WindowOptions::new("Edit Vault Item", 520.0, 1.0).dialog().child().fits_content() }, move |cx| {
             let tags = cx.new_view(|_| TextField::new().name("Tags").hint("Separate tags with commas").with_text(item.tags.join(", ")));
             let choice = Choice {
                 original_ask: item.ask_before_signing.unwrap_or(true),

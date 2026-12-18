@@ -485,6 +485,8 @@ pub(crate) enum ScreensMsg {
     AgentTold(std::sync::Weak<crate::screens_host::Following>, String, Box<FollowEvent>),
     Selected,
     OpenRow(usize),
+    /// A row double-pressed, or Return on the list's row: opened as Open Screen opens it.
+    Opened(usize),
     ShowList,
     SetUp,
     /// Update an already-installed Agent Screens bundle to match the daemon's release (`--tag X --no-chrome`,
@@ -1505,8 +1507,17 @@ impl ArmadaApp {
             rows.push(ScreenRow::Apart);
             rows.extend((mine..mine + apart).map(ScreenRow::Screen));
         }
+        // (A double press held on a screen whose row lists another now, or none, opens
+        // nothing when let go. A screen removed under it had the next one picked in its
+        // row, and that opened.)
+        let pressed = pane.list.pending_open_row().map(|row| (row, pane.name_at(row).map(str::to_owned)));
         pane.screens = ours.into_iter().chain(none).collect();
         pane.rows = rows;
+        if let Some((row, was)) = pressed
+            && pane.name_at(row) != was.as_deref()
+        {
+            pane.list.cancel_pending_open();
+        }
         pane.elsewhere = elsewhere;
         pane.total_screens = total_screens;
         pane.running_total = running_total;
@@ -1638,6 +1649,23 @@ impl ArmadaApp {
             ScreensMsg::OpenRow(row) => {
                 if let Some(target) = self.screens_pane.name_at(row).and_then(|id| self.screen_in_scope(id)).map(ScreenTarget::from) {
                     self.open_screen_live(target, false, cx);
+                }
+            }
+            ScreensMsg::Opened(row) => {
+                // (From either list, as the window's size has it, and only for the one row
+                // picked. With none picked or several, Open Screen is dimmed and Return opens
+                // nothing: with none, the kit's Return goes to the row last pressed, and opened
+                // it when it had been ⌃-pressed away. A double press whose row lists another
+                // screen by its release is forgotten as the rows are listed, in
+                // `screens_listed`; the row is checked against the one picked here as well.
+                // The regular list only chose the row, and Agent Screens' own row kept the
+                // sidebar's band.)
+                let alone = {
+                    let picked = &self.screens_pane.list.state().selected;
+                    picked.len() == 1 && picked.contains(&row)
+                };
+                if alone {
+                    self.screens_message(ScreensMsg::OpenRow(row), cx);
                 }
             }
             ScreensMsg::ShowList => {
@@ -2251,7 +2279,7 @@ impl ArmadaApp {
         }))
         .on_select(cx.msg(Msg::Screens(ScreensMsg::Selected)))
         .on_context(cx.msg_with(|(row, at): &(usize, Point<Pixels>)| Msg::Screens(ScreensMsg::Context(*row, *at))));
-        let list = if compact_list { list.on_open(cx.msg_with(|row: &usize| Msg::Screens(ScreensMsg::OpenRow(*row)))) } else { list };
+        let list = list.on_open(cx.msg_with(|row: &usize| Msg::Screens(ScreensMsg::Opened(*row))));
 
         let beside_w = |column: f32| page_w - column - GUTTER;
         // Fill Password…'s sheet in the list's place beside the screen where the list would
@@ -3879,6 +3907,99 @@ mod tests {
         assert!(tree_says(&restored, "Show Screens"));
         assert!(olo_kit::lint::nodes(&restored).iter().any(|n| n.role == "Heading" && n.name.as_deref() == Some("web") && !n.offscreen));
         restored.close();
+    }
+
+    /// Return on a project's screen in the regular list opens it, as in the compact list
+    /// and from its row in the tree: the tree's row takes the sidebar's band from Agent
+    /// Screens' own, the pane shows Live, and the list keeps the keyboard. (Return and a
+    /// double-press there only chose the row, and Agent Screens' own row kept the band.)
+    /// Only the one screen picked opens: not with none picked or two, nor the screen picked
+    /// in place of one removed while its double press was held.
+    #[test]
+    fn return_in_the_regular_list_opens_a_screen_as_its_tree_row_does() {
+        use crate::sidebar_filter::RowKey;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = screens_on_a_host(|_| (true, String::new()));
+        push_tree_screens(&window);
+        // (Agent Screens chosen by its row, then a screen pressed in the page's list: its cell
+        // reads "Shared name (builder · 1280 × 800)", the tree's row "Shared name · 1280 ×
+        // 800 · running · builder".)
+        screen_tree_ask(&window, |app, cx| app.message(Msg::SidePage(MainTab::Screens.index()), cx));
+        let until = Instant::now() + SCREEN_TREE_HANG_GUARD;
+        while !tree_says(&window, "Shared name (builder") {
+            assert!(Instant::now() < until, "Agent Screens never listed the project's screens");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        screen_tree_click(&window, "Shared name (builder", olo_kit::MouseButton::Left, 24.0);
+        // (The tree's banded row, whether Agent Screens' own row is chosen, whether the list
+        // has the keyboard, and the pane's tab.)
+        let here = |window: &WindowHandle<ArmadaApp>| {
+            screen_tree_ask(window, |_, _| ());
+            let page = olo_kit::lint::nodes(window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(olo_kit::words::tr("Agent Screens")) && n.selected == Some(true));
+            screen_tree_ask(window, move |app, cx| {
+                let tab = app.screens_pane.pane.as_ref().map(|p| p.read(cx).shown_tab());
+                (app.banded_side_key(), page, app.screens_pane.main_list().is_focused(cx), tab)
+            })
+        };
+        let (banded, page, keys, _) = here(&window);
+        assert_eq!((banded, page, keys), (None, true, true), "a screen chosen in the regular list");
+        let enter = || screen_tree_ask(&window, |_, cx| cx.headless_key("enter")).recv_timeout(SCREEN_TREE_HANG_GUARD).expect("the display takes Return");
+        let cell_at = |cell: &str| {
+            let nodes = olo_kit::lint::nodes(&window);
+            let n = nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| s.contains(cell))).unwrap_or_else(|| panic!("no node for {cell}"));
+            point(px(n.x + 24.0), px(n.y + n.height / 2.0))
+        };
+        let ctrl_press = |cell: &str| {
+            let at = cell_at(cell);
+            let ctrl = olo_kit::Modifiers { control: true, ..Default::default() };
+            screen_tree_ask(&window, move |_, cx| cx.headless_move(at, None, ctrl)).recv_timeout(SCREEN_TREE_HANG_GUARD).expect("the display moves over the cell");
+            for down in [true, false] {
+                screen_tree_ask(&window, move |_, cx| cx.headless_button_with(at, olo_kit::MouseButton::Left, down, ctrl)).recv_timeout(SCREEN_TREE_HANG_GUARD).expect("the display takes the press");
+            }
+            screen_tree_ask(&window, |app, _| app.screens_pane.list.state().selected.len())
+        };
+        // (Return opens nothing with none picked or two, as Open Screen is dimmed: with none,
+        // the kit's Return goes to the row ⌃-pressed away, and opened it. With the builder's
+        // picked alone again, Return opens it.)
+        let steps = [("Shared name (builder", 0, true), ("Shared name (builder", 1, false), ("Shared name (terminal", 2, true), ("Shared name (terminal", 1, false)];
+        for (cell, wanted, then_return) in steps {
+            assert_eq!(ctrl_press(cell), wanted, "⌃-pressing {cell}");
+            if then_return {
+                enter();
+                let (banded, page, keys, _) = here(&window);
+                assert_eq!((banded, page, keys), (None, true, true), "Return with {wanted} picked");
+            }
+        }
+        enter();
+        assert_eq!(here(&window), (Some(RowKey::Screen("same@a".into())), false, true, Some(Tab::Live)), "Return on it");
+
+        // A double press on the builder's screen, the first row, its second press held while
+        // news removes the screen: the terminal's is picked in its row, and the release opens
+        // nothing, Agent Screens' own row keeping the band. Return then opens the terminal's.
+        // (The release opened the terminal's screen, which the person never pressed.)
+        screen_tree_ask(&window, |app, cx| app.message(Msg::SidePage(MainTab::Screens.index()), cx));
+        assert_eq!(screen_tree_ask(&window, |app, _| app.screens_pane.row_of("same@a")), Some(0), "the builder's screen isn't the first row");
+        let at = cell_at("Shared name (builder");
+        let press = |down: bool, clicks: usize| {
+            screen_tree_ask(&window, move |_, cx| cx.headless_clicks(at, olo_kit::MouseButton::Left, down, olo_kit::Modifiers::default(), clicks)).recv_timeout(SCREEN_TREE_HANG_GUARD).expect("the display takes the press");
+        };
+        screen_tree_ask(&window, move |_, cx| cx.headless_move(at, None, olo_kit::Modifiers::default())).recv_timeout(SCREEN_TREE_HANG_GUARD).expect("the display moves over the cell");
+        press(true, 1);
+        press(false, 1);
+        press(true, 2);
+        screen_tree_ask(&window, |app, cx| {
+            let screens = app.screens.iter().filter(|s| s.screen_id != "same@a").cloned().collect();
+            app.handle(Msg::Push(Box::new(ServerPush::ScreensUpdated(screens))), cx);
+        });
+        let picked = screen_tree_ask(&window, |app, _| (app.screens_pane.row_of("same@t"), app.screens_pane.selected_name()));
+        assert_eq!(picked, (Some(0), Some("same@t".into())), "the terminal's screen isn't picked in the row pressed");
+        press(false, 2);
+        let (banded, page, _, _) = here(&window);
+        assert_eq!((banded, page), (None, true), "let go, with the screen pressed removed");
+        enter();
+        let (banded, page, _, _) = here(&window);
+        assert_eq!((banded, page), (Some(RowKey::Screen("same@t".into())), false), "Return on the screen picked in its place");
+        window.close();
     }
 
     #[test]

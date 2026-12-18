@@ -86,9 +86,14 @@ impl ProjectDialog {
             ProjectAsk::New => "New Project",
             ProjectAsk::Rename { .. } => "Rename Project",
         };
-        // (Its height its least: what it shows sets it.)
-        let opts = WindowOptions::new(title, 480.0, 120.0).dialog().child().fits_content();
-        open_window(opts, move |cx| Self::new(conn, host_label, home, ask, projects, trees, on_done, cx));
+        open_window(Self::options(title).child(), move |cx| Self::new(conn, host_label, home, ask, projects, trees, on_done, cx));
+    }
+
+    /// Its window, `title`'s. Its height its least: what it shows sets it. Fixed: it holds
+    /// fields and words only, so it follows them both ways and is as short again once Make
+    /// the Folder? is answered. (Fitted alone, it grew for the question and stayed grown.)
+    pub(crate) fn options(title: &'static str) -> WindowOptions {
+        WindowOptions { fixed: true, ..WindowOptions::new(title, 480.0, 120.0).dialog().fits_content() }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -368,7 +373,7 @@ mod tests {
         let on_done: OnProject = Arc::new(move |tree_id, _| {
             let _ = made.lock().unwrap().send(tree_id);
         });
-        let opts = WindowOptions::new("New Project", 480.0, 120.0).dialog().fits_content();
+        let opts = ProjectDialog::options("New Project");
         let window = olo_kit::open_window(opts, move |cx| ProjectDialog::new(conn, crate::HostName::Named("build-box".into()), "/home/zoe".into(), ProjectAsk::New, projects, trees, on_done, cx));
         (window, made_rx)
     }
@@ -402,10 +407,12 @@ mod tests {
         });
         let (window, made) = dialog_on(&sock, true, vec![project("site", "Site", 0)]);
         typed(&window, " SITE ", "~/src/site");
-        assert!(comes_to_show(&window, "There’s already a project named “Site” on this host. Choose another name."), "a name taken isn't said under the name");
+        // (The words in the person's language, so the test passes in German too.)
+        let taken = olo_kit::tr!("There’s already a project named “{}” on this host. Choose another name.", "Site");
+        assert!(comes_to_show(&window, &taken), "a name taken isn't said under the name");
         assert!(drained(&asked).is_empty(), "a name taken was asked of the host");
         typed(&window, "Été 2026", "~/src/x");
-        assert!(comes_to_show(&window, "Make Folder"), "a folder that isn't there isn't asked about");
+        assert!(comes_to_show(&window, olo_kit::words::tr("Make Folder")), "a folder that isn't there isn't asked about");
         assert!(made.try_recv().is_err(), "made with no folder");
         window.update(|d, cx| d.message(ProjectMsg::MakeFolder, cx));
         assert_eq!(made.recv_timeout(crate::projects::test_host::WAIT).as_deref(), Ok("été-2026"));
@@ -443,5 +450,36 @@ mod tests {
             manifest.redaction_enabled && manifest.retention_days == defaults.retention_days && manifest.default_stagger_ms == defaults.default_stagger_ms,
             "made without a manifest's defaults: {manifest:?}"
         );
+    }
+
+    /// New Project grows for Make the Folder? and is as short as it was once the question is
+    /// answered Don’t Make It. (Fault: it grew for the question and stayed grown, the room
+    /// the question took left empty under its buttons.)
+    #[test]
+    fn new_project_is_as_short_again_once_its_question_is_answered() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("new-project-size");
+        let sock = dir.join("new.sock");
+        let _asked = serve(&sock, |request| match request {
+            Request::ProjectCreate { .. } => Err(("folder_missing".into(), "There’s no folder ~/src/x on this host.".into())),
+            _ => Ok(ResponseData::Ok),
+        });
+        let (window, _made) = dialog_on(&sock, true, Vec::new());
+        let height = || {
+            olo_kit::lint::settle(&window);
+            crate::projects::test_host::ask(&window, |_, cx| f32::from(cx.viewport_size().height))
+        };
+        let first = height();
+        typed(&window, "Site", "~/src/x");
+        // (The button's name in the person's language, so the test passes in German too.)
+        let make = olo_kit::words::tr("Make Folder");
+        assert!(comes_to_show(&window, make), "a folder that isn't there isn't asked about");
+        let asking = height();
+        assert!(asking > first + 40.0, "asking, the window is {asking} tall; {first} before");
+        window.update(|d, cx| d.message(ProjectMsg::DontMakeFolder, cx));
+        let answered = height();
+        assert!(!crate::projects::test_host::shows(&window, make), "the question stays after Don’t Make It");
+        assert_eq!(answered, first, "the question answered");
+        window.close();
     }
 }
