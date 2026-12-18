@@ -36041,6 +36041,23 @@ since nothing there is replaced, once op has checked that the handle it
 opened is still the one it found, so a file put in its place is left
 alone. Every error writing the output names its path. Errors look like
 op's (`[ERROR] date time message`, exit 1).
+Every answer op prints, whether a value, JSON, an item or a document,
+goes through `put`, which writes the whole answer and flushes it. So a
+short answer with no newline (`read -n`, a one-line `inject`) fails
+where a long one would. A table is written a row at a time once its
+widths are known, through a buffer over the locked stdout, and is
+checked the same way. A full disk gives `[ERROR] … /dev/stdout: No
+space left on device` and exit 1, with no crash report; `-o /dev/fd/1`
+is named as given. When the reader has gone, op ends with 141,
+SIGPIPE's status, and says nothing, as a program whose output was cut
+off does (`Fail::Closed`, returned to `main` so what op holds is
+dropped). `op run`'s masking pump stops at its first failed write and
+closes its end of the command's pipe, so the command meets a closed
+output as it would writing there itself. When the command succeeded,
+or died of the SIGPIPE that closing caused, op ends as its own write
+did: a quiet 141 when the reader has gone, `[ERROR]` and 1 on a full
+disk. A command that failed on its own keeps its status, and a full
+disk is still reported.
 
 *References and variables, as 1Password's pages give them*
 (`apps/op/src/text.rs`). A template's references are `{{ op://… }}`
