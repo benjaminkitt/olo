@@ -16393,7 +16393,7 @@ Show the places a window can go
 Plekken tonen waar een venster heen kan
 
 Show the places the window can go
-Plekken tonen waar het venster heen kan
+Plekken voor het venster tonen
 
 Show the time
 Tijd tonen

@@ -16393,7 +16393,7 @@ Show the places a window can go
 Montrer les emplacements possibles d'une fenêtre
 
 Show the places the window can go
-Afficher les emplacements possibles de la fenêtre
+Montrer où placer la fenêtre
 
 Show the time
 Afficher l'heure

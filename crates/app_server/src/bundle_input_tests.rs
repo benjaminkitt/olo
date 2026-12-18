@@ -1390,3 +1390,19 @@ fn overview_drag_by_caption_moves_only_the_picked_twin() {
         assert_eq!(info.windows.iter().find(|w| w.id == second.id).unwrap().title, title);
     });
 }
+
+#[test]
+fn the_guide_places_a_bundle_without_opening_one_of_its_tabs() {
+    isolated("input_handler::bundle_input_tests::the_guide_places_a_bundle_without_opening_one_of_its_tabs", || {
+        let mut rig = Rig::start();
+        let (_clients, _) = bundle(&mut rig);
+        let front = rig.state.focused_bundle().unwrap();
+        rig.state.press_physical(&[29, 56, 125, 34]);
+        rig.state.snap_tick();
+        assert_eq!(rig.state.snap_info().window, Some(front.id()));
+        rig.state.press_physical(&[30]);
+        assert!(rig.state.snap_info().window.is_none());
+        assert_eq!(rig.state.focused_bundle(), Some(front.clone()));
+        assert!(rig.state.window_infos().iter().any(|w| w.id == front.id() && w.tiled));
+    });
+}

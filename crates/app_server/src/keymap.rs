@@ -587,7 +587,7 @@ impl Keymap {
         }
     }
 
-    fn is_held(&self, keys: &[u32]) -> bool {
+    pub(crate) fn is_held(&self, keys: &[u32]) -> bool {
         keys.iter().any(|k| self.held.contains_key(k))
     }
 

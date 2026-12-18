@@ -1540,7 +1540,10 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 Reply::Overview { overview: self.overview_info() }
             }
-            Request::Snap => Reply::Snap { snap: self.snap_info() },
+            Request::Snap => {
+                self.snap_check_window();
+                Reply::Snap { snap: self.snap_info() }
+            }
             Request::Chord { first } => Reply::Chord { chord: self.chord_info(first.as_deref()) },
             Request::SetSettings { settings } => return self.save_pager_edit(settings, conn),
             Request::Synthetic { events } => {
