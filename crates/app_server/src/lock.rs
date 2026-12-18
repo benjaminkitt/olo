@@ -146,8 +146,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.lock.locked = true;
         self.saver_locking();
         self.swipe_interrupted();
-        // A group of shortcuts waiting for its second key: let go of, so
-        // the first key typed into the password box starts nothing.
+        // Cancel any two-key shortcut group waiting for its second key so the
+        // first key typed into the password box starts nothing, and clear any
+        // window-owned group whose first key was forwarded to it.
         self.chord_let_go();
         // A held letter's accents put away, and the keys they took let
         // go of (`accents`).

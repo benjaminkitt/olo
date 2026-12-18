@@ -620,6 +620,11 @@ impl KeyboardLayer {
 // Bind the private lock protocol on a socket pair. Exercise the keyboard
 // before the locker draws its first buffer, then unlock through the protocol.
 pub(super) fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&mut Rig)) {
+    lock_cycle_last(rig, start, locked, |_| {});
+}
+
+/// `lock_cycle`, with `last` the last input before the unlock.
+pub(super) fn lock_cycle_last(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&mut Rig), last: impl FnOnce(&mut Rig)) {
     let (server, peer) = UnixStream::pair().unwrap();
     let locker = rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
     rig.state.lock.use_test_locker(locker.id());
@@ -645,6 +650,7 @@ pub(super) fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: im
     }
     Window::roundtrip(rig, &connection, &mut queue, &mut client);
     assert_eq!(client.keys, [31, 31, 106, 106, 28, 28], "the locker missed a press or release");
+    last(rig);
     lock.unlock_and_destroy();
     Window::roundtrip(rig, &connection, &mut queue, &mut client);
     assert!(!rig.state.lock.locked());
@@ -847,7 +853,7 @@ fn screen_lock_cancels_an_overview_drag_before_release() {
                 state.lock_screen();
             },
             |r| {
-                r.state.pointer_button(BTN_LEFT, super::wl_pointer::ButtonState::Released, InputTime::now());
+                r.state.pointer_button(super::SYNTHETIC_DEVICE, BTN_LEFT, super::wl_pointer::ButtonState::Released, InputTime::now());
                 assert_eq!(r.state.workspace_of(&window), 0);
                 assert_eq!(r.state.display_of(&window).as_ref(), Some(&r.panels[0]));
             },

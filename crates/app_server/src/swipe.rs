@@ -452,6 +452,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.stop_glide();
         // (A held letter's accents go: what they're over may move.)
         self.accents_dismiss();
+        // Dismiss the placement guide at once, as for a press: a swipe begun on
+        // the touchpad ends it, whether or not the swipe is decided yet.
+        self.snap_put_away();
         if self.swipe.is_some() {
             self.call_off_swipe(time);
         }

@@ -210,6 +210,10 @@ pub struct Options {
     /// while the focused window inhibits shortcuts. Their keys then reach
     /// whoever has the keyboard, as if they weren't bound.
     pub commands: bool,
+    /// Whether a two-key shortcut group may begin. False at the lock screen,
+    /// where app_server runs none of its shortcuts: a group's first key is
+    /// still taken there and begins nothing.
+    pub groups: bool,
 }
 
 impl From<&olo_protocol::KeyboardSettings> for Options {
@@ -222,6 +226,7 @@ impl From<&olo_protocol::KeyboardSettings> for Options {
             hints: k.hints,
             double_press: Duration::from_millis(k.double_press_ms.clamp(100, 1000) as u64),
             commands: true,
+            groups: true,
         }
     }
 }
@@ -847,10 +852,13 @@ impl Keymap {
             }
         }
         // The first chord of a group (one of app_server's, or of the
-        // focused app's commands): it waits for its second.
+        // focused app's commands): it waits for its second. (Under the
+        // lock it begins nothing: nothing there would end it.)
         if self.bindings.iter().filter(|b| live(b)).any(|(k, _)| k.then.is_some() && k.first == chord) || (!second && self.app_chords.iter().any(|(k, _)| k.first == chord)) {
-            self.pending = Some((chord, now));
-            out.push(Out::Action(Action::ChordBegun(chord)));
+            if opts.groups {
+                self.pending = Some((chord, now));
+                out.push(Out::Action(Action::ChordBegun(chord)));
+            }
             self.held.insert(key, h);
             return;
         }
@@ -914,7 +922,7 @@ impl Keymap {
             self.held.insert(key, h);
             return;
         }
-        if !second && self.local_prefixes.contains_key(&chord) {
+        if !second && opts.groups && self.local_prefixes.contains_key(&chord) {
             self.forwarded = Some((chord, now));
         }
         if self.cmd_keys > 0 {
@@ -1059,7 +1067,8 @@ mod tests {
 
     use olo_protocol::shortcuts::{KeyboardProfile, Platform};
 
-    const OPTS: Options = Options { command: CommandKey::Command, caps_lock_control: true, frame_tabs: false, palette_on_tap: true, hints: true, double_press: Duration::from_millis(400), commands: true };
+    const OPTS: Options =
+        Options { command: CommandKey::Command, caps_lock_control: true, frame_tabs: false, palette_on_tap: true, hints: true, double_press: Duration::from_millis(400), commands: true, groups: true };
     const C: u32 = 46;
     const MINUS: u32 = 12;
     const F9: u32 = 67;
@@ -1971,7 +1980,16 @@ mod tests {
     #[test]
     fn disabled_passes_through() {
         let mut k = Keymap::default();
-        let off = Options { command: CommandKey::Control, caps_lock_control: false, frame_tabs: false, palette_on_tap: false, commands: true, hints: false, double_press: Duration::from_millis(400) };
+        let off = Options {
+            command: CommandKey::Control,
+            caps_lock_control: false,
+            frame_tabs: false,
+            palette_on_tap: false,
+            commands: true,
+            groups: true,
+            hints: false,
+            double_press: Duration::from_millis(400),
+        };
         let t = Instant::now();
         assert_eq!(k.feed(LEFTMETA, true, t, off, Focus::Olo), [Key(LEFTMETA, true)]);
         assert_eq!(k.feed(TAB, true, t, off, Focus::Olo), [Key(TAB, true)]);

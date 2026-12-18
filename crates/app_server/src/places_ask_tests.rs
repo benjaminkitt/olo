@@ -8,15 +8,15 @@
 //! else that waits for the next key: what begins to wait with the guide
 //! up puts the guide away.
 use olo_protocol::{Reply, Request, SyntheticEvent as Input, Tile, TouchPhase};
-use smithay::backend::input::{TabletToolCapabilities, TabletToolDescriptor, TabletToolType};
+use smithay::backend::input::{DeviceCapability, TabletToolCapabilities, TabletToolDescriptor, TabletToolType};
 
 use super::{
     program_key_tests::gone,
-    touch_input_tests::{KeyboardLayer, Window, lock_cycle},
+    touch_input_tests::{KeyboardLayer, Window, lock_cycle, lock_cycle_last},
 };
 use crate::{
     focus::KeyboardFocusTarget,
-    input_thread::{Abs, Dev, Ev, Tablet, Threaded, test_tablet_device},
+    input_thread::{Abs, Button, Dev, Ev, Tablet, Threaded, test_device},
     power::PALETTE_LAYER,
     shell::{WindowElement, snap::NoGuide},
     test_panels::{HEIGHT, Rig, WIDTH, isolated},
@@ -28,6 +28,7 @@ const H: u32 = 35;
 const R: u32 = 19;
 const U: u32 = 22;
 const Y: u32 = 21;
+const Z: u32 = 44;
 const TAB: u32 = 15;
 const RETURN: u32 = 28;
 const CTRL: u32 = 29;
@@ -121,7 +122,7 @@ fn held_refuses(mut desk: Desk, hold: impl FnOnce(&mut Desk), let_go: impl FnOnc
 /// Two tablets of one model. Their pens have no serial number, so the
 /// two pens read alike and only the tablet tells them apart.
 fn tablets() -> [Dev; 2] {
-    [test_tablet_device(3, "tablet-a"), test_tablet_device(4, "tablet-b")]
+    [test_device(3, "tablet-a", DeviceCapability::TabletTool), test_device(4, "tablet-b", DeviceCapability::TabletTool)]
 }
 
 /// The pen of `tablet`, its tip down or lifted.
@@ -130,6 +131,11 @@ fn pen(tablet: &Dev, down: bool) -> Ev<Tablet> {
     let tool = TabletToolDescriptor { tool_type: TabletToolType::Pen, hardware_serial: 0, hardware_id_wacom: 0, capabilities: TabletToolCapabilities::empty() };
     let tip = Tablet { tool, at, dx: 0.0, dy: 0.0, axes: [(0.0, false); 6], wheel: (0.0, 0, false), near: true, down, button: (0, 0, false) };
     Ev { time: 1000, device: tablet.clone(), data: tip }
+}
+
+/// `mouse`'s left button pressed or let go.
+fn click(mouse: &Dev, pressed: bool) -> Ev<Button> {
+    Ev { time: 1000, device: mouse.clone(), data: Button { code: BTN_LEFT, pressed } }
 }
 
 /// A shortcut of two keys that belongs to the desktop: Control, Option
@@ -281,21 +287,34 @@ fn a_press_holding_the_pointer_refuses_the_request_and_brings_nothing_forward() 
 /// A menu's hold of the pointer is no press, but a button held down on
 /// the menu is one. Before, the request put Amber's menu away under the
 /// press and brought Blue forward.
+///
+/// A button is held by the device that pressed it, so a second pointer
+/// pressing and letting go of the same button leaves the first device's
+/// press held. Before, its release let the mouse's press go too.
 #[test]
 fn a_button_held_on_a_menu_refuses_the_request() {
     isolated("input_handler::places_ask_tests::a_button_held_on_a_menu_refuses_the_request", || {
         let mut desk = Desk::new();
         let (amber, blue) = (desk.amber.clone(), desk.blue.clone());
+        let mouse = test_device(5, "mouse", DeviceCapability::Pointer);
         let menu = desk.amber_app.open_menu(&mut desk.rig);
         assert!(desk.rig.state.synthetic_input(Input::Move { x: f64::from(WIDTH / 2), y: f64::from(HEIGHT / 2) }));
-        assert!(desk.rig.state.synthetic_input(Input::Button { button: BTN_LEFT, pressed: true }));
+        desk.rig.state.on_pointer_button::<Threaded>(click(&mouse, true));
         assert!(desk.rig.state.menu_holds_pointer(), "the press ended the menu's hold of the pointer");
         let reply = desk.ask(&blue);
         assert!(refused(&reply, NoGuide::Held, &blue), "{reply:?}");
         let keyboard = desk.rig.state.seat.get_keyboard().unwrap().current_focus();
         assert!(desk.guide().is_none() && matches!(keyboard, Some(KeyboardFocusTarget::Popup(_))) && desk.in_front() == amber.id(), "the refused request put the menu away: {keyboard:?}");
 
+        // A second pointer presses the same button and lets it go.
+        assert!(desk.rig.state.synthetic_input(Input::Button { button: BTN_LEFT, pressed: true }));
         assert!(desk.rig.state.synthetic_input(Input::Button { button: BTN_LEFT, pressed: false }));
+        let reply = desk.ask(&blue);
+        assert!(refused(&reply, NoGuide::Held, &blue), "the other pointer's release let the mouse's press go: {reply:?}");
+        let keyboard = desk.rig.state.seat.get_keyboard().unwrap().current_focus();
+        assert!(desk.guide().is_none() && matches!(keyboard, Some(KeyboardFocusTarget::Popup(_))) && desk.in_front() == amber.id(), "the menu went under the mouse's press: {keyboard:?}");
+
+        desk.rig.state.on_pointer_button::<Threaded>(click(&mouse, false));
         assert_eq!(desk.ask(&blue), Reply::Ok);
         assert_eq!((desk.guide(), desk.in_front()), (Some(blue.id()), blue.id()));
         desk.amber_app.close_menu(&mut desk.rig, menu);
@@ -343,11 +362,32 @@ fn a_window_pressed_in_the_overview_refuses_the_request() {
 
 /// Three fingers on the touchpad hold a swipe that is app_server's until
 /// they lift: a workspace or the Overview follows them.
+///
+/// In the other order, fingers beginning a swipe on the touchpad with
+/// the guide up dismiss it at once, as a press does, before the swipe is
+/// decided. A typed letter then reaches the window, and a request even
+/// for the guide's own window is refused while the swipe goes on.
+/// Before, the guide stayed while the swipe was being decided, and A
+/// placed Amber under the fingers.
 #[test]
 fn fingers_swiping_on_the_touchpad_refuse_the_request() {
     isolated("input_handler::places_ask_tests::fingers_swiping_on_the_touchpad_refuse_the_request", || {
         let begin = |desk: &mut Desk| assert!(desk.rig.state.synthetic_input(Input::SwipeBegin { fingers: 3 }));
-        held_refuses(Desk::new(), begin, |desk| assert!(desk.rig.state.synthetic_input(Input::SwipeEnd { cancelled: true, ms: None })));
+        let end = |desk: &mut Desk| assert!(desk.rig.state.synthetic_input(Input::SwipeEnd { cancelled: true, ms: None }));
+        let mut desk = Desk::new();
+        let amber = desk.amber.clone();
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+        begin(&mut desk);
+        assert!(desk.guide().is_none(), "the guide stayed as the swipe began");
+        desk.amber_app.take_keys(&mut desk.rig);
+        tap(&mut desk.rig, A);
+        assert!(!desk.in_left_half(&amber) && desk.amber_app.take_keys(&mut desk.rig).contains(&A), "A is typed into Amber again");
+        let reply = desk.ask(&amber);
+        assert!(refused(&reply, NoGuide::Held, &amber) && desk.guide().is_none(), "asked for its own window during the swipe: {reply:?}");
+        end(&mut desk);
+        assert!(desk.guide().is_none(), "the swipe called off brought the guide back");
+
+        held_refuses(desk, begin, end);
     });
 }
 
@@ -545,6 +585,50 @@ fn the_lock_holds_the_guide_off() {
         );
         assert_eq!(desk.ask(&amber), Reply::Ok);
         assert_eq!(desk.guide(), Some(amber.id()));
+    });
+}
+
+/// No shortcut of two keys begins under the lock, where app_server runs
+/// none of its shortcuts and nothing would end the group: its first key
+/// is taken there and begins nothing. One begun before the lock ends as
+/// the lock comes up.
+///
+/// Before, the first key of the built-in Control+Option+Command+Z group,
+/// typed last at the lock screen, waited through the unlock with no
+/// timer. A key within five seconds of it finished the group: Z here was
+/// taken as the group's second key (Zoom) and never reached Amber, and
+/// any other key was swallowed. A request was refused as Waiting until a
+/// key came.
+#[test]
+fn a_shortcut_of_two_keys_begins_nothing_under_the_lock() {
+    isolated("input_handler::places_ask_tests::a_shortcut_of_two_keys_begins_nothing_under_the_lock", || {
+        let mut desk = Desk::new();
+        let amber = desk.amber.clone();
+        let first = [CTRL, ALT, COMMAND, Z];
+        let typed_last = |rig: &mut Rig| rig.state.press_physical(&first);
+
+        // The group's first key typed last at the lock screen, then the
+        // next key typed into Amber.
+        lock_cycle_last(&mut desk.rig, |_| {}, |_| {}, typed_last);
+        assert!(!desk.rig.state.keymap.group_waits(std::time::Instant::now()), "the group begun at the lock screen outlived it");
+        desk.amber_app.take_keys(&mut desk.rig);
+        tap(&mut desk.rig, Z);
+        assert_eq!(desk.amber_app.take_keys(&mut desk.rig), [Z, Z], "Z finished a group begun at the lock screen");
+
+        // Then a request for the guide.
+        lock_cycle_last(&mut desk.rig, |_| {}, |_| {}, typed_last);
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+        assert_eq!(desk.guide(), Some(amber.id()));
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+
+        // The group begun before the lock.
+        desk.rig.state.press_physical(&first);
+        assert!(desk.rig.state.keymap.chord_waiting().is_some());
+        lock_cycle(&mut desk.rig, |_| {}, |rig| assert!(!rig.state.keymap.group_waits(std::time::Instant::now()), "the group waited under the lock"));
+        desk.amber_app.take_keys(&mut desk.rig);
+        tap(&mut desk.rig, Z);
+        assert_eq!(desk.amber_app.take_keys(&mut desk.rig), [Z, Z], "Z finished a group begun before the lock");
+        assert_eq!(desk.ask(&amber), Reply::Ok);
     });
 }
 

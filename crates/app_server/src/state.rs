@@ -323,8 +323,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Idle, caffeinated mode, brightness (see `power`).
     pub power: crate::power::Power,
     pub saver: crate::saver::Saver,
-    /// Buttons still down, including presses taken by Overview or Twitcher.
-    pub(crate) corner_buttons: Vec<u32>,
+    /// Buttons still down, each with the device that pressed it, including
+    /// presses taken by Overview or Twitcher (`pointer_button`).
+    pub(crate) corner_buttons: Vec<(String, u32)>,
     /// The lock screen (see `lock`).
     pub lock: crate::lock::Lock,
     /// Approving requests without asking, for a while (see `approve`).

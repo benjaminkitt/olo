@@ -200,7 +200,7 @@ fn click(rig: &mut Rig, pos: smithay::utils::Point<f64, smithay::utils::Logical>
     use super::{InputTime, wl_pointer::ButtonState};
     rig.state.warp_pointer(pos);
     for phase in [ButtonState::Pressed, ButtonState::Released] {
-        rig.state.pointer_button(0x110, phase, InputTime::now());
+        rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, phase, InputTime::now());
     }
     rig.step();
 }
@@ -756,7 +756,7 @@ fn only_the_panels_own_scroll_press_keeps_the_previous_picture() {
                     rig.step();
                 }
             }
-            rig.state.pointer_button(button, ButtonState::Pressed, InputTime::now());
+            rig.state.pointer_button(super::SYNTHETIC_DEVICE, button, ButtonState::Pressed, InputTime::now());
             assert!(!face().ready());
             assert!(face().body().is_some());
             rig.state.tick();
@@ -767,7 +767,7 @@ fn only_the_panels_own_scroll_press_keeps_the_previous_picture() {
             } else {
                 assert!(face().body().is_none(), "an unrelated grab kept the panel");
             }
-            rig.state.pointer_button(button, ButtonState::Released, InputTime::now());
+            rig.state.pointer_button(super::SYNTHETIC_DEVICE, button, ButtonState::Released, InputTime::now());
             drop(painting);
         }
     });
@@ -789,9 +789,9 @@ fn shift_click_checks_a_range_and_return_gives_the_last_window_focus() {
         let (last, row, _) = face.layout().rows[1];
         rig.state.warp_pointer((at + smithay::utils::Point::from((row.x + row.w / 2, row.y + row.h / 2))).to_f64());
         rig.state.physical_key(42, true, InputTime::now());
-        rig.state.pointer_button(0x110, ButtonState::Pressed, InputTime::now());
+        rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Pressed, InputTime::now());
         rig.state.physical_key(42, false, InputTime::now());
-        rig.state.pointer_button(0x110, ButtonState::Released, InputTime::now());
+        rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Released, InputTime::now());
         rig.step();
         assert!(rig.state.focused_bundle().is_some(), "the click opened a window instead of checking the range");
         rig.state.press_physical(&[28]);
@@ -1068,7 +1068,7 @@ fn dragging_the_bundle_tab_moves_the_frame_and_escape_puts_it_back() {
             let from = rig.state.space.element_location(&front).unwrap();
             let press = from + Point::from((12, 8));
             rig.state.warp_pointer(press.to_f64());
-            rig.state.pointer_button(0x110, ButtonState::Pressed, InputTime::now());
+            rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Pressed, InputTime::now());
             rig.step();
             rig.state.warp_pointer((press + delta).to_f64());
             rig.step();
@@ -1076,7 +1076,7 @@ fn dragging_the_bundle_tab_moves_the_frame_and_escape_puts_it_back() {
             if cancel {
                 rig.state.press_physical(&[1]);
             }
-            rig.state.pointer_button(0x110, ButtonState::Released, InputTime::now());
+            rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Released, InputTime::now());
             rig.step();
             rig.state.glide_finish(&front);
             rig.state.sync_groups();
@@ -1147,13 +1147,13 @@ fn drag_first_row(rig: &mut Rig, to: (i32, i32), before_release: impl FnOnce(&mu
     }
     let (id, row, _) = face.layout().rows[0];
     rig.state.warp_pointer((at + Point::from((row.x + row.w / 2, row.y + row.h / 2))).to_f64());
-    rig.state.pointer_button(0x110, ButtonState::Pressed, InputTime::now());
+    rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Pressed, InputTime::now());
     rig.step();
     rig.state.warp_pointer(Point::from(to).to_f64());
     rig.step();
     assert!(rig.state.bundles.of(id).unwrap().contains(id), "preview removed the tab before release");
     before_release(rig);
-    rig.state.pointer_button(0x110, ButtonState::Released, InputTime::now());
+    rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Released, InputTime::now());
     rig.step();
     rig.state.sync_groups();
     rig.state.sync_bundles(&rig.state.window_infos(), true);
@@ -1223,14 +1223,14 @@ fn command_drag(rig: &mut Rig, window: &crate::shell::WindowElement, to: (i32, i
     rig.state.warp_pointer(from.to_f64());
     let _ = rig.state.physical_key(125, true, InputTime::now());
     assert!(rig.state.command_held());
-    rig.state.pointer_button(0x110, ButtonState::Pressed, InputTime::now());
+    rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Pressed, InputTime::now());
     rig.step();
     rig.state.warp_pointer(Point::from(to).to_f64());
     rig.step();
     if cancel {
         rig.state.press_physical(&[1]);
     }
-    rig.state.pointer_button(0x110, ButtonState::Released, InputTime::now());
+    rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Released, InputTime::now());
     let _ = rig.state.physical_key(125, false, InputTime::now());
     rig.step();
     rig.state.sync_groups();

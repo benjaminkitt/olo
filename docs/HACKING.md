@@ -13772,11 +13772,14 @@ group, pressed alone or with the first's modifiers still held
 V), or lets go of it (Escape, any key that's none of its own), and
 reaches no program either way (`ChordEnded`, then the shortcut). Left
 waiting, it's let go of after `CHORD_WAIT` (5 s), and by a press of the
-pointer. A key costs the keymap what it did (0.13 to 0.25 µs down and
-up, release, before and after: `what_a_key_costs`), and nothing ticks
-while a group waits (release, 2560×1600 at 2×: app_server 0.0% of a
-core and its two wakeups a second at rest, as before; the panel's
-program 0.0%).
+pointer. No group begins at the lock screen, where app_server runs none
+of its shortcuts: a group's first chord is taken there and begins
+nothing (`Options::groups`). A group waiting when the screen locks is
+cancelled (`cover_screen`). A key costs the keymap what it did (0.13 to
+0.25 µs down and up, release, before and after: `what_a_key_costs`), and
+nothing ticks while a group waits (release, 2560×1600 at 2×: app_server
+0.0% of a core and its two wakeups a second at rest, as before; the
+panel's program 0.0%).
 
 **What's shown while it waits**: `olo-palette --chord FIRST OUTPUT`,
 started once a group has waited `CHORD_SHOW_AFTER` (350 ms: keys typed
@@ -14140,31 +14143,37 @@ key. That rule holds in both orders.
 
 A request is refused, with nothing brought forward and nothing put away,
 in two kinds of case. In the first, something is held down
-(`press_held`): any button (a menu's hold of the pointer is no press,
-but a button held on the menu is one), a window or a tab being dragged, a
-finger on the touch screen (one that has not moved yet holds no device,
-and counts), a pen's tip (known by its tablet and the pen, since two pens
-with no serial number read alike), a window pressed in the Overview, or a
-swipe on the touchpad that app_server holds. In the second, something
-keeps the keys: the screen saver or sleeping displays (the next key
-wakes the screen), the app switcher, Preferences recording a shortcut, a
-shortcut of two keys waiting for its second (`Keymap::group_waits`), a
-menu of the window's own, or a layer that keeps the keyboard while it
-shows (`keyboard_layer`: the Palette, the emoji picker, a screenshot's
-selection). app_server gives every key to such a layer, so a window
-brought forward under it would lose the keyboard at the next key, and its
-guide with it. An agent therefore never takes the keyboard from a field
-a person is typing in.
+(`press_held`): any button, tracked by the device that pressed it so one
+pointer's release leaves another's press held (a menu's hold of the
+pointer is no press, but a button held on the menu is one), a window or
+a tab being dragged, a finger on the touch screen (one that has not
+moved yet holds no device, and counts), a pen's tip (known by its tablet
+and the pen, since two pens with no serial number read alike), a window
+pressed in the Overview, or a swipe on the touchpad that app_server
+holds. In the second, something keeps the keys: the screen saver or
+sleeping displays (the next key wakes the screen), the app switcher,
+Preferences recording a shortcut, a shortcut of two keys waiting for its
+second (`Keymap::group_waits`), a menu of the window's own, or a layer
+that keeps the keyboard while it shows (`keyboard_layer`: the Palette,
+the emoji picker, a screenshot's selection). app_server gives every key
+to such a layer, so a window brought forward under it would lose the
+keyboard at the next key, and its guide with it. An agent therefore
+never takes the keyboard from a field a person is typing in.
 
 In the other order, each of those puts the guide away as it begins with
-the guide up: the screen saver starting and the displays falling asleep,
-the app switcher opening, a recording starting (`record_shortcut`), a
-shortcut of two keys taking its first (`chord_begun`), and a layer or a
-menu taking the keyboard (`snap_focus`). A shortcut of two keys that the
-focused window keeps for itself (Armada's Command+D, then H) counts in
-both orders by what app_server knows of it: the first key that it passed
-on to the window (`Keymap::passed_on_first`). The window's own wait for
-the second key is the window's, and app_server cannot end it.
+the guide up. A button press, a finger on the touch screen, a pen's tip,
+and fingers beginning a swipe on the touchpad (before the swipe is
+decided) put it away at once. Fingers that rest on the touchpad without
+moving make a hold, which leaves the guide up, as moving the mouse does.
+Among things that keep the keyboard, the guide goes with the screen
+saver starting, the displays falling asleep, the app switcher opening, a
+recording starting (`record_shortcut`), a shortcut of two keys taking
+its first (`chord_begun`), and a layer or a menu taking the keyboard
+(`snap_focus`). A shortcut of two keys that the focused window keeps for
+itself (Armada's Command+D, then H) counts in both orders by what
+app_server knows of it: the first key that it passed on to the window
+(`Keymap::passed_on_first`). The window's own wait for the second key is
+the window's, and app_server cannot end it.
 
 The Palette asks once its layer has gone. It closes its window with
 `cx.close_window_seen()`, and its worker waits for that answer before it

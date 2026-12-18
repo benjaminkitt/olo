@@ -45,6 +45,15 @@ use smithay::output::Output;
 use tracing::{debug, error, info, warn};
 
 use crate::state::Backend;
+
+/// The device name for synthetic button presses (`Request::Synthetic`
+/// and tests). A synthetic release ends only a synthetic press, never a
+/// person's (`corner_buttons`).
+pub(crate) const SYNTHETIC_DEVICE: &str = "synthetic";
+
+/// The device name for a press from the finger acting as the pointer on
+/// the touch screen. There is one such finger at a time (`touch_pointer`).
+pub(crate) const TOUCH_POINTER_DEVICE: &str = "touch pointer";
 #[cfg(feature = "udev")]
 use smithay::{
     backend::{
@@ -304,6 +313,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         let mut opts = crate::keymap::Options::from(&self.settings.keyboard);
         opts.commands = !self.commands.is_empty() && self.commands_live();
+        opts.groups = !self.lock.locked();
         let focused = self.focused_window();
         opts.frame_tabs = self.bundles.active() && (focused.as_ref().is_some_and(|w| w.has_bundle()) || self.focused_bundle().is_some());
         // A key for the window with the keyboard (typed, or a shortcut):
@@ -1110,22 +1120,25 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     fn on_pointer_button<B: InputBackend>(&mut self, evt: B::PointerButtonEvent) {
-        self.pointer_button(evt.button_code(), wl_pointer::ButtonState::from(evt.state()), evt.time());
+        self.pointer_button(&evt.device().id(), evt.button_code(), wl_pointer::ButtonState::from(evt.state()), evt.time());
     }
 
-    /// A pointer button pressed or let go: a mouse's, a touchpad's, or a
-    /// finger on the touch screen being the pointer.
-    fn pointer_button(&mut self, button: u32, state: wl_pointer::ButtonState, time: InputTime) {
+    /// A pointer button pressed or released by `device`: a mouse or touchpad
+    /// id, `SYNTHETIC_DEVICE` for synthetic input, or `TOUCH_POINTER_DEVICE`
+    /// for a finger acting as the pointer on the touch screen.
+    fn pointer_button(&mut self, device: &str, button: u32, state: wl_pointer::ButtonState, time: InputTime) {
         self.stop_glide();
         // Escape can end a grab before the physical release. Overview and
-        // Twitcher can take either event before it reaches the seat.
+        // Twitcher can take either event before it reaches the seat. A
+        // release lets go of its own device's press only: two pointers
+        // can hold the same button.
         if state == wl_pointer::ButtonState::Pressed {
-            if !self.corner_buttons.contains(&button) {
-                self.corner_buttons.push(button);
+            if !self.corner_buttons.iter().any(|(by, held)| by == device && *held == button) {
+                self.corner_buttons.push((device.to_owned(), button));
             }
             self.chord_let_go();
         } else {
-            self.corner_buttons.retain(|&held| held != button);
+            self.corner_buttons.retain(|(by, held)| !(by == device && *held == button));
         }
         let serial = SCOUNTER.next_serial();
         // (A workspace sliding or the Overview held by a swipe goes back as
@@ -1766,7 +1779,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             if tp.scroll.is_none() && !tp.lifting {
                 self.touch_screens.begin(source, raw, touch_slot, output, Route::Pointer);
                 if tp.pressed {
-                    self.pointer_button(BTN_LEFT, wl_pointer::ButtonState::Released, time);
+                    self.pointer_button(TOUCH_POINTER_DEVICE, BTN_LEFT, wl_pointer::ButtonState::Released, time);
                     tp.pressed = false;
                 }
                 tp.scroll = Some([(tp.slot, tp.at), (slot, touch_location)]);
@@ -1846,10 +1859,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             if tp.slot == id {
                 if !tp.pressed && tap {
-                    self.pointer_button(BTN_LEFT, wl_pointer::ButtonState::Pressed, time);
+                    self.pointer_button(TOUCH_POINTER_DEVICE, BTN_LEFT, wl_pointer::ButtonState::Pressed, time);
                 }
                 if tp.pressed || tap {
-                    self.pointer_button(BTN_LEFT, wl_pointer::ButtonState::Released, time);
+                    self.pointer_button(TOUCH_POINTER_DEVICE, BTN_LEFT, wl_pointer::ButtonState::Released, time);
                 }
                 self.touch_pointer = None;
             }
@@ -1947,7 +1960,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         tp.pressed = true;
                         self.touch_pointer = Some(tp);
                         self.touch_pointer_to(tp.down_at, time);
-                        self.pointer_button(BTN_LEFT, wl_pointer::ButtonState::Pressed, time);
+                        self.pointer_button(TOUCH_POINTER_DEVICE, BTN_LEFT, wl_pointer::ButtonState::Pressed, time);
                     }
                     self.touch_pointer = Some(tp);
                     self.touch_pointer_to(touch_location, time);
@@ -2027,7 +2040,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         });
         if pointer && let Some(tp) = self.touch_pointer.take() {
             if tp.pressed {
-                self.pointer_button(BTN_LEFT, wl_pointer::ButtonState::Released, time);
+                self.pointer_button(TOUCH_POINTER_DEVICE, BTN_LEFT, wl_pointer::ButtonState::Released, time);
             }
             if !tp.lifting {
                 self.end_touch_gesture(tp.two, time, true);
@@ -2102,6 +2115,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     fn on_device_removed<B: InputBackend>(&mut self, device: B::Device) {
         self.apple_rows.remove(|| device.id());
+        // (A button it held down lifts no more: the device has gone.)
+        let gone = device.id();
+        self.corner_buttons.retain(|(by, _)| *by != gone);
         for sent in self.asus_rows.remove(|| device.id()) {
             self.keymap.command_used();
             let _ = self.physical_key(sent, false, InputTime::now());
@@ -2111,7 +2127,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
             tablet_seat.remove_tablet(&TabletDescriptor::from(&device));
             // (A pen down on it lifts no more: its tablet has gone.)
-            let gone = device.id();
             self.pens_down.retain(|(tablet, _)| *tablet != gone);
 
             // If there are no tablets in seat we can remove all tools
@@ -2425,7 +2440,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             S::Button { button, pressed } => {
                 let state = if pressed { wl_pointer::ButtonState::Pressed } else { wl_pointer::ButtonState::Released };
-                self.pointer_button(button, state, time);
+                self.pointer_button(SYNTHETIC_DEVICE, button, state, time);
             }
             // (A synthetic power key: a headless session's, for tests,
             // which never restarts the computer; the session's is dropped.)
