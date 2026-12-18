@@ -129,6 +129,10 @@ impl VaultStore {
                 tree TEXT NOT NULL, item TEXT NOT NULL, grant_json TEXT NOT NULL, question TEXT, PRIMARY KEY (tree, item)
             );
             CREATE TABLE IF NOT EXISTS release_ssh (fingerprint TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS item_policy (
+                tree TEXT NOT NULL, id TEXT NOT NULL, key_use TEXT NOT NULL, tags TEXT NOT NULL,
+                ask INTEGER, share TEXT NOT NULL, share_seen INTEGER NOT NULL, PRIMARY KEY (tree, id)
+            );
             CREATE TABLE IF NOT EXISTS moves (snapshot BLOB PRIMARY KEY, receipt TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS moved_rows (origin BLOB PRIMARY KEY);
             CREATE INDEX IF NOT EXISTS items_expiring
@@ -140,6 +144,7 @@ impl VaultStore {
         File::open(dir)?.sync_all()?;
         let store = Self { db: Mutex::new(db), crypto };
         store.migrate_key_use()?;
+        store.keep_policy()?;
         Ok(store)
     }
 
@@ -199,6 +204,7 @@ impl VaultStore {
             Self::forget_signer(&tx, tree, id)?;
             tx.execute("DELETE FROM release_keys WHERE tree = ?1 AND item = ?2", [tree, id])?;
             tx.execute("DELETE FROM items WHERE tree = ?1 AND id = ?2", [tree, id])?;
+            tx.execute("DELETE FROM item_policy WHERE tree = ?1 AND id = ?2", [tree, id])?;
         }
         tx.commit()?;
         Ok(())
@@ -252,10 +258,14 @@ impl VaultStore {
         if summary.share.allows(at) {
             return Err(VaultError::Invalid("Stop sharing the item before reserving it for releases."));
         }
-        if let Some(existing) = Self::role(&tx, tree, item)?
-            && existing != role.name()
-        {
-            return Err(VaultError::Invalid("The key already has a different release role."));
+        match Self::role(&tx, tree, item)?.as_deref() {
+            // (An inactive key's marker gives way to the reservation, as a change of
+            // Key Use to signing removes it. A role this release doesn't know stays.)
+            Some(INACTIVE) => {
+                tx.execute("DELETE FROM release_keys WHERE tree = ?1 AND item = ?2", [tree, item])?;
+            }
+            Some(existing) if existing != role.name() => return Err(VaultError::Invalid("The key already has a different release role.")),
+            _ => {}
         }
         let ssh = Self::reserve_key(&tx, tree, item, &fields, role, &access.reported_actor)?;
         if summary.key_use != Some(VaultKeyUse::Signing(role)) {
@@ -443,11 +453,42 @@ pub struct VaultAccess {
 
 fn save_summary(db: &Connection, item: &VaultItemSummary) -> Result<(), VaultError> {
     db.execute("UPDATE items SET summary = ?1 WHERE tree = ?2 AND id = ?3", params![serde_json::to_string(item)?, item.tree_id, item.item_id])?;
-    Ok(())
+    save_policy(db, item)
 }
 
 fn insert(db: &Connection, item: &VaultItemSummary, creator: Option<&str>, sealed: &[u8]) -> Result<(), VaultError> {
     db.execute("INSERT INTO items (tree, id, summary, creator, sealed) VALUES (?1, ?2, ?3, ?4, ?5)", params![item.tree_id, item.item_id, serde_json::to_string(item)?, creator, sealed])?;
+    save_policy(db, item)
+}
+
+/// The role of the `release_keys` row that marks an item's key Inactive. A v2026.12.17
+/// service refuses SSH for any item with a row there, whatever its role, and its summary
+/// has no Key Use, so this row is what keeps an inactive key out of SSH while such a
+/// service runs. It names no release role, so nothing signs with it.
+const INACTIVE: &str = "inactive";
+
+/// The release role a `release_keys` row names, as `VaultReleaseRole::name` writes it.
+fn release_role_named(name: &str) -> Option<VaultReleaseRole> {
+    [VaultReleaseRole::Crx, VaultReleaseRole::Ed25519, VaultReleaseRole::MlDsa87].into_iter().find(|role| role.name() == name)
+}
+
+/// `item`'s Key Use, tags and Ask, kept in `item_policy` as well as in its summary, and its
+/// Inactive marker set or cleared to match, with every write of its summary. A
+/// v2026.12.17 service rewrites summaries without the three and never reads that table, so
+/// the store makes them whole from it when it opens (`keep_policy`). The row also keeps
+/// the item's sharing term and the last audit line written so far (`share_seen`), so that
+/// a term that service set later is told apart, even one that ends as the term before it.
+fn save_policy(db: &Connection, item: &VaultItemSummary) -> Result<(), VaultError> {
+    db.execute(
+        "INSERT OR REPLACE INTO item_policy (tree, id, key_use, tags, ask, share, share_seen)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT COALESCE(MAX(seq), 0) FROM audit))",
+        params![item.tree_id, item.item_id, serde_json::to_string(&item.key_use)?, serde_json::to_string(&item.tags)?, item.ask_before_signing, serde_json::to_string(&item.share)?],
+    )?;
+    if item.key_use == Some(VaultKeyUse::Inactive) {
+        db.execute("INSERT OR IGNORE INTO release_keys (tree, item, role, fingerprint) VALUES (?1, ?2, ?3, NULL)", params![item.tree_id, item.item_id, INACTIVE])?;
+    } else {
+        db.execute("DELETE FROM release_keys WHERE tree = ?1 AND item = ?2 AND role = ?3", params![item.tree_id, item.item_id, INACTIVE])?;
+    }
     Ok(())
 }
 

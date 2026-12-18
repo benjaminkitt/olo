@@ -49165,7 +49165,14 @@ every usable key to SSH. Set up the Vault service first.
 On an updated host, select a Vault item and choose Edit. Key Use sets
 whether the item can sign in through SSH, sign releases or extensions,
 or do neither. Stop sharing the item before changing Key Use. Existing
-keys keep their previous use when the service updates. You can find
+keys keep their previous use when the service updates. If the host goes
+back to an older release for a while, the Vault services of v2026.12.13
+to v2026.12.17 still keep Inactive keys out of SSH. The v2026.12.12.3
+service has no such check and offers every shared SSH key, Inactive
+ones too, so stop sharing Inactive keys before going back to that
+release. When the updated service starts again, it restores each item's
+Key Use and tags. It restores Ask too, unless the older service gave the
+item a new sharing term; Ask is then on. You can find
 an item by its title or tags. Import carries over the tags from
 Passwords. A tag never grants permission or selects a use.
 
