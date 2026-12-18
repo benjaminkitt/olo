@@ -45,7 +45,7 @@ impl ArmadaApp {
 
     /// The tab's main control takes the keyboard back, unless a field has it: what had it
     /// (a sheet's field, a confirmation's button) is gone, or was the button that asked.
-    fn keyboard_back(&mut self, cx: &mut Cx<Self>) {
+    pub(crate) fn keyboard_back(&mut self, cx: &mut Cx<Self>) {
         if self.edit_field(cx).is_none() && !self.any_search_focused(cx) {
             self.give_tab_keyboard(cx);
         }

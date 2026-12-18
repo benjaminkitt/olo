@@ -4031,7 +4031,10 @@ it.
   which answers false where the field isn't in the window as last
   built (its pane put away). The app then shows the pane and opens it
   once the window has drawn (`cx.flush_then`), as Agent Armada's Switch
-  Project… does. The kit's `fields` example shows each of these.
+  Project… does. A disabled field's opener also opens nothing and
+  answers false, as a press on the field does. An app that disabled
+  the field checks its own guard before showing a hidden pane. The
+  kit's `fields` example shows each of these.
   An open menu in a dark look is a step lighter than what it opens over,
   as what is above shows in the dark (`MenuPopup`'s paint); `MenuField::many(id,
   options, chosen, none)` for any number of choices (a `BMenu` out of
@@ -45683,7 +45686,37 @@ from the Helm's summary. Each says how many of its agents run and
 what needs the person. A host with nothing listed has one row, No
 Project, which goes to that host. The field is a kit `MenuField` that
 opens below itself. Switch Project… opens the same menu through the
-field's `Opener` and brings a hidden sidebar back first. In a sidebar
+field's `Opener` and brings a hidden sidebar back first, in both the
+Helm and a project (`ArmadaApp::command` handles it before either
+view's own commands, and both Go menus list it). While a page asks a
+question (`navigation_blocked`), the field is disabled, Switch Project…
+opens nothing, Go dims the items that leave the project, and those
+commands do nothing: a choice from an already open location menu
+(`go_to`), another host from Choose Host, someone in another project
+from Who's Here (`question_open`), and the Helm. The host shown and
+someone in this project stay lit. Leaving the project clears its
+question (`set_active_tree`), so those actions used to discard the
+question unanswered. Three rules hold while the window asks
+(`question_open`, a Full Permissions or Unlock alert about the agent
+shown included). A page the person chooses comes forward through
+`Msg::SelectTab`, whether by its row, a number, Show Lead, the update
+notice's View Screens or Update, or a terminal asked for. The page
+left puts its question away as its Cancel does: nothing is sent and
+nothing is said. A terminal asked for, or a lead asked for by Launch
+in Launch Lead Agent, puts the page's question away at once (Make It
+the Lead's too), and the page stays until the answer comes. An alert
+stays open, and the answer is then held. Nothing takes the window out
+of its project: what would is dimmed or does nothing, the foot of a
+location menu opened before the question came included. What the host
+answers later never moves the window. A terminal or a lead that comes
+is added to the tree of the project shown, and a project made is
+listed and said. The page, its question, the agent or file manager
+chosen and the keyboard stay where they are. A choice is the person's
+latest wish, and an answer from the host is the answer to an earlier
+one. With no question open, a terminal that comes is brought forward
+as Show Agent brings it, and a project made through `Msg::SelectTab`,
+so the page left runs its leave action (Agent Screens lets go of a
+screen under control) and the new page has the keyboard. In a sidebar
 too narrow for "website on harbor" the field says the project alone.
 In a project its amber count is what the other projects listed need,
 on every host: from the Helm's summary where a host has one, else from
@@ -45715,24 +45748,42 @@ light stands where a page's icon does and its name where a page's
 name does, and a row with agents under it has its latch there with
 the light and the name a step further in.
 - *One selection* (`banded_side_key`). A row of the tree has the band
-  while the Agent page shows its agent or file manager, or Agent
-  Screens shows its screen. On every other page the page's row has it
-  and no row of the tree is selected. The agent last shown is kept
-  (`selected_agent`), and its place brings it back.
+  while the Agent page shows its agent or file manager, and while
+  Agent Screens shows a screen that was opened directly (from its row
+  in the tree, Take Control, or a double press in the page's list;
+  `screen_opened`). On every other page the page's row has it and no
+  row of the tree is selected. Agent Screens' own row has it when the
+  page itself was chosen (its row, its number, the arrow keys),
+  whatever screen the page still shows. The agent or file manager
+  last shown is kept (`selected_agent`, `selected_files`), and its
+  place brings it back.
 - *One list to the keyboard.* ↓ on the last page goes to the first
   row of the tree and ↑ on that row goes back (`Msg::PastPages`,
   `Msg::PastAgents`). Each row the arrows come to is shown, and the
-  keyboard stays in the list. Tab stops once, at the one with the
-  selection. Home and End stay in the list the keyboard is in, and
-  typing a name finds an agent only (the pages have their numbers). A
-  press on a row gives the keyboard to what it shows
-  (`Msg::SidePagePressed`, `Msg::AgentRowChosen`): the first press on
-  an agent behind a file manager gave it to the file manager, which
-  the press then put away, and the next command key did nothing.
+  keyboard stays in the list. Pressing ↓ onto the first agent scrolls
+  its row into view (`reveal_side_selection`). The arrow keys step
+  through every page the same way: arriving on Agent Screens selects
+  its row, so the next ↓ moves on to the first agent. Tab stops once,
+  at the one with the selection. Home and End stay in the list the
+  keyboard is in, and typing a name finds an agent only (the pages
+  have their numbers). A press on a row gives the keyboard to what it
+  shows (`Msg::SidePagePressed`, `Msg::AgentRowChosen`): the first
+  press on an agent behind a file manager gave it to the file manager,
+  which the press then put away, and the next command key did nothing.
+  When the sidebar and page share the window one at a time, pressing
+  the already chosen page's row switches back to that page. Choosing
+  a sidebar row records the previous place for Back, including the
+  agents' filter (`ArmadaApp::message` notes the place for
+  `Msg::SidePage`, `Msg::PastPages(true)` and `Msg::PastAgents(false)`),
+  matching the number shortcuts. Back returns the sidebar's keyboard
+  to the list that holds the selection (`restore_visit`): a screen
+  opened from its row comes back as Agent Screens, whose own row is
+  selected, so the pages take the keyboard and ↑ goes to Providers.
 - *The numbers follow the list.* 1 to 7 are the pages from the top
-  and 8 is the agent last shown (`shortcuts::SECTIONS`). Focus Agent
-  Tree from another page shows that agent first, so the keyboard
-  lands on a row that is lit.
+  and 8 is the agents' list: it shows what that list showed last, an
+  agent or a file manager (`shortcuts::SECTIONS`). Focus Agent Tree
+  from another page restores that same view first, so the keyboard
+  lands on a row that is selected and in view.
 - *The foot* has New ▾ and the agents' filter on one row. A row over
   it, Waiting on you with its count, shows only while the filter hides
   an agent that waits for the person, and finds them.
@@ -51649,7 +51700,8 @@ in it is a fixture, a demo or a painted stand-in):
   Command on Mac, Ctrl+Shift on Windows and Alt on BeOS. Hold that
   modifier and press 9 to switch between Project and Helm. In Project,
   1 through 8 follow the sidebar from its top, even in Files: 1 to 7 are
-  its pages and 8 is the agent last shown. In Helm, 1 through 5
+  its pages and 8 shows what the agents' list showed last, an agent or
+  a file manager. In Helm, 1 through 5
   show Overview, Needs You, Job History, Table and Tiles. In Files,
   Alt+Command+G (Ctrl+Alt+G on Windows) then 1 through 4 changes
   folder views. Remapping Icon View leaves Section 1 alone.

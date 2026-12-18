@@ -38,6 +38,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Switch Project… in the Helm's Go menu
+
+*22:50* — Before and after. In the Helm, ⌘P did nothing and Switch Project… was missing from Go. The command now opens the location field's menu there, as it does in a project. While a page asks a question, the field is disabled and Go dims the items that leave the project.
+
+![Switch Project… in the Helm's Go menu](2026-12-17/225034-switch-project-in-the-helm-s-go-menu.png)
+
+### The arrow keys pass Agent Screens in Armada
+
+*22:50* — Before and after. With a project's screen shown on Agent Screens, the screen's row in the agents' list kept the selection. Pressing Up from the first agent left Agent Screens unlit in the pages list, and the next Down jumped to Status. Choosing Agent Screens now selects its own row, and Down moves on to the first agent. Opening a screen from its row still selects that row.
+
+![The arrow keys pass Agent Screens in Armada](2026-12-17/225032-the-arrow-keys-pass-agent-screens-in-armada.png)
+
 ### Drag guide from the keyboard
 
 *22:44* — ⌃⌥⌘G shows the drag guide for the focused window without moving it (issue #127). A letter on the guide places the window as it does during a move. Escape, a click, another window taking the keyboard or ⌃⌥⌘G again put the guide away and leave the window where it was.

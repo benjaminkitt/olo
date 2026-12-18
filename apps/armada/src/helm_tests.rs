@@ -412,6 +412,16 @@ fn helm_filters_old_failures_and_switches_by_host_without_reading_activity() {
     assert!(comes_saying(&window, "a", "Office", || ()));
     ask(&window, |app, cx| app.command("helm", cx));
     assert!(comes_to_show(&window, "Needs You (3)"));
+    // In the Helm, Switch Project… opens the same field's menu with the Helm's row checked,
+    // and Go lists it. (Previously the Helm routed the command to its own pages, which did
+    // not handle it, and its Go menu omitted it, so the shortcut did nothing there.)
+    assert!(ask(&window, |app, cx| app.command("project.switch", cx)), "Switch Project… is no command in the Helm");
+    let in_helm = read_menu(&ask(&window, |_, cx| olo_kit::menu::shown(cx)).expect("Switch Project… opened no menu in the Helm"));
+    let plain = |rows: &[String]| rows.iter().map(|row| row.trim_start_matches("✓ ").to_owned()).collect::<Vec<_>>();
+    assert_eq!((in_helm[0].as_str(), plain(&in_helm)), ("✓ Helm", plain(&places)), "the Helm's menu of places");
+    assert!(choose(&window, "0") && ask(&window, |app, cx| olo_kit::menu::shown(cx).is_none() && app.helm.active), "the Helm's own row left the Helm");
+    let listed = ask(&window, |app, cx| app.menus(cx).iter().flat_map(|m| m.entries(crate::APP_ID).entries).find(|e| e.command == "project.switch").map(|e| e.enabled));
+    assert_eq!(listed, Some(true), "the Helm's Go menu and Switch Project…");
     assert!(home.marks.try_recv().is_err() && other.marks.try_recv().is_err());
     window.close();
 }

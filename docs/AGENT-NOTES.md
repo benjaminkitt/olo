@@ -8649,6 +8649,40 @@ above is of the days before). What met:
   nothing changes. Use `olo_kit::lint::drawn(&window, move |cx|
   olo_kit::menu::choose_shown(cx, command))` (Armada's
   `test_host::choose`).
+- **Back needs a real connection in an Armada window test
+  (2026-12-17).** `connect_files` gives the window a `conn` and a
+  host id, but no `connected_host` and no route in `connections`.
+  `note_place` keeps no place without the first and `go` steps nowhere
+  without the second, so Back does nothing and the test fails because
+  of the fixture. Use a served host (`projects_shown::host` with
+  `window_on`, or `helm_tests::HostFixture`) and wait for the page
+  with a guard: Back arrives after the turn that asks for it.
+- **A list's rows out of sight are not nodes (2026-12-17).** A
+  `ColumnListView` draws, and agents read, only the rows near the
+  visible viewport. With 40 agents and the tree scrolled to the end,
+  `lint::nodes` has no node for the first agent, so a test checking
+  visibility should treat a missing node as out of view.
+- **An Armada page comes forward through `Msg::SelectTab`, never by
+  setting `tab` (2026-12-18).** Only `SelectTab` puts away what the
+  page left was asking (its confirmation, the fill sheet and Activity's
+  Remove Files question) and gives the page chosen the keyboard. Show
+  Lead and the update notice's View Screens and Update set `tab`
+  themselves, so Vault's question stayed open behind the new page and
+  Go stayed dimmed with nothing on screen to answer. A terminal's answer
+  and a project made set it too, so a screen under control on Agent
+  Screens stayed controlled out of sight and took the keys typed with
+  Agent in front. Where the page may change, write `if self.tab !=
+  MainTab::X { self.handle(Msg::SelectTab(MainTab::X.index()), cx) }`,
+  as the agent row, `show_file_manager`, `open_screen_live` and
+  `ProjectMade` do, or send `Msg::ShowAgent`, as a terminal's answer
+  does. A page already in front keeps its own question, and a screen
+  opened by name keeps the tree's band. Coming to Agent, `SelectTab`
+  shows the chosen agent's terminal itself (`show_terminal(false)`),
+  so choose the agent first and don't call `sync_terminal_for_selected`
+  after it. That call asks again while the first attach is still out,
+  and `TermSync` sends a second attach when the first is answered: a
+  whole second snapshot on a slow link. Only the page already in front
+  asks with `sync_terminal_for_selected`, as `Msg::ShowAgent` does.
 - **A test daemon takes up a new build in place with `kill -URG PID`
   (2026-12-05).** `tools/dev/armada-lint seed` leaves a daemon of its
   own running the carried static build

@@ -38,7 +38,11 @@ fn side_row(window: &WindowHandle<ArmadaApp>, name: &str) -> UiNode {
 
 /// A press on the sidebar's row `name`, as a person makes it.
 fn press_row(window: &WindowHandle<ArmadaApp>, name: &str) {
-    let row = side_row(window, name);
+    press_node(window, &side_row(window, name));
+}
+
+/// A press in the middle of what agents read as `row`.
+fn press_node(window: &WindowHandle<ArmadaApp>, row: &UiNode) {
     let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
     ask(window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
     for down in [true, false] {
@@ -164,5 +168,92 @@ fn tab_stops_once_at_the_sidebars_rows() {
     });
     press_key(&window, "tab");
     assert_eq!(here(&window), (MainTab::Agent, Some("lead".into()), true), "Tab passed the row of the agent shown");
+    window.close();
+}
+
+/// When the sidebar and page share the window one at a time, pressing the already chosen
+/// page's row switches back to that page. (The chosen row's press gave the keyboard to the
+/// page and left the sidebar over it.)
+#[test]
+fn a_press_on_the_chosen_page_shows_it_where_the_sidebar_stands_alone() {
+    let _lint = olo_kit::lint::Lint::new();
+    let window = two_agents();
+    press_row(&window, "Status");
+    let narrow = olo_kit::size(px(407.), px(750.));
+    ask(&window, move |_, cx| cx.resize_window(narrow));
+    let began = std::time::Instant::now();
+    while !ask(&window, move |_, cx| cx.viewport_size() == narrow && !cx.resize_pending()) {
+        assert!(began.elapsed() < WAIT, "the window never came to 407 points wide");
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    ask(&window, |_, _| ());
+    assert!(ask(&window, |app, _| app.side_pane.alone() && !app.side_pane.showing()), "at 407 points the page doesn't show alone");
+    let back = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Show Agents")).expect("the page has no way back to the sidebar");
+    press_node(&window, &back);
+    assert!(ask(&window, |app, _| app.side_pane.showing()), "Show Agents left the page in front");
+    assert_eq!(side_row(&window, "Status").selected, Some(true), "the page shown isn't the row chosen");
+    press_row(&window, "Status");
+    assert!(ask(&window, |app, _| app.tab == MainTab::Board && !app.side_pane.showing()), "a press on the chosen page left the sidebar over it");
+    window.close();
+}
+
+/// ↓ from the last page shows the first agent's row wherever the agents' list was
+/// scrolled to. (The row was chosen and its agent shown with the row out of sight above.)
+#[test]
+fn down_from_the_last_page_shows_the_first_agents_row() {
+    let _lint = olo_kit::lint::Lint::new();
+    let window = two_agents();
+    ask(&window, |app, cx| {
+        app.agents = (0..40).map(|i| agent(&format!("agent-{i:02}"), AgentState::Idle)).collect();
+        cx.invalidate();
+    });
+    let first = listed(&window)[0].clone();
+    press_row(&window, "Status");
+    ask(&window, |app, cx| {
+        app.agent_list.scroll_to_end(cx);
+        sidebar::focus(cx, shell::PAGES);
+        cx.invalidate();
+    });
+    // (A list draws, and agents read, only the rows near what it shows.)
+    let in_sight = |name: &str| {
+        ask(&window, |_, _| ());
+        let rows = ask(&window, |app, _| app.agent_list.rows_bounds());
+        let row = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Row" && n.name.as_deref().and_then(|said| said.split(' ').next()) == Some(name));
+        row.is_some_and(|row| !row.offscreen && px(row.y) >= rows.top() && px(row.y + row.height) <= rows.bottom())
+    };
+    assert!(!in_sight(&first), "40 agents fit the list: nothing to scroll back to");
+    press_key(&window, "end");
+    assert_eq!(here(&window), (MainTab::Screens, None, false), "End in the pages");
+    press_key(&window, "down");
+    assert_eq!(here(&window), (MainTab::Agent, Some(first.clone()), true), "↓ from the last page");
+    assert!(in_sight(&first), "the first agent's row is chosen out of sight");
+    window.close();
+}
+
+/// The eighth place brings back the row of the agents' list shown last, a file manager as
+/// an agent: by its command and by Focus Agent Tree, Files is in front again with its row
+/// chosen. (The book said the agent came back, which would put the file manager away.)
+#[test]
+fn the_file_manager_shown_last_comes_back_from_status() {
+    use crate::sidebar_filter::RowKey;
+    let _lint = olo_kit::lint::Lint::new();
+    let window = two_agents();
+    ask(&window, |app, cx| app.message(Msg::NewFileManager, cx));
+    // (The page in front, whether a file manager is what the Agent page shows, and whether
+    // its row is the tree's chosen one.)
+    let front = |window: &WindowHandle<ArmadaApp>| {
+        ask(window, |_, _| ());
+        ask(window, |app, _| {
+            let row = app.agent_list.state().single().and_then(|i| app.side_rows.get(i)).is_some_and(|r| matches!(r.key, RowKey::Files(_)));
+            (app.tab, app.shown_file_manager().is_some(), row)
+        })
+    };
+    assert_eq!(front(&window), (MainTab::Agent, true, true), "a new file manager isn't shown");
+    for command in ["tab.agent", "focus.tree"] {
+        press_row(&window, "Status");
+        assert_eq!(front(&window), (MainTab::Board, true, false), "on Status the file manager is kept, with no row of the tree chosen");
+        assert!(ask(&window, move |app, cx| app.command(command, cx)), "{command} isn't a command");
+        assert_eq!(front(&window), (MainTab::Agent, true, true), "{command} did not bring the file manager back");
+    }
     window.close();
 }

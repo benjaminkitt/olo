@@ -941,11 +941,12 @@ asked for it.
 In **Olo Agent Armada**, hold Command on Mac, Ctrl+Shift on Windows
 or Alt on BeOS. Press 9 to switch between Helm and Project. In Project,
 1 through 8 follow the sidebar from its top, even in Files: 1 to 7 are
-its pages and 8 is the agent last shown. In Helm, 1 through 5
+its pages and 8 shows what the agents' list showed last, an agent or a
+file manager. In Helm, 1 through 5
 select Overview, Needs You, Job History, Table and Tiles.
-Press P to open the location field's menu, which lists the Helm and
-each host's projects. The View and Go menus show the keys for
-the current window.
+In Project and in Helm, press P to open the location field's menu,
+which lists the Helm and each host's projects. The View and Go menus
+show the keys for the current window.
 
 In Files, press Alt+Command+G on Mac or BeOS, or Ctrl+Alt+G on
 Windows. Then press 1 for Icon View, 2 for Mini Icon View, 3 for

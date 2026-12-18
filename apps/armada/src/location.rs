@@ -66,6 +66,11 @@ impl ArmadaApp {
     }
 
     fn go_to(&mut self, pick: Choice, cx: &mut Cx<Self>) {
+        // (A page confirmation opened while the menu was open; stay on
+        // the current project.)
+        if self.navigation_blocked() {
+            return;
+        }
         match pick {
             Choice::Helm => self.switch_helm(true, cx),
             Choice::Project(key) => self.jump_from_helm(key, cx),
@@ -163,9 +168,16 @@ impl ArmadaApp {
             .enabled(!self.navigation_blocked())
             .actions(
                 Menu::new("").item("New Project…", "new").item("Manage Hosts…", "hosts"),
-                cx.listener(|app: &mut Self, command: &str, cx| match command {
-                    "new" => app.new_project_here(cx),
-                    _ => app.message(Msg::OpenManageHosts, cx),
+                cx.listener(|app: &mut Self, command: &str, cx| {
+                    // (A menu open as the page began to ask opens nothing from its foot either,
+                    // as the field it hangs from is disabled.)
+                    if app.navigation_blocked() {
+                        return;
+                    }
+                    match command {
+                        "new" => app.new_project_here(cx),
+                        _ => app.message(Msg::OpenManageHosts, cx),
+                    }
                 }),
             )
             .on_change(cx.listener(move |app: &mut Self, i: &usize, cx| {
@@ -191,9 +203,11 @@ impl ArmadaApp {
 
     /// Switch Project…: the location field's menu, as a press on the
     /// field opens it. A sidebar that is put away comes back first, and
-    /// the menu opens once the window has drawn the field.
+    /// the menu opens once the window has drawn the field. It opens
+    /// nothing while the page asks a question (`navigation_blocked`).
     pub(super) fn open_location(&mut self, cx: &mut Cx<Self>) {
-        if self.location.open(cx) {
+        // (The field is disabled while the page asks a question.)
+        if self.navigation_blocked() || self.location.open(cx) {
             return;
         }
         if self.helm.active {

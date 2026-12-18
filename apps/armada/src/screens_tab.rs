@@ -1070,6 +1070,8 @@ impl ArmadaApp {
         if self.tab != MainTab::Screens {
             self.handle(Msg::SelectTab(MainTab::Screens.index()), cx);
         }
+        // (A screen opened by name: its row in the tree has the sidebar's selection.)
+        self.screen_opened = true;
         self.side_pane.show_rest();
         self.screens_begin(cx);
         self.screens_pane.revealed = Some(target.id.clone());
@@ -3102,6 +3104,64 @@ mod tests {
         }
     }
 
+    /// Agent Screens left by an answer with no question open lets its screen go, as leaving
+    /// the page by the sidebar does: a terminal's answer for the project shown, and a project
+    /// made with the account's screen under control, the same in both projects. After the
+    /// terminal's answer its view has the keyboard, and a key typed reaches no screen.
+    /// (Faults: the page was set by itself, so the screen stayed under control out of sight,
+    /// and a key typed with Agent in front reached it.)
+    #[test]
+    fn leaving_agent_screens_by_an_answer_lets_its_screen_go() {
+        use olo_protocol::SyntheticEvent;
+        let _lint = olo_kit::lint::Lint::new();
+        for (answer, screen) in [("a terminal's", "web"), ("a project made's", "scratch")] {
+            let (window, _asked, _dir) = screens_on_a_host(|_| (true, String::new()));
+            screen_tree_ask(&window, |app, cx| {
+                let user = UserIdentity { handle: "dana".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+                app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+                app.connecting = false;
+                app.ever_connected = true;
+                app.status = Some(crate::projects::test_host::status(true));
+                app.screens_pane.feed.account = vec![accounts_screen("scratch", true)];
+                app.screens_listed(cx);
+            });
+            press_row(&window, screen, olo_kit::MouseButton::Left, olo_kit::Modifiers::default());
+            // (Taken under control through a source of this computer's, which keeps what
+            // reaches the screen.)
+            let typed: Arc<std::sync::Mutex<Vec<SyntheticEvent>>> = Arc::default();
+            let on_screen = typed.clone();
+            let took = screen_tree_ask(&window, move |app, cx| {
+                let pane = app.screens_pane.pane.as_ref().expect("a screen shown in the pane");
+                let id = ScreenId::local(pane.read(cx).screen_id().expect("its id").name.clone());
+                let source: Arc<dyn olo_screen_pane::ScreenSource> = Arc::new(Controllable(id, on_screen));
+                pane.update(cx, |p, cx| {
+                    p.set_source(Some(source), cx);
+                    p.take_control(cx);
+                });
+                pane.read(cx).controlling()
+            });
+            assert!(took, "{screen} wasn't taken under control");
+            screen_tree_ask(&window, move |app, cx| {
+                let from = Arc::downgrade(app.conn.as_ref().unwrap());
+                if screen == "web" {
+                    let view: AgentView = serde_json::from_value(serde_json::json!({ "agent_id": "term-9", "handle": "term-9", "tree_id": "website", "cli": CliKind::Command, "cwd": "/home/dana", "state": AgentState::Working, "updated_at": 2, "role": olo_armada_proto::TERMINAL_ROLE })).unwrap();
+                    app.message(Msg::TerminalOpened(from, Ok(Box::new(view))), cx);
+                } else {
+                    let mut trees = app.trees.clone();
+                    trees.push(crate::projects::test_host::project("jade", "Jade", 0));
+                    let generation = app.project_generation;
+                    app.message(Msg::ProjectMade(from, "jade".into(), trees, Some(generation)), cx);
+                }
+            });
+            let after = screen_tree_ask(&window, |app, cx| (app.tab, app.screens_pane.pane.as_ref().is_some_and(|p| p.read(cx).controlling()), app.terminal.is_focused(cx)));
+            assert_eq!(after, (MainTab::Agent, false, screen == "web"), "{screen} after {answer} answer");
+            screen_tree_ask(&window, |_, cx| cx.headless_key("x")).recv_timeout(crate::projects::test_host::WAIT).expect("the display thread takes the key");
+            screen_tree_ask(&window, |_, _| ());
+            assert!(typed.lock().unwrap().is_empty(), "a key typed after {answer} answer reached {screen}");
+            window.close();
+        }
+    }
+
     /// A screen is told the page's own width, its tabs folded into their pop-up or not: at
     /// a page 466 points wide, folded, its head is one row, Start Screen beside its name, as
     /// it is at 584 unfolded. (Fault: folded, no panel is round the page and it is told its
@@ -3666,6 +3726,56 @@ mod tests {
         window.close();
     }
 
+    /// The arrow keys pass Agent Screens as they pass every page, with a project's screen
+    /// shown there: ↓ from Providers comes to Agent Screens, whose row has the selection and
+    /// the keyboard, ↓ again goes to the first agent, and ↑ comes back through both. The
+    /// screen's own row has the selection once it is the row chosen. (Previously the
+    /// screen's row kept the selection when Agent Screens was chosen, leaving no page row
+    /// selected: ↓ jumped to Status, and ↑ from the first agent never stepped past Agent
+    /// Screens.)
+    #[test]
+    fn the_arrow_keys_pass_agent_screens_with_a_projects_screen_shown() {
+        use crate::projects::test_host::press_key;
+        use crate::sidebar_filter::RowKey;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = screens_on_a_host(|_| (true, String::new()));
+        push_tree_screens(&window);
+        let shown = "Shared name · 1280 × 800 · running · builder";
+        screen_tree_click(&window, shown, olo_kit::MouseButton::Left, 24.0);
+        // (The page in front, the tree's chosen row, whether Agent Screens' own row is the
+        // chosen one, and whether the tree has the keyboard.)
+        let here = |window: &WindowHandle<ArmadaApp>| {
+            screen_tree_ask(window, |_, _| ());
+            let page = olo_kit::lint::nodes(window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("Agent Screens") && n.selected == Some(true));
+            screen_tree_ask(window, move |app, cx| {
+                let row = app.agent_list.state().single().and_then(|i| app.side_rows.get(i)).map(|r| r.key.clone());
+                (app.tab, row, page, app.agent_list.is_focused(cx))
+            })
+        };
+        let screen = Some(RowKey::Screen("same@a".into()));
+        let first = screen_tree_ask(&window, |app, _| app.side_rows.first().map(|r| r.key.clone()));
+        assert_eq!(first, Some(RowKey::Agent("builder".into())), "the tree's first row");
+        let (tab, row, page, _) = here(&window);
+        assert_eq!((tab, row, page), (MainTab::Screens, screen.clone(), false), "a screen chosen by its row");
+        // (A press on Providers' row: its page, and the keyboard in the pages.)
+        screen_tree_ask(&window, |app, cx| app.message(Msg::SidePage(MainTab::TokenPool.index()), cx));
+        assert_eq!(here(&window), (MainTab::TokenPool, None, false, false));
+        let on_screens = (MainTab::Screens, None, true, false);
+        press_key(&window, "down");
+        assert_eq!(here(&window), on_screens, "↓ from Providers");
+        press_key(&window, "down");
+        assert_eq!(here(&window), (MainTab::Agent, first.clone(), false, true), "↓ from Agent Screens");
+        press_key(&window, "up");
+        assert_eq!(here(&window), on_screens, "↑ from the first agent");
+        press_key(&window, "up");
+        assert_eq!(here(&window), (MainTab::TokenPool, None, false, false), "↑ from Agent Screens");
+        press_key(&window, "down");
+        screen_tree_click(&window, shown, olo_kit::MouseButton::Left, 24.0);
+        let (tab, row, page, _) = here(&window);
+        assert_eq!((tab, row, page), (MainTab::Screens, screen, false), "the screen's row pressed on Agent Screens");
+        window.close();
+    }
+
     #[test]
     fn choosing_a_tree_screen_reveals_its_exact_run_on_live_and_menu_actions_keep_their_target() {
         use olo_kit::MouseButton::{Left, Right};
@@ -3978,6 +4088,29 @@ mod tests {
             app.screens_message(ScreensMsg::HelperPut(previous, 0, Err("SSH closed".into())), cx);
         });
         assert_eq!(rows_shown(&window), ["mail", "shop", "web"], "the previous connection hid the new one's screens");
+        window.close();
+    }
+
+    /// With Agent Screens in front and its Delete question open, View Screens and Update on
+    /// the update notice leave the page and its question as they are. (Fault: a fix that
+    /// brought the page forward through `SelectTab` every time put Agent Screens' own
+    /// question away.)
+    #[test]
+    fn the_update_notice_leaves_agent_screens_own_question_open() {
+        use crate::projects::test_host::ask;
+        use crate::update_bar::UpdateAction;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _, _dir) = screens_on_a_host(|_| (true, String::new()));
+        ask(&window, |app, cx| app.screens_message(ScreensMsg::ShowStopped(true), cx));
+        press_row(&window, "api", olo_kit::MouseButton::Left, olo_kit::Modifiers::default());
+        ask(&window, |app, cx| app.screens_message(ScreensMsg::Delete, cx));
+        assert!(says(&window, "Delete the Screen “api”?"), "Delete asked nothing");
+        for action in [UpdateAction::ShowScreensTab, UpdateAction::UpdateAgentScreens] {
+            ask(&window, move |app, cx| app.message(Msg::RunUpdateAction(action), cx));
+            let kept = ask(&window, |app, _| (app.tab, matches!(app.pending_confirm, Some(ConfirmAction::DeleteScreens { .. }))));
+            assert_eq!(kept, (MainTab::Screens, true), "{action:?} with Delete's question open");
+        }
+        assert!(says(&window, "Delete the Screen “api”?"), "Delete's question isn't shown");
         window.close();
     }
 

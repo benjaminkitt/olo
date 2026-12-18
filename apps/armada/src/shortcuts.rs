@@ -138,16 +138,21 @@ impl ArmadaApp {
         if helm && !self.config.hosts.is_empty() {
             menu = menu.item("All Hosts", "host.all").checked(selected.is_none()).separator();
         }
+        // (In a project, another host is another place: not while the window asks.)
+        let held = !helm && self.question_open();
         for host in &self.config.hosts {
-            menu = menu.item(host.shown_label(), format!("host.choose:{}", host.id)).checked(selected == Some(&host.id));
+            menu = menu.item(host.shown_label(), format!("host.choose:{}", host.id)).checked(selected == Some(&host.id)).enabled(!held || selected == Some(&host.id));
         }
         menu
     }
 
     pub(super) fn people_menu(&self) -> Menu {
         let mut menu = Menu::new("Who’s Here").item("You", "who.you").enabled(false);
+        // (Someone in another project is another place: not while the window asks.)
+        let held = self.question_open();
         for other in self.people.others() {
-            menu = menu.item(other.someone.name.clone(), format!("who.go:{}", other.someone.handle)).enabled(other.at.is_some());
+            let elsewhere = other.at.as_ref().is_some_and(|at| at.tree_id != self.active_tree);
+            menu = menu.item(other.someone.name.clone(), format!("who.go:{}", other.someone.handle)).enabled(other.at.is_some() && !(held && elsewhere));
             if !other.where_said.is_empty() {
                 menu = menu.detail(other.where_said.clone());
             }
@@ -164,7 +169,9 @@ impl ArmadaApp {
                 let Some(i) = self.config.hosts.iter().position(|host| host.id == id) else { return false };
                 if self.helm.active {
                     self.helm_message(helm::Message::Host(Some(id.to_owned())), cx);
-                } else {
+                } else if !self.question_open() || self.config.active_host_id.as_deref() == Some(id) {
+                    // (Another host while the window asks: its item is dimmed, and a
+                    // key or an agent that sends the command gets nothing either.)
                     self.message(Msg::SelectHost(i), cx);
                 }
             }
@@ -275,14 +282,16 @@ impl ArmadaApp {
                         self.side_pane.toggle();
                     }
                     // (A row of the tree has the sidebar's selection only while what it
-                    // names is shown. From another page the agent last shown comes back
+                    // names is shown. From another page what the tree showed last comes back
                     // first, as the eighth place brings it, so the keyboard lands on a
                     // row that is lit.)
                     if self.banded_side_key().is_none() && (self.selected_agent.is_some() || self.selected_files.is_some()) {
-                        self.handle(Msg::SelectTab(Agent.index()), cx);
+                        self.message(Msg::SelectTab(Agent.index()), cx);
                     }
                     self.side_pane.show_pane();
                     self.agent_list.focus(cx);
+                    // (Its row may be scrolled out of sight.)
+                    self.reveal_side_selection = true;
                     cx.invalidate();
                 }
                 "focus.main" => {
@@ -319,7 +328,6 @@ impl ArmadaApp {
                 "filter.stopped" => self.message(Msg::SidebarShowStopped(!self.sidebar_show_stopped), cx),
                 "message.remove" => self.focus_remove(cx),
                 c if c.starts_with("screens.") => return self.screen_shortcut(c, cx),
-                "project.switch" => self.open_location(cx),
                 "edit.agents" => self.find_agents(cx),
                 "message.focus" => {
                     if let Some(from) = self.visible_bar() {

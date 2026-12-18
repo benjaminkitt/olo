@@ -110,7 +110,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::{AppFiles, ClientConfig, HostEntry, LocalUserConfig, Settings, load_config, load_settings_at, save_config_at};
 use crate::host_dialog::ManageHostsDialog;
 use crate::host_wizard::{HostDeprovisionWizard, HostSetupWizard};
-use crate::launch_lead_dialog::LaunchLeadDialog;
+use crate::launch_lead_dialog::{LaunchLeadDialog, LeadLaunch};
 use crate::provider_login_dialog::ProviderLoginDialog;
 use crate::providers::{PoolPane, ProvidersMsg};
 use crate::remote_folder_dialog::RemoteFolderDialog;
@@ -437,6 +437,8 @@ enum Msg {
     ProjectMoved(std::sync::Weak<ArmadaConn>, String, Result<Vec<TreeSummary>, String>),
     /// A lead launched on a connection (taken only while it is still the app's).
     LeadLaunched(std::sync::Weak<ArmadaConn>, Box<AgentView>),
+    /// Launch Lead Agent's request sent on a connection, for project `.1`.
+    LeadAsked(std::sync::Weak<ArmadaConn>, String),
     /// A terminal on the host, in the project shown, in the folder given (else the project's).
     NewTerminal(Option<String>),
     /// A folder chosen for a new terminal, with the connection and the project it was chosen
@@ -899,6 +901,11 @@ struct ArmadaApp {
     agent_list: ListModel,
     // Wait until the tree includes the new row before scrolling to it.
     reveal_side_selection: bool,
+    /// On Agent Screens, the tree's row of the screen shown has the sidebar's selection:
+    /// the screen was opened by name (its row, Take Control, a double press in the page's
+    /// list). Choosing the page itself (its row, its number, the arrow keys) gives the
+    /// page's row the selection, whatever screen the page still shows.
+    screen_opened: bool,
     /// The side list's rows as they were last built (after stopped-row hiding, filtering,
     /// and folding), in the order the person sees: the list's rows, selection, presses, and
     /// keyboard navigation all refer to these, never to an undrawn order.
@@ -1280,6 +1287,7 @@ impl ArmadaApp {
 
             agent_list: ListModel::new(false),
             reveal_side_selection: false,
+            screen_opened: false,
             side_rows: Vec::new(),
             side_inputs: Vec::new(),
             side_list_left: std::cell::Cell::new(0.0),
@@ -1832,6 +1840,23 @@ impl ArmadaApp {
         cx.work(move || fetch_snapshot(&conn, tree, asked).map(Box::new), move |read| Msg::Refreshed(from, read));
     }
 
+    /// The person has chosen to go to what they asked for, a terminal or a lead: the page's
+    /// question is put away as its Cancel puts it away, and the page stays until the answer
+    /// comes. That includes the Agent page's Make It the Lead question, answered No. A
+    /// question in a window of its own stays, the Agent page's Full Permissions among them.
+    /// Activity's list takes the keyboard back as the other pages' controls do after theirs,
+    /// `keyboard_after`.
+    fn put_question_away(&mut self, cx: &mut Cx<Self>) {
+        self.pending_confirm = None;
+        self.close_fill_sheet();
+        if let Some(fork) = self.fork_question().cloned() {
+            self.answer_change(fork, false, cx);
+        }
+        if self.activity.confirm.take().is_some() && self.tab == MainTab::Activity {
+            self.keyboard_back(cx);
+        }
+    }
+
     /// Opens a terminal, a shell the daemon keeps (it is there again after this app closes,
     /// as an agent is): in the project shown, never with none; in `folder`, or the
     /// project's own.
@@ -1845,6 +1870,7 @@ impl ArmadaApp {
             self.say(projects::no_project(), true, cx);
             return;
         };
+        self.put_question_away(cx);
         let cwd = folder.or_else(|| self.trees.iter().find(|t| t.tree_id == tree).map(|t| t.root_cwd.clone())).filter(|f| !f.is_empty()).unwrap_or_else(|| self.host_home());
         let taken: HashSet<&str> = self.agents.iter().filter(|a| a.tree_id == tree).map(|a| a.handle.as_str()).collect();
         let handle = (1..).map(|n| format!("term-{n}")).find(|h| !taken.contains(h.as_str())).unwrap_or_default();
@@ -2501,12 +2527,16 @@ impl ArmadaApp {
     }
 
     /// The tree's row that has the sidebar's one selection: the agent or file manager
-    /// shown, while the Agent page is in front, and a project's screen shown on Agent
-    /// Screens. On every other page a page's row has it, and no row of the tree.
+    /// shown, while the Agent page is in front, and a project's screen opened on Agent
+    /// Screens (`screen_opened`). On every other page a page's row has it, and no row of
+    /// the tree. Agent Screens' own row takes the selection once the page itself is chosen,
+    /// so the arrow keys pass through it like every other page. (With the selection on the
+    /// screen's row whenever the page showed one, ↓ from Providers left the keyboard in the
+    /// pages with no row chosen, and the next ↓ went to Status.)
     fn banded_side_key(&self) -> Option<crate::sidebar_filter::RowKey> {
         match self.tab {
             MainTab::Agent => self.selected_side_key(),
-            MainTab::Screens => self.selected_side_key().filter(|key| matches!(key, crate::sidebar_filter::RowKey::Screen(_))),
+            MainTab::Screens if self.screen_opened => self.selected_side_key().filter(|key| matches!(key, crate::sidebar_filter::RowKey::Screen(_))),
             _ => None,
         }
     }
@@ -3487,8 +3517,8 @@ impl ArmadaApp {
         all.extend(files_menu);
         // (And, while Agent Screens lists the host's, its commands on the screens selected.)
         all.extend(screens_shown.then(|| self.screen_controls(cx)));
-        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch");
-        let go = self.places(go).separator().item("Helm", "helm");
+        let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1)).separator().item("Switch Project…", "project.switch").enabled(!self.navigation_blocked());
+        let go = self.places(go).separator().item("Helm", "helm").enabled(!self.navigation_blocked());
         all.extend([tree_menu, agent_menu, view_menu, go.keyed_as("mode.switch")]);
         all
     }
@@ -4998,6 +5028,8 @@ impl View for ArmadaApp {
             "vault.add" => self.message(Msg::OpenVaultAddDialog, cx),
             "vault.import" => self.message(Msg::OpenVaultImportDialog, cx),
             "lead.launch" => self.message(Msg::OpenLaunchLeadDialog(None), cx),
+            // (In the Helm too: the field stands at the head of both sidebars.)
+            "project.switch" => self.open_location(cx),
             "project.new" if self.helm.active => self.helm_message(helm::Message::NewProject, cx),
             "project.new" => self.message(Msg::OpenNewProject, cx),
             "project.rename" => self.message(Msg::OpenRenameProject, cx),
@@ -5474,7 +5506,21 @@ impl View for ArmadaApp {
             self.host_push(&id, generation, push, cx);
             return;
         }
-        if matches!(msg, Msg::SelectHost(_) | Msg::SelectTree(_) | Msg::SelectAgentRow | Msg::AgentRowChosen | Msg::ShowAgent(_) | Msg::SelectTab(_) | Msg::Board(board::BoardMsg::View(_)) | Msg::Activity(activity_tab::ActivityMsg::Picked | activity_tab::ActivityMsg::Opened(_)) | Msg::Jobs(jobs_view::JobsMsg::Selected)) {
+        if matches!(
+            msg,
+            Msg::SelectHost(_)
+                | Msg::SelectTree(_)
+                | Msg::SelectAgentRow
+                | Msg::AgentRowChosen
+                | Msg::ShowAgent(_)
+                | Msg::SelectTab(_)
+                | Msg::SidePage(_)
+                | Msg::PastPages(true)
+                | Msg::PastAgents(false)
+                | Msg::Board(board::BoardMsg::View(_))
+                | Msg::Activity(activity_tab::ActivityMsg::Picked | activity_tab::ActivityMsg::Opened(_))
+                | Msg::Jobs(jobs_view::JobsMsg::Selected)
+        ) {
             self.navigation.cancel_visit();
             self.note_place(cx, true);
         }
@@ -5762,6 +5808,11 @@ impl ArmadaApp {
                 // (Where they are now: they may have moved while the menu was open.)
                 let Some(place) = self.people.other(&handle).and_then(|o| o.at.clone()) else { return };
                 let Some(tree) = place.tree_id else { return };
+                // (Their project is another place: not while the window asks. The menu
+                // dims them then, and one already open is answered here.)
+                if self.question_open() && self.active_tree.as_deref() != Some(tree.as_str()) {
+                    return;
+                }
                 let tab = match (place.tab, &place.agent) {
                     (_, Some(_)) | (Some(PlaceTab::Agent), None) => Some(MainTab::Agent),
                     (Some(PlaceTab::Board), _) => Some(MainTab::Board),
@@ -5799,7 +5850,12 @@ impl ArmadaApp {
                 } else if was == MainTab::Agent {
                     self.hide_agent_terminal(cx);
                 }
+                // (Choosing a page selects its own sidebar row.)
+                self.screen_opened = false;
                 if was == MainTab::Activity && self.tab != MainTab::Activity {
+                    // (Its question put away as its Cancel puts it away: nothing is sent, and
+                    // the files chosen stay chosen.)
+                    self.activity.confirm = None;
                     self.activity_left();
                 }
                 if was == MainTab::Pins && self.tab != MainTab::Pins {
@@ -5826,9 +5882,16 @@ impl ArmadaApp {
             }
             Msg::ShowAgent(handle) => {
                 self.choose_agent(handle);
-                self.tab = MainTab::Agent;
-                self.side_pane.show_rest();
-                self.sync_terminal_for_selected(cx);
+                // (Agent comes forward as when the agent's row is pressed, and the page left
+                // puts its question away. The agent is chosen first, so the page shows it
+                // from the start: coming to Agent shows its terminal, and asked for again
+                // here, the terminal was attached twice.)
+                if self.tab != MainTab::Agent {
+                    self.handle(Msg::SelectTab(MainTab::Agent.index()), cx);
+                } else {
+                    self.side_pane.show_rest();
+                    self.sync_terminal_for_selected(cx);
+                }
                 self.give_agent_keyboard(cx);
                 cx.invalidate();
             }
@@ -5851,14 +5914,21 @@ impl ArmadaApp {
                     olo_kit::widgets::sidebar::focus(cx, shell::PAGES);
                 }
             }
-            Msg::SidePagePressed => self.give_tab_keyboard(cx),
+            Msg::SidePagePressed => {
+                // (When the sidebar and page share the window one at a time, pressing
+                // the already chosen page's row switches back to that page.)
+                self.side_pane.show_rest();
+                self.give_tab_keyboard(cx);
+                cx.invalidate();
+            }
             Msg::PastPages(down) => {
                 // (↓ on the last page: the first row of the agents' list, which takes
-                // the keyboard. Nothing is over the first page.)
+                // the keyboard and is scrolled to. Nothing is over the first page.)
                 if down && !self.side_rows.is_empty() {
                     self.agent_list.state_mut().select(0);
                     self.handle(Msg::SelectAgentRow, cx);
                     self.agent_list.focus(cx);
+                    self.reveal_side_selection = true;
                     cx.invalidate();
                 }
             }
@@ -6137,6 +6207,7 @@ impl ArmadaApp {
                 }
                 let messenger = cx.messenger();
                 let from = Arc::downgrade(&conn);
+                let tree = project.tree_id.clone();
                 LaunchLeadDialog::open(
                     self.providers.iter().filter_map(|p| p.program.as_ref().map(|s| s.target.clone())).collect(),
                     conn,
@@ -6145,16 +6216,34 @@ impl ArmadaApp {
                     self.host_home(),
                     self.status.as_ref().map_or(0, |s| s.wire),
                     chosen,
-                    Arc::new(move |view| {
-                        messenger.send(Msg::LeadLaunched(from.clone(), Box::new(view)));
+                    Arc::new(move |news| {
+                        messenger.send(match news {
+                            LeadLaunch::Asked => Msg::LeadAsked(from.clone(), tree.clone()),
+                            LeadLaunch::Launched(view) => Msg::LeadLaunched(from.clone(), view),
+                        });
                     }),
                 );
             }
             // (A launch answered after the app connected to another host, or the same one
             // again: let go before it showed its tree, which was then saved as this host's.)
-            Msg::LeadLaunched(from, _) | Msg::TerminalOpened(from, _) if !self.still_connected_by(&from) => {}
+            Msg::LeadLaunched(from, _) | Msg::LeadAsked(from, _) | Msg::TerminalOpened(from, _) if !self.still_connected_by(&from) => {}
+            // (Launch pressed in the dialog: the person has chosen to go to the lead, so the
+            // page's question is put away at once, as for a terminal asked for. One for a
+            // project no longer shown, whose answer won't be brought forward, leaves it.)
+            Msg::LeadAsked(_, tree) => {
+                if self.active_tree.as_deref() == Some(tree.as_str()) {
+                    self.put_question_away(cx);
+                    cx.invalidate();
+                }
+            }
             Msg::LeadLaunched(_, view) => {
-                if !self.select_launch(&view, cx) {
+                // (It arrives while the window asks, launched from another window or `oa`, or
+                // asked for before the question came: kept in the tree of the project shown,
+                // and said, and the page, its question, the agent chosen, a file manager
+                // chosen and the keyboard stay as they are, as for a terminal. One for another
+                // project is left for its project's listing.)
+                let listed = if self.question_open() { self.active_tree.as_deref() == Some(view.tree_id.as_str()) } else { self.select_launch(&view, cx) };
+                if !listed {
                     return;
                 }
                 let handle = &view.handle;
@@ -6216,11 +6305,17 @@ impl ArmadaApp {
             Msg::ProjectMade(from, ..) | Msg::ProjectMoved(from, ..) if !self.still_connected_by(&from) => {}
             Msg::ProjectMade(_, tree_id, trees, select_at) => {
                 let shown_before = self.active_tree.clone();
-                if select_at == Some(self.project_generation) {
+                // (Made while the window asks: listed, and the window stays in its project
+                // with its question. An answer that arrives moves nothing while it asks.)
+                if select_at == Some(self.project_generation) && !self.question_open() {
                     self.set_active_tree(Some(tree_id.clone()), cx);
                     self.selected_agent = None;
                     self.selected_files = None;
-                    self.tab = MainTab::Agent;
+                    // (As its row brings the page: an account's screen under control on Agent
+                    // Screens, the same in both projects, was kept controlled out of sight.)
+                    if self.tab != MainTab::Agent {
+                        self.handle(Msg::SelectTab(MainTab::Agent.index()), cx);
+                    }
                 }
                 let chosen = self.active_tree.clone();
                 self.project_list_reply(trees, cx);
@@ -6267,13 +6362,28 @@ impl ArmadaApp {
                 );
             }
             Msg::TerminalOpened(_, Ok(view)) => {
+                // (It arrives while the window asks: kept in the tree of the project shown,
+                // and the page, its question, the agent chosen and the keyboard stay as they
+                // are. One for another project, or with none chosen, is left for its
+                // project's listing, as `select_launch` leaves it.)
+                if self.question_open() {
+                    if self.active_tree.as_deref() == Some(view.tree_id.as_str()) {
+                        self.show_launched(*view);
+                        self.refresh_live(cx);
+                    }
+                    return;
+                }
                 if !self.select_launch(&view, cx) {
                     return;
                 }
-                // (The Screens tab left: its fill sheet, and what it asked, with it.)
-                self.close_fill_sheet();
-                self.tab = MainTab::Agent;
+                // (Listed first, then brought forward as Show Agent brings it: the page left
+                // runs its leave action, Agent Screens letting go of a screen under control,
+                // the sidebar gives way where it stands alone, and the terminal's view has the
+                // keyboard. With the page set here, a key typed reached the screen out of
+                // sight, and nothing on screen had the keyboard.)
+                let handle = view.handle.clone();
                 self.show_launched(*view);
+                self.handle(Msg::ShowAgent(handle), cx);
                 self.refresh_live(cx);
             }
             Msg::TerminalOpened(_, Err(e)) => {
@@ -7404,15 +7514,19 @@ impl ArmadaApp {
             }
             Msg::RunUpdateAction(action) => match action {
                 crate::update_bar::UpdateAction::OpenSetupWizard => self.handle(Msg::UpdateHost, cx),
-                crate::update_bar::UpdateAction::UpdateAgentScreens => {
-                    self.tab = MainTab::Screens;
+                action @ (crate::update_bar::UpdateAction::UpdateAgentScreens | crate::update_bar::UpdateAction::ShowScreensTab) => {
+                    // (Agent Screens comes forward as when its row is chosen, and the page left
+                    // puts its question away. Already in front, it keeps its own question, and a
+                    // screen opened by name keeps its row.)
+                    if self.tab != MainTab::Screens {
+                        self.handle(Msg::SelectTab(MainTab::Screens.index()), cx);
+                    }
                     self.screens_begin(cx);
-                    self.screens_message(crate::screens_tab::ScreensMsg::Update, cx);
-                }
-                crate::update_bar::UpdateAction::ShowScreensTab => {
-                    self.tab = MainTab::Screens;
-                    self.screens_begin(cx);
-                    cx.invalidate();
+                    if matches!(action, crate::update_bar::UpdateAction::UpdateAgentScreens) {
+                        self.screens_message(crate::screens_tab::ScreensMsg::Update, cx);
+                    } else {
+                        cx.invalidate();
+                    }
                 }
                 crate::update_bar::UpdateAction::RetryHostSync => {
                     if let Some(conn) = self.conn.clone() {
@@ -14581,9 +14695,11 @@ mod projects_shown {
         host_of(sock, trees, Vec::new(), projects, profile)
     }
 
-    /// [`host`], its projects holding `agents`.
+    /// [`host`], its projects holding `agents`, and from then on what it is asked to start,
+    /// at work, as a daemon lists the terminal it started.
     fn host_of(sock: &std::path::Path, trees: Arc<Mutex<Vec<TreeSummary>>>, agents: Vec<AgentView>, projects: bool, profile: Option<String>) -> std::sync::mpsc::Receiver<Request> {
         let kept = Arc::new(Mutex::new(UserProfile { handle: "zoe".into(), active_tree: profile, ..Default::default() }));
+        let agents = Arc::new(Mutex::new(agents));
         serve(sock, move |request| {
             let listed = trees.lock().unwrap().clone();
             Ok(match request {
@@ -14591,23 +14707,31 @@ mod projects_shown {
                 Request::Hello { .. } => ResponseData::Hello { status: status(projects), profile: kept.lock().unwrap().clone(), trees: listed, presence: Vec::new(), queued_notifications: Vec::new() },
                 Request::DaemonStatus => ResponseData::DaemonStatus(status(projects)),
                 Request::TreeList => ResponseData::Trees(listed),
-                Request::AgentList { tree_id, .. } => ResponseData::Agents(agents.iter().filter(|a| tree_id.as_ref().is_none_or(|t| *t == a.tree_id)).cloned().collect()),
+                Request::AgentList { tree_id, .. } => ResponseData::Agents(agents.lock().unwrap().iter().filter(|a| tree_id.as_ref().is_none_or(|t| *t == a.tree_id)).cloned().collect()),
                 Request::ProfileSave { profile } => {
                     *kept.lock().unwrap() = profile.clone();
                     ResponseData::Ok
                 }
-                Request::AgentUpsert { manifest, .. } => ResponseData::Agent(
-                    serde_json::from_value(serde_json::json!({ "agent_id": manifest.handle, "handle": manifest.handle, "tree_id": manifest.tree_id, "cli": manifest.cli, "cwd": manifest.cwd, "state": AgentState::Starting, "updated_at": 0 }))
-                        .unwrap(),
-                ),
+                Request::AgentUpsert { manifest, .. } => {
+                    let made = |state: AgentState| -> AgentView {
+                        serde_json::from_value(serde_json::json!({ "agent_id": manifest.handle, "handle": manifest.handle, "tree_id": manifest.tree_id, "cli": manifest.cli, "cwd": manifest.cwd, "state": state, "updated_at": 0 })).unwrap()
+                    };
+                    agents.lock().unwrap().push(made(AgentState::Working));
+                    ResponseData::Agent(made(AgentState::Starting))
+                }
                 _ => ResponseData::Ok,
             })
         })
     }
 
     fn window_on(hosts: Vec<HostEntry>, saved: Option<SavedWindowState>) -> WindowHandle<ArmadaApp> {
+        window_tall(hosts, saved, 680.0)
+    }
+
+    /// [`window_on`], the window `height` tall.
+    fn window_tall(hosts: Vec<HostEntry>, saved: Option<SavedWindowState>, height: f32) -> WindowHandle<ArmadaApp> {
         let config = ClientConfig { active_host_id: hosts.first().map(|h| h.id.clone()), hosts, ..Default::default() };
-        olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(saved, config, cx))
+        olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, height), move |cx| ArmadaApp::with_config(saved, config, cx))
     }
 
     /// Whether the window comes to show `host`'s project `tree`, connected there, in time.
@@ -14728,6 +14852,709 @@ mod projects_shown {
         window.close();
         let window = window_on(hosts, Some(saved));
         assert!(comes_to(&window, "a", Some("x")), "the project shown isn't kept as the window is restored");
+        window.close();
+    }
+
+    /// Someone else connected to the host, looking at project `tree`'s Status.
+    fn someone_in(handle: &str, tree: &str) -> PresenceEntry {
+        use olo_armada_proto::presence::{Place, PlaceTab, PresencePlace, PresenceVia};
+        let place = Place { tree_id: Some(tree.into()), tab: Some(PlaceTab::Board), agent: None, typing: None, unlocked: false };
+        let places = vec![PresencePlace { conn: 7, since_ms: 0, via: PresenceVia::Ssh, place, typing_since_ms: None, changed_ms: 1 }];
+        PresenceEntry {
+            handle: handle.into(),
+            display_name: handle.into(),
+            focused_agent: None,
+            auth_level: AuthLevel::ClaimedHandle { handle: handle.into(), email: String::new() },
+            connected_at: 0,
+            places,
+        }
+    }
+
+    /// While a page asks a confirmation question, nothing takes the window out of the
+    /// project: the location field is disabled, Switch Project… opens nothing, a choice from
+    /// a menu that was already open does nothing, and Go's other host, the Helm and someone
+    /// in another project are dimmed and do nothing. The host shown and someone in this
+    /// project stay lit, and each command works again once the question is answered.
+    /// (Switch Project… opened the disabled field's menu, and each of these left the project
+    /// the question was about, which discarded the question unanswered.)
+    #[test]
+    fn a_question_in_the_page_shuts_the_location_field() {
+        use crate::projects::test_host::{choose, open_field, read_menu};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("question-shut-test");
+        let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let asked = host(&sock_a, Arc::new(Mutex::new(vec![project("shop", "Shop", 0), project("site", "Site", 0)])), true, None);
+        let _b = host(&sock_b, Arc::default(), true, None);
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", Some("shop")), "a's first project isn't shown");
+        let asks = |window: &WindowHandle<ArmadaApp>, on: bool| {
+            ask(window, move |app, cx| {
+                app.pending_confirm = on.then(|| ConfirmAction::RemoveVaultItems { tree_id: "shop".into(), item_ids: vec!["key".into()] });
+                cx.invalidate();
+            })
+        };
+        let here = |window: &WindowHandle<ArmadaApp>| {
+            ask(window, |_, _| ());
+            ask(window, |app, _| (app.config.active_host_id.clone().unwrap_or_default(), app.active_tree.clone().unwrap_or_default(), app.pending_confirm.is_some()))
+        };
+        let asked_of_shop = ("a".to_owned(), "shop".to_owned(), true);
+        // A menu open as the question comes: another project's row, another host's, New
+        // Project… and Manage Hosts…, which open no window either. (The windows told by their
+        // titles: a menu closes on a looper of its own, and a count of windows has it a while.)
+        let open = |title: &'static str| olo_kit::ask_windows(WAIT, |cx| Some(cx.window_title().to_string())).iter().any(|t| t == olo_kit::words::tr(title));
+        for row in ["2", "3", "new", "hosts"] {
+            asks(&window, false);
+            let menu = open_field(&window, "Switch project").expect("the location field opened no menu");
+            assert_eq!(read_menu(&menu), ["Helm", "-", "# a", "✓ Shop", "Site", "# b", "No Project", "-", "New Project…", "Manage Hosts…"]);
+            asks(&window, true);
+            choose(&window, row);
+            assert_eq!(here(&window), asked_of_shop, "row {row} of a menu open as the question came");
+            assert!(!open("New Project") && !open("Manage Hosts"), "row {row} of a menu open as the question came opened a window");
+        }
+        // The question open: a press, the command and Go's item open nothing.
+        let field = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some("Switch project")).expect("the location field");
+        assert!(!field.enabled, "the location field takes a press while the page asks");
+        assert!(open_field(&window, "Switch project").is_none(), "a press opened the field's menu while the page asks");
+        ask(&window, |app, cx| app.command("project.switch", cx));
+        assert!(ask(&window, |_, cx| olo_kit::menu::shown(cx).is_none()), "Switch Project… opened the field's menu while the page asks");
+        let item = ask(&window, |app, cx| app.menus(cx).iter().flat_map(|m| m.entries(APP_ID).entries).find(|e| e.command == "project.switch").map(|e| e.enabled));
+        assert_eq!(item, Some(false), "Go's Switch Project… while the page asks");
+        assert_eq!(here(&window), asked_of_shop);
+        // Go's other commands, sam in Site and kim in Shop: whether `command` is lit, after
+        // it is run where `run` says so. (The two are told in the turn that reads them. This
+        // host's status says no presence channel, and a listing of its projects that arrives
+        // late would take them away again.)
+        let among = |window: &WindowHandle<ArmadaApp>, command: &'static str, run: bool| {
+            ask(window, move |app, cx| {
+                app.status.as_mut().expect("the host's status").presence_channel = true;
+                app.message(Msg::Push(Box::new(ServerPush::PresenceUpdated(vec![someone_in("sam", "site"), someone_in("kim", "shop")]))), cx);
+                if run {
+                    app.command(command, cx);
+                }
+                app.menus(cx).iter().flat_map(|m| m.entries(APP_ID).entries).find(|e| e.command == command).map(|e| e.enabled)
+            })
+        };
+        let lit = |window: &WindowHandle<ArmadaApp>, command: &'static str| among(window, command, false);
+        for (command, stays) in [("host.choose:a", true), ("host.choose:b", false), ("who.go:kim", true), ("who.go:sam", false), ("helm", false)] {
+            assert_eq!(lit(&window, command), Some(stays), "Go's {command} while the page asks");
+        }
+        for command in ["host.choose:b", "who.go:sam", "helm"] {
+            among(&window, command, true);
+            assert_eq!(here(&window), asked_of_shop, "{command} while the page asks");
+            assert!(!ask(&window, |app, _| app.helm.active), "{command} showed the Helm while the page asks");
+        }
+        assert!(!drained(&asked).iter().any(|r| matches!(r, Request::VaultRemove { .. } | Request::VaultRemoveMany { .. })), "something was removed unasked");
+        // The question answered: each goes where it says, and New Project… and Manage
+        // Hosts… open their windows.
+        asks(&window, false);
+        for (row, title) in [("new", "New Project"), ("hosts", "Manage Hosts")] {
+            open_field(&window, "Switch project").expect("the location field opened no menu with no question");
+            choose(&window, row);
+            ask(&window, |_, _| ());
+            let until = std::time::Instant::now() + WAIT;
+            while !open(title) {
+                assert!(std::time::Instant::now() < until, "{row} opened no window with no question");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            // (New Project's sheet closed before Manage Hosts… is asked for.)
+            olo_kit::ask_windows(WAIT, |cx| (cx.window_title() == olo_kit::words::tr("New Project")).then(|| cx.close_window()));
+        }
+        if let Some(hosts) = ask(&window, |app, _| app.hosts_dialog.take()) {
+            hosts.close();
+        }
+        for command in ["host.choose:b", "who.go:sam", "helm"] {
+            assert_eq!(lit(&window, command), Some(true), "Go's {command} with no question");
+        }
+        among(&window, "who.go:sam", true);
+        assert_eq!(here(&window), ("a".to_owned(), "site".to_owned(), false), "sam's project");
+        ask(&window, |app, cx| app.command("host.choose:b", cx));
+        assert!(comes_to(&window, "b", None), "the other host isn't shown");
+        window.close();
+    }
+
+    /// Vault in front, as its row brings it, and its Remove question about two items of the
+    /// project shown open, as Remove… asks it.
+    fn vault_asks(window: &WindowHandle<ArmadaApp>) {
+        ask(window, |app, cx| {
+            app.message(Msg::SelectTab(MainTab::Vault.index()), cx);
+            app.pending_confirm = Some(ConfirmAction::RemoveVaultItems { tree_id: app.active_tree.clone().unwrap_or_default(), item_ids: vec!["key".into(), "token".into()] });
+            cx.invalidate();
+        });
+    }
+
+    /// The ways out of the project, each lit (`Some(true)`), dimmed or not there (None): the
+    /// location field, and Go's Helm, Switch Project… and host b, each in every menu that
+    /// has it.
+    fn ways_out(window: &WindowHandle<ArmadaApp>) -> [Option<bool>; 4] {
+        ask(window, |_, _| ());
+        let field = olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(olo_kit::words::tr("Switch project"))).map(|n| n.enabled);
+        let [helm, switch, host] = ask(window, |app, cx| {
+            let entries: Vec<_> = app.menus(cx).iter().flat_map(|m| m.entries(APP_ID).entries).collect();
+            ["helm", "project.switch", "host.choose:b"].map(|command| {
+                let lit: Vec<bool> = entries.iter().filter(|e| e.command == command).map(|e| e.enabled).collect();
+                [true, false].into_iter().find(|on| !lit.is_empty() && lit.iter().all(|e| e == on))
+            })
+        });
+        [field, helm, switch, host]
+    }
+
+    /// Every way out of the project lit, as `ways_out` reads them.
+    const LIT: [Option<bool>; 4] = [Some(true); 4];
+    /// Every way out of the project dimmed.
+    const DIMMED: [Option<bool>; 4] = [Some(false); 4];
+
+    /// Whether the host was asked to remove anything of the Vault or Activity.
+    fn removed(asked: &std::sync::mpsc::Receiver<Request>) -> bool {
+        drained(asked).iter().any(|r| matches!(r, Request::VaultRemove { .. } | Request::VaultRemoveMany { .. } | Request::DeliveryRemove { .. }))
+    }
+
+    /// Host a, Shop's lead and builder on it and Site beside it, host b with none; the
+    /// window on Shop, its agents listed.
+    fn shop_and_another_host(dir: &crate::test_dir::TestDir) -> (std::sync::mpsc::Receiver<Request>, std::sync::mpsc::Receiver<Request>, WindowHandle<ArmadaApp>) {
+        let (sock_a, sock_b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let lead = AgentView { role: Some("lead".into()), ..in_project("shop", "shop-lead", None, AgentState::Idle, 1) };
+        let agents = vec![lead, in_project("shop", "shop-builder", Some("shop-lead"), AgentState::Idle, 1)];
+        let asked = host_of(&sock_a, Arc::new(Mutex::new(vec![project("shop", "Shop", 2), project("site", "Site", 0)])), agents, true, None);
+        let asked_b = host(&sock_b, Arc::default(), true, None);
+        // (Agent Screens asks the host's account for its helper, which this host refuses.)
+        crate::transport::test_roads::shell_answers(&sock_a, |_| (false, String::new()));
+        let window = window_on(vec![local_host("a", &sock_a), local_host("b", &sock_b)], None);
+        assert!(comes_to(&window, "a", Some("shop")), "a's first project isn't shown");
+        assert!(comes_to_rows(&window, &["shop-lead", "shop-builder"], false, Some("shop-lead")), "Shop's agents aren't listed");
+        (asked, asked_b, window)
+    }
+
+    /// Show Lead from a page that asks brings Agent forward with the lead chosen, puts the
+    /// page's question away as its Cancel does, and lights Go again. (Fault: the page
+    /// changed under Vault's question, which stayed open where nothing showed it, and Go
+    /// stayed dimmed with nothing to answer.)
+    #[test]
+    fn show_lead_puts_the_pages_question_away() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("show-lead-asked");
+        let (asked, _b, window) = shop_and_another_host(&dir);
+        press_row(&window, "shop-builder");
+        vault_asks(&window);
+        assert_eq!(ways_out(&window), DIMMED, "the ways out while Vault asks");
+        ask(&window, |app, cx| app.command("lead.show", cx));
+        let after = ask(&window, |app, _| (app.tab, app.selected_agent.clone(), app.question_open()));
+        assert_eq!(after, (MainTab::Agent, Some("shop-lead".to_owned()), false), "Show Lead from Vault's question");
+        assert_eq!(ways_out(&window), LIT, "the ways out after Show Lead");
+        assert!(!removed(&asked), "something was removed unasked");
+        window.close();
+    }
+
+    /// Show Lead, and a terminal's answer, from another page attach the agent's terminal
+    /// once: coming to Agent shows it. (Fault: Show Agent asked for the terminal again as
+    /// the page came, and a second attach went when the first was answered.)
+    #[test]
+    fn show_agent_from_another_page_attaches_its_terminal_once() {
+        let _lint = olo_kit::lint::Lint::new();
+        for case in ["Show Lead", "a terminal's answer"] {
+            let dir = crate::test_dir::TestDir::new("show-agent-once");
+            let (_asked, _b, window) = shop_and_another_host(&dir);
+            press_row(&window, olo_kit::words::tr("Vault"));
+            let (before, handles) = ask(&window, move |app, cx| {
+                let handles: Vec<String> = app.agents.iter().map(|a| a.handle.clone()).collect();
+                let before = app.term_sync.attachment();
+                assert!(app.command(if case == "Show Lead" { "lead.show" } else { "terminal.new" }, cx));
+                (before, handles)
+            });
+            // (The first attach asked and answered: nothing is asked again.)
+            let first = before + 1;
+            let deadline = std::time::Instant::now() + WAIT;
+            let (tab, after, shown) = loop {
+                let (waiting, now, tab, shown) = ask(&window, move |app, _| (app.term_sync.asking(first), app.term_sync.attachment(), app.tab, app.selected_agent.clone()));
+                if now >= first && !waiting {
+                    break (tab, now, shown);
+                }
+                assert!(std::time::Instant::now() < deadline, "{case}: no attach was asked and answered");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            let came = shown.is_some_and(|h| if case == "Show Lead" { h == "shop-lead" } else { h.starts_with("term-") && !handles.contains(&h) });
+            assert_eq!((tab, came, after), (MainTab::Agent, true, first), "{case} from Vault: the page, the agent chosen and the attaches asked");
+            window.close();
+        }
+    }
+
+    /// View Screens and Update on the update notice bring Agent Screens forward as its row
+    /// does: the question of the page left is put away, nothing is removed, and Go is lit.
+    /// With Agent Screens in front they leave it as it is, and a screen opened by name keeps
+    /// the tree's band. (Fault: they set the page alone and hid Vault's question behind
+    /// Agent Screens. A fix through `SelectTab` every time would take the band from the
+    /// screen opened by name.)
+    #[test]
+    fn the_update_notice_brings_agent_screens_forward_as_its_row_does() {
+        use crate::sidebar_filter::RowKey;
+        use crate::update_bar::UpdateAction;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("notice-screens");
+        let (asked, _b, window) = shop_and_another_host(&dir);
+        for action in [UpdateAction::ShowScreensTab, UpdateAction::UpdateAgentScreens] {
+            vault_asks(&window);
+            ask(&window, move |app, cx| app.message(Msg::RunUpdateAction(action), cx));
+            assert_eq!(ask(&window, |app, _| (app.tab, app.question_open())), (MainTab::Screens, false), "{action:?} from Vault's question");
+            assert_eq!(ways_out(&window), LIT, "the ways out after {action:?}");
+        }
+        assert!(!removed(&asked), "something was removed unasked");
+        // (shop-lead's screen, as the daemon lists it, opened from its row in the tree.)
+        ask(&window, |app, cx| {
+            let screen: RemoteScreenInfo = serde_json::from_value(serde_json::json!({
+                "screen_id": "web@r1", "name": "web", "width": 1280, "height": 800, "scale_pct": 100, "running": true,
+                "created_at": 1_765_000_000_000_i64, "runtime": "/run/user/1000/olo-armada/e/r", "tree_id": "shop", "assigned_agent": "shop-lead"
+            }))
+            .unwrap();
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![screen]))), cx);
+        });
+        press_row(&window, "web");
+        let band = |window: &WindowHandle<ArmadaApp>| ask(window, |app, _| (app.tab, app.banded_side_key()));
+        let web = (MainTab::Screens, Some(RowKey::Screen("web@r1".into())));
+        assert_eq!(band(&window), web, "the screen opened from its row");
+        for action in [UpdateAction::ShowScreensTab, UpdateAction::UpdateAgentScreens] {
+            ask(&window, move |app, cx| app.message(Msg::RunUpdateAction(action), cx));
+            assert_eq!(band(&window), web, "{action:?} with the screen opened by name");
+        }
+        window.close();
+    }
+
+    /// A terminal asked for while the page asks puts the question away at once, the page
+    /// staying until the terminal comes. One that comes while the window asks is kept in the
+    /// tree of the project shown, and the page, its question and the agent chosen stay, after
+    /// the host's listing too; one for another project changes nothing. (Fault: the
+    /// terminal's answer took the window to Agent under Vault's question, Go dimmed with
+    /// nothing to answer.)
+    #[test]
+    fn a_terminal_asked_for_or_come_while_the_page_asks() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("terminal-asked");
+        let (asked, _b, window) = shop_and_another_host(&dir);
+        press_row(&window, "shop-builder");
+        vault_asks(&window);
+        // (The request, then the question asked again before the terminal comes.)
+        let at_once = ask(&window, |app, cx| {
+            app.command("terminal.new", cx);
+            let at_once = (app.tab, app.question_open());
+            app.pending_confirm = Some(ConfirmAction::RemoveVaultItems { tree_id: "shop".into(), item_ids: vec!["key".into(), "token".into()] });
+            at_once
+        });
+        assert_eq!(at_once, (MainTab::Vault, false), "a terminal asked for from Vault's question");
+        let held = |window: &WindowHandle<ArmadaApp>| {
+            ask(window, |app, _| {
+                let row = app.side_rows.iter().any(|r| r.key == crate::sidebar_filter::RowKey::Agent("term-1".into()));
+                let working = app.agents.iter().any(|a| a.handle == "term-1" && a.state == AgentState::Working);
+                ((app.tab, app.question_open(), app.selected_agent.clone(), app.active_tree.clone(), row), working)
+            })
+        };
+        let still = (MainTab::Vault, true, Some("shop-builder".to_owned()), Some("shop".to_owned()), true);
+        let until = std::time::Instant::now() + WAIT;
+        while !held(&window).0.4 {
+            assert!(std::time::Instant::now() < until, "the terminal never came to the tree");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(held(&window).0, still, "the terminal came while Vault asks");
+        // (The host's listing read again, the terminal at work in it.)
+        let until = std::time::Instant::now() + WAIT;
+        while !held(&window).1 {
+            assert!(std::time::Instant::now() < until, "the host's listing never came");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(held(&window).0, still, "the host's listing came while Vault asks");
+        // (Another project's terminal: nothing of it, nothing moved.)
+        ask(&window, |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            let site = AgentView { role: Some(TERMINAL_ROLE.into()), ..in_project("site", "term-9", None, AgentState::Starting, 1) };
+            app.message(Msg::TerminalOpened(from, Ok(Box::new(site))), cx);
+        });
+        assert_eq!(held(&window).0, still, "Site's terminal came while Vault asks");
+        assert!(!ask(&window, |app, _| app.agents.iter().any(|a| a.handle == "term-9")), "Site's terminal is listed in Shop");
+        ask(&window, |app, cx| app.message(Msg::CancelConfirm, cx));
+        assert_eq!(ask(&window, |app, _| (app.tab, app.question_open())), (MainTab::Vault, false), "Cancel");
+        assert_eq!(ways_out(&window), LIT, "the ways out after Cancel");
+        assert!(!removed(&asked), "something was removed unasked");
+        window.close();
+    }
+
+    /// A project made while the window asks is listed and said, and the window stays in
+    /// its project with its question; with no question it goes to the project made. (Fault:
+    /// New Project's answer took the window to the new project, and Vault's question about
+    /// the project left went with it unanswered.)
+    #[test]
+    fn a_project_made_while_the_window_asks_leaves_it_where_it_is() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("made-asked");
+        let (_, window) = project_window(&dir.join("d.sock"));
+        let mut made = amber_and_blue();
+        made.push(project("jade", "Jade", 0));
+        vault_asks(&window);
+        let make = |window: &WindowHandle<ArmadaApp>, made: Vec<TreeSummary>| {
+            ask(window, move |app, cx| {
+                let from = Arc::downgrade(app.conn.as_ref().unwrap());
+                let generation = app.project_generation;
+                app.message(Msg::ProjectMade(from, "jade".into(), made, Some(generation)), cx);
+                (app.active_tree.clone(), app.question_open(), app.trees.iter().any(|t| t.tree_id == "jade"))
+            })
+        };
+        assert_eq!(make(&window, made.clone()), (Some("amber".to_owned()), true, true), "Jade made while Vault asks");
+        assert!(comes_to_show(&window, "Made the project “Jade”, in /home/zoe/src/jade. Its id, for oa: jade"), "Jade's making isn't said");
+        ask(&window, |app, cx| app.message(Msg::CancelConfirm, cx));
+        assert_eq!(make(&window, made), (Some("jade".to_owned()), false, true), "Jade made with no question");
+        window.close();
+    }
+
+    /// Leaving Activity puts its Remove Files question away, as its Cancel does: Go is lit,
+    /// nothing is removed, the page chosen has the keyboard (the window's own, as the Vault
+    /// here is empty), and back on Activity the question is gone. A terminal asked for
+    /// while it asks puts it away too, and Activity's list has the keyboard. (Fault: the
+    /// question stayed open behind the page chosen, Go dimmed with nothing on screen to
+    /// answer.)
+    #[test]
+    fn leaving_activity_puts_its_question_away() {
+        use crate::activity_tab::{ActivityMsg, Asked, Filter};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("activity-asked");
+        let (asked, _b, window) = shop_and_another_host(&dir);
+        // (Activity listing a file shop-builder sent, chosen, and its Remove question asked.)
+        let asks = |window: &WindowHandle<ArmadaApp>| {
+            press_row(window, "Activity");
+            ask(window, |app, cx| {
+                let file: olo_armada_proto::activity::ActivityItem = serde_json::from_value(serde_json::json!({
+                    "seq": 1, "seqs": [1], "at_ms": 1_765_000_000_000_i64, "since_ms": 1_765_000_000_000_i64, "kind": "file", "by": "shop-builder",
+                    "line": "shop-builder sent notes.txt", "target": { "to": "file", "item_id": "f1" }, "seen": true,
+                    "file": { "item_id": "f1", "tree_id": "shop", "from_handle": "shop-builder", "at_ms": 1_765_000_000_000_i64, "name": "notes.txt", "size": 5, "sha256": "00" }
+                }))
+                .unwrap();
+                let page = olo_armada_proto::activity::ActivityPage { total: 1, items: vec![file], marked: true, ..Default::default() };
+                let from = Arc::downgrade(app.conn.as_ref().unwrap());
+                app.message(Msg::Activity(ActivityMsg::Listed(from, Asked { tree: "shop".into(), filter: Filter::All, sort: None, past: false }, Ok(page))), cx);
+                app.activity.selected = [1].into();
+                app.activity_sync_rows();
+                app.message(Msg::Activity(ActivityMsg::RemoveFiles), cx);
+            });
+            assert!(ask(window, |app, _| app.activity.confirm.is_some()), "Remove Files asked nothing");
+        };
+        asks(&window);
+        assert_eq!(ways_out(&window), DIMMED, "the ways out while Activity asks");
+        press_row(&window, "Vault");
+        let left = ask(&window, |app, cx| (app.tab, app.question_open(), app.activity.confirm.is_some(), app.navigation.fallback.is_focused(cx)));
+        assert_eq!(left, (MainTab::Vault, false, false, true), "Vault's row pressed while Activity asks");
+        assert_eq!(ways_out(&window), LIT, "the ways out after leaving Activity");
+        press_row(&window, "Activity");
+        assert!(ask(&window, |app, _| app.activity.confirm.is_none()), "Activity's question is back");
+        // (The person tabs from the list to the question's buttons.)
+        asks(&window);
+        crate::projects::test_host::press_key(&window, "tab");
+        assert!(!ask(&window, |app, cx| app.activity.list.is_focused(cx)), "Tab left the keyboard in Activity's list");
+        let asked_for = ask(&window, |app, cx| {
+            app.command("terminal.new", cx);
+            (app.tab, app.question_open(), app.activity.list.is_focused(cx))
+        });
+        assert_eq!(asked_for, (MainTab::Activity, false, true), "a terminal asked for while Activity asks");
+        assert!(!removed(&asked), "something was removed unasked");
+        window.close();
+    }
+
+    /// Waits for a terminal not among `before` to be the agent chosen.
+    fn new_terminal_chosen(window: &WindowHandle<ArmadaApp>, before: &[String]) {
+        let until = std::time::Instant::now() + WAIT;
+        while !ask(window, |app, _| app.selected_agent.clone()).is_some_and(|h| h.starts_with("term-") && !before.contains(&h)) {
+            assert!(std::time::Instant::now() < until, "the terminal asked for was never chosen");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// A terminal that comes with no question open is brought forward as Show Agent brings
+    /// it: from Vault, from the Agent page with its Message field focused, and from the
+    /// sidebar standing alone at 407 points. The terminal's view has the keyboard, and the
+    /// sidebar gives way. (Faults: the page was set by itself, so from Vault nothing on screen
+    /// had the keyboard, the Message field kept it, and at 407 points the new row was chosen
+    /// behind a sidebar that never gave way.)
+    #[test]
+    fn a_terminal_come_with_no_question_comes_forward() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("terminal-forward");
+        let (_asked, _b, window) = shop_and_another_host(&dir);
+        // (New Terminal chosen, and once the terminal is chosen: the page, whether the
+        // terminal's view has the keyboard, and whether the sidebar stands alone in front.)
+        let new_terminal = |window: &WindowHandle<ArmadaApp>| {
+            let before = ask(window, |app, cx| {
+                app.command("terminal.new", cx);
+                app.agents.iter().map(|a| a.handle.clone()).collect::<Vec<_>>()
+            });
+            new_terminal_chosen(window, &before);
+            ask(window, |app, cx| (app.tab, app.terminal.is_focused(cx), app.side_pane.alone() && app.side_pane.showing()))
+        };
+        press_row(&window, olo_kit::words::tr("Vault"));
+        assert_eq!(new_terminal(&window), (MainTab::Agent, true, false), "from Vault");
+        press_row(&window, "shop-builder");
+        assert!(ask(&window, |app, cx| app.agent_message.field.is_focused(cx)), "shop-builder's Message field hasn't the keyboard");
+        assert_eq!(new_terminal(&window), (MainTab::Agent, true, false), "from the Agent page");
+        let narrow = olo_kit::size(px(407.), px(680.));
+        ask(&window, move |_, cx| cx.resize_window(narrow));
+        let until = std::time::Instant::now() + WAIT;
+        while !ask(&window, move |_, cx| cx.viewport_size() == narrow && !cx.resize_pending()) {
+            assert!(std::time::Instant::now() < until, "the window never came to 407 points wide");
+            std::thread::sleep(std::time::Duration::from_millis(3));
+        }
+        ask(&window, |_, _| ());
+        // (The sidebar brought in front, as the page's back arrow brings it.)
+        assert!(ask(&window, |app, cx| {
+            app.side_pane.show_pane();
+            cx.invalidate();
+            app.side_pane.alone()
+        }), "at 407 points the sidebar doesn't stand alone");
+        assert_eq!(new_terminal(&window), (MainTab::Agent, true, false), "from the sidebar standing alone");
+        window.close();
+    }
+
+    /// New Terminal chosen while the Agent page asks Make It the Lead answers it No: the
+    /// question is gone at once, an old Yes adopts nothing, and the terminal comes forward
+    /// when it comes. (Fault: the question stayed, so the terminal was taken for a late
+    /// answer, and the person was left on the fork's question.)
+    #[test]
+    fn new_terminal_puts_make_it_the_lead_away() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("terminal-fork");
+        let (asked, _b, window) = shop_and_another_host(&dir);
+        press_row(&window, "shop-builder");
+        let (at_once, out, before) = ask(&window, |app, cx| {
+            app.agents.iter_mut().find(|a| a.handle == "shop-builder").expect("shop-builder").lineage.read_only_fork = true;
+            assert!(app.command("tree.adopt", cx), "Make This Fork the Lead isn't a command");
+            let yes = app.fork_question().expect("Make It the Lead asked nothing").clone();
+            let before: Vec<String> = app.agents.iter().map(|a| a.handle.clone()).collect();
+            app.command("terminal.new", cx);
+            let at_once = (app.fork_question().is_some(), app.question_open());
+            app.message(Msg::ChangeAnswered(yes, true), cx);
+            (at_once, app.actions_out, before)
+        });
+        assert_eq!((at_once, out), ((false, false), 0), "New Terminal chosen while Make It the Lead asks, then its old Yes");
+        new_terminal_chosen(&window, &before);
+        assert_eq!(ask(&window, |app, cx| (app.tab, app.terminal.is_focused(cx))), (MainTab::Agent, true), "the terminal came");
+        assert!(!drained(&asked).iter().any(|r| matches!(r, Request::TreeAdopt { .. })), "the fork was made the lead");
+        window.close();
+    }
+
+    /// A lead that comes while the window asks (launched from another window, or by `oa`)
+    /// is listed in the tree of the project shown, and the page, its question, the agent
+    /// chosen and a file manager chosen stay. Launch pressed in Launch Lead Agent while Vault
+    /// asks puts the question away as the request goes, and the lead is chosen when it
+    /// comes. (Fault: the answer chose the lead under Vault's question, and the file manager
+    /// went with it.)
+    #[test]
+    fn a_lead_launched_while_the_page_asks() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("lead-asked");
+        let (_, window) = project_window(&dir.join("d.sock"));
+        wait_for_row(&window, "ana");
+        assert!(ask(&window, |app, cx| {
+            app.command("files.new", cx);
+            app.shown_file_manager().is_some()
+        }), "no file manager chosen");
+        vault_asks(&window);
+        let state = |app: &ArmadaApp| (app.tab, app.question_open(), app.selected_agent.clone(), app.selected_files);
+        let before = ask(&window, move |app, _| state(app));
+        assert_eq!((before.0, before.1, before.3.is_some()), (MainTab::Vault, true, true), "Vault asks, a file manager chosen");
+        let came = ask(&window, move |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            app.message(Msg::LeadLaunched(from, Box::new(in_project("amber", "oa-lead", None, AgentState::Starting, 2))), cx);
+            (state(app), app.agents.iter().any(|a| a.handle == "oa-lead" && a.tree_id == "amber"))
+        });
+        assert_eq!(came, (before, true), "a lead that came while Vault asks");
+        // (Launch Lead Agent, its Launch pressed once it has lit it.)
+        ask(&window, |app, cx| app.command("lead.launch", cx));
+        let launch = || {
+            olo_kit::ask_windows(WAIT, |cx| {
+                (cx.window_title() == olo_kit::words::tr("Launch Lead Agent")).then(|| {
+                    let nodes = olo_kit::agent::tree(cx).nodes;
+                    nodes.into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Launch Lead Agent")) && n.enabled).map(|n| point(px(n.x + n.width / 2.), px(n.y + n.height / 2.)))
+                })
+            })
+            .into_iter()
+            .flatten()
+            .next()
+        };
+        let until = std::time::Instant::now() + WAIT;
+        let at = loop {
+            if let Some(at) = launch() {
+                break at;
+            }
+            assert!(std::time::Instant::now() < until, "Launch Lead Agent never lit its Launch button");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        olo_kit::ask_windows(WAIT, move |cx| {
+            (cx.window_title() == olo_kit::words::tr("Launch Lead Agent")).then(|| {
+                cx.headless_click(at);
+            })
+        });
+        let until = std::time::Instant::now() + WAIT;
+        while ask(&window, |app, _| app.selected_agent.as_deref() != Some("lead")) {
+            assert!(std::time::Instant::now() < until, "the lead launched was never chosen");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!ask(&window, |app, _| app.question_open()), "Vault's question stayed after Launch");
+        window.close();
+    }
+
+    /// While Full Permissions asks, the window asks, as under a page's question: a terminal,
+    /// a lead and a project made that come are listed, the agent and the project stay as
+    /// they were, the location field is dimmed, and the alert stays open and answers.
+    /// (Fault: the terminal chose itself, and the alert, about an agent no longer chosen,
+    /// closed unanswered.)
+    #[test]
+    fn answers_that_come_while_full_permissions_asks_are_held() {
+        use olo_kit::widgets::alert::AlertMessage;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("alert-held");
+        let (asked, _b, window) = shop_and_another_host(&dir);
+        press_row(&window, "shop-builder");
+        let held = ask(&window, |app, cx| {
+            assert!(app.command("agent.full_permissions", cx));
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            let terminal = AgentView { role: Some(TERMINAL_ROLE.into()), cli: CliKind::Command, ..in_project("shop", "term-9", None, AgentState::Working, 2) };
+            app.message(Msg::TerminalOpened(from.clone(), Ok(Box::new(terminal))), cx);
+            app.message(Msg::LeadLaunched(from.clone(), Box::new(in_project("shop", "oa-lead", None, AgentState::Starting, 2))), cx);
+            let mut made = app.trees.clone();
+            made.push(project("jade", "Jade", 0));
+            let generation = app.project_generation;
+            app.message(Msg::ProjectMade(from, "jade".into(), made, Some(generation)), cx);
+            let listed = ["term-9", "oa-lead"].iter().all(|h| app.agents.iter().any(|a| a.handle == *h)) && app.trees.iter().any(|t| t.tree_id == "jade");
+            (app.selected_agent.clone(), app.active_tree.clone(), app.asking.as_ref().is_some_and(|a| a.alert.is_some()), listed)
+        });
+        assert_eq!(held, (Some("shop-builder".to_owned()), Some("shop".to_owned()), true, true), "a terminal, a lead and a project that came while Full Permissions asks");
+        assert_eq!(ways_out(&window), DIMMED, "the ways out while Full Permissions asks");
+        // (The alert still answers: Turn On sends shop-builder's change.)
+        ask(&window, |app, cx| {
+            let alert = app.asking.as_ref().expect("a question").alert.expect("a confirmation over the app");
+            alert.update(cx, |alert, cx| alert.message(AlertMessage::Choose(0), cx)).expect("an open confirmation");
+        });
+        let set = loop {
+            let request = asked.recv_timeout(WAIT).expect("Turn On reaches the host");
+            if matches!(request, Request::AgentSetAssist { .. }) {
+                break request;
+            }
+        };
+        assert!(matches!(set, Request::AgentSetAssist { handle, full_permissions: Some(true), .. } if handle == "shop-builder"));
+        window.close();
+    }
+
+    /// The sidebar's row agents read as `name` (a page's), or whose words start with it (a
+    /// screen's row, or an agent's, its handle the first word), pressed as a person presses it.
+    fn press_row(window: &WindowHandle<ArmadaApp>, name: &str) {
+        ask(window, |_, _| ());
+        let starts = format!("{name} · ");
+        let named = |n: &olo_kit_base::commands::UiNode| n.name.as_deref().is_some_and(|said| if n.role == "Row" { said.starts_with(&starts) || said.split(' ').next() == Some(name) } else { n.role == "ListItem" && said == name });
+        let row = olo_kit::lint::nodes(window).into_iter().find(named).unwrap_or_else(|| panic!("no row {name}"));
+        let at = point(px(row.x + row.width / 2.), px(row.y + row.height / 2.));
+        ask(window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).expect("the display thread takes the move");
+        for down in [true, false] {
+            ask(window, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(WAIT).expect("the display thread takes the button");
+        }
+        ask(window, |_, _| ());
+    }
+
+    /// Back asked for, and the page it brings waited for: the visit is restored in a turn
+    /// after the one that asks.
+    fn back_to(window: &WindowHandle<ArmadaApp>, page: MainTab) {
+        assert!(ask(window, |app, cx| app.command("back", cx)));
+        let until = std::time::Instant::now() + WAIT;
+        while ask(window, |app, _| app.tab) != page {
+            assert!(std::time::Instant::now() < until, "Back never came to {page:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Back from a page chosen by its row brings the agents' filter as it was left: typed
+    /// on Status, it is there after Vault and Back. (Choosing a page row did not record the
+    /// previous place, so Back restored the filter from when that page was first entered
+    /// instead of when it was left.)
+    #[test]
+    fn back_from_a_page_chosen_by_its_row_brings_the_filter_as_it_was_left() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("row-back-test");
+        let sock = dir.join("a.sock");
+        let _a = host(&sock, Arc::new(Mutex::new(vec![project("shop", "Shop", 0)])), true, None);
+        let window = window_on(vec![local_host("a", &sock)], None);
+        assert!(comes_to(&window, "a", Some("shop")), "a's project isn't shown");
+        let here = || ask(&window, |app, _| (app.tab, app.sidebar_query.clone()));
+        press_row(&window, "Status");
+        ask(&window, |app, cx| app.message(Msg::SidebarFiltered("build".into()), cx));
+        press_row(&window, "Vault");
+        ask(&window, |app, cx| app.message(Msg::SidebarFiltered(String::new()), cx));
+        assert_eq!(here(), (MainTab::Vault, String::new()));
+        back_to(&window, MainTab::Board);
+        assert_eq!(here().1, "build", "Back from Vault brought the filter Status was come to with");
+        window.close();
+    }
+
+    /// Back to Agent Screens gives the sidebar's keyboard to the row selected there, the
+    /// page's own: ↑ then goes to Providers, and ↓ from Agent Screens on to the first agent.
+    /// In a window too short for the pages' rows, where one menu holds them, the page keeps
+    /// the keyboard. (A screen opened from its row and left with the keyboard in the tree
+    /// came back as its page, with the keyboard in a tree that had no row selected. ↑ chose
+    /// the tree's last row and showed another agent.)
+    #[test]
+    fn back_to_agent_screens_gives_the_keyboard_to_the_pages_row() {
+        for rows in [true, false] {
+            back_to_agent_screens(rows);
+        }
+    }
+
+    fn back_to_agent_screens(rows: bool) {
+        use crate::projects::test_host::press_key;
+        use crate::sidebar_filter::RowKey;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("screen-back-test");
+        let sock = dir.join("a.sock");
+        let agents = vec![in_project("shop", "shop-lead", None, AgentState::Idle, 1), in_project("shop", "shop-builder", Some("shop-lead"), AgentState::Idle, 1)];
+        let _a = host_of(&sock, Arc::new(Mutex::new(vec![project("shop", "Shop", 2)])), agents, true, None);
+        // (Agent Screens asks the host's account for its helper, which this host refuses.)
+        crate::transport::test_roads::shell_answers(&sock, |_| (false, String::new()));
+        let window = window_tall(vec![local_host("a", &sock)], None, if rows { 680.0 } else { 400.0 });
+        assert!(comes_to(&window, "a", Some("shop")), "a's project isn't shown");
+        assert!(comes_to_rows(&window, &["shop-lead", "shop-builder"], false, Some("shop-lead")), "Shop's agents aren't listed");
+        // (shop-lead's screen, as the daemon lists it: a row of the tree under its agent.)
+        ask(&window, |app, cx| {
+            let screen: RemoteScreenInfo = serde_json::from_value(serde_json::json!({
+                "screen_id": "web@r1", "name": "web", "width": 1280, "height": 800, "scale_pct": 100, "running": true,
+                "created_at": 1_765_000_000_000_i64, "runtime": "/run/user/1000/olo-armada/e/r", "tree_id": "shop", "assigned_agent": "shop-lead"
+            }))
+            .unwrap();
+            app.message(Msg::Push(Box::new(ServerPush::ScreensUpdated(vec![screen]))), cx);
+        });
+        // (The page in front, the tree's selected row, whether Agent Screens' own row is
+        // the selected one, and whether the tree has the keyboard.)
+        let here = || {
+            ask(&window, |_, _| ());
+            let page = olo_kit::lint::nodes(&window).iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("Agent Screens") && n.selected == Some(true));
+            ask(&window, move |app, cx| {
+                let row = app.agent_list.state().single().and_then(|i| app.side_rows.get(i)).map(|r| r.key.clone());
+                (app.tab, row, page, app.agent_list.is_focused(cx))
+            })
+        };
+        press_row(&window, "web");
+        ask(&window, |app, cx| app.command("focus.tree", cx));
+        assert_eq!(here(), (MainTab::Screens, Some(RowKey::Screen("web@r1".into())), false, true), "a screen opened from its row, the keyboard in the tree");
+        ask(&window, |app, cx| app.command("tab.board", cx));
+        back_to(&window, MainTab::Screens);
+        assert_eq!(ask(&window, |app, _| app.side_pages), rows, "whether the pages stand as rows");
+        if !rows {
+            // (No row of the pages to take the keyboard: the page has it, as when the page
+            // is chosen, and no key reaches the tree. This host has no helper, so the page
+            // draws no list, and the window holds the keyboard until there is one.)
+            assert_eq!(here(), (MainTab::Screens, None, false, false), "Back to Agent Screens, its pages in a menu");
+            let held = ask(&window, |app, cx| (app.navigation.fallback.is_focused(cx), app.screens_pane.main_list().is_focused(cx)));
+            assert_eq!(held, (true, false), "after Back, whether the window holds the keyboard and whether the page's list has it");
+            press_key(&window, "up");
+            assert_eq!(here(), (MainTab::Screens, None, false, false), "↑ after Back, the pages in a menu");
+            window.close();
+            return;
+        }
+        assert_eq!(here(), (MainTab::Screens, None, true, false), "Back to Agent Screens");
+        press_key(&window, "up");
+        assert_eq!(here(), (MainTab::TokenPool, None, false, false), "↑ after Back");
+        press_key(&window, "down");
+        assert_eq!(here(), (MainTab::Screens, None, true, false), "↓ from Providers");
+        press_key(&window, "down");
+        assert_eq!(here(), (MainTab::Agent, Some(RowKey::Agent("shop-lead".into())), false, true), "↓ from Agent Screens");
         window.close();
     }
 
@@ -16398,7 +17225,7 @@ mod command_keys {
         assert_eq!(ask(&window, |app, _| app.tab), MainTab::Board);
         press_command(&window, if platform == Platform::Windows { "ctrl-alt-4" } else { "ctrl-alt-shift-4" }, platform);
         assert_eq!(ask(&window, |app, _| app.board_pane.view), board::BoardView::Jobs);
-        // (The eighth place, under the seven pages: the agent shown.)
+        // (The eighth place, under the seven pages: what the agents' list showed last.)
         press_command(&window, "ctrl-shift-8", platform);
         assert_eq!(ask(&window, |app, _| app.tab), MainTab::Agent);
         press_command(&window, "ctrl-shift-9", platform);
