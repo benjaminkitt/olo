@@ -10,7 +10,8 @@
                                                --scale: the screens' scale, 2 by default;
                                                --owner: the session ends with process PID,
                                                its folder removed, however PID ends: a
-                                               tool's sessions don't outlive it, killed.
+                                               tool's sessions don't outlive it, killed
+                                               or failing (its folder may go first).
                                                Started by a tool of this repository
                                                (tools/…), it is that tool's without being
                                                told; `--owner none` (or TSESSION_OWNER=none)
@@ -734,13 +735,17 @@ def tidy(quiet=False):
     if not quiet:
         print(f"tidied {len(gone)} ended displays: {' '.join(gone)}" if gone else "nothing to tidy")
 
-def stop(name):
+def stop(name, record=None):
+    """End desktop `name`. `record` is its env.json as `watch` read it when
+    the desktop started, used when the folder has gone since: an owner
+    may remove it before it ends, as a failing Rust test drops its
+    scratch folder while it unwinds."""
     refuse_anothers(name, "stopped")
     d = sdir(name)
     try:
         e = json.load(open(os.path.join(d, "env.json")))
     except (OSError, ValueError):
-        e = None
+        e = record
     roots = pid_files(d)
     if e and "pid" in e:
         roots[e["pid"]] = os.path.join(d, "app_server.log")
@@ -783,8 +788,9 @@ def running_for(e):
 def watch(name, owner):
     """`start --owner`: waits for the session or `owner` to end; if the
     owner goes first, stops the session and removes its folder."""
+    d = sdir(name)
     try:
-        e = json.load(open(os.path.join(sdir(name), "env.json")))
+        e = json.load(open(os.path.join(d, "env.json")))
         session = os.pidfd_open(e["pid"])
     except (OSError, ValueError, KeyError):
         return
@@ -798,8 +804,8 @@ def watch(name, owner):
         p.register(session, select.POLLIN)
         if theirs not in {fd for fd, _ in p.poll()}:
             return
-    stop(name)
-    shutil.rmtree(sdir(name), ignore_errors=True)
+    stop(name, record=e)
+    shutil.rmtree(d, ignore_errors=True)
 
 def client_env(name):
     e = load_env(name)
