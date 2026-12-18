@@ -16519,6 +16519,9 @@ Show the phone’s other notifications
 Show the places a window can go
 Показывать места, куда можно поставить окно
 
+Show the places the window can go
+Показать места для окна
+
 Show the time
 Показывать время
 

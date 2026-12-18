@@ -61,7 +61,7 @@ fn nothing() -> Vec<String> {
 }
 
 /// Until `namespace`'s layer is gone, under the hang guard.
-fn gone(rig: &mut Rig, layer: KeyboardLayer, namespace: &str) {
+pub(super) fn gone(rig: &mut Rig, layer: KeyboardLayer, namespace: &str) {
     drop(layer);
     let deadline = std::time::Instant::now() + HANG_GUARD;
     while layer_shows(rig, namespace) {

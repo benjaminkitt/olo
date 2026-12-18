@@ -200,7 +200,7 @@ fn click(rig: &mut Rig, pos: smithay::utils::Point<f64, smithay::utils::Logical>
     use super::{InputTime, wl_pointer::ButtonState};
     rig.state.warp_pointer(pos);
     for phase in [ButtonState::Pressed, ButtonState::Released] {
-        rig.state.pointer_button(0x110, phase, InputTime::now());
+        rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, phase, InputTime::now());
     }
     rig.step();
 }
@@ -418,11 +418,16 @@ fn cancelling_twitcher_leaves_a_bundled_tab_and_a_hidden_stack_alone() {
         let windows = [amber, blue];
         state.restore(amber);
 
+        // (The guide of places is up for the window with the keyboard:
+        // it goes as the switcher opens, though the keyboard stays.)
+        assert_eq!(state.snap_ask(amber), Ok(()));
+        assert_eq!(state.snap_info().window, Some(amber.id()));
         let next = Action::NextApp { back: false, all: true };
         state.keymap_action(next);
         let t = state.twitch.as_ref().unwrap();
         assert_eq!(t.rows[t.row].1[t.index], blue.id());
         assert_eq!(state.focused_window().as_ref(), Some(amber), "a preview gave the bundled client the keyboard");
+        assert_eq!(state.snap_info().window, None, "the guide of places stayed under the switcher");
         state.keymap_action(Action::SwitchCancel);
         assert!(state.twitch.is_none());
         assert!(state.bundles.of(blue.id()).unwrap().contains(blue.id()));
@@ -751,7 +756,7 @@ fn only_the_panels_own_scroll_press_keeps_the_previous_picture() {
                     rig.step();
                 }
             }
-            rig.state.pointer_button(button, ButtonState::Pressed, InputTime::now());
+            rig.state.pointer_button(super::SYNTHETIC_DEVICE, button, ButtonState::Pressed, InputTime::now());
             assert!(!face().ready());
             assert!(face().body().is_some());
             rig.state.tick();
@@ -762,7 +767,7 @@ fn only_the_panels_own_scroll_press_keeps_the_previous_picture() {
             } else {
                 assert!(face().body().is_none(), "an unrelated grab kept the panel");
             }
-            rig.state.pointer_button(button, ButtonState::Released, InputTime::now());
+            rig.state.pointer_button(super::SYNTHETIC_DEVICE, button, ButtonState::Released, InputTime::now());
             drop(painting);
         }
     });
@@ -784,9 +789,9 @@ fn shift_click_checks_a_range_and_return_gives_the_last_window_focus() {
         let (last, row, _) = face.layout().rows[1];
         rig.state.warp_pointer((at + smithay::utils::Point::from((row.x + row.w / 2, row.y + row.h / 2))).to_f64());
         rig.state.physical_key(42, true, InputTime::now());
-        rig.state.pointer_button(0x110, ButtonState::Pressed, InputTime::now());
+        rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Pressed, InputTime::now());
         rig.state.physical_key(42, false, InputTime::now());
-        rig.state.pointer_button(0x110, ButtonState::Released, InputTime::now());
+        rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Released, InputTime::now());
         rig.step();
         assert!(rig.state.focused_bundle().is_some(), "the click opened a window instead of checking the range");
         rig.state.press_physical(&[28]);
@@ -1063,7 +1068,7 @@ fn dragging_the_bundle_tab_moves_the_frame_and_escape_puts_it_back() {
             let from = rig.state.space.element_location(&front).unwrap();
             let press = from + Point::from((12, 8));
             rig.state.warp_pointer(press.to_f64());
-            rig.state.pointer_button(0x110, ButtonState::Pressed, InputTime::now());
+            rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Pressed, InputTime::now());
             rig.step();
             rig.state.warp_pointer((press + delta).to_f64());
             rig.step();
@@ -1071,7 +1076,7 @@ fn dragging_the_bundle_tab_moves_the_frame_and_escape_puts_it_back() {
             if cancel {
                 rig.state.press_physical(&[1]);
             }
-            rig.state.pointer_button(0x110, ButtonState::Released, InputTime::now());
+            rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Released, InputTime::now());
             rig.step();
             rig.state.glide_finish(&front);
             rig.state.sync_groups();
@@ -1142,13 +1147,13 @@ fn drag_first_row(rig: &mut Rig, to: (i32, i32), before_release: impl FnOnce(&mu
     }
     let (id, row, _) = face.layout().rows[0];
     rig.state.warp_pointer((at + Point::from((row.x + row.w / 2, row.y + row.h / 2))).to_f64());
-    rig.state.pointer_button(0x110, ButtonState::Pressed, InputTime::now());
+    rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Pressed, InputTime::now());
     rig.step();
     rig.state.warp_pointer(Point::from(to).to_f64());
     rig.step();
     assert!(rig.state.bundles.of(id).unwrap().contains(id), "preview removed the tab before release");
     before_release(rig);
-    rig.state.pointer_button(0x110, ButtonState::Released, InputTime::now());
+    rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Released, InputTime::now());
     rig.step();
     rig.state.sync_groups();
     rig.state.sync_bundles(&rig.state.window_infos(), true);
@@ -1218,14 +1223,14 @@ fn command_drag(rig: &mut Rig, window: &crate::shell::WindowElement, to: (i32, i
     rig.state.warp_pointer(from.to_f64());
     let _ = rig.state.physical_key(125, true, InputTime::now());
     assert!(rig.state.command_held());
-    rig.state.pointer_button(0x110, ButtonState::Pressed, InputTime::now());
+    rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Pressed, InputTime::now());
     rig.step();
     rig.state.warp_pointer(Point::from(to).to_f64());
     rig.step();
     if cancel {
         rig.state.press_physical(&[1]);
     }
-    rig.state.pointer_button(0x110, ButtonState::Released, InputTime::now());
+    rig.state.pointer_button(super::SYNTHETIC_DEVICE, 0x110, ButtonState::Released, InputTime::now());
     let _ = rig.state.physical_key(125, false, InputTime::now());
     rig.step();
     rig.state.sync_groups();
@@ -1383,5 +1388,21 @@ fn overview_drag_by_caption_moves_only_the_picked_twin() {
         let info = rig.state.overview_info();
         assert_eq!(info.windows.iter().find(|w| w.id == first.id).unwrap().title, "Garden");
         assert_eq!(info.windows.iter().find(|w| w.id == second.id).unwrap().title, title);
+    });
+}
+
+#[test]
+fn the_guide_places_a_bundle_without_opening_one_of_its_tabs() {
+    isolated("input_handler::bundle_input_tests::the_guide_places_a_bundle_without_opening_one_of_its_tabs", || {
+        let mut rig = Rig::start();
+        let (_clients, _) = bundle(&mut rig);
+        let front = rig.state.focused_bundle().unwrap();
+        rig.state.press_physical(&[29, 56, 125, 34]);
+        rig.state.snap_tick();
+        assert_eq!(rig.state.snap_info().window, Some(front.id()));
+        rig.state.press_physical(&[30]);
+        assert!(rig.state.snap_info().window.is_none());
+        assert_eq!(rig.state.focused_bundle(), Some(front.clone()));
+        assert!(rig.state.window_infos().iter().any(|w| w.id == front.id() && w.tiled));
     });
 }

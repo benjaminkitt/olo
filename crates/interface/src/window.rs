@@ -284,6 +284,9 @@ pub(crate) struct WindowCore {
     /// The window has the keyboard.
     pub(crate) active: bool,
     pub(crate) closed: bool,
+    /// Signalled once the display server has seen the window close
+    /// (`WindowCx::close_window_seen`).
+    close_seen: Vec<std::sync::mpsc::Sender<()>>,
     /// Counted among the program's windows (`app::window_opened`): its
     /// going counts it out.
     counted: bool,
@@ -797,6 +800,7 @@ impl WindowCore {
             window_listeners: Vec::new(),
             active: false,
             closed: false,
+            close_seen: Vec::new(),
             counted: false,
             ended: false,
             propagate: true,
@@ -1431,6 +1435,11 @@ impl WindowCore {
             }
         }
         close_surface(id);
+        // (Posted after the surface's own going, and the display thread
+        // runs what it is sent in order.)
+        for seen in self.close_seen.drain(..) {
+            surface_seen_gone(seen);
+        }
         // Its views' timers stop with it (on a looper it shares with
         // the window it belongs to, nothing else would stop them).
         for timer in self.views.values().flat_map(|slot| slot.timers.iter().copied().chain(slot.wakes.map(|(_, t)| t))).chain(self.ended_timers.drain(..)).collect::<Vec<_>>() {
@@ -1482,6 +1491,18 @@ fn close_surface(id: WindowId) {
     display().post(move |on| {
         if let Some(stage) = on.stages.remove(&id) {
             stage.close();
+        }
+    });
+}
+
+/// Signals `seen` once the display server has answered a round trip
+/// queued after the latest display-thread work (such as
+/// `close_surface`), or once that work runs when headless.
+fn surface_seen_gone(seen: std::sync::mpsc::Sender<()>) {
+    display().post(move |on| match on.client.wayland() {
+        Some(client) => client.after_input(seen),
+        None => {
+            let _ = seen.send(());
         }
     });
 }
@@ -3412,6 +3433,27 @@ impl<'a> WindowCx<'a> {
     pub fn close_window(&mut self) {
         self.cancel_pending_key();
         self.core.closed = true;
+    }
+
+    /// Closes the window and returns a receiver that fires once the
+    /// display server has seen it close (a round trip answered after the
+    /// window's surface is destroyed). Use this when a program sends a
+    /// request on another connection that the server must handle after
+    /// the window is gone. The Palette waits on it before running a
+    /// command for the window in front, because its layer keeps the
+    /// keyboard while shown and a command sent during close could reach
+    /// app_server first.
+    ///
+    /// The window closes when its handler returns, so wait on a worker
+    /// thread, never on the window's own thread. The receiver receives
+    /// `()` or disconnects if the window closed another way (for example,
+    /// its thread exited); proceed in both cases and wait with a timeout.
+    /// Menus and tips owned by the window close on their own afterwards.
+    pub fn close_window_seen(&mut self) -> std::sync::mpsc::Receiver<()> {
+        let (seen, gone) = std::sync::mpsc::channel();
+        self.core.close_seen.push(seen);
+        self.close_window();
+        gone
     }
 
     /// Asks to close the window as its tab's close box does: its own

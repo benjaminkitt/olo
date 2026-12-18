@@ -445,6 +445,12 @@ impl Power {
     pub fn display_asleep(&self) -> bool {
         self.display_asleep
     }
+
+    /// Tests: as if nothing had been touched for `idle`.
+    #[cfg(test)]
+    pub(crate) fn test_idle_for(&mut self, idle: Duration) {
+        self.last_activity = Instant::now() - idle;
+    }
 }
 
 /// The lid-switch inhibitor the power worker drives: logind's on this
@@ -1129,6 +1135,9 @@ impl<B: Backend> AnvilState<B> {
         // input could wake them before the next tick.)
         if went_dark {
             self.sight_tick();
+            // The key that wakes them goes on to whatever takes keys. The
+            // guide its shortcut put up would take it and place a window.
+            self.snap_put_away();
         }
         if display_asleep {
             self.stop_screen_saver();

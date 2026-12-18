@@ -5589,7 +5589,14 @@ it.
   (Deskbar's workspace showing).
 - `cx.close_window()` closes the window `cx` is in, from any of its
   handlers (its own button, key or menu command); `WindowHandle::close`
-  from anywhere else.
+  from anywhere else. `cx.close_window_seen()` also closes the window
+  and returns a receiver that fires once the display server has seen the
+  window close (a round trip answered after its surface is destroyed). A
+  worker waits on it, with a timeout, before asking the server over
+  another connection for something that needs the window gone. The
+  Palette's commands wait on it (`sources::perform`);
+  `tests/close_seen.rs` holds a handler open to verify the receiver does
+  not fire while the window is still showing.
 - Keyboard hints: app_server asks by surface (`{"hints":[ids]}`); each
   window answers with its `WindowCx::surface_id()` and what can be picked
   in it. A layer surface's tree carries its namespace (`layer`). Picking
@@ -13873,11 +13880,14 @@ group, pressed alone or with the first's modifiers still held
 V), or lets go of it (Escape, any key that's none of its own), and
 reaches no program either way (`ChordEnded`, then the shortcut). Left
 waiting, it's let go of after `CHORD_WAIT` (5 s), and by a press of the
-pointer. A key costs the keymap what it did (0.13 to 0.25 µs down and
-up, release, before and after: `what_a_key_costs`), and nothing ticks
-while a group waits (release, 2560×1600 at 2×: app_server 0.0% of a
-core and its two wakeups a second at rest, as before; the panel's
-program 0.0%).
+pointer. No group begins at the lock screen, where app_server runs none
+of its shortcuts: a group's first chord is taken there and begins
+nothing (`Options::groups`). A group waiting when the screen locks is
+cancelled (`cover_screen`). A key costs the keymap what it did (0.13 to
+0.25 µs down and up, release, before and after: `what_a_key_costs`), and
+nothing ticks while a group waits (release, 2560×1600 at 2×: app_server
+0.0% of a core and its two wakeups a second at rest, as before; the
+panel's program 0.0%).
 
 **What's shown while it waits**: `olo-palette --chord FIRST OUTPUT`,
 started once a group has waited `CHORD_SHOW_AFTER` (350 ms: keys typed
@@ -14200,10 +14210,128 @@ Escape puts everything back as it was before the drag began (floating
 frame, tile, zoom, or auto-tiled slot). Pressing a letter is the only way
 to place a window into a slot during a drag.
 
+**Showing it from the keyboard** (issue #127). The shortcut "Show the
+places the window can go" (`Shortcut::ShowPlaces`, id `show-places`) is
+⌃⌥⌘G in every profile. Preferences lists it under Halves and Quarters,
+where it can be changed. It shows the same guide for the focused window,
+in the same corner of that window's display, and moves neither the window
+nor the pointer. It works even when Dragging a Window has the guide
+switched off, because the person asked for the guide by name. The letters
+place, swap and unlock as they do during a move, in both tiling modes.
+`snap_keys_place` reads how the windows are arranged when the letter
+comes, since an app or an agent may have moved one while the guide was up.
+
+The guide stays up until one of these puts it away and leaves every
+window where it was (`snap_put_away`):
+
+- Escape, or the shortcut again;
+- a click, a touch, or a pen's tip put down;
+- the keyboard going to anything but the window (`snap_focus`, called
+  from `focus_changed`);
+- its window moving to another display or its display going away;
+- another shortcut, the overview, keyboard hints, or the screen locking.
+
+It has no timeout. While it is up it takes the keys that type, as a menu
+does: a key that types but isn't on the guide does nothing and reaches no
+window (`types`). Keys pressed with ⌃, ⌥ or ⌘, the function keys, Print,
+and the volume and brightness keys work as usual. The shortcut does
+nothing while a press or a move holds the pointer or a finger. Moving a
+window to another display stays with the Move keys.
+
+**Asked for by name.** The Palette, Deskbar's Arrange menu, a tab's menu
+and an agent's `run_shortcut` each name the window the guide is for, and
+all of them go through `snap_ask`, as the key press does. The guide takes
+the letters typed, so it comes up only on the window that has the
+keyboard (`has_keyboard`). A named window that does not have the
+keyboard is brought forward first, as `activate` brings it, when what
+has the keyboard gives it up: another window, another window's menu, or a
+layer that does not keep it.
+
+For everything app_server can see, the guide never stands beside
+anything else that waits for the next key. That rule holds in both
+orders.
+
+A request is refused, with nothing brought forward and nothing put away,
+in two kinds of case. In the first, something is held down
+(`press_held`): any button, tracked by the device that pressed it so one
+pointer's release leaves another's press held (a menu's hold of the
+pointer is no press, but a button held on the menu is one), a window or
+a tab being dragged, a finger on the touch screen (one that has not
+moved yet holds no device, and counts), a pen's tip (known by its tablet
+and the pen, since two pens with no serial number read alike), a window
+pressed in the Overview, or a swipe on the touchpad that app_server
+holds. In the second, something keeps the keys: the screen saver or
+sleeping displays (the next key wakes the screen), the app switcher,
+Preferences recording a shortcut, a shortcut of two keys waiting for its
+second (`Keymap::group_waits`), a menu of the window's own, or a layer
+that keeps the keyboard while it shows (`keyboard_layer`: the Palette,
+the emoji picker, a screenshot's selection). app_server gives every key
+to such a layer, so a window brought forward under it would lose the
+keyboard at the next key, and its guide with it. An agent therefore
+never takes the keyboard from such a layer (such as the Palette's search
+field), though a normal window still gives the keyboard up when another
+window is requested.
+
+In the other order, each of those puts the guide away as it begins with
+the guide up. A button press, a finger on the touch screen, a pen's tip,
+and fingers beginning a swipe on the touchpad (before the swipe is
+decided) put it away at once. Fingers that rest on the touchpad without
+moving make a hold, which leaves the guide up, as moving the mouse does.
+Among things that keep the keyboard, the guide goes with the screen
+saver starting, the displays falling asleep, the app switcher opening, a
+recording starting (`record_shortcut`), a shortcut of two keys taking
+its first (`chord_begun`), and a layer or a menu taking the keyboard
+(`snap_focus`). A shortcut of two keys that the focused window keeps for
+itself (such as Armada's Command+D, then H) counts in both orders only
+as far as app_server can see: the first key it passed on to the window
+(`Keymap::passed_on_first`). The window's own wait for the second key is
+private to that window, can outlive app_server's tracking, and cannot be
+ended by app_server.
+
+The Palette asks once its layer has gone. It closes its window with
+`cx.close_window_seen()`, and its worker waits for that answer before it
+sends the request (`sources::perform`). The Return that chose the command
+can then be let go before the request or after it.
+
+What else takes letters or presses gives way to a request, as it does
+to `activate`: keyboard hints and a held letter's accents
+(`accents_dismiss`) go as the guide comes up, and the Overview steps
+aside. A key pressed while hints or the Overview show is theirs, as it
+is for every other shortcut, so the guide's own shortcut does nothing
+there.
+
+For `show-places`, `run_shortcut` answers `ok` only when the guide is
+now up for that window, or when the request put that window's guide
+away. Because `ok` can mean the guide was toggled off, a caller should
+check `{"type":"snap"}` (`SnapInfo`) for `keyboard: true` and the target
+window before sending a guide letter. In every other case it answers an
+error that says why (`NoGuide::reason`), so that a refused request never
+leaves an agent typing a guide letter into a window:
+
+- the screen is locked;
+- the screen saver is on or the displays are asleep;
+- the window is picture in picture, full screen or of a fixed size, or it
+  is a dialog, an alert or another child window;
+- a press or a move holds the pointer or a finger;
+- the app switcher is open;
+- a shortcut is being recorded;
+- a shortcut is waiting for its second key;
+- an overlay (such as the Palette) keeps the keyboard;
+- a menu of the window's own is open and keeps the keyboard;
+- the window could not be given the keyboard;
+- the window has no display where the guide can be shown (in Olo Rescue,
+  a window of the person's own workspace);
+- the request names no window and no window has the keyboard.
+
+A person who presses the shortcut in one of those cases sees nothing. An
+agent that must not take the keyboard from the person does not ask for
+the guide. It places the window with a tile's shortcut or with `place`.
+
 **Which windows.** Resizable windows that tile: not dialogs, alerts,
-fixed-size windows, PiP, or full-screen windows (`snaps`). Preferences ▸
+fixed-size windows, PiP, or full-screen windows (`placeable`). Preferences ▸
 Windows ▸ Dragging a Window ("Show the places a window can go",
-`TilingSettings::snap`) switches both the guide and its keys on or off.
+`TilingSettings::snap`) switches both the guide and its keys on or off
+for moves (`snaps`); the shortcut shows it either way.
 
 **In Auto-Tiling mode (locked slots)** (`shell/autotile.rs`, `shell/snap.rs`,
 `shell/deco.rs`, `osd.rs`, `apps/palette/src/window_menu.rs`; Ben,
@@ -14255,13 +14383,17 @@ cap's face shows under it (`hints::cap_raise`: found by drawing it, as
 the face's metrics say only where capitals stand); every other capital
 is where its capitals' height centres it (tested at every scale).
 
-**For agents**: `{"type":"snap"}` answers `SnapInfo`: the dragged window,
+**For agents**: `{"type":"snap"}` answers `SnapInfo`: the dragged window
+(or the one the shortcut showed the guide for, with `keyboard: true`),
 the display, `guide` (the guide panel's global logical rectangle),
 `pictures_made`, `elements_placed`, and `pads` (each key listed on the
 guide with its `letter`, `place`, `lock`, `inside: false`, and global
 logical `(x, y, width, height)` of its cap or row inside `guide`).
-Dragging uses `synthetic` pointer events and placing uses a key press;
-without dragging, use `run_shortcut` or `place`.
+Dragging uses `synthetic` pointer events and placing uses a key press.
+Without a drag, `run_shortcut` with `show-places` toggles the guide for
+a key press to answer (check `{"type":"snap"}` for `keyboard: true` and
+the target window before sending a letter), and `run_shortcut` with a
+tile, or `place`, moves a window directly.
 
 **Gliding** (`glide.rs`; Ben: "windows should smoothly animate when they
 move not jarringly just redraw somewhere else"). A window put somewhere
@@ -14295,9 +14427,21 @@ glide (`glide_then_zoom`) leaves what the window unzooms to as it was
 (`zoom_there`: `zoom_window` would take the zoom's own frame for it).
 
 `crates/app_server/tests/drag_guide.rs` and `tools/dev/snap-check` test
-pointer moves through every former hotspot, every guide key (`Q W E A S D
-Z X C`, swap `J`, `U` Unlock, `Escape`) in floating and Auto-Tiling modes,
-the setting switched off, idle and motion counts, and shortcut glides.
+pointer moves through every former hotspot, every guide key (`Q W E A S
+D Z X C`, swap `J`, `U` Unlock, `Escape`) in floating and Auto-Tiling
+modes, the setting switched off, idle and motion counts, and shortcut
+glides. `places_input_tests.rs` presses the shortcut's keys on an
+in-process server and checks that putting the guide away moves nothing
+and that the keys the guide takes reach no window. It also asks for the
+guide over the server's socket and presses `Q` to lock the top-left slot
+in Auto-Tiling. `places_ask_tests.rs` sends the request as the Palette,
+a menu and an agent send it: under the Palette's layer and after it has
+gone, with Return let go last; with a menu going before the request and
+after it; for a window behind the one typed into; and in each case that
+is refused, where it checks that the desktop is left as it was. It also
+begins each thing that waits for the next key with the guide up, and
+checks that the guide goes and that the key goes where that thing sends
+it.
 
 ## Keyboard hints (app_server hints.rs, Preferences ▸ Keyboard ▸ Shortcuts)
 

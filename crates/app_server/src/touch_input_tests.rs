@@ -25,7 +25,7 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::{
 };
 use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_swipe_v1 as swipe, zwp_pointer_gestures_v1::ZwpPointerGesturesV1};
 use wayland_protocols::xdg::decoration::zv1::client::{zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1};
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
@@ -350,6 +350,8 @@ delegate_noop!(Client: ignore ZxdgDecorationManagerV1);
 delegate_noop!(Client: ignore ZxdgToplevelDecorationV1);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
+delegate_noop!(Client: ignore xdg_positioner::XdgPositioner);
+delegate_noop!(Client: ignore xdg_popup::XdgPopup);
 
 impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
     fn event(c: &mut Self, _: &xdg_toplevel::XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
@@ -517,6 +519,37 @@ impl Window {
         std::mem::take(&mut self.client.enters)
     }
 
+    /// A menu of its own, up once this returns with the keyboard and the
+    /// pointer its own, as a kit menu has them: an xdg_popup that asks
+    /// for its grab as it is made.
+    pub(crate) fn open_menu(&mut self, rig: &mut Rig) -> Menu {
+        let qh = self.queue.handle();
+        let shell = self.client.shell.as_ref().unwrap();
+        let positioner = shell.create_positioner(&qh, ());
+        positioner.set_size(50, 50);
+        positioner.set_anchor_rect(0, 0, 1, 1);
+        let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let xdg = shell.get_xdg_surface(&surface, &qh, surface.clone());
+        let popup = xdg.get_popup(Some(&self._xdg), &positioner, &qh, ());
+        positioner.destroy();
+        popup.grab(self.client.seat.as_ref().unwrap(), 0);
+        surface.commit();
+        // (Its configure answered and drawn, then that buffer taken in.)
+        self.sync(rig);
+        self.sync(rig);
+        let keyboard = rig.state.seat.get_keyboard().unwrap().current_focus();
+        assert!(matches!(keyboard, Some(crate::focus::KeyboardFocusTarget::Popup(_))) && rig.state.pointer.is_grabbed(), "the menu took the keyboard and the pointer: {keyboard:?}");
+        Menu { surface, xdg, popup }
+    }
+
+    /// Its program puts `menu` away, as it does once a choice is made.
+    pub(crate) fn close_menu(&mut self, rig: &mut Rig, menu: Menu) {
+        menu.popup.destroy();
+        menu.xdg.destroy();
+        menu.surface.destroy();
+        self.sync(rig);
+    }
+
     pub(super) fn take_modifiers(&mut self, rig: &mut Rig) -> Vec<u32> {
         self.sync(rig);
         std::mem::take(&mut self.client.modifiers)
@@ -533,6 +566,13 @@ impl Window {
         self.sync(rig);
         std::mem::take(&mut self.client.buttons)
     }
+}
+
+/// A menu a window opened (`Window::open_menu`).
+pub(crate) struct Menu {
+    surface: wl_surface::WlSurface,
+    xdg: xdg_surface::XdgSurface,
+    popup: xdg_popup::XdgPopup,
 }
 
 /// Whether a layer surface named `namespace` shows on a display.
@@ -579,7 +619,12 @@ impl KeyboardLayer {
 
 // Bind the private lock protocol on a socket pair. Exercise the keyboard
 // before the locker draws its first buffer, then unlock through the protocol.
-fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&mut Rig)) {
+pub(super) fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&mut Rig)) {
+    lock_cycle_last(rig, start, locked, |_| {});
+}
+
+/// `lock_cycle`, with `last` the last input before the unlock.
+pub(super) fn lock_cycle_last(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&mut Rig), last: impl FnOnce(&mut Rig)) {
     let (server, peer) = UnixStream::pair().unwrap();
     let locker = rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
     rig.state.lock.use_test_locker(locker.id());
@@ -605,6 +650,7 @@ fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&
     }
     Window::roundtrip(rig, &connection, &mut queue, &mut client);
     assert_eq!(client.keys, [31, 31, 106, 106, 28, 28], "the locker missed a press or release");
+    last(rig);
     lock.unlock_and_destroy();
     Window::roundtrip(rig, &connection, &mut queue, &mut client);
     assert!(!rig.state.lock.locked());
@@ -807,7 +853,7 @@ fn screen_lock_cancels_an_overview_drag_before_release() {
                 state.lock_screen();
             },
             |r| {
-                r.state.pointer_button(BTN_LEFT, super::wl_pointer::ButtonState::Released, InputTime::now());
+                r.state.pointer_button(super::SYNTHETIC_DEVICE, BTN_LEFT, super::wl_pointer::ButtonState::Released, InputTime::now());
                 assert_eq!(r.state.workspace_of(&window), 0);
                 assert_eq!(r.state.display_of(&window).as_ref(), Some(&r.panels[0]));
             },

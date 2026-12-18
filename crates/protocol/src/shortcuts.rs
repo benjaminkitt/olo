@@ -350,6 +350,10 @@ impl Dir {
 pub enum Shortcut {
     /// The focused window into part of its display (see [`Tile`]).
     Tile(Tile),
+    /// Show the guide a window's move shows (app_server's `shell::snap`)
+    /// for the focused window without moving it; its letters work as they
+    /// do during a move. Pressed again, it puts the guide away.
+    ShowPlaces,
     /// Zoom the focused window, or unzoom it.
     Zoom,
     /// Zoom the focused window top to bottom only (its width and place
@@ -946,6 +950,9 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::Tile(Tile::TopRight), "tile-top-right", HALVES, "Top right quarter", &["Ctrl+Alt+I"], &["Alt+Cmd+I"], &["Ctrl+Cmd+I"]),
     s(Shortcut::Tile(Tile::BottomLeft), "tile-bottom-left", HALVES, "Bottom left quarter", &["Ctrl+Alt+J"], &["Alt+Cmd+J"], &["Ctrl+Cmd+J"]),
     s(Shortcut::Tile(Tile::BottomRight), "tile-bottom-right", HALVES, "Bottom right quarter", &["Ctrl+Alt+K"], &["Alt+Cmd+K"], &["Ctrl+Cmd+K"]),
+    // The guide, whose letters do what the keys above do (issue #127:
+    // one shortcut, ⌃⌥⌘G in every profile).
+    s(Shortcut::ShowPlaces, "show-places", HALVES, "Show the places the window can go", &["Ctrl+Alt+Cmd+G"], &["Ctrl+Alt+Cmd+G"], &["Ctrl+Alt+Cmd+G"]),
     s(Shortcut::Tile(Tile::LeftThird), "tile-left-third", THIRDS, "Left third", &["Ctrl+Alt+D"], &["Alt+Cmd+D"], &["Ctrl+Cmd+D"]),
     s(Shortcut::Tile(Tile::CenterThird), "tile-center-third", THIRDS, "Center third", &["Ctrl+Alt+F"], &["Alt+Cmd+F"], &["Ctrl+Cmd+F"]),
     s(Shortcut::Tile(Tile::RightThird), "tile-right-third", THIRDS, "Right third", &["Ctrl+Alt+G"], &["Alt+Cmd+G"], &["Ctrl+Cmd+G"]),

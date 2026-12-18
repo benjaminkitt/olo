@@ -16401,6 +16401,9 @@ Afficher les autres notifications du téléphone
 Show the places a window can go
 Montrer les emplacements possibles d'une fenêtre
 
+Show the places the window can go
+Montrer où placer la fenêtre
+
 Show the time
 Afficher l'heure
 

@@ -1928,6 +1928,15 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.space.elements().find(|w| w.wl_surface().is_some_and(|s| *s == surface)).cloned()
     }
 
+    /// Whether `window` has the keyboard: the window itself, or its frame
+    /// for a window in a group of tabs. False while a menu has the
+    /// keyboard, the window's own menu too. (Never asked from
+    /// `focus_changed`: the keyboard is locked while that runs, and it is
+    /// told where the keyboard went, `KeyboardFocusTarget::is_of`.)
+    pub fn has_keyboard(&self, window: &WindowElement) -> bool {
+        self.seat.get_keyboard().and_then(|k| k.current_focus()).is_some_and(|focus| focus.is_of(window))
+    }
+
     /// Windows on the workspaces showing (each display's), front first,
     /// minimized ones last.
     fn workspace_windows(&self) -> Vec<WindowElement> {
@@ -2083,6 +2092,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             // A stationary swipe gets no more motion before the lift.
             // Take it now so it cannot change workspaces after Down.
             self.swipe_gives_way();
+            // (The guide its shortcut put up goes as the switcher opens.
+            // It would go with the keyboard, but a choice that is a tab
+            // of a group leaves the keyboard where it is.)
+            self.snap_put_away();
             self.twitch = Some(Twitch { apps, all, rows, displays, on, order, row, index, home, focus, stacks, unhidden: None });
         }
         let Some(t) = self.twitch.as_mut() else { return };

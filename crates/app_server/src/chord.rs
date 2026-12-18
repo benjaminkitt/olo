@@ -72,6 +72,10 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// be finished with is shown if it's still waiting in a moment, and
     /// it's let go of if nothing comes.
     pub fn chord_begun(&mut self, first: Chord) {
+        // The group has the next key. The guide its shortcut put up
+        // would take that key first, and Escape would put away only the
+        // guide and leave the group waiting.
+        self.snap_put_away();
         self.chord_turn += 1;
         let turn = self.chord_turn;
         tracing::debug!(%first, "a group of shortcuts begun");

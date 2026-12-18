@@ -16401,6 +16401,9 @@ Andere meldingen van de telefoon tonen
 Show the places a window can go
 Plekken tonen waar een venster heen kan
 
+Show the places the window can go
+Plekken voor het venster tonen
+
 Show the time
 Tijd tonen
 

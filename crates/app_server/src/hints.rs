@@ -602,6 +602,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.hints.close();
             return;
         }
+        // (The guide its shortcut put up would take the letters first.)
+        self.snap_put_away();
         self.hints.asked = Some(Instant::now());
         match self.hints.ahead.take() {
             // Asked for when Control was let go the first time: shown now

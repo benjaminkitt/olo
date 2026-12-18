@@ -1483,6 +1483,18 @@ impl<B: Backend + 'static> AnvilState<B> {
                             {
                                 return Some(not_found());
                             }
+                            // The guide's shortcut answers for itself: Ok only when its
+                            // guide is up for the window or this put it away (`snap_ask`).
+                            // Whoever heard Ok for anything else would type the guide's
+                            // letter into the window.
+                            target if info.action == olo_protocol::Shortcut::ShowPlaces => {
+                                let Some(window) = target.flatten().or_else(|| self.focused_window()).or_else(|| self.focused_bundle()) else {
+                                    return Some(Reply::Error { message: crate::shell::snap::NO_WINDOW.into() });
+                                };
+                                if let Err(why) = self.snap_ask(&window) {
+                                    return Some(Reply::Error { message: why.reason(window.id()) });
+                                }
+                            }
                             target => self.run_shortcut(info.action, target.flatten()),
                         }
                     }
@@ -1528,7 +1540,10 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 Reply::Overview { overview: self.overview_info() }
             }
-            Request::Snap => Reply::Snap { snap: self.snap_info() },
+            Request::Snap => {
+                self.snap_check_window();
+                Reply::Snap { snap: self.snap_info() }
+            }
             Request::Chord { first } => Reply::Chord { chord: self.chord_info(first.as_deref()) },
             Request::SetSettings { settings } => return self.save_pager_edit(settings, conn),
             Request::Synthetic { events } => {

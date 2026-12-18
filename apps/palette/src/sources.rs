@@ -912,10 +912,21 @@ fn best_first(scored: &mut [(i32, &Item, usize)]) {
     scored.sort_by_key(|&(s, i, _)| (std::cmp::Reverse(s), i.kind != Kind::Window, if i.kind == Kind::Window { "" } else { i.title.as_str() }));
 }
 
-/// Do `action` (on a worker thread: it may wait on other processes).
+/// How long an action waits to hear that app_server has seen the
+/// Palette go, where the display thread never says. It goes on then.
+const GONE_GUARD: Duration = Duration::from_secs(2);
+
+/// Do `action` (on a worker thread: it may wait on other processes),
+/// once app_server has seen the Palette go (`gone`, from
+/// `close_window_seen`). The Palette's layer keeps the keyboard while it
+/// shows, so what an action asks for the window in front is asked once
+/// the layer has gone: the guide of places comes up only where the
+/// keyboard is, and app_server refuses it under a layer that keeps it.
 /// `front` is the window that was in front when the palette opened.
-pub fn perform(action: Action, front: Option<u64>) {
+pub fn perform(action: Action, front: Option<u64>, gone: std::sync::mpsc::Receiver<()>) {
     let _ = std::thread::Builder::new().name("palette-action".into()).spawn(move || {
+        // (Heard, or its sender dropped: the window has gone either way.)
+        let _ = gone.recv_timeout(GONE_GUARD);
         let ipc = |req: Request| {
             if let Ok(mut c) = Client::connect() {
                 let _ = c.request(&req);

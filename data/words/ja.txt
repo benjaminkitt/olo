@@ -16342,6 +16342,9 @@ Show the phone’s other notifications
 Show the places a window can go
 ウィンドウを置ける場所を表示
 
+Show the places the window can go
+ウィンドウを置ける場所を表示
+
 Show the time
 時刻を表示
 

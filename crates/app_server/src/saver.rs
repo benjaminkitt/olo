@@ -121,6 +121,10 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 self.lock.over = Some(id.clone());
                 self.saver.client = Some((id, gone));
+                // The key that ends the saver goes on to whatever takes
+                // keys. The guide its shortcut put up would take it and
+                // place a window.
+                self.snap_put_away();
                 // (Windows programs watch are lost as it starts.)
                 self.sight_tick();
                 self.saver.grace_until = deliberate.then(|| Instant::now() + GRACE);
