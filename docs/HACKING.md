@@ -2237,7 +2237,7 @@ and offers actions; where it is dropped picks the type and the action.
   files dropped on a running application's row and opens them with it
   (`open::open_with(handler, paths)`: our apps get them all as
   arguments, a desktop entry at once with %F/%U or once each). Dragging
-  a row out carries the application's program as a link (ours, or an
+  a row off Deskbar carries the application's program as a link (ours, or an
   entry whose command is a program alone); Tracker makes a link named
   as the application, and draws links to our programs with their icons
   (`Entry::app_icon`). Hit-test a drag where the button went down: by
@@ -32024,7 +32024,18 @@ point and a half toward the card's edge, on its inner margin
 (`inbox_mark_place`: "<" is narrow), every foot tip centred on its
 button, inside the bar and under the stack's peek (`inbox_tip_anchor`),
 Clear All's in sentence case as the others are (`inbox_clear_all_tip`).
-An application dragged out is a link to its
+An application's row or button can be dragged to another place in its
+list (`BarView::app_moved`): the row stays lit, a 2 pt line in the accent
+shows where it will go (`drop_among`), and the release puts it there
+without counting as a click. It stays among the applications of the
+workspace it was pressed under, or of Background, and no window moves.
+Every workspace and display shares one order (`Deskbar::order`), so an
+application moved on one moves on all. The order is kept through a reload
+or an upgrade, and for `GONE_KEEP` after an application quits; a new login
+starts in launch order. Escape puts the application back. An agent sends
+`{"invoke":"place-app:APP:BEFORE"}` with two app ids, or an empty BEFORE
+for the end of the list. Dragged more than `DRAG_OUT` past the bar's edge,
+an application becomes a link to its
 program (`olo_kit::dnd`, its icon and name under the pointer); files
 dropped on one open with it, its row lit as they come over it. A
 click on a running application's row with ⌘ held (Super on a Mac's
@@ -32297,7 +32308,7 @@ edge. The roster from #89 still lets people find apps they left running.
   many open apps as will fit before giving the menu its full label.
   Hover over a lone app icon to see its name.
   `windowless_teams` checks all workspaces on all displays before
-  listing an app, once, in launch order. Choose Mail to open its
+  listing an app, once, in Deskbar's order. Choose Mail to open its
   window. Close the last window and Mail returns to Background.
   Removing the widget leaves every app running.
 - **Upgrades.** The widget uses `DeskbarSettings::running_group`.

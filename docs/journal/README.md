@@ -4,6 +4,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-19
+
+### Deskbar: drag running apps into another order
+
+*04:38* — Drag a running app along Deskbar to move it. A blue line shows where it will go, in a corner column (above, light and dark) and in a row. Dragged off Deskbar, it is still a link to the program.
+
+![Deskbar: drag running apps into another order](2026-12-19/043801-deskbar-drag-running-apps-into-another-order.png)
+
 ## 2026-12-18
 
 ### Quick Look shrinks for a shorter picture
