@@ -200,53 +200,6 @@ something nobody here has is in "Blocked", with what it waits for.
   once drawn as an alternative for Ben, with what several live
   attaches cost, and settles with the Bugs lane how many tiles a host
   watches.
-- **Browser: an error page starts blank in a short tile (P2, found
-  by browser-1 at 18:44 UTC on 2026-12-17).** On a 1280×800 desktop,
-  a window showing “Can’t reach …” tiled into a horizontal third has
-  a 130 px document, and the engine's `templates/error.html` starts
-  with 132 px of top padding, so the first screen is empty and the
-  reason and both actions are a scroll away. Opening the same link
-  in the short tile looks right only because the action button
-  takes focus and is scrolled to. The template is the engine's own,
-  unchanged in the fourteen and fifteen patch sets. The lead's
-  design at 18:45 UTC: the top space follows the document's height
-  (`min(132px, 21vh)`); a document too short for the icon, heading,
-  reason and actions drops the icon and uses 12 px above and below,
-  so all three show at scroll 0 in the horizontal third at 1×, 1.5×
-  and 2×; more than fits scrolls from the heading; no words change.
-  Engine patch 0016, browser-1's after 0015, facts and plan first.
-  Approved at 19:23 UTC, design and code, on pictures of every
-  tiling at 1×, 1.5× and 2× in light, dark and night.
-  It joins a release only once approved and frozen. Until then the
-  release input is browser-1's frozen fifteen-patch copy
-  (`ladybird-d43984ad2`), which passed engine-check, internal-check,
-  tls-check and cache-lock-check on 2026-12-17.
-- **Browser: a new profile's first cookie can miss the disk (P2,
-  found by browser-1's new session check at 19:13 UTC on
-  2026-12-17).** Visit 6 of the private check read an empty value
-  where the ordinary window's cookie should be. Counted at 19:28 UTC:
-  1 run of 12 on v2026.12.17 and 1 of 12 on the sixteen-patch set, so
-  the fault is older than patch 0016 and is in the published release.
-  All 24 first POSTs sent the cookie. In both failures Browser's
-  first exit left a 4,096-byte database and a 144,232-byte
-  write-ahead log with no cookie row, so the write is lost before
-  the restart, and the page's other two stores survived. browser-1
-  isolates which step of exit drops it, right after 0016 lands and
-  ahead of the profiles controls.
-  Reproduced on the sixteen-patch set with an ordinary cookie
-  (Max-Age=86400), two ordinary visits and no private window: the row
-  is in neither the database nor the write-ahead log once the last
-  helper has exited. browser-1 was tracing the order the Hub shuts its
-  services down in, with temporary counters in a private set, and a
-  candidate had passed 20 of 20 trials when OpenAI withheld its reply
-  at 20:10 UTC, the second time that day (the first at 10:44 UTC).
-  Armada gives an agent one fresh session by itself and then holds it
-  for a person, so no agent's message reached it. Ben, asked on the
-  decisions pin (BR1), at 20:19 UTC: "move BR1 to fable 5.2 xhigh".
-  browser-1 runs on Claude Fable 5.2 at `xhigh` since then, the same
-  agent with its folder, commits and transcript, and sends its
-  findings on the fault before any production change. On that model it
-  designs the profiles controls and the bookmarks bar itself.
 - **Every app: Save All when quitting with unsaved documents (Ben's
   request).** Ben, 2026-12-17 at 19:03 UTC: "feat request: i just
   quit StyledEdit and had a bunch of unsaved tabs/windows open. i
@@ -551,53 +504,12 @@ something nobody here has is in "Blocked", with what it waits for.
   agent. `minimize` hands the keyboard on only when the window it hid
   had it, with a rig test; every caller of `focus_topmost` listed. The
   lead reads it twice.
-- **Token Manager stage 0, back from its second joined review
-  (pr-agent-3 and design-tp2).** The package of 208 files came on
-  2026-12-17 at 22:41 UTC, and `copy` passed its words. `code-review`
-  found two faults. P1: with a stray `config/token-manager.json`, Backup
-  listed two parts whose names differ only by case, and `--only "Token
-  manager"` took Token Manager's vaults and their key in place of the
-  file asked for. The lead ruled at 22:47 UTC that there is nothing to
-  tell apart: `app_of` gives the stored part to every file named for
-  Token Manager or Token Pool, so a backup has one such part and each
-  spelling selects it. No Olo release has written such a file. P2:
-  several messages the rename rewords were built with `format!` and
-  showed in English in every language; design-tp2 moved eighteen lines
-  into the words layer and `copy` translated them. The second package
-  came at 23:31 UTC on `0fb9b8dd5`. Both faults are fixed and `copy`
-  passed it. `code-review` found one more (P2): the footer's rule for
-  when a note stands beside the buttons was English's room written as a
-  constant, so in German from about 740 points the note that an account
-  joined stands beside the buttons, cannot fit there and shows as its
-  green mark alone. Back twice, so the design was agreed again at 23:35
-  UTC. The room a note needs is measured from the footer's own sentences
-  in the language shown, the rule and the drawing use one number for the
-  words' room, and a test checks what stays visible at the first width
-  where the note stands beside the buttons. A third package follows.
 - **Token Manager's service answers in English in every language (P2,
   older; found in stage 0's review on 2026-12-17; a Fable agent after
   stage 0).** About 40 replies in `crates/pool/src` reach the window as
   they are written (for one, `gateway.rs:1448` and `:1497`, when an
   account goes away during sign-in). They move to the words layer, and
   `olo/copy` writes the twelve translations.
-- **Browser's lost cookie: plan agreed, two engine patches (browser-1,
-  after the dark-sites lock).** browser-1's plan of 2026-12-17, 21:12
-  UTC, named the one queued call: `ConnectionBase::handle_messages` for
-  the content process's connection, queued in the Hub's last event-loop
-  pass with a strong reference, never run and never freed (69 lost runs,
-  each with exactly that call queued; 31 kept runs with none). HSTS
-  policies are saved the same way with a 30 s window. Go given at 21:14
-  UTC: `0017-save-at-exit.patch` saves cookies and HSTS as the first
-  statement of `~Application` (LibWebView alone), and
-  `0018-release-queued-at-exit.patch` frees what the queue holds so the
-  session and its database close (LibCore). They stay apart so 0017 can
-  ship without 0018. The check stops the Hub with a signal, ends the
-  worker and requires the cookie row and the cookie read back at the
-  next start; it never fails falsely and can miss a regression in about
-  one run in a hundred. The release does not wait for it; the frozen
-  sixteen-patch copy stays as it is and a new frozen copy is made when
-  both are approved. Afterwards the lead asks Ben whether to report it
-  to Ladybird, whose code has the same fault with a 30 s window.
 - **Save All's receipts, first review (builder-23).** `code-review` and
   the lead on 8c42b0290f3b. A Preferences backup carried the receipt
   file and an import made its folder 0755, which stopped receipts for
@@ -630,63 +542,30 @@ something nobody here has is in "Blocked", with what it waits for.
   1Password's own CLI is not installed or run here. No name from Ben's
   report goes into the tree. It reads secrets, so the lead reads it
   twice.
-- **Backup writes through links (P1, older faults; found by
-  `code-review` on the same patch; bugs queue, pr-agent-2).** Two faults
-  that do not need overlapping roots. Export and import write each file
-  as `.NAME.partial` beside its place and open it without refusing a
-  link, so a `.NAME.partial` that is already there as a link (in a
-  shared folder a backup is exported to, or below Olo's folders) has the
-  file it points at emptied and written over, and on import given the
-  entry's mode (`backup.rs:836` and `:1494` on 717a9304b). A hard link
-  does the same: a `.NAME.partial` already linked to a file Backup
-  leaves out passes the walk's check of names and is emptied. And import
-  follows a linked folder below a root, which export skips, so a
-  backup's entry under that name is written outside Olo's folders into a
-  place the backup made before the import never saved; `docs/HACKING.md`
-  says such a write is refused. The fix: drafts are made exclusively
-  under a random name and never through a link, and import refuses a
-  destination whose folder below the root is a link. Tests with a
-  sentinel file that must stay as it was. It decides where a restore may
-  write, so the lead reads it twice.
-- **An import's undo backup must hold what the import replaces (P0,
-  older faults; found by `code-review` on 2026-12-17; builder-23, one
-  commit on the overlap refusal).** Import first saves what is there as
-  an automatic backup, then keeps the newest five. Five faults sit
-  there. Where five older automatic backups carry times in the future,
-  the one just made is the oldest and is removed with its key at once,
-  and two imports in one second share a name. An existing file the
-  backup could not read (mode 000 in a folder the person can write, or a
-  file in a folder that cannot be listed) is skipped by the backup and
-  then replaced by the import. A Power plan is replaced with no backup
-  at all when nothing else is there to save. Pruning a copy of a backup
-  deletes the key its original still needs. And two file names that
-  differ only in bytes that are not valid UTF-8 are stored under one
-  name, so one can stand in for the other. Agreed: the backup gets a
-  name of its own and a lock held through the import, pruning never
-  removes it or a key a remaining backup names, and before anything is
-  replaced every existing target must be in the draft just made, the
-  Power plan included. Otherwise the import declines, touches nothing
-  and names the file. Names that are not valid UTF-8 are skipped by
-  every export. The file's ending is added in code: in Japanese, both
-  Chinese catalogs and Hindi the translated name had another character
-  for the dot, and files written that way stay recognised. Review 1 came
-  back with findings on 2026-12-17 at 22:58 UTC; the fix list went at
-  23:03 UTC.
-- **Backup stops moving the login keyring's own files (P0, older faults;
-  found by `code-review` and reproduced by builder-23 on 2026-12-17; in
-  the undo commit).** In an Olo session the login keyring is
-  `config/secrets.store`, opened with the key that
-  `config/secrets.login` wraps under the login password. Backup restored
-  both as plain files. On the same computer the store was put under the
-  running service, which wrote its own copy back at its next save or,
-  after a restart, lost every item made since, the undo backup's key
-  among them. From another computer the store was skipped for want of
-  its key while the wrapper was replaced, which locks the person out of
-  their own store at the next login. The lead's decision: import never
-  writes either file, from any backup; new exports leave both out; the
-  keyring item for the store's key is neither exported nor imported; and
-  the part “Programs’ Secrets” is no longer listed. Olo's own secrets go
-  on travelling one by one in a sealed backup.
+- **Backup can follow a link in a destination folder (P1).**
+  Export skips a linked folder below a settings or state root.
+  Import can follow it and write outside that root, where the undo
+  backup saved nothing. Check each parent below the root at the time
+  of writing. Test a link to an existing folder and one whose target
+  is created during the import. In each case the file outside the
+  root must stay untouched.
+- **Report what a failed import left behind (P1).** Backup can leave
+  Token Manager's files and key out of step, or say nothing was
+  imported after writing some of the other files. Keep the store
+  lock through the last check. Install the key last and never write
+  it back during recovery. The Import tab and the command must say
+  which changes were confirmed, which remain uncertain and when the
+  undo backup can help. The command should exit 1 for a refusal and
+  2 for a partial or uncertain import. A failed import sends no
+  settings to the running desktop.
+- **The layout check can miss the Hosts tab (P2).** Two pre-push
+  runs missed it at 1.5×. The same failure occurred twice at 2×
+  under load. Choosing Operator Identity shrank Manage Hosts from
+  427 to 251 points and moved the tab strip down 54 points. The
+  check used the new controls with the old window position. Wait
+  for the sizes to agree before aiming, then check that the point
+  is still inside the window before pressing. Whether the tabs
+  should move is a separate design question.
 - **Backup, two things its undo commit leaves (P1 and P2, older faults;
   from that commit's review on 2026-12-17; builder-23 after it).** An
   import stores Passwords' key before it writes the vault, and a failure
@@ -770,20 +649,6 @@ something nobody here has is in "Blocked", with what it waits for.
   `Work`, and the paper and range travel with their own panel. Save and
   Close then wait for a long export, which is why it gets a plan of its
   own.
-- **Kit: a window asked for as the last one closes can be lost with the
-  program (P1, older fault, every app; found by `code-review` on
-  2026-12-17 at 23:39 UTC; design-saveall, its own commit before
-  one-op).** A window on a looper of its own counts only once its view
-  is built (`crates/interface/src/window.rs:624`), and a program that is
-  not resident quits when the count reaches zero (`app.rs:138`). An
-  alert asked for just before the last window closes may never appear:
-  StyledEdit asks for its notice that a file couldn't be opened, closes
-  the document's window, and the program can end first. Tests miss it
-  because the lint harness keeps the program resident. Agreed: a window
-  counts from the asking, a guard gives the count back if it never
-  opens, and Quit sees the count and the looper together
-  (`close_all_and_quit`, and Mail's `carried`, which reads the count).
-  The lead reads it twice.
 - **A dev or pre-push build can test an old carried daemon (P2, found
   with jato/lead on 2026-12-17; the bugs builder).**
   `crates/armadad-carried/build.rs` names the files that make it run
@@ -1036,31 +901,6 @@ something nobody here has is in "Blocked", with what it waits for.
   #107 (58 files, head `d0f3adb2b477`), facts and plan first;
   design-tp2 writes the hand-off and reviews the design. Nothing is
   posted on the pull request until Ben has chosen the words.
-- **Token Pool becomes Token Manager (Ben's request).** Ben,
-  2026-12-17 at 20:04 UTC: "also, another request: please have the
-  agent making the token pool changes also rename the token pool app
-  to be "Token Manager". make sure all user-facing copy/labels and
-  website, docs etc. get changed too. "Token Manager" is more suitable
-  since not everything it does is about pooling it's also just about
-  managing provider accounts/tokens". It is pr-agent-3's first commit,
-  ahead of the API accounts, so every new word is written with the new
-  name. The lead's rule: what a person reads changes (117 strings that
-  carry the name in the English words and their twelve translations,
-  eight website text files, the docs and ten skill files), and what a
-  program reads stays, so an upgrade from any release keeps its
-  accounts, settings, pins and sessions. Found so far that must stay
-  as it is: the crate, binary and settings names; Backup's part name,
-  attributes, stored label and selector (the row and summary get a
-  display name, both selections are accepted); the certificate
-  authority's name and bundle marker; `HostPieceInfo.name` on the
-  wire, translated where it is read; the notification sender Deskbar
-  posts under, since a person's mute rules are stored by it; the
-  managed tag in clients' settings; and the gateway's 503 text that
-  Rex reads. Deskbar's two pane names change together or the pane
-  disappears. `oa` keeps `--token-pool` and the manifest key and gains
-  the new spelling. A sentence that uses pool as a common noun is
-  decided one by one, and the catalogs and every changed screen get
-  design-tp2's review.
 - **Browser profiles (Ben's request).** Separate sets of history,
   cookies, sign-ins and settings that a person can switch between,
   in two parts. Part one is the engine and storage: each profile has
@@ -20951,15 +20791,25 @@ spaces when another filter changes. Four tests, each failing on main
   Sweep of 2026-12-17: the shorter notice landed (`1fef3c1de`). Left:
   the full footer still fits the text into whatever width Stop
   Controlling leaves, even at 320 pt (`pane.rs:3404`).
-- **The layout lint lost Manage Hosts' first tab once (P3, flaky).**
-  On 2026-12-17 one pre-push run failed at dark 1.5× with "tab in
-  Manage Hosts ▸ Hosts: could not restore its own tab (button 272 not
-  pressed: the pointer is over window 1 “Olo Agent Armada”, not
-  window 2)". The same build passed that entry eight times alone and
-  the whole lint on a second run. The lint reads the tab's place,
-  finds it uncovered and then presses, so the dialog moved or was
-  sized again between the two while the host was busy
-  (`tools/dev/ui-lint`, `reach` and `press`).
+- **Armada can apply replies to two reads of the same project out
+  of order (P3).** In `apps/armada/src/main.rs`, `Msg::Refreshed`
+  checks the connection, the project on a successful reply and
+  intervening pushes. It cannot tell which of two reads came first.
+  An error carries no project id. Test a late success and a late
+  error after a newer read has finished.
+- **A key sent right after a click can be lost (P3).** Check the
+  kit's synthetic input when a click gives the keyboard to a control
+  that has yet to draw. Compare it with a menu receiving Return
+  before its first frame. The menu case has a test reproduction.
+- **StyledEdit's tab stays yellow while the Palette has the keyboard
+  (P3).** Seen when checking the keyboard guide. Check the active
+  tab colour with the Palette open and after it closes. This also
+  happens without the guide changes.
+- **Older shared alerts mix straight and curly apostrophes (P3).**
+  The English messages for a file that couldn't be opened, saved or
+  written still use a straight apostrophe. The next sentence can
+  use a curly one in the same alert. Update the keys together with
+  their callers in StyledEdit and Viewer and all thirteen catalogs.
 - **Armada's attachment row (P3).** A file's size reads "(4 bytes)"
   in every language (`apps/armada/src/attachments.rs`, with the words
   from `crates/armada-proto/src/files.rs`), and at 1.5× a name is
@@ -37330,6 +37180,45 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**A program can quit before an expected window opens (P1).**~~
+  A window counts from the moment the app asks for it (`cbe856957`).
+  When a worker will open a window later, the app can hold that place
+  with `expect_window()` (`07dd3fd7d`). Either guard gives the place
+  back if the window never opens. Closing the last document no longer
+  costs the app an alert it has already requested. An explicit Quit
+  while an import is still running is a separate item.
+- ~~**Browser can lose a cookie set just before quitting (P2).**~~
+  A call left on the Hub's queue could keep the cookie jar alive
+  until the process ended, so the last change was never saved.
+  Browser now saves the ordinary session's cookies and HSTS entries
+  on exit, frees the queued calls and gives the Hub its full ten
+  seconds to close (`6cdd2849f`). The private check passed ten runs.
+- ~~**Token Pool becomes Token Manager (Ben's request).**~~
+  The name changed on the desktop, the command line and the website,
+  in the catalogs and in the docs (`9dc7d28dc`). The program names,
+  stored settings and protocol stay the same. Both spellings select
+  the same part of a backup. The account footer measures the words in
+  the chosen language. The note in a short quarter tile still needs
+  its own fix.
+- ~~**Backup can overwrite an unrelated file through an old draft
+  (P1).**~~ Import and export now create a fresh draft beside each
+  destination (`f9e31a3d8`). A file or link at the old draft name
+  stays untouched. A link in a parent folder is a separate item.
+- ~~**Keep a usable undo backup of what an import replaces (P0).**~~
+  Each import gets its own name and holds a lock through the import
+  (`09cc24bf7`). Backup checks that the undo copy holds what it will
+  replace, including the Power plan. Pruning keeps that copy, the
+  input and the keys they need. Preferences and Tracker recognise the
+  older translated file endings too.
+- ~~**Keep the login keyring's own files out of Backup (P0).**~~
+  Import leaves the running keyring's store, its login wrapper and
+  the key for the store alone, even with older backups (`09cc24bf7`).
+  New backups leave them out. Olo's own secrets can still travel
+  individually in a sealed backup.
+- ~~**Browser opens a blank error page in a short tile (P2).**~~
+  When the page is short, Browser leaves out the icon to make room
+  for the heading, the reason and both actions (`fb44fb4e7`). Checked
+  in a horizontal third at 1×, 1.5× and 2×.
 - ~~**A Vault signing test fails when its sheet closes (P3).**~~
   Escape closes the review sheet, so waiting for its next draw failed
   whenever the key ran before a draw. The test now waits for Escape to
