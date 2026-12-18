@@ -92,6 +92,19 @@ impl Format {
         }
     }
 
+    /// The format a file's name says (`shot.jpg`, `SHOT.PNG`), if it's one
+    /// of these.
+    pub fn of_name(path: &Path) -> Option<Format> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "png" => Some(Format::Png),
+            "jpg" | "jpeg" => Some(Format::Jpeg),
+            "bmp" => Some(Format::Bmp),
+            "tif" | "tiff" => Some(Format::Tiff),
+            "webp" => Some(Format::WebP),
+            _ => None,
+        }
+    }
+
     fn image_format(self) -> image::ImageFormat {
         match self {
             Format::Png => image::ImageFormat::Png,

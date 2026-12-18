@@ -13,7 +13,8 @@
 //! in a notification in the screen's lower right, its picture to drag
 //! out as the file, open, copy, show in Tracker or delete (saved.rs; not
 //! with `--no-notification`, a script's, nor for the Screenshot portal's
-//! `--for-app`).
+//! `--for-app`). With `--to PATH` beside either, the picture goes to PATH
+//! alone, and none of that happens (`destination`).
 
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
@@ -1038,26 +1039,49 @@ enum AppMsg {
 }
 
 /// ⌘⇧3 and friends: one picture, saved, no window.
-fn silent(window: bool, window_id: Option<olo_protocol::WindowId>) -> std::process::ExitCode {
+fn silent(window: bool, window_id: Option<olo_protocol::WindowId>, to: Option<(&Path, Format)>) -> std::process::ExitCode {
     let mut settings = Settings::load();
     settings.window = window;
     settings.window_id = window_id;
     settings.delay = 0;
     let result = capture::take(&settings, false).and_then(|shot| {
-        let folder = settings.folder();
-        // (Under the first free name, never over a file: two shortcuts at
-        // once each keep their own picture.)
-        let r = capture::save_new(&shot, &folder, settings.format);
+        let r = match to {
+            Some((path, format)) => capture::save(&shot, path, format).map(|id| (path.to_path_buf(), id)),
+            // (Under the first free name, never over a file: two shortcuts
+            // at once each keep their own picture.)
+            None => capture::save_new(&shot, &settings.folder(), settings.format),
+        };
         let _ = std::fs::remove_file(&shot.png);
         r
     });
     match result {
+        Ok((path, _)) if to.is_some() => written(&path),
         Ok((path, id)) => saved(&path, id),
         Err(e) => {
             eprintln!("olo-screenshot: {e}");
             std::process::ExitCode::FAILURE
         }
     }
+}
+
+/// `--to PATH`, beside `--silent` or `--region`: the picture goes there,
+/// over a file of that name, in the format its extension names, and
+/// nowhere else: not in the screenshots folder, on the clipboard or in a
+/// notification. It is for a program that takes a picture to hand on and
+/// keeps nothing of it. (The Screenshot portal's `--for-app` still saves
+/// into the folder, as ⌘⇧3 does.) None without it; an error, before any
+/// picture is taken, for a name whose extension isn't one of the formats.
+fn destination(args: &[String]) -> Result<Option<(PathBuf, Format)>, String> {
+    let Some(at) = args.iter().position(|a| a == "--to") else { return Ok(None) };
+    let path = args.get(at + 1).filter(|p| !p.is_empty() && !p.starts_with("--")).map(PathBuf::from).ok_or("--to needs the file to write")?;
+    let format = Format::of_name(&path).ok_or_else(|| format!("{}: the name must end in .png, .jpg, .bmp, .tiff or .webp", path.display()))?;
+    Ok(Some((path, format)))
+}
+
+/// Written where `--to` said: print the path, and do nothing more.
+fn written(path: &Path) -> std::process::ExitCode {
+    println!("{}", path.display());
+    std::process::ExitCode::SUCCESS
 }
 
 /// Saved with no window: say where, and put that on the clipboard, held
@@ -1197,8 +1221,17 @@ fn main() -> std::process::ExitCode {
             }
         };
     }
+    let to = match destination(&args) {
+        Ok(to) => to,
+        Err(e) => {
+            eprintln!("olo-screenshot: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let to = to.as_ref().map(|(path, format)| (path.as_path(), *format));
     if args.iter().any(|a| a == "--region") {
-        return match region::run() {
+        return match region::run(to) {
+            Ok(Some((path, _, _))) if to.is_some() => written(&path),
             Ok(Some((path, id, _))) => saved(&path, id),
             Ok(None) => std::process::ExitCode::SUCCESS,
             Err(e) => {
@@ -1211,7 +1244,11 @@ fn main() -> std::process::ExitCode {
         // `--window` alone: the active window; `--window ID`: that one.
         let at = args.iter().position(|a| a == "--window");
         let id = at.and_then(|i| args.get(i + 1)).and_then(|a| a.parse().ok());
-        return silent(at.is_some(), id);
+        return silent(at.is_some(), id, to);
+    }
+    if to.is_some() {
+        eprintln!("olo-screenshot: --to goes with --silent or --region");
+        return std::process::ExitCode::FAILURE;
     }
     if instance::forward(APP_ID, &args) {
         return std::process::ExitCode::SUCCESS;

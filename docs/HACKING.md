@@ -17938,7 +17938,12 @@ something else is copied. ⌘⇧5 opens the app. However a picture is saved
 in the screen's lower right, its picture to drag out as the file
 ("Saved", under Screen recording below); not with `--no-notification`
 (`--no-card` too: a script's own picture) nor for the Screenshot
-portal's `--for-app`.
+portal's `--for-app`. `--to PATH` beside `--silent` or `--region`
+writes the picture to PATH and nowhere else, in the format its
+extension names (`.png`, `.jpg`, `.bmp`, `.tiff`, `.webp`), over a
+file of that name: nothing goes into the screenshots folder, on the
+clipboard or into a notification, and only the path is printed. It is
+for a program that takes a picture to hand on and keeps nothing of it.
 
 ## Screen recording (apps/screenshot recording.rs, crates/video)
 
