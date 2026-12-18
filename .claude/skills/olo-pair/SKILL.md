@@ -1,6 +1,17 @@
 ---
 name: olo-pair
-description: How the lead runs Olo's pair flow (Ben, 2026-11-30) - starting, resuming and stopping the builder (the pi harness on this host's endpoint at max thinking with a 524k context and 256k out, in /home/ben/src/olo on main, no sandbox) and the QA agent (Claude Opus 5.5 at xhigh, standing by to test each landing in main on a build of it, in a headless test desktop of its own) with tools/dev/pair, keeping tools/dev/follow armed, the item loop (ITEM, PLAN, GO, READY, FIX, COMMIT, COMMITTED), writing item files, snapshotting and reading every line and every picture itself (on the Armada host a code reviewer and a copy agent read beside the lead since 2026-12-17), landing (push, the QA tree moved to the commit and built for QA, releases) and triaging QA's findings within the hour. Use at the start of every lead session and whenever the builder or the QA agent needs anything.
+description: >
+  How the lead runs Olo's pair flow (Ben, 2026-11-30): starting, resuming,
+  and stopping builders and QA agents (on the Armada host since 2026-12-18,
+  two live visual interactive QA agents on Agent Screens, one on Claude Opus
+  5.5 xhigh and one on Antigravity Gemini 4 Neon xhigh, testing each landing
+  and independently QAing releases before cutting), the item loop (ITEM,
+  PLAN, GO, READY, FIX, COMMIT, COMMITTED), writing item files, snapshotting
+  and reading every line, picture, and piece of prose itself (with
+  olo/code-review on GPT 6.3 Astra xhigh giving a second code review and the
+  designer on Claude Fable 5.2 xhigh reviewing UX changes), landing, and
+  triaging QA findings within the hour. Use at the start of every lead
+  session and whenever a builder or QA agent needs anything.
 ---
 
 # The pair flow: the lead's playbook
@@ -92,9 +103,9 @@ other work (`MAIL-M2`).
    ```
    Look at every picture it lists, zoomed in, as a designer would (the
    CLAUDE.md rules on pixels, scales, windows that fit, tiling). You read
-   everything; the code reviewer, the copy agent and, where the UX
-   changed, the item's designer read beside you (§ 3), and you start no
-   other. Put every finding,
+   everything (code, pictures, and prose/copy under the humanizer skill);
+   the code reviewer and, where the UX changed, the designer read beside
+   you (§ 3), and you start no separate copy reviewer. Put every finding,
    checked against the code, in `CODE-fix.md` and send `FIX CODE`; read
    the fix's snapshot the same way. Twice back with findings: stop and
    agree the design again before a third pass. When it is right,
@@ -104,32 +115,42 @@ other work (`MAIL-M2`).
    lead's own `docs/TODO.md` commits between don't count). Then land it
    (§ 4) and hand over the next item at once.
 
-## 3. The review: you, the code reviewer, the copy agent and the designer
+## 3. The review: you, the code reviewer, and the designer
 
-Ben, 2026-12-18: "default reviewer should be the lead agent itself, with
-a second review by astra 6.3 xhigh and, for any prose/copy, agy neon 4
-xhigh." You (`olo/olo-lead`) are the first reviewer: you read every line
-and look at every picture. The builder sends its review package (the
-patch or commit ids with a SHA-256, the base commit, what it is for, the
-tests run, and pictures where the UX or the words changed) to
-`olo/olo-lead`, `olo/code-review`, `olo/copy` (where words changed), and
-the item's designer (where the UX changed), all at once.
-`olo/code-review` answers `CODE OK` or findings, `olo/copy` answers
-`COPY OK` or the text as it should read, and the designer answers
-`DESIGN OK` or what differs from its design, each to the sender and to
-`olo/olo-lead`. The lead decides which findings go back as `FIX`.
-Nothing is committed until `olo/olo-lead` has given the lead's approval,
-and the lead gives it only with `CODE OK` and, where they apply, `COPY
-OK` and `DESIGN OK` in hand. The builder then commits, and its `READY`
-gives the commit id and names the lead's approval, `CODE OK`, `COPY OK`
-(or says that no words changed) and `DESIGN OK` (or says that the UX did
-not change). Design spikes and all UX design are done only by a
-designer, an agent on Claude Fable 5.2 at `xhigh`. A builder on Claude
-Opus 5.5 at `xhigh` writes all the code to that design, the UX code too,
-and decides no UX itself. You design nothing yourself, whatever model
-you run: you give every design to a designer. The rules are in
-`CLAUDE.md` ("Reviews", "Which model", and "Design is Fable's, building
-is Opus's").
+Ben, 2026-12-18 at 07:05 UTC: the lead (`olo/olo-lead`, Antigravity on
+Gemini 4 Neon at `xhigh`) reviews all work itself, including all prose,
+copy, and prompts under the humanizer skill (no separate copy reviewer).
+`olo/code-review` (Codex, GPT 6.3 Astra at `xhigh`) gives the code its
+second review. Where the UX changed, the designer (Claude Fable 5.2 at
+`xhigh`, up to 1 lane) checks the pictures against its design.
+
+The builder (Claude Opus 5.5 at `xhigh`, up to 2 lanes: 1 features, 1
+bugs) sends its review package (the patch or commit ids with a SHA-256,
+the base commit, what it is for, the tests run, and pictures where the
+UX or the words changed) to `olo/olo-lead`, `olo/code-review`, and the
+designer (where the UX changed), all at once. `olo/code-review` answers
+`CODE OK` or findings, and the designer answers `DESIGN OK` or what
+differs from its design, each to the sender and to `olo/olo-lead`. The
+lead decides which findings go back as `FIX`. If anything does not align
+with adopted decisions, rules, or direction and the fix is not obvious,
+or if a review turns into a rabbit hole or becomes controversial, put it
+in "Needs You" (`decisions` pin and Status Board).
+
+Nothing is committed until `olo/olo-lead` has given the lead's approval
+(including its prose and humanizer check), and the lead gives it only
+with `CODE OK` and, where the UX changed, `DESIGN OK` in hand. The
+builder then commits, and its `READY` gives the commit id and names the
+lead's approval, `CODE OK`, and `DESIGN OK` (or says that the UX did not
+change). Design spikes and all UX design are done only by the designer
+(Claude Fable 5.2 at `xhigh`). A builder writes all code to that design
+and decides no UX itself. You design nothing yourself: assign every
+design to the designer. As each change lands on `main`, both QA agents
+(`qa-opus` on Claude Opus 5.5 `xhigh` and `qa-neon` on Antigravity
+Gemini 4 Neon `xhigh`) run live visual interactive QA on their own Agent
+Screens, and both independently QA every release build with all planned
+release changes before cutting a release. The rules are in `CLAUDE.md`
+("Reviews", "Lanes and limits", "Which model", and "Design is Fable's,
+building is Opus's").
 
 From 2026-12-07 to 2026-12-17 no reviewing agent was started for an item
 (`tools/dev/pair review` and `tools/dev/astra-review` are retired and

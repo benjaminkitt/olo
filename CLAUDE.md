@@ -154,24 +154,19 @@ are universal and non-negotiable:
   user-facing copy and any other prose including in docs follows the
   writing rules and avoids writing "ai slop"")
   Apply the [humanizer skill](.claude/skills/humanizer/SKILL.md) in
-  embedded mode before you send prose or mark work READY. The copy agent
-  and the lead check the prose during review.
-  Since 2026-12-17 the copy agent (`olo/copy`: Antigravity, Gemini 4 Neon
-  at `xhigh`) writes or reviews these words before they are committed or
-  posted. Ben, 2026-12-17: "an agy neon 4 xhigh should be in charge of
-  writing copy/prose/prompts and also reviewing that stuff". It handles UI
-  copy and every word catalog, code and doc comments, the docs, journal
-  captions, the website, README, release notes, the help and output of
-  commands, comments on GitHub, the skills and prompts kept in the
-  repository, and the daemon's rules and notices. A designer on Claude
-  Fable 5.2 decides what a control or a message has to say and where it
-  sits, and the copy agent settles the wording and writes or reviews each
-  translation. A package with such words goes to it with its pictures. It
-  answers `COPY OK`, or the text as it should read, to the sender and to
-  `olo/olo-lead`. It commits nothing to `main`, pushes nothing and posts
-  nothing on GitHub: the sender or the lead commits or posts its text.
-  Messages between agents and commit messages stay with their writers,
-  under the same rules.
+  embedded mode before you send prose or mark work READY.
+  Since 2026-12-18 at 07:05 UTC, the lead (`olo/olo-lead`: Antigravity,
+  Gemini 4 Neon at `xhigh`) handles prose, copy, and prompt review
+  directly. Do not start a separate copy reviewer agent (`olo/copy` was
+  retired on 2026-12-18). The lead checks UI copy and every word catalog,
+  code and doc comments, commit messages, docs, journal captions, the
+  website, README, release notes, command help and output, GitHub
+  comments, skills and prompts kept in the repository, and the daemon's
+  rules and notices so every piece follows the humanizer skill and stays
+  clear and free of AI slop. A designer on Claude Fable 5.2 decides what
+  a control or message has to say and where it sits; the lead settles
+  and checks the wording and translations during review. Public GitHub
+  comments go to `olo/olo-lead` before posting.
   - The rule covers UI copy such as alerts and empty states, and every
     word catalog. It also covers code and doc comments, commit messages,
     pull request and issue comments, and item files. It applies to the
@@ -213,50 +208,52 @@ are universal and non-negotiable:
 
     > Only people can create, rename or move a project. The daemon refuses those requests from agents.
 
-- **Reviews: the lead reads everything, a code reviewer reads the code,
-  the copy agent reads the words and the designer looks at what was
-  built of its design.**
-  Ben, 2026-12-18 at 00:47 UTC: "default reviewer should be the lead
-  agent itself, with a second review by astra 6.3 xhigh and, for any
-  prose/copy, agy neon 4 xhigh." He first set the three readers on
-  2026-12-17 at 20:23 UTC: "the lead, as fable 5.2 xhigh should review
-  all work, and a seperate astra 6.3 xhigh agent should do code review.
-  and an agy neon 4 xhigh should be in charge of writing
-  copy/prose/prompts and also reviewing that stuff." The lead's model is
-  no longer part of the rule: it is whatever Ben has set ("Which model",
-  in the Armada section below).
+- **Reviews: the lead reads all code, pictures, and prose, a code
+  reviewer reads the code, and the designer checks what was built of its
+  design.**
+  Ben, 2026-12-18 at 07:05 UTC: "you (lead) are agy with neon 4 xhigh.
+  design spikes and ux mocks and designs should be done by fable 5.2
+  xhigh. use opux 5.5 xhigh for builders. review all work yourself, and
+  also have an astra 6.3 xhigh review the work. you don't need to start
+  agy neon prose/prompt reviewers, instead you should just take on that
+  role for yourself. make sure all prose/copy/prompts etc follow the
+  humanizer skill and are clear and slop free. make sure everything
+  aligns with all the decisions, rules and direction we've adopted and
+  if anything is unaligned and the fix to right it isn't obvious then
+  put it in "Needs You". do the same for anything that becomes a rabbit
+  hole of reviews or that is controversial."
   Every package goes to these readers before its commit is approved:
-  - The lead (`olo/olo-lead`) is the first reviewer of everything. It
-    reads every line and looks at every picture, as this rule describes
-    below.
+  - The lead (`olo/olo-lead`: Antigravity, Gemini 4 Neon at `xhigh`) is
+    the first reviewer of all work. It reads every line, looks at every
+    picture, reviews all prose, copy, catalogs, comments, and prompts
+    against the humanizer skill, and verifies alignment with all adopted
+    decisions, rules, and direction.
   - The code reviewer (`olo/code-review`: Codex, GPT 6.3 Astra at `xhigh`)
     gives the code its second review and answers `CODE OK` or findings,
     each with its file and line, the inputs or state that go wrong, what
     comes out, and a severity. It reads only: it builds nothing and runs
     nothing.
-  - The copy agent (`olo/copy`: Antigravity, Gemini 4 Neon at `xhigh`)
-    writes or reviews every word a person reads and every prompt an agent
-    reads ("Writing in Olo", above), and answers `COPY OK` or the text as
-    it should read. A package with no new or changed words does not need a
-    copy review.
-  Where a builder changed the UX, a fourth reader looks at its pictures:
-  the designer of the item, an agent on Claude Fable 5.2 at `xhigh`
-  ("Design is Fable's, building is Opus's", in the Armada section
-  below). It answers `DESIGN OK`, or what differs from its design.
+  - Where a builder changed the UX, the designer of the item (Claude
+    Fable 5.2 at `xhigh`, "Design is Fable's, building is Opus's", below)
+    looks at its pictures and answers `DESIGN OK`, or what differs from
+    its design.
   The builder sends its review package (the patch or commit ids with a
   SHA-256, the base commit, what it is for, the tests run, and pictures
   where the UX or the words changed) to `olo/olo-lead`,
-  `olo/code-review`, `olo/copy` (where words changed), and the item's
-  designer (where the UX changed), all at once. `olo/code-review`
-  answers `CODE OK` or findings, `olo/copy` answers `COPY OK` or the
-  text as it should read, and the designer answers `DESIGN OK` or what
-  differs, each to the sender and to `olo/olo-lead`. The lead decides
-  which findings go back as `FIX`. Nothing is committed until
-  `olo/olo-lead` has given the lead's approval, and the lead gives it
-  only with `CODE OK` and, where they apply, `COPY OK` and `DESIGN OK`
+  `olo/code-review`, and the item's designer (where the UX changed), all
+  at once. `olo/code-review` answers `CODE OK` or findings, and the
+  designer answers `DESIGN OK` or what differs, each to the sender and
+  to `olo/olo-lead`. The lead decides which findings go back as `FIX`.
+  If anything is unaligned with adopted decisions, rules, or direction
+  and the fix is not obvious, put it in "Needs You" (on the `decisions`
+  pin and Status Board) instead of guessing. Do the same for anything
+  that becomes a rabbit hole of review rounds or is controversial.
+  Nothing is committed until `olo/olo-lead` has given the lead's
+  approval (which includes its prose and humanizer check), and the lead
+  gives it only with `CODE OK` and, where the UX changed, `DESIGN OK`
   in hand. The builder then commits, and its `READY` gives the commit id
-  and names the lead's approval, `CODE OK`, `COPY OK` (or says that no
-  words changed) and `DESIGN OK` (or says that the UX did not change).
+  and names the lead's approval, `CODE OK`, and `DESIGN OK` (or says
+  that the UX did not change).
   The rule of 2026-12-07 that no other reviewer is started ended on
   2026-12-17; what it says of the lead's own reading still holds:
   (Ben, 2026-12-07: "don't worry about any codex reviews -- actually
@@ -271,10 +268,13 @@ are universal and non-negotiable:
   designer would; it runs the tests that matter itself; and nothing is
   committed until what it found is mended and read again. From 2026-12-07
   to 2026-12-17 no other reviewer was started (no Codex review, no second
-  Claude agent for code or for pictures). Since Ben's word of 2026-12-17
-  the code reviewer and the copy agent read beside the lead. Since
-  2026-12-18 the item's designer looks at the pictures of UX a builder
-  made. No one else reviews. The lead reads with the most care, and
+  Claude agent for code or for pictures). From 2026-12-17 to 2026-12-18
+  07:05 UTC the code reviewer and a separate copy agent read beside the
+  lead. Since 2026-12-18 at 07:05 UTC the lead reviews all code,
+  pictures, and prose, copy, and prompts directly, `olo/code-review`
+  gives the code its second review, and the designer checks the pictures
+  of any UX a builder made. No one else reviews. The lead reads with the
+  most care, and
   twice where it is unsure, what changes app_server's frame, drawing or
   input path or anything run per frame, per event or at rest; a
   protocol or format another program or an older build reads; threads,
@@ -599,70 +599,72 @@ are universal and non-negotiable:
     and "putting "memories" in relevant skills is fine too. just not
     claude-harness specific memory files". A standing word goes here or
     in the skill it concerns, in the same hour it is given.
-  - *Lanes by severity.* Ben, 2026-12-11: "you should assess the
-    severity of each bug, and for P0 or P1 they get their own lanes up
-    to a max of 5 concurrent lanes for them, and one dedicated lane for
-    P2+, then one dedicated lane for features/enhancements", and "let
-    the in flight stuff finish don't stop it". Ben, 2026-12-17:
-    "actually let's have 2 builders moving forward (other than the in
-    flight stuff): one for bugs, one for features/enhancements and
-    they can both run in parallel working through the respective
-    prioritized queues". So there are two builders since then: one
-    takes the bugs, the most severe first, and one takes the
-    features. An agent Ben asks for by name (a design agent, the
-    Browser stream, a builder for one fault) runs beside them, as do
-    the pull request agents. P0 is an outage, lost
-    data or a security hole; P1 a main function broken with no way
-    round, a crash or a hang; P2 impaired with a way round; P3
-    cosmetic. Each item says its severity. Builders are Claude Code on
-    Claude Opus 5.5 at `xhigh` since 2026-12-18 ("Which model", below),
-    with Full Permissions, each in its own worktree
-    (`~/src/olo-HANDLE`) from GitHub's `main`, one item at a time,
-    items of parallel lanes in different files. A builder writes all
-    the code of its item, the UX code too, to the design a designer
-    gave it ("Design is Fable's, building is Opus's", below). A builder
-    whose work has landed and has nothing queued is stopped (`oa stop`),
-    never pruned without Ben's word.
-  - *Which model.* Ben, 2026-12-18 at 00:47 UTC: "the lead agent is up
-    to me to set the harness/model and i can make it whatever i want and
-    you should not worry about it or try to change it. design spikes and
-    visual/ux design should be done by fable 5.2 xhigh unless i tell you
-    otherwise. default builder type should be opus 5.5 xhigh. default
-    reviewer should be the lead agent itself, with a second review by
-    astra 6.3 xhigh and, for any prose/copy, agy neon 4 xhigh. please
-    update/codify these rules in all the places and change any in flight
-    agents that are on the wrong model/harness given these rules." So
-    each kind of agent has its model:
-    - *The lead* runs the harness, model and effort Ben has set. It
-      never changes its own, never asks him to, and plans nothing around
-      which one it is. Its commits end with the co-author line of the
-      model it runs when it makes them.
-    - *A designer* runs Claude Code with Claude Fable 5.2 at `xhigh`
-      (`--cli claude --model claude-fable-5-2 --effort xhigh`). Its
-      commits end with `Co-Authored-By: Claude Fable 5.2
+  - *Lanes and limits.* Ben, 2026-12-18 at 07:05 UTC: "you can run up to
+    1 fable lanes as needed, up to 2 opus lanes as needed (1 for
+    features, 1 for bugs), and up to 1 astra 6.3 xhigh lanes as needed...
+    you can let agents that are in-flight finish their current work even
+    if they don't align to the workflow, but for new work items follow
+    the workflow and limits. oh and for qa use an extra opus 5.5 xhigh
+    and an extra agy neon 4 xhigh on an agent screen each, and as each
+    thing lands have them do live visual interactive QA on it and then
+    also have them both independently QA releases with all the planned
+    release changes too before cutting the release. also please clean up
+    your agent tree by stopping and removing all agents and screens that
+    are no longer needed."
+    New work follows these lane caps:
+    - Up to **1 Fable lane** (`claude-fable-5-2` at `xhigh`) for design
+      spikes, UX mocks, designs, and design reviews.
+    - Up to **2 Opus builder lanes** (`claude-opus-5-5` at `xhigh`): 1
+      for features and 1 for bugs (most severe first).
+    - Up to **1 Astra code-review lane** (`gpt-6.3-astra` at `xhigh`,
+      `olo/code-review`).
+    - **2 dedicated live QA lanes**, each on an Agent Screen of its own:
+      1 extra Claude Opus 5.5 at `xhigh` (`qa-opus`) and 1 extra
+      Antigravity Gemini 4 Neon at `xhigh` (`qa-neon`).
+    - No separate prose/copy/prompt reviewer lane: the lead handles that
+      role directly.
+    P0 is an outage, lost data, or a security hole; P1 is a main
+    function broken with no workaround, a crash, or a hang; P2 is
+    impaired with a workaround; P3 is cosmetic. Each item states its
+    severity. Builders run with Full Permissions, each in its own
+    worktree (`~/src/olo-HANDLE`) from GitHub's `main`, one item at a
+    time, with parallel lanes working in different files. A builder
+    writes all code of its item, including UX code, to the designer's
+    design ("Design is Fable's, building is Opus's", below). Stop and
+    prune agents and screens that are no longer needed once their
+    in-flight work lands (preserving any design artifacts or pin files
+    still needed for queued work first).
+  - *Which model.* Ben, 2026-12-18 at 07:05 UTC (updating 00:47 UTC):
+    - *The lead* runs Antigravity with Gemini 4 Neon at `xhigh` (Ben sets
+      the lead's harness and model; the lead never changes its own or
+      asks him to). It reviews all work and handles prose, copy, and
+      prompt review directly. Its commits end with
+      `Assisted-by: Gemini 4 Neon (Antigravity)`.
+    - *The designer* (up to 1 lane) runs Claude Code with Claude Fable
+      5.2 at `xhigh` (`--cli claude --model claude-fable-5-2 --effort
+      xhigh`). Its commits end with `Co-Authored-By: Claude Fable 5.2
       <noreply@anthropic.com>`.
-    - *A builder* runs Claude Code with Claude Opus 5.5 at `xhigh`
-      (`--cli claude --model claude-opus-5-5 --effort xhigh`): the bugs
-      builder, the features builder, single-bug builders, pull request
-      agents and machine agents, including any started later. Its
-      commits end with `Co-Authored-By: Claude Opus 5.5
-      <noreply@anthropic.com>`.
-    - *The code reviewer* runs Codex with GPT 6.3 Astra at `xhigh`
-      (`--cli codex --model gpt-6.3-astra --effort xhigh`).
-    - *The copy agent* runs Antigravity with Gemini 4 Neon at `xhigh`
-      (`--cli agy --model gemini-4-neon-xhigh --effort xhigh`). Its
-      commits end with `Assisted-by: Gemini 4 Neon (Antigravity)`.
+    - *Builders* (up to 2 lanes: 1 features, 1 bugs) run Claude Code
+      with Claude Opus 5.5 at `xhigh` (`--cli claude --model
+      claude-opus-5-5 --effort xhigh`). Their commits end with
+      `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+    - *The code reviewer* (up to 1 lane) runs Codex with GPT 6.3 Astra
+      at `xhigh` (`--cli codex --model gpt-6.3-astra --effort xhigh`).
+    - *Live visual QA* (2 extra lanes, each on its own Agent Screen):
+      `qa-opus` runs Claude Code with Claude Opus 5.5 at `xhigh`, and
+      `qa-neon` runs Antigravity with Gemini 4 Neon at `xhigh`. As each
+      change lands on `main`, both perform live visual interactive QA on
+      it in their Agent Screens. Before cutting any release, both
+      independently QA the release build with all planned release
+      changes.
 
-    These are defaults. An agent Ben has put on another model stays on
-    it until he says otherwise: `browser-1`, the Browser's builder, runs
-    Claude Fable 5.2 at `xhigh` (2026-12-17: "move BR1 to fable 5.2
-    xhigh"). Every Claude agent starts with auto-memory off (`--settings
-    '{"autoMemoryEnabled":false}'`). An agent stopped before this rule
-    keeps its old entry. Before it is started again, the lead puts it on
-    its kind's model (`oa agent harness olo HANDLE --cli … --model …
-    --effort … --yes`). From 2026-12-11 to 2026-12-18 builders ran Codex
-    with GPT 6.3 Astra at high, and their commits ended with
-    `Assisted-by: GPT 6.3 Astra (Codex)`.
+    Every Claude agent starts with auto-memory off (`--settings
+    '{"autoMemoryEnabled":false}'`). In-flight agents may finish their
+    current work even if they predate these limits; once finished, stop
+    and prune them if they are not part of the steady-state lanes. From
+    2026-12-11 to 2026-12-18 builders ran Codex with GPT 6.3 Astra at
+    high (`Assisted-by: GPT 6.3 Astra (Codex)`), and from 2026-12-17 to
+    2026-12-18 07:05 UTC `olo/copy` ran as a separate copy reviewer.
   - *Design is Fable's, building is Opus's.* Ben, 2026-12-18 at 00:47
     UTC: "design spikes and visual/ux design should be done by fable 5.2
     xhigh unless i tell you otherwise. default builder type should be
@@ -691,11 +693,12 @@ are universal and non-negotiable:
     builder asks the designer `olo/olo-lead` names. An outside pull
     request keeps the contributor's own code. The designer the lead
     names reviews its design, and a follow-up of ours that changes the
-    UX is designed by that designer and built by our builder. The copy
-    agent settles the wording ("Writing in Olo", above). The lead
-    designs nothing itself, whatever model it runs: it assigns every
-    design to a designer, then approves it or asks for changes. Where it
-    is unclear whether a change is UX, treat it as UX.
+    UX is designed by that designer and built by our builder. The lead
+    reviews and settles the wording under the humanizer rules ("Writing
+    in Olo", above). The lead designs nothing itself, whatever model it
+    runs: it assigns every design to the designer, then approves it or
+    asks for changes. Where it is unclear whether a change is UX, treat
+    it as UX.
   - *No sandboxes.* Ben, 2026-12-08: "codex agents shouldn't be
     sandboxed in the first place, no sandboxes!!" That covers a
     harness's own sandbox too. Where a harness or a design keeps
@@ -949,9 +952,10 @@ are universal and non-negotiable:
       finds (Ben, 2026-11-30: "don't have it looping continuously just
       have it standing by to qa new stuff as it lands in main").
     - **Reviewer:** the lead, of everything its subagents make
-      ("Reviews", above). The pair flow starts no reviewing agent of
-      its own; on the Armada host `olo/code-review` and `olo/copy` read
-      beside the lead since 2026-12-17.
+      ("Reviews", above), including prose, copy, and prompts. The pair
+      flow starts no reviewing agent of its own; on the Armada host
+      `olo/code-review` reads beside the lead, and `qa-opus` and
+      `qa-neon` perform live visual interactive QA on Agent Screens.
     - Nothing else is started: no minder, no second builder, no second
       investigator, no code or picture reviewer and no helper for prose
       of the pair flow's own; and
@@ -992,10 +996,11 @@ are universal and non-negotiable:
        its report.
     6. The lead takes a snapshot (`SNAP=$(tools/dev/pair snapshot)`),
        reads every line (`git diff HEAD "$SNAP"`) and every picture
-       itself. On the Armada host the code reviewer and the copy agent
-       read the same package, and where the UX changed the item's
-       designer looks at its pictures ("Reviews", above). What they find
-       goes back as `FIX CODE`; the lead reads the fix the same way.
+       itself, checking all prose and copy against the humanizer skill.
+       On the Armada host `olo/code-review` reads the same package, and
+       where the UX changed the item's designer looks at its pictures
+       ("Reviews", above). What they find goes back as `FIX CODE`; the
+       lead reads the fix the same way.
     7. The lead sends `COMMIT CODE` with the paths. The builder makes
        one commit on `main` of only those paths and answers `COMMITTED
        CODE HASH`; the lead checks it is what was approved
@@ -1114,9 +1119,11 @@ are universal and non-negotiable:
     review of complex items (`tools/dev/pair review`,
     `tools/dev/astra-review`) and the Claude Opus review of visual and
     UX changes. Those scripts stay retired. The lead still reads
-    every line and picture itself, and since 2026-12-17 two Armada
-    agents, `olo/code-review` and `olo/copy`, read beside it ("Reviews",
-    above).
+    every line and picture itself (including prose and copy review),
+    and `olo/code-review` reads beside it ("Reviews", above). The
+    separate copy reviewer (`olo/copy`) was retired on 2026-12-18 at
+    07:05 UTC when the lead took on prose, copy, and prompt review
+    directly.
     The worktrees the old builders left (`/var/tmp/olo-hs/…/tree`) were
     not ready to land and are not resumed: the builder does that work
     itself, as items.

@@ -103,6 +103,6 @@ The issue agent proposes a priority and gives the reason; `olo-lead` decides the
 ## 7. Keeping issues current and private
 
 - Keep exactly one `olo:` status label active at a time (`olo: triaging`, `olo: needs info`, `olo: accepted`, `olo: in progress`, `olo: on main`, `olo: released`), one `priority: ...` label once accepted, and the repository's kind labels (`bug`, `enhancement`, `documentation`, `accessibility`) or closing labels (`duplicate`, `wontfix`, `invalid`) where they fit. Remove any active `olo:` status label when closing as duplicate or declined.
-- Send every public comment to `olo/copy`, the copy agent, before posting it. Post only after `COPY OK`, with the text `olo/copy` returns (`CLAUDE.md`, "Writing in Olo").
+- Send every public comment to `olo/olo-lead` before posting it, following the humanizer skill (`CLAUDE.md`, "Writing in Olo"). Post only after `olo/olo-lead` approves the text.
 - Follow `../external-pr/comments.md` for every public comment: `gh` posts as Ben's account (`benmyles`); keep comments short, kind, plain, and concrete; end every comment with `_Posted for Ben by an AI agent working on Olo._`; never include hostnames, account names, home or scratch paths, agent/builder/model names, internal request numbers, Ben's desktop screenshots, or Ben's private reports.
 - **In the repository tree:** Never write the reporter's real name or GitHub handle anywhere in commits, `docs/TODO.md`, `docs/journal/`, tests, fixtures, comments, or docs. Write "the reporter" when needed.
