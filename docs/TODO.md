@@ -68,11 +68,16 @@ something nobody here has is in "Blocked", with what it waits for.
   `:81-84`) treats every regular file ending in a recognized backup
   extension as an automatic backup, so a manual export or unrelated
   `.olo-backup` file in the backups folder is silently deleted when
-  oldest and over `KEEP`. A file replacing a candidate between
+  oldest and over `KEEP`. Live QA on `bd15f4cb4` also confirmed `prune`
+  deletes copied undo backups (`"Copy of …"`, `"Moved …"`) and files a
+  refusal had just kept and reported as not deleted (`"… 2.olo-backup"`),
+  while counting 5-byte and 64 MiB junk files toward `KEEP` so they push
+  real undo backups out. A file replacing a candidate between
   `Disk.identity(&p)` (`:3108`) and `remove_file(&p)` (`:3113`) is also
-  deleted because the import lock excludes only other imports. Limit
-  pruning to verified automatic backups and protect replacements (with
-  a manual export and a replaced oldest file as controls).
+  deleted because the import lock excludes only other imports. Count and
+  prune only verified automatic backups and protect replacements (with a
+  manual export, a junk file, a refusal-kept file, and a replaced oldest
+  file as controls).
 - **Backup: `prune` opens candidates through blocking `inspect(&p)`
   (P2, pre-existing).** After checking `file_type().is_file()` and
   `Disk.identity(&p)` (`apps/preferences/src/backup.rs:3096,3108`),
@@ -20332,6 +20337,24 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
+- **`op`: stdout write errors panic (`exit 101` and crash report) or
+  silently exit 0 with nothing written on `/dev/full` (P1, pre-existing,
+  live QA on `7e0d311bc`).** `apps/op/src/main.rs` prints answers with
+  `println!`/`print!`, and `document_get` (`apps/op/src/main.rs:651`)
+  writes to buffered stdout with `write_all` without calling `flush()`.
+  Depending on stdout buffering and payload size, a newline or large
+  write triggers the error immediately (`print!`/`println!` panic with
+  `exit 101` and a crash report instead of `[ERROR]` and exit 1 as `-o
+  /dev/stdout` does; broken-pipe exit `141` comes from
+  `crates/crash/src/lib.rs:322-329`), while a short payload without a
+  newline (`document_get` at `:651`, or `read -n` and `inject` at
+  `:1031,1039,1071`) stays buffered and loses `ENOSPC` silently at exit
+  with exit 0 and 0 bytes written. Route all command stdout through a
+  checked helper that flushes stdout and maps write errors to `[ERROR]`
+  and exit 1 (preserving normal `SIGPIPE` exit 141 on closed pipes),
+  testing both short non-newline payloads and large or newline payloads
+  against `/dev/full` for `read`, `read -n`, `inject`, `document get`,
+  and list/get commands.
 - **StyledEdit: ordinary Save replaces an externally changed file
   without checking, and Word/OpenDocument export skips unreadable
   pictures (P1, pre-existing, separate from Save All and File-attributes
@@ -20416,6 +20439,81 @@ spaces when another filter changes. Four tests, each failing on main
   replacing a regular file before `std::fs::read` stalls the pass. Read
   bytes and mode through one regular-file handle (`open_regular`)
   without assuming a wider mode on metadata failure.
+- **Backup: selected input preview and import open the archive path with
+  blocking `File::open` (P2, pre-existing).** Preview
+  (`apps/preferences/src/backup.rs:3402,1362-1365`) and import under the
+  import lock (`:1954-1968`, then `contents` at `:1850,1342-1343`) open
+  the selected path with blocking `File::open`. If a FIFO with no writer
+  takes the selected archive's name between those reads, the worker
+  waits indefinitely without checking Stop and blocks other imports
+  (`:1957`). Open the input non-blocking and require a regular file on
+  the opened handle while preserving the intended policy for links.
+- **Armada: `Back` (`Cmd+[`) drops sidebar keyboard focus when returning
+  to a sidebar page that had focus in the pages list (P2, pre-existing,
+  live QA on `bd15f4cb4`).**
+  `apps/armada/src/navigation.rs:276-288` records `Focus::Agents` only
+  when `self.agent_list.is_focused(cx)` and omits the sidebar pages list
+  (`shell::PAGES`), even though restore at `:725-731` already calls
+  `olo_kit::widgets::sidebar::focus(cx, shell::PAGES)`. Leaving a
+  focused sidebar page row via `Up`/`Down` therefore records
+  `Focus::Page`, so `Cmd+[` leaves the sidebar unfocused and stops
+  `Up`/`Down` arrow navigation. Record sidebar focus for the pages list
+  too, restore it when `self.side_pages` is true (falling back to the
+  page when pages are folded into the menu), and add a test covering
+  `Focus Agent Tree`, `Up`, `Down`, `Back`, then `Up`/`Down`.
+- **Armada and `oa`: direct sign-in paste form stops polling after the
+  URL arrives, `submit_code` rejects a code sent to an already-ended
+  sign-in, and `"New Sign-In Link"` starts over without checking the
+  in-hand sign-in (P2, pre-existing, accepted design).** Once the URL
+  arrives, the paste form stops polling
+  (`apps/armada/src/provider_login_dialog.rs:105-115,155`) even though
+  the driver accepts a valid staged file without a code submission
+  (`crates/armada-core/src/agy_auth.rs:574-581`, e.g. if a provider
+  completes via a local callback such as full-screen `agy` redirecting
+  locally), leaving step 2 open over a changed account; `submit_code`
+  (`crates/armada-core/src/agy_auth.rs:328`) rejects a code whenever the
+  PTY is gone even if the account already changed; and
+  `ProviderLoginMsg::Restart => self.start_session(cx)`
+  (`provider_login_dialog.rs:269`) starts a new link without cancelling
+  and checking whether the in-hand sign-in already completed. Adopted
+  design: poll once a second while the paste form waits for a code
+  (without disturbing focus, typed input, or errors), let `submit_code`
+  return a finished session's outcome, and have `"New Sign-In Link"`
+  cancel the in-hand sign-in and inspect the reply first (handing on and
+  closing if `Completed`, otherwise starting the new link).
+- **Quick Look: arrow keys and Page Down do nothing on text and folder
+  previews when focus is on the Quick Look window, stranding keyboard
+  stepping (P2, pre-existing, live QA on `7e0d311bc`, accepted
+  design).** `QuickLook::key_down`
+  (`apps/tracker/src/quicklook.rs:485-504`) gates arrow stepping on
+  `PreviewView::arrows_free` (`crates/preview/src/kit/mod.rs:794-796`),
+  which returns `false` for text, formatted documents, tables, and
+  listings. While text and formatted documents handle no arrow keys, a
+  `ColumnListView` built for a listing or table
+  (`crates/preview/src/kit/mod.rs:1797-1812`,
+  `crates/preview/src/kit/table.rs:204-210`) can take focus via Tab or
+  click (`crates/kit/src/widgets/list.rs:1344-1347,1577`) and consume
+  `Up`/`Down`/`Page Up`/`Page Down` (`:1388,1417-1423,1459-1463`),
+  leaving keys inert on initial open when focus stays on the preview
+  window itself. Adopted design: `Up`/`Down` always step across all
+  `Body` variants, `Left`/`Right` step on everything except audio/video
+  (which skip 10 s), `Page Up`/`Page Down` scroll a page (view height
+  less one line/row or 20 pt, or previous/next slide on presentations;
+  overflowing font samples scroll like text; never stepping at ends),
+  `Home`/`End` jump to top/end, and Quick Look keeps keyboard focus
+  (body views including listings and tables never take focus or a Tab
+  stop, tested both on initial open and after clicking a row) except
+  while Find or table search has focus (where `Left`/`Right`/`Home`/
+  `End` edit, `Up`/`Down` do nothing, `Page Up`/`Page Down` still
+  scroll, and `Escape` leaves the field).
+- **Viewer: arrow keys do nothing on text, formatted documents, tables,
+  and listings when focus is on the Viewer window (P2, pre-existing).**
+  `apps/viewer/src/main.rs:1763` uses the same `PreviewView::arrows_free`
+  gate (`crates/preview/src/kit/mod.rs:794-796`), leaving arrows inert
+  on initial open when focus is on the preview window itself (while a
+  focused listing or table `ColumnListView` takes keys on click or Tab).
+  Apply the UX ruling for Viewer keyboard navigation and add window
+  tests covering both initial open and after clicking a row.
 - **Armada: keys held past the 2 s window or 64 KiB cap drop silently
   (P2, live QA on `a698bac90`).** `finish_picture`
   (`apps/armada/src/terminal_view/picture.rs:150-170`) drops held
@@ -20451,13 +20549,6 @@ spaces when another filter changes. Four tests, each failing on main
   via `Cmd+T` from Status rendered the prompt with `focused=null`,
   dropping typed text until clicked. Verify on `bd15f4cb4` and the A1
   follow-up and keep regression tests covering both paths.
-- **Quick Look: image height stays tall after stepping back to a smaller
-  image (P2, pre-existing, confirmed in live QA on `00e498da3`).**
-  Stepping from a tall image (400×1100, window 470×687) back to a
-  smaller image (200×150) or wide short image (900×250) shrinks width
-  normally while height stays stuck at the tallest image seen (687 pt).
-  Also reproduces on the installed 2026.12.12 desktop. Check `fit` and
-  window height updates when stepping down from tall content.
 - **Preferences Backup (and `Ui::add`): disabled `TextControl` fields
   stay active and editable (P2, pre-existing, live QA on `a31d5d22c`).**
   `apps/preferences/src/form.rs:78-84,171-187,361-365` (`Ui::add`,
@@ -20718,13 +20809,18 @@ spaces when another filter changes. Four tests, each failing on main
   undo backup name, and remembered part selections.
 - **Preferences Backup: stopped-import card wraps raw paths mid-name,
   mixes apostrophes, and leaves OS errors English in German (P3, live
-  QA on `a31d5d22c`).** `apps/preferences/src/backup.rs:2187` prints
-  full `dest.display()` paths that wrap mid-segment instead of calling
+  QA on `a31d5d22c` and `bd15f4cb4`).**
+  `apps/preferences/src/backup.rs:2187` prints full `dest.display()`
+  paths that wrap mid-segment instead of calling
   `crate::terminal::tilde`, mixes straight `couldn't` / `can't` /
   `What's` (~10 UI strings including `:2187,3484,3811`) with curly
   `backup’s`, orphans a closing `“` onto a new line at 2× in German,
-  and leaves `Permission denied (os error 13)` untranslated. Shorten
-  home paths (`~/.local/state/…`), translate the reason, and use curly
+  and leaves `Permission denied (os error 13)` untranslated. Refusal
+  case 1 (`"“{}” wasn’t deleted; it is now named “{}” in the same
+  folder."`) also refers to `"the same folder"` without naming the
+  backups folder earlier in the line and combines with straight
+  `"couldn't"`. Shorten home paths (`~/.local/state/…`), name the
+  backups folder explicitly, translate the reason, and use curly
   apostrophes across Backup UI strings.
 - **Preferences Backup: refusal messages omit underlying reason for
   directories, stopped keyring, and truncated archives (P3,
@@ -20888,6 +20984,186 @@ spaces when another filter changes. Four tests, each failing on main
   dialog currently ignores poll errors and cancel replies at
   `:110-112,127-135,211-213,229-231`). Replace those raw daemon labels
   with actionable user sentences.
+- **Backup: `"Imported"` summary mixes English `format!` fragments into
+  every non-English language (P3, pre-existing, live QA on
+  `bd15f4cb4`).** `apps/preferences/src/backup.rs:3501-3507` builds
+  `"1 file"` / `"{} files"`, `" of {list}"`, and `" and {} password or
+  sign-in"` / `"passwords and sign-ins"` with English `format!` and
+  inserts them into translated templates, producing `"5 files
+  importiert."` in German. Translate all parts properly across all 13
+  catalogs.
+- **Backup: failed keyring-key cleanup in `forget_keys` is never retried
+  after an unreadable blocking file is removed (P3, `cde67c119`, live QA
+  on `bd15f4cb4`).** Because `forget_keys`
+  (`apps/preferences/src/backup.rs:3125-3150`) aborts on any unreadable
+  or non-backup regular file and considers only the current operation's
+  removed salts, keys for backups Backup itself deleted or pruned remain
+  in `olo-secrets` with no automatic retry after the blocking file is
+  removed. Do not sweep keys merely absent from the backups folder (a
+  backup moved elsewhere still needs its key, deliberately preserved at
+  `:2953-2962,2975-2982`); instead retry only known failed cleanup
+  candidates while preserving the input-salt check and keeping uncertain
+  keys.
+- **Backup CLI: `olo-preferences --import/--export/--inspect` prints
+  English in every language (P3, pre-existing, live QA on
+  `bd15f4cb4`).** `apps/preferences/src/main.rs:1213,1300` runs
+  `backup_cli` before `olo_kit::run` initializes `words::start`, so
+  `tr!` strings print English under `OLO_LANGUAGE=de`; in addition,
+  `apps/preferences/src/main.rs:1217-1225,1260` prints literal English
+  for `--inspect`, `--export`, and `--import`, and
+  `apps/preferences/src/backup.rs:3154-3159` formats byte counts in
+  English. Initialize translations and translate those CLI literals and
+  byte units if the CLI is to be localized (or settle CLI language
+  policy).
+- **Backup: Export list `Contents` and `Protection` columns sit 1 px off
+  the row baseline at 1.5× and 2× (`near-level`) (P3, pre-existing, live
+  QA on `7e0d311bc`).** `olo-screen review` flags `near-level` on
+  `"Places"` beside `"1 file, 120 bytes"` at 1.5× and 2× (`Contents`
+  1 px low, `Protection` `"sealed"` 1 px high). Align smaller-text
+  columns cleanly to the row baseline with `.beside(...)`.
+- **Armada: Vault's Remove Item question leaves its explanation in
+  English in every language (P3, pre-existing, live QA on
+  `bd15f4cb4`).** `apps/armada/src/main.rs:7673` passes `removal_said`
+  as `(*said).to_owned()` without `olo_kit::words::tr`, even though
+  translations already exist in the catalogs. Wrap `removal_said`
+  through `words::tr` and add a German lookup test.
+- **Armada: double-pressing a screen in Agent Screens' regular list
+  leaves the `Agent Screens` page row selected instead of the screen's
+  tree row (P3, `bd15f4cb4`, live QA on `bd15f4cb4`).** In the compact
+  list (`apps/armada/src/screens_tab.rs:2151,2242-2254`), opening a row
+  routes to `ScreensMsg::OpenRow` (`:1638-1641`), which calls
+  `open_screen_live` and sets `screen_opened` (`:1074`). In the regular
+  list, double-pressing routes through `ScreensMsg::Selected`
+  (`:1649-1673`), which changes the picked screen without setting
+  `screen_opened`, so `apps/armada/src/main.rs:2536-2540` leaves the
+  `Agent Screens` page row selected unless a screen row was already
+  banded. Set `screen_opened` (and sync the sidebar tree selection to
+  `RowKey::Screen`) when opening by name from the regular list too, with
+  a test exercising the regular list from the page row and the compact
+  path as a control.
+- **Armada: leaving Helm for a project via `Open Project` or `⌘P` turns
+  `Show Stopped Agents` on and clears the filter (P3, pre-existing since
+  `e23298f7c`, live QA on `bd15f4cb4`).**
+  `apps/armada/src/helm_navigation.rs:123-134,162-167` constructs
+  `Place { search: String::new(), stopped: true, … }` for Helm jumps
+  that create a `Place` (`Link::Signing` routes to `review_from_helm`
+  and returns at `:102-105`), turning `Edit ▸ Show Stopped Agents` on
+  permanently (whereas `⌘9` `⌘9` preserves it). Preserve
+  `self.sidebar_show_stopped` unless jumping directly to a stopped agent
+  or request, and add a regression test.
+- **Armada and Token Manager: `"{} running"` lacks plural `{n}` forms
+  (German `"1 laufen"`), and empty Agent Screens row cuts project name
+  mid-word (P3, pre-existing, live QA on `bd15f4cb4`).**
+  `apps/armada/src/projects.rs:87` and
+  `apps/pool/src/ui.rs:5357,5367,5474` format `"{} running"` with plain
+  `{}` instead of count-aware pluralization (`"1 läuft"` vs `"2 laufen"`
+  in German across all 13 catalogs); and in German 2×, the empty Agent
+  Screens row reads `"Keine Bildschirme in Cedar…rket"` instead of
+  wrapping cleanly.
+- **Armada: starting an agent with an unsure conversation puts raw
+  daemon `oa` CLI instructions and backticks into the status bar (P3,
+  pre-existing, live QA on `bd15f4cb4`).** `Agent ▸ Start` on an agent
+  whose conversation must be chosen displays
+  `crates/armada-core/src/follow.rs:739` raw in red (`"the conversation
+  of \`{handle}\` is unsure…"` with `oa session use` / `oa session
+  list`). Map `conversation_to_choose` in Armada to a catalogued user
+  sentence pointing to the conversation pane across all 13 catalogs.
+- **Armada and `oa`: direct sign-in success line always says live agents
+  are restarting even when Token Manager skips the restart (P3,
+  pre-existing).** `apps/armadad/src/cli.rs:3839,3871` and
+  `apps/armada/src/main.rs:6176` always announce live agent restarts on
+  completion, even when Token Manager serves Claude or Codex and
+  `crates/armada-core/src/engine.rs:9094,9205-9207` skips the rolling
+  restart. Report whether a restart was actually scheduled or skipped.
+- **Armada: disconnected alert card wraps its three action buttons into
+  a cramped two-row stair-step at narrow width (P3, pre-existing, live
+  QA on `7e0d311bc`).** At 440×520 (Dark 1.5×), the disconnected card
+  puts `Manage Hosts…` left-aligned on row 1 and `Try Again` plus `Set
+  Up Host…` right-aligned directly below with tight vertical spacing.
+  Give wrapped button rows clear vertical gap and consistent alignment.
+- **Armada: `New Project…` dialog grows for `"Make the folder?"` and
+  never shrinks back after answering (P3, pre-existing, live QA on
+  `7e0d311bc`).** `apps/armada/src/project_dialog.rs:90` uses
+  `.fits_content()` without `fixed`, so growing from 185 pt to 303 pt
+  leaves 118 pt of empty space below Cancel / Create Project after the
+  question dismisses. Set `fixed` (and audit other short Armada form
+  dialogs) so they shrink back cleanly.
+- **Armada: opening an inline page question leaves focus on the disabled
+  trigger button instead of the question's default button (P3,
+  pre-existing, proposed design).** `confirmation_row`
+  (`apps/armada/src/main.rs:9093`) and `ActivityMsg::RemoveFiles`
+  (`apps/armada/src/activity_tab.rs:1387`) open inline questions without
+  moving keyboard focus, leaving no visible focus ring until the user
+  tabs around. Move focus to the safe/Cancel default button when an
+  inline page question opens (preserving focus when a text field holds
+  it), and verify Activity, Vault, and Agent Screens at 1× and 2× in
+  light and dark.
+- **Quick Look: folder and table previews trigger `crowded-lines` above
+  the footer (P3, pre-existing, live QA on `7e0d311bc`, accepted
+  design).** `ColumnListView` (`crates/kit/src/widgets/list.rs:1338`)
+  draws its own `style::sunken` frame, putting its bottom border 2.0 pt
+  above the Quick Look footer top divider (`olo-screen review`: `error
+  crowded-lines`). Add `ColumnListView::border(false)` (keeping list
+  colours, unlike `bare`) for previews and drop the 4 pt frame height in
+  `ideal_size` (`crates/preview/src/kit/mod.rs:994` for listings,
+  `rows * 20 + 18` instead of `+ 22`, and `:989-992` for tables while
+  keeping its `+ 26 pt` term for multiple sheets).
+- **Quick Look: long text preview crowds the vertical scrollbar at 2×
+  (`crowded`, 3.6 pt apart) (P3, pre-existing, live QA on `7e0d311bc`,
+  accepted design).** `ideal_size`
+  (`crates/preview/src/kit/mod.rs:981-986`) estimates width as
+  `7.3 pt/char + 60` instead of measuring with the real font advance and
+  `GUTTER_PAD` (`:48,1715-1719`), falling short at 2× for ~90-character
+  120-line files so text sits 3.6 pt from `Scroll Up` and triggers a
+  sideways bar. Measure `Body::Text` width with the real advance (plus
+  gutter, 10 pt margins, and 14 pt when the vertical bar shows), keeping
+  the 40 to 110 character limit and the 80% screen cap (`:957`).
+- **Quick Look: changing display scale while Quick Look is open keeps
+  its old point size instead of refitting (P3, pre-existing, live QA on
+  `7e0d311bc`).** Stepping between pictures fits cleanly at every scale,
+  but changing display scale while Quick Look stays open (e.g. 1× to 2×
+  or 2× to 1×) does not re-run `QuickLook::fit`, leaving empty bands or
+  a small window until the next step. Refit when display scale changes.
+- **Quick Look: leaving full screen (`F` then `F`) after moving Quick
+  Look by hand leaves it nearly screen-sized (`1424 × 867` at `8,25`)
+  (P3, live QA on `7e0d311bc`).** Toggling full screen off leaves Quick
+  Look at screen room with wide empty bands instead of restoring its
+  pre-fullscreen frame until the next step. Trace `leave_fullscreen_inner`
+  against `Frame::body` (`HoldLetGo` at `crates/kit/src/app.rs:813-815`)
+  and add a regression test.
+- **`kit` `Frame`: fitted window scrolling sideways at 2× shows a 1
+  device px seam above its horizontal scroll bar (P3, pre-existing, live
+  QA on `7e0d311bc`).** On a 720×450 pt (1440×900 at 2×) screen, Armada
+  `Manage Hosts ▸ Operator Identity` scrolls sideways and triggers 8
+  `error seam` findings in `olo-screen review`. Align the horizontal
+  scroll bar border to device pixels (`style::inset`) so it touches
+  cleanly at 2×.
+- **Armada core and `olo-armada-pty`: pre-existing clippy and musl
+  compiler warnings (P3, pre-existing).**
+  `crates/armada-core/src/account_mode.rs:405` triggers
+  `clippy::collapsible_if`; and in the nested musl build,
+  `crates/armada-pty/src/init.rs:230` casts `tv_sec` to deprecated
+  `libc::time_t` while `olo-armada-pty` declares unused `tracing`.
+  Collapse the nested `if`, type `tv_sec` through the `timespec` field
+  type, and remove or gate the unused `tracing` dependency.
+- **Tests: pre-existing environment, flake, receipt, and German-lookup
+  test gaps (P3, pre-existing).**
+  `keys::tests::close_and_quit_are_found_as_each_app_gets_them` and
+  `local_chords.rs` fail when live Olo session env vars
+  (`WAYLAND_DISPLAY`, `OLO_SOCKET`, `OLO_SESSION`, `XDG_RUNTIME_DIR`)
+  are present; `glance::tests::a_provider_wakes_for_its_own_business_only`
+  flakes (~1% of runs);
+  `term_sync::window_tests::the_same_agent_shown_again_keeps_what_its_program_wrote_meanwhile`
+  (`apps/armada/src/term_sync/window_tests.rs:397`) flakes under full
+  parallel load (unconfirmed hypothesis: 30 s fake-host holds at
+  `:78-90` saturating `crates/app/src/pool.rs:35` past `WAIT = 10 s` at
+  `:15`); `cx.headless_click`
+  (`crates/interface/src/window.rs:2885`) returns no completion receiver
+  unlike `headless_move`/`headless_button`; and additional Armada tests
+  assert English literals under `OLO_LANGUAGE=de`
+  (`apps/armada/src/screens_tab.rs:3864-3873`,
+  `apps/armada/src/main.rs:14907,14917,14951`, and
+  `:17835-17843,17887-17888` where `:9616-9617,9647` use the catalog).
 - **Armada tests: pre-existing clippy `cloned_ref_to_slice_refs`
   warning in `engine.rs` (P3, pre-existing from `79c845bae`).**
   `crates/armada-core/src/engine.rs:19260` writes
@@ -37721,6 +37997,14 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Quick Look: image height stays tall after stepping back to a
+  smaller image (P2).**~~ Added `WindowCx::after_bounds` in
+  `crates/interface/src/window.rs` and `Frame::follow_when_laid` in
+  `crates/kit/src/app.rs` so a fitted window sized by its app coalesces
+  `Sized` and `Measured` per layout batch and shrinks back cleanly to a
+  size its content fits (including rounding fractional needs up and
+  regrowing if asked below its content minimum), verified in live QA
+  across 1×, 1.5×, and 2× in light and dark (`7e0d311bc`).
 - ~~**`op` CLI: read env-file references whole, and check `-o` paths
   before Passwords is asked (P2 and P3).**~~ Whole `op://` values in
   env files now go to Passwords whole (matching process environment
