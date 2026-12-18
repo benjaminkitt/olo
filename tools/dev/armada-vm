@@ -38,8 +38,8 @@ each machine takes:
   on this computer. Its forwards bind 127.0.0.1 alone. Its network is
   passt's (`network()`; no passt, no machine: `up` says what to install),
   which maps none of this computer's loopback into the guest: QEMU's own
-  user network made 10.0.2.2 this computer's 127.0.0.1, where the Token
-  Pool and every Armada daemon's QUIC port listen. What the guest still
+  user network made 10.0.2.2 this computer's 127.0.0.1, where Token
+  Manager and every Armada daemon's QUIC port listen. What the guest still
   reaches of this computer: its resolver, for DNS alone (the guest asks
   169.254.0.53, and passt asks the resolver this computer uses, on its
   loopback or not), and what listens on this computer's addresses but
@@ -170,7 +170,7 @@ SUMS = {"debian13": ("sha512", "https://cloud.debian.org/images/cloud/trixie/lat
 NO_SHARES = {"debian13": "Debian's cloud kernel has no 9p"}
 RUNNER = "olo-vm-runner"
 HERE = Path(__file__).resolve().parent
-# (Downloads and builds go direct: this shell's proxy is the Token Pool's.)
+# (Downloads and builds go direct: this shell's proxy is Token Manager's.)
 DIRECT = {k: v for k, v in os.environ.items() if k.lower() not in ("https_proxy", "http_proxy", "all_proxy")}
 
 

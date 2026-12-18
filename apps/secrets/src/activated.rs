@@ -5,7 +5,7 @@
 //! `name_keyring`).
 //!
 //! Without it, a program asking for a secret at login before olo-secrets
-//! had the name (Token Pool's service and DiskBackup's look up their
+//! had the name (Token Manager's service and DiskBackup's look up their
 //! keys as they start), or in the moment olo-secrets became a new
 //! version, had D-Bus start GNOME Keyring in Olo's place, locked, which
 //! asked for its password (Ben, 2026-11-14: "when i first login after a

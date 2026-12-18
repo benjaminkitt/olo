@@ -53,7 +53,7 @@ impl Drop for Server {
 impl Server {
     /// A headless app_server with a screen of each size in `screens`
     /// ("1280x800,1280x800"), and `env` besides; its own home, runtime
-    /// folder, Rex server, agents folder and Token Pool port, never the
+    /// folder, Rex server, agents folder and Token Manager port, never the
     /// person's.
     fn start(screens: &str, env: &[(&str, &Path)]) -> Self {
         let dir = test_dir::with_limit("turn.", 78);

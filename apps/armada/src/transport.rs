@@ -1737,7 +1737,7 @@ pub(crate) static TEST_KNOWN_HOSTS: std::sync::Mutex<std::sync::Weak<crate::test
 /// run a command on this computer as its account: the shell of a host on this computer
 /// answers what its test gave ([`test_roads::shell_answers`]), and a test that gave none
 /// fails where it asked for it. (A window connecting to a made-up host on this computer
-/// asked the account's own Token Pool how it stood, through `/bin/sh`, wherever `olo-pool`
+/// asked the account's own Token Manager how it stood, through `/bin/sh`, wherever `olo-pool`
 /// wasn't on PATH, and its answer listed the host again under the test's asserts.)
 #[cfg(test)]
 pub(crate) mod test_roads {
@@ -2495,7 +2495,7 @@ pub(crate) fn one_argument(what: &str, line: String) -> Result<String, String> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LinePath {
     /// The account's own, as its shell made it: every road of the app's, so a line finds the
-    /// `olo-armadad` (or `sh`, or the Token Pool's program) it found before it was carried.
+    /// `olo-armadad` (or `sh`, or Token Manager's program) it found before it was carried.
     Account,
     /// The system's folders first ([`SYSTEM_PATH`]), the account's after them, `base64` too:
     /// Set Up's and Deprovision's, and no other's.
@@ -2519,7 +2519,7 @@ pub(crate) fn by_sh(cmd: &str, path: LinePath) -> String {
 }
 
 /// The one road of every line the app gives a host over SSH (its bridges, QUIC's start, its
-/// helpers', the Token Pool's, Set Up's and Deprovision's): [`by_sh`]'s, so it is read by sh
+/// helpers', Token Manager's, Set Up's and Deprovision's): [`by_sh`]'s, so it is read by sh
 /// whatever shell the account signs in to (ARMADA-HOST-9 S-3: under fish or tcsh none of them
 /// was, and the app reached no daemon there). One too long for a shell is refused here, by
 /// the name of the road (`what`), never its words: an older daemon's bridge is started with the
@@ -2568,8 +2568,8 @@ impl ServerCertVerifier for Sha384PinVerifier {
     }
 }
 
-/// How commands are run as a host's account, outside the daemon: what puts the Token
-/// Pool's own program there and asks it (`olo_pool_ui::remote`, as Olo Rex Client does
+/// How commands are run as a host's account, outside the daemon: what puts Token
+/// Manager's own program there and asks it (`olo_pool_ui::remote`, as Olo Rex Client does
 /// over its SSH connections).
 #[derive(Clone)]
 pub enum HostShell {
@@ -2728,7 +2728,7 @@ mod tests {
     /// it. A test that gave answers gets them, and nothing is run. (Without the guard a test
     /// window given a host dialled it as it opened, and one given `local` dialled the live
     /// daemon of the agent running the tests: found-9. A window connecting to a test's host
-    /// on this computer asked the account's Token Pool how it stood, through `/bin/sh`,
+    /// on this computer asked the account's Token Manager how it stood, through `/bin/sh`,
     /// wherever `olo-pool` wasn't on PATH: heard-left-test.)
     #[test]
     fn a_test_reaches_nothing_but_its_own() {
@@ -2827,7 +2827,7 @@ mod tests {
     /// account there reads it (`ps`): neither their handle, email or name, their key's
     /// fingerprint, nor their keys channel's writer. The bridges of every mode, QUIC's and
     /// the SSH fallback's, are told them in their first line of input; the screens' relay,
-    /// a job's log's and the Token Pool's commands are given none of them. (Only a daemon older than
+    /// a job's log's and Token Manager's commands are given none of them. (Only a daemon older than
     /// `bridge` is started with the flags, as `person_on_command_line` says, in the
     /// sidebar.) Set Up's step that writes the person's key is builder-4's (9 S), and is
     /// left to it.
@@ -2856,7 +2856,7 @@ mod tests {
         }
         commands.push(crate::screens_host::relay_command("run-1", &["list"], true));
         commands.push(job_log_command());
-        // (The Token Pool's, as it runs them on the host: every command it asks.)
+        // (Token Manager's, as it runs them on the host: every command it asks.)
         #[derive(Clone, Default)]
         struct Recorded(Arc<std::sync::Mutex<Vec<String>>>);
         impl olo_pool_ui::remote::Reach for Recorded {
@@ -3044,8 +3044,8 @@ mod tests {
     /// Carrying a line to a host ([`by_sh`]) changes which shell reads it, and nothing else
     /// (ARMADA-HOST-9 S-3): what it is given arrives byte for byte; what it writes and its exit
     /// are its own (an older daemon is known by "exit 2 and nothing written"); the app's roads
-    /// keep the account's PATH, where Set Up's alone put the system's folders first; the Token
-    /// Pool's `sh -c '…'` lines give their `sh` the very words, and write the very same, as
+    /// keep the account's PATH, where Set Up's alone put the system's folders first; Token
+    /// Manager's `sh -c '…'` lines give their `sh` the very words, and write the very same, as
     /// they do uncarried; and a line too long for a shell is refused by the road's name, its
     /// words (a person's name, on an older daemon's bridge's) never said. found-1's two ways
     /// through it hold carried: a bridge's hello, on its input, reaches the daemon unchanged

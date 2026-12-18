@@ -10,7 +10,7 @@
 //! Sealed with a passphrase (`Seal::Passphrase`: Argon2id, then
 //! XChaCha20-Poly1305 a megabyte at a time), a backup also holds the
 //! secrets Olo keeps in the login keyring (`olo_system::secrets::KEPT`:
-//! the keys to Passwords' and the Token Pool's vaults, the GitHub token,
+//! the keys to Passwords' and Token Manager's vaults, the GitHub token,
 //! Telegram's API ID and sign-in), so what it holds opens on another
 //! computer; open, it holds no secret of the keyring's, and vaults whose
 //! keys it lacks are left alone on another computer.
@@ -22,7 +22,7 @@
 //! left alone. On another computer (`Origin::computer`), paths under the
 //! old home folder are moved to this one's (`rehome`), Telegram's
 //! sign-in stays behind (each computer signs in as itself:
-//! `Carry::SameComputer`), and the Token Pool's accounts come in paused
+//! `Carry::SameComputer`), and Token Manager's accounts come in paused
 //! (`ARRIVED`); what doesn't come along is said (`Imported::notes`).
 //! Export and import run on a worker thread with progress.
 //!
@@ -30,11 +30,11 @@
 //! (`Choice`, of the `parts`): each app's files (`app_of`) with the
 //! keyring's secrets that go with them (`part_of_secret`), and the saved
 //! Wi-Fi networks; all of them unless some are left out. A backup of
-//! everything can bring back only the Token Pool, say.
+//! everything can bring back only Token Manager, say.
 //!
 //! Agents: `olo-preferences --export FILE [--sealed]`, `--inspect FILE`
 //! and `--import FILE` do the same without a window (the summary on
-//! stdout; a passphrase read from stdin), `--only "Token Pool,Passwords"`
+//! stdout; a passphrase read from stdin), `--only "Token Manager,Passwords"`
 //! for some of it.
 
 use std::{
@@ -98,7 +98,7 @@ const WIFI: &str = "wifi.json";
 const KEEP: usize = 5;
 /// Never in a backup, nor put back from one: the automatic backups,
 /// Agent Screens' own homes (an agent's desktop on this computer: their
-/// apps' settings and files, gigabytes of them), and Token Pool's
+/// apps' settings and files, gigabytes of them), and Token Manager's
 /// machine-local CA private keys / certificates / lock / shell helper files
 /// (each machine generates and manages its own local proxy trust material).
 const LEFT_OUT: &[&str] = &[
@@ -123,11 +123,11 @@ const LEFT_OUT: &[&str] = &[
     "config/pool-later-arrived.json",
     "config/pool-restored.json",
     "config/pool.lock",
-    // (The Token Pool's one notice about Antigravity, read in the app: a
+    // (Token Manager's one notice about Antigravity, read in the app: a
     // thing of this computer's, said once, never carried to another.)
     "state/pool/agy-notice.json",
 ];
-/// Beside the Token Pool's store, from a backup imported on another
+/// Beside Token Manager's store, from a backup imported on another
 /// computer: the pool pauses its accounts as it next opens
 /// (`olo_token_pool::store::ARRIVED`).
 const ARRIVED: &str = "config/pool-arrived.json";
@@ -142,7 +142,7 @@ const LATER_ARRIVED: &str = "config/pool-later-arrived.json";
 /// (`olo_token_pool::store::RESTORED`; Astra's second review, #17).
 const RESTORED: &str = "config/pool-restored.json";
 
-/// The Token Pool's store lock (`olo_token_pool::store::lock_at`'s, an
+/// Token Manager's store lock (`olo_token_pool::store::lock_at`'s, an
 /// `flock`), held while its pair is read or written, so neither straddles
 /// one of the pool's saves (Astra's second review, 2026-11-28, #17).
 fn pool_lock(roots: &[(&'static str, PathBuf)]) -> Option<std::fs::File> {
@@ -180,7 +180,7 @@ fn normal(name: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// The Token Pool's pair, as kept in a backup.
+/// Token Manager's pair, as kept in a backup.
 const POOL_PAIR: [&str; 2] = ["config/pool.vault", "config/pool-later.vault"];
 
 /// The GPUs' tuning and what each power mode puts them on, in a backup:
@@ -189,7 +189,7 @@ const POOL_PAIR: [&str; 2] = ["config/pool.vault", "config/pool-later.vault"];
 const GPUS: &str = "system/gpus.json";
 pub const POWER_PART: &str = "Power (Preferences)";
 /// The vaults whose keys are in the keyring: on another computer, one
-/// comes only with its key. The Token Pool's is two files, sealed with
+/// comes only with its key. Token Manager's is two files, sealed with
 /// one key (`olo_token_pool::store::LATER`, its Antigravity accounts'),
 /// that come or stay together (Astra's and Neon's reviews, 2026-11-28: a
 /// keyless backup left this computer's vault and wrote its sidecar over,
@@ -453,12 +453,12 @@ struct Change<'a> {
 }
 
 fn missed_key(what: &str) -> String {
-    olo_kit::tr!("{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.", what)
+    olo_kit::tr!("{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.", part_name(what))
 }
 
 fn find_key(keyring: &dyn Keyring, attrs: &[(&str, &str)], what: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     keyring.find(attrs).map(|v| v.map(Zeroizing::new)).map_err(|e| {
-        tracing::warn!("backup: couldn't check {} in the login keyring: {e}", what);
+        tracing::warn!("backup: couldn't check {} in the login keyring: {e}", part_name(what));
         missed_key(what)
     })
 }
@@ -553,7 +553,7 @@ pub const WIFI_PART: &str = "Wi-Fi Networks";
 
 /// The part of a backup a secret of the keyring's goes with (by what
 /// it is, `Kept::what`): Telegram's sign-in with Telegram, the rest
-/// with what they open (the Token Pool's key with its accounts), or one
+/// with what they open (Token Manager's key with its accounts), or one
 /// of their own (GitHub).
 fn part_of_secret(what: &str) -> String {
     match what {
@@ -561,6 +561,11 @@ fn part_of_secret(what: &str) -> String {
         "Wi-Fi networks" => WIFI_PART.into(),
         w => w.into(),
     }
+}
+
+/// Older releases group both vaults and their key under the stored name.
+pub fn part_name(part: &str) -> &str {
+    if part == secrets::POOL_KEY.what { "Token Manager" } else { part }
 }
 
 /// Which parts of a backup go in, or come back: every one but those
@@ -583,10 +588,14 @@ impl Choice {
     /// Only `wanted` (as the parts are named, in any case) of `parts`;
     /// an error names those that aren't parts, and the parts.
     pub fn only(wanted: &[String], parts: &[String]) -> Result<Choice, String> {
-        let found = |w: &String| parts.iter().find(|p| p.eq_ignore_ascii_case(w.trim()));
+        let found = |w: &String| {
+            let name = w.trim();
+            parts.iter().find(|p| p.eq_ignore_ascii_case(name) || part_name(p).eq_ignore_ascii_case(name))
+        };
         let unknown: Vec<&String> = wanted.iter().filter(|w| found(w).is_none()).collect();
         if !unknown.is_empty() {
-            return Err(olo_kit::tr!("not parts of it: {}; its parts are {}", unknown.iter().map(|u| format!("“{u}”")).collect::<Vec<_>>().join(", "), parts.join(", ")));
+            let names = parts.iter().map(|p| part_name(p)).collect::<Vec<_>>().join(", ");
+            return Err(olo_kit::tr!("not parts of it: {}; its parts are {}", unknown.iter().map(|u| format!("“{u}”")).collect::<Vec<_>>().join(", "), names));
         }
         let keep: Vec<&String> = wanted.iter().filter_map(found).collect();
         Ok(Choice { left_out: parts.iter().filter(|p| !keep.contains(p)).cloned().collect() })
@@ -647,6 +656,14 @@ fn add_to(parts: &mut Vec<(String, usize, u64)>, part: String, bytes: u64) {
 
 /// Which app a backed-up file belongs to, for the summary.
 fn app_of(path: &str) -> String {
+    // A file named for either spelling belongs with the vaults. Otherwise
+    // an export could list two parts that the same --only would select.
+    let name = file_group(path);
+    let stored = secrets::POOL_KEY.what;
+    if name.eq_ignore_ascii_case(stored) || name.eq_ignore_ascii_case(part_name(stored)) { stored.into() } else { name }
+}
+
+fn file_group(path: &str) -> String {
     if path == GPUS {
         return POWER_PART.into();
     }
@@ -659,7 +676,7 @@ fn app_of(path: &str) -> String {
             "signatures" => return "Viewer".into(),
             "desktop" => return "Tracker".into(),
             "palette" => return "Palette".into(),
-            "pool-later" => return secrets::POOL_KEY.what.into(),
+            "pool" | "pool-later" => return secrets::POOL_KEY.what.into(),
             _ => {}
         }
         if let Some((name, _)) = olo_xdg::apps::our_app(stem) {
@@ -1068,7 +1085,7 @@ fn write_backup(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here
         Include::Undo(targets, changes) => {
             verify_undo(roots, targets, &files)?;
             if changes.iter().any(|c| c.item.kept() == Some(secrets::POOL_KEY) && c.replaced().is_some()) && !files.iter().any(|file| POOL_PAIR.contains(&file.path.as_str())) {
-                return Err(olo_kit::words::tr("Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.").to_string());
+                return Err(olo_kit::words::tr("Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.").to_string());
             }
             changes
         }
@@ -1536,7 +1553,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     for (_, k) in VAULTS.iter().filter(|(f, _)| skip.contains(f) && files.iter().any(|(n, ..)| n == Path::new(f))) {
         if !left.contains(&k.what) {
             left.push(k.what);
-            notes.push(olo_kit::tr!("{}: left as it is here. The backup holds no key to open what it has of it (one exported without passwords and sign-ins holds none).", k.what));
+            notes.push(olo_kit::tr!("{}: left as it is here. The backup holds no key to open what it has of it (one exported without passwords and sign-ins holds none).", part_name(k.what)));
         }
     }
     let [pool_vault, sidecar] = POOL_PAIR;
@@ -1566,7 +1583,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
             continue;
         }
         if elsewhere && k.is_none_or(|k| k.carry == Carry::SameComputer) {
-            notes.push(olo_kit::tr!("{}: sign in again on this computer (each computer signs in as itself).", what));
+            notes.push(olo_kit::tr!("{}: sign in again on this computer (each computer signs in as itself).", part_name(what)));
             continue;
         }
         let incoming = Zeroizing::new(b64().decode(&item.secret).map_err(|_| olo_kit::words::tr("The backup is damaged.").to_string())?);
@@ -1607,13 +1624,14 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         return Err("Cancelled.".into());
     }
     let uncertain = |what: &str, replaced: bool| {
+        let what = part_name(what);
         if !replaced {
             return olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.", what);
         }
         let undo = before.as_deref().expect("a replacement has an undo backup");
         olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.", what, undo.display())
     };
-    // The Token Pool's pair, with its key, put back as one before anything
+    // Token Manager's pair, with its key, put back as one before anything
     // else (Astra's second review, 2026-11-28, #6): its key in the keyring
     // first, or found the same there, else the pair left as it is here; the
     // pair under the pool's store lock, each file whole, both put back as
@@ -1631,7 +1649,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
             Err(InstallError::Uncertain { replaced }) => return Err(uncertain(secrets::POOL_KEY.what, replaced)),
             Err(InstallError::Refused(why)) => {
                 skip.extend(POOL_PAIR);
-                notes.push(olo_kit::tr!("Token Pool: left as it is here, as its key couldn't be put in the login keyring ({}).", why));
+                notes.push(olo_kit::tr!("Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).", why));
             }
             Ok(changed) => {
                 let dest = |f: &str| target(roots, Path::new(f));
@@ -1661,7 +1679,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                                 Ok(()) if !there => made.push(m),
                                 Ok(()) => {}
                                 Err(e) => {
-                                    failed = Some(olo_kit::tr!("Token Pool: “{}” couldn't be written: {}", m.display(), e));
+                                    failed = Some(olo_kit::tr!("Token Manager: “{}” couldn’t be written: {}", m.display(), e));
                                     break;
                                 }
                             }
@@ -1684,7 +1702,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                             && let Err(e) = std::fs::remove_file(&d)
                             && e.kind() != std::io::ErrorKind::NotFound
                         {
-                            failed = Some(olo_kit::tr!("Token Pool: “{}” couldn't be taken away: {}", d.display(), e));
+                            failed = Some(olo_kit::tr!("Token Manager: “{}” couldn’t be taken away: {}", d.display(), e));
                         }
                     }
                 }
@@ -1758,7 +1776,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         let what = change.item.what();
         match change.install(keyring) {
             Ok(_) => stored += 1,
-            Err(InstallError::Refused(e)) => notes.push(olo_kit::tr!("{}: the login keyring didn't take it ({}). Import the backup again once it does.", what, e)),
+            Err(InstallError::Refused(e)) => notes.push(olo_kit::tr!("{}: the login keyring didn't take it ({}). Import the backup again once it does.", part_name(what), e)),
             Err(InstallError::Uncertain { replaced }) => notes.push(uncertain(what, replaced)),
         }
     }
@@ -1813,7 +1831,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         // (Said of the pool's files actually put back, never of others
         // written: #6.)
         if pool_written > 0 && has_secret(&secrets::POOL_KEY) {
-            notes.push(olo_kit::words::tr("Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.").into());
+            notes.push(olo_kit::words::tr("Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.").into());
         }
         notes.push(if wifi.is_some() {
             olo_kit::words::tr("Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.").into()
@@ -2349,9 +2367,13 @@ fn progress(done: u64, total: u64, cancel: &Arc<AtomicBool>, cancellable: bool) 
 /// right (small, dim).
 fn part_row(id: String, part: String, detail: (String, String), on: bool, enabled: bool, toggle: impl Fn(&bool, &mut WindowCx) + 'static) -> olo_kit::Element {
     let column = |text: String, width| div().w(px(width)).flex_shrink_0().child(StringView::new(text).small(true).dim(true).cut(true));
+    // What a person reads, which a backup may keep under an older name (a
+    // part made as "Token Pool" is Token Manager's). The row's id keeps the
+    // backup's own name, so an agent's script finds the same row as before.
+    let label = part_name(&part).to_owned();
     // An item of a list to agents (and so, being what's in it on this
     // computer, not one of the panel's settings to the palette's index).
-    let name = part.clone();
+    let name = label.clone();
     let item = canvas(move |g, b| {
         // (As much of it as shows: scrolled out of the list, none.)
         let shown = b.intersect(&g.content_mask().bounds);
@@ -2370,7 +2392,7 @@ fn part_row(id: String, part: String, detail: (String, String), on: bool, enable
         .h(px(PART_ROW))
         .pl(px(m::TEXT_INSET))
         .pr(px(m::SPACING))
-        .child(div().flex_1().min_w_0().child(CheckBox::new(part, on).id(id).height(PART_ROW).enabled(enabled).on_toggle(toggle)))
+        .child(div().flex_1().min_w_0().child(CheckBox::new(label, on).id(id).height(PART_ROW).enabled(enabled).on_toggle(toggle)))
         .child(column(detail.0, CONTENTS))
         .child(column(detail.1, PROTECTION))
         .into_element()
@@ -3408,7 +3430,10 @@ mod tests {
             assert_eq!(local.get(key).unwrap(), b"local key", "{name}");
             assert_eq!(std::fs::read(target(&roots, Path::new(name)).unwrap()).unwrap(), b"local vault");
         }
-        assert!(result.is_err());
+        let error = result.unwrap_err();
+        if miss == Some(secrets::POOL_KEY) {
+            assert!(error.starts_with("Token Manager:"), "{error}");
+        }
         assert_eq!(local.items.lock().unwrap().len(), 2);
     }
 
@@ -3522,7 +3547,8 @@ mod tests {
         keys.put(secrets::POOL_KEY, b"local");
         let file = roots[0].1.join("pool.vault");
         let later = roots[0].1.join("pool-later.vault");
-        assert!(import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).is_err());
+        let error = import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).unwrap_err();
+        assert!(error.starts_with("Token Manager:") && error.contains("leave Token Manager unchecked"), "{error}");
         assert_eq!(keys.get(secrets::POOL_KEY).unwrap(), b"local");
         assert!(!file.exists() && !later.exists());
         write_atomic(&later, b"local sidecar", 0o600).unwrap();
@@ -3555,7 +3581,9 @@ mod tests {
             let first = import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no);
             let advice = if k == secrets::POOL_KEY {
                 assert!(!roots[0].1.join("pool.vault").exists());
-                first.unwrap_err()
+                let error = first.unwrap_err();
+                assert!(error.starts_with("Token Manager:"), "{error}");
+                error
             } else {
                 first.unwrap().notes.join(" ")
             };
@@ -3587,7 +3615,7 @@ mod tests {
         keys.fail_readback.store(true, Ordering::Relaxed);
         let error = import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).unwrap_err();
         let undo = std::fs::read_dir(backups_dir(&roots).unwrap()).unwrap().next().unwrap().unwrap().path();
-        assert!(error.contains(undo.to_str().unwrap()), "{error}");
+        assert!(error.starts_with("Token Manager:") && error.contains(undo.to_str().unwrap()), "{error}");
         assert_eq!(std::fs::read(&file).unwrap(), b"old vault");
         import(&roots, &undo, None, &me, &|_, _| {}, &no).unwrap();
         assert_eq!(keys.get(secrets::POOL_KEY).unwrap(), b"old key");
@@ -3807,7 +3835,7 @@ mod tests {
         assert_eq!(i.secrets, 4);
         assert!(thinkpad[0].1.join("pool-arrived.json").exists(), "the pool's accounts come in paused");
         assert!(i.notes.iter().any(|n| n.starts_with("Telegram sign-in")), "{:?}", i.notes);
-        assert!(i.notes.iter().any(|n| n.starts_with("Token Pool")), "{:?}", i.notes);
+        assert!(i.notes.iter().any(|n| n.starts_with("Token Manager")), "{:?}", i.notes);
         let places = std::fs::read_to_string(thinkpad[0].1.join("places.json")).unwrap();
         assert_eq!(places, format!("[\"{new}/src\",\"file://{new}/Pictures\",\"{new}\",\"{old}benjamin/x\",\"/srv{old}/y\"]"));
 
@@ -3844,13 +3872,13 @@ mod tests {
         assert!(!roots[0].1.join("pool-arrived.json").exists());
     }
 
-    /// The Token Pool's vault and its sidecar (its Antigravity accounts')
+    /// Token Manager's vault and its sidecar (its Antigravity accounts')
     /// come and stay as one: a keyless backup onto another computer leaves
     /// both of that computer's as they are, said once (Astra's review,
     /// 2026-11-28, #1; Neon's, #1: it wrote the sidecar over, and the pool
     /// set that computer's accounts aside); one with its key brings both,
     /// the accounts paused, even where all it has is the sidecar; and the
-    /// sidecar is a part of the Token Pool's, never one of its own.
+    /// sidecar is a part of Token Manager's, never one of its own.
     #[test]
     fn the_pools_vault_and_sidecar_come_together() {
         let (base, mac) = dirs("sidecar-mac");
@@ -3869,7 +3897,7 @@ mod tests {
         let i = import(&other, &file, None, &on(&Memory::default(), &there), &|_, _| {}, &no).unwrap();
         assert_eq!(std::fs::read(other[0].1.join("pool.vault")).unwrap(), b"pool, key Q");
         assert_eq!(std::fs::read(other[0].1.join("pool-later.vault")).unwrap(), b"agy, key Q", "this computer's Antigravity accounts written over");
-        assert_eq!(i.notes.iter().filter(|n| n.starts_with("Token Pool: left as it is")).count(), 1, "{:?}", i.notes);
+        assert_eq!(i.notes.iter().filter(|n| n.starts_with("Token Manager: left as it is")).count(), 1, "{:?}", i.notes);
         assert!(!other[0].1.join("pool-arrived.json").exists());
         // With its key, all the sidecar a backup has: brought, paused.
         std::fs::remove_file(mac[0].1.join("pool.vault")).unwrap();
@@ -3892,7 +3920,7 @@ mod tests {
         assert!(other[0].1.join("pool-restored.json").exists(), "a pool running now not told");
     }
 
-    /// The Token Pool's vault put back from a backup made before it had a
+    /// Token Manager's vault put back from a backup made before it had a
     /// sidecar: the sidecar made since goes (its accounts would come back
     /// beside the backup's: Astra's review, 2026-11-28, #1), and what was
     /// saved before the import has it.
@@ -4125,6 +4153,57 @@ mod tests {
         assert!(i.notes.iter().any(|n| n.contains("no NetworkManager")), "{:?}", i.notes);
     }
 
+    #[test]
+    fn either_token_manager_name_selects_one_complete_part() {
+        let (base, source) = dirs("aliases");
+        let home = here("/home/sam", "source");
+        let no = AtomicBool::new(false);
+        let names = ["Token Manager", "Token manager", "Token Pool", "token pool"];
+        let mut files = vec!["token-manager.json", "token_manager.json", "Token-Manager.json", "token_pool.json", "token-pool.json"];
+        std::fs::create_dir_all(&source[0].1).unwrap();
+        std::fs::write(source[0].1.join("terminal.json"), b"other").unwrap();
+        let keys = Memory::default();
+        for vaults in [false, true] {
+            if vaults {
+                files.extend(["pool.json", "pool.vault", "pool-later.vault"]);
+                keys.put(secrets::POOL_KEY, b"fixture");
+            }
+            for name in &files {
+                std::fs::write(source[0].1.join(name), name.as_bytes()).unwrap();
+            }
+            let parts: Vec<_> = parts_here(&source, &NoSystem).into_iter().map(|p| p.0).collect();
+            let from = on(&keys, &home);
+            let full = base.path().join("all.olo-backup");
+            let all = export(&source, &full, &words("pw"), &from, &|_, _| {}, &no).unwrap();
+            let saved: Vec<_> = all.parts().into_iter().map(|p| p.0).collect();
+            assert_eq!(saved, ["Terminal", "Token Pool"]);
+            for selector in names.into_iter().chain(["Terminal"]) {
+                let accounts = selector != "Terminal";
+                let expected = if accounts { files.as_slice() } else { &["terminal.json"] };
+                let key = accounts && vaults;
+                let selection = [selector.to_owned()];
+                let only = Choice::only(&selection, &parts).unwrap();
+                let archive = base.path().join("chosen.olo-backup");
+                let m = export_only(&source, &archive, &words("pw"), &from, &only, &|_, _| {}, &no).unwrap();
+                assert_eq!(m.files.len(), expected.len());
+                for name in expected {
+                    assert!(m.files.iter().any(|f| f.path == format!("config/{name}")));
+                }
+                assert_eq!(m.secrets.contains(&secrets::POOL_KEY.what.to_owned()), key);
+
+                let (_dir, dest) = dirs("selected");
+                let ring = Memory::default();
+                let only = Choice::only(&selection, &saved).unwrap();
+                let i = import_only(&dest, &full, Some("pw"), &on(&ring, &home), &only, &|_, _| {}, &no).unwrap();
+                assert_eq!((i.files, i.secrets), (expected.len(), usize::from(key)));
+                assert_eq!(ring.get(secrets::POOL_KEY), key.then(|| b"fixture".to_vec()));
+                for name in expected {
+                    assert!(dest[0].1.join(name).is_file());
+                }
+            }
+        }
+    }
+
     /// A backup of everything brings back only what's chosen (Ben: "maybe
     /// i have an export with everything but i just want to include token
     /// pooler settings/accounts for my import"), the rest left as it is;
@@ -4137,6 +4216,7 @@ mod tests {
         std::fs::create_dir_all(&mac[0].1).unwrap();
         std::fs::write(mac[0].1.join("terminal.json"), b"{\"font\":14}").unwrap();
         std::fs::write(mac[0].1.join("pool.json"), b"{\"order\":1}").unwrap();
+        write_atomic(&mac[0].1.join("pool-later.vault"), b"sidecar", 0o600).unwrap();
         write_atomic(&mac[0].1.join("pool.vault"), b"pool sealed with key P", 0o600).unwrap();
         write_atomic(&mac[0].1.join("passwords.vault"), b"vault A", 0o600).unwrap();
         let a = Memory::default();
@@ -4151,18 +4231,20 @@ mod tests {
         assert_eq!(parts, ["GitHub", "Passwords", "Terminal", "Token Pool", WIFI_PART]);
         assert!(Choice::only(&["Nope".into()], &parts).unwrap_err().contains("“Nope”"));
 
-        // Onto another computer: the Token Pool alone.
+        // Onto another computer: Token Manager alone.
         std::fs::create_dir_all(&other[0].1).unwrap();
         std::fs::write(other[0].1.join("terminal.json"), b"{\"font\":11}").unwrap();
         write_atomic(&other[0].1.join("passwords.vault"), b"vault B", 0o600).unwrap();
         let b = Memory::default();
         b.put(secrets::PASSWORDS_KEY, b"key B");
         let ours = Nets::default();
-        let only = Choice::only(&["token pool".into()], &parts).unwrap();
+        let only = Choice::only(&["Token Manager".into()], &parts).unwrap();
+        assert_eq!(Choice::only(&["token pool".into()], &parts).unwrap(), only);
         let there = Here { system: &NoSystem, keyring: &b, networks: &ours, origin: here("/home/b", "thinkpad") };
         let i = import_only(&other, &file, Some("pw"), &there, &only, &|_, _| {}, &no).unwrap();
-        assert_eq!((i.files, i.secrets), (2, 1));
+        assert_eq!((i.files, i.secrets), (3, 1));
         assert_eq!(std::fs::read(other[0].1.join("pool.vault")).unwrap(), b"pool sealed with key P");
+        assert_eq!(std::fs::read(other[0].1.join("pool-later.vault")).unwrap(), b"sidecar");
         assert_eq!(std::fs::read(other[0].1.join("pool.json")).unwrap(), b"{\"order\":1}");
         assert_eq!(b.get(secrets::POOL_KEY).unwrap(), b"key P");
         assert!(other[0].1.join("pool-arrived.json").exists(), "its accounts come in paused");
@@ -4256,7 +4338,7 @@ mod tests {
         assert_eq!(target(&roots, Path::new("config")), None);
         assert_eq!(target(&roots, Path::new("config/a/b.json")), Some(roots[0].1.join("a/b.json")));
         assert!(left_out("state/screens/agent/x") && left_out("state/backups") && !left_out("state/screensaver.json"));
-        // (The Token Pool's Antigravity notice is this computer's own.)
+        // (Token Manager's Antigravity notice is this computer's own.)
         assert!(left_out("state/pool/agy-notice.json") && !left_out("state/pool-activity.json"));
     }
 
@@ -4378,7 +4460,7 @@ mod tests {
         assert!(widgets_here(&serde_json::to_vec(&s).unwrap(), &here).is_none());
     }
 
-    /// Token Pool's machine-local CA keys/certs/locks/shell helpers must never
+    /// Token Manager's machine-local CA keys/certs/locks/shell helpers must never
     /// be exported into a backup (so CA private keys cannot leak into open
     /// backups or overwrite another machine's proxy trust), while pool.vault
     /// and pool.json are still backed up.

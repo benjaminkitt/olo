@@ -2,7 +2,7 @@
 //! enforcing fork read-only guards, two-stage verified resume, conservative
 //! liveness, safe stop, approval safety, deterministic allow rules, pinned
 //! inbox re-injection on compaction, daemon-owned jobs & resource slots,
-//! Token Pool management, remote Agent Screens, and multi-user profiles.
+//! host Token Manager, remote Agent Screens, and multi-user profiles.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -375,13 +375,13 @@ pub struct ArmadaEngine {
     /// The account's temporary folder, `~/tmp`: every program the daemon starts has it as its
     /// `TMPDIR`, an agent a folder of its own in it.
     pub temp: crate::temp::AccountTemp,
-    /// Where it asks the Token Pool: the account's own daemon the account's pool, any other
+    /// Where it asks Token Manager: the account's own daemon the account's pool, any other
     /// none ([`crate::pool::PoolAt`]).
     pub(crate) pool: crate::pool::PoolAt,
     ownership: account_holds::Ownership,
     quota_checks: check::Queues,
     sign_ins: account_login::Sessions,
-    /// Keeps host pieces (Agent Screens, Token Pool, Helper, Skills) inspected and in step
+    /// Keeps host pieces (Agent Screens, Token Manager, Helper, Skills) inspected and in step
     /// with a release daemon ([`crate::host_sync::HostSync`]).
     pub host_sync: Arc<crate::host_sync::HostSync>,
     pub state_dir: PathBuf,
@@ -1287,7 +1287,7 @@ impl Drop for ArmadaEngine {
 impl ArmadaEngine {
     /// The daemon's engine; its agents' root `handed_root` where the build before handed it
     /// over (as its plan vouches), else found ([`crate::screens::agents_root`]); its
-    /// temporary folder `temp`, as the daemon found it before anything ran; the Token Pool
+    /// temporary folder `temp`, as the daemon found it before anything ran; Token Manager
     /// asked at `pool`.
     pub fn open(
         state_dir: PathBuf,
@@ -1304,7 +1304,7 @@ impl ArmadaEngine {
     }
 
     /// [`Self::open`], its screens and agents' sockets in runtime folder `runtime` (a test's
-    /// own), with no Token Pool.
+    /// own), with no Token Manager.
     pub fn open_in(state_dir: PathBuf, socket_path: PathBuf, home_dir: PathBuf, user_name: String, runtime: PathBuf) -> Result<Arc<Self>, crate::db::DbError> {
         let agents = runtime.join("olo-armada");
         // (In the test's own home: never the account's `~/tmp`, nor its pool.)
@@ -6031,7 +6031,7 @@ impl ArmadaEngine {
                 Ok(ResponseData::Ok)
             }
 
-            // --- Remote Host Token Pool Management ---
+            // --- Remote Host Token Manager ---
             // (A daemon with no pool says so, in words: `oa pool status` against a test's or a
             // live run's daemon read as the account's pool not running.)
             Request::PoolStatus => {
@@ -6040,9 +6040,9 @@ impl ArmadaEngine {
             }
 
             // (An account is added to the pool by signing in to it, which is the pool's own
-            // to do: from Armada's Token Pool window of the host, in a browser.)
+            // to do: from Armada's Token Manager window of the host, in a browser.)
             Request::PoolAccountUpsert { .. } => {
-                Err(("unsupported".into(), "A Token Pool account is added by signing in: open Providers ▸ Manage Token Pool… in Olo Agent Armada and choose Add Account.".into()))
+                Err(("unsupported".into(), "A Token Manager account is added by signing in: open Providers ▸ Open Token Manager… in Olo Agent Armada and choose Add Account.".into()))
             }
 
             Request::PoolAccountSetEnabled { account_id, enabled } => {
@@ -6091,7 +6091,7 @@ impl ArmadaEngine {
                 // (The pool's own switch for that client: its requests the pool's, or passed
                 // through on its own sign-in, from its next request. Nothing is restarted.)
                 let Some(provider) = crate::pool::provider_of(cli) else {
-                    return Err(("unsupported".into(), format!("{} signs in by itself: the Token Pool serves Claude Code and Codex.", crate::agy_auth::cli_display_name(cli))));
+                    return Err(("unsupported".into(), format!("{} signs in by itself: Token Manager serves Claude Code and Codex.", crate::agy_auth::cli_display_name(cli))));
                 };
                 let _admitted = self.admit_program(cli).map_err(|why| ("account_hold".to_owned(), why))?;
                 self.edit_pool(serde_json::json!({ "do": "client", "provider": provider, "on": enabled }))?;
@@ -7753,7 +7753,7 @@ impl ArmadaEngine {
             (lock, self.store_of(&stored.manifest))
         } else {
             if account.is_some() {
-                return Err(refused("A Token Pool restore cannot change a managed account.".into()));
+                return Err(refused("A Token Manager restore cannot change a managed account.".into()));
             }
             let engine = self.self_weak.lock().unwrap().upgrade().ok_or_else(|| refused("The daemon is ending.".into()))?;
             let stop = held.writer_cancel().map_err(|e| refused(e.to_string()))?;
@@ -8291,7 +8291,7 @@ impl ArmadaEngine {
         // (The pool allowed it, and this daemon has none: started all the same, given none of
         // the pool's settings the daemon has; what its manifest gives it is its own.)
         if !managed && stored.manifest.policy.allow_token_pool && crate::pool::provider_of(stored.manifest.cli).is_some() && self.pool.here().is_err() {
-            started.push_str("; no Token Pool for this daemon, which isn’t the account’s own: it was given none of the pool’s settings the daemon has");
+            started.push_str("; no Token Manager for this daemon, which isn’t the account’s own: it was given no Token Manager settings");
         }
         let _ = self.emit(
             tree_id,
@@ -9075,12 +9075,12 @@ impl ArmadaEngine {
         }
     }
 
-    /// The Token Pool as it says it stands now (`crate::pool`); nothing where none runs.
+    /// Token Manager as it says it stands now (`crate::pool`); nothing where none runs.
     fn pool_status(&self) -> PoolStatus {
         self.pool_for_requests().status().unwrap_or_default()
     }
 
-    /// Whether harness `cli`'s requests go through the Token Pool (never, and nothing asked,
+    /// Whether harness `cli`'s requests go through Token Manager (never, and nothing asked,
     /// for a daemon with none).
     pub fn provider_pool_enabled(&self, cli: CliKind) -> bool {
         self.account_hold(cli).is_none() && self.pool_for_requests().serves(cli)
@@ -9723,7 +9723,7 @@ fn advanced_named(key: &str) -> &'static str {
         "keep_going_message" => "Keep It Going’s words",
         "model" => "model",
         "effort" => "effort",
-        "allow_token_pool" => "use of the Token Pool",
+        "allow_token_pool" => "use of Token Manager",
         "keep_going_after_minutes" => "Keep It Going’s wait",
         "keep_going_in_a_row" => "Keep It Going’s most in a row",
         "auto_approve_after_secs" => "Auto Approve’s countdown",
@@ -11874,7 +11874,7 @@ for i in range(0, len(args), 2):
     /// restarting it: its view says `restart_pending` while it runs, and tags alone change no
     /// run. A value is never told back (its view, the audit, Activity's line), and a
     /// variable that is the daemon's to give each run is refused by name, a person's too
-    /// (named by an agent, the Token Pool's address could take a child's provider key elsewhere). An agent
+    /// (named by an agent, Token Manager's address could take a child's provider key elsewhere). An agent
     /// can edit a child, and only the named lead can edit itself. Neither can grant a tool it lacks. What it
     /// makes is denied each tool it is, and is given no flags naming a permission mode
     /// without Full Permissions (`--dangerously-skip-permissions` from an agent without them
@@ -13040,9 +13040,9 @@ for i in range(0, len(args), 2):
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Token Pool eligibility for agents a lead creates or edits follows each agent's own
+    /// Token Manager eligibility for agents a lead creates or edits follows each agent's own
     /// manifest and the host's provider setting, never whether the maker's own harness uses
-    /// the Token Pool. Other maker narrowing (`full_permissions`, `deny_tools`) and a person's
+    /// Token Manager. Other maker narrowing (`full_permissions`, `deny_tools`) and a person's
     /// opt-out on an existing agent still apply.
     #[test]
     fn token_pool_for_children_does_not_depend_on_their_makers_setting() {
@@ -13055,7 +13055,7 @@ for i in range(0, len(args), 2):
         let mut lead = AgentManifest::minimal("website", "lead", CliKind::Antigravity, &cwd);
         lead.role = Some("lead".into());
         lead.policy.deny_tools.push("Bash".into());
-        assert!(!lead.policy.allow_token_pool, "Antigravity defaults to no Token Pool");
+        assert!(!lead.policy.allow_token_pool, "Antigravity defaults to no Token Manager");
         let mut existing = AgentManifest::minimal("website", "existing-codex", CliKind::Codex, &cwd);
         existing.parent_handle = Some("lead".into());
         let mut opted_out = AgentManifest::minimal("website", "opted-out", CliKind::Codex, &cwd);
@@ -13072,7 +13072,7 @@ for i in range(0, len(args), 2):
         let reply = add(rev_codex);
         assert!(reply.ok, "{:?}", reply.error);
         let saved = eng.db.get_agent("website", "rev-codex").unwrap();
-        assert!(saved.manifest.policy.allow_token_pool, "Antigravity lead stripped Token Pool from a new Codex child");
+        assert!(saved.manifest.policy.allow_token_pool, "Antigravity lead stripped Token Manager from a new Codex child");
         assert!(eng.view_of(&saved).allow_token_pool);
         assert_eq!(saved.manifest.policy.deny_tools, ["Bash"]);
 
@@ -13082,7 +13082,7 @@ for i in range(0, len(args), 2):
         let reply = add(rev_claude);
         assert!(reply.ok, "{:?}", reply.error);
         let saved = eng.db.get_agent("website", "rev-claude").unwrap();
-        assert!(saved.manifest.policy.allow_token_pool, "kind template path stripped Token Pool from a new Claude child");
+        assert!(saved.manifest.policy.allow_token_pool, "kind template path stripped Token Manager from a new Claude child");
         assert!(!saved.manifest.policy.full_permissions, "kind template still cannot grant full permissions the maker lacks");
 
         let mut sub_agy = AgentManifest::minimal("website", "sub-agy", CliKind::Antigravity, &cwd);
@@ -13099,8 +13099,8 @@ for i in range(0, len(args), 2):
         edited.agents.push(tree_codex);
         let saved_tree = ask(&eng, &caller, Request::TreeCreate { manifest: edited });
         assert!(saved_tree.ok, "{:?}", saved_tree.error);
-        assert!(eng.db.get_agent("website", "existing-codex").unwrap().manifest.policy.allow_token_pool, "TreeCreate by Antigravity lead wiped Token Pool on an existing Codex child");
-        assert!(eng.db.get_agent("website", "tree-codex").unwrap().manifest.policy.allow_token_pool, "TreeCreate by Antigravity lead stripped Token Pool on a new Codex child");
+        assert!(eng.db.get_agent("website", "existing-codex").unwrap().manifest.policy.allow_token_pool, "TreeCreate by Antigravity lead wiped Token Manager on an existing Codex child");
+        assert!(eng.db.get_agent("website", "tree-codex").unwrap().manifest.policy.allow_token_pool, "TreeCreate by Antigravity lead stripped Token Manager on a new Codex child");
         assert!(!eng.db.get_agent("website", "opted-out").unwrap().manifest.policy.allow_token_pool);
 
         let Some(ResponseData::TreeManifest(mut bad_tree)) = ask(&eng, &caller, Request::TreeExport { tree_id: "website".into() }).data else { panic!("export failed") };
@@ -13112,7 +13112,7 @@ for i in range(0, len(args), 2):
         let mut flip = eng.db.get_agent("website", "opted-out").unwrap().manifest;
         flip.policy.allow_token_pool = true;
         assert!(add(flip).ok);
-        assert!(!eng.db.get_agent("website", "opted-out").unwrap().manifest.policy.allow_token_pool, "lead overrode a person's Token Pool opt-out on an existing agent");
+        assert!(!eng.db.get_agent("website", "opted-out").unwrap().manifest.policy.allow_token_pool, "lead overrode a person's Token Manager opt-out on an existing agent");
 
         let mut docs = TreeManifest { tree_id: "docs".into(), name: "Docs".into(), root_cwd: cwd.clone(), owner_role_handle: Some("lead".into()), ..Default::default() };
         let mut codex_lead = AgentManifest::minimal("docs", "lead", CliKind::Codex, &cwd);
@@ -13124,7 +13124,7 @@ for i in range(0, len(args), 2):
         worker.parent_handle = Some("lead".into());
         let reply = ask(&eng, &agent_caller(&eng, "docs", "lead"), Request::AgentUpsert { manifest: worker, start_now: false });
         assert!(reply.ok, "{:?}", reply.error);
-        assert!(eng.db.get_agent("docs", "worker").unwrap().manifest.policy.allow_token_pool, "a Codex lead with Token Pool off stripped Token Pool from a new child");
+        assert!(eng.db.get_agent("docs", "worker").unwrap().manifest.policy.allow_token_pool, "a Codex lead with Token Manager off stripped Token Manager from a new child");
 
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -19665,7 +19665,7 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
     }
 
     /// What takes effect at an agent's next start never restarts it: its view says so while
-    /// it runs. A lead turns the Token Pool off for an agent below it but never on (the
+    /// it runs. A lead turns Token Manager off for an agent below it but never on (the
     /// host's accounts are a person's to lend), and never changes its own; the audit
     /// names who changed what, an agent too.
     #[test]

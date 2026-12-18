@@ -346,7 +346,7 @@ def qa_settings():
 
 
 def pool_env():
-    """The Token Pool's routing for Claude Code, as the lead has it."""
+    """Token Manager's routing for Claude Code, as the lead has it."""
     return {k: os.environ[k] for k in ("HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "NO_PROXY") if os.environ.get(k)}
 
 

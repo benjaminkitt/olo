@@ -117,7 +117,7 @@ this host.
   (`tools/publish-release.sh`) and `tools/dev/host-upgrade`;
 - anything on the person's desktop or session: `olo run`, `olo open`,
   `olo send`/`get`, their screens, reloading or upgrading it;
-- this host's live agents service and Token Pool (`olo-rex-link
+- this host's live agents service and Token Manager (`olo-rex-link
   agent`, `olo-pool-host`, 127.0.0.1:17891 and 17892) and their
   `systemctl --user` units: tests and pictures have a Rex server and an
   agents folder of their own (every `tsession` is given both);

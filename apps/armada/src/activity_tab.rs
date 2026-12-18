@@ -589,7 +589,7 @@ fn setting_name(key: &str) -> Option<&'static str> {
     Some(match key {
         "model" => tr!("model"),
         "effort" => tr!("effort"),
-        "allow_token_pool" => tr!("use of the Token Pool"),
+        "allow_token_pool" => tr!("use of Token Manager"),
         "keep_going_message" => tr!("Keep It Going’s words"),
         "keep_going_after_minutes" => tr!("Keep It Going’s wait"),
         "keep_going_in_a_row" => tr!("Keep It Going’s most in a row"),
@@ -2028,7 +2028,7 @@ mod tests {
             ("dana changed studio’s model and effort", settings(&["model", "effort"])),
             ("dana changed studio’s environment, denied tools and flags", settings(&["environment", "denied tools", "flags"])),
             ("dana changed studio’s tags", settings(&["tags"])),
-            ("dana changed studio’s use of the Token Pool, Keep It Going’s wait and Keep It Going’s most in a row",
+            ("dana changed studio’s use of Token Manager, Keep It Going’s wait and Keep It Going’s most in a row",
                 settings(&["allow_token_pool", "keep_going_after_minutes", "keep_going_in_a_row"])),
             ("dana changed studio’s Auto Approve’s countdown and kept prompt", settings(&["auto_approve_after_secs", "kept_prompt"])),
             ("dana stopped Auto Approve’s countdown on studio", W::HeldCountdown { handle: agent() }),

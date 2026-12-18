@@ -1,6 +1,6 @@
 //! Which processes hold the socket listening on a TCP port, read from
 //! /proc: the socket's inode from `/proc/net/tcp` (and `tcp6`), then the
-//! processes whose `/proc/PID/fd` links say `socket:[inode]`. Token Pool's
+//! processes whose `/proc/PID/fd` links say `socket:[inode]`. Token Manager's
 //! keeper follows the copy serving the pool's port by it, and Olo Doctor
 //! says who has the port.
 

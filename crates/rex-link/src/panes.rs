@@ -263,7 +263,7 @@ pub(crate) fn codex_rollouts(places: &Places) -> HashMap<String, PathBuf> {
 
 /// What Codex's daemon has open: each conversation's id and folder (none
 /// when there is no daemon). Over its control socket (a WebSocket, as the
-/// Token Pool asks it), five seconds at most.
+/// Token Manager asks it), five seconds at most.
 pub(crate) fn codex_threads(places: &Places) -> Vec<(String, String)> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let Ok(stream) = UnixStream::connect(places.codex.join("app-server-control/app-server-control.sock")) else { return Vec::new() };

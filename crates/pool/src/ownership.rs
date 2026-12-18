@@ -85,8 +85,8 @@ impl Hold {
     pub fn message(self, programs: &str) -> String {
         match self {
             Self::Missing => format!(/* words */ "{programs} cannot start because pool.accounts is missing. Restore the file from backup."),
-            Self::Unreadable => format!(/* words */ "{programs} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup."),
-            Self::Unknown => format!(/* words */ "{programs} cannot start because this pool does not recognize the ownership record. Install the matching Olo version."),
+            Self::Unreadable => format!(/* words */ "{programs} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup."),
+            Self::Unknown => format!(/* words */ "{programs} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version."),
             Self::Unfinished => format!(/* words */ "{programs} cannot start because an account change is unfinished. Resume the change in Providers."),
             Self::Managed => format!(/* words */ "Account Pool manages {programs}. Use Providers to manage sign-ins."),
         }
@@ -276,7 +276,7 @@ pub struct Change {
     pub target: Mode,
 }
 
-pub(super) const BUSY: &str = "The pool store is busy.";
+pub(super) const BUSY: &str = "Token Manager’s store is busy.";
 
 impl Change {
     // Armada and the pool hold this folder shared while starting an
@@ -290,7 +290,7 @@ impl Change {
 
     fn current(&self, store: &store::Store) -> Result<(Document, Program), String> {
         let p = self.provider;
-        let stale = "The pool’s ownership record has changed.";
+        let stale = "Token Manager’s ownership record has changed.";
         let (doc, row) = current_row(store, p)?;
         let matches = match &row.pending {
             Some(c) => self.generation.checked_add(1) == Some(row.generation) && c.id == self.id && c.target == self.target,
@@ -330,10 +330,10 @@ impl Change {
             |store| self.current(store),
             |store, (mut doc, mut row)| {
                 if private && self.target == Mode::TokenPool && !row.proxy_ready(self.provider, &store.read()?) {
-                    return Err("Sign in separately for Token Pool before returning.".into());
+                    return Err("Sign in separately for Token Manager before returning.".into());
                 }
                 if row.pending.is_none() {
-                    row.generation = row.generation.checked_add(1).ok_or("The pool’s ownership generation is exhausted.")?;
+                    row.generation = row.generation.checked_add(1).ok_or("Token Manager’s ownership generation is exhausted.")?;
                     row.selection = None;
                     row.pending = Some(Pending { id: self.id.clone(), target: self.target, phase: Phase::Draining });
                     self.save(store, &mut doc, &row)?;
@@ -359,17 +359,17 @@ impl Change {
     }
 
     /// Run on a worker once the handoff and the drain are complete.
-    /// A return to Token Pool needs independent sign-ins.
+    /// A return to Token Manager needs independent sign-ins.
     pub fn finish(&self, pool: &crate::gateway::Shared) -> Result<(), String> {
         let _folder = Self::lock_change()?;
         let _idle = managed::idle(self.provider).map_err(|_| BUSY)?;
         let p = self.provider;
-        let local = LOCAL.get().ok_or("The pool’s accounts aren’t open.")?;
+        let local = LOCAL.get().ok_or("Token Manager’s accounts aren’t open.")?;
         {
             let entries = local.entries.lock().unwrap();
             let entry = &entries[&p];
             if entry.active != 0 || !entry.program.as_ref().is_ok_and(|r| r.pending.is_some()) {
-                return Err("The pool has not finished its requests.".into());
+                return Err("Token Manager has not finished its requests.".into());
             }
         }
         let result = pool.ownership_step(
@@ -378,9 +378,9 @@ impl Change {
             |store, (mut doc, mut row)| {
                 let saved = store.read()?;
                 if self.target == Mode::TokenPool && !row.proxy_ready(p, &saved) {
-                    return Err("Sign in separately for Token Pool before returning.".into());
+                    return Err("Sign in separately for Token Manager before returning.".into());
                 }
-                let pending = row.pending.as_mut().ok_or("The pool’s ownership record has changed.")?;
+                let pending = row.pending.as_mut().ok_or("Token Manager’s ownership record has changed.")?;
                 clients::require_accounts(true)?;
                 if self.target == Mode::AccountPool {
                     row.parked = saved.accounts.iter().filter(|a| a.provider == p).map(|a| a.id.clone()).collect();
@@ -391,7 +391,7 @@ impl Change {
                     }
                 } else {
                     if row.parked.iter().any(|id| saved.credentials.contains_key(id)) {
-                        return Err("Sign in separately for Token Pool before returning.".into());
+                        return Err("Sign in separately for Token Manager before returning.".into());
                     }
                     row.parked.clear();
                 }
@@ -411,7 +411,7 @@ impl Change {
 
 
 fn current_row(store: &store::Store, p: Provider) -> Result<(Document, Program), String> {
-    let stale = "The pool’s ownership record has changed.";
+    let stale = "Token Manager’s ownership record has changed.";
     let doc: Document = match store.read_ownership().map_err(|h| h.message(p.client()))? {
         Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| Hold::Unknown.message(p.client()))?,
         None if clients::accounts_required().map_err(|e| e.to_string())? => return Err(Hold::Missing.message(p.client())),
@@ -458,7 +458,7 @@ impl Change {
         let view = inspect(pool, self.provider)?;
         if matches!(step, Step::Inspect) { return Ok(view) }
         if self.target == Mode::TokenPool && view["proxy_ready"] != true {
-            return Err("Sign in separately for Token Pool before returning.".into());
+            return Err("Sign in separately for Token Manager before returning.".into());
         }
         match step {
             Step::Inspect => unreachable!(),

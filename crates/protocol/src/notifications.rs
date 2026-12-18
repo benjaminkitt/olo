@@ -17,6 +17,15 @@ pub const CONTROL_BUS: &str = "org.freedesktop.Notifications";
 pub const CONTROL_PATH: &str = "/com/olodesktop/Notifications";
 pub const CONTROL: &str = "com.olodesktop.Notifications1";
 
+/// Older releases stored mute rules and history under this sender name.
+pub const TOKEN_MANAGER_SENDER: &str = "Token Pool";
+
+/// A sender's name as a person reads it: Token Manager for the name its
+/// notifications are still sent and filed under, any other name as it is.
+pub fn shown_sender(stored: &str) -> &str {
+    if stored == TOKEN_MANAGER_SENDER { "Token Manager" } else { stored }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationSettings {

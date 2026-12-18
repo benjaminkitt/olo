@@ -1,5 +1,5 @@
-//! The account's own Token Pool, as the daemon knows it: Olo's (`olo-pool-host`, which
-//! Armada puts on a host as Olo Rex Client does, or the Token Pool app on an Olo
+//! The account's own Token Manager, as the daemon knows it: Olo's (`olo-pool-host`, which
+//! Armada puts on a host as Olo Rex Client does, or Token Manager on an Olo
 //! desktop), asked over its control socket (a line of JSON in, a line out: the pool's
 //! `host::Ask`). The daemon keeps nothing of the pool's: no account, no sign-in, no
 //! figure. What it says of the pool is what the pool said when asked, and what is
@@ -26,14 +26,14 @@ const WITHIN: Duration = Duration::from_secs(20);
 /// The most of an answer that is read (a status carries each account's recent requests).
 const MOST: u64 = 32 << 20;
 
-/// The variable that names a Token Pool's socket for a daemon (a test's pool; a daemon of
+/// The variable that names a Token Manager's socket for a daemon (a test's pool; a daemon of
 /// its own state that is to use the account's).
 pub const POOL_SOCK_ENV: &str = "OLO_ARMADA_POOL_SOCK";
 
 /// What a daemon with no pool answers for one.
-const NOWHERE: &str = "No Token Pool for this daemon: it isn’t the account’s own (its state folder is set by OLO_ARMADA_STATE_DIR); OLO_ARMADA_POOL_SOCK names one.";
+const NOWHERE: &str = "No Token Manager for this daemon: it isn’t the account’s own (its state folder is set by OLO_ARMADA_STATE_DIR); OLO_ARMADA_POOL_SOCK names one.";
 
-/// Where a daemon asks the Token Pool.
+/// Where a daemon asks Token Manager.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PoolAt {
     /// The account's own, in Olo's state folder of the account (this path): a host's
@@ -186,8 +186,8 @@ impl PoolAt {
             PoolAt::Account(olo) => [olo.join("pool-host.sock"), olo.join("pool.sock")]
                 .iter()
                 .find_map(|path| UnixStream::connect(path).ok())
-                .ok_or_else(|| "No Token Pool answered. Check the Token Pool app or the host service.".to_owned()),
-            PoolAt::Named(sock) => UnixStream::connect(sock).map_err(|e| format!("No Token Pool answers at {} ({POOL_SOCK_ENV}): {e}", sock.display())),
+                .ok_or_else(|| "No Token Manager answered. Check Token Manager or the host service.".to_owned()),
+            PoolAt::Named(sock) => UnixStream::connect(sock).map_err(|e| format!("No Token Manager answers at {} ({POOL_SOCK_ENV}): {e}", sock.display())),
         }
     }
 
@@ -195,10 +195,10 @@ impl PoolAt {
         let mut stream = self.connect()?;
         let _ = stream.set_read_timeout(Some(WITHIN));
         let _ = stream.set_write_timeout(Some(WITHIN));
-        stream.write_all(format!("{asking}\n").as_bytes()).map_err(|e| format!("The Token Pool couldn’t be asked: {e}"))?;
+        stream.write_all(format!("{asking}\n").as_bytes()).map_err(|e| format!("Token Manager couldn’t be asked: {e}"))?;
         let mut line = String::new();
-        BufReader::new(std::io::Read::take(&stream, MOST)).read_line(&mut line).map_err(|e| format!("The Token Pool didn’t answer: {e}"))?;
-        serde_json::from_str(line.trim()).map_err(|_| "The Token Pool answered something else than an answer.".to_owned())
+        BufReader::new(std::io::Read::take(&stream, MOST)).read_line(&mut line).map_err(|e| format!("Token Manager didn’t answer: {e}"))?;
+        serde_json::from_str(line.trim()).map_err(|_| "Token Manager answered something else than an answer.".to_owned())
     }
 
     /// How the pool stands: its accounts with what each has left and used, as it says them

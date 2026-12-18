@@ -441,7 +441,7 @@ async fn request(shared: Arc<Shared>, host: &str, req: hyper::Request<hyper::bod
             }
             Route::Opening | Route::Failed => {
                 let pool = shared.pool.lock().unwrap();
-                let mut why = if pool.loaded { "Token Pool is still saving a sign-in." } else { "Token Pool is still opening its accounts." }.to_owned();
+                let mut why = if pool.loaded { "Token Manager is still saving a sign-in." } else { "Token Manager is still opening its accounts." }.to_owned();
                 if !pool.loaded && pool.open_tries > 0 && let Some(error) = &pool.error {
                     why.push(' ');
                     why.push_str(error);
@@ -450,7 +450,7 @@ async fn request(shared: Arc<Shared>, host: &str, req: hyper::Request<hyper::bod
             }
             Route::Unavailable => {
                 let client = provider.client();
-                let why = format!("No {client} account is on and signed in. In Token Pool, turn on an account, sign in or pause {client}.");
+                let why = format!("No {client} account is on and signed in. In Token Manager, turn on an account, sign in or pause {client}.");
                 return (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "2")], why).into_response();
             }
         }
@@ -471,14 +471,14 @@ async fn request(shared: Arc<Shared>, host: &str, req: hyper::Request<hyper::bod
                 let (parts, body) = answer.into_parts();
                 return Response::from_parts(parts, Body::new(crate::drain::Counted { inner: body, underway }));
             }
-            Some(_) => return (StatusCode::UPGRADE_REQUIRED, "The pool answers this over HTTPS.").into_response(),
+            Some(_) => return (StatusCode::UPGRADE_REQUIRED, "Token Manager answers this over HTTPS.").into_response(),
             None => return upgrade_through(&shared, host, &path, query.as_deref(), parts.method, parts.headers, on).await,
         }
     }
     // (No more than `BODY_MOST`: twice what Anthropic takes.)
     let body = match tokio::time::timeout(BODY_WITHIN, http_body_util::Limited::new(body, BODY_MOST).collect()).await {
         Ok(Ok(b)) => b.to_bytes(),
-        Ok(Err(e)) if e.is::<http_body_util::LengthLimitError>() => return (StatusCode::PAYLOAD_TOO_LARGE, "The request is larger than the pool takes.").into_response(),
+        Ok(Err(e)) if e.is::<http_body_util::LengthLimitError>() => return (StatusCode::PAYLOAD_TOO_LARGE, "The request is larger than Token Manager takes.").into_response(),
         Ok(Err(e)) => return (StatusCode::BAD_REQUEST, format!("The request didn’t arrive whole: {e}")).into_response(),
         Err(_) => return (StatusCode::REQUEST_TIMEOUT, "The request didn’t arrive whole.").into_response(),
     };
@@ -493,7 +493,7 @@ async fn request(shared: Arc<Shared>, host: &str, req: hyper::Request<hyper::bod
         Some((_, Operation::ClaudeReset)) => axum::Json(serde_json::json!({"result": "unavailable"})).into_response(),
         Some((provider, Operation::Usage | Operation::ClaudeGrants)) => match shared.client_report(provider).await {
             Some(data) => axum::Json(data).into_response(),
-            None => (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "2")], "Token Pool couldn’t read the quota. Try again.").into_response(),
+            None => (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "2")], "Token Manager couldn’t read the quota. Try again.").into_response(),
         },
         Some((provider, Operation::Model(rest))) => crate::gateway::serve_host(shared, provider, Some(host.to_owned()), rest, query, parts.method, parts.headers, parts.extensions, body).await,
         None => through(&shared, host, &path, query.as_deref(), parts.method, parts.headers, parts.extensions, body).await,
@@ -532,7 +532,7 @@ async fn through(shared: &Shared, host: &str, path: &str, query: Option<&str>, m
                 *req.extensions_mut() = ext;
                 match shared.exact().send(&own_key(req.headers()), conn, &shared.upstream_origin(host), &alpn, req).await {
                     Ok(a) => answered_exact(a),
-                    Err(e) => (StatusCode::BAD_GATEWAY, format!("The pool couldn’t reach {host}: {e}")).into_response(),
+                    Err(e) => (StatusCode::BAD_GATEWAY, format!("Token Manager couldn’t reach {host}: {e}")).into_response(),
                 }
             }
             Err(e) => (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
@@ -547,7 +547,7 @@ async fn through(shared: &Shared, host: &str, path: &str, query: Option<&str>, m
     }
     match req.body(body).send().await {
         Ok(r) => answered(r),
-        Err(e) => (StatusCode::BAD_GATEWAY, format!("The pool couldn’t reach {host}: {e}")).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, format!("Token Manager couldn’t reach {host}: {e}")).into_response(),
     }
 }
 
@@ -633,7 +633,7 @@ async fn upgrade_through(shared: &Arc<Shared>, host: &str, path: &str, query: Op
     // (Its answer within a minute; once switched, as quiet as it likes.)
     let r = match tokio::time::timeout(Duration::from_secs(60), req.send()).await {
         Ok(Ok(r)) => r,
-        Ok(Err(e)) => return (StatusCode::BAD_GATEWAY, format!("The pool couldn’t reach {host}: {e}")).into_response(),
+        Ok(Err(e)) => return (StatusCode::BAD_GATEWAY, format!("Token Manager couldn’t reach {host}: {e}")).into_response(),
         Err(_) => return (StatusCode::GATEWAY_TIMEOUT, format!("{host} didn’t answer.")).into_response(),
     };
     if r.status() != StatusCode::SWITCHING_PROTOCOLS {

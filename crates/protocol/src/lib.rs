@@ -2454,7 +2454,7 @@ pub struct Settings {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct AiSettings {
-    /// Claude models through the Token Pool (its accounts, spent in its
+    /// Claude models through Token Manager (its accounts, spent in its
     /// order); off: straight to Anthropic with the saved API key. None is
     /// offered now: OpenAI's always go through the pool.
     pub use_pool: bool,
@@ -2463,7 +2463,7 @@ pub struct AiSettings {
     /// The command palette's /ask: an answer, and code to copy.
     pub ask: AiFeature,
     /// Weather's assistant: questions about the forecast, answered from
-    /// all of it: Astra 6 through the Token Pool, thinking at Medium by
+    /// all of it: Astra 6 through Token Manager, thinking at Medium by
     /// default (Ben, 2026-11-14: "change the default thinking level for
     /// astra to medium").
     pub weather: AiFeature,
@@ -2556,7 +2556,7 @@ impl AiFeature {
 }
 
 /// The models AI features can use, the default first: id, name. OpenAI's
-/// current ones for Codex, reached through the Token Pool's Codex
+/// current ones for Codex, reached through Token Manager's Codex
 /// accounts.
 pub const AI_MODELS: &[(&str, &str)] = &[("gpt-6-astra", "Astra 6"), ("gpt-6.3-astra", "Astra 6.3"), ("gpt-6.1-sol", "Sol 6.1"), ("gpt-6.1-terra", "Terra 6.1"), ("gpt-6-luna", "Luna 6")];
 

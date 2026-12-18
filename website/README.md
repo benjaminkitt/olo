@@ -284,7 +284,7 @@ Night use ShiftUp’s white treatment. Keep the credit at the end of
 
 `tools/build-assets.py` makes `assets/` from Olo's own sources: parts of
 `docs/img`'s 2× pictures at their own size (`NAME-2x.webp` and its half,
-`NAME-1x.webp`; Rex, Agent Screens and Token Pool made by
+`NAME-1x.webp`; Rex, Agent Screens and Token Manager made by
 `tools/dev/readme-shots` at the column's own size, `OLO_SHOTS_WINDOW=688x452`,
 in both modes, and cut at their frames below their tabs: `olo-site-*.png`,
 below), the desktop's plate at the widths the page asks for,
@@ -326,7 +326,7 @@ the Get Info pictures').
   alone, on its demo data, its window below its tab, light and dark; then
   `WEBSITE_APP_SHOTS=DIR` for this script. The same scene at a
   column's size makes the page's and the guide's own pictures of Rex and
-  Token Pool (`rex-1to1`, `pool-1to1` and their dark ones):
+  Token Manager (`rex-1to1`, `pool-1to1` and their dark ones):
   `OLO_SHOTS_WINDOW=688x452 OLO_SHOTS_APPS=rex,token-pool OLO_SHOTS_OUT=DIR2
   tools/dev/readme-shots website-apps`, its `rex-light.png` and the rest
   copied to `olo-site-rex-light.png`, `olo-site-pool-dark.png` and so on
@@ -446,10 +446,10 @@ Neon), what their third round left:
 
 - "Phone scenes for every made-to-size picture … render phone scenes at
   the phone column (about 335pt wide) as whole windows" (phones show Rex,
-  Agent Screens and Token Pool at their own size, panned sideways).
+  Agent Screens and Token Manager at their own size, panned sideways).
 - "Rex's toolbar shows 'Olo w…'. Rex's tree shows 'Schema…' and 'Running
   visual…' … so nothing in Rex's toolbar or tree is shortened. End Token
-  Pool's list on a whole row." (Rex's and Token Pool's demo data.)
+  Pool's list on a whole row." (Rex's and Token Manager's demo data.)
 - "Agent Screens: the sidebar is a single row in a tall, empty pane. Add
   two or three running screens so it reads as a list."
 - "Two readers on phones: the tree's 20 Button lines take about 370pt of

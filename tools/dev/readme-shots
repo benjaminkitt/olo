@@ -28,7 +28,7 @@ own build (OLO_SHOTS_BUILD, below). Run with /usr/bin/python3 (it has
 PIL).
 
 What the pictures show is nobody's: each app runs on its demo (Rex's
-hosts and agents, Token Pool's accounts, Calendar's and To-Do's month,
+hosts and agents, Token Manager's accounts, Calendar's and To-Do's month,
 Phone's people, Telegram's chats, Weather's place, the Speed Test's
 line, Doctor's findings, Kache's builds, the Installer's computer), the
 Google accounts in Integrations are made up and taken for signed in
@@ -120,7 +120,7 @@ def env_for_screens(run_dir=RUN):
     # every tsession: a build of the tree served the live socket once,
     # 2026-11-26).
     env.update(REX_SERVER_SOCKET="unix://" + os.path.join(WORK, "no-rex-server.sock"), OLO_REX_AGENTS_DIR=os.path.join(WORK, "rex-agents"))
-    # Nor the computer's Token Pool (as every tsession: port 0 is no pool
+    # Nor the computer's Token Manager (as every tsession: port 0 is no pool
     # to who asks, and any free port to a pool started on the screen).
     env.update(OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0")
     # This tree's data (icons, fonts, wallpapers), whatever build is
@@ -840,7 +840,7 @@ def scene_rex():
 
 
 def scene_pool():
-    """Token Pool on its demo: its accounts, then its service (a
+    """Token Manager on its demo: its accounts, then its service (a
     picture each: stitched side by side they were two front windows on
     two wallpapers)."""
     close_all()
@@ -1039,7 +1039,7 @@ def website_app(name):
     widgets([])
     look("light", wallpaper=DESKTOP_WALLPAPER)
     # (OLO_SHOTS_WINDOW: at a column's size instead, for the page's and
-    # the guide's own pictures of Rex and Token Pool: website/README.md.)
+    # the guide's own pictures of Rex and Token Manager: website/README.md.)
     at, size = (120, 90), window_size(WEBSITE_APP)
     demo = lambda app, cmd, **env: one(app, cmd, env=env or None, at=at, size=size)
     if name == "rex":

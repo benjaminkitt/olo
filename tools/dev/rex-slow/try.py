@@ -1000,8 +1000,8 @@ elif what == "run":
         check("auto-approved: runs immediately without modal", auto_res.returncode == 0 and auto_res.stdout.strip() == "auto-ok" and no_modal, (auto_res.returncode, auto_res.stdout.strip(), auto_res.stderr.strip()))
     print("PASS" if ok else "FAIL")
 elif what == "pool":
-    # A Token Pool of the far host's own, from Rex: put there from the host's page in Preferences (over SSH, the program this
-    # Rex carries), its line there following; its own window ("Token Pool on far": the app's, for the host)
+    # A Token Manager of the far host's own, from Rex: put there from the host's page in Preferences (over SSH, the program this
+    # Rex carries), its line there following; its own window ("Token Manager on far": the app's, for the host)
     # opened and read; and taken away again, nothing of it left. The far host's pool listens on ports of the
     # rig's (farhost.py), the person's own pool being on this computer too, and asks a provider that isn't
     # there. Needs: jato build -p olo-pool -p olo-rex (olo-pool's build carries the host's program).
@@ -1010,13 +1010,13 @@ elif what == "pool":
             return [str(n.get("name") or n.get("value") or "") for n in r.nodes(window) if n.get("role") in ("Text", "Label", "StaticText", "Heading") and (n.get("name") or n.get("value"))]
         def line():
             words = [str(n.get("name") or n.get("value") or "") for n in r.pane_nodes() if n.get("role") in ("Text", "Label", "StaticText", "Heading") and (n.get("name") or n.get("value"))]
-            return " · ".join(words[words.index("Token Pool") + 1:][:4])[:90] if "Token Pool" in words else None
+            return " · ".join(words[words.index("Token Manager") + 1:][:4])[:90] if "Token Manager" in words else None
         there = lambda: r.far.ran('echo \'{"do":"status"}\' | "$HOME/.local/share/olo/pool/olo-pool-host" ctl 2>&1 | head -c 4000').strip()
         ok = True
         def check(what, passed, shown):
             global ok
             ok = ok and bool(passed); print(("ok   " if passed else "FAIL ") + what + ":", repr(shown)[:260], flush=True)
-        # This computer's Token Pool, for Sync from Desktop…: a test one in the session, on ports, a key file, a
+        # This computer's Token Manager, for Sync from Desktop…: a test one in the session, on ports, a key file, a
         # home and clients' folders of its own (nothing of the person's is read or written, no client is run),
         # asking a provider that isn't there. Its socket is where this Rex looks for the desktop's.
         import glob, shutil
@@ -1034,7 +1034,7 @@ elif what == "pool":
             finally:
                 s.close()
         try:
-            # (The Token Pool is on the Olo Integration tab of the host's page, in Preferences.)
+            # (Token Manager is on the Olo Integration tab of the host's page, in Preferences.)
             r.invoke("host.manage:far:olo")
             first = r.wait(lambda: (lambda l: l if l and "Not installed" in l else None)(line()), 25)
             check("the host's page in Preferences, no pool there", first, first or line())
@@ -1052,10 +1052,10 @@ elif what == "pool":
             check("put there again while it runs: handed over to a copy, still running", handed and again and '"hosted":true' in there(), {"before": was, "after": handed, "row": again or line()})
             # Its own window, opened from Rex (the commands that follow are that window's: it is in front).
             r.invoke("host.pool:far")
-            window = r.wait(lambda: next((w for w in r.windows() if str(w.get("title", "")).startswith("Token Pool on")), None), 20)
+            window = r.wait(lambda: next((w for w in r.windows() if str(w.get("title", "")).startswith("Token Manager on")), None), 20)
             check("its own window opens", window, [w.get("title") for w in r.windows()])
-            empty = r.wait(lambda: (lambda w: w if any("No accounts" in x for x in w) else None)(said("Token Pool on")), 30, every=0.5)
-            check("and shows the host's pool, with no accounts yet", empty, (empty or said("Token Pool on"))[:8])
+            empty = r.wait(lambda: (lambda w: w if any("No accounts" in x for x in w) else None)(said("Token Manager on")), 30, every=0.5)
+            check("and shows the host's pool, with no accounts yet", empty, (empty or said("Token Manager on"))[:8])
             # Turned off and on from the window: the pool there says so.
             r.invoke("power")
             off = r.wait(lambda: '"off":true' in there() or None, 30, every=0.5)
@@ -1063,8 +1063,8 @@ elif what == "pool":
             r.invoke("power")
             on = r.wait(lambda: '"off":false' in there() or None, 30, every=0.5)
             check("and on again", on, there()[-60:])
-            answered = [w for w in said("Token Pool on") if "answered" in w or "couldn" in w.lower()]
-            check("each said done, as the host did it", not answered, answered or said("Token Pool on")[-3:])
+            answered = [w for w in said("Token Manager on") if "answered" in w or "couldn" in w.lower()]
+            check("each said done, as the host did it", not answered, answered or said("Token Manager on")[-3:])
             # Sync from Desktop…: an account of this computer's pool (the test's own: a made-up sign-in, given to
             # it over its socket as a sync gives one) chosen in the sheet and synced. The host's pool has it, to
             # renew; this computer's keeps its row, marked kept there.
@@ -1091,10 +1091,10 @@ elif what == "pool":
             kept = desk({"do": "view", "running": False})
             mine = (kept.get("accounts") or [{}])[0]
             check("this computer's keeps its row, marked kept on the host", mine.get("kept_on") == "far" and mine.get("email") == "work@example.com", {k: mine.get(k) for k in ("name", "kept_on", "email")})
-            shown = r.wait(lambda: (lambda w: w if any(x == "Work" for x in w) else None)(said("Token Pool on")), 30, every=0.5)
-            check("and the host's window shows it", shown, (shown or said("Token Pool on"))[:8])
-            told = [w for w in said("Token Pool on") if "Synced" in w or "added" in w]
-            check("the sync said done", told, told or said("Token Pool on")[-4:])
+            shown = r.wait(lambda: (lambda w: w if any(x == "Work" for x in w) else None)(said("Token Manager on")), 30, every=0.5)
+            check("and the host's window shows it", shown, (shown or said("Token Manager on"))[:8])
+            told = [w for w in said("Token Manager on") if "Synced" in w or "added" in w]
+            check("the sync said done", told, told or said("Token Manager on")[-4:])
             row = r.wait(lambda: (lambda l: l if l and "1 account" in l else None)(line()), 20, every=0.5)
             check("and the host's page's row counts it", row, row or line())
             # Removed from its window: asked first, and Remove chosen. (Its window brought forward: the sheet's
@@ -1102,15 +1102,15 @@ elif what == "pool":
             r.invoke("host.pool:far"); time.sleep(0.8)
             r.invoke("uninstall")
             button = r.wait(lambda: next((n for n in r.nodes() if n.get("role") == "Button" and n.get("name") == "Remove"), None), 10)
-            alert = next((w for w in r.windows() if w.get("title") == "Token Pool"), None)
+            alert = next((w for w in r.windows() if w.get("title") == "Token Manager"), None)
             check("removal is asked first", button and alert, {"alert": bool(alert), "button": bool(button), "windows": [w.get("title") for w in r.windows()]})
             if button and alert:
                 c = alert["content"]
                 r.ts("click", r.name, str(int(c["x"] + button["x"] + button["width"] / 2)), str(int(c["y"] + button["y"] + button["height"] / 2)))
             gone = r.wait(lambda: (lambda t: t if "No such file" in t or "not found" in t else None)(there()), 60, every=0.5)
             check("removed: nothing of it on the far host", gone, there()[-120:])
-            told = r.wait(lambda: (lambda w: w if any("Not installed" in x for x in w) else None)(said("Token Pool on")), 30, every=0.5)
-            check("and its window says so", told, (told or said("Token Pool on"))[:10])
+            told = r.wait(lambda: (lambda w: w if any("Not installed" in x for x in w) else None)(said("Token Manager on")), 30, every=0.5)
+            check("and its window says so", told, (told or said("Token Manager on"))[:10])
             row = r.wait(lambda: (lambda l: l if l and "Not installed" in l else None)(line()), 30, every=0.5)
             check("and the host's page's row", row, row or line())
         finally:

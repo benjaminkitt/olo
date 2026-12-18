@@ -26,7 +26,7 @@ fn activity_window(prepare: fn(&mut Pool)) -> impl Fn(&mut Cx<PoolWindow>) -> Po
 
 fn activity_tree(lint: &mut Lint, language: &str, width: f32, height: f32, prepare: fn(&mut Pool)) -> Vec<UiNode> {
     words::set(language);
-    lint.tree_after(&WindowOptions::new("Token Pool", width, height), activity_window(prepare), |_, _| {})
+    lint.tree_after(&WindowOptions::new("Token Manager", width, height), activity_window(prepare), |_, _| {})
 }
 
 fn name(n: &UiNode) -> &str {
@@ -158,7 +158,7 @@ fn time_and_account_start_at_the_same_pixel_as_their_headings() {
     let _lint = Lint::new();
     words::set("en");
     let window = olo_kit::open_window(
-        WindowOptions::new("Token Pool", 992., 777.),
+        WindowOptions::new("Token Manager", 992., 777.),
         activity_window(|pool| {
             // “Fri 11:59 PM” puts Account halfway between two pixels at 1.5×.
             let at = Local.with_ymd_and_hms(2099, 12, 25, 23, 59, 0).unwrap().timestamp();

@@ -14,7 +14,7 @@
 //! again, then the source stopped (its files all left where they are: "we
 //! don't want to delete the original copy"), the second pass; the
 //! destination made right; the sessions made again there with each agent
-//! resumed and its message typed at its prompt; the Token Pool's sign-ins
+//! resumed and its message typed at its prompt; Token Manager's sign-ins
 //! carried; Rex's windows on the destination; the move's key taken away.
 //!
 //! Each step is done once: a journal on disk says which are done (in Rex's
@@ -63,7 +63,7 @@ pub struct Journal {
     /// What the steps after said, for Done.
     pub said: Vec<String>,
     pub finished: bool,
-    /// The Token Pool accounts moved to the destination's pool, by their
+    /// The Token Manager accounts moved to the destination's pool, by their
     /// ids there: the ones given back to the source's if the move goes
     /// back.
     #[serde(default)]
@@ -80,7 +80,7 @@ impl Journal {
     }
 }
 
-/// The accounts a move gave the destination's Token Pool given back to
+/// The accounts a move gave the destination's Token Manager given back to
 /// the source's (a move that failed after them, or gone back from): the
 /// source's pool must be running again. What couldn't be, said.
 async fn pool_back(hub: &RexHub, j: &Journal) -> Option<String> {
@@ -88,7 +88,7 @@ async fn pool_back(hub: &RexHub, j: &Journal) -> Option<String> {
         return None;
     }
     let (Some((from, _)), Some((to, _))) = (crate::pool::reach(hub, &j.dest), crate::pool::reach(hub, &j.source)) else {
-        return Some(olo_kit::tr!("The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.", j.dest_label).to_string());
+        return Some(olo_kit::tr!("Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.", j.dest_label).to_string());
     };
     // (Its service, stopped with everything else, may still be starting.)
     let mut back = Err(String::new());
@@ -101,7 +101,7 @@ async fn pool_back(hub: &RexHub, j: &Journal) -> Option<String> {
     }
     back.err().map(|why| {
         olo_kit::tr!(
-            "The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.",
+            "Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.",
             j.dest_label,
             why.trim_end_matches('.'),
             j.dest_label,
@@ -618,15 +618,15 @@ async fn run(hub: &Arc<RexHub>, mv: &Move, turn: u64, stop: &AtomicBool) -> Resu
             let (c, p) = (plan.captured.clone(), plan.panes.clone());
             journal(turn, |j| (j.plan.captured, j.plan.panes) = (c, p));
         }
-        // (The Token Pool's accounts, while the source's pool still
+        // (Token Manager's accounts, while the source's pool still
         // runs to give them: the destination's has them from here, and
         // the source's stops using them. Gone back from, they are given
         // back: `pool_back`.)
         if plan.had_pool && !has("pool_off") {
             let (Some((src, _)), Some((dst, _))) = (crate::pool::reach(hub, &j0.source), crate::pool::reach(hub, &j0.dest)) else {
-                return Err(fail("The Token Pool’s accounts couldn’t be moved", olo_kit::words::tr("A host isn’t reached over SSH.").to_string()));
+                return Err(fail("Token Manager’s accounts couldn’t be moved", olo_kit::words::tr("A host isn’t reached over SSH.").to_string()));
             };
-            let moved = crate::pool::move_accounts(&src, &mv.source_label, &dst, &j0.dest, &mv.dest_label, None).await.map_err(|e| fail("The Token Pool’s accounts couldn’t be moved", e))?;
+            let moved = crate::pool::move_accounts(&src, &mv.source_label, &dst, &j0.dest, &mv.dest_label, None).await.map_err(|e| fail("Token Manager’s accounts couldn’t be moved", e))?;
             journal(turn, |j| j.pool_moved = moved);
             done("pool_off");
         }
@@ -794,7 +794,7 @@ async fn run(hub: &Arc<RexHub>, mv: &Move, turn: u64, stop: &AtomicBool) -> Resu
     if plan.had_pool && !has("pool_on") {
         // (Done says where the accounts are, as Confirm said they'd go.)
         if journal_of(turn).is_some_and(|j| !j.pool_moved.is_empty()) {
-            let said = olo_kit::tr!("The Token Pool’s accounts are in {}’s Token Pool now.", mv.dest_label).to_string();
+            let said = olo_kit::tr!("Token Manager’s accounts are in {}’s Token Manager now.", mv.dest_label).to_string();
             journal(turn, |j| j.said.push(said));
         }
         done("pool_on");
@@ -1016,7 +1016,7 @@ fn demo(named: &str) -> Option<Move> {
                 "3 agents carried on where they left off.".into(),
                 "On build, everything is stopped; its files are still there.".into(),
                 "2 SSH keys for build now sign in to big-box too.".into(),
-                "Your sign-ins in the Token Pool are on big-box now.".into(),
+                "Your sign-ins in Token Manager are on big-box now.".into(),
             ],
         },
         "failed" => Stage::Failed { what: "The copy didn’t finish".into(), why: "the copy ended early (unexpected end of file)".into(), stopped: false },

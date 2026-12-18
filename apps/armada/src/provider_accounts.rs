@@ -45,7 +45,7 @@ pub(super) fn event(e: Event) -> Msg {
 pub(super) fn mode_name(mode: Mode) -> &'static str {
     match mode {
         Mode::AccountPool => "Account Pool",
-        Mode::TokenPool => "Token Pool",
+        Mode::TokenPool => "Token Manager",
         Mode::Direct => "Its own sign-in",
     }
 }

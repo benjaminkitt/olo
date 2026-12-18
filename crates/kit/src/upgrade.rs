@@ -356,7 +356,7 @@ fn lost_compositor(binary: &Binary) {
         } else {
             tracing::warn!("the compositor is gone: re-executing to reconnect, with the state saved");
         }
-        // An app that hands its work over (`on_upgrade_due`: Token Pool's
+        // An app that hands its work over (`on_upgrade_due`: Token Manager's
         // gateway, whose connections aren't the compositor's) does so now
         // as for an upgrade, and what is under way finishes first.
         wait_until_free();

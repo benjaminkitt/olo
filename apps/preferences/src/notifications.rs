@@ -16,6 +16,7 @@ use olo_kit::{
     Cx, FontWeight, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px, style,
     widgets::{Button, CheckBox, Column, ColumnListView, MenuField, StringView, TabView},
 };
+use olo_protocol::notifications::shown_sender;
 use olo_protocol::{AppNotifications, ClockSettings, NotificationSettings};
 
 use crate::{
@@ -355,17 +356,21 @@ fn set_column(s: &mut NotificationSettings, app: &str, k: usize, v: bool) {
 fn apps_ui(ui: &mut Ui, st: &State, s: &NotificationSettings) {
     let table = AppList::get(ui);
     let query = table.query(ui);
+    // Each app by the name its notifications are filed under, which its
+    // settings are kept by. A row reads the name shown, is sorted by it, and
+    // is found by either (Token Manager's notes are filed as "Token Pool").
     let mut apps: Vec<String> = st.apps.iter().chain(s.apps.keys()).cloned().collect();
-    apps.sort_by_cached_key(|a| (a.to_lowercase(), a.clone()));
+    apps.sort();
     apps.dedup();
-    let visible: Vec<_> = apps.iter().filter(|app| app.to_lowercase().contains(&query)).cloned().collect();
+    apps.sort_by_cached_key(|a| (shown_sender(a).to_lowercase(), a.clone()));
+    let visible: Vec<_> = apps.iter().filter(|app| shown_sender(app).to_lowercase().contains(&query) || app.to_lowercase().contains(&query)).cloned().collect();
     let labels = ["Banners", "Sounds", "History"];
     let switches = labels.map(|s| Column::new(s, 88.0).center().no_sort().fits_title());
     let available = PAGE - olo_kit::widgets::SCROLL_BAR - m::STACK;
     let app_width = (available - switches.iter().map(|c| c.width).sum::<f32>()).max(130.0);
     let mut headings = vec![Column::new("Application", app_width)];
     headings.extend(switches);
-    let mut rows = visible.clone();
+    let mut rows: Vec<String> = visible.iter().map(|app| shown_sender(app).to_owned()).collect();
     if !visible.is_empty() {
         rows.insert(0, olo_kit::words::tr("All Apps").to_owned());
     }
@@ -397,7 +402,7 @@ fn apps_ui(ui: &mut Ui, st: &State, s: &NotificationSettings) {
         for (k, v) in columns(&s.app(&app)).into_iter().enumerate() {
             let name = app.clone();
             let toggle = set(ui, move |s, v: bool| set_column(s, &name, k, v));
-            let label = format!("{app} · {}", olo_kit::words::tr(labels[k]));
+            let label = format!("{} · {}", shown_sender(&app), olo_kit::words::tr(labels[k]));
             let mark = CheckBox::new(label, v).mark_only().id(format!("app-{app}-{k}")).on_toggle(toggle);
             list = list.over_cell(i + 1, k + 1, div().size_full().flex().items_center().justify_center().child(mark));
         }

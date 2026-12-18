@@ -2541,7 +2541,7 @@ pub struct HostHas {
     pub helper: Has,
     pub bridge: Option<Has>,
     pub skill: Option<Has>,
-    /// Its Token Pool (Ben, 2026-12-01: "a status icon in rex for token
+    /// Its Token Manager (Ben, 2026-12-01: "a status icon in rex for token
     /// pool in the bottom right that shows when it's active and clicking
     /// it opens the rex host's token pool"): on while its service runs
     /// and is turned on. None until the host has been asked.
@@ -2752,7 +2752,7 @@ pub struct HubState {
     pub kept: Vec<Kept>,
     pub settings: Settings,
     active_theme: tokio::sync::watch::Sender<Arc<TerminalTheme>>,
-    /// How each far host's Token Pool stands, by the host's key, as the
+    /// How each far host's Token Manager stands, by the host's key, as the
     /// host said when it was last asked (`pool::probe`), or why it
     /// couldn't be asked; not there: not asked yet.
     pub pools: HashMap<String, Result<crate::pool::PoolStands, String>>,
@@ -3203,15 +3203,15 @@ impl HubState {
             },
         });
         let pool = pool_stands.as_ref().map(|stands| match stands {
-            Err(why) => Has { on: false, said: olo_kit::tr!("Token Pool on “{}” couldn’t be asked: {}", name, why).to_string() },
-            Ok(pool) if !pool.installed => Has { on: false, said: olo_kit::tr!("Token Pool isn’t on “{}”. Click to set it up.", name).to_string() },
-            Ok(pool) if !pool.running => Has { on: false, said: olo_kit::tr!("Token Pool on “{}” is stopped. Click to open it.", name).to_string() },
-            Ok(pool) if pool.off => Has { on: false, said: olo_kit::tr!("Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.", name).to_string() },
+            Err(why) => Has { on: false, said: olo_kit::tr!("Token Manager on “{}” couldn’t be asked: {}", name, why).to_string() },
+            Ok(pool) if !pool.installed => Has { on: false, said: olo_kit::tr!("Token Manager isn’t on “{}”. Click to set it up.", name).to_string() },
+            Ok(pool) if !pool.running => Has { on: false, said: olo_kit::tr!("Token Manager on “{}” is stopped. Click to open it.", name).to_string() },
+            Ok(pool) if pool.off => Has { on: false, said: olo_kit::tr!("Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.", name).to_string() },
             Ok(pool) => {
                 let said = match pool.accounts {
-                    Some(1) => olo_kit::tr!("Token Pool is running on “{}”, with 1 account. Click to open it.", name),
-                    Some(n) => olo_kit::tr!("Token Pool is running on “{}”, with {} accounts. Click to open it.", name, n),
-                    None => olo_kit::tr!("Token Pool is running on “{}”. Click to open it.", name),
+                    Some(1) => olo_kit::tr!("Token Manager is running on “{}”, with 1 account. Click to open it.", name),
+                    Some(n) => olo_kit::tr!("Token Manager is running on “{}”, with {} accounts. Click to open it.", name, n),
+                    None => olo_kit::tr!("Token Manager is running on “{}”. Click to open it.", name),
                 };
                 Has { on: true, said: said.to_string() }
             }
@@ -3306,7 +3306,7 @@ impl HubState {
                 screens: demo_screens().filter(|_| there),
                 screens_doing: (there && std::env::var("OLO_REX_DEMO_SCREENS").as_deref() == Ok("installing")).then(|| ("Downloading Olo".to_owned(), 0.21)),
                 this_olo: Some((1_795_715_000, "2026.11.26-c2a7db3c".into())),
-                // (`OLO_REX_DEMO_POOL=off|stopped|none`: its Token Pool
+                // (`OLO_REX_DEMO_POOL=off|stopped|none`: its Token Manager
                 // turned off, not answering, or not on the host.)
                 pool: {
                     let how = std::env::var("OLO_REX_DEMO_POOL").unwrap_or_default();
@@ -8269,7 +8269,7 @@ impl RexHub {
         });
     }
 
-    /// How a far host's Token Pool stands, asked of the host now
+    /// How a far host's Token Manager stands, asked of the host now
     /// (`pool::probe`: one command over SSH); the windows are told where
     /// it differs. Asked as its Host window opens, when it is checked
     /// again, and after something is done to it: never on a timer.
@@ -8281,7 +8281,7 @@ impl RexHub {
         });
     }
 
-    /// How host `host_key`'s Token Pool stands, as something that asked
+    /// How host `host_key`'s Token Manager stands, as something that asked
     /// it found (its own window, `pool`): kept, and the windows told.
     pub fn set_pool(&self, host_key: &str, stands: Result<crate::pool::PoolStands, String>) {
         self.inner.set_pool(host_key, stands);
@@ -8303,7 +8303,7 @@ impl RexHub {
 
     /// A far host is asked again what it has of Olo's (the Host
     /// window's Check Again: something may have been changed there by
-    /// hand): the bridge and the skill, its Token Pool, and whether this
+    /// hand): the bridge and the skill, its Token Manager, and whether this
     /// app's build of the typing helper is there. `done` once it has
     /// answered.
     pub fn check_host(&self, host_key: &str, done: impl FnOnce() + Send + 'static) {
@@ -8992,7 +8992,7 @@ impl RexHubInner {
         }
     }
 
-    /// How host `host_key`'s Token Pool stands is asked of the host,
+    /// How host `host_key`'s Token Manager stands is asked of the host,
     /// and kept; the windows are told where it differs.
     async fn ask_the_pool(&self, host_key: &str, reach: &crate::pool::Reach) {
         self.set_pool(host_key, crate::pool::probe(reach).await);
@@ -9453,7 +9453,7 @@ impl RexHubInner {
         let (hub, host_key) = (self.clone(), host_key.to_owned());
         tokio::spawn(async move {
             hub.ask_what_the_host_has(&host_key, &pool, &target, askpass.clone(), true).await;
-            // (And how its Token Pool and backup service stand: the status
+            // (And how its Token Manager and backup service stand: the status
             // bar's marks, said without Preferences opened.)
             let reach = crate::pool::Reach { ssh: pool, target, askpass };
             hub.ask_the_pool(&host_key, &reach).await;

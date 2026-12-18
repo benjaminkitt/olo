@@ -143,7 +143,7 @@ worth is what you put into it:
     (IPC, Wayland, Rex's wire, the agents service's, state saved across
     a reload or an upgrade);
   - threads, locks, async tasks, or anything that waits;
-  - the agents service, the Token Pool, Passwords, the keyring, a
+  - the agents service, Token Manager, Passwords, the keyring, a
     sandbox, or anything holding a secret;
   - what runs as root, udev rules, the installer, upgrades or
     `host-upgrade`;
@@ -202,4 +202,4 @@ The order of work and `docs/TODO.md`; reading every line of every item;
 pushes, releases and `host-upgrade`; anything on the person's desktop or
 session (`olo run`, `olo open`, their screen: the lead does that part of
 a bug itself and gives the builder what it found); this host's live
-agents service and Token Pool; starting, stopping and messaging agents.
+agents service and Token Manager; starting, stopping and messaging agents.

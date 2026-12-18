@@ -455,7 +455,7 @@ pub struct Roots {
     pub package_services: Box<dyn Fn() -> Vec<&'static str> + Send + Sync>,
     /// Where the session's programs keep temporary files (`temp_files`).
     pub temp: TempFiles,
-    /// The port Token Pool's gateway listens on (`token_pool`).
+    /// The port Token Manager's gateway listens on (`token_pool`).
     pub pool_port: u16,
     /// Which BBR this kernel's own "bbr" is, where it has one loaded
     /// (`olo_net::tcp_info::kernels_bbr_version`: 1 as mainline's, 3 in a
@@ -463,7 +463,7 @@ pub struct Roots {
     pub kernels_bbr: Option<u8>,
 }
 
-/// Token Pool's gateway's port, unless `OLO_POOL_PORT` says another
+/// Token Manager's gateway's port, unless `OLO_POOL_PORT` says another
 /// (olo_token_pool's `gateway::PORT`).
 const POOL_PORT: u16 = 17891;
 
@@ -2346,7 +2346,7 @@ pub const REALTIME_LIMITS_CONF: &str = "etc/security/limits.d/80-olo-realtime.co
 /// there Olo Doctor's is what everyone, root and systemd end with: for
 /// the account its own lines would win anyway (pam_limits puts a line
 /// for an account, by its name or its id, before every line for `*`),
-/// and the account's own services (Olo's Token Pool among them) have
+/// and the account's own services (Olo's Token Manager among them) have
 /// systemd's.
 pub const OPEN_FILES_LIMITS_CONF: &str = "etc/security/limits.d/95-olo-open-files.conf";
 pub const OPEN_FILES_SYSTEMD_CONFS: [&str; 2] = ["etc/systemd/system.conf.d/95-olo-open-files.conf", "etc/systemd/user.conf.d/95-olo-open-files.conf"];
@@ -6221,7 +6221,7 @@ pub(crate) fn sound_finding(r: &mut Report, mut parts: Vec<&str>, waiting: Vec<S
 
 /// Whether process `pid` is finishing what it has under way before it
 /// becomes the new version (olo_kit_base::restore's `mark_waiting`: Token
-/// Pool, handed over to a copy of the new version, streaming the answers
+/// Manager, handed over to a copy of the new version, streaming the answers
 /// it has), which olo-session leaves to it too.
 /// (A marker older than the process is another's, left by one that
 /// ended before it could take it away, whose pid this one has again.)
@@ -6233,9 +6233,9 @@ fn finishing(roots: &Roots, pid: i32) -> bool {
 
 /// Olo's programs still on a version an upgrade replaced, but not one
 /// finishing what it has before it goes (`finishing`): Quit Them stopped
-/// Token Pool's copy the session follows while it streamed its last
+/// Token Manager's copy the session follows while it streamed its last
 /// answers, its successor left to run on alone, and the session, starting
-/// it again, ended up with a second Token Pool with no gateway (Ben,
+/// it again, ended up with a second Token Manager with no gateway (Ben,
 /// 2026-11-07). Nor one another program started
 /// (`olo_system::procs::started_by_another`: a command in a shell, an
 /// agent's tool), which isn't the session's to start again and ends with
@@ -6290,13 +6290,13 @@ fn age(fs: &Path, pid: i32) -> Option<f64> {
     Some(uptime - started / hz)
 }
 
-/// Token Pool, as its processes and its gateway's port say. A copy of it
+/// Token Manager, as its processes and its gateway's port say. A copy of it
 /// serving nothing beside the one that serves: the session's, started
 /// while another held the port (which ran on with no gateway, its window
-/// showing no requests, and took Token Pool's launches: Ben, 2026-11-09)
+/// showing no requests, and took Token Manager's launches: Ben, 2026-11-09)
 /// is found and quit (the session starts it again, and it keeps the one
 /// serving: olo-pool's `keeper`). The gateway's port held by no Token
-/// Pool: by another program (said), or by none (Token Pool started
+/// Manager: by another program (said), or by none (Token Manager started
 /// again). Else, which serves, as fine. The keeper, a copy finishing
 /// what it has after handing over, a launch on its way (younger than 15
 /// s) and the command line's own (`--status`) are as they should be.
@@ -6320,7 +6320,7 @@ fn token_pool(roots: &Roots, procs: &[Proc], r: &mut Report) {
         // (Not running: turned off, or not this session's to run.)
         return;
     }
-    // Token Pool's own first (a few processes' descriptors read); every
+    // Token Manager's own first (a few processes' descriptors read); every
     // other program's only when none of them holds the port (a thousand
     // processes: 30 ms).
     let ids: Vec<i32> = pools.iter().map(|p| p.pid).collect();
@@ -6340,9 +6340,9 @@ fn token_pool(roots: &Roots, procs: &[Proc], r: &mut Report) {
             r.findings.push(Finding {
                 id: "token-pool:port".into(),
                 severity: Severity::Problem,
-                title: "Another program has Token Pool's port".into(),
+                title: "Another program has Token Manager's port".into(),
                 detail: format!(
-                    "{} (process {}) listens on port {port}, where Token Pool's gateway does, so Token Pool can't, and Claude Code and Codex can't reach the pool. Quit it, then quit Token Pool from Activity Monitor: the session starts it again on its port.",
+                    "{} (process {}) listens on port {port}, where Token Manager's gateway does, so Token Manager can't, and Claude Code and Codex can't reach the gateway. Quit it, then quit Token Manager from Activity Monitor: the session starts it again on its port.",
                     other.name, other.pid
                 ),
                 fix: None,
@@ -6351,8 +6351,8 @@ fn token_pool(roots: &Roots, procs: &[Proc], r: &mut Report) {
             r.findings.push(Finding {
                 id: "token-pool:no-gateway".into(),
                 severity: Severity::Problem,
-                title: "Token Pool's gateway isn't running".into(),
-                detail: format!("Token Pool runs ({}), but nothing listens on port {port}, so Claude Code and Codex can't reach the pool. Starting it again starts its gateway.", processes(&idle)),
+                title: "Token Manager's gateway isn't running".into(),
+                detail: format!("Token Manager runs ({}), but nothing listens on port {port}, so Claude Code and Codex can't reach it. Starting it again starts its gateway.", processes(&idle)),
                 fix: Some(quit("Start It Again")),
             });
         }
@@ -6362,9 +6362,9 @@ fn token_pool(roots: &Roots, procs: &[Proc], r: &mut Report) {
         r.findings.push(Finding {
             id: "token-pool:twice".into(),
             severity: Severity::Problem,
-            title: "Token Pool is running twice".into(),
+            title: "Token Manager is running twice".into(),
             detail: format!(
-                "Token Pool ({}) serves Claude Code and Codex; another ({}) started beside it and couldn't take its port, so it serves nothing: its window shows no requests, and opening Token Pool may show it. Quitting it fixes this; the session starts it again to look after the one serving.",
+                "Token Manager ({}) serves Claude Code and Codex; another ({}) started beside it and couldn't take its port, so it serves nothing: its window shows no requests, and opening Token Manager may show it. Quitting it fixes this; the session starts it again to look after the one serving.",
                 processes(&serving),
                 processes(&idle)
             ),
@@ -6372,7 +6372,7 @@ fn token_pool(roots: &Roots, procs: &[Proc], r: &mut Report) {
         });
         return;
     }
-    r.fine.push(Fine { title: "Token Pool serves Claude Code and Codex".into(), detail: format!("Its gateway listens on port {port} ({}).", processes(&serving)) });
+    r.fine.push(Fine { title: "Token Manager serves Claude Code and Codex".into(), detail: format!("Its gateway listens on port {port} ({}).", processes(&serving)) });
 }
 
 /// Olo's login screen gave the seat to another this boot (olo-login's
@@ -8139,7 +8139,7 @@ mod tests {
         }
     }
 
-    /// Token Pool running twice (Ben, 2026-11-09): the copy serving holds
+    /// Token Manager running twice (Ben, 2026-11-09): the copy serving holds
     /// the gateway's listening socket, the session's beside it doesn't, and
     /// is quit; the keeper, the command line's own and a launch on its way
     /// aren't. With no copy serving, its gateway started again; with
@@ -8180,15 +8180,15 @@ mod tests {
         w("proc/952/environ", "HOME=/home/me\0OLO_POOL_KEEPER=1\0");
         let r = scan(&roots);
         let f = r.find("token-pool:twice").expect("twice");
-        assert_eq!(f.title, "Token Pool is running twice");
-        assert!(f.detail.starts_with("Token Pool (process 950) serves") && f.detail.contains("another (process 951)"), "{}", f.detail);
+        assert_eq!(f.title, "Token Manager is running twice");
+        assert!(f.detail.starts_with("Token Manager (process 950) serves") && f.detail.contains("another (process 951)"), "{}", f.detail);
         assert_eq!(f.fix.as_ref().unwrap().label, "Quit It");
         assert_eq!(f.fix.as_ref().unwrap().steps, [Step::Signal { pid: 951, signal: libc::SIGTERM }]);
-        // A launch on its way (5 s old) isn't a second Token Pool.
+        // A launch on its way (5 s old) isn't a second Token Manager.
         stat(951, 5.0);
         let r = scan(&roots);
         assert!(r.find("token-pool:twice").is_none());
-        assert!(r.fine.iter().any(|f| f.title == "Token Pool serves Claude Code and Codex" && f.detail == "Its gateway listens on port 17891 (process 950)."), "{:?}", r.fine);
+        assert!(r.fine.iter().any(|f| f.title == "Token Manager serves Claude Code and Codex" && f.detail == "Its gateway listens on port 17891 (process 950)."), "{:?}", r.fine);
         // Nothing serves: the session's started again (not the keeper).
         stat(951, 3600.0);
         std::fs::remove_file(fs.join("proc/950/fd/7")).unwrap();
@@ -8203,7 +8203,7 @@ mod tests {
         let f = r.find("token-pool:port").expect("port taken");
         assert!(f.detail.starts_with("python3 (process 960) listens on port 17891"), "{}", f.detail);
         assert!(f.fix.is_none() && r.find("token-pool:no-gateway").is_none());
-        // A test's Token Pool, on a port of its own, isn't this one's.
+        // A test's Token Manager, on a port of its own, isn't this one's.
         std::fs::remove_dir_all(fs.join("proc/960")).unwrap();
         w("proc/951/environ", "OLO_POOL_PORT=27891\0");
         assert!(scan(&roots).find("token-pool:no-gateway").is_none());

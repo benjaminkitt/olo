@@ -106,7 +106,7 @@ fn account(id: &str, provider: Provider) -> Account {
     a
 }
 
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn opens_the_providers_hosts_and_tunnels_the_rest() {
     let seen: Seen = Default::default();
@@ -210,7 +210,7 @@ async fn opens_the_providers_hosts_and_tunnels_the_rest() {
     assert!(String::from_utf8_lossy(&b[..n]).starts_with("HTTP/1.1 405"));
 }
 
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[test]
 fn only_the_model_requests_are_the_pools() {
     use intercept::pooled;
@@ -233,7 +233,7 @@ fn only_the_model_requests_are_the_pools() {
     assert_eq!(pooled("example.com", "/v1/messages"), None);
 }
 
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn switches_protocols_where_it_passes_through_not_where_it_pools() {
     let seen: Seen = Default::default();
@@ -293,7 +293,7 @@ async fn switches_protocols_where_it_passes_through_not_where_it_pools() {
     assert_eq!(&b[..n], b"through the pool");
 }
 
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_doesnt_wait_for_the_connect_answer() {
     use rustls::pki_types::{CertificateDer, pem::PemObject};
@@ -362,7 +362,7 @@ async fn a_client_that_doesnt_wait_for_the_connect_answer() {
 /// the account's sign-in in the client's place (Ben, 2026-11-19: "all
 /// requests from the pool need to be exactly the same as if they came from
 /// claude code / codex"); over HTTP/1.1, kept alive for the next.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn passes_claude_requests_on_exactly() {
     // A host that writes down each head as it came.
@@ -461,7 +461,7 @@ async fn passes_claude_requests_on_exactly() {
 /// processor time for it (the proxy, a host answering at once and the
 /// client, all in this process). Run on a release build:
 /// `cargo test --release -p olo-token-pool --test intercept pass_on_cost -- --ignored --nocapture`.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn pass_on_cost() {
     const N: usize = 300;
@@ -694,7 +694,7 @@ async fn exchange(tls: &mut tokio_rustls::client::TlsStream<tokio::net::TcpStrea
 /// requests and one for each account its model requests went on for, kept
 /// between its requests, closed with it. The answer comes back as the host
 /// wrote it: its reason, each name's case, its length.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn connections_follow_the_clients() {
     use std::sync::atomic::Ordering::SeqCst;
@@ -936,7 +936,7 @@ async fn heard(tls: &mut tokio_rustls::client::TlsStream<tokio::net::TcpStream>,
 /// refused at the handshake gives way to the next before Codex hears of
 /// it; one that runs out inside its socket is marked, and the socket
 /// closed with that unsaid, so Codex asks again, on another account.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn codex_sockets_are_the_pools() {
     let (up, heads) = chatgpt_sockets().await;
@@ -1076,7 +1076,7 @@ async fn host_closed(host: &mut tokio::net::TcpStream, within: std::time::Durati
 /// review: the frames before it were dropped with it): what came before
 /// reaches Codex, the refusal doesn't, and the socket is closed both
 /// ways, ChatGPT's end too, not left open.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refusal_read_with_what_came_before() {
     for apart in [true, false] {
@@ -1106,7 +1106,7 @@ async fn a_refusal_read_with_what_came_before() {
 /// for (Codex's fourth review: the retiring copy saw nothing busy and
 /// went, cutting the turn); and a turn that ends incomplete is counted
 /// with its usage, as not passed (it was counted with none, passed).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quiet_turn_holds_a_handover_and_an_incomplete_one_counts() {
     let (shared, mut client, mut host) = one_socket().await;
@@ -1138,7 +1138,7 @@ async fn a_quiet_turn_holds_a_handover_and_an_incomplete_one_counts() {
 /// paused in the pool (or the account out, taken away, reset), it isn't
 /// passed on and the socket closes, so Codex asks again (Codex's fourth
 /// review: a paused pool's open socket passed the next turn on).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paused_pool_takes_no_next_turn() {
     let (shared, mut client, mut host) = one_socket().await;
@@ -1151,7 +1151,7 @@ async fn a_paused_pool_takes_no_next_turn() {
 
 /// On resuming, Codex must reconnect before sending another turn on
 /// the direct socket it opened while the pool was paused.
-#[ignore = "live: the Token Pool proxy on loopback"]
+#[ignore = "live: Token Manager proxy on loopback"]
 #[tokio::test]
 async fn a_direct_socket_cannot_keep_sending_after_the_pool_resumes() {
     const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
@@ -1174,7 +1174,7 @@ async fn a_direct_socket_cannot_keep_sending_after_the_pool_resumes() {
 /// of error, its retry advice with it) goes to Codex as it came, and the
 /// account isn't marked out for it; a meter of another name (a model's
 /// own) is kept as its own, not taken for the account's.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_accounts_quota_closes_a_socket() {
     let (shared, mut client, mut host) = one_socket().await;
@@ -1195,7 +1195,7 @@ async fn only_the_accounts_quota_closes_a_socket() {
 /// minute, the body unread), and a renewal that can't be had isn't told
 /// to Codex as the pool out of quota (Codex gives up on that for good):
 /// a 502, which Codex tries again.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_handshake_refusal_keeps_its_reset_and_an_outage_isnt_quota() {
     let reset = now() + 7200;
@@ -1222,7 +1222,7 @@ async fn a_handshake_refusal_keeps_its_reset_and_an_outage_isnt_quota() {
 
 /// Codex done sending (its half closed): what ChatGPT still says reaches
 /// it, a frame ChatGPT broke off at its end too, before the socket ends.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_half_closed_socket_hears_the_rest() {
     let (_shared, mut client, mut host) = one_socket().await;
@@ -1249,7 +1249,7 @@ async fn a_half_closed_socket_hears_the_rest() {
 /// in the copy now at work, which saves it: told over the pipe the old copy
 /// is known to be finishing by (Codex's fourth review: it was counted in
 /// the old copy's memory only, gone with it); a meter it hears then too.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_that_ends_after_a_handover_is_booked() {
     let (old, mut client, mut host) = one_socket().await;
@@ -1296,7 +1296,7 @@ async fn a_turn_that_ends_after_a_handover_is_booked() {
 /// reset left as it came. With the answering account the last (the other
 /// turned off), it is told how that one really stands. And the pool's
 /// own reading is the provider's either way.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_is_told_nothing_is_used_while_the_pool_has_more() {
     use std::io::Write as _;
@@ -1411,7 +1411,7 @@ async fn a_client_is_told_nothing_is_used_while_the_pool_has_more() {
 
 /// Ten clients checking their status share one reading. When every
 /// account is out, the first one that can work again sets the reset.
-#[ignore = "live: the Token Pool proxy on loopback"]
+#[ignore = "live: Token Manager proxy on loopback"]
 #[tokio::test(flavor = "multi_thread")]
 async fn usage_polls_share_the_pools_read_of_the_first_account_back() {
     use olo_token_pool::model::Window;
@@ -1511,7 +1511,7 @@ async fn usage_polls_share_the_pools_read_of_the_first_account_back() {
 
 /// A client can have a reset dialog open from before the pool took over.
 /// Even a request that names a credit must stop at the proxy.
-#[ignore = "live: the Token Pool proxy on loopback"]
+#[ignore = "live: Token Manager proxy on loopback"]
 #[tokio::test(flavor = "multi_thread")]
 async fn clients_cannot_spend_resets_while_the_pool_is_in_charge() {
     use olo_token_pool::activity::Direct;

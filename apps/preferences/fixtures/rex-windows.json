@@ -5170,7 +5170,7 @@
       "3 agents carried on where they left off.",
       "On build, everything is stopped; its files are still there.",
       "2 SSH keys for build now sign in to big-box too.",
-      "Your sign-ins in the Token Pool are on big-box now."
+      "Your sign-ins in Token Manager are on big-box now."
      ]
     }
    }

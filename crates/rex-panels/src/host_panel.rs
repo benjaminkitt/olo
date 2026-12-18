@@ -309,7 +309,7 @@ pub enum HostDo {
     UpdateServer,
     /// What the bridge may do here: Preferences ▸ Rex.
     Permissions,
-    /// The Token Pool's Hosts window, where a host's pool is managed.
+    /// Token Manager's Hosts window, where a host's pool is managed.
     OpenPool,
     /// The Account window: the host's account made ready for work.
     Account,
@@ -535,7 +535,7 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
         let there = matches!(op, HostOp::Update | HostOp::Remove) && thing != HostThing::Pool && thing != HostThing::Screens;
         // (What the host's helper says of Olo there is a sentence of
         // Olo's own, set as one: not a command's last words in a well.)
-        // (And what couldn't be done of its Token Pool: `pool`'s own
+        // (And what couldn't be done of its Token Manager: `pool`'s own
         // words, the host's last line in them.)
         if matches!(thing, HostThing::Screens | HostThing::Pool) {
             let said = said.trim();
@@ -1345,7 +1345,7 @@ pub fn render_host_panel<V: crate::Holds>(
         "Update",
         "Update All",
         "Permissions…",
-        "Token Pool…",
+        "Token Manager…",
         "Install",
         "Remove",
         "Try Again",
@@ -1429,7 +1429,7 @@ pub fn render_host_panel<V: crate::Holds>(
             let mut text_col = div().w_full().pr(px(short)).flex().flex_col();
             if let Some(why) = &s.why {
                 // Olo's own message replaces the description line in UI font when
-                // the row failed (e.g. Token Pool gateway error); on a Bridge SSH-keys
+                // the row failed (e.g. Token Manager gateway error); on a Bridge SSH-keys
                 // warning it sits cleanly above the description.
                 text_col = text_col.child(StringView::new(why.clone()).size(style::SMALL_SIZE).wrap(true));
                 if (s.light != Light::Down || s.keeps_note) && !note.is_empty() {
@@ -1514,9 +1514,9 @@ pub fn render_host_panel<V: crate::Holds>(
         ),
         (
             HostThing::Pool,
-            "Token Pool",
+            "Token Manager",
             "pool",
-            "A Token Pool of the host’s own: agents there use its accounts, with this computer off.",
+            "A Token Manager of the host’s own: agents there use its accounts, with this computer off.",
             "Manage its accounts and service in its window. Sync from Desktop… there moves yours over.",
             "Update hands over to the new one: nothing it’s answering is cut.",
             None,
@@ -2174,7 +2174,7 @@ mod tests {
         h.skill_current = None;
         h.skill_sync_err = None;
 
-        // The Token Pool, as the host itself says: not asked yet, couldn't
+        // Token Manager, as the host itself says: not asked yet, couldn't
         // be asked, none there, there and running (never one of what
         // Remove All… takes off: its accounts' sign-ins go with it),
         // from an older Olo, stopped, turned off.

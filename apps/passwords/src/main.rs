@@ -431,8 +431,8 @@ fn allow_host_message(origin: &olo_keychain::SshOrigin, carrier: &str, ways: Opt
 const ARMADA: &str = "Olo Agent Armada";
 
 /// The question for letting one of Olo's own apps sign in to hosts
-/// with the SSH keys (`app`: its name, "Olo Rex Client", "Token Pool"). They have
-/// no terminal, so nothing is said of one (the Token Pool asked as
+/// with the SSH keys (`app`: its name, "Olo Rex Client", "Token Manager"). They have
+/// no terminal, so nothing is said of one (Token Manager asked as
 /// “olo-pool --service”, of "other commands from the same terminal").
 fn allow_own_message(app: &str, ways: Option<String>) -> String {
     let mut m = olo_kit::tr!("Allow {} to sign in to your hosts with your SSH keys?", app).to_string();
@@ -4473,10 +4473,10 @@ mod tests {
     fn olos_own_apps_are_asked_about_by_name_with_one_leave() {
         use std::path::Path;
         let ours = Path::new("/opt/olo/bin/olo-passwords");
-        assert_eq!(super::olo_app(Path::new("/opt/olo/bin/olo-pool"), ours), Some("Token Pool"));
+        assert_eq!(super::olo_app(Path::new("/opt/olo/bin/olo-pool"), ours), Some("Token Manager"));
         assert_eq!(super::olo_app(Path::new("/opt/olo/bin/olo-rex"), ours), Some("Olo Rex Client"));
         // (Replaced by an upgrade under the running program.)
-        assert_eq!(super::olo_app(Path::new("/opt/olo/bin/olo-pool (deleted)"), ours), Some("Token Pool"));
+        assert_eq!(super::olo_app(Path::new("/opt/olo/bin/olo-pool (deleted)"), ours), Some("Token Manager"));
         // Another's program of that name, and one that isn't Olo's: as any program is.
         assert_eq!(super::olo_app(Path::new("/home/someone/bin/olo-pool"), ours), None);
         // (A host's carrier as well: Armada upgraded under itself still asks for its hosts'
@@ -4485,10 +4485,10 @@ mod tests {
         assert_eq!(super::carrier_of(Path::new("/home/someone/bin/olo-armada"), ours), None);
         assert_eq!(super::carrier_of(Path::new("/opt/olo/bin/olo-pool"), ours), None);
         assert_eq!(super::olo_app(Path::new("/opt/olo/bin/ssh"), ours), None);
-        let asked = super::allow_own_message("Token Pool", None);
+        let asked = super::allow_own_message("Token Manager", None);
         assert_eq!(
             asked,
-            "Allow Token Pool to sign in to your hosts with your SSH keys? Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here."
+            "Allow Token Manager to sign in to your hosts with your SSH keys? Olo’s own apps can then sign in with them, until Passwords locks or for 10 minutes after their last use. The keys themselves stay here."
         );
         // (No session of the kernel's, nor a host's.)
         let own = crate::cli::Session::of_olo();

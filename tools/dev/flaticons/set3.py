@@ -98,7 +98,7 @@ def _(): return [R(5, 8, 54, 48, 7, G800), S("M10 34H20L25 20L32 46L38 28L42 34H
 def _(): return [P("M26 8A6 6 0 0 1 38 8V34A13 13 0 1 1 26 34Z", PAPER, extra=RIMMED), C(32, 45, 8.5, RED), R(29.5, 20, 5, 24, 2.5, RED), L(43, 12, 49, 12, G400, 2.6, "from24"), L(43, 20, 47, 20, G400, 2.6, "from24"), L(43, 28, 49, 28, G400, 2.6, "from24")]
 @icon("accessories", "Accessories")
 def _(): return [G([R(8, 23, 48, 18, 9, RED), R(27, 26.5, 10, 11, 2, WHITE), R(30, 24.5, 4, 15, 1, RED), R(26, 30.5, 12, 3.4, 1, RED)], "rotate(-25 32 32)"), G([P("M30 24L34 2Q39 6 37 24Z", G300)], "rotate(20 32 30)")]
-@icon("token-pool", "Token Pool")
+@icon("token-pool", "Token Manager")
 def _():
     out = []
     for i, y in enumerate((47, 37, 27)):

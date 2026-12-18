@@ -730,7 +730,7 @@ old time between showing the submitted text and reading the stored copy.
   program and `tsession key` still types into the first: activate the
   new window (`tsession ipc NAME '{"type":"activate","id":N}'`, the id
   from `list_windows`), or end the first, before sending keys.
-- **Token Pool in a test session**: `tsession run NAME env
+- **Token Manager in a test session**: `tsession run NAME env
   OLO_POOL_PORT=27891 olo-pool --service` (a port of its own: 17891 is
   the person's pool; the proxy's port stays theirs, so it has no proxy).
   `curl http://127.0.0.1:27891/pool/status` says its `drain` (`beside`:
@@ -1181,7 +1181,7 @@ empty place for its mark, the build's fault and not the code's), and
 every pixel of text differs from the tree's build for that alone. Give both `OLO_DATA=…/olo/data`
 (`tsession run NAME OLO_DATA=… PROGRAM`); the first comparison of the
 layout fix was all font (2026-11-26). And take the noise out first: the
-build before against itself (clocks, a chart by the hour: Token Pool,
+build before against itself (clocks, a chart by the hour: Token Manager,
 Kache, Weather). `tools/dev/kit-compare` runs one window at a time in
 one session; for many at once, a session a window, as
 `at_once.py` does for the Rex rig.
@@ -1194,12 +1194,12 @@ said again, not three runs. To time a test, run its own program
 
 ### A port the computer has one of is a live service too
 
-Token Pool's gateway and proxy are 127.0.0.1:17891 and 17892 on every
+Token Manager's gateway and proxy are 127.0.0.1:17891 and 17892 on every
 computer that has a pool, and on a Rex host the agents there (yours
 too: `HTTPS_PROXY` in your own shell is the proxy) send every request
 through them. An `olo-pool` started from the tree, its demo too, tried
 to listen on both: here it failed ("Address already in use", in the log
-of every picture's Token Pool), and on a computer with no pool running
+of every picture's Token Manager), and on a computer with no pool running
 it would have been the pool. Fenced since 2026-11-26 (HACKING, "Every
 session gets its own…"). Look for it with `ss -ltnp` before and after a
 test of anything that listens, and read a test program's log for what
@@ -1312,7 +1312,7 @@ restart it.
 
 ### A pool is asked over its socket; a host's is its own, and this host's is other agents' (2026-12-01)
 
-Each computer's Token Pool is its own now. To ask one something without
+Each computer's Token Manager is its own now. To ask one something without
 its window: a line of JSON on its control socket (`host::Ask`, HACKING,
 "A pool of its own on a Rex host"). A desktop's app listens on
 `~/.local/state/olo/pool.sock`, a host's program on `pool-host.sock`
@@ -1327,14 +1327,14 @@ This host's live pool (`olo-pool.service`, the ShiftUp agents' requests
 go through it) is the program a desktop put there. Nothing here replaces
 it: `tools/dev/host-upgrade` doesn't touch the pool, and a release
 doesn't either. It is updated from the person's desktop (Olo Rex Client,
-the Host window's Token Pool row or the pool's own Service tab: Update),
+the Host window's Token Manager row or the pool's own Service tab: Update),
 which hands over to the new program with nothing cut. Until then it
 speaks version 2, and a newer Rex says "Update available".
 
 ### A host's pool tried whole, over SSH, without a host: `try.py pool` (2026-12-01)
 
 `tools/dev/rex-slow/try.py pool` (after `jato build -p olo-pool -p
-olo-rex`; a minute) puts a Token Pool on the rig's far host from Rex's
+olo-rex`; a minute) puts a Token Manager on the rig's far host from Rex's
 Host window, hands over to a copy of it, opens its window, turns it off
 and on, syncs a made-up account from a test desktop pool of its own (a
 home, ports, a key file and clients' folders of its own, no client run)
@@ -2093,7 +2093,7 @@ Tracker never reaches it.
 
 ### `libc` lacks a syscall's number on one target, and a build that is allowed to fail says so only in a warning (2026-12-01)
 
-The Token Pool app carries `olo-pool-host` built for x86_64 and aarch64
+The Token Manager app carries `olo-pool-host` built for x86_64 and aarch64
 musl (`apps/pool/build.rs`), and builds without one that won't build,
 with a `cargo:warning`. `libc` has no `SYS_fchmodat2` for aarch64-musl,
 so the aarch64 one stopped building when `olo_xdg::file::chmod` began to
@@ -3592,7 +3592,7 @@ again by me): not from memory, each from the program itself.
   answer NONE"): asked the bare question with nothing to find, Claude
   Code was still at it when 75 s were up, one run in three.
 - **The asking shell's proxy is the asking agent's own.** A Claude
-  Code session here names the Token Pool's proxy (`HTTPS_PROXY`, with
+  Code session here names Token Manager's proxy (`HTTPS_PROXY`, with
   the pool's certificate in `NODE_EXTRA_CA_CERTS`); Codex started from
   it with a scratch config ends "workspace routing discovery failed",
   exit 1, and answers at once with no proxy named. The builder, an agy
@@ -3624,7 +3624,7 @@ again by me): not from memory, each from the program itself.
   its real files and settings: `screen-pane`'s `Screen::run` gives a
   program the screen's display and bus, and only an Electron app a
   config folder of its own. The QA agent's brief keeps it to looking
-  outside its own folder (Rex, the Token Pool, Passwords and accounts
+  outside its own folder (Rex, Token Manager, Passwords and accounts
   among what it never changes there).
 
 ### I ended the live agents service twice with a test script (2026-11-27, 05:34:57 and 05:35:07 UTC)
@@ -3972,7 +3972,7 @@ what is tried.
 
 ### The providers' sign-in flows, read from their own clients (2026-12-01)
 
-Token Pool signs an account in natively (`olo_token_pool::websignin`),
+Token Manager signs an account in natively (`olo_token_pool::websignin`),
 as each client does. What each sends was read from the client installed
 here, not from memory: start its `login` with `BROWSER` set to a script
 of your own that appends its argument to a file (the address it would
@@ -5220,11 +5220,12 @@ Pro 14" (M1 Pro, 2021: J314s)". What met an agent working on it:
 - **Claude's usage report answers 429 to a token read too often.** A
   handful of reads of `/api/oauth/usage` for one account within a few
   minutes (a capture, a check by hand, the pool's own) got "Rate limited"
-  for more than ten minutes after (2026-11-19). Token Pool reads each
+  for more than ten minutes after (2026-11-19). Token Manager reads each
   account every five minutes; anything read by hand on top of that
-  should be one read, then wait. The pool's state (`olo-pool --status
-  --json`, `synced`) says what it last read without asking again.
-- **Captures of the clients run them for real.** Token Pool's capture
+  should be one read, then wait. Token Manager's state (`olo-pool
+  --status --json`, `synced`) says what it last read without asking
+  again.
+- **Captures of the clients run them for real.** Token Manager's capture
   (crates/pool/src/capture.rs) runs the installed Claude Code and Codex
   with an account's access token in a sandbox in `~/.cache/olo/
   pool-capture/` (removed after; one a killed capture leaves is removed
@@ -6995,7 +6996,7 @@ their host's"):
   no polkit (`loginctl enable-linger` is refused).
 - **The far host of the rig is this computer**: anything put there
   that listens on a fixed port meets the person's own (their Token
-  Pool on 17891 and 17892). The rig's SSH server sets ports of the
+  Manager on 17891 and 17892). The rig's SSH server sets ports of the
   rig's own for a pool there (`OLO_POOL_PORT`, `OLO_POOL_PROXY_PORT`)
   and a provider that isn't there (`FAR_POOL_UPSTREAM`).
 - **UDP isn't TCP on the way to the test host**: a QUIC connection's
@@ -7152,7 +7153,7 @@ their host's"):
   (I did, once, to read where two of them ran from: it told nothing
   the logs hadn't).
 - **podman carries this session's proxy settings into a container**
-  (`HTTPS_PROXY`, set here for the Token Pool's proxy on 127.0.0.1,
+  (`HTTPS_PROXY`, set here for Token Manager's proxy on 127.0.0.1,
   which inside a container is the container): nothing in it reaches
   the network, and `dnf -q` says nothing of it. `podman run
   --http-proxy=false`.
@@ -7528,7 +7529,7 @@ above is of the days before). What met:
   nothing asked of the minder.
 - A Claude helper that isn't `--restricted` takes the person's
   `~/.claude/settings.json`, its `env` with it: that is how a Claude
-  child reaches the Token Pool (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`
+  child reaches Token Manager (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`
   there), with nothing passed by the launcher. The looks are
   `--restricted` and go by the CLI's own sign-in. The unfinished
   `pool_agy_env()` the Antigravity lead left in the working tree (the
@@ -7713,7 +7714,7 @@ above is of the days before). What met:
   nonexistent `unix:path=...`.
 - When testing `agy` in isolation, use `bwrap` with a scratch dir over
   `/run/user/<uid>`, real `~/.gemini` hidden, `--unshare-net` (or clear
-  `HTTPS_PROXY` so it does not inherit the live Token Pool proxy), and a
+  `HTTPS_PROXY` so it does not inherit the live Token Manager proxy), and a
   private `olo-bus` + `olo-secrets` (`OLO_SECRETS_SERVE=1`) keyring.
 - `jato build` populates `target/debug` with the binaries of that invocation:
   build every binary a `tsession` needs in one `jato build -p ...` command.
@@ -8325,7 +8326,7 @@ above is of the days before). What met:
   budget is tested by a test that is about the budget. The suite's own
   word on a busy machine ("the 300 s judgement doesn't count") is about
   its length, not its failures.
-- **This shell's `HTTPS_PROXY` is the host's Token Pool (127.0.0.1:17892),
+- **This shell's `HTTPS_PROXY` is the host's Token Manager (127.0.0.1:17892),
   and not everything gets through it (2026-12-05).** curl does; Zig's
   package fetcher got "400 Bad Request" for Ghostty's dependencies, and
   what it left half-made in `~/.cache/zig/tmp` then gave the next fetch
@@ -8547,7 +8548,7 @@ above is of the days before). What met:
   through the build slot. The three build scripts would otherwise start
   nested release builds for the two musl targets. `jato diag` can fall
   back to that same check. Run the Fedora Set Up tests with the ordinary
-  build environment so the app carries the daemon, Rex Link and Token Pool.
+  build environment so the app carries the daemon, Rex Link and Token Manager.
 - **Pictures of Set Up's own pages, on a machine (2026-12-09, ARMADA-HOST-9
   R).** The layout lint opens the wizard at its first page alone, and
   nothing in a test desktop presses through to Confirm, Working or Done
@@ -8856,7 +8857,7 @@ above is of the days before). What met:
   test that must leave the account's HOME as found answers "No, exit"
   (writes nothing) and doesn't test a Full Permissions agent at work
   there (`tools/dev/armada-live`'s `full-permissions`).
-- **This account's Claude Code reaches the Token Pool by its user
+- **This account's Claude Code reaches Token Manager by its user
   settings alone (2026-12-08).** The pool's switch writes three keys
   into `~/.claude/settings.json`'s `env` (crates/pool's `clients.rs`,
   `claude_env_in`): `HTTPS_PROXY` (`http://127.0.0.1:PORT`, 17894 on
@@ -8890,7 +8891,7 @@ above is of the days before). What met:
   inet_addr("127.0.0.1")}, 16) = -1 EINPROGRESS (…)`, and an AF_UNIX one
   carries its socket's path in quotes: a reader of the trace for files
   changed must skip `connect`, or a socket under HOME reads as a write.
-- **A Token Pool update can leave an old connection on the client's
+- **A Token Manager update can leave an old connection on the client's
   own sign-in (2026-12-12).** Earlier builds tunnelled a CONNECT that
   arrived before the successor opened its accounts. The successor
   inherits the listeners, so it cannot reroute an existing tunnel
@@ -9244,8 +9245,8 @@ above is of the days before). What met:
   state folder all the same, and a test waiting on the named path never
   sees it answer: give both the same path, `STATE/armadad.sock`, as the
   daemon-level tests do. A daemon whose state folder isn't the
-  account's default has no Token Pool and asks none (HACKING, "A daemon
-  that isn't the account's own has no Token Pool");
+  account's default has no Token Manager and asks none (HACKING, "A daemon
+  that isn't the account's own has no Token Manager");
   `OLO_ARMADA_POOL_SOCK` names one for it.
 - **Host piece lockstep and release stamping (2026-12-10, host-sync).**
   Release builds pass `OLO_RELEASE_TAG`, `OLO_RELEASE_VERSION` and
@@ -9260,7 +9261,7 @@ above is of the days before). What met:
   stopping/restarting the running pool) and Olo-marked Armada skills
   alongside `olo-rex-link`, `olo-armadad`, and Agent Screens. For
   remote hosts under `olo-agent-armada`, Set Up Again… installs the
-  new daemon, helper, Token Pool (when installed), and Agent Screens
+  new daemon, helper, Token Manager (when installed), and Agent Screens
   with `--tag X --no-chrome`, and the upgraded release daemon also
   catches up Skills and Agent Screens automatically on start (parking
   on inotify + condvar while any screen runs and completing when it

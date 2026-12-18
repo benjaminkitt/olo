@@ -34,7 +34,7 @@ pub struct Session {
 
 impl Session {
     /// Olo's own apps that sign in to hosts by themselves (Rex, the
-    /// Token Pool, which keeps its pool on a host in step with no
+    /// Token Manager, which keeps its pool on a host in step with no
     /// window and no terminal): one leave for them all, so the pool's
     /// sign-in counts as Rex's own does, whatever session of the
     /// kernel's each happens to be in. (No session of the kernel's has

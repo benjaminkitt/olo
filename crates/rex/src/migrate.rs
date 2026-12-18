@@ -296,7 +296,7 @@ impl Pane {
 /// What a move never copies, from the home's root (`/` anchors a pattern
 /// there): what the destination keeps as its own (its `authorized_keys`),
 /// Olo's and Rex's own per-host state (each host is given its own: the
-/// helper for its machine, Rex's server, the Token Pool's program and its
+/// helper for its machine, Rex's server, Token Manager's program and its
 /// vault, which moves by the pool's own hand-back, never copied), what
 /// is the move's own, and what can't move or is the machine's (sockets'
 /// folders, locks, editors' servers for one machine, containers' storage

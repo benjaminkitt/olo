@@ -221,7 +221,7 @@ fn follow_while(watch: &olo_kit::watch::Watch, following: &Mutex<bool>, wanted: 
 /// Whether `path` is to be followed for what's said in it. One that
 /// isn't there is waited for in the folder above it, and for those in
 /// the runtime folder itself (`runtime`) that is every program's state
-/// going by (Token Pool's meters, rewritten as requests come and go):
+/// going by (Token Manager's meters, rewritten as requests come and go):
 /// two wakeups for each write there, for nothing (130 in 20 s at rest:
 /// the investigation of 2026-11-29). So one of those is followed only
 /// where it's there already or what writes it runs (`writer`); those in

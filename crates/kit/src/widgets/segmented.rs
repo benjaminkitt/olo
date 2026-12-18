@@ -86,7 +86,7 @@ pub enum Mark {
     /// An open book: what is known, skills.
     Book,
     /// A jar with its lid on and coins in it: a store of something
-    /// counted (Token Pool's own icon, in lines).
+    /// counted (Token Manager's own icon, in lines).
     Jar,
     /// A cloud with an upward arrow rising into it: cloud backups on a Rex host.
     Backup,

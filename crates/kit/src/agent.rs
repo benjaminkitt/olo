@@ -570,10 +570,10 @@ mod tests {
         crate::words::set("de");
         let _listener = commands::listen(answer).unwrap();
         let pid = std::process::id();
-        assert_eq!(ask(pid, &MoveTo { surface: Some(42), ..Default::default() }), Moved::failed("Token Pool konnte dieses Fenster nicht finden."));
+        assert_eq!(ask(pid, &MoveTo { surface: Some(42), ..Default::default() }), Moved::failed("Token Manager konnte dieses Fenster nicht finden."));
         for (error, suffix) in [("  Permission denied.\n", " Permission denied."), ("  ", "")] {
             crate::on_upgrade_check(move |_| Err(std::io::Error::other(error)), || {});
-            assert_eq!(ask(pid, &MoveTo::default()), Moved::failed(format!("Token Pool konnte auf dem anderen Bildschirm nicht neu gestartet werden.{suffix}")));
+            assert_eq!(ask(pid, &MoveTo::default()), Moved::failed(format!("Token Manager konnte auf dem anderen Bildschirm nicht neu gestartet werden.{suffix}")));
         }
     }
 

@@ -126,7 +126,7 @@ and `pixman` in the guest to run an executable from Olo's workspace build.
 | olo-xdg `open::live::handlers`, `open::live::for_others`, `scope::tests::a_real_scope` | as is (a 3 s scope in the person's systemd, gone with it) | pass |
 | olo-screen `atspi::tests::live` | on an agent screen (`olo-screen run … /usr/bin/env OLO_ATSPI_PID=… TEST`), a GTK program on it | pass: GNOME Text Editor's tree, 30 nodes, 32 ms |
 
-## Keyrings, secrets, Token Pool, session
+## Keyrings, secrets, Token Manager, session
 
 | Test | How | 2026-11-08 |
 |---|---|---|

@@ -26,6 +26,8 @@
 
 use std::process::ExitCode;
 
+use olo_protocol::notifications::shown_sender;
+
 use crate::{server, store::Entry};
 
 pub fn usage() -> ExitCode {
@@ -222,8 +224,9 @@ fn archived_with<'a>(call: &mut impl FnMut(Call<'a>) -> zbus::Result<zbus::Messa
     let entries: Vec<Entry> = serde_json::from_value(v["archived"].clone()).unwrap_or_default();
     println!("{} cleared", entries.len());
     for e in entries.iter().rev() {
-        let why = e.why.map_or_else(|| "Cleared".to_owned(), |w| w.said(&e.app));
-        println!("{:>5}  {}  {}: {}  [{why} {}]", e.id, when(e.time), e.app, e.summary, when(e.archived));
+        let app = shown_sender(&e.app);
+        let why = e.why.map_or_else(|| "Cleared".to_owned(), |w| w.said(app));
+        println!("{:>5}  {}  {app}: {}  [{why} {}]", e.id, when(e.time), e.summary, when(e.archived));
         if !e.text.is_empty() {
             println!("       {}", e.text.replace('\n', "\n       "));
         }
@@ -257,7 +260,7 @@ fn list_with<'a>(call: &mut impl FnMut(Call<'a>) -> zbus::Result<zbus::Message>,
             .collect::<Vec<_>>()
             .join(", ");
         let actions: Vec<String> = e.actions.iter().map(|(k, l)| if l.is_empty() || l == k { k.clone() } else { format!("{k} ({l})") }).collect();
-        println!("{:>5}  {}  {}: {}{}", e.id, when(e.time), e.app, e.summary, if state.is_empty() { String::new() } else { format!("  [{state}]") });
+        println!("{:>5}  {}  {}: {}{}", e.id, when(e.time), shown_sender(&e.app), e.summary, if state.is_empty() { String::new() } else { format!("  [{state}]") });
         if !e.text.is_empty() {
             println!("       {}", e.text.replace('\n', "\n       "));
         }

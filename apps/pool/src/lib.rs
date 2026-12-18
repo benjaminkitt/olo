@@ -1,4 +1,4 @@
-//! Token Pool's window and what it shows, as a library: the app's own
+//! Token Manager's window and what it shows, as a library: the app's own
 //! window (`olo-pool`: this computer's pool) and Olo Rex Client's window
 //! of a host's pool are the same one ([`ui::PoolWindow`]), each acting on
 //! its pool its own way ([`ui::Act`]).
@@ -6,6 +6,9 @@
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
 
 pub mod aggregate;
 pub mod browser;

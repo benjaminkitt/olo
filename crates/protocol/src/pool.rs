@@ -1,4 +1,4 @@
-//! Token Pool's meters, for Deskbar's widgets and agents (Ben,
+//! Token Manager's meters, for Deskbar's widgets and agents (Ben,
 //! 2026-11-13: "deskbar widget support for showing token pool usage /
 //! quotas etc. i want to be able to have it show the aggregate
 //! availability for each provider x quota type and any other

@@ -233,9 +233,9 @@ Olo Agent Armada runs persistent trees of Claude Code, Codex, Antigravity, and P
 <td width="50%" align="center" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="website/assets/img/app-token-pool-dark-2x.webp">
-  <img src="website/assets/img/app-token-pool-light-2x.webp" alt="Token Pool">
+  <img src="website/assets/img/app-token-pool-light-2x.webp" alt="Token Manager">
 </picture><br>
-<sub><b>Token Pool</b>: Pool Claude Code, Codex, and Antigravity accounts behind a local proxy with live quota meters and automatic failover.</sub>
+<sub><b>Token Manager</b>: Share Claude Code and Codex subscriptions behind a local proxy with live quota meters and automatic failover.</sub>
 </td>
 </tr>
 </table>

@@ -610,7 +610,7 @@ fn bus_value(path: &Path) -> String {
 
 /// Where a separate sign-in's own programs are, in its directory: its
 /// launcher, and Antigravity's opener, first on agy's PATH, so the
-/// `xdg-open` agy opens its sign-in page with is Token Pool ([`opening`]).
+/// `xdg-open` agy opens its sign-in page with is Token Manager ([`opening`]).
 pub(crate) const OPENER_DIR: &str = "bin";
 
 /// The variable a separate Antigravity sign-in's opener finds the
@@ -640,7 +640,7 @@ pub(crate) fn sign_in_file(p: Provider, dir: &Path) -> (PathBuf, &'static str) {
 }
 
 /// The command that signs `p`'s client in, keeping it in `dir`, run in
-/// Terminal, where the person can follow it: Token Pool's own program as
+/// Terminal, where the person can follow it: Token Manager's own program as
 /// the sign-in's launcher (`bin/olo-pool-sign-in DIR`, `signin::run`),
 /// which reads what to run from `dir` (`prepare_sign_in`) and sets the
 /// client's environment itself (`signin::environment`), nothing of it in
@@ -652,7 +652,7 @@ pub fn sign_in_command(dir: &Path) -> Vec<String> {
 
 /// What `p`'s sign-in in `dir` needs there before it runs: `bin`, with its
 /// launcher (`bin/olo-pool-sign-in`) and, Antigravity's, its opener
-/// (`bin/xdg-open`), links to Token Pool's own program, which started by
+/// (`bin/xdg-open`), links to Token Manager's own program, which started by
 /// those names does `signin::run`'s and [`opening`]'s; the folder its
 /// client keeps the sign-in in, made, so it's watched from the start
 /// (`signin::wait`); and what the launcher runs (`signin::Spec`, the pool's
@@ -665,11 +665,11 @@ pub fn sign_in_command(dir: &Path) -> Vec<String> {
 /// would find it.
 pub fn prepare_sign_in(p: Provider, dir: &Path, proxy_port: u16) -> Result<(), String> {
     let _work = crate::ownership::admit(p)?;
-    let exe = std::env::current_exe().map_err(|e| format!("Couldn’t find Token Pool’s program: {e}"))?;
+    let exe = std::env::current_exe().map_err(|e| format!("Couldn’t find Token Manager’s program: {e}"))?;
     prepare_sign_in_with(p, dir, proxy_port, &exe, || crate::capture::on_path("agy"), &|k| std::env::var_os(k))
 }
 
-/// [`prepare_sign_in`], with Token Pool's program at `exe`, agy found by
+/// [`prepare_sign_in`], with Token Manager's program at `exe`, agy found by
 /// `agy` (asked for Antigravity's alone), and the person's environment as
 /// `own` says it.
 fn prepare_sign_in_with(p: Provider, dir: &Path, proxy_port: u16, exe: &Path, agy: impl FnOnce() -> Option<PathBuf>, own: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> Result<(), String> {
@@ -677,7 +677,7 @@ fn prepare_sign_in_with(p: Provider, dir: &Path, proxy_port: u16, exe: &Path, ag
     // (The pool serves Claude Code and Codex: there is no Antigravity
     // sign-in to begin.)
     if !p.is_served() {
-        return Err(format!("The Token Pool doesn’t serve {}.", p.client()));
+        return Err(format!("Token Manager doesn’t serve {}.", p.client()));
     }
     let agy = match p {
         Provider::Antigravity => Some(agy().ok_or("Antigravity’s agy isn’t installed here (on your PATH or in ~/.local/bin).")?),
@@ -725,7 +725,7 @@ pub fn begin_separate(p: Provider) -> Result<(PathBuf, Vec<String>), String> {
     }
 }
 
-/// What Token Pool started as a separate Antigravity sign-in's `xdg-open`
+/// What Token Manager started as a separate Antigravity sign-in's `xdg-open`
 /// does: puts the person's own `PERSON` back (a value, or None: unset),
 /// takes `OPENER_ENV` away, and opens `urls`.
 #[derive(Debug, PartialEq)]
@@ -734,14 +734,14 @@ pub struct Opening {
     pub urls: Vec<String>,
 }
 
-/// What Token Pool started as `xdg-open ARG…` (by agy, for its sign-in
+/// What Token Manager started as `xdg-open ARG…` (by agy, for its sign-in
 /// page) is to do. Only for a sign-in of its own (`carrier`, what
 /// `OPENER_ENV` holds, there and whole: of it, only `PERSON` is taken),
 /// and only web pages: anything else (a file, another scheme, an option)
 /// is refused, and nothing opened.
 pub fn opening(carrier: Option<&str>, args: &[String]) -> Result<Opening, String> {
-    let carrier = carrier.ok_or("only the page a sign-in in Token Pool asks for is opened")?;
-    let unread = || format!("{OPENER_ENV} isn’t what Token Pool gave");
+    let carrier = carrier.ok_or("only the page a sign-in in Token Manager asks for is opened")?;
+    let unread = || format!("{OPENER_ENV} isn’t what Token Manager gave");
     let given: Map<String, Value> = serde_json::from_str(carrier).map_err(|_| unread())?;
     let mut env = Vec::new();
     for k in PERSON {
@@ -821,7 +821,7 @@ pub fn read_separate(p: Provider, dir: &Path) -> Result<Found, Unread> {
     }
 }
 
-/// Whether `dir` is a separate sign-in's directory as Token Pool makes
+/// Whether `dir` is a separate sign-in's directory as Token Manager makes
 /// them ([`separate_dir`]): right under their folder, named so, a folder
 /// (not a link) of this user's that no one else may enter. Blocks (the
 /// disk): never on the window's thread.
@@ -844,7 +844,7 @@ pub fn is_separate_beneath(dir: &Path, base: &Path) -> bool {
 }
 
 /// Remove a separate sign-in's directory, once read (or given up): one
-/// Token Pool made ([`is_separate_dir`]) and no other, whatever it's
+/// Token Manager made ([`is_separate_dir`]) and no other, whatever it's
 /// named (Astra's review, 2026-11-28, #15: a path handed over from the copy
 /// before, named so, anywhere, was removed). Blocks.
 pub fn discard(dir: &Path) {
@@ -1324,7 +1324,7 @@ mod tests {
     #[test]
     fn claude_and_codex_sign_in_as_they_did() {
         // Told where to keep it, nothing else: their pages open as the
-        // person's (their home, their bus), with no opener of Token Pool's.
+        // person's (their home, their bus), with no opener of Token Manager's.
         let dir = Path::new("/run/user/1000/olo-pool-signin-cd34");
         let none = |_: &str| None;
         let claude = crate::signin::spec(Provider::Claude, None, 17892, &|_| panic!("asked for the person")).unwrap();
@@ -1354,7 +1354,7 @@ mod tests {
         // it.)
         let d = s.path().join("olo-pool-signin-ag");
         std::fs::create_dir(&d).unwrap();
-        assert_eq!(prepare_sign_in_with(Provider::Antigravity, &d, 17892, &exe, || Some(PathBuf::from(SAMS_AGY)), &none).unwrap_err(), "The Token Pool doesn’t serve Antigravity.");
+        assert_eq!(prepare_sign_in_with(Provider::Antigravity, &d, 17892, &exe, || Some(PathBuf::from(SAMS_AGY)), &none).unwrap_err(), "Token Manager doesn’t serve Antigravity.");
     }
 
     #[test]
@@ -1374,7 +1374,7 @@ mod tests {
         assert_eq!(std::fs::read_link(again.join("bin/xdg-open")).unwrap(), exe);
         // Removed with the directory, the program it names left alone.
         assert!(make_links(&dir, &exe, true).is_err(), "made twice");
-        // (Only one of Token Pool's own, where it makes them: never one
+        // (Only one of Token Manager's own, where it makes them: never one
         // named so elsewhere, Astra's review, #15.)
         discard(&dir);
         assert!(dir.exists(), "a folder named as a sign-in's, elsewhere, removed");
@@ -1384,7 +1384,7 @@ mod tests {
         assert!(dir.exists(), "removed beneath a folder it isn't in");
         discard_beneath(&dir, s.path());
         assert!(!dir.exists() && exe.exists());
-        // Token Pool's own program, from its process.
+        // Token Manager's own program, from its process.
         let mine = s.path().join("olo-pool-signin-mine");
         std::fs::create_dir(&mine).unwrap();
         make_links(&mine, &std::env::current_exe().unwrap(), true).unwrap();
@@ -1461,15 +1461,15 @@ mod tests {
             assert!(opening(Some(carrier), &[odd.to_owned()]).is_err(), "{odd:?} opened");
         }
         assert_eq!(shown("https:///s3cret.example/o?state=s3cret"), "a https: address");
-        // Only for a sign-in of Token Pool's, and only what it gives taken.
-        assert_eq!(opening(None, &[url.to_owned()]).unwrap_err(), "only the page a sign-in in Token Pool asks for is opened");
+        // Only for a sign-in of Token Manager's, and only what it gives taken.
+        assert_eq!(opening(None, &[url.to_owned()]).unwrap_err(), "only the page a sign-in in Token Manager asks for is opened");
         let all = |path: &str| {
             format!(r#"{{"PATH":{path},"HOME":null,"XDG_CONFIG_HOME":null,"XDG_DATA_HOME":null,"XDG_CACHE_HOME":null,"XDG_STATE_HOME":null,"DBUS_SESSION_BUS_ADDRESS":null,"BROWSER":null}}"#)
         };
         assert!(opening(Some(&all(r#""/usr/bin""#)), &[url.to_owned()]).is_ok());
         // (A NUL, which the environment can't hold: refused, not a panic.)
         for wrong in ["", "{", "[]", r#"{"PATH":"/usr/bin"}"#, &all("1"), &all(r#""/usr/bin\u0000x""#)] {
-            assert_eq!(opening(Some(wrong), &[url.to_owned()]).unwrap_err(), "OLO_POOL_OPENER_ENV isn’t what Token Pool gave", "{wrong}");
+            assert_eq!(opening(Some(wrong), &[url.to_owned()]).unwrap_err(), "OLO_POOL_OPENER_ENV isn’t what Token Manager gave", "{wrong}");
         }
         let more = carrier.replacen('{', r#"{"LD_PRELOAD":"/tmp/x.so","#, 1);
         let o = opening(Some(&more), &[url.to_owned()]).unwrap();

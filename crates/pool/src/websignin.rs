@@ -89,11 +89,11 @@ pub struct Words {
 impl Default for Words {
     fn default() -> Words {
         Words {
-            title: "Token Pool".into(),
+            title: "Token Manager".into(),
             done: "Signed in".into(),
-            close: "Token Pool has this sign-in now. You can close this tab.".into(),
+            close: "Token Manager has this sign-in now. You can close this tab.".into(),
             failed: "The sign-in wasn’t finished".into(),
-            earlier: "This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.".into(),
+            earlier: "This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.".into(),
         }
     }
 }
@@ -167,7 +167,7 @@ impl Flow {
                 );
                 Ok(Flow { _work: work, provider: p, listener, url, verifier, state, redirect, path: "/auth/callback" })
             }
-            Provider::Antigravity => Err(format!("The Token Pool doesn’t serve {}.", p.client())),
+            Provider::Antigravity => Err(format!("Token Manager doesn’t serve {}.", p.client())),
         }
     }
 
@@ -422,7 +422,7 @@ fn exchanged(p: Provider, up: &Upstreams, code: &upstream::Code<'_>) -> Result<F
                     org: None,
                 })
             }
-            Provider::Antigravity => Err(format!("The Token Pool doesn’t serve {}.", p.client())),
+            Provider::Antigravity => Err(format!("Token Manager doesn’t serve {}.", p.client())),
         }
     })
 }
@@ -477,7 +477,7 @@ impl ManualFlow {
                 );
                 Ok(ManualFlow { _work: work, provider: p, url, verifier, state, redirect })
             }
-            Provider::Antigravity => Err(format!("The Token Pool doesn’t serve {}.", p.client())),
+            Provider::Antigravity => Err(format!("Token Manager doesn’t serve {}.", p.client())),
         }
     }
 

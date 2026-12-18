@@ -106,7 +106,7 @@ pub const APPS: &[(&str, &str)] = &[
     ("olo.activity", "Activity Monitor"),
     ("olo.disk-usage", "Disk Usage"),
     ("olo.drive-setup", "Drive Setup"),
-    ("olo.pool", "Token Pool"),
+    ("olo.pool", "Token Manager"),
     ("olo.armada", "Olo Agent Armada"),
     ("olo.screen", "Agent Screens"),
     ("olo.notifications", "Notifications"),
@@ -195,7 +195,7 @@ pub const APP_KEYS: &[AppKey] = &[
     // its keys have no Control of their own).
     k("app.sidebar", None, "sidebar", "Hide or show the sidebar", &["Alt+Cmd+S"], &["Ctrl+Alt+S"], &["Alt+Cmd+S"]),
     // What several apps do under one name (kache, Calendar, Weather;
-    // Token Pool's is its own, "Read Quota Now"; StyledEdit's Print).
+    // Token Manager's is its own, "Read Quota Now"; StyledEdit's Print).
     k("app.refresh", None, "refresh", "Refresh", &["Cmd+R"], &["F5"], &["Alt+R"]),
     k("app.print", None, "print", "Print", &["Cmd+P"], &["Ctrl+P"], &["Alt+P"]),
     // The app's settings in Preferences: its first menu's first settings
@@ -619,7 +619,7 @@ pub const APP_KEYS: &[AppKey] = &[
     k("armada.host-connect", Some("olo.armada"), "host.connect", "Connect", &["Cmd+D T"], &["Ctrl+Shift+D T"], &["Alt+D T"]),
     k("armada.host-setup", Some("olo.armada"), "host.setup", "Set Up New Host", &["Cmd+D N"], &["Ctrl+Shift+D N"], &["Alt+D N"]),
     k("armada.host-update", Some("olo.armada"), "host.update", "Set Up This Host Again", &["Cmd+D B"], &["Ctrl+Shift+D B"], &["Alt+D B"]),
-    k("armada.pool-manage", Some("olo.armada"), "pool.manage", "Manage Token Pool", &["Cmd+D P"], &["Ctrl+Shift+D P"], &["Alt+D P"]),
+    k("armada.pool-manage", Some("olo.armada"), "pool.manage", "Open Token Manager", &["Cmd+D P"], &["Ctrl+Shift+D P"], &["Alt+D P"]),
     k("armada.vault-add", Some("olo.armada"), "vault.add", "Add to the Vault", &["Alt+Cmd+U A"], &["Ctrl+Alt+U A"], &["Alt+Cmd+U A"]),
     k("armada.vault-import", Some("olo.armada"), "vault.import", "Import from Passwords", &["Alt+Cmd+U I"], &["Ctrl+Alt+U I"], &["Alt+Cmd+U I"]),
     k("armada.project-rename", Some("olo.armada"), "project.rename", "Rename Project", &["Cmd+D Y"], &["Ctrl+Shift+D Y"], &["Alt+D Y"]),

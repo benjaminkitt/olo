@@ -35,9 +35,9 @@ they should be tested live with claude/codex/agy".
 What it holds to:
 - Its own daemon, built from the tree (a dev build, in the host's `build` slot), with its
   state, socket and runtime folder in the run's folder: never this host's daemon, its
-  socket or its state. It has no Token Pool and asks none (a daemon whose state folder
+  socket or its state. It has no Token Manager and asks none (a daemon whose state folder
   isn't the account's own never reaches the account's pool: HACKING, "A daemon that isn't
-  the account's own has no Token Pool"), and the tool calls neither `oa pool` nor `oa
+  the account's own has no Token Manager"), and the tool calls neither `oa pool` nor `oa
   provider`. The pool's road for the cases' Claude Code is the account's settings, below,
   given in each case's manifest: the tool's, not the daemon's.
 - The real programs as installed, signed in as the account is, in place: the account's
@@ -52,7 +52,7 @@ What it holds to:
   written, are given to each case's Claude Code in its own environment, and nothing else
   of those settings: it is still started with `--setting-sources project,local`, so the
   account's hooks, default permission mode, plugins and connectors stay out of the
-  cases. The run's first lines say which way it goes ("through the Token Pool", or
+  cases. The run's first lines say which way it goes ("through Token Manager", or
   "direct: this host's pool is off for it", where those settings name no proxy of the
   pool's). Its daemon's trace has each connection the run's processes begin (`connect`):
   a Claude Code case that went through the pool says so in its record, with its
@@ -244,11 +244,11 @@ class ClaudeWay:
             self.said = "Claude Code: direct: this host's pool is off for it (the proxy the account's Claude Code settings name isn't the pool's, and isn't given to the cases)"
             return
         self.port = int(m.group(1))
-        self.said = f"Claude Code: through the Token Pool, as this account's own Claude Code goes (its proxy, 127.0.0.1:{self.port}, and its certificate, from the account's Claude Code settings; nothing else of them)"
+        self.said = f"Claude Code: through Token Manager, as this account's own Claude Code goes (its proxy, 127.0.0.1:{self.port}, and its certificate, from the account's Claude Code settings; nothing else of them)"
         if not isinstance(cert, str) or not POOL_CERT.fullmatch(cert) or not os.path.isfile(cert):
-            self.cant = "the Token Pool's certificate isn't where the account's Claude Code settings say"
+            self.cant = "Token Manager's certificate isn't where the account's Claude Code settings say"
         elif not listening(self.port):
-            self.cant = f"the Token Pool's proxy (127.0.0.1:{self.port}) isn't listening"
+            self.cant = f"Token Manager's proxy (127.0.0.1:{self.port}) isn't listening"
         if self.cant:
             self.said += f", but {self.cant}: its cases could not run"
             return
@@ -426,7 +426,7 @@ PROBES = set()
 def case(*harnesses, probe=False, asks_model=True, makes_lead=False):
     """A live case, for these harnesses; `probe`: run only when named. `asks_model=False`:
     its Claude Code's model is never asked (a bare one, not signed in), so in a run through
-    the Token Pool it passes with no connection to the pool's proxy, and one is said, never
+    Token Manager it passes with no connection to the pool's proxy, and one is said, never
     failed (`judge_way`). `makes_lead`: it adds a lead to the run's project (`--role lead`),
     which has one (`one_lead`): a lead an earlier case made that couldn't be removed makes
     it NOT-TRIED (`run_jobs`). Said where the case is declared, from its own code: nothing
@@ -810,7 +810,7 @@ class Run:
         return out
 
     def pool_ports(self):
-        """The Token Pool's ports: its own, and its proxy's where the account's Claude Code
+        """Token Manager's ports: its own, and its proxy's where the account's Claude Code
         goes through it."""
         way = self.claude_way
         return set(POOL_PORTS) | ({way.port} if way and way.port else set())
@@ -838,7 +838,7 @@ class Run:
         return out
 
     def sniff_pool(self):
-        """Any connection of the run's processes to the Token Pool's ports, kept."""
+        """Any connection of the run's processes to Token Manager's ports, kept."""
         ports = self.pool_ports()
         pids = self.descendants()
         with open(self.dir / "pids", "a") as f:
@@ -1339,7 +1339,7 @@ class Case:
             if warning_skipped:
                 self.besides.append(SKIPPED_SAID)
         folder = self.folder(where)
-        # (Claude Code through the Token Pool, as the account's own goes: the pool's three
+        # (Claude Code through Token Manager, as the account's own goes: the pool's three
         # settings in its environment, `ClaudeWay`; its updater off, `NO_UPDATER`, so its
         # road is the manifest's, the pool or none; the case's own variables over them.)
         way = self.run.claude_way
@@ -1859,7 +1859,7 @@ def folder_settled(c, h, question=None, within=75):
 
 def through_the_pool(c):
     if c.run.claude_way is None or c.run.claude_way.port is None:
-        raise NotTried("its Claude Code goes direct here: these proofs go through this host's Token Pool alone")
+        raise NotTried("its Claude Code goes direct here: these proofs go through this host's Token Manager alone")
 
 
 def ran(path):
@@ -7744,7 +7744,7 @@ def tally(name, results, skipped, ends):
 def judge_way(run, harness, verdict, said, talk, connects, asks_model=True):
     """A case's verdict and words with which way it went: its processes' connections to the
     pool's ports (`talk`, seen; `connects`, begun, by its trace). A Claude Code case of a
-    run that goes through the Token Pool must have some to its proxy, said in its record;
+    run that goes through Token Manager must have some to its proxy, said in its record;
     one that has none, where it passed, fails, and is said so where it didn't. One whose
     model is never asked (`asks_model`, its case's word) needs none: its verdict stands and
     is said so, and its connections to the proxy are said, never failed. A program its
@@ -7755,19 +7755,19 @@ def judge_way(run, harness, verdict, said, talk, connects, asks_model=True):
     proxy = way.port if harness == "claude" and way and way.env else None
     wrong = sorted({(pid, port) for pid, port in list(talk) + list(connects) if port in run.pool_ports() and port != proxy})
     if wrong:
-        return "FAIL", f"went through the Token Pool: {wrong}; {said}"
+        return "FAIL", f"went through Token Manager: {wrong}; {said}"
     if proxy is None:
         return verdict, said
     mine = [pid for pid, port in connects if port == proxy]
     if not asks_model:
         if not mine:
-            return verdict, f"{said} (its model is never asked: no connection to the Token Pool's proxy, as it should be)"
+            return verdict, f"{said} (its model is never asked: no connection to Token Manager's proxy, as it should be)"
         n, by = len(mine), len(set(mine))
-        return verdict, f"{said} (its model is never asked, its case says; {n} connection{'s' * (n != 1)} to the Token Pool's proxy, 127.0.0.1:{proxy}, by {by} of its processes: said, never failed, as a program it runs goes through it too)"
+        return verdict, f"{said} (its model is never asked, its case says; {n} connection{'s' * (n != 1)} to Token Manager's proxy, 127.0.0.1:{proxy}, by {by} of its processes: said, never failed, as a program it runs goes through it too)"
     if mine:
         n, by = len(mine), len(set(mine))
-        return verdict, f"{said} (through the Token Pool: {n} connection{'s' * (n != 1)} to its proxy, 127.0.0.1:{proxy}, by {by} of its process{'es' * (by != 1)})"
-    not_so = f"it did not go through the Token Pool, as this run said it would: no connection of its to 127.0.0.1:{proxy} in its trace"
+        return verdict, f"{said} (through Token Manager: {n} connection{'s' * (n != 1)} to its proxy, 127.0.0.1:{proxy}, by {by} of its process{'es' * (by != 1)})"
+    not_so = f"it did not go through Token Manager, as this run said it would: no connection of its to 127.0.0.1:{proxy} in its trace"
     return ("FAIL", f"{not_so}; {said}") if verdict == "PASS" else (verdict, f"{said}; and {not_so}")
 
 
@@ -7776,7 +7776,7 @@ def run_jobs(run, jobs, several, make_case=None):
     its agents' handles and folders), each in its turn on `run`'s daemon: each
     one's verdict (`results`), the harnesses that couldn't be run here and why, and its
     tracer's ends. A harness that couldn't be run (`CouldNotRun`: not signed in, out of
-    quota, the Token Pool's proxy not there where the run goes through it) has its later
+    quota, Token Manager's proxy not there where the run goes through it) has its later
     cases said as not run; a case that couldn't be tried (`NotTried`) is said alone, and
     the next case of its harness runs; a case's own error fails it alone. Each is judged
     by which way it went too (`judge_way`)."""
@@ -8125,7 +8125,7 @@ def self_test_ways(scratch):
         return ClaudeWay(f, listening=lambda port: listening)
 
     w = way({**pool, "OLO_LIVE_OTHER": "x"})
-    out.append((f"the pool's settings: given, the three alone ({w.said})", w.env == pool and w.port == 17894 and w.cant is None and "through the Token Pool" in w.said))
+    out.append((f"the pool's settings: given, the three alone ({w.said})", w.env == pool and w.port == 17894 and w.cant is None and "through Token Manager" in w.said))
     w = way(None)
     out.append((f"no proxy in the settings: direct ({w.said})", w.env == {} and w.port is None and "direct: this host's pool is off for it" in w.said))
     secret = "olo-live-s3cret"
@@ -8175,10 +8175,10 @@ def self_test_ways(scratch):
     got = judged(way(pool), {"through": [(401, 17894), (402, 17894)], "not-through": [], "claude-to-gateway": [(403, 17894), (403, 17891)], "codex-to-proxy": [(501, 17894)]})
     out.append((
         f"each case by the way it went: {got}",
-        got["through"][0] == "PASS" and "through the Token Pool: 2 connections to its proxy, 127.0.0.1:17894, by 2 of its processes" in got["through"][1]
-        and got["not-through"][0] == "FAIL" and "it did not go through the Token Pool, as this run said it would" in got["not-through"][1]
+        got["through"][0] == "PASS" and "through Token Manager: 2 connections to its proxy, 127.0.0.1:17894, by 2 of its processes" in got["through"][1]
+        and got["not-through"][0] == "FAIL" and "it did not go through Token Manager, as this run said it would" in got["not-through"][1]
         and got["claude-to-gateway"][0] == "FAIL" and "(403, 17891)" in got["claude-to-gateway"][1]
-        and got["codex-to-proxy"][0] == "FAIL" and "went through the Token Pool: [(501, 17894)]" in got["codex-to-proxy"][1],
+        and got["codex-to-proxy"][0] == "FAIL" and "went through Token Manager: [(501, 17894)]" in got["codex-to-proxy"][1],
     ))
     # A case that says its model is never asked (a bare Claude Code, `typed-at-empty-field`):
     # with no connection its verdict stands, said so; one to the pool's gateway fails it, as
@@ -8190,10 +8190,10 @@ def self_test_ways(scratch):
         {"unasked": [], "unasked-to-gateway": [(406, 17891)], "unasked-to-proxy": [(407, 17894)], "asked-beside-it": []},
         marked={"unasked", "unasked-to-gateway", "unasked-to-proxy"},
     )
-    out.append((f"its model never asked, no connection: its verdict stands, said so ({got['unasked']})", got["unasked"][0] == "PASS" and "its model is never asked: no connection to the Token Pool's proxy, as it should be" in got["unasked"][1]))
-    out.append((f"its model never asked, a connection to the pool's gateway: it fails, as any case does ({got['unasked-to-gateway']})", got["unasked-to-gateway"][0] == "FAIL" and "went through the Token Pool: [(406, 17891)]" in got["unasked-to-gateway"][1]))
-    out.append((f"its model never asked, a connection to the proxy: said, its verdict standing ({got['unasked-to-proxy']})", got["unasked-to-proxy"][0] == "PASS" and "1 connection to the Token Pool's proxy, 127.0.0.1:17894, by 1 of its processes: said, never failed" in got["unasked-to-proxy"][1]))
-    out.append((f"a case beside them not so marked, with no connection: it fails, as before ({got['asked-beside-it']})", got["asked-beside-it"][0] == "FAIL" and "it did not go through the Token Pool, as this run said it would" in got["asked-beside-it"][1]))
+    out.append((f"its model never asked, no connection: its verdict stands, said so ({got['unasked']})", got["unasked"][0] == "PASS" and "its model is never asked: no connection to Token Manager's proxy, as it should be" in got["unasked"][1]))
+    out.append((f"its model never asked, a connection to the pool's gateway: it fails, as any case does ({got['unasked-to-gateway']})", got["unasked-to-gateway"][0] == "FAIL" and "went through Token Manager: [(406, 17891)]" in got["unasked-to-gateway"][1]))
+    out.append((f"its model never asked, a connection to the proxy: said, its verdict standing ({got['unasked-to-proxy']})", got["unasked-to-proxy"][0] == "PASS" and "1 connection to Token Manager's proxy, 127.0.0.1:17894, by 1 of its processes: said, never failed" in got["unasked-to-proxy"][1]))
+    out.append((f"a case beside them not so marked, with no connection: it fails, as before ({got['asked-beside-it']})", got["asked-beside-it"][0] == "FAIL" and "it did not go through Token Manager, as this run said it would" in got["asked-beside-it"][1]))
     started = []
     got = judged(way(pool, listening=False), {"claude-first": [], "claude-then": [], "codex-after": []})
     out.append((f"its proxy not there: Claude Code's cases could not run, none started; another harness's ran ({got}; started {started})", got["claude-first"][0] == got["claude-then"][0] == "COULD-NOT-RUN" and got["codex-after"][0] == "PASS" and started == ["codex-after"]))

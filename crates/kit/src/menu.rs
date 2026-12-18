@@ -2071,7 +2071,7 @@ fn menu_disabled_text(p: &olo_theme::Palette, ground: olo_theme::Rgba) -> Hsla {
 /// the far line is a dimmer light, not a shade: next to the nearly black
 /// outline a darker line is no edge at all (1.2 to 1 against a dark
 /// panel), and a menu's right side and foot ran into what was under them
-/// (Opus 5.5 on Token Pool, 2026-11-25). The near lines own the corners.
+/// (Opus 5.5 on Token Manager, 2026-11-25). The near lines own the corners.
 fn paint_frame(g: &mut Painter, b: Bounds<Pixels>, p: &olo_theme::Palette, ground: olo_theme::Rgba) {
     style::fill_rect(g, b, style::c(ground));
     style::frame_rect(g, b, style::c(p.frame_focused[0]));

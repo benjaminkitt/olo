@@ -133,7 +133,7 @@ pub(crate) fn manifest_path() -> PathBuf {
     olo_xdg::config_dir().join("pool-clients.json")
 }
 
-/// Prior state of one shell rc file before Token Pool added its `agy` block.
+/// Prior state of one shell rc file before Token Manager added its `agy` block.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct AgyRcState {
     #[serde(default)]
@@ -251,7 +251,7 @@ pub enum Fault {
     NotText { line: usize, column: usize },
     CutOff { line: usize, column: usize },
     NotJson { line: usize, column: usize },
-    /// JSON, but not a record the Token Pool keeps.
+    /// JSON, but not a record Token Manager keeps.
     OtherShape { line: usize, column: usize },
 }
 
@@ -273,15 +273,15 @@ impl std::fmt::Display for Unread {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let path = self.path.display();
         match self.fault {
-            Fault::Io(std::io::ErrorKind::PermissionDenied) => write!(f, "The Token Pool can’t read its record of your clients’ settings, {path}: permission denied")?,
-            Fault::Io(std::io::ErrorKind::IsADirectory) => write!(f, "The Token Pool can’t read its record of your clients’ settings, {path}: it’s a folder")?,
-            Fault::Io(_) => write!(f, "The Token Pool can’t read its record of your clients’ settings, {path}")?,
-            Fault::NotText { line, column } => write!(f, "The Token Pool’s record of your clients’ settings, {path}, isn’t text at line {line} column {column}")?,
-            Fault::CutOff { line, column } => write!(f, "The Token Pool’s record of your clients’ settings, {path}, is cut off at line {line} column {column}")?,
-            Fault::NotJson { line, column } => write!(f, "The Token Pool’s record of your clients’ settings, {path}, isn’t JSON at line {line} column {column}")?,
-            Fault::OtherShape { line, column } => write!(f, "The Token Pool’s record of your clients’ settings, {path}, isn’t a record the Token Pool keeps, at line {line} column {column}")?,
+            Fault::Io(std::io::ErrorKind::PermissionDenied) => write!(f, "Token Manager can’t read its record of your clients’ settings, {path}: permission denied")?,
+            Fault::Io(std::io::ErrorKind::IsADirectory) => write!(f, "Token Manager can’t read its record of your clients’ settings, {path}: it’s a folder")?,
+            Fault::Io(_) => write!(f, "Token Manager can’t read its record of your clients’ settings, {path}")?,
+            Fault::NotText { line, column } => write!(f, "Token Manager’s record of your clients’ settings, {path}, isn’t text at line {line} column {column}")?,
+            Fault::CutOff { line, column } => write!(f, "Token Manager’s record of your clients’ settings, {path}, is cut off at line {line} column {column}")?,
+            Fault::NotJson { line, column } => write!(f, "Token Manager’s record of your clients’ settings, {path}, isn’t JSON at line {line} column {column}")?,
+            Fault::OtherShape { line, column } => write!(f, "Token Manager’s record of your clients’ settings, {path}, isn’t a record Token Manager keeps, at line {line} column {column}")?,
         }
-        f.write_str(". Until it can be read, the pool changes no client’s settings and puts none back: mend it, or set it aside in the Token Pool window.")
+        f.write_str(". Until it can be read, Token Manager changes no client’s settings and puts none back: mend it, or set it aside in Token Manager.")
     }
 }
 
@@ -333,7 +333,7 @@ pub fn record() -> Option<Unread> {
 /// starts a new one. One that reads again by now is left where it is
 /// (None). What the pool set in the clients' settings stays; what it
 /// replaced there can then be put back only by hand (HACKING, "Token
-/// Pool"). Blocks on the disk.
+/// Manager"). Blocks on the disk.
 pub fn set_record_aside() -> Result<Option<PathBuf>, String> {
     set_record_aside_in(&Paths::from_env())
 }
@@ -420,7 +420,7 @@ fn resolve_write_target(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// Refuse to overwrite a symlink, non-regular file, or pre-existing unmanaged
-/// file for files exclusively owned by Token Pool (`pool-agy.env`, `pool-agy.sh`,
+/// file for files exclusively owned by Token Manager (`pool-agy.env`, `pool-agy.sh`,
 /// `olo-pool-agy.fish`).
 fn check_managed_file(path: &Path, is_managed: impl FnOnce(&str) -> bool) -> Result<(), String> {
     match std::fs::symlink_metadata(path) {
@@ -429,7 +429,7 @@ fn check_managed_file(path: &Path, is_managed: impl FnOnce(&str) -> bool) -> Res
         Ok(_) => {
             let existing = std::fs::read_to_string(path).map_err(|e| format!("Couldn’t read {}: {e}", path.display()))?;
             if !is_managed(&existing) {
-                return Err(format!("{} already exists and isn’t managed by Olo Token Pool; move it aside and try again.", path.display()));
+                return Err(format!("{} already exists and isn’t managed by Olo Token Manager; move it aside and try again.", path.display()));
             }
             Ok(())
         }
@@ -610,7 +610,7 @@ pub fn set(provider: Provider, on: bool, port: u16) -> Result<(), String> {
     // (The pool serves Claude Code and Codex: an Antigravity client is put
     // back by the retirement, never pointed again.)
     if !provider.is_served() {
-        return Err(format!("The Token Pool doesn’t serve {}.", provider.client()));
+        return Err(format!("Token Manager doesn’t serve {}.", provider.client()));
     }
     set_in(&Paths::from_env(), provider, on, port)
 }
@@ -723,7 +723,7 @@ fn migrate_in(paths: &Paths, port: u16) {
     for p in Provider::SERVED {
         if the_old_way_in(paths, p) && !through_proxy_in(paths, p, port) {
             match set_in(paths, p, true, port) {
-                Ok(()) => tracing::info!("pool: {} goes through the pool’s proxy now", p.client()),
+                Ok(()) => tracing::info!("pool: {} goes through Token Manager’s proxy now", p.client()),
                 Err(e) => tracing::warn!("pool: moving {} to the proxy: {e}", p.client()),
             }
         }
@@ -1497,6 +1497,13 @@ mod tests {
         // files (one it makes), its helpers, its fish file.
         set_in(&p, Provider::Antigravity, true, 4100).unwrap();
         assert!(p.agy_env_path().exists() && p.agy_sh_path().exists() && p.agy_fish_path().exists());
+        // Restore the exact first line from v2026.12.17. The reader compares the whole
+        // helper, so even a change to this comment would strand the old files.
+        for path in [p.agy_sh_path(), p.agy_fish_path()] {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let (_, body) = text.split_once('\n').unwrap();
+            std::fs::write(path, format!("# Managed by Olo Token Pool \u{2014} routes only `agy` through the pool proxy.\n{body}")).unwrap();
+        }
         assert!(std::fs::read_to_string(p.home.join(".zshrc")).unwrap().contains(AGY_BEGIN));
         let at = std::fs::metadata(p.manifest_path()).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1619,7 +1626,7 @@ mod tests {
             ("not-text", Some(not_text), "isn’t text at line 1 column 2"),
             ("cut", Some(cut), "is cut off at line"),
             ("not-json", Some(not_json), "isn’t JSON at line"),
-            ("other-shape", Some(other), "isn’t a record the Token Pool keeps, at line 1 column"),
+            ("other-shape", Some(other), "isn’t a record Token Manager keeps, at line 1 column"),
             ("folder", None, "it’s a folder"),
         ];
         for (name, bytes, why) in cases {
@@ -1645,7 +1652,7 @@ mod tests {
             refused("off", set_in(&p, Provider::Codex, false, 4100));
             refused("put back", put_back_in(&p, Provider::Claude));
             refused("put back", put_back_in(&p, Provider::Codex));
-            refused("the pool off", set_off_in(&p, true));
+            refused("Token Manager off", set_off_in(&p, true));
             refused("the retirement", retire_agy_in(&p).map(|_| ()));
             migrate_in(&p, 4200);
             assert!(files(&p) == before, "{name}: the migration changed nothing");

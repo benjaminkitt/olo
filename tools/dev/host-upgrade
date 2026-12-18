@@ -59,7 +59,7 @@ What it does, each as the desktop's own install does it
    of a page; it says which run, and is done at the next upgrade that
    finds none (`--under-screens`: all the same).
 
-5. Token Pool, where this host has it (~/.local/share/olo/pool/olo-pool-host):
+5. Token Manager, where this host has it (~/.local/share/olo/pool/olo-pool-host):
    brought to this release's carried build (`olo-pool-host-ID`) and handed
    over in place (`{"do":"upgrade"}`) so running requests finish without
    interruption and all accounts and sign-ins stay intact. If handover is
@@ -680,7 +680,7 @@ def atomic_symlink(target, link_path):
 
 
 def upgrade_pool(work, machine, dry):
-    """Upgrade an already-installed Token Pool in ~/.local/share/olo/pool using safe
+    """Upgrade an already-installed Token Manager in ~/.local/share/olo/pool using safe
     in-place handover (`{"do":"upgrade"}`). Never stops or restarts a running pool on
     handover error or deferral, and leaves accounts/sign-ins/settings untouched."""
     pool_link = os.path.join(POOL_DIR, "olo-pool-host")
@@ -706,26 +706,26 @@ def upgrade_pool(work, machine, dry):
         except OSError:
             pass
     if dry:
-        return f"Token Pool ({prev or 'current'} to {prog_name})"
+        return f"Token Manager ({prev or 'current'} to {prog_name})"
     put(prog_path, mine, 0o755, False)
     chk = subprocess.run([prog_path, "--version"], capture_output=True, text=True, timeout=15)
     if chk.returncode != 0:
-        fail(f"the Token Pool binary put there does not run ({(chk.stderr or chk.stdout).strip()})")
+        fail(f"The Token Manager binary put there does not run ({(chk.stderr or chk.stdout).strip()})")
     status_chk = subprocess.run([pool_link, "ctl"], input='{"do":"status"}\n', capture_output=True, text=True, timeout=15)
     was_running = status_chk.returncode == 0
     atomic_symlink(prog_name, pool_link)
     if not was_running:
-        return f"Token Pool ({prog_name}; service was stopped)"
+        return f"Token Manager ({prog_name}; service was stopped)"
     up = subprocess.run([pool_link, "ctl"], input='{"do":"upgrade"}\n', capture_output=True, text=True, timeout=60)
     combined = (up.stdout or "") + (up.stderr or "")
     if '"upgrading"' not in combined:
         if prev:
             atomic_symlink(prev, pool_link)
         if '"deferred"' in combined:
-            print("host-upgrade: Token Pool left running (a reset credit claim is under way; try again in a minute)")
+            print("host-upgrade: Token Manager left running (a reset credit claim is under way; try again in a minute)")
             return None
         why = combined.strip().splitlines()[-1] if combined.strip() else f"exit {up.returncode}"
-        print(f"host-upgrade: Token Pool could not hand over (left running at {prev or 'previous'}): {why}")
+        print(f"host-upgrade: Token Manager could not hand over (left running at {prev or 'previous'}): {why}")
         return None
     # Wait up to 10 s for the successor to bind pool-host.sock and answer status.
     answered = False
@@ -736,8 +736,8 @@ def upgrade_pool(work, machine, dry):
             break
         time.sleep(0.25)
     if not answered:
-        fail(f"Token Pool accepted upgrade to {prog_name}, but the new pool did not answer status within the 10 s guard")
-    return f"Token Pool ({prev or 'previous'} to {prog_name}, handed over in place)"
+        fail(f"Token Manager accepted upgrade to {prog_name}, but the new service did not answer status within the 10 s guard")
+    return f"Token Manager ({prev or 'previous'} to {prog_name}, handed over in place)"
 
 
 def upgrade_armada_skills(src, dry):
@@ -958,7 +958,7 @@ def main():
                 fail(f"Olo for this host's screens wasn't brought up to date ({why})")
             if said["changed"] or version() != was:
                 did.append(f"Olo for this host's screens ({was} to {version()}: {said['changed']} programs written)")
-    # 5. Token Pool, where this host has it (safe in-place handover).
+    # 5. Token Manager, where this host has it (safe in-place handover).
     pool_did = upgrade_pool(work, machine, False)
     if pool_did:
         did.append(pool_did)

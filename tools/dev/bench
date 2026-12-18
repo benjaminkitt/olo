@@ -61,7 +61,7 @@ slowest frame, but not failed. Exits 1 if anything failed.
 Only looks at Preferences (its panels reach the real system: no typing,
 only its sidebar and tabs are clicked), never presses Return in a menu,
 and leaves out what needs the real system or other sessions (the lock
-screen, the polkit agent, DriveSetup, Agent Screens, Token Pool, Smart
+screen, the polkit agent, DriveSetup, Agent Screens, Token Manager, Smart
 Tile, Chrome).
 """
 import importlib.machinery, json, os, random, socket, statistics, subprocess, sys, time

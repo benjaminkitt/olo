@@ -3,7 +3,7 @@
 root, one a line) is in something the layout lint builds: the packages
 `cargo ui-lint` tests and every workspace package they depend on, as
 cargo says (so nobody keeps a list). Exits 0 if so, 1 if not: a commit of
-an app the lint doesn't build (Token Pool, a daemon) isn't held up for
+an app the lint doesn't build (Token Manager, a daemon) isn't held up for
 it. Anything that isn't in a package (Cargo.lock, .cargo/) counts.
 
   git diff --cached --name-only | tools/hooks/lint-covers

@@ -25,7 +25,7 @@ olo-kit.workspace = true
 olo-kit-base.workspace = true
 olo-net.workspace = true
 olo-protocol.workspace = true
-# (A far host's Token Pool: its window is the Token Pool app's own, and
+# (A far host's Token Manager: its window is the Token Manager app's own, and
 # its program for hosts is carried with it; asked over its control socket.)
 olo-pool.workspace = true
 olo-token-pool.workspace = true

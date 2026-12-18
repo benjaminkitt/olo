@@ -52,7 +52,7 @@ pub enum Carry {
 
 /// The key to Passwords' vault (`passwords.vault`).
 pub const PASSWORDS_KEY: Kept = Kept { label: "Olo Passwords", attributes: &[("application", "tabula-passwords"), ("purpose", "vault-key")], what: "Passwords", carry: Carry::Anywhere };
-/// The key to the Token Pool's store (`pool.vault`).
+/// The key to Token Manager's store (`pool.vault`).
 pub const POOL_KEY: Kept = Kept { label: "Olo Token Pool", attributes: &[("application", "tabula-pool"), ("purpose", "pool-key")], what: "Token Pool", carry: Carry::Anywhere };
 /// The GitHub token Integrations keeps (`github`).
 pub const GITHUB: Kept = Kept { label: "GitHub (Olo)", attributes: &[("application", "olo"), ("service", "github.com")], what: "GitHub", carry: Carry::Anywhere };
@@ -138,7 +138,7 @@ const PQ_SESSION_DOMAIN: &[u8] = b"olo-secret-service-mlkem1024-v1";
 
 /// A Secret Service session, closed when it goes: one left open stays the
 /// service's until this process leaves the bus, which for a program that
-/// runs all day (Token Pool) was each lookup's session kept to the end of
+/// runs all day (Token Manager) was each lookup's session kept to the end of
 /// the desktop's session (Astra's review, 2026-11-28).
 struct Opened<'a> {
     conn: &'a Connection,
@@ -459,7 +459,7 @@ pub fn lookup_login(attributes: &[(&str, &str)], max: usize) -> Login {
 
 /// What [`lookup_login`] found, and whether the keyring was opened as it
 /// looked: its own prompt answered (the password given), so what else is
-/// kept there (the Token Pool's key) can be read now, whether or not this
+/// kept there (Token Manager's key) can be read now, whether or not this
 /// was there (Astra's review, 2026-11-28, #21: with nothing found, that
 /// went unsaid, and the pool's accounts waited for their next try).
 pub struct Login {

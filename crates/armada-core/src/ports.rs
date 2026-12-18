@@ -162,7 +162,7 @@ impl ArmadaEngine {
         };
         if !remove {
             if guarded(f.port, &apps) {
-                return Err(refuse("Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use."));
+                return Err(refuse("Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use."));
             }
             if rows.iter().any(|r| r.tree_id == tree && r.port == f.port && r.person == f.person && r.id != f.id) {
                 return Err(refuse("This project already forwards that port to that person."));

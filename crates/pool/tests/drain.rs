@@ -96,7 +96,7 @@ async fn ask(c: &reqwest::Client) -> Result<String, String> {
     r.text().await.map_err(|e| e.to_string())
 }
 
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upgrade_finishes_what_is_under_way_and_hands_the_rest_over() {
     let _env = ENV.lock().unwrap();
@@ -167,7 +167,7 @@ async fn an_upgrade_finishes_what_is_under_way_and_hands_the_rest_over() {
 /// turned off, which the proxy tunnelled to the provider's own host, and the
 /// next request went out on that, to the real api.anthropic.com, answered
 /// 401). `OLO_POOL_NO_TUNNEL` refuses any tunnel here.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_turned_off_passes_through_from_its_next_request() {
     use http_body_util::BodyExt as _;
@@ -233,7 +233,7 @@ async fn a_client_turned_off_passes_through_from_its_next_request() {
     .expect("the exchange through the proxy hung");
 }
 
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upgrade_that_never_comes_takes_connections_again() {
     // (The proxy reads the variables as it answers: never while another
@@ -263,7 +263,7 @@ async fn an_upgrade_that_never_comes_takes_connections_again() {
 /// Handed over to a new copy (`ui::hand_over`): the request under way
 /// finishes whole in the old copy, while one that comes meanwhile is
 /// answered by the new copy at once, long before the old has finished.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_copy_answers_at_once_while_the_old_finishes() {
     let _env = ENV.lock().unwrap();
@@ -332,7 +332,7 @@ async fn a_new_copy_answers_at_once_while_the_old_finishes() {
 /// due for both: renewed once, under the store's lock, the second reading
 /// the first's renewal; the provider rotates refresh tokens and refuses
 /// one used twice, as Claude's does, so renewing twice would sign it out.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn two_copies_renew_a_sign_in_once() {
     let _env = ENV.lock().unwrap();
@@ -408,7 +408,7 @@ async fn two_copies_renew_a_sign_in_once() {
 /// account (under the store's lock already) keeps another account's
 /// sign-in the old copy renewed meanwhile: never the spent one written
 /// back over it (Neon's third review, 2026-11-29, #4).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_renewals_save_keeps_another_copys_renewal() {
     let _env = ENV.lock().unwrap();
@@ -454,7 +454,7 @@ async fn a_renewals_save_keeps_another_copys_renewal() {
 
 /// A copy from before the pipe names its pid: still known as one at work
 /// while that process lives (the time it may take to finish at most).
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[test]
 fn a_predecessor_from_before_the_pipe_is_known_by_its_pid() {
     let _env = ENV.lock().unwrap();
@@ -479,7 +479,7 @@ fn a_predecessor_from_before_the_pipe_is_known_by_its_pid() {
 /// later): a renewal held the store's file lock and then wanted the
 /// store itself, while a save or another request held the store and
 /// waited for the file lock.
-#[ignore = "live: the Token Pool, real processes and sockets"]
+#[ignore = "live: Token Manager, real processes and sockets"]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn renewals_and_saves_while_two_copies_overlap_dont_lock_each_other_out() {
     let _env = ENV.lock().unwrap();

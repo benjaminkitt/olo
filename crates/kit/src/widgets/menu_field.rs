@@ -21,7 +21,7 @@
 //! fit), and its menu opens under it with what none chosen means first,
 //! then each choice checked or not; choosing one turns it on or off, and
 //! the menu stays open for the next. One row however many there are, as
-//! long as they come (a Token Pool's quotas: Ben, 2026-11-13, his ran out
+//! long as they come (a Token Manager's quotas: Ben, 2026-11-13, his ran out
 //! of the window as a row of check boxes).
 
 use std::cell::{Cell, RefCell};

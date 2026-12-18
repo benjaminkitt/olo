@@ -92,7 +92,7 @@ impl Shared {
             if self.may_read(&self.pool.lock().unwrap(), id, provider, version, matches!(read, Read::Client)) {
                 Ok(())
             } else {
-                Err(Failure::Other("The account changed while Token Pool was reading its quota.".into()))
+                Err(Failure::Other("The account changed while Token Manager was reading its quota.".into()))
             }
         };
         check()?;
@@ -110,7 +110,7 @@ impl Shared {
             let t = now();
             let failed = matches!(last.as_ref(), Some(Cached::Retry(v, at)) if *v == version && *at > t);
             if failed || self.due.lock().unwrap().get(id).is_some_and(|&(at, backoff)| backoff > 0 && at > t) {
-                return Err(Failure::Other("Token Pool is waiting to read the quota again.".into()));
+                return Err(Failure::Other("Token Manager is waiting to read the quota again.".into()));
             }
         }
         let result = self.fetch_meters(id, provider, version, read, check).await;

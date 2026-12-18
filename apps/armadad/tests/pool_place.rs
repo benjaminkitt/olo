@@ -1,6 +1,6 @@
 //! The account's own daemon, one test of it (`olo_armada_core::account_own_daemon`): its
 //! state in the account's default folder, however that is written. It asks the account's
-//! Token Pool, gives its agents temporary folders in the account's `~/tmp`, and puts Olo's
+//! Token Manager, gives its agents temporary folders in the account's `~/tmp`, and puts Olo's
 //! skills where each agent's harness reads them (ARMADA-HOST-1 A). A daemon whose state
 //! folder is elsewhere (a test's, a lint's, a live run's) does none of it: no pool asked, not
 //! at its start, not for a status, not at an agent's start, and every pool request answered
@@ -21,7 +21,7 @@ use olo_armada_proto::{AgentManifest, AuthLevel, CallerContext, CliKind, EventKi
 #[path = "../src/test_dir.rs"]
 mod test_dir;
 
-/// A Token Pool's control socket where the account's would be: each connection counted,
+/// A Token Manager's control socket where the account's would be: each connection counted,
 /// each line asked kept, a status and a view answered (it serves Claude Code).
 struct Pool {
     connected: Arc<AtomicUsize>,
@@ -190,7 +190,7 @@ fn only_the_accounts_own_daemon_asks_its_pool_uses_its_tmp_and_writes_its_skills
     assert_eq!(skills_of(&list, CliKind::Claude), Some(SkillsStand::NotInstalled));
     let watched = elsewhere.ask(Request::Watch { tree_id: "t".into(), since: Some(0), role_cursor: None, kinds: vec![EventKind::AgentStarted], timeout_secs: 0, limit: 50, ack_seq: None, auto_ack: false, handles: Vec::new(), full: false });
     let Some(ResponseData::Events { events, .. }) = watched.and_then(|r| r.data) else { panic!("no events") };
-    assert!(events.iter().any(|e| e.summary.contains("no Token Pool for this daemon")), "its start doesn't say it has no pool: {:?}", events.iter().map(|e| &e.summary).collect::<Vec<_>>());
+    assert!(events.iter().any(|e| e.summary.contains("no Token Manager for this daemon")), "its start doesn't say it has no pool: {:?}", events.iter().map(|e| &e.summary).collect::<Vec<_>>());
     assert_eq!((pool.connected.load(Ordering::SeqCst), pool.asked.lock().unwrap().clone()), (0, Vec::<String>::new()), "a daemon not the account's asked the account's pool");
     drop(elsewhere);
 

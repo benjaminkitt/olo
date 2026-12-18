@@ -164,7 +164,7 @@ const SPARK_INSET: f32 = 3.0;
 /// number (`Graph::counts`): a step of 1, 2 or 5 times a power of ten,
 /// two to `most` of them, the lowest top at or over `v` they make ("use
 /// whole-number ticks (0, 5, 10, 15)" for counts, not "0 / 7.5 / 15":
-/// Opus 5.5's look at Token Pool's charts, 2026-11-28).
+/// Opus 5.5's look at Token Manager's charts, 2026-11-28).
 fn whole_axis(v: f64, most: usize) -> (f64, usize) {
     let v = if v.is_finite() { v.max(1.0) } else { 1.0 };
     let most = most.max(2);
@@ -365,7 +365,7 @@ impl IntoElement for Graph {
                 // A sparkline to a nice number just over its peak: to the
                 // 1-2-5 ceiling, its highest peak stood at half its height
                 // ("the highest peak reaches only 54% of the plot height":
-                // Opus 5.5's look at Token Pool in a quarter, 2026-11-28).
+                // Opus 5.5's look at Token Manager in a quarter, 2026-11-28).
                 None if sparkline => (nice_axis_ceiling(raw_max).0.max(if counts { 1.0 } else { 0.0 }), 2),
                 None => (nice_ceiling(raw_max), 2),
             };
@@ -1226,7 +1226,7 @@ pub fn paint_heatmap(g: &mut Painter, bounds: Bounds<Pixels>, levels: &[f32], gr
 }
 
 /// A level of use as a colour: the palette's green at none, its yellow
-/// at half, its red at all (where full is what to watch: a Token Pool
+/// at half, its red at all (where full is what to watch: a Token Manager
 /// quota used up).
 pub fn usage_colour(p: &olo_theme::Palette, used: f32) -> olo_theme::Rgba {
     use olo_theme::Hue;

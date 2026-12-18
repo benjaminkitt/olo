@@ -427,11 +427,11 @@ A Disk or Folder
 A GPU's encoder takes a 4K screen in about 15 ms a frame, the processor about 110: recordings of a lot of motion keep every frame on the GPU, about nine a second on the processor.
 編碼一影格 4K 畫面，GPU 約需 15 毫秒，CPU 約需 110 毫秒。錄製快速運動的畫面時，GPU 能保留每一影格，CPU 每秒約能錄下 9 影格。
 
-A Rex host can have a Token Pool of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
-Rex 主機可擁有自己的 Token Pool（包含這些帳號）：即使這台電腦關機，該主機上的 Claude Code 和 Codex 仍可繼續運作。
+A Rex host can have a Token Manager of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
+Rex 主機可擁有自己的 Token Manager（包含這些帳號）：即使這台電腦關機，該主機上的 Claude Code 和 Codex 仍可繼續運作。
 
-A Token Pool of the host’s own: agents there use its accounts, with this computer off.
-主機自己的 Token Pool：即使這台電腦關機，那裡的代理也能使用它的帳號。
+A Token Manager of the host’s own: agents there use its accounts, with this computer off.
+主機自己的 Token Manager：即使這台電腦關機，那裡的代理也能使用它的帳號。
 
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 保險庫屬於某個專案。啟動一個主導代理，為此主機建立第一個專案。
@@ -589,8 +589,8 @@ A new name for the session “{}”:
 A new name for the tab “{}”:
 分頁「{}」的新名稱：
 
-A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.
-此版 Olo 附帶了較新的 Token Pool。「更新」會把工作交給它；正在回應的要求不會中斷。
+A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.
+此版 Olo 附帶了較新的 Token Manager。「更新」會把工作交給它；正在回應的要求不會中斷。
 
 A newer release
 較新版本
@@ -679,8 +679,8 @@ Shell，在原資料夾中
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
 Olo Rex Client 會在每台主機上放置一個 Olo 小程式，依序立即傳送您輸入的內容。「主機」中每台主機的頁面會顯示它是否已有該程式。
 
-A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.
-同步後，帳號的登入會移到 {}：此後由它的 Token Pool 保管並續期，這台電腦的 Token Pool 不再使用它，因為一個登入只能由一個池續期。若要在這裡再次使用帳號，請在這裡重新登入。
+A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
+同步後，帳號的登入會移到 {}：此後由它的 Token Manager 保管並續期，這台電腦的 Token Manager 不再使用它，因為一個登入只能由一個 Token Manager 續期。若要在這裡再次使用帳號，請在這裡重新登入。
 
 A temporary upload item changed.
 上傳暫存項目已變更。
@@ -724,8 +724,8 @@ A word back or on
 AI
 AI
 
-AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
-AI 功能透過 Token Pool 中的 Codex 帳號使用 OpenAI 模型，按池中順序使用各帳號的額度。
+AI features use OpenAI’s models through Token Manager’s Codex accounts, spent in its order.
+AI 功能透過 Token Manager 中的 Codex 帳號使用 OpenAI 模型，按其中順序使用各帳號的額度。
 
 API Credential
 API 憑證
@@ -967,8 +967,8 @@ Add an IMAP Account…
 Add an account in Preferences
 在偏好設定中新增帳號
 
-Add an account to the pool
-請在池中加入一個帳號
+Add an account to Token Manager
+在 Token Manager 中加入一個帳號
 
 Add items for yourself or share them with this project’s agents.
 新增自己使用的項目，或與專案代理共享。
@@ -1638,6 +1638,9 @@ Another Window
 
 Another account
 其他帳號
+
+Another app is using port {}, so Claude Code and Codex can’t reach Token Manager.
+其他 App 正在使用連接埠 {}，因此 Claude Code 和 Codex 無法連線至 Token Manager。
 
 Another program asked Camera for a photo with {}. It will be saved to {}.
 另一個程式要求「相機」用 {} 拍照。照片將儲存到 {}。
@@ -3337,8 +3340,8 @@ Choose Another Folder…
 Choose Conversation…
 選擇對話…
 
-Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-選擇 管理 Token Pool… 登入 Claude 或 ChatGPT 帳號。設為使用該池的程式會共用它。
+Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+選擇「打開 Token Manager…」登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
 
 Choose None
 取消全選
@@ -3433,8 +3436,8 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 請僅選擇單一項目以預覽。
 
-Choose the accounts of this computer’s Token Pool to sync.
-選擇這台電腦 Token Pool 中要同步的帳號。
+Choose the accounts of this computer’s Token Manager to sync.
+選擇這台電腦 Token Manager 中要同步的帳號。
 
 Choose the files or folders to upload.
 選擇要上傳的檔案或資料夾。
@@ -5692,8 +5695,8 @@ Each repository gets a folder in there: olo’s worktree fix-tabs goes in {}/olo
 Each setting tried shows here.
 試用過的各項設定會顯示在這裡。
 
-Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Pool or the app it’s from.
-各項數值會在 Deskbar 中即時顯示。點按可開啟相應的應用程式，如活動監視器或 Token Pool。
+Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Manager or the app it’s from.
+各項數值會在 Deskbar 中即時顯示。點按可開啟相應的應用程式，如活動監視器或 Token Manager。
 
 Each window takes half of the room left, round in a spiral.
 每個視窗佔用剩餘空間的一半，呈螺旋排列。
@@ -6943,17 +6946,17 @@ From Your Password Store
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
 來自較舊的 Olo。請更新它，才能在這裡管理：它的帳號會保留，正在回應的內容也不會中斷。
 
-From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
-從下次啟動起，{} 的請求會經過這台電腦的 Token Pool 及其帳號。
+From its next start, {}’s requests go through this computer’s Token Manager and its accounts.
+從下次啟動起，{} 的請求會經過這台電腦的 Token Manager 及其帳號。
 
-From its next start, {}’s requests go through {}’s Token Pool and its accounts.
-從下次啟動起，{} 的請求會經過 {} 的 Token Pool 及其帳號。
+From its next start, {}’s requests go through {}’s Token Manager and its accounts.
+從下次啟動起，{} 的請求會經過 {} 的 Token Manager 及其帳號。
 
-From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-從下次啟動起，{} 的請求會送往這台電腦的 Token Pool，但那裡沒有啟用的 {} 帳號：在有一個之前，這些請求都會失敗。
+From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+從下次啟動起，{} 的請求會送往這台電腦的 Token Manager，但那裡沒有啟用的 {} 帳號：在有一個之前，這些請求都會失敗。
 
-From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-從下次啟動起，{} 的請求會送往 {} 的 Token Pool，但那裡沒有啟用的 {} 帳號：在有一個之前，這些請求都會失敗。
+From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+從下次啟動起，{} 的請求會送往 {} 的 Token Manager，但那裡沒有啟用的 {} 帳號：在有一個之前，這些請求都會失敗。
 
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
 從現在起，~/tmp 中超過 {} 天未使用的檔案都會被移除，無論屬於誰。
@@ -7030,6 +7033,9 @@ Game saves
 Gaps
 間距
 
+Gateway stopped
+閘道已停止
+
 General
 一般
 
@@ -7087,8 +7093,8 @@ GitHub 拒絕了權杖。權杖可能已過期或被復原。
 Give Now
 立即提供
 
-Give a Rex host a Token Pool of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
-為 Rex 主機建立包含相同帳號的獨立 Token Pool，讓該主機上的 Claude Code 和 Codex 在這台電腦關機時也能繼續運作。
+Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
+為 Rex 主機建立包含相同帳號的獨立 Token Manager，讓該主機上的 Claude Code 和 Codex 在這台電腦關機時也能繼續運作。
 
 Give a new key
 提供新金鑰
@@ -8800,17 +8806,17 @@ Its program is stopped where it runs, or, waiting for its turn, it waits no more
 Its release packages are installed: they add its repositories and keys.
 已安裝其發行設定包，相關套件來源和金鑰也已新增。
 
-Its requests go through this computer’s Token Pool and its accounts.
-它的請求會經過這台電腦的 Token Pool 及其帳號。
+Its requests go through this computer’s Token Manager and its accounts.
+它的請求會經過這台電腦的 Token Manager 及其帳號。
 
-Its requests go through {}’s Token Pool and its accounts.
-它的請求會經過 {} 的 Token Pool 及其帳號。
+Its requests go through {}’s Token Manager and its accounts.
+它的請求會經過 {} 的 Token Manager 及其帳號。
 
-Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-它的請求會送往這台電腦的 Token Pool，但那裡沒有啟用的 {} 帳號：在有一個之前，這些請求都會失敗。
+Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+它的請求會送往這台電腦的 Token Manager，但那裡沒有啟用的 {} 帳號：在有一個之前，這些請求都會失敗。
 
-Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-它的請求會送往 {} 的 Token Pool，但那裡沒有啟用的 {} 帳號：在有一個之前，這些請求都會失敗。
+Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+它的請求會送往 {} 的 Token Manager，但那裡沒有啟用的 {} 帳號：在有一個之前，這些請求都會失敗。
 
 Its secret reference, as Passwords’ Copy Secret Reference gives it. Passwords asks once, while it runs, whether Weather may have it.
 請在 Passwords 中選擇「複製機密資料參照」。每次開啟 Passwords 時，只會詢問一次是否允許 Weather 使用這項資料。
@@ -8829,6 +8835,9 @@ Its sessions may:
 
 Its sign-in isn’t in the keyring: sign in again.
 鑰匙圈中沒有登入資料，請重新登入。
+
+Its sign-in stored here is deleted; the subscription account itself isn’t touched.
+這裡儲存的登入資料會被刪除；訂閱帳號本身不受影響。
 
 Its skills couldn’t be installed: {}
 無法安裝其技能：{}
@@ -8857,8 +8866,8 @@ It’s Different
 It’s archived in 1Password, which doesn’t let other apps read archived items.
 此項已在 1Password 中封存。1Password 不允許其他應用程式讀取已封存的項目。
 
-It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
-它會原樣保留，在旁邊改名（{}）。池在 Claude Code 和 Codex 設定中寫入的內容會保留；它在那裡替換掉的內容之後只能手動還原。
+It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
+它會原樣保留，在旁邊改名（{}）。Token Manager 在 Claude Code 和 Codex 設定中寫入的內容會保留；它在那裡替換掉的內容之後只能手動還原。
 
 It’s kept in Passwords as “{}”, and nowhere else.
 僅存放在 Passwords 中，名稱為「{}」。
@@ -9529,8 +9538,8 @@ Let your other devices reach this computer’s sessions over Tailscale
 Let {} run containers
 允許 {} 執行容器
 
-Let {} use the Token Pool?
-允許 {} 使用 Token Pool？
+Let {} use Token Manager?
+允許 {} 使用 Token Manager？
 
 Lets a build’s many small writes reach the disk together.
 讓建置產生的大量小型寫入集中送至磁碟。
@@ -10108,8 +10117,8 @@ Manage Host…
 Manage Rex Server…
 管理 Rex 伺服器…
 
-Manage Token Pool…
-管理 Token Pool…
+Open Token Manager…
+打開 Token Manager…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 在它的視窗中管理帳號和服務。那裡的「從桌面同步…」可把您的帳號移過去。
@@ -10645,11 +10654,11 @@ Moved to Up Next
 Moved to {}
 已遷移到 {}
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-已移至 {}，現在由它的 Token Pool 保管此登入。若要在 {} 上也使用該帳號，請選擇「重新登入」。
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
+已移至 {}，現在由它的 Token Manager 保管此登入。若要在 {} 上也使用該帳號，請選擇「重新登入」。
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
-已移到 {}，現在由它的 Token Pool 保管此登入。若要在 {} 上也使用該帳號，請在那裡重新登入 {}，然後選擇「重新登入」。
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
+已移到 {}，現在由它的 Token Manager 保管此登入。若要在 {} 上也使用該帳號，請在那裡重新登入 {}，然後選擇「重新登入」。
 
 Moved “{}” to the Archive.
 已將「{}」移至封存。
@@ -11071,9 +11080,6 @@ Nix
 No
 否
 
-No Accounts in the Pool
-池中沒有帳號
-
 No Agent Matches
 沒有相符的代理
 
@@ -11224,11 +11230,11 @@ No account
 No account is listed: nobody can sign in through the login server.
 清單中沒有帳號：沒有人能透過登入伺服器登入。
 
-No accounts in the pool. Choose Manage Token Pool… to sign in to one.
-池中沒有帳號。選擇「管理 Token Pool…」登入一個帳號。
+No accounts yet. Choose Open Token Manager… to sign in to one.
+尚無帳號。選擇「打開 Token Manager…」登入一個帳號。
 
-No accounts in the pool. Open Token Pool to add one.
-池中沒有帳號。打開 Token Pool 加入一個。
+No accounts yet. Open Token Manager to add one.
+尚無帳號。打開 Token Manager 加入一個。
 
 No accounts yet.
 還沒有帳號。
@@ -11412,9 +11418,6 @@ No phone paired
 
 No picture from then
 沒有該時刻的畫面
-
-No pool
-無 Token Pool
 
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 電源設定服務未執行（power-profiles-daemon，Fedora 也可用 tuned-ppd）。Olo 需要透過此服務設定電源模式。
@@ -11866,8 +11869,8 @@ Nothing can be removed from a read-only disk.
 Nothing changed: Olo's own model is still in use.
 未作更改，仍在使用 Olo 內建的模型。
 
-Nothing changed: Token Pool can’t read its record of your clients’ settings.
-未作變更：Token Pool 無法讀取它記錄的用戶端設定。
+Nothing changed: Token Manager can’t read its record of your clients’ settings.
+未作變更：Token Manager 無法讀取它記錄的用戶端設定。
 
 Nothing coming up
 目前沒有即將開始的行程
@@ -12370,11 +12373,11 @@ Olo 無法登入寄件伺服器。
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 這台電腦上沒有 {} 的專屬應用程式。請填入用戶端 ID 和金鑰（Google Cloud ▸ 對應的 Olo 專案 ▸ 用戶端），或取消並選擇「新增 Google 帳號…」，讓代理程式代為設定。
 
-Olo has no Token Pool for that host.
-Olo 沒有適用於該主機的 Token Pool。
+Olo has no Token Manager for that host.
+Olo 沒有適用於該主機的 Token Manager。
 
-Olo has no Token Pool for {}.
-Olo 沒有適用於 {} 的 Token Pool。
+Olo has no Token Manager for {}.
+Olo 沒有適用於 {} 的 Token Manager。
 
 Olo has no releases yet.
 Olo 尚未有發行版本。
@@ -12844,11 +12847,11 @@ Open Telegram
 Open There
 在那裡開啟
 
-Open Token Pool
-打開 Token Pool
+Open Token Manager
+打開 Token Manager
 
-Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-開啟 Token Pool 登入 Claude 或 ChatGPT 帳號。設為使用該池的程式會共用它。
+Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+打開 Token Manager 登入 Claude 或 ChatGPT 帳號。設為使用 Token Manager 的程式會共用它。
 
 Open Weather to set up its data provider
 開啟 Weather 設定資料提供方
@@ -12937,14 +12940,17 @@ Opening programs’ secrets…
 Opening session…
 正在開啟工作階段…
 
+Opening the accounts to add it…
+正在開啟帳號以加入此項目…
+
 Opening the backup in {}
 正在開啟 {} 中的備份
 
 Opening the backup…
 正在開啟備份…
 
-Opening the pool’s accounts…
-正在打開池的帳號…
+Opening the accounts…
+正在打開帳號…
 
 Opening {}…
 正在開啟 {}…
@@ -12958,11 +12964,11 @@ Opens in:
 Opens with this computer’s app for its kind; a program is never opened.
 用這台電腦上對應類型的應用程式開啟；絕不開啟程式。
 
-Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.
-在瀏覽器中打開 {} 的登入頁面。登入會交給 {} 的 Token Pool。
+Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
+在瀏覽器中打開 {} 的登入頁面。登入會交給 {} 的 Token Manager。
 
-Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.
-在瀏覽器中打開 {} 的登入頁面。此登入只屬於這個 Token Pool。
+Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
+在瀏覽器中打開 {} 的登入頁面。此登入只屬於這個 Token Manager。
 
 Open…
 開啟…
@@ -14218,6 +14224,9 @@ Reading this computer’s accounts…
 Reading your logins in Passwords…
 正在讀取 Passwords 中的登入項目…
 
+Reading {} sign-in…
+正在讀取 {} 登入資料…
+
 Reading {}’s sessions
 正在讀取 {} 的工作階段
 
@@ -14533,9 +14542,6 @@ Remove Pin
 Remove Place
 移除地點
 
-Remove Pool
-移除 Token Pool
-
 Remove Reminder
 移除提醒
 
@@ -14551,8 +14557,8 @@ Remove Tab
 Remove Tab from Group
 從群組中移除分頁
 
-Remove Token Pool from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
-要從 {} 移除 Token Pool 嗎？它的服務會停止，那裡的 Claude Code 和 Codex 會回到各自的登入。
+Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
+要從 {} 移除 Token Manager 嗎？它的服務會停止，那裡的 Claude Code 和 Codex 會回到各自的登入。
 
 Remove Worktree…
 移除工作樹…
@@ -14566,20 +14572,20 @@ Remove files unused for {} days from ~/tmp
 Remove from Group
 從群組中移除
 
-Remove from Pool…
-從池中移除…
+Remove Account…
+移除帳號…
 
 Remove from {}…
 從 {} 移除…
 
-Remove it from the pool? Its sign-in here is deleted; the account itself isn’t touched.
-從池中移除此帳號嗎？本機的登入資料會被刪除，帳號本身會保留。
+Remove it from Token Manager? Its sign-in here is deleted; the account itself isn’t touched.
+從 Token Manager 中移除此帳號嗎？本機的登入資料會被刪除，帳號本身會保留。
 
-Remove the Token Pool from {}?
-要從 {} 移除 Token Pool 嗎？
+Remove Token Manager from {}?
+要從 {} 移除 Token Manager 嗎？
 
-Remove the Token Pool from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
-要從 {} 移除 Token Pool 嗎？該主機上的 Claude Code 和 Codex 會改回使用各自的登入狀態，並會先將各帳號的登入資料取回這台電腦。
+Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
+要從 {} 移除 Token Manager 嗎？該主機上的 Claude Code 和 Codex 會改回使用各自的登入狀態，並會先將各帳號的登入資料取回這台電腦。
 
 Remove the VPN “{}”? Its settings and keys go with it.
 移除 VPN「{}」嗎？其設定和金鑰也將移除。
@@ -14604,6 +14610,9 @@ Remove {}
 
 Remove {} for good?
 永久移除 {}？
+
+Remove {} from Token Manager?
+從 Token Manager 中移除 {} 嗎？
 
 Remove {} from the Collector
 從收集器中移除{}
@@ -15805,8 +15814,8 @@ Service
 Service Order
 服務順序
 
-Service bypassing pool · restart recommended
-服務繞過了池 · 建議重新啟動
+Service bypassing Token Manager · restart recommended
+服務繞過了 Token Manager · 建議重新啟動
 
 Services
 服務
@@ -15949,11 +15958,11 @@ Set Up’s records on this host ({}) couldn’t be read, so Deprovision undoes n
 Set Up…
 設定…
 
-Set aside as {}, beside it: the pool keeps a new record from now.
-已在旁邊儲存為 {}：池從現在起使用新記錄。
+Set aside as {}, beside it: Token Manager keeps a new record from now.
+已在旁邊儲存為 {}：Token Manager 從現在起使用新記錄。
 
-Set aside the Token Pool’s record and start a new one?
-將 Token Pool 的記錄移到一旁並開始新記錄？
+Set aside Token Manager’s record and start a new one?
+將 Token Manager 的記錄移到一旁並開始新記錄？
 
 Set before Olo kept who set them.
 在 Olo 記錄設定者之前設定。
@@ -15997,8 +16006,8 @@ Set up {} as a shared Rex server
 Set-up installed brush as the dedicated account’s shell. It is taken off again unless an account still signs in to it.
 設定時把 brush 安裝為專用帳號的 shell。除非仍有帳號使用它登入，否則會再將其移除。
 
-Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or the Token Pool runs as that account.
-設定時為代理程式帳號開啟了 lingering，該帳號會被保留；把它重新關閉即可恢復原狀，除非 Olo Rex 或 Token Pool 以該帳號執行。
+Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or Token Manager runs as that account.
+設定時為代理程式帳號開啟了 lingering，該帳號會被保留；把它重新關閉即可恢復原狀，除非 Olo Rex 或 Token Manager 以該帳號執行。
 
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
 將 olo-agent-armada 的程式（olo-armadad 及其啟動的一切：代理程式、工作、終端機）的開啟檔案上限設為 {}，並將核心的檔案監看上限提高到最大值。設定會寫入自己的檔案，使這些上限在重新啟動後依然有效。不會重新啟動任何東西。核心與執行中的 olo-armadad 現在就取得新的上限，此後 olo-armadad 啟動的一切也是如此。已在執行的程式在下次啟動前維持原有上限。以 olo-agent-armada 登入從下一次登入起取得，該帳號的容器在主機下次重新啟動後取得。
@@ -16846,8 +16855,8 @@ Started
 Started a new conversation
 已開始新對話
 
-Started before pool settings changed · restart recommended
-在池設定變更前啟動 · 建議重新啟動
+Started before Token Manager’s settings changed · restart recommended
+在 Token Manager 設定變更前啟動 · 建議重新啟動
 
 Started without Olo Agent Armada’s hooks, so its messages are typed and its boxes read from its screen
 啟動時沒有 Olo Agent Armada 的掛鉤，因此其訊息靠鍵入送出，其方塊從螢幕讀取
@@ -17314,11 +17323,11 @@ Sync from Desktop…
 Sync {} Accounts
 同步 {} 個帳號
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.
-已同步至 {}，現在由它的 Token Pool 保管此登入。若要在這裡也使用該帳號，請選擇「重新登入」。
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
+已同步至 {}，現在由它的 Token Manager 保管此登入。若要在這裡也使用該帳號，請選擇「重新登入」。
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
-已同步到 {}，現在由它的 Token Pool 保管此登入。若要在這裡也使用該帳號，請在這台電腦上重新登入 {}，然後選擇「重新登入」。
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
+已同步到 {}，現在由它的 Token Manager 保管此登入。若要在這裡也使用該帳號，請在這台電腦上重新登入 {}，然後選擇「重新登入」。
 
 Synced to {}.
 已同步到 {}。
@@ -17731,59 +17740,59 @@ The SSH keys that sign in to {} will sign in to {} too.
 The Theme’s Own
 主題預設值
 
-The Token Pool couldn’t be put there: {}
-無法把 Token Pool 放到那裡：{}
+Token Manager couldn’t be put there: {}
+無法把 Token Manager 放到那裡：{}
 
-The Token Pool doesn’t serve {}: {} starts with its own sign-in.
-Token Pool 不支援 {}：{} 使用它自己的登入啟動。
+Token Manager doesn’t serve {}: {} starts with its own sign-in.
+Token Manager 不支援 {}：{} 使用它自己的登入啟動。
 
-The Token Pool has no account to serve it with yet.
-Token Pool 還沒有可以為它提供服務的帳號。
+Token Manager has no account to serve it with yet.
+Token Manager 還沒有可以為它提供服務的帳號。
 
-The Token Pool no longer supports Antigravity
-Token Pool 不再支援 Antigravity
+Token Manager no longer supports Antigravity
+Token Manager 不再支援 Antigravity
 
-The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
-這台電腦上的 Token Pool 已對 {} 關閉（Providers）：{} 使用它自己的登入啟動。
+Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.
+這台電腦上的 Token Manager 已對 {} 關閉（Providers）：{} 使用它自己的登入啟動。
 
-The Token Pool on this computer isn’t running: {} starts with its own sign-in.
-這台電腦上的 Token Pool 未執行：{} 使用它自己的登入啟動。
+Token Manager on this computer isn’t running: {} starts with its own sign-in.
+這台電腦上的 Token Manager 未執行：{} 使用它自己的登入啟動。
 
-The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
-{} 上的 Token Pool 已對 {} 關閉（Providers）：{} 使用它自己的登入啟動。
+Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.
+{} 上的 Token Manager 已對 {} 關閉（Providers）：{} 使用它自己的登入啟動。
 
-The Token Pool on {} isn’t running: {} starts with its own sign-in.
-{} 上的 Token Pool 未執行：{} 使用它自己的登入啟動。
+Token Manager on {} isn’t running: {} starts with its own sign-in.
+{} 上的 Token Manager 未執行：{} 使用它自己的登入啟動。
 
-The Token Pool running on this computer is older: upgrade it first.
-這台電腦上執行的 Token Pool 版本較舊：請先升級。
+Token Manager running on this computer is older: upgrade it first.
+這台電腦上執行的 Token Manager 版本較舊：請先升級。
 
-The Token Pool serves Claude Code and Codex.
-Token Pool 為 Claude Code 和 Codex 提供服務。
+Token Manager serves Claude Code and Codex.
+Token Manager 為 Claude Code 和 Codex 提供服務。
 
-The Token Pool there answered more than an answer is.
-那裡的 Token Pool 回應超出了回應的長度。
+Token Manager there answered more than an answer is.
+那裡的 Token Manager 回應超出了回應的長度。
 
-The Token Pool there answered something else.
-那裡的 Token Pool 給了別的回應。
+Token Manager there answered something else.
+那裡的 Token Manager 給了別的回應。
 
-The Token Pool there didn’t answer.
-那裡的 Token Pool 沒有回應。
+Token Manager there didn’t answer.
+那裡的 Token Manager 沒有回應。
 
-The Token Pool’s accounts are in {}’s Token Pool now.
-Token Pool 的帳號現在位於 {} 的 Token Pool 中。
+Token Manager’s accounts are in {}’s Token Manager now.
+Token Manager 的帳號現在位於 {} 的 Token Manager 中。
 
-The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.
-Token Pool 的帳號仍在 {} 上（{}）。請在那裡打開 {} 的 Token Pool 來使用它們，或在 {} 上重新登入。
+Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
+Token Manager 的帳號仍在 {} 上（{}）。請在那裡打開 {} 的 Token Manager 來使用它們，或在 {} 上重新登入。
 
-The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
-Token Pool 的帳號仍在 {} 上：兩台主機都必須在 Olo Rex Client 中，才能把它們取回。
+Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
+Token Manager 的帳號仍在 {} 上：兩台主機都必須在 Olo Rex Client 中，才能把它們取回。
 
-The Token Pool’s accounts couldn’t be moved
-無法搬移 Token Pool 的帳號
+Token Manager’s accounts couldn’t be moved
+無法搬移 Token Manager 的帳號
 
-The Token Pool’s service couldn’t be started there: {}
-無法在那裡啟動 Token Pool 的服務：{}
+Token Manager’s service couldn’t be started there: {}
+無法在那裡啟動 Token Manager 的服務：{}
 
 The VPN couldn't be saved.
 無法儲存 VPN。
@@ -17800,11 +17809,14 @@ The account answering now
 The account couldn’t be saved ({}).
 無法儲存帳號（{}）。
 
+The accounts couldn’t be opened.
+無法開啟帳號。
+
 The accounts file couldn’t be read.
 無法讀取帳號檔案。
 
-The accounts in {}’s Token Pool move to {}’s.
-{} 的 Token Pool 中的帳號會移到 {} 的 Token Pool。
+The accounts in {}’s Token Manager move to {}’s.
+{} 的 Token Manager 中的帳號會移到 {} 的 Token Manager。
 
 The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.
 帳號已送出，但 {} 沒有確認已收到（{}）。請再同步一次：不會遺失任何東西。
@@ -18346,9 +18358,6 @@ The place’s time zone can’t be looked up: {}
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
 桌面忙碌時，例如某一影格繪製較慢，或顯示卡驅動程式在高負載下等待，指標仍會跟隨每一個動作。這是試用中的新功能。如果啟用後滑鼠、觸控板或鍵盤出現異常，請關閉它。
 
-The pool
-資源池
-
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 電源模式（省電、平衡或性能）可在「電源」中設定。
 
@@ -18718,8 +18727,8 @@ This Olo upgrades from the build it came from, not from releases.
 This Olo was built from source: it upgrades from its build, not from releases.
 此 Olo 從原始碼建置，會從其建置來源升級，而非從發行版本升級。
 
-This Olo was built without the Token Pool for hosts, so none can be installed.
-此 Olo 建置時未包含主機用 Token Pool，因此無法安裝。
+This Olo was built without Token Manager for hosts, so none can be installed.
+此 Olo 建置時未包含主機用 Token Manager，因此無法安裝。
 
 This PDF can't be edited, so it can't be saved.
 此 PDF 無法編輯，因此無法儲存。
@@ -18757,8 +18766,8 @@ This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 此組建不包含 Armada 的提權檔案。請使用正式發布的版本。
 
-This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).
-此版本 Olo Agent Armada 未包含適用於此類主機（{}）的 Token Pool。
+This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
+此版本 Olo Agent Armada 未包含適用於此類主機（{}）的 Token Manager。
 
 This build of Olo Agent Armada carries no helper for a host of this kind ({}).
 此版本的 Olo Agent Armada 沒有適用於這類主機（{}）的輔助程式。
@@ -18787,11 +18796,11 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 本機的感測器可以偵測電腦前是否有人。
 
-This computer’s Token Pool
-此電腦的 Token Pool
+This computer’s Token Manager
+此電腦的 Token Manager
 
-This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.
-這台電腦的 Token Pool 沒有可同步的帳號。請先在 Token Pool 中加入。
+This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
+這台電腦的 Token Manager 沒有可同步的帳號。請先在 Token Manager 中加入。
 
 This computer’s account: the name is their own word
 這台電腦的帳號：名字由本人自稱
@@ -18988,8 +18997,8 @@ This keyboard has no backlight.
 This message had {n} files attached; only its words are filled in.
 other: 此訊息附帶了 {n} 個檔案；僅填入文字內容。
 
-This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
-此頁面屬於一次已不再等待的登入。請關閉它，然後在 Token Pool 中重新開始。
+This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
+此頁面屬於一次已不再等待的登入。請關閉它，然後在 Token Manager 中重新開始。
 
 This page shows a one-time code for {}. Add it to which login?
 此頁顯示了 {} 的一次性驗證碼。要將它新增到哪個登入項目？
@@ -19258,89 +19267,89 @@ Today {}
 Today: {}
 今天：{}
 
-Token Pool
-Token Pool
+Token Manager
+Token Manager
 
-Token Pool Service
-Token Pool 服務
+Token Manager Service
+Token Manager 服務
 
-Token Pool answered something else.
-Token Pool 回傳了非預期的回應。
+Token Manager answered something else.
+Token Manager 回傳了非預期的回應。
 
-Token Pool asks {} to wait until one resets.
-Token Pool 已請 {} 等待，直至有額度重設。
+Token Manager asks {} to wait until one resets.
+Token Manager 已請 {} 等待，直至有額度重設。
 
-Token Pool can’t read its record of your clients’ settings
-Token Pool 無法讀取它記錄的用戶端設定
+Token Manager can’t read its record of your clients’ settings
+Token Manager 無法讀取它記錄的用戶端設定
 
-Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-有請求正在處理，Token Pool 無法交接並維持執行。請在請求完成後按下更新。
+Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+有請求正在處理，Token Manager 無法交接並維持執行。請在請求完成後按下更新。
 
-Token Pool couldn’t be opened: {}
-無法開啟 Token Pool：{}
+Token Manager couldn’t be opened: {}
+無法開啟 Token Manager：{}
 
-Token Pool couldn’t start again just now; it is still running.
-Token Pool 目前無法重新啟動；它仍在執行。
+Token Manager couldn’t start again just now; it is still running.
+Token Manager 目前無法重新啟動；它仍在執行。
 
-Token Pool gave nothing to sync.
-Token Pool 沒有交出可同步的內容。
+Token Manager gave nothing to sync.
+Token Manager 沒有交出可同步的內容。
 
-Token Pool has this sign-in now. You can close this tab.
-Token Pool 已收到此登入。您可以關閉此分頁。
+Token Manager has this sign-in now. You can close this tab.
+Token Manager 已收到此登入。您可以關閉此分頁。
 
-Token Pool is off: clients use their own sign-ins from their next request.
-Token Pool 已關閉：用戶端從下一個要求起使用各自的登入。
+Token Manager is off: clients use their own sign-ins from their next request.
+Token Manager 已關閉：用戶端從下一個要求起使用各自的登入。
 
-Token Pool is on.
-Token Pool 已開啟。
+Token Manager is on.
+Token Manager 已開啟。
 
-Token Pool is running on “{}”, with 1 account. Click to open it.
-Token Pool 正在「{}」上執行，有 1 個帳號。按一下來打開。
+Token Manager is running on “{}”, with 1 account. Click to open it.
+Token Manager 正在「{}」上執行，有 1 個帳號。按一下來打開。
 
-Token Pool is running on “{}”, with {} accounts. Click to open it.
-Token Pool 正在「{}」上執行，有 {} 個帳號。按一下來打開。
+Token Manager is running on “{}”, with {} accounts. Click to open it.
+Token Manager 正在「{}」上執行，有 {} 個帳號。按一下來打開。
 
-Token Pool is running on “{}”. Click to open it.
-Token Pool 正在「{}」上執行。按一下來打開。
+Token Manager is running on “{}”. Click to open it.
+Token Manager 正在「{}」上執行。按一下來打開。
 
-Token Pool isn't running: its quotas are listed once it is.
-Token Pool 未執行，啟動後即可查看額度。
+Token Manager isn’t running: its quotas are listed once it is.
+Token Manager 未執行，啟動後即可查看額度。
 
-Token Pool isn’t on “{}”. Click to set it up.
-「{}」上沒有 Token Pool。按一下來設定。
+Token Manager isn’t on “{}”. Click to set it up.
+「{}」上沒有 Token Manager。按一下來設定。
 
-Token Pool isn’t running on this computer
-Token Pool 未在這台電腦上執行
+Token Manager isn’t running on this computer
+Token Manager 未在這台電腦上執行
 
-Token Pool isn’t running on this computer.
-Token Pool 未在這台電腦上執行。
+Token Manager isn’t running on this computer.
+Token Manager 未在這台電腦上執行。
 
-Token Pool isn’t running on this computer. Open it, then try again.
-這台電腦上沒有執行 Token Pool。請打開它，然後再試一次。
+Token Manager isn’t running on this computer. Open it, then try again.
+這台電腦上沒有執行 Token Manager。請打開它，然後再試一次。
 
-Token Pool on {}
-{} 上的 Token Pool
+Token Manager on {}
+{} 上的 Token Manager
 
-Token Pool on “{}” couldn’t be asked: {}
-無法詢問「{}」上的 Token Pool：{}
+Token Manager on “{}” couldn’t be asked: {}
+無法詢問「{}」上的 Token Manager：{}
 
-Token Pool on “{}” is stopped. Click to open it.
-「{}」上的 Token Pool 已停止。按一下來打開。
+Token Manager on “{}” is stopped. Click to open it.
+「{}」上的 Token Manager 已停止。按一下來打開。
 
-Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-「{}」上的 Token Pool 已關閉：那裡的代理程式使用各自的登入。按一下來打開。
+Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
+「{}」上的 Token Manager 已關閉：那裡的代理程式使用各自的登入。按一下來打開。
 
-Token Pool · {} · {}
-Token Pool · {} · {}
+Token Manager · {} · {}
+Token Manager · {} · {}
 
-Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
-Token Pool：匯入的帳號已暫停使用。請在另一台電腦的池不再使用它們後，再在這裡啟用。登入憑證會自動續期；兩台電腦若同時續期同一份憑證，會導致彼此登出。
+Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
+Token Manager：匯入的帳號已暫停使用。請在另一台電腦的 Token Manager 不再使用它們後，再在這裡啟用。登入憑證會自動續期；兩台電腦若同時續期同一份憑證，會導致彼此登出。
 
-Token Pool’s service started again; what it had under way finishes first.
-Token Pool 的服務已重新啟動；進行中的工作會先完成。
+Token Manager’s service started again; what it had under way finishes first.
+Token Manager 的服務已重新啟動；進行中的工作會先完成。
 
-Token Pool…
-Token Pool…
+Token Manager…
+Token Manager…
 
 Token:
 權杖：
@@ -20062,8 +20071,8 @@ Update Skills
 Update These {}…
 更新這 {} 項…
 
-Update Token Pool
-更新 Token Pool
+Update Token Manager
+更新 Token Manager
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 更新會向 Rex 套件來源查詢新版本，若有則進行安裝。
@@ -20122,14 +20131,14 @@ Updates Agent Screens in ~/.local/share/olo/desktop as {} (checked against its c
 Updates Agent Screens to {} in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 將代理螢幕更新至 {} 到 ~/.local/share/olo/desktop（帳號：{}，已檢查校驗碼，不含桌布與 Chrome）。有螢幕執行時不會取代檔案。
 
-Updates Token Pool on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-透過原地交接更新此主機上的 Token Pool（{} → {}，帳號：{}），讓進行中的請求不中斷完成。帳號與登入狀態皆會保留。
+Updates Token Manager on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+透過原地交接更新此主機上的 Token Manager（{} → {}，帳號：{}），讓進行中的請求不中斷完成。帳號與登入狀態皆會保留。
 
-Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-透過原地交接更新此主機上的 Token Pool（帳號：{}），讓進行中的請求不中斷完成。帳號與登入狀態皆會保留。
+Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+透過原地交接更新此主機上的 Token Manager（帳號：{}），讓進行中的請求不中斷完成。帳號與登入狀態皆會保留。
 
-Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-透過原地交接將此主機上的 Token Pool 更新至 {}（帳號：{}），讓進行中的請求不中斷完成。帳號與登入狀態皆會保留。
+Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+透過原地交接將此主機上的 Token Manager 更新至 {}（帳號：{}），讓進行中的請求不中斷完成。帳號與登入狀態皆會保留。
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 更新會先下載，等電腦重新啟動時安裝。
@@ -20230,11 +20239,11 @@ Uploading Olo’s screen helper failed.
 Uploading Olo’s screen helper…
 正在上傳 Olo 螢幕助手…
 
-Uploading Token Pool failed.
-上傳 Token Pool 失敗。
+Uploading Token Manager failed.
+上傳 Token Manager 失敗。
 
-Uploading Token Pool…
-正在上傳 Token Pool…
+Uploading Token Manager…
+正在上傳 Token Manager…
 
 Uploading binary over SSH failed.
 透過 SSH 上傳二進位檔失敗。
@@ -20323,11 +20332,11 @@ Use Suggested
 Use This Setting
 使用此設定
 
-Use Token Pool
-使用 Token Pool
+Use Token Manager
+使用 Token Manager
 
-Use Token Pool turns off.
-Token Pool 將停用。
+Use Token Manager turns off.
+Token Manager 將停用。
 
 Use a Folder Instead…
 改用資料夾…
@@ -20373,9 +20382,6 @@ Use the Usual Order
 
 Use the kyber I/O scheduler on NVMe drives
 對 NVMe 硬碟使用 kyber I/O 排程器
-
-Use the pool
-使用池
 
 Use this account
 使用此帳號
@@ -20700,6 +20706,9 @@ Waiting for {} and {}
 
 Waiting for {} and {} more
 正在等待 {} 及另外 {} 個
+
+Waiting for {} in Terminal…
+正在 Terminal 中等待 {}…
 
 Waiting for {} sign-in URL from host…
 正在等待主機傳來 {} 的登入 URL…
@@ -21841,8 +21850,8 @@ by {}, of {}
 by {}, {}
 {}，{}
 
-bypassing pool
-繞過集區
+bypassing Token Manager
+繞過 Token Manager
 
 cancelled
 已取消
@@ -22141,8 +22150,8 @@ is cut off at line {} column {}
 isn’t JSON at line {} column {}
 在第 {} 行第 {} 欄不是 JSON
 
-isn’t a record the Token Pool keeps, at line {} column {}
-在第 {} 行第 {} 欄不是 Token Pool 保存的記錄
+isn’t a record Token Manager keeps, at line {} column {}
+在第 {} 行第 {} 欄不是 Token Manager 保存的記錄
 
 isn’t text at line {} column {}
 在第 {} 行第 {} 欄不是文字
@@ -23302,8 +23311,8 @@ other: {n} 把 SSH 金鑰
 {n} Screens Selected
 other: 已選 {n} 個螢幕
 
-{n} Token Pool accounts can’t serve
-other: Token Pool 中有 {n} 個帳號無法使用
+{n} Token Manager accounts can’t serve
+other: Token Manager 中有 {n} 個帳號無法使用
 
 {n} account programs
 other: {n} 個帳號程式
@@ -24166,8 +24175,8 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} has had this since {}.
 {} 自 {} 起已收到。
 
-{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.
-{} 還沒有自己的 Token Pool。「安裝」會在那裡放一個；它的帳號歸它自己所有。
+{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
+{} 還沒有自己的 Token Manager。「安裝」會在那裡放一個；它的帳號歸它自己所有。
 
 {} has no releases for {}.
 {} 沒有適用於 {} 的發行版本。
@@ -24286,6 +24295,15 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is back to its own sign-in from its next request.
 {} 從下一個要求起恢復使用自己的登入。
 
+{} is back to its own sign-in from its next start.
+{} 從下次啟動起恢復使用自己的登入。
+
+{} is back to its own sign-in now (its service restarted).
+{} 現已恢復使用自己的登入（其服務已重新啟動）。
+
+{} is back to its own sign-in now.
+{} 現已恢復使用自己的登入。
+
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 正在安裝 {}（{}，{}%）。完成後 Olo 會切換到新版本，開啟的視窗會保留。
 
@@ -24328,8 +24346,8 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is no longer in this project: nothing can be sent to it.
 {} 已不在此專案中：無法向它傳送任何內容。
 
-{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
-{} 的配額已用完，Token Pool 中也沒有同類的其他帳號可以接替：請新增一個（「{}」）。
+{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
+{} 的配額已用完，Token Manager 中也沒有同類的其他帳號可以接替：請新增一個（「{}」）。
 
 {} is preventing it
 {} 正在阻止這項操作
@@ -24361,11 +24379,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is running: these take effect at its next start.
 {} 正在執行：這些設定將在下次啟動時生效。
 
+{} is signed in again.
+{} 已重新登入。
+
 {} is signed in again; {} still isn’t.
 {} 已重新登入；{} 仍未登入。
 
-{} is signed out of the Token Pool: sign in to it again ({}).
-{} 已從 Token Pool 登出：請重新登入（「{}」）。
+{} is signed out of Token Manager: sign in to it again ({}).
+{} 已從 Token Manager 登出：請重新登入（「{}」）。
 
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 自動模式已讓 {} 停下：傳訊息不能讓它繼續。請在它的終端機裡輸入你的許可。
@@ -24487,8 +24508,14 @@ Olo 無法還原 {} 先前的設定。請檢查顯示器設定。
 {} items in it, {} unpacked
 包含 {} 項，解壓後為 {}
 
-{} joined the pool; {} still isn’t signed in.
-{} 已加入池；{} 仍未登入。
+{} joined Token Manager.
+{} 已加入 Token Manager。
+
+{} joined Token Manager; {} still isn’t signed in.
+{} 已加入 Token Manager；{} 仍未登入。
+
+{} joined. Quit agy now.
+{} 已加入。請立即結束 agy。
 
 {} keeps its mail at {}. These are that provider’s servers.
 {} 的郵件託管在 {}。這些是該服務供應商的伺服器。
@@ -24520,8 +24547,8 @@ Olo 無法還原 {} 先前的設定。請檢查顯示器設定。
 {} left
 剩餘 {}
 
-{} left the pool.
-{} 已離開池。
+{} left Token Manager.
+{} 已離開 Token Manager。
 
 {} likely from {}
 預計從 {1} 開始{0}
@@ -24799,11 +24826,14 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {} 出示了一個你的系統不信任的憑證。只有在你確定該憑證屬於這台伺服器時（例如伺服器由你自己執行）才信任它。
 
-{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
-{} 透過 Token Pool 登入，但其中沒有 {} 帳號：請新增一個（「{}」），或選擇「其自己的登入」。
+{} signed in. Quit agy now.
+{} 已登入。請立即結束 agy。
 
-{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
-{} 透過 Token Pool 登入，但它的 {} 帳號都已暫停：請啟用一個（「{}」），或選擇「其自己的登入」。
+{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.
+{} 透過 Token Manager 登入，但其中沒有 {} 帳號：請新增一個（「{}」），或選擇「其自己的登入」。
+
+{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
+{} 透過 Token Manager 登入，但它的 {} 帳號都已暫停：請啟用一個（「{}」），或選擇「其自己的登入」。
 
 {} signs in with:
 {} 的登入方式：
@@ -24913,23 +24943,29 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {} upload names are already taken.
 有 {} 個上傳名稱已被使用。
 
-{} used its own sign-in. It was paused in Token Pool.
-{} 使用了自己的登入資訊。此用戶端已在 Token Pool 中暫停。
+{} used its own sign-in. It was paused in Token Manager.
+{} 使用了自己的登入資訊。此用戶端已在 Token Manager 中暫停。
 
 {} used its own sign-in. Its accounts were on {}.
 {} 使用了自己的登入資訊。其帳號位於 {} 上。
 
-{} used its own sign-in. Token Pool had no account for it.
-{} 使用了自己的登入資訊。Token Pool 中沒有此用戶端的帳號。
+{} used its own sign-in. Token Manager had no account for it.
+{} 使用了自己的登入資訊。Token Manager 中沒有此用戶端的帳號。
 
-{} used its own sign-in. Token Pool was off.
-{} 使用了自己的登入資訊。Token Pool 已關閉。
+{} used its own sign-in. Token Manager was off.
+{} 使用了自己的登入資訊。Token Manager 已關閉。
 
-{} uses the Token Pool from its next request.
-{} 從下一次要求起使用 Token Pool。
+{} uses Token Manager from its next request.
+{} 從下一次要求起使用 Token Manager。
 
-{} uses the pool from its next request.
-{} 從下一個要求起使用池。
+{} uses Token Manager from its next start.
+{} 從下次啟動起使用 Token Manager。
+
+{} uses Token Manager now (its service restarted).
+{} 現已使用 Token Manager（其服務已重新啟動）。
+
+{} uses Token Manager now.
+{} 現已使用 Token Manager。
 
 {} waiting in {}
 {1} 中有 {0} 項待處理
@@ -25015,8 +25051,8 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {}, {} there
 當地時間：{} {}
 
-{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
-{} {}。在能讀取之前，池不會變更或還原任何用戶端的設定，並為所有用戶端提供服務，包括已關閉的。
+{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
+{} {}。在能讀取之前，Token Manager 不會變更或還原任何用戶端的設定，並為所有用戶端提供服務，包括已關閉的。
 
 {} µs a report typically, the longest {} µs
 通常每份報告 {} 微秒，最長 {} 微秒
@@ -25225,8 +25261,8 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {}. Try again in a moment.
 {}。請稍後再試。
 
-{}. Until then Token Pool asks {} to wait.
-{}。在此之前 Token Pool 會請 {} 等待。
+{}. Until then Token Manager asks {} to wait.
+{}。在此之前 Token Manager 會請 {} 等待。
 
 {}: 1 application. Click to show it.
 {}：1 個應用程式。點按顯示。
@@ -25339,11 +25375,11 @@ Olo 的 {1} 條文案中，已有 {0} 條譯為{2}，其餘仍以英語顯示。
 {}’s Screens Can’t Be Reached
 無法連到 {} 的螢幕
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here.
-{} 的 Token Pool 來自較舊的 Olo。請更新它，以便在這裡查看和管理。
+{}’s Token Manager is from an older Olo. Update it to see and manage it here.
+{} 的 Token Manager 來自較舊的 Olo。請更新它，以便在這裡查看和管理。
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
-{} 的 Token Pool 來自較舊的 Olo。請更新它，以便在這裡查看和管理：它的帳號會保留，正在回應的要求不會中斷。
+{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+{} 的 Token Manager 來自較舊的 Olo。請更新它，以便在這裡查看和管理：它的帳號會保留，正在回應的要求不會中斷。
 
 {}’s certificate isn’t one your system trusts.
 你的系統不信任 {} 的憑證。
@@ -26908,8 +26944,8 @@ the account’s MCP servers
 the section “{}” of “{}”
 「{1}」中的「{0}」
 
-use of the Token Pool
-使用 Token Pool
+use of Token Manager
+使用 Token Manager
 
 {n} sections
 other: {n} 個區段
@@ -27322,11 +27358,11 @@ Only each mailbox's newest mail is kept here: search on the server for the rest,
 {} cannot start because pool.accounts is missing. Restore the file from backup.
 缺少 pool.accounts，無法啟動 {}。請從備份還原此檔案。
 
-{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
-集區無法讀取歸屬記錄，無法啟動 {}。請從備份還原記錄及其金鑰。
+{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.
+Token Manager 無法讀取歸屬記錄，無法啟動 {}。請從備份還原記錄及其金鑰。
 
-{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
-此集區無法辨識歸屬記錄，無法啟動 {}。請安裝相符的 Olo 版本。
+{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.
+此 Token Manager 無法辨識歸屬記錄，無法啟動 {}。請安裝相符的 Olo 版本。
 
 {} cannot start because an account change is unfinished. Resume the change in Providers.
 帳號切換尚未完成，無法啟動 {}。請在「供應商」中繼續切換。
@@ -27502,11 +27538,11 @@ Wireless Routers
 {} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
 此服務無法啟動 Account Pool 代理程式，因此無法啟動 {}。請更新主機上的 Olo Agent Armada。
 
-{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
-集區服務無法確認歸屬，因此無法啟動 {}。請重新啟動集區服務。
+{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.
+主機上的 Token Manager 無法確認歸屬，因此無法啟動 {}。請重新啟動它。
 
-{} cannot start because the pool host cannot report ownership. Update the pool host.
-集區服務無法回報歸屬，因此無法啟動 {}。請更新集區服務。
+{} cannot start because Token Manager on the host cannot report ownership. Update it.
+主機上的 Token Manager 無法回報歸屬，因此無法啟動 {}。請更新它。
 
 Restore pool.accounts
 還原 pool.accounts
@@ -27535,11 +27571,8 @@ Restore status line
 Update Armada for Account Pool
 更新 Armada 以支援 Account Pool
 
-Pool offline. Restart it.
-集區離線。請重新啟動。
-
-Update the pool host
-更新集區服務
+Token Manager is offline. Restart it.
+Token Manager 離線。請重新啟動。
 
 Passwords couldn’t reopen the vault after the update.
 更新後，Passwords 無法重新開啟保險庫。
@@ -27580,8 +27613,8 @@ Cannot open this port
 {} stopped forwarding port {} for {}.
 {0} 停止了為 {2} 轉送連接埠 {1}。
 
-Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
-請在 1024 到 65535 之間選擇 SSH、Armada 和 Token Pool 都未使用的連接埠。
+Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use.
+請在 1024 到 65535 之間選擇 SSH、Armada 和 Token Manager 都未使用的連接埠。
 
 This project already forwards that port to that person.
 此專案已為該使用者轉送此連接埠。
@@ -31927,8 +31960,8 @@ Missing handoff
 Pinned account
 已釘選的帳戶
 
-Pool disabled for this agent
-此代理程式已停用帳戶集區
+Token Manager is off for this agent
+此代理程式已關閉 Token Manager
 
 Check program settings and API keys
 檢查程式設定與 API 金鑰
@@ -32884,8 +32917,8 @@ Olo 會先移除最舊的畫面和操作。
 Olo tells you when it fills a matching code and asks if the match is uncertain.
 Olo 填入相符的驗證碼後會通知你，不確定時會先詢問。
 
-Olo uses the Codex accounts in Token Pool order.
-Olo 依 Token Pool 中的順序使用 Codex 帳號。
+Olo uses the Codex accounts in Token Manager’s order.
+Olo 依 Token Manager 中的順序使用 Codex 帳號。
 
 Other tasks
 其他工作
@@ -34774,9 +34807,6 @@ Import from Passwords
 Load Earlier Runs
 載入更早的執行記錄
 
-Manage Token Pool
-管理 Token Pool
-
 New Terminal in Folder
 在資料夾中開新終端機
 
@@ -34966,8 +34996,8 @@ Focus Menu Bar
 Focus Pin Controls
 將焦點移至釘選項目控制項
 
-Install Token Pool
-安裝 Token Pool
+Install Token Manager
+安裝 Token Manager
 
 Install or Customize Program
 安裝或自訂程式
@@ -35065,8 +35095,8 @@ Sort by Column
 Sort by Column…
 依欄排序…
 
-Start Token Pool
-啟動 Token Pool
+Start Token Manager
+啟動 Token Manager
 
 Stop Forwarding
 停止轉送
@@ -35161,11 +35191,32 @@ Login keyring: its own files in this backup weren’t imported, so this computer
 Another import is already running. Wait for it to finish, then try again.
 另一個匯入正在執行。請等待其完成後再重試。
 
-Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
-Token Pool：本機缺少至少一個相關檔案時，備份無法復原取代此電腦金鑰的操作。未作任何變更。請先還原本機檔案，或取消勾選 Token Pool。
+Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Token Manager：本機缺少至少一個相關檔案時，備份無法復原取代此電腦金鑰的操作。未作任何變更。請先還原本機檔案，或取消勾選 Token Manager。
 
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}：寫入登入鑰匙圈失敗，且備份無法確認該值是否已變更。請匯入「{}」以還原原有內容。
 
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
 {}：寫入登入鑰匙圈失敗，且備份無法確認該值是否已儲存。請在登入鑰匙圈回應後重新匯入備份。
+
+Tokens
+權杖
+
+Token Manager: left as it is here.
+Token Manager：已保留原狀。
+
+Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).
+Token Manager：無法將金鑰存入登入鑰匙圈（{}），因此已保留原狀。
+
+Token Manager: “{}” couldn’t be written: {}
+Token Manager：無法寫入「{}」：{}
+
+Token Manager: “{}” couldn’t be taken away: {}
+Token Manager：無法移除「{}」：{}
+
+This sign-in belongs to Token Manager and won’t disturb your other sessions.
+此登入屬於 Token Manager，不會影響你的其他工作階段。
+
+This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+此登入屬於 {} 上的 Token Manager，不會影響你的其他工作階段。

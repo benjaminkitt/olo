@@ -19,7 +19,7 @@
 //! makers' own installers, fetched on the host (Claude Code's from
 //! claude.ai, Codex's from chatgpt.com, the Antigravity CLI's from
 //! antigravity.google: each puts its program in `~/.local/bin`); the
-//! host's own Token Pool, where there is one, points Claude Code and
+//! host's own Token Manager, where there is one, points Claude Code and
 //! Codex at itself (`olo-pool-host`).
 
 use crate::provision::shell_word;

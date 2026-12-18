@@ -2,10 +2,10 @@
 //! A person can review an install or customize a program from its row. The release service
 //! keeps Olo's skills current. Older hosts retain their manual skill controls.
 //!
-//! - **Token Pool** is the host's own pool (Olo's `olo-pool-host`, the one Olo Rex
+//! - **Token Manager** is the host's own pool (Olo's `olo-pool-host`, the one Olo Rex
 //!   Client puts on its hosts): how it stands, the one button that mends it (Install,
-//!   Update, Start), its accounts as it says them, and Manage Token Pool…, which opens
-//!   the Token Pool app's own window of that host (`olo_pool_ui::remote`: accounts
+//!   Update, Start), its accounts as it says them, and Open Token Manager…, which opens
+//!   the Token Manager app's own window of that host (`olo_pool_ui::remote`: accounts
 //!   added by signing in, Sync from Desktop…, Activity, Service).
 //!
 //! The host stores launch defaults. The daemon reports what the programs and the
@@ -114,7 +114,7 @@ fn skills_refusal(why: String) -> String {
     }
 }
 
-/// Whether this computer's pool is the Token Pool app's (an Olo desktop): then a host
+/// Whether this computer's pool is the Token Manager app's (an Olo desktop): then a host
 /// that is this computer has that pool, managed in that app.
 #[cfg(not(test))]
 fn desktop_pool(_host: &HostEntry) -> bool {
@@ -154,10 +154,10 @@ impl ArmadaApp {
         self.config.active_host_id.as_deref().and_then(|id| self.config.hosts.iter().find(|h| h.id == id))
     }
 
-    /// The host's pool is this computer's own Token Pool app's.
+    /// The host's pool is this computer's own Token Manager app's.
     /// The pool's button, as the tab names it (and the faults' sentences, which name it).
     pub(crate) fn pool_button(&self) -> &'static str {
-        if self.pool_is_the_desktops() { "Open Token Pool" } else { "Manage Token Pool…" }
+        if self.pool_is_the_desktops() { "Open Token Manager" } else { "Open Token Manager…" }
     }
 
     fn pool_is_the_desktops(&self) -> bool {
@@ -333,11 +333,11 @@ impl ArmadaApp {
                     #[cfg(not(test))]
                     let app = olo_xdg::find_program("olo-pool");
                     #[cfg(test)]
-                    let app = crate::transport::test_roads::program("the Token Pool app");
+                    let app = crate::transport::test_roads::program("the Token Manager app");
                     if let Some(app) = app
                         && let Err(e) = std::process::Command::new(app).stdin(std::process::Stdio::null()).spawn()
                     {
-                        self.toast = Some((olo_kit::tr!("Token Pool couldn’t be opened: {}", e), true));
+                        self.toast = Some((olo_kit::tr!("Token Manager couldn’t be opened: {}", e), true));
                         cx.invalidate();
                     }
                     return;
@@ -490,9 +490,9 @@ impl ArmadaApp {
                 0 => olo_kit::words::tr("No account").into(),
                 n => olo_kit::words::count(n as u64, "1 account", "{n} accounts"),
             };
-            let pool = olo_kit::words::tr("Token Pool").into();
+            let pool = olo_kit::words::tr("Token Manager").into();
             return match (at_fault, n) {
-                (true, 0) => (pool, accounts, StatusMark::Warning, olo_kit::words::tr("Add an account to the pool").into()),
+                (true, 0) => (pool, accounts, StatusMark::Warning, olo_kit::words::tr("Add an account to Token Manager").into()),
                 (true, _) => (pool, accounts, StatusMark::Warning, olo_kit::words::tr("Its accounts are paused").into()),
                 _ => (pool, accounts, StatusMark::Healthy, olo_kit::words::tr("Ready").into()),
             };
@@ -550,7 +550,7 @@ impl ArmadaApp {
         } else {
             let pool = chosen.is_some_and(|p| p.use_token_pool);
             let enabled = ready && chosen.is_some_and(|p| p.supports_pool);
-            modes = modes.item("Token Pool", "providers.pool").checked(pool).enabled(enabled).item("Its Own Sign-In", "providers.direct").checked(!pool && chosen.is_some()).enabled(enabled);
+            modes = modes.item("Token Manager", "providers.pool").checked(pool).enabled(enabled).item("Its Own Sign-In", "providers.direct").checked(!pool && chosen.is_some()).enabled(enabled);
         }
         menu = menu.submenu(modes).item("Sign In…", "providers.login").enabled(ready && managed.is_none() && selected.is_some_and(|cli| cli != CliKind::Pi));
         menu = self.account_rows(menu.separator(), managed).separator();
@@ -560,9 +560,9 @@ impl ArmadaApp {
             .enabled(ready && self.skills_pane.doing.is_none() && matches!(stand, Some(SkillsStand::Older | SkillsStand::NotInstalled)));
         if managed.is_none() {
             let label = match self.pool_line().2 {
-                Some("Install") => "Install Token Pool",
-                Some("Update") => "Update Token Pool",
-                Some("Start") => "Start Token Pool",
+                Some("Install") => "Install Token Manager",
+                Some("Update") => "Update Token Manager",
+                Some("Start") => "Start Token Manager",
                 _ => return menu,
             };
             menu = menu.item(label, "providers.pool_install").enabled(self.conn.is_some());
@@ -618,7 +618,7 @@ impl ArmadaApp {
         // none: said here too, "no accounts yet" stood three times in the tab.)
         let serving = if self.pool.listen_addr.is_empty() { String::new() } else { format!(" · {}", olo_kit::tr!("serving on {}", self.pool.listen_addr)) };
         if self.pool_is_the_desktops() {
-            return (format!("{}{serving}", olo_kit::words::tr("This computer’s Token Pool")), false, None);
+            return (format!("{}{serving}", olo_kit::words::tr("This computer’s Token Manager")), false, None);
         }
         match &self.pool_pane.stands {
             None => (olo_kit::words::tr("Asking the host…").into(), false, None),
@@ -743,7 +743,7 @@ impl ArmadaApp {
         // (Signs In With as wide as the longest it says in the person's language, from the
         // Account column's room: at 150 points German's "Seine Endpunkt-Einstellungen" was
         // cut beside an Account column half empty.)
-        let said_w = ["Its own sign-in", "Its endpoint settings", "Token Pool", "Account Pool"]
+        let said_w = ["Its own sign-in", "Its endpoint settings", "Token Manager", "Account Pool"]
             .iter()
             .map(|w| f32::from(style::text_width(SharedString::from(olo_kit::words::tr(w)), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 2.0 * m::CELL_INSET + 1.0)
             .fold(0.0, f32::max)
@@ -892,7 +892,7 @@ impl ArmadaApp {
         let can_sign_in = chosen.as_ref().is_some_and(|c| c.cli_available && matches!(c.cli, CliKind::Claude | CliKind::Codex | CliKind::Antigravity));
         let with_idx = usize::from(!chosen.as_ref().is_some_and(|c| c.use_token_pool));
         let with_label = chosen.as_ref().map_or_else(|| olo_kit::words::tr("Signs in with:").to_owned(), |c| olo_kit::tr!("{} signs in with:", c.display_name));
-        let mut with_field = MenuField::new("armada-program-signs-in-with", vec![SharedString::from("Token Pool"), SharedString::from("Its own sign-in")], with_idx).enabled(can_choose);
+        let mut with_field = MenuField::new("armada-program-signs-in-with", vec![SharedString::from("Token Manager"), SharedString::from("Its own sign-in")], with_idx).enabled(can_choose);
         // (Its words before it where there is room for them and its longest choice whole:
         // "Its own sign…" in a third of the screen's width. Named for agents either way.)
         with_field = if programs_w >= 400.0 { with_field.label(with_label) } else { with_field.name(with_label) };
@@ -905,8 +905,8 @@ impl ArmadaApp {
             None => Some("Select a program."),
             Some(c) if !c.cli_available => Some("Install the program on the host first."),
             Some(c) if c.cli == CliKind::Pi => c.pi_help().or(Some("Pi uses the endpoints its own settings name.")),
-            Some(c) if !c.supports_pool && modes.is_none() => Some("The Token Pool serves Claude Code and Codex."),
-            Some(c) if !c.use_token_pool && !pool_serves && c.supports_pool => Some("The Token Pool has no account to serve it with yet."),
+            Some(c) if !c.supports_pool && modes.is_none() => Some("Token Manager serves Claude Code and Codex."),
+            Some(c) if !c.use_token_pool && !pool_serves && c.supports_pool => Some("Token Manager has no account to serve it with yet."),
             _ => None,
         };
         // (Said once: the fault's sentence says what mends it.)
@@ -1056,7 +1056,7 @@ impl ArmadaApp {
             programs_box = programs_box.child(div().w_full().flex_shrink_0().child(warning_line(said)));
         }
 
-        // ---- Token Pool ----
+        // ---- Token Manager ----
         let line_view = if fault { StringView::new(line).small(true).color(style::c(olo_theme::readable(p.failure, p.panel_background, 4.5))) } else { StringView::new(line).small(true).dim(true) };
         // (How it stands, beside its buttons; over them where the box is too narrow for
         // both on a line: "Running · no…" was all that was left of it.)
@@ -1081,11 +1081,11 @@ impl ArmadaApp {
         pool_head = pool_head.child(Button::new(self.pool_button()).enabled(self.conn.is_some() && self.pool_pane.doing.is_none()).on_click(cx.msg(Msg::Providers(ProvidersMsg::Manage))));
 
         let pool_title = if self.pool_is_the_desktops() {
-            olo_kit::tr!("Token Pool").to_owned()
+            olo_kit::tr!("Token Manager").to_owned()
         } else if let Some(host) = self.connection_name().in_sentence() {
-            olo_kit::tr!("Token Pool on {}", host)
+            olo_kit::tr!("Token Manager on {}", host)
         } else {
-            olo_kit::tr!("This computer’s Token Pool").to_owned()
+            olo_kit::tr!("This computer’s Token Manager").to_owned()
         };
         let pool_count = olo_kit::words::count(self.pool.accounts.len() as u64, "1 account", "{n} accounts");
         let mut pool_box = div().flex().flex_col().gap(px(m::TIGHT)).w_full().min_w_0().child(Self::table_heading(pool_title, pool_count)).children(pool_said).child(pool_head);
@@ -1178,9 +1178,9 @@ impl ArmadaApp {
             .empty_text(if !wide {
                 "No accounts yet."
             } else if self.pool_is_the_desktops() {
-                "No accounts in the pool. Open Token Pool to add one."
+                "No accounts yet. Open Token Manager to add one."
             } else {
-                "No accounts in the pool. Choose Manage Token Pool… to sign in to one."
+                "No accounts yet. Choose Open Token Manager… to sign in to one."
             });
             let accounts = sorts(accounts, cx, "armada-pool-accounts", &self.pool_account_list, acc_titles);
             // (No accounts: said as the window's empty lists are, not as a grey line in
@@ -1202,11 +1202,11 @@ impl ArmadaApp {
                 - 2.0 * m::SECTION;
             let listed: Element = if self.pool.accounts.is_empty() {
                 let (title, detail) = (
-                    "No Accounts in the Pool",
+                    "No accounts yet",
                     if self.pool_is_the_desktops() {
-                        "Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it."
+                        "Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it."
                     } else {
-                        "Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it."
+                        "Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it."
                     },
                 );
                 // (Its icon where its words, 128 points with it, have 24 over them at a

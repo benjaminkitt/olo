@@ -196,7 +196,7 @@ impl HostSetupWizard {
 
     /// Opens the Confirm page for layout lint and pictures (`--open setup-confirm`,
     /// `--open setup-confirm-older`), planned through the real [`plan_setup_for_release`] against
-    /// a synthetic host. When `older_daemon` is false, the host's host helper, Token Pool
+    /// a synthetic host. When `older_daemon` is false, the host's host helper, Token Manager
     /// (`v2026.12.07`), and Agent Screens (`v2026.12.07`, pre-isolation) are behind `v2026.12.10.3`
     /// so all three steps are planned. When `older_daemon` is true, the host runs `v2026.12.11`
     /// while this preview app stands in for `v2026.12.10.3`, skipping helper/pool/Agent Screens

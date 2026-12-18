@@ -14,7 +14,7 @@ pub struct Plan {
     pub to: migrate::Facts,
     pub captured: Vec<migrate::CapturedSession>,
     pub panes: Vec<migrate::Pane>,
-    /// The source had a Token Pool of its own, running (its accounts
+    /// The source had a Token Manager of its own, running (its accounts
     /// moved to the destination's).
     pub had_pool: bool,
 }

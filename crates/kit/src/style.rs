@@ -780,7 +780,14 @@ fn fit_middle_overflow_chars(text: &str, fits: impl Fn(&str) -> bool) -> String 
 /// and Ports, 2026-11-23). A name is cut where it stops fitting, as
 /// ever: every letter of it that shows tells it apart.
 pub fn fit_words(g: &mut Painter, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
-    let cut = fit(g, text.clone(), font_size, font, max_width);
+    fit_words_with(g.text_system(), text, font_size, font, max_width)
+}
+
+/// [`fit_words`], where there's no painter (a width worked out before
+/// anything is drawn, a test of what a cut leaves): with the window's
+/// text system.
+pub fn fit_words_with(text_system: &olo_interface::WindowTextSystem, text: SharedString, font_size: f32, font: &Font, max_width: Pixels) -> SharedString {
+    let cut = fit_with(text_system, text.clone(), font_size, font, max_width);
     if cut == text {
         return text;
     }
@@ -818,7 +825,7 @@ fn end_at_a_word(text: &str, end: usize) -> usize {
 }
 
 /// `text` cut at byte `end` with "…": without the space, or the dash or
-/// stop it came to, before it ("Token Pool…", not "Token Pool —…": a
+/// stop it came to, before it ("Token Manager…", not "Token Manager —…": a
 /// separator with nothing after it looks unfinished; Codex's look at
 /// Notifications' waiting rows, 2026-11-19).
 fn cut_short(text: &str, end: usize) -> String {
@@ -2927,12 +2934,27 @@ mod tests {
 
     #[test]
     fn cut_short_at_a_word() {
-        let t = "Token Pool — capture clients";
-        assert_eq!(cut_short(t, "Token Pool —".len()), "Token Pool…");
-        assert_eq!(cut_short(t, "Token Pool — ".len()), "Token Pool…");
-        assert_eq!(cut_short(t, "Token Po".len()), "Token Po…");
+        let t = "Token Manager — capture clients";
+        assert_eq!(cut_short(t, "Token Manager —".len()), "Token Manager…");
+        assert_eq!(cut_short(t, "Token Manager — ".len()), "Token Manager…");
+        assert_eq!(cut_short(t, "Token Ma".len()), "Token Ma…");
         assert_eq!(cut_short("a, b", 2), "a…");
         assert_eq!(cut_short("Downloading… 62%", "Downloading… ".len()), "Downloading…");
         assert_eq!(cut_short("— x", "—".len()), "—…");
+    }
+
+    /// A sentence cut where there is no painter is whole where it fits,
+    /// else ends with the last word that fits, and before a bracket the
+    /// cut would leave open. Token Manager's footer cuts its notes with
+    /// this call, and its tests read what a note shows through it.
+    #[test]
+    fn a_sentence_is_cut_where_a_word_ends_without_a_painter() {
+        let ts = crate::thread_text_system();
+        let font = ui_font(FontWeight::NORMAL);
+        let width = |t: &str| text_width(t.to_owned(), SMALL_SIZE, font.clone());
+        let said: SharedString = "Codex uses Token Manager now (its service restarted).".into();
+        assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width(&said)), said);
+        assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager no")).as_ref(), "Codex uses Token Manager…");
+        assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager now (its serv")).as_ref(), "Codex uses Token Manager now…");
     }
 }

@@ -42,7 +42,7 @@ use crate::{agent_context, agent_title};
 
 /// What the service is run with.
 pub const FLAG: &str = "--mcp-service";
-/// Its loopback port (Token Pool has 17891 and 17892).
+/// Its loopback port (Token Manager has 17891 and 17892).
 pub const PORT: u16 = 17893;
 /// Another port, for a test.
 const PORT_ENV: &str = "OLO_TERMINAL_MCP_PORT";

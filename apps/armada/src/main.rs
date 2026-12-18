@@ -1,6 +1,6 @@
 //! Olo Agent Armada — cross-platform multi-user desktop client for persistent
 //! agent fleets (`claude`, `codex`, `agy`, `pi`), daemon-owned jobs & counted
-//! resource slots, remote Host Token Pool management, and remote Host Agent
+//! resource slots, remote Host Token Manager, and remote Host Agent
 //! Screens viewing & interaction.
 //!
 //! Runs natively on Olo Desktop AND as a zero-dependency standalone binary on
@@ -692,7 +692,7 @@ struct FullSnapshot {
     /// longer shown is dropped as it comes.
     asked_for: Option<String>,
     /// Of the project alone ([`fetch_project`]): its agents, board, jobs, Vault and pins;
-    /// the host's parts (its projects, status, places, Token Pool, providers, screens, who
+    /// the host's parts (its projects, status, places, Token Manager, providers, screens, who
     /// is here) are the window's, kept as they are.
     project_only: bool,
 }
@@ -1381,7 +1381,7 @@ impl ArmadaApp {
                     app.integrations.start_skills = arg_tab == "skills";
                     MainTab::Integrations
                 }
-                "pool" | "token-pool" | "providers" => MainTab::TokenPool,
+                "pool" | "token-pool" | "token-manager" | "providers" => MainTab::TokenPool,
                 "screens" | "agent-screens" => MainTab::Screens,
                 "activity" => MainTab::Activity,
                 _ => MainTab::Agent,
@@ -2843,7 +2843,7 @@ impl ArmadaApp {
         self.advanced_windows.insert(key, window);
     }
 
-    /// Tells every open Advanced… window the host's Token Pool and programs, as read again:
+    /// Tells every open Advanced… window the host's Token Manager and programs, as read again:
     /// what its agent's next start does with the pool follows them.
     fn pool_told(&mut self) {
         self.advanced_windows.retain(|_, window| window.is_open());
@@ -3173,7 +3173,7 @@ impl ArmadaApp {
             .item("New Terminal in Folder…", "terminal.new_in")
             .enabled(has_project)
             .separator()
-            .item("Manage Token Pool…", "pool.manage")
+            .item("Open Token Manager…", "pool.manage")
             .item("Add to the Vault…", "vault.add")
             .item("Import from Passwords…", "vault.import")
             .separator()
@@ -4748,7 +4748,7 @@ impl ArmadaApp {
         olo_card("screen-fill-vault-sheet", Some(p.keyboard_navigation), Some(p.keyboard_navigation), inner)
     }
 
-    // ---- Tab 3: Remote Host Token Pool (All Platforms) ---------------------
+    // ---- Tab 3: Remote Host Token Manager (All Platforms) ---------------------
 }
 
 fn agent_reference(agent: &AgentView, project: &str, host: Option<&str>) -> String {
@@ -5986,7 +5986,7 @@ impl ArmadaApp {
                 if self.uses_account_page(cli) { return }
                 // (The pool's own switch for that program: from its next request, nothing restarted.)
                 let said = if enabled {
-                    olo_kit::tr!("{} uses the Token Pool from its next request.", cli.display_name())
+                    olo_kit::tr!("{} uses Token Manager from its next request.", cli.display_name())
                 } else {
                     olo_kit::tr!("{} is back on its own sign-in from its next request.", cli.display_name())
                 };
@@ -9231,8 +9231,8 @@ fn account_hold_action(hold: &olo_armada_proto::AccountHold) -> &'static str {
         Managed => "Update Armada for Account Pool",
         CodexStatus | ClaudeStatus | AgyStatus => "Restore status line",
         CheckRepair => "Restore sign-in file",
-        Unreachable => "Pool offline. Restart it.",
-        Incompatible => "Update the pool host",
+        Unreachable => "Token Manager is offline. Restart it.",
+        Incompatible => "Update Token Manager",
     })
 }
 
@@ -11047,7 +11047,7 @@ mod tree_rows {
 
     /// What Armada paints and says as it goes reads in the person's language, not only its
     /// widgets' words: the board list's section and column cells, the agent's head line, the
-    /// Token Pool tab's table of programs, a sentence said as something happens, and Manage
+    /// Token Manager tab's table of programs, a sentence said as something happens, and Manage
     /// Hosts' painted state and sign-in under a host. (Fault: each was English in every
     /// language, the buttons around them in German.) Run alone, in a process of its own, as
     /// the window's other German is.
@@ -12940,7 +12940,7 @@ mod tree_rows {
         view
     }
 
-    /// The Advanced… window of `shown`, on a host (`one_agent_host`'s) whose Token Pool and
+    /// The Advanced… window of `shown`, on a host (`one_agent_host`'s) whose Token Manager and
     /// programs are `pool` and `providers`, open once the host has answered what it asks as
     /// it opens; the folder the host's socket is in, to remove; and what the host is asked
     /// from then on.
@@ -13107,7 +13107,7 @@ mod tree_rows {
         }
     }
 
-    /// At Next Start says what the agent's next start does with Use Token Pool on, as the
+    /// At Next Start says what the agent's next start does with Use Token Manager on, as the
     /// host's pool stands, and follows it: no pool running, its program signing in on its
     /// own, no account turned on for it, then served. (It said the agent's requests went
     /// through the pool on a host where none ran: the lead's live run, 2026-12-08.)
@@ -13144,17 +13144,17 @@ mod tree_rows {
             olo_kit::lint::nodes(&advanced).into_iter().filter_map(|n| n.name).any(|n| n == words)
         };
         assert!(
-            says("The Token Pool on this host isn’t running: a starts with its own sign-in."),
+            says("Token Manager on this host isn’t running: a starts with its own sign-in."),
             "no pool runs: {:?}",
             olo_kit::lint::nodes(&advanced).into_iter().filter_map(|n| n.name).collect::<Vec<_>>()
         );
         for (told, words) in [
-            ((pool(vec![account(true)]), vec![claude(false)]), "The Token Pool on this host is off for Claude Code (Providers): a starts with its own sign-in."),
-            ((pool(vec![account(false)]), vec![claude(true)]), "Its requests go to this host’s Token Pool, which has no Claude account turned on: they fail until it has one."),
-            ((pool(vec![account(true)]), vec![claude(true)]), "Its requests go through this host’s Token Pool and its accounts."),
+            ((pool(vec![account(true)]), vec![claude(false)]), "Token Manager on this host is off for Claude Code (Providers): a starts with its own sign-in."),
+            ((pool(vec![account(false)]), vec![claude(true)]), "Its requests go to this host’s Token Manager, which has no Claude account turned on: they fail until it has one."),
+            ((pool(vec![account(true)]), vec![claude(true)]), "Its requests go through this host’s Token Manager and its accounts."),
         ] {
             ask(&advanced, move |w, cx| w.message(advanced::AdvancedMsg::PoolChanged(Box::new(told)), cx));
-            assert!(says(words), "{words}: {:?}", olo_kit::lint::nodes(&advanced).into_iter().filter_map(|n| n.name).filter(|n| n.contains("Pool")).collect::<Vec<_>>());
+            assert!(says(words), "{words}: {:?}", olo_kit::lint::nodes(&advanced).into_iter().filter_map(|n| n.name).filter(|n| n.contains("Token Manager")).collect::<Vec<_>>());
         }
     }
 
@@ -15844,7 +15844,7 @@ mod heard_while_listed {
         window.close();
     }
 
-    /// A window lists its host once as it connects, and the Token Pool's first answer,
+    /// A window lists its host once as it connects, and Token Manager's first answer,
     /// asked with that listing, doesn't list it again; Retry does. (Every connection to a
     /// host whose pool isn't the desktop's listed the host twice, the second time when the
     /// pool answered: a dozen requests more, and a listing that came under the asserts of

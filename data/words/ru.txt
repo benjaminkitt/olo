@@ -433,11 +433,11 @@ A Disk or Folder
 A GPU's encoder takes a 4K screen in about 15 ms a frame, the processor about 110: recordings of a lot of motion keep every frame on the GPU, about nine a second on the processor.
 На кодирование кадра экрана 4K видеокарте нужно около 15 мс, процессору — около 110 мс. При записи быстрого движения видеокарта сохраняет каждый кадр, а процессор — около девяти кадров в секунду.
 
-A Rex host can have a Token Pool of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
-У узла Rex может быть собственный Token Pool с этими учётными записями: Claude Code и Codex там продолжат работу, даже когда этот компьютер выключен.
+A Rex host can have a Token Manager of its own, with these accounts: Claude Code and Codex there go on when this computer is off.
+У узла Rex может быть собственный Token Manager с этими учётными записями: Claude Code и Codex там продолжат работу, даже когда этот компьютер выключен.
 
-A Token Pool of the host’s own: agents there use its accounts, with this computer off.
-Собственный Token Pool хоста: агенты там используют его учётные записи, даже когда этот компьютер выключен.
+A Token Manager of the host’s own: agents there use its accounts, with this computer off.
+Собственный Token Manager хоста: агенты там используют его учётные записи, даже когда этот компьютер выключен.
 
 A Vault is a project’s. Launch a lead agent to make this host’s first project.
 Сейф принадлежит проекту. Запустите ведущего агента, чтобы создать первый проект этого хоста.
@@ -595,8 +595,8 @@ A new name for the session “{}”:
 A new name for the tab “{}”:
 Новое имя для вкладки «{}»:
 
-A newer Token Pool came with this Olo. Update hands over to it; nothing it’s answering is cut.
-С этим Olo пришёл более новый Token Pool. «Обновить» передаёт ему работу; ничего из того, на что он отвечает, не обрывается.
+A newer Token Manager came with this Olo. Update hands over to it; nothing it’s answering is cut.
+С этим Olo пришёл более новый Token Manager. «Обновить» передаёт ему работу; ничего из того, на что он отвечает, не обрывается.
 
 A newer release
 Новый выпуск
@@ -685,8 +685,8 @@ A shell, in its folder
 A small program of Olo’s, put on each host by Olo Rex Client, sends what you type there in order and at once. A host’s page in Hosts says whether it has it.
 Небольшая программа Olo, которую Olo Rex Client ставит на каждый узел, отправляет туда то, что вы печатаете, по порядку и сразу. Страница узла в разделе «Узлы» показывает, есть ли она на нём.
 
-A synced account’s sign-in moves to {}: its Token Pool keeps and renews it from then on, and this computer’s stops using it, because a sign-in can be renewed by one pool only. To use an account here again, sign in here again.
-Вход синхронизированной учётной записи переходит на {}: его Token Pool хранит и продлевает его с этого момента, а Token Pool этого компьютера перестаёт им пользоваться, потому что вход может продлевать только один пул. Чтобы снова пользоваться учётной записью здесь, войдите здесь заново.
+A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
+Вход синхронизированной учётной записи переходит на {}: его Token Manager хранит и продлевает его с этого момента, а Token Manager этого компьютера перестаёт им пользоваться, потому что вход может продлевать только один Token Manager. Чтобы снова пользоваться учётной записью здесь, войдите здесь заново.
 
 A temporary upload item changed.
 Временный элемент загрузки изменился.
@@ -730,8 +730,8 @@ A word back or on
 AI
 ИИ
 
-AI features use OpenAI’s models through the Token Pool’s Codex accounts, spent in its order.
-Функции ИИ используют модели OpenAI через учётные записи Codex из Token Pool. Квоты расходуются в порядке, заданном в пуле.
+AI features use OpenAI’s models through Token Manager’s Codex accounts, spent in its order.
+Функции ИИ используют модели OpenAI через учётные записи Codex из Token Manager. Квоты расходуются в заданном в нём порядке.
 
 API Credential
 Данные доступа к API
@@ -979,8 +979,8 @@ Add an IMAP Account…
 Add an account in Preferences
 Добавить учётную запись в настройках
 
-Add an account to the pool
-Добавьте учётную запись в пул
+Add an account to Token Manager
+Добавьте учётную запись в Token Manager
 
 Add items for yourself or share them with this project’s agents.
 Добавляйте элементы для себя или делитесь ими с агентами проекта.
@@ -1659,6 +1659,9 @@ Another Window
 
 Another account
 Другая учётная запись
+
+Another app is using port {}, so Claude Code and Codex can’t reach Token Manager.
+Порт {} занят другим приложением, поэтому Claude Code и Codex не могут подключиться к Token Manager.
 
 Another program asked Camera for a photo with {}. It will be saved to {}.
 Другая программа попросила «Камеру» сделать фото с {}. Оно будет сохранено в {}.
@@ -3385,8 +3388,8 @@ Choose Another Folder…
 Choose Conversation…
 Выбрать диалог…
 
-Choose Manage Token Pool… to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Выберите Управлять Token Pool…, чтобы войти в учётную запись Claude или ChatGPT. Программы, настроенные на пул, используют её вместе.
+Choose Open Token Manager… to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Выберите «Открыть Token Manager…», чтобы войти в учётную запись Claude или ChatGPT. Программы, настроенные на Token Manager, используют её вместе.
 
 Choose None
 Снять выделение
@@ -3487,8 +3490,8 @@ Choose how they look and sound in Notifications.
 Choose one item alone to preview it.
 Выберите один элемент для предпросмотра.
 
-Choose the accounts of this computer’s Token Pool to sync.
-Выберите учётные записи Token Pool этого компьютера для синхронизации.
+Choose the accounts of this computer’s Token Manager to sync.
+Выберите учётные записи Token Manager этого компьютера для синхронизации.
 
 Choose the files or folders to upload.
 Выберите файлы или папки для загрузки.
@@ -5797,8 +5800,8 @@ Each repository gets a folder in there: olo’s worktree fix-tabs goes in {}/olo
 Each setting tried shows here.
 Здесь появятся все опробованные настройки.
 
-Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Pool or the app it’s from.
-Значения в Deskbar обновляются по мере изменений. Нажмите на виджет, чтобы открыть его приложение: монитор активности, Token Pool или другое.
+Each shows in the Deskbar as it changes. A click on one there opens its app: Activity Monitor, Token Manager or the app it’s from.
+Значения в Deskbar обновляются по мере изменений. Нажмите на виджет, чтобы открыть его приложение: монитор активности, Token Manager или другое.
 
 Each window takes half of the room left, round in a spiral.
 Каждое окно занимает половину оставшегося места, по спирали.
@@ -7069,17 +7072,17 @@ From Your Password Store
 From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.
 От более старой версии Olo. Обновите её, чтобы управлять ею здесь: её учётные записи останутся, и ничто из того, на что она отвечает, не прервётся.
 
-From its next start, {}’s requests go through this computer’s Token Pool and its accounts.
-Со следующего запуска запросы {} идут через Token Pool этого компьютера и его учётные записи.
+From its next start, {}’s requests go through this computer’s Token Manager and its accounts.
+Со следующего запуска запросы {} идут через Token Manager этого компьютера и его учётные записи.
 
-From its next start, {}’s requests go through {}’s Token Pool and its accounts.
-Со следующего запуска запросы {} идут через Token Pool {} и его учётные записи.
+From its next start, {}’s requests go through {}’s Token Manager and its accounts.
+Со следующего запуска запросы {} идут через Token Manager {} и его учётные записи.
 
-From its next start, {}’s requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-Со следующего запуска запросы {} идут в Token Pool этого компьютера, где нет включённой учётной записи {}: они не проходят, пока такая не появится.
+From its next start, {}’s requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+Со следующего запуска запросы {} идут в Token Manager этого компьютера, где нет включённой учётной записи {}: они не проходят, пока такая не появится.
 
-From its next start, {}’s requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-Со следующего запуска запросы {} идут в Token Pool {}, где нет включённой учётной записи {}: они не проходят, пока такая не появится.
+From its next start, {}’s requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+Со следующего запуска запросы {} идут в Token Manager {}, где нет включённой учётной записи {}: они не проходят, пока такая не появится.
 
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
 Отныне файлы, не использовавшиеся {} дн., удаляются из ~/tmp, чьи бы они ни были.
@@ -7156,6 +7159,9 @@ Game saves
 Gaps
 Интервалы
 
+Gateway stopped
+Шлюз остановлен
+
 General
 Общие
 
@@ -7213,8 +7219,8 @@ GitHub отклонил токен. Возможно, истёк срок дей
 Give Now
 Дать сейчас
 
-Give a Rex host a Token Pool of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
-Создайте на узле Rex собственный Token Pool с теми же учётными записями, чтобы Claude Code и Codex там продолжали работать, когда этот компьютер выключен.
+Give a Rex host a Token Manager of its own, with the same accounts, so Claude Code and Codex there keep working while this computer is off.
+Создайте на узле Rex собственный Token Manager с теми же учётными записями, чтобы Claude Code и Codex там продолжали работать, когда этот компьютер выключен.
 
 Give a new key
 Указать новый ключ
@@ -8944,17 +8950,17 @@ Its program is stopped where it runs, or, waiting for its turn, it waits no more
 Its release packages are installed: they add its repositories and keys.
 Пакеты выпуска установлены. Они добавляют репозитории и ключи.
 
-Its requests go through this computer’s Token Pool and its accounts.
-Его запросы идут через Token Pool этого компьютера и его учётные записи.
+Its requests go through this computer’s Token Manager and its accounts.
+Его запросы идут через Token Manager этого компьютера и его учётные записи.
 
-Its requests go through {}’s Token Pool and its accounts.
-Его запросы идут через Token Pool {} и его учётные записи.
+Its requests go through {}’s Token Manager and its accounts.
+Его запросы идут через Token Manager {} и его учётные записи.
 
-Its requests go to this computer’s Token Pool, which has no {} account turned on: they fail until it has one.
-Его запросы идут в Token Pool этого компьютера, где нет включённой учётной записи {}: они не проходят, пока такая не появится.
+Its requests go to this computer’s Token Manager, which has no {} account turned on: they fail until it has one.
+Его запросы идут в Token Manager этого компьютера, где нет включённой учётной записи {}: они не проходят, пока такая не появится.
 
-Its requests go to {}’s Token Pool, which has no {} account turned on: they fail until it has one.
-Его запросы идут в Token Pool {}, где нет включённой учётной записи {}: они не проходят, пока такая не появится.
+Its requests go to {}’s Token Manager, which has no {} account turned on: they fail until it has one.
+Его запросы идут в Token Manager {}, где нет включённой учётной записи {}: они не проходят, пока такая не появится.
 
 Its secret reference, as Passwords’ Copy Secret Reference gives it. Passwords asks once, while it runs, whether Weather may have it.
 Укажите ссылку из команды «Скопировать ссылку на секрет» в Passwords. За время работы Passwords один раз спросит, разрешить ли доступ приложению Weather.
@@ -8973,6 +8979,9 @@ Its sessions may:
 
 Its sign-in isn’t in the keyring: sign in again.
 В связке ключей нет данных для входа. Войдите снова.
+
+Its sign-in stored here is deleted; the subscription account itself isn’t touched.
+Сохранённые здесь данные входа удаляются; сама учётная запись подписки не затрагивается.
 
 Its skills couldn’t be installed: {}
 Не удалось установить его навыки: {}
@@ -9007,8 +9016,8 @@ It’s Different
 It’s archived in 1Password, which doesn’t let other apps read archived items.
 Запись находится в архиве 1Password. Прочитать архив из других приложений нельзя.
 
-It’s kept as it is, renamed beside it ({}). What the pool set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
-Она сохраняется как есть, переименованной рядом ({}). То, что пул задал в настройках Claude Code и Codex, остаётся; то, что он там заменил, можно будет вернуть только вручную.
+It’s kept as it is, renamed beside it ({}). What Token Manager set in Claude Code’s and Codex’s settings stays; anything it replaced there can then be put back only by hand.
+Она сохраняется как есть, переименованной рядом ({}). То, что Token Manager задал в настройках Claude Code и Codex, остаётся; то, что он там заменил, можно будет вернуть только вручную.
 
 It’s kept in Passwords as “{}”, and nowhere else.
 Запись хранится только в Passwords под именем «{}».
@@ -9679,8 +9688,8 @@ Let your other devices reach this computer’s sessions over Tailscale
 Let {} run containers
 Разрешить пользователю {} запускать контейнеры
 
-Let {} use the Token Pool?
-Разрешить {} использовать Token Pool?
+Let {} use Token Manager?
+Разрешить {} использовать Token Manager?
 
 Lets a build’s many small writes reach the disk together.
 Позволяет записывать множество мелких операций сборки на диск пакетами.
@@ -10258,8 +10267,8 @@ Manage Host…
 Manage Rex Server…
 Управление сервером Rex…
 
-Manage Token Pool…
-Управлять Token Pool…
+Open Token Manager…
+Открыть Token Manager…
 
 Manage its accounts and service in its window. Sync from Desktop… there moves yours over.
 Управляйте его учётными записями и службой в его окне. «Синхронизировать с рабочего стола…» там переносит ваши.
@@ -10795,11 +10804,11 @@ Moved to Up Next
 Moved to {}
 Перенесено на {}
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, choose Sign In Again.
-Перемещена на {}, чей Token Pool теперь хранит этот вход. Чтобы пользоваться учётной записью и на {}, выберите «Войти снова».
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, choose Sign In Again.
+Перемещена на {}, чей Token Manager теперь хранит этот вход. Чтобы пользоваться учётной записью и на {}, выберите «Войти снова».
 
-Moved to {}, whose Token Pool keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
-Перенесена на {}, чей Token Pool теперь хранит этот вход. Чтобы пользоваться учётной записью и на {}, войдите там заново в {} и выберите «Войти снова».
+Moved to {}, whose Token Manager keeps this sign-in now. To use the account on {} too, sign in to {} there again, then choose Sign In Again.
+Перенесена на {}, чей Token Manager теперь хранит этот вход. Чтобы пользоваться учётной записью и на {}, войдите там заново в {} и выберите «Войти снова».
 
 Moved “{}” to the Archive.
 Запись «{}» перенесена в архив.
@@ -11221,9 +11230,6 @@ Nix
 No
 Нет
 
-No Accounts in the Pool
-В пуле нет учётных записей
-
 No Agent Matches
 Агенты не найдены
 
@@ -11374,11 +11380,11 @@ No account
 No account is listed: nobody can sign in through the login server.
 Ни одной учётной записи не указано: никто не сможет войти через сервер входа.
 
-No accounts in the pool. Choose Manage Token Pool… to sign in to one.
-В пуле нет учётных записей. Выберите «Управлять Token Pool…», чтобы войти в одну из них.
+No accounts yet. Choose Open Token Manager… to sign in to one.
+Учётных записей пока нет. Выберите «Открыть Token Manager…», чтобы войти в одну из них.
 
-No accounts in the pool. Open Token Pool to add one.
-В пуле нет учётных записей. Откройте Token Pool, чтобы добавить.
+No accounts yet. Open Token Manager to add one.
+Учётных записей пока нет. Откройте Token Manager, чтобы добавить.
 
 No accounts yet.
 Учётных записей пока нет.
@@ -11562,9 +11568,6 @@ No phone paired
 
 No picture from then
 Нет кадра за этот момент
-
-No pool
-Нет пула
 
 No power profiles daemon is running (power-profiles-daemon, or tuned-ppd on Fedora): Olo sets the power mode through it.
 Не запущена служба профилей питания (power-profiles-daemon или tuned-ppd в Fedora). Olo использует её для выбора режима питания.
@@ -12016,8 +12019,8 @@ Nothing can be removed from a read-only disk.
 Nothing changed: Olo's own model is still in use.
 Без изменений. По-прежнему используется штатная модель Olo.
 
-Nothing changed: Token Pool can’t read its record of your clients’ settings.
-Ничего не изменено: Token Pool не может прочитать свою запись настроек ваших клиентов.
+Nothing changed: Token Manager can’t read its record of your clients’ settings.
+Ничего не изменено: Token Manager не может прочитать свою запись настроек ваших клиентов.
 
 Nothing coming up
 Предстоящих событий нет
@@ -12520,11 +12523,11 @@ Olo не удалось войти на сервер исходящей почт
 Olo doesn’t have {} app on this computer: give its client’s ID and secret (Google Cloud ▸ its Olo project ▸ Clients), or Cancel and Add a Google Account… to have the agent do it.
 На этом компьютере нет приложения для {}. Введите ID и секрет клиента (Google Cloud ▸ проект Olo ▸ Clients) или нажмите «Отменить», затем «Добавить учётную запись Google…», чтобы поручить настройку агенту.
 
-Olo has no Token Pool for that host.
-У Olo нет Token Pool для этого хоста.
+Olo has no Token Manager for that host.
+У Olo нет Token Manager для этого хоста.
 
-Olo has no Token Pool for {}.
-У Olo нет Token Pool для {}.
+Olo has no Token Manager for {}.
+У Olo нет Token Manager для {}.
 
 Olo has no releases yet.
 У Olo пока нет выпусков.
@@ -12994,11 +12997,11 @@ Open Telegram
 Open There
 Открыть там
 
-Open Token Pool
-Открыть Token Pool
+Open Token Manager
+Открыть Token Manager
 
-Open Token Pool to sign in to a Claude or ChatGPT account. The programs set to use the pool share it.
-Откройте Token Pool, чтобы войти в учётную запись Claude или ChatGPT. Программы, настроенные на пул, используют её вместе.
+Open Token Manager to sign in to a Claude or ChatGPT account. The programs set to use Token Manager share it.
+Откройте Token Manager, чтобы войти в учётную запись Claude или ChatGPT. Программы, настроенные на Token Manager, используют её вместе.
 
 Open Weather to set up its data provider
 Откройте Weather, чтобы настроить поставщика данных
@@ -13087,14 +13090,17 @@ Opening programs’ secrets…
 Opening session…
 Открытие сеанса…
 
+Opening the accounts to add it…
+Открытие учётных записей для добавления…
+
 Opening the backup in {}
 Открытие резервной копии в {}
 
 Opening the backup…
 Открытие резервной копии…
 
-Opening the pool’s accounts…
-Открываются учётные записи пула…
+Opening the accounts…
+Открываются учётные записи…
 
 Opening {}…
 Открывается {}…
@@ -13108,11 +13114,11 @@ Opens in:
 Opens with this computer’s app for its kind; a program is never opened.
 Открывается приложением этого компьютера для такого типа; программы не открываются никогда.
 
-Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Pool.
-Открывает страницу входа {} в вашем браузере. Вход достанется Token Pool на {}.
+Opens {}’s sign-in page in your browser. The sign-in goes to {}’s Token Manager.
+Открывает страницу входа {} в вашем браузере. Вход достанется Token Manager на {}.
 
-Opens {}’s sign-in page in your browser. The sign-in is this Token Pool’s own.
-Открывает страницу входа {} в вашем браузере. Вход принадлежит только этому Token Pool.
+Opens {}’s sign-in page in your browser. The sign-in is this Token Manager’s own.
+Открывает страницу входа {} в вашем браузере. Вход принадлежит только этому Token Manager.
 
 Open…
 Открыть…
@@ -14377,6 +14383,9 @@ Reading this computer’s accounts…
 Reading your logins in Passwords…
 Чтение логинов в Passwords…
 
+Reading {} sign-in…
+Чтение данных входа {}…
+
 Reading {}’s sessions
 Чтение сеансов на {}
 
@@ -14692,9 +14701,6 @@ Remove Pin
 Remove Place
 Удалить место
 
-Remove Pool
-Удалить пул
-
 Remove Reminder
 Удалить напоминание
 
@@ -14710,8 +14716,8 @@ Remove Tab
 Remove Tab from Group
 Убрать вкладку из группы
 
-Remove Token Pool from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
-Удалить Token Pool с {}? Его служба остановится, а Claude Code и Codex там вернутся к собственным входам.
+Remove Token Manager from {}? Its service stops, and Claude Code and Codex there go back to their own sign-ins.
+Удалить Token Manager с {}? Его служба остановится, а Claude Code и Codex там вернутся к собственным входам.
 
 Remove Worktree…
 Удалить рабочее дерево…
@@ -14725,20 +14731,20 @@ Remove files unused for {} days from ~/tmp
 Remove from Group
 Исключить из группы
 
-Remove from Pool…
-Удалить из пула…
+Remove Account…
+Удалить учётную запись…
 
 Remove from {}…
 Удалить с {}…
 
-Remove it from the pool? Its sign-in here is deleted; the account itself isn’t touched.
-Удалить из пула? Данные входа на этом компьютере будут удалены. Сама учётная запись сохранится.
+Remove it from Token Manager? Its sign-in here is deleted; the account itself isn’t touched.
+Удалить из Token Manager? Данные входа на этом компьютере будут удалены. Сама учётная запись сохранится.
 
-Remove the Token Pool from {}?
-Удалить Token Pool с {}?
+Remove Token Manager from {}?
+Удалить Token Manager с {}?
 
-Remove the Token Pool from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
-Удалить Token Pool с {}? Claude Code и Codex там вернутся к своим учётным записям. Сначала данные входа его учётных записей будут перенесены обратно на этот компьютер.
+Remove Token Manager from {}? Claude Code and Codex there go back to their own sign-ins. Its accounts’ sign-ins are taken back to this computer first.
+Удалить Token Manager с {}? Claude Code и Codex там вернутся к своим учётным записям. Сначала данные входа его учётных записей будут перенесены обратно на этот компьютер.
 
 Remove the VPN “{}”? Its settings and keys go with it.
 Удалить VPN «{}» вместе с настройками и ключами?
@@ -14766,6 +14772,9 @@ Remove {}
 
 Remove {} for good?
 Удалить {} навсегда?
+
+Remove {} from Token Manager?
+Удалить {} из Token Manager?
 
 Remove {} from the Collector
 Убрать {} из подборки
@@ -15982,8 +15991,8 @@ Service
 Service Order
 Порядок служб
 
-Service bypassing pool · restart recommended
-Служба обходит пул · рекомендуется перезапуск
+Service bypassing Token Manager · restart recommended
+Служба обходит Token Manager · рекомендуется перезапуск
 
 Services
 Службы
@@ -16126,11 +16135,11 @@ Set Up’s records on this host ({}) couldn’t be read, so Deprovision undoes n
 Set Up…
 Настроить…
 
-Set aside as {}, beside it: the pool keeps a new record from now.
-Отложено как {}, рядом: пул ведёт новую запись с этого момента.
+Set aside as {}, beside it: Token Manager keeps a new record from now.
+Отложено как {}, рядом: Token Manager ведёт новую запись с этого момента.
 
-Set aside the Token Pool’s record and start a new one?
-Отложить запись Token Pool и начать новую?
+Set aside Token Manager’s record and start a new one?
+Отложить запись Token Manager и начать новую?
 
 Set before Olo kept who set them.
 Задано до того, как Olo стал запоминать, кто их задал.
@@ -16174,8 +16183,8 @@ Set up {} as a shared Rex server
 Set-up installed brush as the dedicated account’s shell. It is taken off again unless an account still signs in to it.
 Настройка установила brush как оболочку отдельной учётной записи. Он снова удаляется, если только какая-то учётная запись ещё не входит через него.
 
-Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or the Token Pool runs as that account.
-Настройка включила linger для учётной записи агентов, которая сохраняется; его выключение восстанавливает исходное состояние, если только Olo Rex или Token Pool не работают от имени этой учётной записи.
+Set-up turned lingering on for the agents’ account, which is kept; turning it back off restores the original state, unless Olo Rex or Token Manager runs as that account.
+Настройка включила linger для учётной записи агентов, которая сохраняется; его выключение восстанавливает исходное состояние, если только Olo Rex или Token Manager не работают от имени этой учётной записи.
 
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
 Устанавливает лимит открытых файлов {} для программ olo-agent-armada (olo-armadad и всего, что он запускает: агентов, заданий, терминалов) и поднимает лимиты ядра на отслеживание файлов до максимума. Настройка записывает собственные файлы, чтобы лимиты сохранялись после перезагрузок. Ничего не перезапускается. Ядро и работающий olo-armadad получают новые лимиты сразу, как и всё, что olo-armadad запустит с этого момента. Уже работающие программы сохраняют свои лимиты до следующего запуска. Входы под olo-agent-armada получат их со следующего входа, а контейнеры учётной записи — после следующей перезагрузки хоста.
@@ -17023,8 +17032,8 @@ Started
 Started a new conversation
 Начат новый диалог
 
-Started before pool settings changed · restart recommended
-Запущено до изменения настроек пула · рекомендуется перезапуск
+Started before Token Manager’s settings changed · restart recommended
+Запущено до изменения настроек Token Manager · рекомендуется перезапуск
 
 Started without Olo Agent Armada’s hooks, so its messages are typed and its boxes read from its screen
 Запущен без хуков Olo Agent Armada, поэтому его сообщения вводятся с клавиатуры, а его окна читаются с экрана
@@ -17503,11 +17512,11 @@ Sync from Desktop…
 Sync {} Accounts
 Синхронизировать учётные записи: {}
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, choose Sign In Again.
-Синхронизирована с {}, чей Token Pool теперь хранит этот вход. Чтобы пользоваться учётной записью и здесь, выберите «Войти снова».
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, choose Sign In Again.
+Синхронизирована с {}, чей Token Manager теперь хранит этот вход. Чтобы пользоваться учётной записью и здесь, выберите «Войти снова».
 
-Synced to {}, whose Token Pool keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
-Синхронизирована с {}, чей Token Pool теперь хранит этот вход. Чтобы пользоваться учётной записью и здесь, войдите заново в {} на этом компьютере и выберите «Войти снова».
+Synced to {}, whose Token Manager keeps this sign-in now. To use the account here too, sign in to {} on this computer again, then choose Sign In Again.
+Синхронизирована с {}, чей Token Manager теперь хранит этот вход. Чтобы пользоваться учётной записью и здесь, войдите заново в {} на этом компьютере и выберите «Войти снова».
 
 Synced to {}.
 Синхронизировано с {}.
@@ -17920,59 +17929,59 @@ The SSH keys that sign in to {} will sign in to {} too.
 The Theme’s Own
 Из темы
 
-The Token Pool couldn’t be put there: {}
-Не удалось разместить там Token Pool: {}
+Token Manager couldn’t be put there: {}
+Не удалось разместить там Token Manager: {}
 
-The Token Pool doesn’t serve {}: {} starts with its own sign-in.
-Token Pool не обслуживает {}: {} запускается со своим собственным входом.
+Token Manager doesn’t serve {}: {} starts with its own sign-in.
+Token Manager не обслуживает {}: {} запускается со своим собственным входом.
 
-The Token Pool has no account to serve it with yet.
-В Token Pool пока нет учётной записи, чтобы его обслуживать.
+Token Manager has no account to serve it with yet.
+В Token Manager пока нет учётной записи, чтобы его обслуживать.
 
-The Token Pool no longer supports Antigravity
-Token Pool больше не поддерживает Antigravity
+Token Manager no longer supports Antigravity
+Token Manager больше не поддерживает Antigravity
 
-The Token Pool on this computer is off for {} (Providers): {} starts with its own sign-in.
-Token Pool на этом компьютере выключен для {} (Providers): {} запускается со своим собственным входом.
+Token Manager on this computer is off for {} (Providers): {} starts with its own sign-in.
+Token Manager на этом компьютере выключен для {} (Providers): {} запускается со своим собственным входом.
 
-The Token Pool on this computer isn’t running: {} starts with its own sign-in.
-Token Pool на этом компьютере не запущен: {} запускается со своим собственным входом.
+Token Manager on this computer isn’t running: {} starts with its own sign-in.
+Token Manager на этом компьютере не запущен: {} запускается со своим собственным входом.
 
-The Token Pool on {} is off for {} (Providers): {} starts with its own sign-in.
-Token Pool на {} выключен для {} (Providers): {} запускается со своим собственным входом.
+Token Manager on {} is off for {} (Providers): {} starts with its own sign-in.
+Token Manager на {} выключен для {} (Providers): {} запускается со своим собственным входом.
 
-The Token Pool on {} isn’t running: {} starts with its own sign-in.
-Token Pool на {} не запущен: {} запускается со своим собственным входом.
+Token Manager on {} isn’t running: {} starts with its own sign-in.
+Token Manager на {} не запущен: {} запускается со своим собственным входом.
 
-The Token Pool running on this computer is older: upgrade it first.
-Запущенный на этом компьютере Token Pool устарел: сначала обновите его.
+Token Manager running on this computer is older: upgrade it first.
+Запущенный на этом компьютере Token Manager устарел: сначала обновите его.
 
-The Token Pool serves Claude Code and Codex.
-Token Pool обслуживает Claude Code и Codex.
+Token Manager serves Claude Code and Codex.
+Token Manager обслуживает Claude Code и Codex.
 
-The Token Pool there answered more than an answer is.
-Token Pool там ответил больше, чем вмещает ответ.
+Token Manager there answered more than an answer is.
+Token Manager там ответил больше, чем вмещает ответ.
 
-The Token Pool there answered something else.
-Token Pool там ответил что-то другое.
+Token Manager there answered something else.
+Token Manager там ответил что-то другое.
 
-The Token Pool there didn’t answer.
-Token Pool там не ответил.
+Token Manager there didn’t answer.
+Token Manager там не ответил.
 
-The Token Pool’s accounts are in {}’s Token Pool now.
-Учётные записи Token Pool теперь в Token Pool на {}.
+Token Manager’s accounts are in {}’s Token Manager now.
+Учётные записи Token Manager теперь в Token Manager на {}.
 
-The Token Pool’s accounts are still on {} ({}). Open {}’s Token Pool there to use them, or sign in again on {}.
-Учётные записи Token Pool всё ещё на {} ({}). Откройте там Token Pool на {}, чтобы пользоваться ими, или войдите заново на {}.
+Token Manager’s accounts are still on {} ({}). Open {}’s Token Manager there to use them, or sign in again on {}.
+Учётные записи Token Manager всё ещё на {} ({}). Откройте там Token Manager на {}, чтобы пользоваться ими, или войдите заново на {}.
 
-The Token Pool’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
-Учётные записи Token Pool всё ещё на {}: чтобы вернуть их, оба хоста должны быть в Olo Rex Client.
+Token Manager’s accounts are still on {}: both hosts must be in Olo Rex Client to bring them back.
+Учётные записи Token Manager всё ещё на {}: чтобы вернуть их, оба хоста должны быть в Olo Rex Client.
 
-The Token Pool’s accounts couldn’t be moved
-Не удалось перенести учётные записи Token Pool
+Token Manager’s accounts couldn’t be moved
+Не удалось перенести учётные записи Token Manager
 
-The Token Pool’s service couldn’t be started there: {}
-Не удалось запустить там службу Token Pool: {}
+Token Manager’s service couldn’t be started there: {}
+Не удалось запустить там службу Token Manager: {}
 
 The VPN couldn't be saved.
 Не удалось сохранить VPN.
@@ -17989,11 +17998,14 @@ The account answering now
 The account couldn’t be saved ({}).
 Не удалось сохранить учётную запись ({}).
 
+The accounts couldn’t be opened.
+Не удалось открыть учётные записи.
+
 The accounts file couldn’t be read.
 Не удалось прочитать файл учётных записей.
 
-The accounts in {}’s Token Pool move to {}’s.
-Учётные записи из Token Pool на {} переходят в Token Pool на {}.
+The accounts in {}’s Token Manager move to {}’s.
+Учётные записи из Token Manager на {} переходят в Token Manager на {}.
 
 The accounts were sent, but {} didn’t confirm it has them ({}). Sync them again: nothing is lost.
 Учётные записи отправлены, но {} не подтвердил, что получил их ({}). Синхронизируйте их снова: ничего не потеряно.
@@ -18550,9 +18562,6 @@ The place’s time zone can’t be looked up: {}
 The pointer keeps moving, and none of its motion is lost, while the desktop is busy: a slow frame, or a wait in the graphics driver under load. New, and being tried: if the mouse, touchpad or keyboard misbehaves with it on, turn it off.
 Указатель движется без потери перемещений, даже если рабочий стол занят долгим кадром или ждёт нагруженный драйвер графики. Это новая экспериментальная функция. Отключите её, если мышь, панель или клавиатура начнут работать неправильно.
 
-The pool
-Пул
-
 The power mode (Power Saver, Balanced or Performance) is set in Power.
 Режим питания (экономия, баланс или производительность) выбирается в разделе «Питание».
 
@@ -18922,8 +18931,8 @@ This Olo upgrades from the build it came from, not from releases.
 This Olo was built from source: it upgrades from its build, not from releases.
 Эта версия Olo собрана из исходного кода: она обновляется из своей сборки, а не из выпусков.
 
-This Olo was built without the Token Pool for hosts, so none can be installed.
-Эта версия Olo собрана без Token Pool для узлов, поэтому его нельзя установить.
+This Olo was built without Token Manager for hosts, so none can be installed.
+Эта версия Olo собрана без Token Manager для узлов, поэтому его нельзя установить.
 
 This PDF can't be edited, so it can't be saved.
 Этот PDF недоступен для редактирования, поэтому его нельзя сохранить.
@@ -18961,8 +18970,8 @@ This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 В этой сборке нет файлов Armada для повышения прав. Используйте выпущенную версию.
 
-This build of Olo Agent Armada carries no Token Pool for a host of this kind ({}).
-В этой сборке Olo Agent Armada нет Token Pool для хоста этого типа ({}).
+This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
+В этой сборке Olo Agent Armada нет Token Manager для хоста этого типа ({}).
 
 This build of Olo Agent Armada carries no helper for a host of this kind ({}).
 В этой сборке Olo Agent Armada нет помощника для такого хоста ({}).
@@ -18991,11 +19000,11 @@ This computer runs Fedora {}.
 This computer's sensor sees when someone is in front of it.
 Датчик компьютера определяет, есть ли перед ним человек.
 
-This computer’s Token Pool
-Token Pool этого компьютера
+This computer’s Token Manager
+Token Manager этого компьютера
 
-This computer’s Token Pool has no accounts to sync. Add them in Token Pool first.
-В Token Pool этого компьютера нет учётных записей для синхронизации. Сначала добавьте их в Token Pool.
+This computer’s Token Manager has no accounts to sync. Add them in Token Manager first.
+В Token Manager этого компьютера нет учётных записей для синхронизации. Сначала добавьте их в Token Manager.
 
 This computer’s account: the name is their own word
 Учётная запись этого компьютера: имя указано им самим
@@ -19228,8 +19237,8 @@ few: К этому сообщению было прикреплено {n} фай
 many: К этому сообщению было прикреплено {n} файлов; подставлен только текст.
 other: К этому сообщению было прикреплено {n} файла; подставлен только текст.
 
-This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Pool.
-Эта страница относится ко входу, которого больше не ждут. Закройте её и начните заново в Token Pool.
+This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
+Эта страница относится ко входу, которого больше не ждут. Закройте её и начните заново в Token Manager.
 
 This page shows a one-time code for {}. Add it to which login?
 На странице показан одноразовый код для {}. К какому логину его добавить?
@@ -19498,89 +19507,89 @@ Today {}
 Today: {}
 Сегодня: {}
 
-Token Pool
-Token Pool
+Token Manager
+Token Manager
 
-Token Pool Service
-Служба Token Pool
+Token Manager Service
+Служба Token Manager
 
-Token Pool answered something else.
-Token Pool вернул неожиданный ответ.
+Token Manager answered something else.
+Token Manager вернул неожиданный ответ.
 
-Token Pool asks {} to wait until one resets.
-Token Pool просит {} подождать, пока не обновится одна из квот.
+Token Manager asks {} to wait until one resets.
+Token Manager просит {} подождать, пока не обновится одна из квот.
 
-Token Pool can’t read its record of your clients’ settings
-Token Pool не может прочитать свою запись настроек ваших клиентов
+Token Manager can’t read its record of your clients’ settings
+Token Manager не может прочитать свою запись настроек ваших клиентов
 
-Token Pool could not hand over while requests were in flight and was left running. Press Update once those requests finish.
-Token Pool не смог передать управление во время активных запросов и продолжил работу. Нажмите «Обновить» после их завершения.
+Token Manager could not hand over while requests were in flight and was left running. Press Update once those requests finish.
+Token Manager не смог передать управление во время активных запросов и продолжил работу. Нажмите «Обновить» после их завершения.
 
-Token Pool couldn’t be opened: {}
-Не удалось открыть Token Pool: {}
+Token Manager couldn’t be opened: {}
+Не удалось открыть Token Manager: {}
 
-Token Pool couldn’t start again just now; it is still running.
-Token Pool не удалось перезапустить прямо сейчас; он по-прежнему работает.
+Token Manager couldn’t start again just now; it is still running.
+Token Manager не удалось перезапустить прямо сейчас; он по-прежнему работает.
 
-Token Pool gave nothing to sync.
-Token Pool не передал ничего для синхронизации.
+Token Manager gave nothing to sync.
+Token Manager не передал ничего для синхронизации.
 
-Token Pool has this sign-in now. You can close this tab.
-Теперь этот вход есть у Token Pool. Вкладку можно закрыть.
+Token Manager has this sign-in now. You can close this tab.
+Теперь этот вход есть у Token Manager. Вкладку можно закрыть.
 
-Token Pool is off: clients use their own sign-ins from their next request.
-Token Pool выключен: клиенты используют собственные входы со следующего запроса.
+Token Manager is off: clients use their own sign-ins from their next request.
+Token Manager выключен: клиенты используют собственные входы со следующего запроса.
 
-Token Pool is on.
-Token Pool включён.
+Token Manager is on.
+Token Manager включён.
 
-Token Pool is running on “{}”, with 1 account. Click to open it.
-Token Pool работает на «{}», учётных записей: 1. Нажмите, чтобы открыть его.
+Token Manager is running on “{}”, with 1 account. Click to open it.
+Token Manager работает на «{}», учётных записей: 1. Нажмите, чтобы открыть его.
 
-Token Pool is running on “{}”, with {} accounts. Click to open it.
-Token Pool работает на «{}», учётных записей: {}. Нажмите, чтобы открыть его.
+Token Manager is running on “{}”, with {} accounts. Click to open it.
+Token Manager работает на «{}», учётных записей: {}. Нажмите, чтобы открыть его.
 
-Token Pool is running on “{}”. Click to open it.
-Token Pool работает на «{}». Нажмите, чтобы открыть его.
+Token Manager is running on “{}”. Click to open it.
+Token Manager работает на «{}». Нажмите, чтобы открыть его.
 
-Token Pool isn't running: its quotas are listed once it is.
-Token Pool не запущен. Квоты появятся после его запуска.
+Token Manager isn’t running: its quotas are listed once it is.
+Token Manager не запущен. Квоты появятся после его запуска.
 
-Token Pool isn’t on “{}”. Click to set it up.
-Token Pool не установлен на «{}». Нажмите, чтобы настроить его.
+Token Manager isn’t on “{}”. Click to set it up.
+Token Manager не установлен на «{}». Нажмите, чтобы настроить его.
 
-Token Pool isn’t running on this computer
-Token Pool не запущен на этом компьютере
+Token Manager isn’t running on this computer
+Token Manager не запущен на этом компьютере
 
-Token Pool isn’t running on this computer.
-Token Pool не запущен на этом компьютере.
+Token Manager isn’t running on this computer.
+Token Manager не запущен на этом компьютере.
 
-Token Pool isn’t running on this computer. Open it, then try again.
-Token Pool не запущен на этом компьютере. Откройте его и повторите попытку.
+Token Manager isn’t running on this computer. Open it, then try again.
+Token Manager не запущен на этом компьютере. Откройте его и повторите попытку.
 
-Token Pool on {}
-Token Pool на {}
+Token Manager on {}
+Token Manager на {}
 
-Token Pool on “{}” couldn’t be asked: {}
-Не удалось опросить Token Pool на «{}»: {}
+Token Manager on “{}” couldn’t be asked: {}
+Не удалось опросить Token Manager на «{}»: {}
 
-Token Pool on “{}” is stopped. Click to open it.
-Token Pool на «{}» остановлен. Нажмите, чтобы открыть его.
+Token Manager on “{}” is stopped. Click to open it.
+Token Manager на «{}» остановлен. Нажмите, чтобы открыть его.
 
-Token Pool on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
-Token Pool на «{}» отключён: агенты там используют собственные входы. Нажмите, чтобы открыть его.
+Token Manager on “{}” is turned off: the agents there use their own sign-ins. Click to open it.
+Token Manager на «{}» отключён: агенты там используют собственные входы. Нажмите, чтобы открыть его.
 
-Token Pool · {} · {}
-Token Pool · {} · {}
+Token Manager · {} · {}
+Token Manager · {} · {}
 
-Token Pool: its accounts came in paused. Turn them on here once the other computer's pool no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
-Token Pool: перенесённые аккаунты приостановлены. Включите их, когда пул на другом компьютере перестанет ими пользоваться. Данные входа обновляются автоматически; при обновлении одних и тех же данных с двух компьютеров сеансы взаимно завершаются.
+Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.
+Token Manager: перенесённые аккаунты приостановлены. Включите их, когда Token Manager на другом компьютере перестанет ими пользоваться. Данные входа обновляются автоматически; при обновлении одних и тех же данных с двух компьютеров сеансы взаимно завершаются.
 
-Token Pool’s service started again; what it had under way finishes first.
-Служба Token Pool запущена заново; сначала завершается то, что уже выполнялось.
+Token Manager’s service started again; what it had under way finishes first.
+Служба Token Manager запущена заново; сначала завершается то, что уже выполнялось.
 
-Token Pool…
-Token Pool…
+Token Manager…
+Token Manager…
 
 Token:
 Токен:
@@ -20302,8 +20311,8 @@ Update Skills
 Update These {}…
 Обновить выбранные ({})…
 
-Update Token Pool
-Обновить Token Pool
+Update Token Manager
+Обновить Token Manager
 
 Update asks Rex’s repository for a newer version, and installs it if there is one.
 Обновление проверит наличие новой версии в репозитории Rex и установит её.
@@ -20362,14 +20371,14 @@ Updates Agent Screens in ~/.local/share/olo/desktop as {} (checked against its c
 Updates Agent Screens to {} in ~/.local/share/olo/desktop as {} (checked against its checksum, without wallpapers or Chrome). Nothing is replaced while a screen is running.
 Обновляет Экраны агентов до {} в ~/.local/share/olo/desktop от имени {} (с проверкой контрольной суммы, без обоев и Chrome). Пока работает экран, ничего не заменяется.
 
-Updates Token Pool on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Обновляет Token Pool на этом хосте ({} → {}) от имени {} с бесшовной передачей, чтобы текущие запросы завершились без прерывания. Учётные записи и входы сохраняются.
+Updates Token Manager on this host ({} → {}) as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Обновляет Token Manager на этом хосте ({} → {}) от имени {} с бесшовной передачей, чтобы текущие запросы завершились без прерывания. Учётные записи и входы сохраняются.
 
-Updates Token Pool on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Обновляет Token Pool на этом хосте от имени {} с бесшовной передачей, чтобы текущие запросы завершились без прерывания. Учётные записи и входы сохраняются.
+Updates Token Manager on this host as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Обновляет Token Manager на этом хосте от имени {} с бесшовной передачей, чтобы текущие запросы завершились без прерывания. Учётные записи и входы сохраняются.
 
-Updates Token Pool on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
-Обновляет Token Pool на этом хосте до {} от имени {} с бесшовной передачей, чтобы текущие запросы завершились без прерывания. Учётные записи и входы сохраняются.
+Updates Token Manager on this host to {} as {} using in-place handover so running requests finish without interruption. Accounts and sign-ins are kept as they are.
+Обновляет Token Manager на этом хосте до {} от имени {} с бесшовной передачей, чтобы текущие запросы завершились без прерывания. Учётные записи и входы сохраняются.
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 Обновления загружаются заранее и устанавливаются при перезапуске компьютера.
@@ -20470,11 +20479,11 @@ Uploading Olo’s screen helper failed.
 Uploading Olo’s screen helper…
 Загрузка помощника экранов Olo…
 
-Uploading Token Pool failed.
-Не удалось загрузить Token Pool.
+Uploading Token Manager failed.
+Не удалось загрузить Token Manager.
 
-Uploading Token Pool…
-Загрузка Token Pool…
+Uploading Token Manager…
+Загрузка Token Manager…
 
 Uploading binary over SSH failed.
 Не удалось загрузить программу по SSH.
@@ -20563,11 +20572,11 @@ Use Suggested
 Use This Setting
 Применить этот вариант
 
-Use Token Pool
-Использовать Token Pool
+Use Token Manager
+Использовать Token Manager
 
-Use Token Pool turns off.
-Использование Token Pool выключится.
+Use Token Manager turns off.
+Использование Token Manager выключится.
 
 Use a Folder Instead…
 Использовать папку…
@@ -20613,9 +20622,6 @@ Use the Usual Order
 
 Use the kyber I/O scheduler on NVMe drives
 Использовать планировщик ввода-вывода kyber для NVMe
-
-Use the pool
-Использовать пул
 
 Use this account
 Использовать этот аккаунт
@@ -20940,6 +20946,9 @@ Waiting for {} and {}
 
 Waiting for {} and {} more
 Ожидание: {} и ещё {}
+
+Waiting for {} in Terminal…
+Ожидание {} в Terminal…
 
 Waiting for {} sign-in URL from host…
 Ожидание URL для входа в {} от хоста…
@@ -22099,8 +22108,8 @@ by {}, of {}
 by {}, {}
 {}, {}
 
-bypassing pool
-в обход пула
+bypassing Token Manager
+в обход Token Manager
 
 cancelled
 отменено
@@ -22414,8 +22423,8 @@ is cut off at line {} column {}
 isn’t JSON at line {} column {}
 не JSON в строке {}, столбце {}
 
-isn’t a record the Token Pool keeps, at line {} column {}
-не запись Token Pool, в строке {}, столбце {}
+isn’t a record Token Manager keeps, at line {} column {}
+не запись Token Manager, в строке {}, столбце {}
 
 isn’t text at line {} column {}
 не текст в строке {}, столбце {}
@@ -23638,11 +23647,11 @@ few: Выбрано {n} экрана
 many: Выбрано {n} экранов
 other: Выбрано {n} экрана
 
-{n} Token Pool accounts can’t serve
-one: {n} учётная запись Token Pool не может работать
-few: {n} учётные записи Token Pool не могут работать
-many: {n} учётных записей Token Pool не могут работать
-other: {n} учётной записи Token Pool не могут работать
+{n} Token Manager accounts can’t serve
+one: {n} учётная запись Token Manager не может работать
+few: {n} учётные записи Token Manager не могут работать
+many: {n} учётных записей Token Manager не могут работать
+other: {n} учётной записи Token Manager не могут работать
 
 {n} account programs
 one: {n} программа аккаунта
@@ -24886,8 +24895,8 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} has had this since {}.
 {} получил это в {}.
 
-{} has no Token Pool of its own yet. Install puts one there; its accounts are its own.
-У {} пока нет собственного Token Pool. «Установить» размещает его там; его учётные записи принадлежат ему.
+{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.
+У {} пока нет собственного Token Manager. «Установить» размещает его там; его учётные записи принадлежат ему.
 
 {} has no releases for {}.
 В {} нет выпусков для {}.
@@ -25006,6 +25015,15 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is back to its own sign-in from its next request.
 {} со следующего запроса снова использует собственный вход.
 
+{} is back to its own sign-in from its next start.
+{} со следующего запуска снова использует собственный вход.
+
+{} is back to its own sign-in now (its service restarted).
+{} теперь снова использует собственный вход (служба перезапущена).
+
+{} is back to its own sign-in now.
+{} теперь снова использует собственный вход.
+
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 Идёт установка {} ({}, {}%). Когда всё будет готово, Olo переключится на новую версию. Ваши окна останутся открыты.
 
@@ -25048,8 +25066,8 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is no longer in this project: nothing can be sent to it.
 {} больше нет в этом проекте: ему ничего нельзя отправить.
 
-{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).
-{}: квота исчерпана, а в Token Pool нет другой учётной записи того же типа, чтобы её заменить. Добавьте ещё одну («{}»).
+{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).
+{}: квота исчерпана, а в Token Manager нет другой учётной записи того же типа, чтобы её заменить. Добавьте ещё одну («{}»).
 
 {} is preventing it
 {} не даёт этого сделать
@@ -25081,11 +25099,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is running: these take effect at its next start.
 {} работает: это вступит в силу при следующем запуске.
 
+{} is signed in again.
+{} снова выполнила вход.
+
 {} is signed in again; {} still isn’t.
 {} снова выполнила вход; {} всё ещё нет.
 
-{} is signed out of the Token Pool: sign in to it again ({}).
-{}: выполнен выход из Token Pool. Войдите снова («{}»).
+{} is signed out of Token Manager: sign in to it again ({}).
+{}: выполнен выход из Token Manager. Войдите снова («{}»).
 
 {} is stopped by auto mode: a message won’t let it go on. Type the go-ahead in its terminal.
 Автоматический режим остановил агента {}: сообщение не позволит ему продолжить. Введите своё разрешение в его терминале.
@@ -25207,8 +25228,14 @@ Olo не удалось восстановить прежние настройк
 {} items in it, {} unpacked
 Элементов: {}, после распаковки — {}
 
-{} joined the pool; {} still isn’t signed in.
-{} добавлена в пул; {} всё ещё без входа.
+{} joined Token Manager.
+{} добавлена в Token Manager.
+
+{} joined Token Manager; {} still isn’t signed in.
+{} добавлена в Token Manager; {} всё ещё без входа.
+
+{} joined. Quit agy now.
+{} добавлена. Завершите agy сейчас.
 
 {} keeps its mail at {}. These are that provider’s servers.
 Почта {} хранится у {}. Это серверы этого провайдера.
@@ -25240,8 +25267,8 @@ Olo не удалось восстановить прежние настройк
 {} left
 осталось {}
 
-{} left the pool.
-{} больше не в пуле.
+{} left Token Manager.
+{} больше не в Token Manager.
 
 {} likely from {}
 С {1} вероятно: {0}
@@ -25519,11 +25546,14 @@ Olo не удалось восстановить прежние настройк
 {} shows a certificate that your system doesn’t trust. Trust it only if you know the certificate belongs to this server, for example because you run the server yourself.
 {} показывает сертификат, которому ваша система не доверяет. Доверяйте ему, только если знаете, что сертификат принадлежит этому серверу, например потому что вы сами управляете сервером.
 
-{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.
-{} входит через Token Pool, в котором нет учётной записи {}: добавьте её («{}») или выберите «Свой вход».
+{} signed in. Quit agy now.
+{} выполнила вход. Завершите agy сейчас.
 
-{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
-{} входит через Token Pool, а все его учётные записи {} приостановлены: включите одну («{}») или выберите «Свой вход».
+{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.
+{} входит через Token Manager, в котором нет учётной записи {}: добавьте её («{}») или выберите «Свой вход».
+
+{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.
+{} входит через Token Manager, а все его учётные записи {} приостановлены: включите одну («{}») или выберите «Свой вход».
 
 {} signs in with:
 {} входит через:
@@ -25633,23 +25663,29 @@ Olo не удалось восстановить прежние настройк
 {} upload names are already taken.
 {} имён для загрузки уже заняты.
 
-{} used its own sign-in. It was paused in Token Pool.
-{} использовал собственные данные для входа. Для этого клиента работа с Token Pool была приостановлена.
+{} used its own sign-in. It was paused in Token Manager.
+{} использовал собственные данные для входа. Для этого клиента работа с Token Manager была приостановлена.
 
 {} used its own sign-in. Its accounts were on {}.
 {} использовал собственные данные для входа. Его учётные записи находились на {}.
 
-{} used its own sign-in. Token Pool had no account for it.
-{} использовал собственные данные для входа. В Token Pool не было учётной записи для этого клиента.
+{} used its own sign-in. Token Manager had no account for it.
+{} использовал собственные данные для входа. В Token Manager не было учётной записи для этого клиента.
 
-{} used its own sign-in. Token Pool was off.
-{} использовал собственные данные для входа. Token Pool был выключен.
+{} used its own sign-in. Token Manager was off.
+{} использовал собственные данные для входа. Token Manager был выключен.
 
-{} uses the Token Pool from its next request.
-{} использует Token Pool со следующего запроса.
+{} uses Token Manager from its next request.
+{} использует Token Manager со следующего запроса.
 
-{} uses the pool from its next request.
-{} со следующего запроса использует пул.
+{} uses Token Manager from its next start.
+{} использует Token Manager со следующего запуска.
+
+{} uses Token Manager now (its service restarted).
+{} теперь использует Token Manager (служба перезапущена).
+
+{} uses Token Manager now.
+{} теперь использует Token Manager.
 
 {} waiting in {}
 Ожидают: {}, в {}
@@ -25735,8 +25771,8 @@ Olo не удалось восстановить прежние настройк
 {}, {} there
 {}, местное время {}
 
-{} {}. Until it can, the pool changes no client’s settings and puts none back, and serves every client, whatever was switched off.
-{}: {}. Пока её нельзя прочитать, пул не меняет и не возвращает настройки клиентов и обслуживает всех клиентов, даже выключенных.
+{} {}. Until it can, Token Manager changes no client’s settings and puts none back, and serves every client, whatever was switched off.
+{}: {}. Пока её нельзя прочитать, Token Manager не меняет и не возвращает настройки клиентов и обслуживает всех клиентов, даже выключенных.
 
 {} µs a report typically, the longest {} µs
 Обычно {} мкс на отчёт, максимум {} мкс
@@ -25945,8 +25981,8 @@ Olo не удалось восстановить прежние настройк
 {}. Try again in a moment.
 {}. Попробуйте ещё раз чуть позже.
 
-{}. Until then Token Pool asks {} to wait.
-{}. До тех пор Token Pool попросит {} подождать.
+{}. Until then Token Manager asks {} to wait.
+{}. До тех пор Token Manager попросит {} подождать.
 
 {}: 1 application. Click to show it.
 {}: одно приложение. Нажмите, чтобы показать.
@@ -26059,11 +26095,11 @@ Olo не удалось восстановить прежние настройк
 {}’s Screens Can’t Be Reached
 Экраны {} недоступны
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here.
-Token Pool на {} — от более старого Olo. Обновите его, чтобы видеть его и управлять им здесь.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here.
+Token Manager на {} — от более старого Olo. Обновите его, чтобы видеть его и управлять им здесь.
 
-{}’s Token Pool is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
-Token Pool на {} — от более старого Olo. Обновите его, чтобы видеть его и управлять им здесь: его учётные записи остаются, и ничего из того, на что он отвечает, не обрывается.
+{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.
+Token Manager на {} — от более старого Olo. Обновите его, чтобы видеть его и управлять им здесь: его учётные записи остаются, и ничего из того, на что он отвечает, не обрывается.
 
 {}’s certificate isn’t one your system trusts.
 Ваша система не доверяет сертификату {}.
@@ -27679,8 +27715,8 @@ the account’s MCP servers
 the section “{}” of “{}”
 «{}» в «{}»
 
-use of the Token Pool
-Использовать Token Pool
+use of Token Manager
+Использовать Token Manager
 
 {n} sections
 one: {n} раздел
@@ -28096,11 +28132,11 @@ Only each mailbox's newest mail is kept here: search on the server for the rest,
 {} cannot start because pool.accounts is missing. Restore the file from backup.
 Невозможно запустить {}. Файл pool.accounts отсутствует. Восстановите его из резервной копии.
 
-{} cannot start because the pool cannot read the ownership record. Restore the record and its key from backup.
-Невозможно запустить {}. Пул не может прочитать запись о владельце. Восстановите запись и ключ из резервной копии.
+{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.
+Невозможно запустить {}. Token Manager не может прочитать запись о владельце. Восстановите запись и ключ из резервной копии.
 
-{} cannot start because this pool does not recognize the ownership record. Install the matching Olo version.
-Невозможно запустить {}. Этот пул не распознаёт запись о владельце. Установите соответствующую версию Olo.
+{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.
+Невозможно запустить {}. Этот Token Manager не распознаёт запись о владельце. Установите соответствующую версию Olo.
 
 {} cannot start because an account change is unfinished. Resume the change in Providers.
 Невозможно запустить {}. Смена аккаунта не завершена. Продолжите смену в разделе «Провайдеры».
@@ -28297,11 +28333,11 @@ Wi-Fi-роутеры
 {} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.
 Не удаётся запустить {}. Эта служба не поддерживает агентов Account Pool. Обновите Olo Agent Armada на хосте.
 
-{} cannot start because the pool host cannot confirm ownership. Restart the pool host.
-Не удаётся запустить {}. Служба пула не может подтвердить назначение. Перезапустите службу пула.
+{} cannot start because Token Manager on the host cannot confirm ownership. Restart it.
+Не удаётся запустить {}. Token Manager на хосте не может подтвердить назначение. Перезапустите его.
 
-{} cannot start because the pool host cannot report ownership. Update the pool host.
-Не удаётся запустить {}. Служба пула не может сообщить о назначении. Обновите службу пула.
+{} cannot start because Token Manager on the host cannot report ownership. Update it.
+Не удаётся запустить {}. Token Manager на хосте не может сообщить о назначении. Обновите его.
 
 Restore pool.accounts
 Восстановите pool.accounts
@@ -28330,11 +28366,8 @@ Restore status line
 Update Armada for Account Pool
 Обновите Armada для Account Pool
 
-Pool offline. Restart it.
-Пул недоступен. Перезапустите его.
-
-Update the pool host
-Обновите службу пула
+Token Manager is offline. Restart it.
+Token Manager недоступен. Перезапустите его.
 
 Passwords couldn’t reopen the vault after the update.
 Passwords не удалось снова открыть хранилище после обновления.
@@ -28375,8 +28408,8 @@ Cannot open this port
 {} stopped forwarding port {} for {}.
 {} остановил проброс порта {} для {}.
 
-Choose a port from 1024 to 65535 that SSH, Armada and the Token Pool do not use.
-Выберите порт от 1024 до 65535, который не используют SSH, Armada и Token Pool.
+Choose a port from 1024 to 65535 that SSH, Armada and Token Manager do not use.
+Выберите порт от 1024 до 65535, который не используют SSH, Armada и Token Manager.
 
 This project already forwards that port to that person.
 В этом проекте порт уже проброшен для этого пользователя.
@@ -32788,8 +32821,8 @@ Missing handoff
 Pinned account
 Закреплённый аккаунт
 
-Pool disabled for this agent
-Для этого агента пул отключён
+Token Manager is off for this agent
+Token Manager выключен для этого агента
 
 Check program settings and API keys
 Проверьте настройки программы и ключи API
@@ -33766,8 +33799,8 @@ Olo сначала удаляет самые старые кадры и дейс
 Olo tells you when it fills a matching code and asks if the match is uncertain.
 Olo сообщает о вводе подходящего кода и спрашивает подтверждение при сомнениях.
 
-Olo uses the Codex accounts in Token Pool order.
-Olo использует учётные записи Codex в порядке Token Pool.
+Olo uses the Codex accounts in Token Manager’s order.
+Olo использует учётные записи Codex в порядке Token Manager.
 
 Other tasks
 Другие задачи
@@ -35677,9 +35710,6 @@ Import from Passwords
 Load Earlier Runs
 Загрузить старые запуски
 
-Manage Token Pool
-Управлять Token Pool
-
 New Terminal in Folder
 Новый терминал в папке
 
@@ -35869,8 +35899,8 @@ Focus Menu Bar
 Focus Pin Controls
 Перейти к элементам управления закрепа
 
-Install Token Pool
-Установить Token Pool
+Install Token Manager
+Установить Token Manager
 
 Install or Customize Program
 Установить или настроить программу
@@ -35968,8 +35998,8 @@ Sort by Column
 Sort by Column…
 Сортировать по столбцу…
 
-Start Token Pool
-Запустить Token Pool
+Start Token Manager
+Запустить Token Manager
 
 Stop Forwarding
 Остановить перенаправление
@@ -36064,11 +36094,32 @@ Login keyring: its own files in this backup weren’t imported, so this computer
 Another import is already running. Wait for it to finish, then try again.
 Другой импорт уже выполняется. Дождитесь его окончания и попробуйте снова.
 
-Token Pool: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Pool unchecked.
-Token Pool: Резервное копирование не может отменить замену ключа этого компьютера, если здесь нет хотя бы одного его файла. Ничего не изменено. Сначала восстановите локальные файлы или снимите флажок с Token Pool.
+Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Token Manager: Резервное копирование не может отменить замену ключа этого компьютера, если здесь нет хотя бы одного его файла. Ничего не изменено. Сначала восстановите локальные файлы или снимите флажок с Token Manager.
 
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: не удалось записать в связку ключей для входа, и Резервное копирование не смогло проверить, изменилось ли значение. Импортируйте «{}», чтобы восстановить прежние данные.
 
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
 {}: не удалось записать в связку ключей для входа, и Резервное копирование не смогло проверить, сохранилось ли значение. Импортируйте резервную копию снова, когда связка ключей для входа ответит.
+
+Tokens
+Токены
+
+Token Manager: left as it is here.
+Token Manager: оставлено без изменений.
+
+Token Manager: left as it is here, as its key couldn’t be put in the login keyring ({}).
+Token Manager: оставлено без изменений, так как не удалось сохранить ключ в связке ключей для входа ({}).
+
+Token Manager: “{}” couldn’t be written: {}
+Token Manager: не удалось записать «{}»: {}
+
+Token Manager: “{}” couldn’t be taken away: {}
+Token Manager: не удалось удалить «{}»: {}
+
+This sign-in belongs to Token Manager and won’t disturb your other sessions.
+Этот вход принадлежит Token Manager и не затронет другие ваши сеансы.
+
+This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
+Этот вход принадлежит Token Manager на {} и не затронет другие ваши сеансы.

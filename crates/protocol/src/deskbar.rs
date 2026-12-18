@@ -513,7 +513,7 @@ pub enum Measure {
     Temperature { sensor: Option<String> },
     /// What the computer draws from its battery, in watts.
     Power,
-    /// Token Pool's quotas (`crate::pool`): what's left of a provider's
+    /// Token Manager's quotas (`crate::pool`): what's left of a provider's
     /// quotas across its accounts.
     Pool {
         /// "claude" or "codex".
@@ -644,7 +644,7 @@ fn one_or_more<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D:
     })
 }
 
-/// What a Token Pool widget shows of its quota.
+/// What a Token Manager widget shows of its quota.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PoolView {
@@ -670,7 +670,7 @@ impl PoolView {
 }
 
 impl Measure {
-    /// A Token Pool widget for `provider`'s `quotas`, as it comes.
+    /// A Token Manager widget for `provider`'s `quotas`, as it comes.
     pub fn pool(provider: &str, quotas: &[&str]) -> Measure {
         Measure::Pool { provider: provider.to_owned(), quotas: quotas.iter().map(|q| q.to_string()).collect(), view: PoolView::Together, used: false, count_off: false, warn: true, notify: false }
     }
@@ -701,7 +701,7 @@ impl Measure {
             Measure::Temperature { .. } => "Temperature",
             Measure::Power => "Power",
             Measure::WorkspacePager => "Workspace Pager",
-            Measure::Pool { .. } => "Token Pool",
+            Measure::Pool { .. } => "Token Manager",
             Measure::App { app, glance, .. } => crate::glance::kind(app, glance).map_or("App", |k| k.menu),
             Measure::Divider { .. } => "Divider",
         }
@@ -923,7 +923,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<DeskbarSettings>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
     }
 
-    /// A Token Pool widget written with only what it's for reads the
+    /// A Token Manager widget written with only what it's for reads the
     /// rest as it comes: warning as it runs low, nothing else.
     #[test]
     fn a_pool_widget_read_whole() {

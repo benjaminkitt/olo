@@ -11,7 +11,7 @@
 //!   furled while it rests, faded once it has ended. Under it: its state's mark, its name
 //!   and what it says it is doing.
 //! - **The harbour is at the left**, where the fleet put out from: on its land the vault,
-//!   the Token Pool and the jobs' crane (a crate on its hook while a job runs); terminals
+//!   Token Manager and the jobs' crane (a crate on its hook while a job runs); terminals
 //!   are launches moored stern-to at its quay, and a screen no agent has is a barge moored
 //!   there. An agent's screen is a barge in tow behind its ship.
 //! - **What passes** is drawn as it happens, from the daemon's events: a message goes
@@ -589,7 +589,7 @@ fn paint_piece(g: &mut Painter, item: &Placed, ink: &Inks, thin: Pixels) {
             shape(g, |p| p.add_polygon(&[pt(cx - 0.05 * s, top), pt(cx + 0.05 * s, top), pt(cx + 0.09 * s, cy + 0.2 * s), pt(cx - 0.09 * s, cy + 0.2 * s)], true), Some(o(ink.keyhole)), None);
         }
         Look::Pool => {
-            // A jar of coins from above, as the Token Pool's own icon is: its glass, and
+            // A jar of coins from above, as Token Manager's own icon is: its glass, and
             // the coins in it.
             let s = item.beam;
             shape(g, |p| add_ellipse(p, cx, cy, 0.5 * s, 0.5 * s), Some(o(ink.glass)), Some((o(ink.slate), thin)));
@@ -1059,7 +1059,7 @@ impl ArmadaApp {
             vec![
                 one(Spot::Vault, Look::Vault, ats[0], bz, false, olo_kit::words::tr("Vault"), olo_kit::words::count(self.vault.items.len() as u64, "1 item", "{n} items"), None),
                 // (Down, it has the grey mark a stopped ship has.)
-                one(Spot::Pool, Look::Pool, ats[1], bz, !self.pool.running, olo_kit::words::tr("Token Pool"), pool_said, (!self.pool.running).then_some(StatusMark::Off)),
+                one(Spot::Pool, Look::Pool, ats[1], bz, !self.pool.running, olo_kit::words::tr("Token Manager"), pool_said, (!self.pool.running).then_some(StatusMark::Off)),
                 one(Spot::Quay, crane, ats[2], CRANE_DEEP * bz, false, olo_kit::words::tr("Jobs"), jobs_said, (running > 0).then_some(StatusMark::Busy)),
             ]
         };

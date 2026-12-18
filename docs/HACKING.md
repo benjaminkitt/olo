@@ -127,7 +127,7 @@ like pixel alignment is.
    (`$XDG_RUNTIME_DIR/olo-state/`) for state that comes and goes (an
    upgrade offered, a recording, notifications waiting, what's shared,
    AirPlay's plays), Agent Screens' logs in `olo-screens/logs`. And save
-   what changes with every request in batches: Token Pool's vault took
+   what changes with every request in batches: Token Manager's vault took
    two saves a request, more than one a second with agents at work;
    a request's bookkeeping now waits up to `gateway::USAGE_EVERY` (30
    s), an account's change still a moment, all of it flushed before a
@@ -1399,7 +1399,7 @@ network:
   was none, is tried again, at once on the new one or once one comes,
   without counting against its tries: `across_changes(patience, ||
   request)`, or by hand with `generation()` taken before it (DiskBackup's
-  Drive, the Token Pool's gateway, both before anything of the answer is
+  Drive, Token Manager's gateway, both before anything of the answer is
   passed on);
 - `olo_net::http::request` and `Download::start` try once even without a
   public route. A local mirror may answer. If the request started offline
@@ -1435,7 +1435,7 @@ in separate processes. They can use a loopback `OLO_DISKBACKUP_GOOGLE_API`
 without a route and leave the watcher alone.
 
 `pretend_change(online, port)` does what a change does, for tests of what
-uses it (DiskBackup's `tests/network.rs`, the Token Pool's
+uses it (DiskBackup's `tests/network.rs`, Token Manager's
 `a_request_goes_on_across_a_network_change`); `tests/netns.rs` makes real
 changes in a network of the test's own (a user and network namespace, no
 privileges: addresses and routes on its loopback taken away and given
@@ -1492,8 +1492,8 @@ after a burst it says a change).
 | `crates/fido` | `olo-fido`: FIDO2 security keys (a YubiKey) natively: CTAPHID over hidraw, the CTAP2 Olo uses, and the account password sealed by a key's `hmac-secret`, so a touch can stand for typing it. See "Security keys". |
 | `crates/eld` | `olo-eld`: an AAC-ELD decoder in Rust (AirPods' microphone stream: mono, 480 samples a frame, no SBR). Huffman tables vendored from Symphonia (MPL-2.0), the standard's band, TNS and window tables transcribed (`tables.rs`); checked against libfdk-aac's decode of a libfdk-made stream (`tests/fdk.rs`: 85 dB) and, with `--ignored`, of a real capture. |
 | `crates/voice` | `olo-voice`: what Olo does to every microphone, 10 ms at a time: echo cancellation (its own fullband Kalman filter), noise suppression (DeepFilterNet3, vendored in `vendor/deep_filter`), level normalization (WebRTC's AGC2, vendored in `vendor/sonora`). See "Voice processing". |
-| `crates/pool` | `olo-token-pool`: token pooling for Claude Code and Codex (see "Token Pool"): the accounts, their sealed store, the drain order, the loopback gateway and the clients' proxy (its own certificate authority, and which program is connecting, from /proc). |
-| `crates/pty` | `olo-pty`: a pseudo-terminal opened in one step, both its ends close-on-exec from the moment they exist (`posix_openpt`, its other end by `TIOCGPTPEER` from the master, no path looked up again), so a program another thread starts meanwhile is never given them. Every terminal Olo opens is opened here: Armada's agents' (`olo-armada-pty`), the Token Pool's captures, Terminal's shells. Opened by `openpty` and marked after, a program forked between the two held the terminal open after its own had ended. |
+| `crates/pool` | `olo-token-pool`: token pooling for Claude Code and Codex (see "Token Manager"): the accounts, their sealed store, the drain order, the loopback gateway and the clients' proxy (its own certificate authority, and which program is connecting, from /proc). |
+| `crates/pty` | `olo-pty`: a pseudo-terminal opened in one step, both its ends close-on-exec from the moment they exist (`posix_openpt`, its other end by `TIOCGPTPEER` from the master, no path looked up again), so a program another thread starts meanwhile is never given them. Every terminal Olo opens is opened here: Armada's agents' (`olo-armada-pty`), Token Manager's captures, Terminal's shells. Opened by `openpty` and marked after, a program forked between the two held the terminal open after its own had ended. |
 | `crates/ai` | `olo-ai`: how AI features reach their models (see "AI features"): `ask(&settings.ai, &feature, &Ask)` → the answer's JSON. Blocking; call off the UI thread. |
 | `crates/ocr` | `olo-ocr`: the text in a picture, read in process (Robert Knight's Ocrs and RTen, its two models in `data/ocr`, CC BY-SA 4.0): each line's characters and where they are, for the Viewer's and Quick Look's selecting and copying. `read` (for a worker), `let_go` (the models, when nothing has been read for a while), `init` (its four threads, made as the program starts). See "The text in a picture" under Viewer. |
 | `crates/preview` | `olo-preview`: native previews of every file kind (text, images, PDF, audio, video, archives, office documents, fonts). Its decoding needs no toolkit (pictures are `Bitmap`s, premultiplied RGBA; token classes are `olo_theme::Syntax`, coloured by `Palette::syntax`)); its views (`PreviewView`, `rich::RichView`, `table::TableView`) are `kit`, on olo-kit, behind its `kit` feature (what the loader finds comes as messages, `kit::Msg`; a document is laid out as its `body` runs, for the width layout says, and draws only what `Painter::visible_bounds` shows; pictures let go leave the GPU's atlas by themselves). Either turns on `gpu`: pictures as planes for a window's GPU (`olo_yuv::YuvFrame`) and video decoded on GPUs. Source code is coloured by `olo-syntax` (`text.rs`: the one table of languages and the one highlighter StyledEdit and the palette have, so a file reads the same in each; "Source code" below): the file's language by `olo_syntax::detect`, its text parsed as it is (tabs and all: a Makefile's mean something) and coloured in one call on the loader's worker (`olo_syntax::colour`, given up when the preview is cancelled), each line's ranges then moved to where they are once its tabs are shown as four spaces; the first 20,000 lines of at most 4 MB. Spreadsheets and CSV (`table.rs`, sheets shared as `Arc`s): every column, scrolled sideways; the first row as the columns' names when it looks like a header (all text, with numbers or blanks below); number columns lined up on the right; a bar with Search (every word, in all columns or the one chosen beside it; Escape clears, then lets go) and how many rows show ("14 of 120 rows"); a header click sorts (again to reverse): numbers as numbers (a thousands comma, a currency sign or a percent allowed) before text, text naturally and without case ("file2" before "file10"), empty cells last, ties in the file's order. A sheet of more than 40,000 cells is searched and sorted on a worker (cancelled when asked again), the rows shown until then staying put and the bar saying "Searching…". Quick Look's own keys (Space, the arrows, F) stand aside while a field has the keyboard. Formatted documents (Markdown, and Word, OpenDocument and RTF text; PowerPoint presentations are drawn, "Presentations" under Viewer) are blocks (`doc::Block`) set as a page by `rich.rs`: Word, OpenDocument text and RTF are read by `olo-richtext` (`doc::rich`: headings, lists numbered as they count, quotations, neighbouring code lines as one block, tables as tables; empty paragraphs are spacing, left out), an OpenDocument presentation's text by `doc.rs`'s own zip and XML; Markdown is CommonMark with GitHub's tables (their alignment, and styled cells), task lists, strikethrough and alerts (`> [!NOTE]` and the rest, a bar and title in the alert's hue), typographer's quotes and dashes; raw HTML keeps its text (`<br>` breaks, `<img>` is an image, comments go); code blocks are coloured by their fence's language (`text::fenced`: `olo_syntax::by_name`, as the text preview colours a file); pictures beside the document are shown (local files only, never fetched; a remote one's alt text shows instead), resampled exactly to their device size. The page is at most 680 points wide, centred, body text 13 points on a 20-point line, headings 26 to 13 points with room above them (rules under the first two), lists with hanging indents (bullets drawn, numbers lined up on the right, tasks as `check_box_look`s), inline code on a tint with a small no-break space either side (a line doesn't break between "(" and code), and links in the link hue, underlined under the pointer; they open with `olo_xdg::open` (a relative one beside the document) and a `#heading` scrolls to it (GitHub's anchors). Blocks are laid out once for a width, scale, look and font generation: those in view first (at most 5 ms), the rest 3 ms a frame after, and a spinner shows over a part not laid out yet; only blocks in view are drawn. Agents read each block (`Heading`, `Paragraph`, `ListItem`, `Code`, `Table`, `Image`) and click its links (`Link`). Text and formatted documents' text is selected as anywhere in Olo (a drag; a word with a double-click, a line with a triple; ⇧ extends; an I-beam over it), drawn behind the text in the kit's selection (`style::selection_behind`, the text fields' too): the text preview's places are a line and a byte, hit by each line shaped as drawn (any characters, not only monospaced ASCII), a whole line's selection taking its line break; a document's are a block, one of its texts, a line and a byte (`WrappedLine::closest_index_for_position`, painted row by row from `position_for_index`, just behind each text so a code block's ground stays under it). `PreviewView::copy` gives what's selected (a document's partial selection: paragraphs apart, a list's items a line apart, a table's cells by tabs and its rows by lines; Select All: every block's own text, laid out yet or not), and `open_find` the kit's find bar (`widgets::find_bar`, Viewer's PDFs' too): a text's matches by line, a document's over what's laid out (found again as more is, "…" until it all is), each marked, the one shown selected and centred. With nothing selected or found the views do nothing more a frame (TODO.md in the rich view scrolling at 60 frames a second: 484 to 535 µs a frame before, 499 to 522 after; the text view's listeners cost about 25 µs a frame). Used by Tracker's Quick Look (`PreviewView::new(item, generation, false, cx)`, images capped at 3200 px; a PDF shows its first page as a picture, in the same `ImageView`, the card until it comes, the rest the Viewer's, and its arrows step through the folder as a picture's do: it had shown only its card, and Up and Down did nothing on it) and the Viewer (zoomable: full resolution up to the GPU texture limit, zoom and pan through its `ImageView`). Video (`video.rs`, H.264 in mp4 or Matroska, AV1 and VP9 in Matroska/WebM or mp4, HEVC in mp4 (`hvc1` and `hev1`: `media::mp4_hevc` walks the boxes to its `hvcC` and `colr`, which the mp4 crate skips) or Matroska (`V_MPEGH/ISO/HEVC`, the record in its CodecPrivate, its `Colour`), with `media.playable` set; the mp4 crate doesn't know AV1's `av01` sample entry, so `media::mp4_av1` walks the boxes to it for the track and its `av1C` sequence header, sent before each key frame): a worker demuxes and decodes (OpenH264, rav1d through `olo_images::av1::Decoder`, filmcraft-vp9 through `olo_images::vp9::Decoder`, or rust_h265 through `olo_images::hevc::Decoder`, whose pictures are `av1::Frame`s too: HEVC's from its decoder configuration record's parameter sets, on four threads in display order, its matrix and range the container's, else BT.709 from 720 lines and BT.601 under) up to six frames ahead, giving each picture the earliest outstanding presentation time (VP9's carry their sample's own, and times left behind by samples that showed nothing are dropped) (OpenH264 returns display order; it must be made with `Flush::NoFlush`, as the crate's default flush after every packet breaks B-frame reordering and every B-frame then fails), mp4 times shifted by the track's edit list; `Video::tick` shows frames against a clock that follows the sound's reported position when an `audio::Player` is playing it and runs alone otherwise (no sound server in tests, silent files). Seeks go to the key frame before the target (Matroska: scans back for one, further each time) and drop pictures before it, all but the one still showing at the target (a still screen in a screen recording is one picture, seconds long: seeking into it showed the next change; `seeks_into_a_long_picture`): the last before it is held (made) unless its sample's duration (an MP4's, a Matroska block's own) says it ended first, and queued at the target's time when the next starts after it; past the last picture's end, that one is decoded again (`Lead`). Holding every picture cost a 4K H.264 seek a sixth more (`seek_cost`: 386 ms against 329; with durations, 317); a paused seek still shows its frame. `OLO_SAMPLES=dir cargo test --release -p olo-preview video -- --ignored` checks seeking on test.mp4/mkv (one key frame) and gop.mp4/mkv (one a second), made with ffmpeg's testsrc2, plus av1.webm (svt-av1, Opus sound), vp9.webm (libvpx with `-auto-alt-ref 1 -lag-in-frames 25`, so hidden frames in superframes), av1.mp4 (`av1_in_mp4`: 4 s of testsrc2 through libsvtav1, a key frame a second), vp9.mp4 and vp9-10bit.webm (`vp9_plays`: profile 0 in mp4, profile 2 in WebM; every picture, posters, facts), hevc.mp4, hvc1.mp4, hevc.mkv and hevc-10bit.mp4 (`hevc_plays`: 1080p HEVC with B-frames as `hev1`, `hvc1` and Matroska, remuxed by `ffmpeg -c copy`, and JCT-VC's Main 10 WPP_D in an mp4; every picture, seeks, posters, facts) and bframes.mp4 (any x264-made H.264 High clip with B-frames; `b_frames` checks every picture comes out, in order); `keeps_up` needs av1-1080.mkv (1080p AV1), vp9-1080.webm (1080p VP9), gop.mp4 and av1.mp4 to decode at well over 30 frames a second (72 on the M2 Max, 195 now; VP9 120; av1.mp4 600; `OLO_ONLY=a,b` picks samples; the YUV to RGB fast path is fixed-point with tables, checked against the float path by `yuv_fast_path`). Drawn by the GPU from its planes (Ben, 2026-11-06: "the viewer app can't even play 4k video at 60fps smoothly"): a window's player asks for `Options::yuv`, and each SDR 4:2:0 picture comes as `Picture::Yuv`, an `olo_yuv::YuvFrame` made on the worker (luma packed, Cb and Cr interleaved; 10-bit samples in the high bits of 16; H.264's limited-range BT.601 as OpenH264's, the others' matrix and range as `olo_images::av1::Frame::yuv420` says), which the window paints with `Painter::paint_yuv`: the renderer keeps two pairs of textures a stream (R8/RG8, or R16/RG16 unorm, added to blade), uploads each new picture into the pair the frame before isn't reading, and the surface shader makes RGB with the picture's own matrix (`YuvFrame::rgb_matrix`). A 4K picture is 12 MB rather than 33 of RGBA, and nothing converts it on the CPU; HDR, wide-gamut and 4:2:2/4:4:4 pictures keep the RGBA path. Measured on 4K60 clips (`make_4k60`: 10 s of 3840 × 2160 through NVENC) on a headless 4K screen: H.264 29.6 frames a second before, 60.0 after; HEVC 24.4 to 59.8; AV1 52.2 to 60.0; the window's own work 18 to 25 ms a frame before (making the picture BGRA and a texture of it), 0.5 ms after. Decoded on NVIDIA's GPU where there is one (`olo_video::nvdec`: NVDEC's API through vendor/nvdec-sys's declarations, `libnvcuvid.so.1` and `libcuda.so.1` opened at run time, nothing linked; its parser takes the stream, HEVC as Annex B with its parameter sets before each key frame; each picture NV12 or P016, copied from the GPU into a `YuvFrame`; its colour from the stream's own H.273 numbers): H.264, HEVC (8- and 10-bit), VP9 and AV1, each asked of the GPU first (`cuvidGetDecoderCaps`). What decodes is chosen by `video::Device` (`Options::device`): `Default` follows Viewer ▸ View ▸ Decode With (`settings.video.decoder`: `auto`, `nvidia`, `intel`, `cpu`), `Automatic` is the built-in GPU where it decodes the video, else NVIDIA's (on battery too, unless `settings.video.nvidia_on_battery` is off: Ben, 2026-11-06), else the processor, or one named; a decoder that fails mid-stream hands over to the processor at the last key frame, the video playing on. `Video::decoding` says what is decoding ("NVIDIA's GPU (NVDEC)", "the processor"), `PreviewEvent::Decoding` when it changes, and `PreviewView::set_decode_with` starts the video again on another at the same place, playing or not (the Viewer's View ▸ Decode With). Measured on the 4K60 clips: all at 60 frames a second either way; the process's CPU HEVC 246% of a core on the processor to 41.6% on NVDEC, H.264 100% to 29%, AV1 368% to 26%. Every codec decodes on Intel's (or AMD's) GPU too (`olo_vaapi::decode`: VA-API through vendor/va-sys, libva opened at run time). Fedora's iHD (and Mesa) leave out H.264 and HEVC for their patents, and its Mesa compiles them out of Vulkan Video too (ANV shows AV1 and VP9 decoding only with `ANV_DEBUG=video-decode`); RPM Fusion's `intel-media-driver` (nonfree) has them all, in `/usr/lib64/dri-nonfree`, which libva reads before Fedora's folder, and Olo Doctor installs it (`intel_video`: an Intel GPU on Fedora without it; the fix adds RPM Fusion's free and nonfree repositories by their release packages, as rpmfusion.org says, `Step::InstallRepository`, then the driver through PackageKit). H.264 and HEVC go through cros-codecs' stateless decoders (vendor/cros-codecs: its parsers and what a decoder keeps between pictures, the decoded picture buffer, picture order, reference lists and marking, bumping; its own backends and encoders, which link libva and libgbm, gated off) driving a backend of ours (`decode/stateless.rs`: a picture in one of the session's surfaces, back in the free list when nothing holds its handle; `h264.rs` and `h265.rs` fill VA-API's picture, scaling list and slice parameters as ChromeOS's backend does, HEVC's slices a slice behind so the last says so). AV1 and VP9: cros-codecs' parsers read the OBUs and frames, and each picture's parameters are filled as FFmpeg's and ChromeOS's decoders fill them; references are eight slots of surfaces; AV1's film grain is applied by the driver into a display surface of its own; VP9's superframes and shown-again frames are decoded as libvpx does. A picture comes back by the driver's copy engine (`vaCopy`) into a linear surface in memory of ours (`USER_PTR`, the chroma right after the luma rows, as iHD lays it whatever offset it's given), then into planes: mapping the decoder's own (tiled) surface had the processor untile it, 7.5 ms a 4K picture, and `vaGetImage` 7 ms, so 4K60 dropped to 58; the video processor isn't a copy (it changed pictures). A GPU decoder's pictures are held, not copied out (`Decoder::hold`, `Nvdec::hold`; `OLO_VIDEO_HELD=0` copies, to compare): each decoder keeps up to 16 pieces of page-aligned memory (VA-API's linear surfaces, NVDEC's buffers), copies a picture into one nothing holds, and hands it on as it is (`Picture::held`: its planes' offsets and row pitch), as an `olo_yuv::YuvMemory` on the `YuvFrame`; the renderer imports that memory as a Vulkan buffer (blade's `import_host_buffer`, VK_EXT_external_memory_host) and copies it into the stream's textures on the GPU, letting both go once the GPU is past that frame (a picture it can't import is staged as before, at its pitch). NVDEC's memory is registered with its CUDA context (`cuMemHostRegister`: its copy goes by DMA, not through the processor as into pageable memory), the context shared with that memory and destroyed when the last of it goes (`Cuda`), and made with blocking sync (waiting for a copy, the thread sleeps rather than spins). 4K60 AV1, the Viewer's share of a core, copied → held: Intel's GPU 21.9% → 7.1%, NVIDIA's 30.3% → 21.9%, pinned 13.8%, blocking 7.0% (its video thread 19.9% → 1.1%; 4K60 VP9 7.0%; nothing dropped). `crates/video/tests/reference.rs` decodes reference streams on every device here, each picture against the reference decoder's MD5 (libvpx's VP9 profile 2 and 1080p in tiles, libaom's AV1 10-bit, the HEVC conformance suite's Main 10 in wavefronts; NVDEC takes VP9 only from 128 × 128, said before trying); cros-codecs' per-picture HEVC reference-set warnings are debug notes (ordinary streams do it). `crates/vaapi/tests/decode.rs` checks every picture's MD5 against the reference decoder's (cros-codecs' AV1, VP9, H.264 and HEVC streams: B-frames, H.264 High, HEVC films, VP9's shown-again frames, a reset; a codec no GPU here decodes is said and passed: `LIBVA_DRIVERS_PATH=DIR` points the test alone at RPM Fusion's driver unpacked there). `Automatic` takes the built-in GPU where it decodes the video, else NVIDIA's (on battery too); `Video::decoders` says which GPUs could (the Viewer's menu enables those). 4K60 on the ThinkPad's Intel GPU (Panther Lake, RPM Fusion's iHD 26.3.5), the process's share of a core: H.264 25% (NVDEC 29%, the processor 100%), HEVC 21% (41.6%, 246%), AV1 22% (26%, 368%); a minute of each, with six ahead and the clock waiting for the first picture, played every picture but one (H.264 3600 of 3600, HEVC 3599, AV1 3600, none late; NVDEC's H.264 5 dropped, all at the switch to it), where at two ahead NVDEC had dropped 155, 68 and 176. On the processor, rav1d's and OpenH264's x86 assembly (SSE4 and AVX2, chosen at run time) is built in: nasm assembles it (tools/setup.sh installs it; OpenH264 leaves its assembly out without saying so when there's no nasm, and rav1d's `asm` feature fails the build). `keeps_up` on the 4K60 clips (`OLO_SAMPLES=/var/tmp/olo-4k OLO_ONLY=…`): AV1 32 → 85 pictures a second, H.264 45 → 53–98 (OpenH264 decodes on one thread, as fast as the core the scheduler gives it; its threads crash it), HEVC 108 → 140 (rust_h265, no assembly; the machine was busier for the first); the Viewer playing 4K60 AV1 on the processor 368% → 175% of a core. A frame keeps 8-bit video's samples as bytes (`av1::Planes`, words only deeper; every conversion runs over either through one macro): it had widened them to 16 bits and the queue counted each 4K picture 50 MB, one ahead, so 4K60 AV1 on the processor dropped 1,510 of 3,600 pictures in a minute, now 3 (its video thread 57% of a core → 17.5%). The worker keeps up to six pictures ahead within 80 MB (`QUEUE_BYTES`: six 4K pictures as planes; at 24 MB a 4K picture had two, 33 ms at 60 frames a second, and every hiccup of a decoder's dropped pictures, NVDEC's H.264 150 a minute), and with no sound to follow the clock waits for a late decoder up to 200 ms (`HOLD`: starting, a stall), so a picture shows late rather than the ones after it being passed over; one that can't keep up at all is caught up with by passing pictures over. How smoothly a video played is counted (`Video::playback`: pictures shown, dropped, already late when their turn came, and shown late, more than 25 ms after their time) and logged when the player goes ("video: 3600 pictures shown, 0 dropped, 0 late; decoded on Intel's GPU (VA-API)"); `make_4k60` makes longer clips with `OLO_SECONDS`. Audio decodes with symphonia plus `opus.rs` (opus-decoder, OpusHead parsing and pre-skip trim) for Ogg Opus. `audio::Player` speaks the PulseAudio protocol itself, and its client says who is playing as libpulse does (`application.process.id`, `.binary`, `.user`, `.host`, beside the app's name and icon): Fedora's uresourced follows the programs playing sound by their process, and crashed at every Olo login on the start-up sound's stream (a null process id). Picture editing (`edit.rs`): an `Editor` keeps a list of `Op`s (rotate, flip, crop, resize) with undo/redo and a saved mark, and a worker that loads the full picture once, applies new steps to its last result, sends `EditEvent::Shown` (downscaled for the screen) for `PreviewView::show_edited`, and writes PNG, JPEG (quality 92), WebP, BMP, TIFF or GIF atomically (`write`, through a hidden `.name.saving` file); `edit::editable` says which files it can write back. The Viewer's crop overlay (`crop.rs`: drag a frame, move it or its edges) sits where `ImageView::picture_bounds` says the picture is, `set_still` stopping pan and zoom while it is up. The Viewer's Image menu and File ▸ Save / Save As / Revert use it; Quick Look's footer has Rotate Left / Right (⌘L / ⌘R), which save at once. |
@@ -2544,7 +2544,7 @@ if there's no room, slid to stay on screen (`TipPlace` is
 `WindowKind::Tip`'s `place`). While a card lingers, a widget the
 pointer crosses on its way there (between the widget and the card's
 side) shows its own only if the pointer rests on it 300 ms; any
-other takes over at once (Disk to the Token Pool widget under it).
+other takes over at once (Disk to the Token Manager widget under it).
 **Things with tips inside one another** (a widget with a card, and in
 it a name cut short, whose whole text is its tip: `cut`): the pointer
 is on both, and one tip shows. `tip.rs` remembers every thing with a
@@ -2555,7 +2555,7 @@ or waiting. And when the pointer leaves the inner thing while still on
 the outer, the outer's tip waits to show again (`resume`; at once if
 the inner one's was showing). Before, the one waiting slot went to
 whichever said `hover` last and nothing gave it back: Deskbar's Token
-Pool widgets ("Claude…") showed no card when the pointer came down
+Manager widgets ("Claude…") showed no card when the pointer came down
 across the name and went on to the bars under it, until it left and
 came back. To try such things: widgets in a test session's Deskbar,
 `synthetic` moves from every side and across each part, a picture of
@@ -2731,7 +2731,7 @@ and “май”). English dates follow the session's region. The region also
 sets the week's first day and the order in editable `Day::date` fields.
 Use `when::with_time` to join a written date and a clock reading.
 
-Token Pool marks midnight on its graph and days other than today in
+Token Manager marks midnight on its graph and days other than today in
 its rows with a short weekday. Its command-line reports use 24 hours
 without connecting to the desktop.
 
@@ -2871,7 +2871,7 @@ and max. A size the compositor chose (a tile, zoomed, full screen:
 `WindowCx::window_state`) isn't the person's and isn't kept. The layout
 lint ignores kept sizes. Kept: Activity Monitor (and its inspectors),
 Logs, Disk Usage, Notifications' History, Passwords, Telegram,
-StyledEdit's documents, Token Pool, DriveSetup, Doctor, Agent Screens.
+StyledEdit's documents, Token Manager, DriveSetup, Doctor, Agent Screens.
 
 Closing (or reverting, or moving on from) something with changes not
 saved asks the same question everywhere: `widgets::ask_to_save(cx, app,
@@ -3490,7 +3490,7 @@ a quotation or a bulleted, numbered or task list, by their marks.
    goes through `style::label_fit(…, max_width)` instead, which ends it
    with "…" rather than clipping a letter in half or running into its
    neighbour (agents still read the whole text), never just after a
-   space, dash or stop ("Token Pool…", not "Token Pool —…": a separator
+   space, dash or stop ("Token Manager…", not "Token Manager —…": a separator
    with nothing after it looks unfinished). Counts people read have
    digit grouping in the window language (`style::thousands(n)`).
    Fonts: `style::ui_font(weight)` and `style::mono_font(weight)`, at
@@ -5145,7 +5145,7 @@ it.
   bounds, Corner::BottomLeft, ..)`).
 - `olo_kit::on_upgrade_due(f)` and `olo_kit::upgrade_waits_while(
   busy)`: a server finishes what is under way before it becomes its new
-  version (Token Pool's drain); `busy` is asked four times a second
+  version (Token Manager's drain); `busy` is asked four times a second
   while an upgrade is due.
 - Tips are `olo_kit::tip` (the palette's tooltip colours, BeOS's pale
   yellow in light mode): see "Tips" above.
@@ -6135,7 +6135,7 @@ it.
   (`style::dot`); `Down` a square, seven eighths of the dot across, so
   it is told from `On` by its shape too, in grey and to an eye that
   doesn't tell red from green. Rex's
-  windows had them first (its `panels`); the Token Pool's Hosts
+  windows had them first (its `panels`); Token Manager's Hosts
   window is the second app to, so they are the kit's (2026-11-23).
   What a light means for a thing is the app's to say (Rex:
   `panels::light_for` a connection). `Waiting` is a hollow ring two
@@ -6146,7 +6146,7 @@ it.
 - `widgets::Indicator::new(name, mark).on(bool).says(tip)`: a small
   mark that is on or off, for a status bar: what a thing has or
   hasn't, at a glance (Rex's: Olo's typing helper, its bridge, the
-  skill for agents and its Token Pool on a far host; Ben, 2026-11-23: "little icons in
+  skill for agents and its Token Manager on a far host; Ben, 2026-11-23: "little icons in
   the status bar that are either in an on or off state"). A row of
   them is `widgets::indicators(marks, under_by)`, and a bar ends with
   the row. What three rounds of both design reviews settled:
@@ -7110,7 +7110,7 @@ for a 3-second `sleep`.
   the compositor gone (`upgrade::lost_compositor`: its state saved,
   re-executed, same pid; an app that hands its work over,
   `on_upgrade_due`, does that first and waits while
-  `upgrade_waits_while` says it's busy, as Token Pool's gateway, whose
+  `upgrade_waits_while` says it's busy, as Token Manager's gateway, whose
   connections aren't the compositor's). Lost again within 10 s of that start
   (`OLO_GPU_LOST_AT`, taken out of the environment as it starts), the
   GPU is broken, not reset, and the app ends rather than go round. Test
@@ -7595,8 +7595,8 @@ places below.
   reloads and nudges (`Resume.nudge`) so every app and termd re-executes
   too. app_server maps saved `tabula.X` app ids (`legacy::new_app_id`),
   so windows come back where they were.
-* Kept on purpose, forever: the keyring entries Passwords and the Token
-  Pool find their keys by (`application` = `tabula-passwords`,
+* Kept on purpose, forever: the keyring entries Passwords and Token
+  Manager find their keys by (`application` = `tabula-passwords`,
   `tabula-pool`); Chrome's old native-messaging host
   (`org.tabula.passwords`, written beside `com.olodesktop.passwords`
   for an extension not yet updated); `tabula-*` program links; and
@@ -7621,7 +7621,7 @@ the olo services and their status and lets me manage/restart them".
 - **What they are**: what the session starts and looks after, as it
   always did: app_server (the window server), the shell (`SHELL`:
   Deskbar, the desktop), the real session's services (`REAL_SHELL`:
-  authentication, notifications, the portal, Token Pool, the
+  authentication, notifications, the portal, Token Manager, the
   supervisor, Doctor, AirPods, the phone, voice, DiskBackup, Calendar's
   and To-Do's reminders, the SSH agent, the login keyring, the agents'
   tab titles) and an agent screen's bus and its services. Each one
@@ -8223,12 +8223,12 @@ account's files are: its home, XDG folders and runtime folder are the
 person's whenever tests run as people run them. Two of Rex's tests
 replaced this computer's palette index until 2026-12-09 (found-8).
 `tools/dev/stay-home PKG…` runs each test program alone with those
-folders empty, no display, bus or Armada daemon, and the Token Pool's
+folders empty, no display, bus or Armada daemon, and Token Manager's
 ports set to 0. It skips live tests and lists what each program wrote.
 It creates the folders under `TMPDIR` (at most 56 bytes for the full
 path) or under `/var/tmp` if unset. It prints each failing program's
 log and removes all its temporary files and folders after the run.
-The 12 packages of the Token Pool, Rex and Terminal took 121 s, half
+The 12 packages of Token Manager, Rex and Terminal took 121 s, half
 of it building them together.
 Something that writes a file of the person's when it runs is kept off
 in a test the way Rex keeps its panes' file (`kept_panes::on`:
@@ -8429,7 +8429,7 @@ test's notifications, run its own centre:
 And every session is fenced off from what the computer has one of. Rex:
 a server socket nothing listens on and an agents folder of its own
 (`REX_SERVER_SOCKET`, `OLO_REX_AGENTS_DIR`; "Leave the host's agents
-alone too"). Token Pool: `OLO_POOL_PORT=0` and `OLO_POOL_PROXY_PORT=0`.
+alone too"). Token Manager: `OLO_POOL_PORT=0` and `OLO_POOL_PROXY_PORT=0`.
 The pool is one a computer, on 127.0.0.1:17891 with its proxy on 17892,
 and agents' requests go through it (on a Rex host, `olo-pool-host`'s):
 port 0 is no pool to whoever asks one (the palette's /ask and the
@@ -9850,7 +9850,7 @@ names an app by its folder. A name no entry has fails the run, named,
 before anything starts (one of several was dropped without a word, and
 the run passed on the rest: builders 2 and 8, 2026-12-09); the pre-push
 passes on only the folders an entry is named by (and "OS Updates" for
-`updates`, "Token Pool" and "Token Pool on a host" for `pool`, which
+`updates`, "Token Manager" and "Token Manager on a host" for `pool`, which
 it never linted). Release builds (`cargo build --release
 --workspace` first). Preferences' panels run one by one
 (`prefs:touchpad`), and so does each section of each app's pane
@@ -9896,7 +9896,7 @@ checks every entry in that language.
 The German run passes `--check-words`. The kit's existing review
 records visible text and checks it against the catalog. English copy
 with a missing or unused translation is an error in Display, Power, GPUs,
-Weather, OS Updates, Doctor and Token Pool. The Armada fixtures treat these
+Weather, OS Updates, Doctor and Token Manager. The Armada fixtures treat these
 findings as errors on the Agent, Activity and Agent Screens pages. The
 other pages and entries report what the check finds.
 Text without a catalog match is reported for review, since
@@ -10067,7 +10067,7 @@ Preferences menu does this); with no argument a launcher lists them.
 the desktop's panels (`PREFERENCE_PANELS`, `Panel::ALL`: Sound, Display,
 Network…) and the apps' panes (`APP_PANES`, `Panel::APPS`: Agent
 Screens, Calendar, Camera, Google Chrome, Mail, Olo Doctor, Olo Rex Client,
-OS Updates, Passwords, StyledEdit, Telegram, Terminal, Token Pool, Tracker,
+OS Updates, Passwords, StyledEdit, Telegram, Terminal, Token Manager, Tracker,
 Viewer, Weather).
 The launcher groups panels under System and app panes under Applications.
 “Find a setting” searches both tabs and the palette's settings index. Return
@@ -10079,7 +10079,7 @@ and what its own Preferences… opens (`Menu::app_items`, ⌘,). No app has
 a settings menu, window or second item of its own.
 
 A pane with several sections uses tabs across the top when
-`Panel::has_tabs` is true. Token Pool shares the AI inspector and the
+`Panel::has_tabs` is true. Token Manager shares the AI inspector and the
 Deskbar widget editor. Defaults and Revert there leave Deskbar's position
 and application settings alone. Other panes list their sections down the
 left (`Panel::sections`). The sidebar
@@ -10113,7 +10113,7 @@ own sections come first. A pane of one section has no sidebar
 | Viewer | Default Apps, AirPlay |
 | StyledEdit | Default Apps, Appearance |
 | Olo Doctor | Performance, Power |
-| Token Pool | AI, Deskbar |
+| Token Manager | AI, Deskbar |
 | Agent Screens | History, Coding Agents, AirPlay |
 | Passwords, Weather | one page |
 
@@ -10140,9 +10140,9 @@ the 662 it is to keep: open it 666 tall"), which nothing else there
 could see, since a window that grows always fits. No panel
 or pane is wider than the smallest screen has room for beside Deskbar,
 1094 points (`olo_kit::screen_room_across`; a unit test holds every one
-to it). Token Pool shows the assistants that spend its tokens
+to it). Token Manager shows the assistants that spend its tokens
 (`Page::Ai(ai::SPENT)`). Agent Screens keeps its own History page.
-The AI panel and Token Pool share the feature list. When indexing settings,
+The AI panel and Token Manager share the feature list. When indexing settings,
 `ui_lint_settings_index` selects each feature and opens the Claude Code
 controls. The launcher and the palette pass the English group name with
 `--group`, so AI can show the right Model or Thinking menu before
@@ -10672,7 +10672,7 @@ lint at a time).
   user's, the processor). Sealed with a password (the default, "Include
   passwords and sign-ins"), it also holds the secrets Olo keeps in the
   login keyring, every one of `olo_system::secrets::KEPT` (the keys to
-  Passwords' and the Token Pool's vaults, the GitHub token, Telegram's
+  Passwords' and Token Manager's vaults, the GitHub token, Telegram's
   API ID and sign-in: each owner finds its secret by its entry there,
   so one added goes there or a backup leaves it behind), and its files
   and those go in a tar of their own, sealed (`Seal::Passphrase`:
@@ -10683,7 +10683,7 @@ lint at a time).
   (`Choice`, the parts left out; Ben: "maybe i have an export with
   everything but i just want to include token pooler settings/accounts
   for my import"): each app's files (`app_of`) with the keyring's
-  secrets that go with them (`part_of_secret`: the Token Pool's key
+  secrets that go with them (`part_of_secret`: Token Manager's key
   with its accounts, Telegram's sign-in with Telegram, GitHub's token a
   part of its own) and the Wi-Fi networks (`WIFI_PART`). The Export box
   lists this computer's (`parts_here`, read on a thread as the panel
@@ -10761,7 +10761,7 @@ lint at a time).
   file, GPU tuning file (for a Power import), and keyring value the
   import would replace or delete is captured in that draft (counting
   both pool files when either is restored and leaving out the three pool
-  signal files). Replacing a different local Token Pool key also
+  signal files). Replacing a different local Token Manager key also
   requires at least one local pool file in that draft; when neither file
   exists here, Backup refuses before changing anything because an undo
   backup cannot record both files as absent. Keyring values are found by
@@ -10812,7 +10812,7 @@ lint at a time).
   monitor are left out of app_server's settings (`without_connectors`,
   `olo_protocol::is_connector_key`: on another computer "eDP-1" is
   another panel), Telegram's sign-in stays behind (each computer signs
-  in as itself: `Carry::SameComputer`), the Token Pool's accounts come
+  in as itself: `Carry::SameComputer`), Token Manager's accounts come
   in paused (`pool-arrived.json`, which the pool reads as it opens its
   store: each sign-in renews itself, and two computers renewing one sign
   each other out), and a vault whose key the backup lacks stays as it is
@@ -10850,7 +10850,7 @@ lint at a time).
   worker thread with progress and Cancel (import can only be cancelled
   while it saves what is there). `olo-preferences --export FILE
   [--sealed]`, `--inspect FILE` and `--import FILE` do the same without
-  a window (a password read from stdin; `--only "Token Pool,Passwords"`
+  a window (a password read from stdin; `--only "Token Manager,Passwords"`
   for some of the parts `--inspect` lists, in any case); opening a `.olo-backup`
   (`mime::SETTINGS_BACKUP`, kit `Kind::SettingsBackup`) shows it in the
   panel, ready to import (`backup::open_later`: the panel's window may
@@ -14366,7 +14366,7 @@ assistant, Astra 6 at Medium by default: "Weather (apps/weather)"), and
 Emoji (the emoji picker's ⌘↩, low effort by default: it's asked while
 the person waits); Weather's sits in the left column with Ask. `AI_MODELS` is OpenAI's current Codex
 models (Astra 6 by default, Astra 6.3, Sol 6.1, Terra 6.1 and Luna 6), reached
-through the Token Pool's gateway (`http://127.0.0.1:{OLO_POOL_PORT or
+through Token Manager's gateway (`http://127.0.0.1:{OLO_POOL_PORT or
 17891}/codex`) and its Codex accounts. A model no longer listed (a
 Claude model chosen before they were dropped) is read as the default
 (`AiFeature::model_id`), keeping its effort. Claude is still spoken by
@@ -21895,13 +21895,13 @@ What it looks for:
   command in a shell, an agent's tool), which ends with what it's doing
   and which nothing would start again: those are said among what's
   fine, each with who started it.
-- **Token Pool running twice, or without its gateway** (`token_pool`:
+- **Token Manager running twice, or without its gateway** (`token_pool`:
   this session's olo-pool processes on the gateway's port, `OLO_POOL_PORT`
   or 17891, and which of them hold its listening socket, by
   `olo_system::listening`). A copy that serves nothing beside the one
-  that serves ("Token Pool is running twice", its window showing no
+  that serves ("Token Manager is running twice", its window showing no
   requests and taking the launches): Quit It (the session starts it
-  again, and it keeps the one serving). None serving: "Token Pool's
+  again, and it keeps the one serving). None serving: "Token Manager's
   gateway isn't running", Start It Again (the same signal). Another
   program on the port: said, no button. Never the keeper
   (`OLO_POOL_KEEPER` in its environment), a copy finishing after handing
@@ -22929,7 +22929,7 @@ line, before its last, says how long each part took. What is kept:
   Jato caches first. The log records Jato's `stored_bytes` and
   `limit_bytes` before and after both builds, even if one fails. The disk
   usage includes the indexes too.
-- **Host programs**. Rex, DiskBackup, Token Pool and Armada build
+- **Host programs**. Rex, DiskBackup, Token Manager and Armada build
   programs for x86_64 and aarch64 Linux. If a nested Cargo command fails
   or leaves a missing or empty executable, the build stops with the
   package, target and Cargo's diagnostics (`tools/carried.rs`).
@@ -25947,7 +25947,7 @@ the instructions at `SessionStart` and a one-line reminder with each
 prompt. The tool is an MCP server the person's session serves over
 loopback HTTP, `olo-terminal --mcp-service` (`src/title_service.rs`, one
 of olo-session's `REAL_SHELL`), at `http://127.0.0.1:17893/mcp` (Token
-Pool has 17891 and 17892): MCP's streamable HTTP, a JSON-RPC 2.0
+Manager has 17891 and 17892): MCP's streamable HTTP, a JSON-RPC 2.0
 request per POST answered with plain JSON (`initialize`, `tools/list`,
 `tools/call`; notifications 202; GET and DELETE 405, as there is no
 stream from the server and no session). Why HTTP: Claude Code reconnects
@@ -26517,7 +26517,7 @@ Some things are done only in front of the person: asking polkit for
 the administrator (Olo Doctor's fixes, Preferences' GPU, network and
 face settings, Activity Monitor's full access), waiting on their
 finger, face or security key, taking the session bus's names (the
-polkit agent, the portal, Notifications, Token Pool's gateway). A
+polkit agent, the portal, Notifications, Token Manager's gateway). A
 test's session and an agent's screen are sessions too, with nobody
 there, and must never do them.
 
@@ -26798,7 +26798,7 @@ the switch that once handed them back to GNOME Keyring is gone.
   session starts, before the services that look up their keys, and
   after an upgrade; gone with the login), which the bus reads before
   the system's GNOME Keyring. A program asking at login before
-  olo-secrets had the name (Token Pool's and DiskBackup's services
+  olo-secrets had the name (Token Manager's and DiskBackup's services
   look up their keys as they start) had D-Bus start GNOME Keyring,
   locked, which asked for its password, and olo-secrets, finding it
   running, read its keyrings: the second ask. Now what D-Bus starts
@@ -27848,8 +27848,8 @@ put it away.
   answered, in order, for either API), its Escape back to the answer.
   The keys that work now are along the foot. Agents read the prose and
   each snippet (`Item`, its code the value). Tested with a fake
-  Responses API streaming slowly (`OLO_AI_BASE_URL`), and through the
-  Token Pool: "Asking Astra 6…" at once, words from ~4 s, the whole
+  Responses API streaming slowly (`OLO_AI_BASE_URL`), and through
+  Token Manager: "Asking Astra 6…" at once, words from ~4 s, the whole
   with two snippets after.
 * **Before opening**, a worker asks app_server for `PaletteContext` and
   the settings. `{"type":"palette_context"}` returns the same `windows`
@@ -28547,7 +28547,7 @@ of a core, its watch thread 1 wakeup/s). It's followed only while
 DiskBackup is set up (`backups::follow_state`, its settings followed
 always): a path that isn't there is waited for in the folder above, and
 for its state that's the runtime folder, which every program's state
-goes through (Token Pool's meters as requests go by), its watch woken
+goes through (Token Manager's meters as requests go by), its watch woken
 twice for each write there (56 wakeups in 20 s with no DiskBackup, none
 after); what's set up is read and the watch changed under one lock, and
 what it shows is told before the watch is made, then read and told
@@ -29601,7 +29601,7 @@ pair flow (`~/src/shiftup-v2`, `scripts/pair.py`), adapted:
   2026-11-30: "don't have it looping continuously just have it standing
   by to qa new stuff as it lands in main"): each landing it tests in a
   `tsession --session --shell` of the QA tree with a home of its own,
-  which has its own Rex server, agents folder and Token Pool port, so
+  which has its own Rex server, agents folder and Token Manager port, so
   inside it anything may be pressed. (It first walked the installed
   release on an Agent Screen of this host's; the apps on a host's
   screen run as the host's account, with its files and settings:
@@ -31666,7 +31666,7 @@ edge. The roster from #89 still lets people find apps they left running.
 - **Off the list.** A service that opens windows only when asked calls
   `olo_kit::background_app()`, as `B_BACKGROUND_APP` kept an
   application off BeOS's list: Deskbar itself, Notifications, the
-  polkit agent, Passwords, Token Pool, the portal, the palette, the
+  polkit agent, Passwords, Token Manager, the portal, the palette, the
   emoji picker, Screenshot, the supervisor and Rescue. Their windows
   still show while they are open.
 - **Background Applications.** In Preferences ▸ Deskbar ▸ Widgets,
@@ -32024,8 +32024,8 @@ ProcessController put their bars in its tray.
   against its colour's swatch (Down and Up, Memory and Swap), what the
   reading notes ("14.4 GB of 66.8 GB"), and "Using the most" as rows
   with bars (of the whole processor or GPU; else against the first).
-  A Token Pool widget's: the provider as its title, what's left in
-  green to red, "Token Pool · each account · what holds it back"; all
+  A Token Manager widget's: the provider as its title, what's left in
+  green to red, "Token Manager · each account · what holds it back"; all
   the accounts together, a graph of its span; its summary lines; then
   each account (the account answering now: each quota) with what's
   left as a bar in the usage colours, when it resets, the one
@@ -32050,7 +32050,7 @@ ProcessController put their bars in its tray.
   computer, a widget measuring a GPU, disk, interface, sensor or volume
   this one hasn't measures its default instead, said
   (`backup::widgets_here`).
-* **Token Pool** (`Measure::Pool`; Ben, 2026-11-13: "a deskbar widget
+* **Token Manager** (`Measure::Pool`; Ben, 2026-11-13: "a deskbar widget
   for showing the token pool usage / quotas … aggregate availability
   for each provider x quota type and any other options/views", then
   "make the quota type a multi-select and then in e.g. heatmap show
@@ -32068,7 +32068,7 @@ ProcessController put their bars in its tray.
   account answering now; used rather than left; orange under a quarter
   left and red under a tenth (`warn`, on the least left of its
   quotas); and a notification when a quota is out on every account
-  and when it's back (`notify`: as Token Pool's, Open Token Pool on
+  and when it's back (`notify`: as Token Manager's, Open Token Manager on
   click; one a widget, updated in place). It's read a minute apart and
   again as the file changes (`olo_kit::watch`, only while a Pool
   widget is shown); its tip says each quota's share left, its
@@ -32082,7 +32082,7 @@ ProcessController put their bars in its tray.
   doesn't fit beside its label, shorter ("24% · 46%", then the least,
   "24%", `Shown::shorter`); a row tries its label with each, then its
   short label ("Claude 5h/Wk") with each, then the shortest alone. A
-  click opens Token Pool. Tested on made-up meters
+  click opens Token Manager. Tested on made-up meters
   (`meters::tests::a_pool_reading`, `pool::tests`) and in a headless
   session with a made-up meters file for its display (two Claude
   accounts and a Codex one, two quotas each: a heatmap of four cells,
@@ -33436,7 +33436,7 @@ dragged above its start, it's a quarter hour long. Tested:
 the views' right; as Weather's is). A question about what's on is
 answered from the events themselves: it goes to Preferences ▸ AI's
 Calendar model (`AiSettings::calendar`: Astra 6 at Medium by default,
-through the Token Pool) on a worker, with the day and hour it is, the
+through Token Manager) on a worker, with the day and hour it is, the
 person's zone and calendars, and the events of the calendars shown
 from a month back to four months on, one a line (`listing`: number,
 when and weekday, title, calendar, where, whether it repeats, an
@@ -34388,7 +34388,7 @@ every layout, light and dark.
 - **The assistant** (`assistant.rs`; View ▸ Show Assistant, a column at
   the right; as Weather's and Calendar's are): a question goes to
   Preferences ▸ AI's Mail model (`AiSettings::mail`: Astra 6 at Medium
-  by default, through the Token Pool) on a worker, with when it is, the
+  by default, through Token Manager) on a worker, with when it is, the
   accounts and their mailboxes, the place shown, the newest 300
   conversations one a line (`listing`) and the open one's words. Its
   answer (`schema`, `read`): its words as they come; the conversations
@@ -35328,9 +35328,9 @@ Passwords handles requests from programs running as the same user
 once unlocked (an agent-only Passwords opens its window to be unlocked),
 a signature once that terminal session is allowed ("Allow “ssh …” to
 sign in with your SSH keys?", one grant with `op`'s; one of Olo's own
-apps that signs in to hosts by itself, Rex or the Token Pool keeping
+apps that signs in to hosts by itself, Rex or Token Manager keeping
 its pool on a host in step, is known by its program beside Passwords'
-own and asked about by its name, "Allow Token Pool to sign in to your
+own and asked about by its name, "Allow Token Manager to sign in to your
 hosts with your SSH keys?", with one leave for them all,
 `cli::Session::of_olo`: they have no terminal to be the leave's, and
 the pool's sign-in counts as Rex's own does), the keys read and
@@ -35554,7 +35554,7 @@ it's asked the same way. Tested headless with a stand-in vault (debug builds onl
 stand-in PAM, `OLO_PAM_CONFDIR`, is compiled out of release builds,
 which check the real account).
 
-## Token Pool (apps/pool, crates/pool)
+## Token Manager (apps/pool, crates/pool)
 
 (Its window is on olo-kit. What outlives it is a `Hub` on the app's
 looper, `ui.rs` (the gateway serves with no window open): which clients
@@ -35712,12 +35712,12 @@ rewritten, and the manifest's change time kept where Codex's own entries
 are untouched (its daemon follows that time, and never restarts for this).
 A sign-in of Antigravity's still in play is cancelled and its folder
 removed; a stale launcher says the pool doesn't serve it. Nothing in the
-app says so any more: the box that did ("The Token Pool no longer
+app says so any more: the box that did ("Token Manager no longer
 supports Antigravity", with a Got It that did nothing: it was sent to the
 app's looper, which had no such message, not to the window) is gone (Ben,
 2026-12-01: "just get rid of that banner"), and the file that remembered
 it (`state/pool/agy-notice.json`) is removed at start; a headless host
-says it once in its log. Deskbar's Token Pool
+says it once in its log. Deskbar's Token Manager
 widget offers the two it serves, and keeps one already set to Antigravity
 under its own name. The session's real shell
 runs `olo-pool --service` (no window; launching `olo-pool` again
@@ -36261,7 +36261,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   with the client found and Terminal started, on a worker
   (`import::begin_separate`; cancelled meanwhile, Terminal isn't
   opened): `claude auth login`, `codex login` with file storage, or
-  `agy`. Terminal is given Token Pool's own program as the sign-in's
+  `agy`. Terminal is given Token Manager's own program as the sign-in's
   launcher and the directory (`DIR/bin/olo-pool-sign-in DIR`,
   `signin::run`), nothing else: what it runs is in the directory
   (`launch.json`, `signin::Spec`: the client, its arguments, what's the
@@ -36320,7 +36320,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   (`Hub::resume`; its deadline no later than a sign-in's wait from now,
   whatever the clock did; one read already recovered at once, never timed
   again), its directory looked at on a worker and let alone unless it's
-  one Token Pool made where it makes them (`import::is_separate_dir`;
+  one Token Manager made where it makes them (`import::is_separate_dir`;
   `import::discard` removes no other). A launcher given up before it began
   the client never begins it (`.cancelled`, looked for after it says who
   it is; its markers never make its directory again), one said to run as a
@@ -36355,7 +36355,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   Antigravity's sign-in asks for what its opener gives back of the
   person's (`PERSON`). It opens its Google page with `xdg-open`; first
   on its PATH, and as its `BROWSER` (Terminal's, olo-open, would open it
-  in agy's home), that's Token Pool itself (`DIR/bin/xdg-open`, a link to
+  in agy's home), that's Token Manager itself (`DIR/bin/xdg-open`, a link to
   olo-pool, which started by that name does only that, before anything
   else in `main`), which puts the person's own HOME, XDG directories,
   PATH, bus and BROWSER back (`OLO_POOL_OPENER_ENV`, those and nothing
@@ -36591,7 +36591,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   gateway's listening socket (`drain::serving`, from `olo_system::
   listening`: the socket's inode in `/proc/net/tcp`, then the
   processes whose descriptors say `socket:[inode]`), its own or not.
-- **One Token Pool, whatever happens to the copy the session started.**
+- **One Token Manager, whatever happens to the copy the session started.**
   The session's `olo-pool --service`, finding another copy already
   serving the port as it starts (and not handed the sockets itself:
   `OLO_POOL_LISTENERS`), becomes the keeper of that one (`main`, before
@@ -36602,7 +36602,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   binary); the copy ran on alone, each `--service` olo-session started
   forwarded its launch to it and exited, until olo-session gave up
   ("keeps exiting"), and the next upgrade's restart came in the moment
-  the launch socket was between copies, so it ran as a second Token Pool
+  the launch socket was between copies, so it ran as a second Token Manager
   that couldn't listen (its window, which took the launches, said
   "Can't listen on 127.0.0.1:17891" and showed no requests) for two
   days. Upgraded, that copy found the one serving and became its keeper,
@@ -36611,7 +36611,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   loopback only: it opens its window and takes launches again, if no
   copy does), and only a copy from before that waits for its launch
   socket. Olo Doctor leaves programs finishing what they have
-  (`olo-upgrade-waits`) out of Quit Them, and says when Token Pool runs
+  (`olo-upgrade-waits`) out of Quit Them, and says when Token Manager runs
   twice, has no gateway, or another program has its port (its
   `token_pool` check). `/pool/status` says the serving copy's `pid`.
   Tested end to end in a test session (test ports, a scratch home, a key
@@ -36662,7 +36662,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   the rex app should be just like the standalone app but for the remote
   host". So a host's pool has its own accounts, its own vault and its
   own service, knows of no other pool, and is managed from Olo Rex
-  Client in the Token Pool app's own window.
+  Client in the Token Manager app's own window.
   - *`olo-pool-host`*: the pool's own gateway and proxy with no
     desktop under it (the crate without its `desktop` feature: its key
     in a file beside its vault, both the account's alone, since a host
@@ -36715,7 +36715,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     desktop's pool from before asked of a host's (`carry`, `lend`,
     `give_back`, a keeper's `redeem`) is answered "not understood".
   - Pool socket v3 reserves `account_pool` revision 1 for Account Pool.
-    Armada stays at wire level 4. When a program cannot use Token Pool,
+    Armada stays at wire level 4. When a program cannot use Token Manager,
     `Status`, `View` and `Watch` include `account_pool` with `revision`,
     `held` (program to reason) and, for a fault, `problem` with the
     affected programs and a repair. A managed program runs on its own
@@ -36726,7 +36726,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     `account_pool_revision: 1` separately. An older peer omits it.
     Without either ownership marker Armada needs no answer from a
     pool to start an agent. Claude Code and Codex keep their Token
-    Pool switches, Antigravity signs in directly and Pi keeps its
+    Manager switches, Antigravity signs in directly and Pi keeps its
     endpoints. With a marker, only the pool host can confirm ownership.
     A scratch daemon uses the markers beside its explicitly named
     `OLO_ARMADA_POOL_SOCK`. A missing or incompatible answer holds
@@ -36753,7 +36753,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     build installed by hand cannot enforce these checks.
   - `pool.accounts` beside `pool.vault` uses the same key and sealing
     as the vault, with its own authenticated header (`OAPN`, format 1).
-    Each program has a mode, generation, parked Token Pool row IDs and,
+    Each program has a mode, generation, parked Token Manager row IDs and,
     during a change, an ID, target and phase. The optional `native`
     field holds the active account ID and a map of opaque account IDs
     to sign-ins. Neither `TABP` nor `TABL` changes. A host that has never
@@ -37082,7 +37082,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     `PoolStands`), asked as a Host window opens, at Check Again and
     after anything is done, never on a timer. **`install`** puts the
     program for the host's machine in `~/.local/share/olo/pool` (whole,
-    tried there, in one move; carried by the Token Pool's library,
+    tried there, in one move; carried by Token Manager's library,
     `olo_pool_ui::host_builds`, one for x86_64 and one for aarch64,
     `apps/pool/build.rs`, named for its build), makes it the account's
     own service (a systemd user unit, `olo-pool.service`, enabled, with
@@ -37098,7 +37098,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     the program's input, so a sign-in in a `Take` is on no command
     line and in no file on the way.
   - *The host's window in Rex* (`pool::open`, from the Host window's
-    Manage…: "Token Pool on build", one a host, brought forward when
+    Manage…: "Token Manager on build", one a host, brought forward when
     asked for again): `PoolWindow` over a pool of Rex's own that holds
     nothing but what the host says (`Shared::show(&View)`: no vault, no
     gateway), filled by a watch (`olo-pool-host watch` on an SSH
@@ -37117,7 +37117,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   - *Sync from Desktop…* (the Accounts tab's footer and the Accounts
     menu, in a host's window only; `apps/pool/src/sync.rs`,
     `SyncSheet`): a sheet lists this computer's pool's accounts
-    (asked over the desktop's socket: the Token Pool app must be
+    (asked over the desktop's socket: the Token Manager app must be
     running) against the host's, each with what a sync would do
     (`sync::Would`: "Not on build" and "Out of date on build" can be ticked;
     "On build", "Kept on nas" and "Signed out here" can't; one given
@@ -37132,7 +37132,7 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     the same sync made again sends them again, which a host that has
     them answers "already there". A sign-in is thus never two pools'
     at once, nor nobody's.
-  - *Rex's Host window* has a Token Pool row, after the Bridge
+  - *Rex's Host window* has a Token Manager row, after the Bridge
     (`host_panel::thing_stands`, `HostThing::Pool`): "Running · 3
     accounts", "Off", "Stopped" (Start), "Update available" (Update: a
     newer program came with this Olo, or the one there is from before
@@ -38017,7 +38017,7 @@ Copy, and the assistant, told both. Forecasts are kept by the place's
 coordinates, so a rename keeps its forecast.
 
 **The assistant** (`assistant.rs`): Preferences ▸ AI ▸ Weather's model
-(Astra 6 thinking at Medium by default, through the Token Pool). A
+(Astra 6 thinking at Medium by default, through Token Manager). A
 question goes on a worker with the place, its clock now, the person's
 units, how to weigh what decides a plan without assuming one (Ben,
 2026-11-15: "the prompts shouldn't assume that they should be general
@@ -39202,7 +39202,7 @@ while it is connected; none for this computer), four of the kit's
 connection goes through it), a bridge (Olo's bridge: on where
 something is granted to the host here), an
 open book (Olo's skill for agents: on where it is on the host), and a
-jar (the host's Token Pool: on while its service runs and is turned
+jar (the host's Token Manager: on while its service runs and is turned
 on; Ben, 2026-12-01: "a status icon in rex for token pool in the bottom
 right that shows when it's active and clicking it opens the rex host's
 token pool"; `Mark::Jar`, the app's own icon in lines: a solid lid
@@ -39223,7 +39223,7 @@ asked once as the host connects, after the rest, and kept in step by
 the Host window and the pool's own window while they are open; never
 polled. A click on a mark opens where it is looked after: the Host
 window (the helper, the bridge), the Account window (the skill), the
-host's Token Pool window (`WinMsg::PoolOpen`, `pool::open`), which also
+host's Token Manager window (`WinMsg::PoolOpen`, `pool::open`), which also
 asks the host again.
 
 **The skill, for each coding agent on the host** (Ben, 2026-12-01, of a
@@ -39306,8 +39306,8 @@ drawing, `HubState::host_stands` what it shows.
   and Olo's, and Remove All… its place; 20 points wider than before for
   the panel's inset): *Rex*, the host's Rex server (Running and its
   version; Manage… opens the Server window) and Olo's typing helper;
-  *Olo Integration*, the bridge with its desktop commands and the Token
-  Pool; *Files*, the host's folders kept in step here (`olo sync`, the
+  *Olo Integration*, the bridge with its desktop commands and Token
+  Manager; *Files*, the host's folders kept in step here (`olo sync`, the
   bridge's "Folders kept in step"), a list that fills the panel to its
   frame and scrolls there (`TabView::fill_page`) with the same inset
   on all four sides (measured from the scrollbar's left edge when
@@ -39523,7 +39523,7 @@ drawing, `HubState::host_stands` what it shows.
   host.manage:dev-box`;
   `OLO_REX_DEMO_MARKS=off` has none of the status bar's marks on, and
   `OLO_REX_DEMO_POOL=off`, `=stopped` or `=none` the demo host's Token
-  Pool turned off, stopped or not there, for the jar's states),
+  Manager turned off, stopped or not there, for the jar's states),
   and pictures for a review come from there or
   have the address at the window's head painted over (it holds the
   account's name).
@@ -40196,7 +40196,7 @@ the world": quinn, rustls with aws-lc, rcgen).
     ticks, so a pid used again isn't it), a session file held open (agy's
     conversation, a Codex without its daemon), Codex's daemon's open
     conversations in the pane's folder (its control socket's WebSocket,
-    `thread/loaded/list`, as the Token Pool asks it), a folder's sessions
+    `thread/loaded/list`, as Token Manager asks it), a folder's sessions
     written since the agent started, the command line (`--resume=ID`,
     `codex resume [FLAGS] ID`: only an id), else the newest (a guess).
     Where one pane has several candidates, or two panes one, each pane's
@@ -40261,7 +40261,7 @@ the world": quinn, rustls with aws-lc, rcgen).
   look says (`Facts`, read from the last JSON line: a shell's startup
   noise before it isn't an error), `excluded` (what never moves, from the
   home's root: the destination's keys, each host's own Olo, Rex and Token
-  Pool state, Rex's own binary in `~/.local/bin`, Claude Code's process
+  Manager state, Rex's own binary in `~/.local/bin`, Claude Code's process
   records, `.cache` unless asked), `refusals` (the same home; clocks
   apart; too little room for the home and, where asked, `/var/tmp`'s
   folders: one room where `/var/tmp` is on the home's filesystem there),
@@ -40303,8 +40303,8 @@ the world": quinn, rustls with aws-lc, rcgen).
   taken for a double-click's second press of what was there. Each step
   is done once: the move's journal in `~/.local/state/olo/rex/moves`
   says which are, so Rex closed mid-move shows it again at its start,
-  its source held (`held_hosts`: never connected to then). The Token
-  Pool's sign-ins go to the destination alone (`move-to-DEST`: a
+  its source held (`held_hosts`: never connected to then). Token
+  Manager's sign-ins go to the destination alone (`move-to-DEST`: a
   reservation for a day, released when that host has no pool); Rex's
   windows on the source show the destination's sessions after; the
   source is saved as moved (`RexHost::moved_to`, not connected at start).
@@ -40404,7 +40404,7 @@ to set them up").
   `~/.local/bin`), the three agents from their makers' installers
   (2.1.331, 0.172.0, 1.5.16), git installed with sudo and its identity
   set, the look after saying all of it done. The host's own Token
-  Pool, where there is one, points Claude Code and Codex at itself.
+  Manager, where there is one, points Claude Code and Codex at itself.
 - *The person's settings for their agents, carried*
   (`crates/rex/src/carry.rs`; Ben: "copy my local settings"): the
   window's "Agent settings" row. `carry::gather` reads from this
@@ -40428,7 +40428,7 @@ to set them up").
   1 MB isn't a setting; 2,000 files and 32 MB at most). Never a
   sign-in, history, sessions or a cache (none is on the list); in a
   settings file, never an entry of the environment whose name looks
-  like a key or a token, nor what this computer's Token Pool put
+  like a key or a token, nor what this computer's Token Manager put
   there, nor its hooks (each runs a program of this computer's: Olo
   Terminal's own were copied and named a program the host hasn't, Ben,
   2026-11-23, "maybe we should skip hooks"); in Codex's, not the
@@ -40459,7 +40459,7 @@ to set them up").
   and item in `RexSettings::carry_choices`: already-satisfied items stay
   out of pending changes, and desktop updates to a remembered `Copy` or
   `Merge` item apply without prompting again. Host-only keys, sections
-  and tables (such as Token Pool's `HTTPS_PROXY`, hooks, and Codex
+  and tables (such as Token Manager's `HTTPS_PROXY`, hooks, and Codex
   `[projects]`) are always preserved. Asked with the account
   (`RexHub::ask_account`), and again when a run ends. Agents:
   `host.ready:KEY:settings`, `host.carry:KEY`,
@@ -43351,7 +43351,7 @@ agents through the night, could not move to it.
   screen changed and the words have left its field; `delivered`), a
   check of a child that failed is not a child that recovered, and
   without `--enter` the answer says "typed into its field, not
-  submitted". The Token Pool's own two are read by its words: "There
+  submitted". Token Manager's own two are read by its words: "There
   are no … accounts in the pool to use" is `account` (it comes as a
   503), "Every … account in the pool is out of quota" is `rate_limit`
   (though it speaks of a "sign-in"); a status is the first said, in
@@ -44876,14 +44876,14 @@ touching it:
   first and ::1 only if IPv4 refuses the connection. Only host loopback
   ports from 1024 through 65535 are eligible. The bridges report their
   SSH and QUIC ports so the daemon can exclude them alongside the Token
-  Pool ports. Stopping or changing a forward closes its streams. Closing
+  Manager ports. Stopping or changing a forward closes its streams. Closing
   the app ends its listeners, and reconnecting restores its saved list.
 
 - **Wire protocol & cross-platform `op` helper (`crates/armada-proto`):**
   100% platform-neutral types, rich typed agent states, structured
   approval/question boxes, durable event inbox, daemon-owned jobs &
   counted resource slots, Tree Status Board, multi-user profiles &
-  presence, remote Host Token Pool types, remote Host Agent Screens
+  presence, remote Host Token Manager types, remote Host Agent Screens
   types, and `op_cli` (locating `op` across Olo Passwords and 1Password
   on Linux & macOS).
 - **PTY supervisor & isolation (`crates/armada-pty`):** Linux
@@ -44894,7 +44894,7 @@ touching it:
   process another thread started meanwhile that didn't close what it
   wasn't given, as each one the daemon starts does
   (`fds::cloexec_from`) and a test's need not, would keep it open, and
-  the agent's end go untold), per-agent Token Pool env
+  the agent's end go untold), per-agent Token Manager env
   stripping, `/proc` CPU%/RSS
   telemetry, `SIGURG` hot-upgrade FD handoff, strictly ordered FIFO
   input queue, and in-process `olo-rex-vt` `GhosttyTerminal` lossless
@@ -44908,7 +44908,7 @@ touching it:
   until `oa tree adopt --from-fork`), role-bound `oa watch` cursor with
   standing approval/question boxes first, `--allow-mode-change` guard,
   daemon-owned Job Runner with named exclusive locks + counted resource
-  slots + capacity-only retries, remote Token Pool management, and
+  slots + capacity-only retries, remote Token Manager, and
   remote Agent Screens (a person's password reference typed into a
   screen with `paste-secret`, and nowhere else).
 - **The database's writes (`crates/armada-core/src/db.rs`,
@@ -44979,7 +44979,7 @@ touching it:
   there can read the person's name, email and key fingerprint on its
   command line (`ArmadaConn::person_on_command_line`). A
   newer daemon with an older app takes the flags as before. The screens'
-  relay and the Token Pool's commands carry nothing of the person
+  relay and Token Manager's commands carry nothing of the person
   (`nothing_of_the_person_is_on_a_command_line_the_app_starts_on_a_host`);
   as another account in a machine, by QUIC and by SSH with each mode
   open, `ps` and every `/proc/*/cmdline` show none of it, and with
@@ -44993,7 +44993,7 @@ touching it:
   `register_embedded_icons`), standalone Light/Dark theme switcher
   (`theme::set_standalone_mode`), `View::save_state` in-place reload,
   responsive `SidePane` + width-driven tables (`ui-lint --tiles`),
-  remote Host Token Pool tab, and remote Host Agent Screens tab.
+  remote Host Token Manager tab, and remote Host Agent Screens tab.
   A release's files for it (`tools/release.sh`): the app as an AppImage
   (`Olo-Agent-Armada-x86_64.AppImage`), and the daemon and `oa` for
   hosts, static, for both machines (`olo-armadad-linux-{x86_64,aarch64}`,
@@ -45358,7 +45358,7 @@ it kept. An explicit `oa verb` or `oa agent add` can still set Max.
 On a host below level 4, the app hides the two levels. Update Armada
 on the host to use them or to set an effort with `oa assist`.
 
-The Token Pool routes `gpt-6.3-astra` through Codex. It reads the account
+Token Manager routes `gpt-6.3-astra` through Codex. It reads the account
 windows and any model windows by metered feature. A Responses request can
 wait between events for hours. Its HTTP client keeps the connection
 timeout and waits for data until completion or disconnect. TCP probes
@@ -47629,8 +47629,8 @@ carries them (`crates/armada-core/src/skills.rs`):
   in /work: this folder’s settings run …", and a notice to its people.
   The account's: told each project's people once for each Codex home
   (the one its agent's Codex reads, `conversations::Store::codex`: its
-  manifest's own `CODEX_HOME`, else the account's `~/.codex`, the Token
-  Pool or not), its hash kept in the state folder
+  manifest's own `CODEX_HOME`, else the account's `~/.codex`, Token
+  Manager or not), its hash kept in the state folder
   (`codex-account-brings/`, a file for each home and project, named by a
   hash of both), again when it changes.
 - **Codex's own review decides its commands** (Ben's decision 2): where
@@ -47757,7 +47757,7 @@ is proven, and asks a person where it isn't (`crates/armada-core/src/follow.rs`)
   service in the account's home, outside the run and what a case's stop
   ends, writes its handoff (`adopt.json`, `daemon.json`) there, and by
   the program's own words a background session may use the saved sign-in
-  rather than the Token Pool. Its fork's `SessionStart` comes from
+  rather than Token Manager. Its fork's `SessionStart` comes from
   another process than the one that said `SessionEnd`: asked, never
   followed (the daemon test has the case).
 - **What can't be proven is a person's to choose.** A `fork` without
@@ -48527,7 +48527,7 @@ test every road out of the app passes `transport::test_roads`: a
 daemon's socket must be in a test's own folder, a host over SSH or QUIC
 must be one the test started, and a command on this computer is
 answered by the test or not run at all. That last road is a local
-connection's `ArmadaConn::shell()`, which the Token Pool's probe, its
+connection's `ArmadaConn::shell()`, which Token Manager's probe, its
 install, its window and the Screens helper run through. A test that
 wants answers gives them by its host's socket,
 `test_roads::shell_answers(sock, |command| (succeeded, said))`. A test
@@ -48535,8 +48535,8 @@ that gave none fails where the app asked: `shell()` is `#[track_caller]`
 under test, so the panic names the file and line of the call, and
 nothing of the account's paths or the environment. Under test a local
 host's pool is the desktop's unless its test gave answers, so what a
-test shows of the Token Pool doesn't depend on the PATH of the computer
-it runs on, and Open Token Pool opens nothing (`test_roads::program`).
+test shows of Token Manager doesn't depend on the PATH of the computer
+it runs on, and Open Token Manager opens nothing (`test_roads::program`).
 (A window connecting to a made-up host on this computer ran the pool's
 probe through `/bin/sh` as the account wherever `olo-pool` wasn't on
 PATH, and the probe's first answer listed the host again under the
@@ -48558,8 +48558,8 @@ conversation. Repeat the options you want to keep. Without them the CLI
 defaults to Claude and the folder to `.`. Model, effort, parent, role,
 kind and account start unset. Tags, environment, denied tools and flags
 after `--` start empty. Full Permissions, Auto Approve, Keep It Going and
-account connectors start off. The Token Pool starts on except for
-Antigravity. If the Token Pool is off for an existing agent, only a
+account connectors start off. Token Manager starts on except for
+Antigravity. If Token Manager is off for an existing agent, only a
 person can turn it back on. Keep the existing agent's CLI. Changing
 harnesses needs a conversation handover. Kind defaults and the caller's
 limits still apply. Keep `--parent` for a child. Use `oa agent set` or
@@ -48580,23 +48580,23 @@ flags for options too (`-- --model x` set its model).
 
 - **`oa agent add`** (`cli::agent_add`, read by `options_given`): each
   `--tag`, `--env KEY=VALUE` and `--deny-tool NAME` is kept, in the
-  order given; `--token-pool on|off`; what follows `--` is its
-  harness's own flags, given after the daemon's. An option it doesn't
-  take is refused by name, as one given twice or with no value is, and
-  so is a `--cli` or `--effort` it doesn't know (a typo made a Claude
-  Code agent).
+  order given; `--token-manager on|off` (legacy `--token-pool` is still
+  accepted); what follows `--` is its harness's own flags, given after
+  the daemon's. An option it doesn't take is refused by name, as one
+  given twice or with no value is, and so is a `--cli` or `--effort` it
+  doesn't know (a typo made a Claude Code agent).
 - **A variable that is the daemon's to give each run** is no entry's
   (`harness::env_name_refused`, refused by name in `oa` and by the
   daemon in an agent's `AgentUpsert` and anyone's `AgentSetEntry`): its
   sockets and ids and its home (`OLO_ARMADA_*`, `SSH_AUTH_SOCK`,
   `XDG_RUNTIME_DIR`, `HOME`, set over whatever an entry says), its
   temporary folder (`temp::TEMP_VARS`) and containers' socket
-  (`CONTAINER_HOST`), and the Token Pool's (`OLO_POOL_*` and
+  (`CONTAINER_HOST`), and Token Manager's (`OLO_POOL_*` and
   `armada-pty`'s `TOKEN_POOL_ENV_VARS`: the providers' addresses,
-  proxies and certificate, given or taken away by `--token-pool`).
-  Named by an agent, the pool's address could take a child's provider
-  key where the agent said. A person's tree file may still name the
-  temporary folder or containers' socket, as `give_temp` and
+  proxies and certificate, given or taken away by `--token-manager`).
+  Named by an agent, Token Manager's address could take a child's
+  provider key where the agent said. A person's tree file may still name
+  the temporary folder or containers' socket, as `give_temp` and
   `give_containers` let it; a kind's environment is a person's too. The
   screens' folder and `ENABLE_CLAUDEAI_MCP_SERVERS` stay an entry's to
   name: the first yields to a manifest by design, and the second is
@@ -48843,8 +48843,8 @@ isn't done until it has run against the real one:
   removes run folders older than 3 days (`--days N`), only folders
   named as runs (`MMDD-HHMMSS`, `probe-…`) and never one a process still
   runs from. Nothing prunes by itself. It has no
-  Token Pool and asks none ("A daemon that isn't the account's own has
-  no Token Pool", below), and the tool calls neither `oa pool` nor `oa
+  Token Manager and asks none ("A daemon that isn't the account's own has
+  no Token Manager", below), and the tool calls neither `oa pool` nor `oa
   provider`. Where the slot can't be had (`oa slot exec` refused, or
   not had within its time), the run ends saying so in the slot's own
   words, never "the build failed": the command it runs marks that it
@@ -48862,7 +48862,7 @@ isn't done until it has run against the real one:
   state (`OLO_RESTORE`), where it would show the first project. The self-test fails a
   case that adds a lead and names the run's project, and a helper
   outside those that names it.
-- **Claude Code through the Token Pool, as the account's own goes**
+- **Claude Code through Token Manager, as the account's own goes**
   (Ben, 2026-12-08: "just have the live test go through the same
   proxy/settings as the user claude code (ie token pool)"; until then
   it went direct, on the account's own sign-in, and spent its weekly
@@ -48878,7 +48878,7 @@ isn't done until it has run against the real one:
   account's own install, which otherwise updates itself in the account's
   home as it starts (2026-12-09: 2.1.340 to 2.1.341,
   `~/.local/bin/claude` moved, by a case's own). The
-  run's first lines say which way it goes ("through the Token Pool", or
+  run's first lines say which way it goes ("through Token Manager", or
   "direct: this host's pool is off for it", where those settings name
   no proxy of the pool's: then it runs as before). The daemon's trace
   has `connect` too: a Claude Code case says in its record how many
@@ -49232,8 +49232,8 @@ in it is a fixture, a demo or a painted stand-in):
   the account's shell** (ARMADA-HOST-9 S-3, 2026-12-09). Set Up's and
   Deprovision's and all the others: the bridges (requests, the
   ordered line, keys, files, the job log, presence, folders,
-  notices), QUIC's bridge's start, Olo's screen helper and the Token
-  Pool's lines go one road over SSH (`transport::exec_line`, with
+  notices), QUIC's bridge's start, Olo's screen helper and Token
+  Manager's lines go one road over SSH (`transport::exec_line`, with
   `ssh_exec` on it), `by_sh`'s; before, an account that signs in to
   fish or tcsh reached no daemon at all ("fish: Missing end to
   balance this if statement"). Carrying a line changes which shell
@@ -49391,7 +49391,7 @@ in it is a fixture, a demo or a painted stand-in):
   lingering from the same files, not from logind. The receipt says
   where Set Up turned the agents' account's lingering on
   (`enabled_dedicated_linger`): a removal that keeps the account turns
-  it off again, unless Olo Rex's or the Token Pool's own services
+  it off again, unless Olo Rex's or Token Manager's own services
   (`rex.service`, `olo-pool.service`) run as that account, asked as the
   step runs (they would end with its last login; the login's lingering
   is kept where its probe finds Rex); a receipt from before has no such
@@ -49536,7 +49536,7 @@ in it is a fixture, a demo or a painted stand-in):
   `docs/designs/armada-machines.md`, headed not built, with what a real
   sandbox would want. passt maps **none of this computer's
   loopback** into the guest: QEMU's own user network made 10.0.2.2 this
-  computer's 127.0.0.1, where the Token Pool and every Armada daemon's
+  computer's 127.0.0.1, where Token Manager and every Armada daemon's
   QUIC port listen, and a guest is where what isn't trusted runs (an
   image pulled from anywhere). "None" isn't "nothing": the guest still
   asks this computer's resolver for DNS (at 169.254.0.53, which passt
@@ -49958,7 +49958,7 @@ in it is a fixture, a demo or a painted stand-in):
   agent makes gets no more than it has, its kind's template applied
   first (`access::narrow_to_maker`: full permissions
   only where it has them, each tool it is denied denied too, and no
-  brief named by path; Token Pool eligibility follows each agent's own
+  brief named by path; Token Manager eligibility follows each agent's own
   manifest and the host's provider setting, not its maker's); an agent's
   upsert makes only, or changes only what it may, so one made meanwhile
   is refused, not written over. (What this review left of the sandbox,
@@ -51820,11 +51820,11 @@ in it is a fixture, a demo or a painted stand-in):
     wherever a model is set, a tree, a manifest or here, and again as
     the agent starts; blank is none, the harness's own default, where
     it is set and as it is launched, so a kept manifest's empty one
-    never reaches the harness as `--model ""`) and the Token Pool. Never
+    never reaches the harness as `--model ""`) and Token Manager. Never
     restarted for them (`AgentSetAdvanced` never restarts): while it
     runs with other settings than it started with
     (`SessionLineage::started_with`), its view says `restart_pending`
-    and the pane says so. Using the Token Pool asks first, Cancel the
+    and the pane says so. Using Token Manager asks first, Cancel the
     default; it is a person's to turn on (an agent may turn it off, on
     an agent below it, never on itself). The box is the agent's own
     leave, changeable whether the host's pool serves its harness now or
@@ -51837,9 +51837,9 @@ in it is a fixture, a demo or a painted stand-in):
     runs there, Providers has its program sign in on its own, the pool
     serves no such program (Antigravity, Pi), or the box is off. They
     said the pool was used on a host where none ran (the lead's live
-    run, 2026-12-08). Use Token Pool's question says the same of the
+    run, 2026-12-08). Use Token Manager's question says the same of the
     next start. The audit names who changed
-    what, an agent too. `oa assist --message --model --token-pool` is
+    what, an agent too. `oa assist --message --model --token-manager` is
     the same request.
 - **Change Harness or Model…** is on an agent’s row menu and the Agent
   menu. The sheet asks the host for a preview before the person
@@ -52063,7 +52063,7 @@ in it is a fixture, a demo or a painted stand-in):
   ahead, each generation a column astern, siblings abreast; a working
   agent's ship has its sails set and a wake, a resting one its sails
   furled, an ended one is faded. The harbour is at the left: its land
-  has the vault (a strongbox), the Token Pool (a jar of coins) and the
+  has the vault (a strongbox), Token Manager (a jar of coins) and the
   jobs' crane (a crate on its hook while a job runs); terminals are
   launches and unassigned screens barges moored stern-to at its quay; an
   agent's screen is a barge in tow. What passes (a message, a job, a
@@ -52875,11 +52875,11 @@ in it is a fixture, a demo or a painted stand-in):
   start or `SIGURG` hot-upgrade, or `tools/dev/host-upgrade`), all six
   host pieces follow release `X` (exact `--tag X` via
   `olo_release::by_tag_or_version`, never falling back to `latest`):
-  daemon + `oa`, `olo-rex-link` helper, Token Pool (`olo-pool-host`),
+  daemon + `oa`, `olo-rex-link` helper, Token Manager (`olo-pool-host`),
   Agent Screens (`~/.local/share/olo/desktop`), Olo-marked skills
   (`~/.claude/skills` and `~/.agents/skills`, leaving user-authored
   skills untouched), and host wiring.
-  - **Safe Token Pool handover (`apps/pool/src/remote.rs`,
+  - **Safe Token Manager handover (`apps/pool/src/remote.rs`,
     `crates/pool/src/host.rs`, `tools/dev/host-upgrade`).** While
     `olo-pool-host` runs (`own=1`), upgrading sends `{"do":"upgrade"}`
     for in-place socket handover so running agent requests finish
@@ -52913,7 +52913,7 @@ in it is a fixture, a demo or a painted stand-in):
     whenever any installed piece lags this app's release `X`, naming
     each behind piece `from → to` with human release names
     (`v2026.12.10.3`), never raw hashes, and routing to Set Up Again…
-    (when Daemon, Helper, or Token Pool need updating) or directly to
+    (when Daemon, Helper, or Token Manager need updating) or directly to
     Agent Screens (when only Agent Screens lag the host's daemon, or
     **View Screens** when held by running screens).
     On a short tile the bar reserves the dot and the whole action
@@ -53096,8 +53096,8 @@ in it is a fixture, a demo or a painted stand-in):
   stays while they do (showing the tab clears nothing), and the tab says
   each in words, its row selected first when the tab is shown and the
   selected fault's sentence under its table, naming the control that is
-  there (the desktop's "Open Token Pool", a host's "Manage Token
-  Pool…"); the count's words are true of each fault by its kind ("1 not
+  there (the desktop's "Open Token Manager", a host's "Open Token
+  Manager…"); the count's words are true of each fault by its kind ("1 not
   installed · 1 can’t sign in", never a fault counted as another's);
   **a slate count is of what the person hasn't seen
   yet**, and goes when the tab is shown. Never both on one tab without
@@ -53107,14 +53107,14 @@ in it is a fixture, a demo or a painted stand-in):
   tab's amber count is of agents that need the person (an approval, a
   question, a sign-in); Status's, of the decisions that wait on them
   (Decisions for Owner), each standing until it is decided. The Providers tab's is of programs an agent of
-  the tree runs that aren't signed in, programs set to the Token Pool
+  the tree runs that aren't signed in, programs set to Token Manager
   where it has no account of their kind turned on, and the pool's
   accounts that are signed out, or out of quota with no other healthy
   one of their kind to serve in their place. A program installed that
   no agent runs and nobody signed in is "Not signed in", plainly; an
   account low on quota still serves, and its row shows it in amber
   (Ben's "(1)" was one with 15 % left).
-- **Token Pool in `oa status`.** The CLI sets `caller.include_token_pool` on
+- **Token Manager in `oa status`.** The CLI sets `caller.include_token_pool` on
   `DaemonStatus` to ask for the pool's current switches. Other status
   requests, including connection checks, skip this probe. The daemon
   reads one `view` from the same pool it asks at launch. Agents can read
@@ -53123,7 +53123,7 @@ in it is a fixture, a demo or a painted stand-in):
   accounts and usage with `oa pool status`. The installer tracks the
   separate `olo-pool-host` binary in `host_pieces.pool`. A desktop can
   serve both clients without that binary.
-- **A daemon that isn't the account's own has no Token Pool**
+- **A daemon that isn't the account's own has no Token Manager**
   (`pool::PoolAt`, found at its start by `PoolAt::for_daemon`). Only a
   daemon whose state folder is the account's default
   (`~/.local/state/olo-armada`, compared as real paths: a link to it, a
@@ -53135,7 +53135,7 @@ in it is a fixture, a demo or a painted stand-in):
   `pool_error` in words, its Providers say no program goes through the
   pool, and an agent the pool is allowed for starts all the same,
   given none of the pool's settings the daemon has, its start saying
-  "no Token Pool for this daemon". (Before, every daemon of the account
+  "no Token Manager for this daemon". (Before, every daemon of the account
   asked the account's pool, a test's and a live run's among them, and
   its people's requests could change it.) `OLO_ARMADA_POOL_SOCK` names
   a pool for a daemon (a test's own). A manifest's own variables are
@@ -53143,7 +53143,7 @@ in it is a fixture, a demo or a painted stand-in):
   settings that way, not by its daemon. The engine of a test
   (`ArmadaEngine::open_in`) has none.
 - **Vault, Providers** (`vault_tab.rs`, `providers.rs`): kit tables; the
-  host's Token Pool is installed, managed and signed in to from the app
+  host's Token Manager is installed, managed and signed in to from the app
   (`olo_pool_ui::remote`, shared with Rex). **A project's Vault is every
   agent's of it** (Ben, 2026-12-08: "the vault is just what is shared
   with agents (any agent)"): any agent of the project lists it, reads

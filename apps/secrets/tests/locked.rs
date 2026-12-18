@@ -174,7 +174,7 @@ fn locked_is_said_and_unlocked_and_moved_from_gnome_natively() {
     let mut olo: Child = olo_secrets(&dir, &bus, &[], &[]).spawn().unwrap();
     let (id, description) = shown.recv_timeout(Duration::from_secs(15)).expect("the password asked for");
     assert!(description.contains("GNOME Keyring"), "{description}");
-    // Asked to unlock as that prompt shows (an import of Token Pool's, as
+    // Asked to unlock as that prompt shows (an import of Token Manager's, as
     // the person asked): it takes that prompt's answer, Not Now, and no
     // second prompt follows (Astra's review, 2026-11-28).
     let (meanwhile_tx, meanwhile) = mpsc::channel();

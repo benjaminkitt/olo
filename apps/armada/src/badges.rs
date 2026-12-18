@@ -7,7 +7,7 @@
 //! one tab. Every badge's tip says what it counts, and agents read that as the tab's value.
 //!
 //! Providers: a program counts when an agent of the tree is set to run it and it can't
-//! sign in, or when it is set to sign in with the Token Pool and the pool has no account
+//! sign in, or when it is set to sign in with Token Manager and the pool has no account
 //! of its kind (a way chosen that can't work); a program just installed that nobody signed
 //! in and no agent runs is "Not signed in", plainly, and no fault. A pool account counts
 //! when it is signed out, or out of quota with no other account of its kind to serve in
@@ -24,7 +24,7 @@ use super::*;
 #[derive(Clone, Debug, PartialEq)]
 pub enum FaultOf {
     Program(CliKind),
-    /// A Token Pool account, by its id.
+    /// A Token Manager account, by its id.
     Account(String),
 }
 
@@ -35,7 +35,7 @@ pub enum FaultKind {
     NotInstalled,
     /// A program an agent uses has no way to sign in.
     CantSignIn,
-    /// A Token Pool account can't serve, and none of its kind can in its place.
+    /// A Token Manager account can't serve, and none of its kind can in its place.
     CantServe,
     /// A managed program needs the operator to repair a fault.
     AccountPool,
@@ -63,8 +63,8 @@ pub(crate) fn pool_provider(cli: CliKind) -> Option<(&'static str, &'static str)
 }
 
 /// What the Providers tab counts, in its order: the programs, then the pool's accounts.
-/// `pool_button` is the pool's button as the tab names it ("Open Token Pool" for the
-/// desktop's own, "Manage Token Pool…" for a host's): the sentences name what is there.
+/// `pool_button` is the pool's button as the tab names it ("Open Token Manager" for the
+/// desktop's own, "Open Token Manager…" for a host's): the sentences name what is there.
 fn provider_faults(providers: &[ProviderConfigInfo], agents: &[AgentView], pool: &PoolStatus, pool_button: &'static str, managed: impl Fn(CliKind) -> bool) -> Vec<Fault> {
     // (Named as the button says it, in the person's language.)
     let pool_button = olo_kit::words::tr(pool_button);
@@ -106,9 +106,9 @@ fn provider_faults(providers: &[ProviderConfigInfo], agents: &[AgentView], pool:
             && !serving(provider)
         {
             let said = if pool.accounts.iter().any(|a| a.provider == provider) {
-                olo_kit::tr!("{} signs in with the Token Pool, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.", name, kind, pool_button)
+                olo_kit::tr!("{} signs in with Token Manager, whose {} accounts are all paused: turn one on ({}) or choose Its own sign-in.", name, kind, pool_button)
             } else {
-                olo_kit::tr!("{} signs in with the Token Pool, which has no {} account: add one ({}) or choose Its own sign-in.", name, kind, pool_button)
+                olo_kit::tr!("{} signs in with Token Manager, which has no {} account: add one ({}) or choose Its own sign-in.", name, kind, pool_button)
             };
             faults.push(program_fault(program.cli, FaultKind::CantSignIn, said));
             continue;
@@ -123,8 +123,8 @@ fn provider_faults(providers: &[ProviderConfigInfo], agents: &[AgentView], pool:
     for account in pool.accounts.iter().filter(|a| a.enabled) {
         let others_serve = || pool.accounts.iter().any(|b| b.id != account.id && b.enabled && b.provider == account.provider && b.status == "healthy");
         let said = match account.status.as_str() {
-            "signed out" => olo_kit::tr!("{} is signed out of the Token Pool: sign in to it again ({}).", account.label, pool_button),
-            "limited" if !others_serve() => olo_kit::tr!("{} is out of quota, and the Token Pool has no other account of its kind to serve with: add one ({}).", account.label, pool_button),
+            "signed out" => olo_kit::tr!("{} is signed out of Token Manager: sign in to it again ({}).", account.label, pool_button),
+            "limited" if !others_serve() => olo_kit::tr!("{} is out of quota, and Token Manager has no other account of its kind to serve with: add one ({}).", account.label, pool_button),
             _ => continue,
         };
         faults.push(Fault { of: FaultOf::Account(account.id.clone()), kind: FaultKind::CantServe, said });
@@ -158,7 +158,7 @@ pub fn faults_counted(faults: &[Fault], programs: bool) -> Option<String> {
         parts.push(olo_kit::words::count(managed, "1 Account Pool fault", "{n} Account Pool faults"));
     }
     if unserved > 0 && !programs {
-        parts.push(olo_kit::words::count(unserved, "1 Token Pool account can’t serve", "{n} Token Pool accounts can’t serve"));
+        parts.push(olo_kit::words::count(unserved, "1 Token Manager account can’t serve", "{n} Token Manager accounts can’t serve"));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
@@ -342,7 +342,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "id": "a1", "provider": "claude", "label": "Work", "enabled": true, "priority": 0, "status": "healthy", "quota_remaining_pct": 20.0 })).unwrap(),
         );
         let codex = program(CliKind::Codex, false, false);
-        let open = "Open Token Pool";
+        let open = "Open Token Manager";
         let quiet = provider_faults(&[claude.clone(), codex.clone()], &[agent("lead", CliKind::Claude)], &pool, open, |_| false);
         assert!(quiet.is_empty(), "installed, unused, not signed in; a low quota: {quiet:?}");
 
@@ -370,13 +370,13 @@ mod tests {
         );
 
         // Count the missing Pi installation separately from Codex's missing sign-in.
-        let both = provider_faults(&[claude, codex, pi], &[agent("b-copy", CliKind::Pi), agent("b-1", CliKind::Codex), agent("b-2", CliKind::Codex)], &pool, "Manage Token Pool…", |_| false);
+        let both = provider_faults(&[claude, codex, pi], &[agent("b-copy", CliKind::Pi), agent("b-1", CliKind::Codex), agent("b-2", CliKind::Codex)], &pool, "Open Token Manager…", |_| false);
         assert_eq!(faults_counted(&both, true).as_deref(), Some("1 not installed · 1 can’t sign in"));
         assert_eq!(providers_tip(&both).map(|tip| tip.to_string()).as_deref(), Some("1 program isn’t installed · 1 program can’t sign in"));
         assert!(both[1].said.contains("it’s used by b-1 and 1 more:"), "{}", both[1].said);
         // And a pool account's names the pool's button as the tab shows it.
         pool.accounts.push(serde_json::from_value(serde_json::json!({ "id": "a2", "provider": "codex", "label": "Home", "enabled": true, "priority": 0, "status": "signed out" })).unwrap());
-        let out = provider_faults(&[], &[], &pool, "Manage Token Pool…", |_| false);
-        assert_eq!(out.iter().map(|f| f.said.as_str()).collect::<Vec<_>>(), vec!["Home is signed out of the Token Pool: sign in to it again (Manage Token Pool…)."]);
+        let out = provider_faults(&[], &[], &pool, "Open Token Manager…", |_| false);
+        assert_eq!(out.iter().map(|f| f.said.as_str()).collect::<Vec<_>>(), vec!["Home is signed out of Token Manager: sign in to it again (Open Token Manager…)."]);
     }
 }

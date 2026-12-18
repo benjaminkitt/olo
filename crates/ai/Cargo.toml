@@ -1,6 +1,6 @@
 [package]
 name = "olo-ai"
-description = "How Olo's AI features reach Claude: through the Token Pool, or with the API key saved in Preferences"
+description = "How Olo's AI features reach Claude: through Token Manager, or with the API key saved in Preferences"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

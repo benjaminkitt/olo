@@ -50,7 +50,7 @@ summary, and wait for the next.
   $T stop qa-HASH
   ```
   It is a world of its own: its own home, Rex server, agents folder and
-  Token Pool port. **Inside it you may press anything** (send, delete,
+  Token Manager port. **Inside it you may press anything** (send, delete,
   sign out, reset), make files anywhere in its home, change any setting.
   Nothing outside it is yours.
 - **Your folder:** `/var/tmp/olo-pair/qa/`: notes, pictures, findings,
@@ -68,7 +68,7 @@ summary, and wait for the next.
    any repository, no git that writes, no `jato` or `cargo`, no Agent
    Screen, no `olo run`/`open`/`send` (the person's desktop), no agent
    started or messaged, no `sudo`, nothing killed that you didn't start.
-   This host's live services (its Rex server and agents, the Token Pool
+   This host's live services (its Rex server and agents, Token Manager
    at 127.0.0.1:17891/17892) are never yours: the session has its own.
 2. **Never type a real password, key or secret** (a made-up one, in the
    session, is fine), and keep no picture of a real one.

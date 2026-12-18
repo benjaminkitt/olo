@@ -5,7 +5,7 @@
 //! taking a non-read-only action").
 //!
 //! A question goes to Preferences ▸ AI's Mail model (`AiSettings::mail`,
-//! through the Token Pool) on a worker, with the day and hour it is, the
+//! through Token Manager) on a worker, with the day and hour it is, the
 //! accounts, the place shown, the conversations kept (the newest
 //! [`MOST`], one a line: [`listing`]) and the words of the one open. A
 //! follow-up carries the conversation before it. The answer is JSON:

@@ -214,7 +214,7 @@ class ReadmeChangelogTests(unittest.TestCase):
             before_bytes = (root / "README.md").read_bytes()
             notes = root / "NOTES.md"
             notes.write_text(
-                "This hotfix repairs Token Pool account eligibility for child agents.\n\n"
+                "This hotfix repairs Token Manager account eligibility for child agents.\n\n"
                 "## Since v2026.12.14\n\n"
                 "- Fixed child eligibility.\n",
                 encoding="utf-8",

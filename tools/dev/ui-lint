@@ -40,7 +40,7 @@ lint finds by its words (Armada's Can't Reach page and its status line's
 "Connecting…") it looks up in that catalog, as the app does.
 --check-words reports visible English with a catalog match and words
 the catalog did not supply. English with a match is an error in Display,
-Power, GPUs, Weather, OS Updates, Doctor and Token Pool, and on Armada's
+Power, GPUs, Weather, OS Updates, Doctor and Token Manager, and on Armada's
 Agent, Activity and Screens pages. The words run has its own cache entry.
 
 Every app at once, each in a headless session of its own (a copy of the
@@ -167,8 +167,8 @@ def apps(home):
         # for the pool besides: until 2026-11-26 it would have tried the
         # real ones, which is why it wasn't linted. And as Olo Rex Client
         # shows a host's: its words of the host, its Sync from Desktop….)
-        ("Token Pool", ["olo-pool"], {"OLO_POOL_DEMO": "1"}, False),
-        ("Token Pool on a host", ["olo-pool"], {"OLO_POOL_DEMO": "moved", "OLO_POOL_DEMO_HOST": "build"}, False),
+        ("Token Manager", ["olo-pool"], {"OLO_POOL_DEMO": "1"}, False),
+        ("Token Manager on a host", ["olo-pool"], {"OLO_POOL_DEMO": "moved", "OLO_POOL_DEMO_HOST": "build"}, False),
         # (Made-up results: nothing is connected to.)
         ("Speed Test", ["olo-speedtest"], {"OLO_SPEEDTEST_DEMO": "1"}, False),
         ("Logs", ["olo-logs"], {}, False),
@@ -2196,7 +2196,7 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
             word_lines.append(f"{app}{where}: words check found {count} English and {len(checked_words) - count} without a lookup")
             # A review candidate without a catalog match can be data such as a place name.
             strict_window = app in {"prefs:display", "prefs:power", "prefs:gpus", "Weather", "OS Updates",
-                                    "Doctor", "Token Pool", "Token Pool on a host"}
+                                    "Doctor", "Token Manager", "Token Manager on a host"}
             armada_tabs = {
                 "Armada": ("Agent", "Activity"),
                 "Armada's Activity": ("Activity",),
@@ -3277,24 +3277,24 @@ def looks_self_test(scratch, missing):
     run = ("3024x1964", (1.0,))
     rex = "Olo Rex Client Preferences"
     programs = {"prefs:rex:host:carry": "olo-preferences", "prefs:rex:host:files": "olo-preferences",
-                "Token Pool": "olo-pool", "Token Pool on a host": "olo-pool", "Pool's Sheet": "olo-pool"}
+                "Token Manager": "olo-pool", "Token Manager on a host": "olo-pool", "Pool's Sheet": "olo-pool"}
     job = lambda e: ((e, [programs[e]], {}, False), run)
     each = ["light 1×", "dark 1×"]
     records = {("prefs:rex:host:carry", run): {"looked": [], "missed": [[rex, "Files", "covered", "own", each]]},
                ("prefs:rex:host:files", run): {"looked": [[rex, "Files", at] for at in each], "missed": []},
-               ("Token Pool", run): {"looked": [["Token Pool", "Settings", at] for at in each], "missed": []},
-               ("Token Pool on a host", run): {"looked": [], "missed": [["Token Pool", "Settings", "covered", "own", each]]},
-               ("Pool's Sheet", run): {"looked": [], "missed": [["Token Pool", "Settings", "covered", "own", each], ["Token Pool", "Usage", "not reached", None, each]]}}
+               ("Token Manager", run): {"looked": [["Token Manager", "Settings", at] for at in each], "missed": []},
+               ("Token Manager on a host", run): {"looked": [], "missed": [["Token Manager", "Settings", "covered", "own", each]]},
+               ("Pool's Sheet", run): {"looked": [], "missed": [["Token Manager", "Settings", "covered", "own", each], ["Token Manager", "Usage", "not reached", None, each]]}}
     family = judged([job("prefs:rex:host:carry"), job("prefs:rex:host:files")], records, programs, lambda r: "")
     alone = judged([job("prefs:rex:host:carry")], records, programs, lambda r: "")
-    pool = judged([job("Token Pool"), job("Token Pool on a host"), job("Pool's Sheet")], records, programs, lambda r: "")
+    pool = judged([job("Token Manager"), job("Token Manager on a host"), job("Pool's Sheet")], records, programs, lambda r: "")
     checks.append((f"whose entry is whose app, by its program: a family {family}; one of it alone {alone}; names with and without \"'s \" {pool}",
                    family == (["prefs:rex:host:carry: by design, not counted: its own window was over Olo Rex Client Preferences ▸ Files in each look: prefs:rex:host:files looked at it there"], 0, 0)
                    and alone == (["olo-preferences: each tab looked at by one entry or another: not applied, as 1 of its 2 entries were run", "prefs:rex:host:carry:",
                                   "  - not looked at: Olo Rex Client Preferences ▸ Files: its own window over it, and the entry that looks there wasn't run (light 1×, dark 1×)"], 0, 1)
-                   and pool == (["olo-pool: error: nobody looked at Token Pool ▸ Usage in each look",
-                                 "Pool's Sheet: by design, not counted: its own window was over Token Pool ▸ Settings in each look: Token Pool looked at it there",
-                                 "Token Pool on a host: by design, not counted: its own window was over Token Pool ▸ Settings in each look: Token Pool looked at it there"], 1, 0)))
+                   and pool == (["olo-pool: error: nobody looked at Token Manager ▸ Usage in each look",
+                                 "Pool's Sheet: by design, not counted: its own window was over Token Manager ▸ Settings in each look: Token Manager looked at it there",
+                                 "Token Manager on a host: by design, not counted: its own window was over Token Manager ▸ Settings in each look: Token Manager looked at it there"], 1, 0)))
     # (--layouts: those of the tiled layouts alone, and with --tiles alone.)
     refused = [subprocess.run([sys.executable, os.path.abspath(__file__), *args], capture_output=True, text=True, timeout=60) for args in (["--layouts", "a quarter"], ["--tiles", "--layouts", "a sixth"])]
     checks.append((f"--layouts refused without --tiles and for a layout it hasn't: {[(r.returncode, r.stderr.strip()[-90:]) for r in refused]}",

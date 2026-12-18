@@ -170,7 +170,7 @@ pub fn olo_builtin_layers() -> Vec<ProtectedLayer> {
         },
         ProtectedLayer {
             name: "Vaults, Backups & Releases".into(),
-            detail: "256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Pool, Preferences, and DiskBackup; SHA-512 release checksums.".into(),
+            detail: "256-bit XChaCha20-Poly1305 + Argon2id across Passwords, Secrets, Token Manager, Preferences, and DiskBackup; SHA-512 release checksums.".into(),
         },
     ]
 }

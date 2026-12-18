@@ -171,7 +171,7 @@ pub fn about(program: &str) -> (&str, &'static str) {
         "olo-polkit-agent" => ("Authentication", "Asks for your password when a program needs more rights."),
         "olo-notifications" => ("Notifications", "Shows notifications and keeps them for later."),
         "olo-portal" => ("Portal", "Open and save panels, and screen sharing, for other apps."),
-        "olo-pool" => ("Token Pool", "Shares the coding agents’ accounts between them."),
+        "olo-pool" => ("Token Manager", "Shares the coding agents’ accounts between them."),
         "olo-supervisor" => ("Supervisor", "Keeps background work from slowing what you use."),
         "olo-doctor" => ("Doctor", "Tells of problems it finds, at login and as they happen."),
         "olo-airpods" => ("AirPods", "Your AirPods’ battery, modes and ear detection."),

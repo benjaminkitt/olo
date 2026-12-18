@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-17
 
+### Token Pool is now Token Manager
+
+*22:39* — The app, its service, its Preferences pane and its Deskbar widget are named Token Manager, and its first menu is Tokens. Notifications sent under the old name are listed under the new one.
+
+![Token Pool is now Token Manager](2026-12-17/223941-token-pool-is-now-token-manager.png)
+
 ### Browser says when a site’s change isn’t saved
 
 *22:00* — Darken This Site waited without end when Preferences or another copy of Browser had stopped with the site list locked, and Quit never finished. The change now gives up after a quarter of a second. The page stays as it was and this alert says so. Preferences shows a matching alert when it can’t remove a site.

@@ -141,7 +141,7 @@ impl Control {
         stream.set_write_timeout(Some(PATIENCE))?;
         let (ws, _) = tungstenite::client::client("ws://localhost/", stream).map_err(|e| io::Error::other(format!("Codex's daemon: {e}")))?;
         let mut c = Control { ws, next: 1 };
-        let info = json!({"clientInfo": {"name": "olo-pool", "title": "Olo Token Pool", "version": env!("CARGO_PKG_VERSION")}});
+        let info = json!({"clientInfo": {"name": "olo-pool", "title": "Olo Token Manager", "version": env!("CARGO_PKG_VERSION")}});
         c.call("initialize", info)?;
         c.send(json!({"method": "initialized"}))?;
         Ok(c)
@@ -318,7 +318,7 @@ static EVACUATE_FAILED: Mutex<Option<(i32, u64)>> = Mutex::new(None);
 /// `olo-pool.service` on a Rex host) and Codex's app-server daemon shares
 /// that cgroup, move the daemon and its live descendants into a transient
 /// user scope of their own (`OOMPolicy=continue`). Stopping, restarting, or
-/// OOM-killing the Token Pool unit then never takes down Codex's daemon.
+/// OOM-killing Token Manager unit then never takes down Codex's daemon.
 pub fn evacuate_from_service_cgroup() {
     let Some(mine) = cgroup_of(std::process::id() as i32).filter(|c| c.ends_with(".service")) else {
         return;
@@ -437,11 +437,11 @@ pub fn keep_following(every: Duration) {
         loop {
             match follow() {
                 Ok(Followed::Restarted(pid)) => {
-                    tracing::info!("pool: restarted Codex’s daemon ({pid}), which started before its settings for the pool");
+                    tracing::info!("pool: restarted Codex’s daemon ({pid}), which started before its settings for Token Manager");
                     said = false;
                 }
                 Err(e) if !said => {
-                    tracing::warn!("pool: Codex’s daemon started before its settings for the pool, and couldn’t be restarted: {e}");
+                    tracing::warn!("pool: Codex’s daemon started before its settings for Token Manager, and couldn’t be restarted: {e}");
                     said = true;
                 }
                 Ok(Followed::Current) => said = false,

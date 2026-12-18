@@ -351,7 +351,7 @@ pub fn error_cause(text: &str) -> (&'static str, Option<u16>) {
     // Whose fault by its words first, where they say: a pool with no
     // account signed in answers 503 "add an account", and a credit that
     // has run out comes as a 400.
-    // (The Token Pool's own two, by its words: every account out of
+    // (Token Manager's own two, by its words: every account out of
     // quota is a wait, though its message speaks of a "sign-in"; none
     // to use is the account's, though it comes as a 503.)
     let kind = if has(&["out of quota"]) {

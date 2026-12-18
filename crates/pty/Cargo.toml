@@ -1,6 +1,6 @@
 [package]
 name = "olo-pty"
-description = "A pseudo-terminal opened in one step, both its ends close-on-exec from the moment they exist: Armada's agents, the Token Pool's captures, Terminal's shells"
+description = "A pseudo-terminal opened in one step, both its ends close-on-exec from the moment they exist: Armada's agents, Token Manager's captures, Terminal's shells"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -805,7 +805,7 @@ struct Deskbar {
     live: widgets::Live,
     /// What apps give it to show (`glances`).
     glances: glances::Glances,
-    /// Token Pool widgets' notifications (made as the first is shown),
+    /// Token Manager widgets' notifications (made as the first is shown),
     /// one a widget's measure, each updated in place.
     pool_notes: Option<(olo_kit::notify::Notifier, HashMap<String, olo_kit::notify::NoteId>)>,
     /// A captive portal said in a notification: the notifier, the portal
@@ -2507,13 +2507,16 @@ impl Deskbar {
         }
     }
 
-    /// A Token Pool widget's quota ran out on every account, or came
-    /// back: said in a notification (as Token Pool's, opening it when
+    /// A Token Manager widget's quota ran out on every account, or came
+    /// back: said in a notification (as Token Manager's, opening it when
     /// clicked), the one before for that quota replaced.
     fn tell_pool(&mut self, news: &widgets::PoolNews) {
         use olo_kit::notify::{Note, NoteEvent, NoteKind, Notifier};
         let (notes, ids) = self.pool_notes.get_or_insert_with(|| {
-            let notes = Notifier::with_events("Token Pool", "olo-pool", |e| {
+            // (Sent under the name the app had before: Notifications files a
+            // note, and keeps what a person chose for its app, by this name,
+            // and shows it as Token Manager.)
+            let notes = Notifier::with_events(olo_protocol::notifications::TOKEN_MANAGER_SENDER, "olo-pool", |e| {
                 if let NoteEvent::Action { key, .. } = e
                     && (key == "default" || key == "open")
                 {
@@ -2523,7 +2526,7 @@ impl Deskbar {
             (notes, HashMap::new())
         });
         let (summary, body) = news.said();
-        let note = Note::new(summary).body(body).icon("token-pool").kind(if news.out { NoteKind::Important } else { NoteKind::Information }).action("open", "Open Token Pool");
+        let note = Note::new(summary).body(body).icon("token-pool").kind(if news.out { NoteKind::Important } else { NoteKind::Information }).action("open", "Open Token Manager");
         let key = serde_json::to_string(&news.measure).unwrap_or_default();
         let id = notes.show(ids.get(&key).copied(), note);
         ids.insert(key, id);
@@ -5627,7 +5630,7 @@ impl Deskbar {
     }
 
     /// What a widget does under the pointer: a click opens Activity
-    /// Monitor (a Token Pool widget's, Token Pool); the other button, a
+    /// Monitor (a Token Manager widget's, Token Manager); the other button, a
     /// menu with it and Deskbar's preferences.
     #[allow(clippy::too_many_arguments)]
     fn widget_hit(
@@ -5650,7 +5653,7 @@ impl Deskbar {
             (Some(InboxMenuInfo { top_id: Some(id), .. }), _) => (format!("run:olo-notifications --invoke {id}"), "Open Item"),
             (Some(_), _) => ("run:olo-notifications --history".to_owned(), "Open Notifications"),
             (_, Some((opens, name))) => (opens, name),
-            (_, None) if pool => ("run:olo-pool".to_owned(), "Token Pool"),
+            (_, None) if pool => ("run:olo-pool".to_owned(), "Token Manager"),
             (_, None) => ("run:olo-activity".to_owned(), "Activity Monitor"),
         };
         // (An inbox's cards turn with the wheel: a notch, a card.)

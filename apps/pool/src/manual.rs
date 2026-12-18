@@ -4,7 +4,7 @@
 //! doesn't open the browser but instead provides the url and then lets me
 //! enter the auth token/code").
 //!
-//! Shared by both this computer's Token Pool (`olo-pool`) and Olo Rex
+//! Shared by both this computer's Token Manager (`olo-pool`) and Olo Rex
 //! Client's window of a host's pool: `ManualFlow` generates the OAuth PKCE
 //! sign-in URL without launching a browser or binding a local port, and once
 //! the person pastes back the authorization code (including Claude's
@@ -238,8 +238,8 @@ impl View for ManualSignInSheet {
         let url_row = div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).child(url_box).child(copy_btn);
 
         let where_note = match &self.host {
-            Some(host) => olo_kit::tr!("This sign-in is {}’s Token Pool’s own and won’t disturb your other sessions.", host).to_string(),
-            None => olo_kit::words::tr("This sign-in is Token Pool’s own and won’t disturb your other sessions.").to_string(),
+            Some(host) => olo_kit::tr!("This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.", host).to_string(),
+            None => olo_kit::words::tr("This sign-in belongs to Token Manager and won’t disturb your other sessions.").to_string(),
         };
 
         let mut frame = AlertFrame::new("token-pool")

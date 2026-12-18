@@ -80,7 +80,7 @@ fn clean_command(program: &str, cwd: &Path) -> Command {
         }
     }
     // A proxy named in the asking shell is the asking agent's own way out
-    // (where Olo's Token Pool is in use, Claude Code's: its requests go
+    // (where Olo's Token Manager is in use, Claude Code's: its requests go
     // through the pool, with the pool's certificate in
     // `NODE_EXTRA_CA_CERTS`). Another harness sent through it doesn't get
     // there: Codex, run from a Claude Code session, ended "workspace

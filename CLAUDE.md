@@ -265,8 +265,8 @@ are universal and non-negotiable:
   twice where it is unsure, what changes app_server's frame, drawing or
   input path or anything run per frame, per event or at rest; a
   protocol or format another program or an older build reads; threads,
-  locks, async tasks or anything that waits; the agents service, the
-  Token Pool, Passwords, the keyring or anything holding a secret; a
+  locks, async tasks or anything that waits; the agents service,
+  Token Manager, Passwords, the keyring or anything holding a secret; a
   sandbox; and what runs as root, udev rules, the installer or
   upgrades.
   A finding is a claim until reproduced: what is real goes back to the
@@ -296,7 +296,7 @@ are universal and non-negotiable:
   to the live service: tests and pictures have a Rex server and an
   agents folder of their own (every `tsession` is given both), and a
   dialog in a script is put away by its Cancel, never by a key whose
-  meaning you haven't read. The same of the host's Token Pool
+  meaning you haven't read. The same of the host's Token Manager
   (`olo-pool-host`, 127.0.0.1:17891 and 17892, which their requests and
   yours go through): every `tsession` has port 0 for it, and
   `olo-pool`'s demo listens on ports of its own. The service here is replaced only by a
@@ -985,7 +985,7 @@ are universal and non-negotiable:
     person's desktop or session (`olo run`, `olo open`, their screens,
     reloading or upgrading it: the lead does that part of a bug and
     gives the builder what it found); this host's live agents service
-    and Token Pool and their units; starting, stopping or messaging
+    and Token Manager and their units; starting, stopping or messaging
     agents. **It asks the lead first** before deleting what cannot be
     put back, making anything public, or `sudo`. Every other rule here
     binds it; its git pushes go nowhere (its environment says so).
@@ -1021,7 +1021,7 @@ are universal and non-negotiable:
     lead moves, to each landed commit, and builds; work in progress
     never reaches it) holds that commit, built. The QA agent starts a
     headless test desktop from it (`tsession --session --shell`, with a
-    home of its own, a Rex server, agents folder and Token Pool port of
+    home of its own, a Rex server, agents folder and Token Manager port of
     its own, never the person's desktop or this host's live services:
     inside it, it may press anything), tries what changed first and
     most, at every scale, in light and dark and tiled, then what it

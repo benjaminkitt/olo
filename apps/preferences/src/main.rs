@@ -1205,7 +1205,7 @@ fn backup_options(rest: &[String]) -> Option<(bool, Option<Vec<String>>)> {
 /// backup without a window, for agents and scripts; the exit code, or
 /// None for other flags. A sealed export (passwords and sign-ins with
 /// it), and an import of one, read the backup's password from stdin.
-/// `--only "Token Pool,Passwords"`: of an export or import, those parts
+/// `--only "Token Manager,Passwords"`: of an export or import, those parts
 /// alone (the rest left out, or left as they are here).
 fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec<String>>) -> Option<i32> {
     use std::sync::atomic::AtomicBool;
@@ -1214,12 +1214,12 @@ fn backup_cli(flag: &str, file: &std::path::Path, sealed: bool, only: Option<Vec
         println!("made {}, {} {}, {}", m.created, m.files.len(), if m.files.len() == 1 { "file" } else { "files" }, backup::size_text(m.bytes()));
         for (part, files, bytes) in m.parts() {
             match files {
-                0 => println!("  {part}: sealed"),
-                _ => println!("  {part}: {files} {}, {}", if files == 1 { "file" } else { "files" }, backup::size_text(bytes)),
+                0 => println!("  {}: sealed", backup::part_name(&part)),
+                _ => println!("  {}: {files} {}, {}", backup::part_name(&part), if files == 1 { "file" } else { "files" }, backup::size_text(bytes)),
             }
         }
         if m.sealed.is_some() {
-            println!("sealed, with {}", if m.secrets.is_empty() { "no passwords or sign-ins".to_string() } else { m.secrets.join(", ") });
+            println!("sealed, with {}", if m.secrets.is_empty() { "no passwords or sign-ins".to_string() } else { m.secrets.iter().map(|s| backup::part_name(s)).collect::<Vec<_>>().join(", ") });
         }
     };
     let choose = |parts: Vec<(String, usize, u64)>| -> Result<backup::Choice, String> {

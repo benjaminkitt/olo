@@ -1,5 +1,5 @@
 //! How Olo's AI features (Preferences ▸ AI) reach their models:
-//! OpenAI's (`AI_MODELS`, Astra 6 first) through the Token Pool's Codex
+//! OpenAI's (`AI_MODELS`, Astra 6 first) through Token Manager's Codex
 //! accounts, its gateway on this computer. Claude (through the pool's
 //! Claude accounts, or straight to Anthropic with a saved API key) is
 //! kept for when Claude models are offered again; none is now. One blocking call at a time (the Messages API, or the
@@ -28,13 +28,13 @@ const TRIES: u32 = 4;
 /// The longest wait for another try; asked to wait longer (a quota that
 /// resets in an hour), the call gives up with the server's answer.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
-/// How the features introduce themselves (the Token Pool lists requests
+/// How the features introduce themselves (Token Manager lists requests
 /// by it).
 const USER_AGENT: &str = concat!("olo-ai/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("No Anthropic API key is saved (Preferences ▸ AI), and the Token Pool is off.")]
+    #[error("No Anthropic API key is saved (Preferences ▸ AI), and Token Manager is off.")]
     NoKey,
     #[error("Couldn't reach {0}: {1}")]
     Unreachable(String, String),

@@ -1,5 +1,5 @@
 //! A separate sign-in, run and waited for. The official client's own
-//! sign-in runs in Terminal, started there by Token Pool's own program as
+//! sign-in runs in Terminal, started there by Token Manager's own program as
 //! `olo-pool-sign-in DIR` ([`run`], a link in the sign-in's directory),
 //! which sets its environment natively (no `/usr/bin/env`, nothing of it
 //! in Terminal's argv: Astra's review, 2026-11-28), says who it is, and
@@ -31,7 +31,7 @@ use crate::{
     model::Provider,
 };
 
-/// Token Pool's program in a sign-in's `bin`, as Terminal starts it
+/// Token Manager's program in a sign-in's `bin`, as Terminal starts it
 /// ([`run`]): a link to it, which started by that name does only that.
 pub const LAUNCHER: &str = "olo-pool-sign-in";
 
@@ -177,7 +177,7 @@ fn pools_own(value: &str, pools: &[String]) -> bool {
 /// keyring is found, none of `AGY_NEVER` nor the pool's own of
 /// `AGY_UNLESS_THEIRS` (the person's own kept), and, first on its PATH and
 /// as its `BROWSER`, the `xdg-open` it opens its sign-in page with, Token
-/// Pool ([`import::prepare_sign_in`]), which opens it with the person's own
+/// Manager ([`import::prepare_sign_in`]), which opens it with the person's own
 /// `PERSON` ([`Spec::person`], in [`import::OPENER_ENV`]; their own proxy
 /// and certificates the browser has from agy, as it's given them). Its
 /// PATH is the opener's, then the person's. The display's
@@ -219,7 +219,7 @@ pub fn environment(spec: &Spec, dir: &Path, own: &dyn Fn(&str) -> Option<OsStrin
 }
 
 /// The sign-in's directory, as the launcher is given it, if it's one Token
-/// Pool made: absolute, named as it names them, a folder (not a link)
+/// Manager made: absolute, named as it names them, a folder (not a link)
 /// this user owns that no one else may enter.
 fn private(dir: &Path) -> Result<&Path, String> {
     use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
@@ -228,7 +228,7 @@ fn private(dir: &Path) -> Result<&Path, String> {
     // SAFETY: geteuid has no preconditions.
     let mine = meta.uid() == unsafe { libc::geteuid() };
     if !named || !meta.is_dir() || !mine || meta.permissions().mode() & 0o077 != 0 {
-        return Err(format!("{} isn’t a sign-in Token Pool began.", dir.display()));
+        return Err(format!("{} isn’t a sign-in Token Manager began.", dir.display()));
     }
     Ok(dir)
 }
@@ -240,7 +240,7 @@ fn small(dir: &Path, name: &str, most: usize) -> Option<Vec<u8>> {
     import::read_beneath(dir, &dir.join(name), most)
 }
 
-/// Token Pool's program as `olo-pool-sign-in DIR`, in Terminal: the
+/// Token Manager's program as `olo-pool-sign-in DIR`, in Terminal: the
 /// sign-in prepared in DIR run as its spec says, its environment changed as
 /// [`environment`] says, this program become the client (executed in its
 /// place: its pid, its end, its exit status are the client's; a request to
@@ -251,11 +251,11 @@ fn small(dir: &Path, name: &str, most: usize) -> Option<Vec<u8>> {
 pub fn run(args: &[OsString]) -> i32 {
     crate::ownership::start();
     let Some(dir) = args.first().map(PathBuf::from) else {
-        eprintln!("Token Pool: {LAUNCHER} runs a sign-in Token Pool began.");
+        eprintln!("Token Manager: {LAUNCHER} runs a sign-in Token Manager began.");
         return 2;
     };
     let e = launch(&dir);
-    eprintln!("Token Pool: {e}");
+    eprintln!("Token Manager: {e}");
     // (Said where the pool waits, in a directory of its own alone, and
     // never made again where it's gone.)
     if private(&dir).is_ok() {
@@ -288,7 +288,7 @@ fn mark(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
 /// [`environment`] says: nothing else of it, and nothing of this process's.
 pub fn command(dir: &Path, own: &[(OsString, OsString)]) -> Result<(String, std::process::Command), String> {
     let dir = private(dir)?;
-    let spec: Spec = small(dir, SPEC, 64 << 10).and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| format!("{} isn’t a sign-in Token Pool began.", dir.display()))?;
+    let spec: Spec = small(dir, SPEC, 64 << 10).and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| format!("{} isn’t a sign-in Token Manager began.", dir.display()))?;
     let _work = crate::ownership::admit(spec.provider)?;
     let changes = environment(&spec, dir, &|k| own.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()))?;
     let mut cmd = std::process::Command::new(&spec.program);
@@ -311,7 +311,7 @@ fn launch(dir: &Path) -> String {
     if let Some(spec) = private(dir).ok().and_then(|d| small(d, SPEC, 64 << 10)).and_then(|b| serde_json::from_slice::<Spec>(&b).ok())
         && !spec.provider.is_served()
     {
-        return format!("The Token Pool doesn’t serve {} any more: {} uses its own sign-in again.", spec.provider.client(), spec.provider.client());
+        return format!("Token Manager doesn’t serve {} any more: {} uses its own sign-in again.", spec.provider.client(), spec.provider.client());
     }
     let (program, mut cmd) = match command(dir, &std::env::vars_os().collect::<Vec<_>>()) {
         Ok(c) => c,
@@ -322,7 +322,7 @@ fn launch(dir: &Path) -> String {
     let me = std::process::id() as i32;
     let Some(started) = crate::drain::started(me) else { return "Couldn’t read when this program started.".to_owned() };
     if let Err(e) = mark(dir, LAUNCHED, format!("{me} {started}\n").as_bytes()) {
-        return format!("Couldn’t tell Token Pool this sign-in began: {e}");
+        return format!("Couldn’t tell Token Manager this sign-in began: {e}");
     }
     // (Given up as it was said: never begun. Looked for after saying who it
     // is, as the pool says it gave up before looking who began: one of the
@@ -453,8 +453,8 @@ impl Watched {
             match e.raw_os_error() {
                 Some(libc::ENOENT | libc::ENOTDIR) if i > 0 => break,
                 Some(libc::ENOENT | libc::ENOTDIR) => return Err("The sign-in’s folder is gone: sign in again.".to_owned()),
-                Some(libc::ENOSPC) => return Err("Token Pool couldn’t follow the sign-in: the system’s limit of watched folders is reached (fs.inotify.max_user_watches).".to_owned()),
-                _ => return Err(format!("Token Pool couldn’t follow the sign-in: {e}")),
+                Some(libc::ENOSPC) => return Err("Token Manager couldn’t follow the sign-in: the system’s limit of watched folders is reached (fs.inotify.max_user_watches).".to_owned()),
+                _ => return Err(format!("Token Manager couldn’t follow the sign-in: {e}")),
             }
         }
         Ok(())
@@ -719,7 +719,7 @@ impl Watch {
         }
         // (Never looked for every two seconds instead: nothing runs while
         // nothing changes. Astra's review, #18.)
-        let mut watched = Watched::new().ok_or_else(|| format!("Token Pool couldn’t follow the sign-in: {}", std::io::Error::last_os_error()))?;
+        let mut watched = Watched::new().ok_or_else(|| format!("Token Manager couldn’t follow the sign-in: {}", std::io::Error::last_os_error()))?;
         watched.arm(&folders)?;
         let launched = launcher(dir);
         Ok(Watch {
@@ -776,7 +776,7 @@ impl Watch {
         // often instead; Astra's second review, #44.)
         if cancel.wake.is_none() {
             given_up(&mut self.launched);
-            return Some(Err(format!("Token Pool couldn’t follow the {} sign-in.", program(p))));
+            return Some(Err(format!("Token Manager couldn’t follow the {} sign-in.", program(p))));
         }
         // What's there already: a sign-in (taken); one that will never be
         // read (not a plain file, a link on its way: said at once, its
@@ -800,7 +800,7 @@ impl Watch {
             // once; Astra's second review, #36.)
             if matches!(self.launched, Launched::Unsure) {
                 cancel.running.store(true, Ordering::SeqCst);
-                return Some(Err(format!("Token Pool couldn’t tell which program the {} sign-in runs as, so it was left as it is.", program(p))));
+                return Some(Err(format!("Token Manager couldn’t tell which program the {} sign-in runs as, so it was left as it is.", program(p))));
             }
             if cancel.cancelled() {
                 if !cancel.handed() {
@@ -835,7 +835,7 @@ impl Watch {
                 // (Never tried again every second for the rest of its time:
                 // said, and ended; #44.)
                 given_up(&mut self.launched);
-                return Some(Err(format!("Token Pool couldn’t follow the {} sign-in: {e}", program(p))));
+                return Some(Err(format!("Token Manager couldn’t follow the {} sign-in: {e}", program(p))));
             }
             if fds[0].revents & libc::POLLIN != 0 {
                 let seen = self.watched.events(&dir, &self.file_dir, self.file);
@@ -925,7 +925,7 @@ pub fn retire(dir: &Path) -> Result<(), String> {
 }
 
 /// The provider a separate sign-in in `dir` was begun for, if it was one
-/// of Token Pool's and says so.
+/// of Token Manager's and says so.
 pub fn sign_in_provider(dir: &Path) -> Option<Provider> {
     private(dir).ok().and_then(|d| small(d, SPEC, 64 << 10)).and_then(|b| serde_json::from_slice::<Spec>(&b).ok()).map(|s| s.provider)
 }
@@ -1207,7 +1207,7 @@ mod tests {
         assert_eq!(whose(&env(&[b"PATH=/usr/bin", b"CLAUDE_CONFIG_DIR", d, b"LANG=C.UTF-8"]), d), None, "one taking its environment in");
     }
 
-    /// The launcher's own program: only a sign-in directory Token Pool
+    /// The launcher's own program: only a sign-in directory Token Manager
     /// made, of this user's, no one else's to enter, is run.
     #[test]
     fn the_launcher_runs_only_a_sign_in_the_pool_began() {
@@ -1219,13 +1219,13 @@ mod tests {
         assert!(private(&loose).is_err(), "a folder others may enter");
         let other = s.path().join("elsewhere");
         std::fs::create_dir(&other).unwrap();
-        assert!(private(&other).is_err(), "a folder not named as Token Pool names them");
+        assert!(private(&other).is_err(), "a folder not named as Token Manager names them");
         let link = s.path().join(format!("{}link", import::SEPARATE_PREFIX));
         std::os::unix::fs::symlink(&dir, &link).unwrap();
         assert!(private(&link).is_err(), "a link");
         assert!(private(Path::new("olo-pool-signin-relative")).is_err());
         // No spec there: nothing run.
-        assert!(command(&dir, &[]).unwrap_err().ends_with("isn’t a sign-in Token Pool began."));
+        assert!(command(&dir, &[]).unwrap_err().ends_with("isn’t a sign-in Token Manager began."));
     }
 
     /// Written whole and not a sign-in, with its program still running in

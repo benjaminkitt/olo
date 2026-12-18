@@ -1,7 +1,7 @@
-//! The Token Pool's program for Rex hosts (`olo-pool-host`), as it is
+//! Token Manager's program for Rex hosts (`olo-pool-host`), as it is
 //! carried (`build.rs`): one for each kind of host, and the name of the
 //! build. Olo Rex Client puts it on a host and keeps it current there
-//! (`apps/rex/src/pool.rs`); the Token Pool app itself has nothing to do
+//! (`apps/rex/src/pool.rs`); the Token Manager app itself has nothing to do
 //! with hosts, and doesn't link them.
 
 /// One build of the program: the machines it runs on, as `uname -m` says

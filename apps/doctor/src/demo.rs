@@ -171,7 +171,7 @@ pub fn report() -> Report {
         ("The Wi-Fi heals itself", "Olo's Wi-Fi healer is running."),
         ("Bluetooth's hardware answers", ""),
         ("Temporary files are on disk", "TMPDIR is /var/tmp/kim."),
-        ("Token Pool's gateway is running", "On port 17891."),
+        ("Token Manager's gateway is running", "On port 17891."),
         ("just is installed", "just runs a project's commands. It's in /usr/bin."),
     ] {
         r.fine.push(Fine { title: title.into(), detail: detail.into() });

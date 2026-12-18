@@ -589,7 +589,7 @@ fn main() -> std::process::ExitCode {
                 }
             }
             // Asked meanwhile, as the password was (a program's request
-            // through the stand-in, Token Pool's import, the
+            // through the stand-in, Token Manager's import, the
             // notification's Unlock): the same answer, Not Now included,
             // never a second prompt right after the first (Astra's review,
             // 2026-11-28: a vault's retry prompted, an import asked as it

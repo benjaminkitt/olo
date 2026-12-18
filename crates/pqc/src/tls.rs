@@ -24,7 +24,7 @@ pub static PQ_PREFERRED_KX_GROUPS: &[&dyn SupportedKxGroup] =
     &[r_aws::kx_group::X25519MLKEM768, r_aws::kx_group::SECP256R1MLKEM768, r_aws::kx_group::X25519, r_aws::kx_group::SECP256R1, r_aws::kx_group::SECP384R1];
 
 /// Standard browser/Codex-like key exchange groups (`X25519MLKEM768` first,
-/// classical ECDHE fallbacks) for Token Pool's exact ClientHello likeness.
+/// classical ECDHE fallbacks) for Token Manager's exact ClientHello likeness.
 pub static PQ_STANDARD_KX_GROUPS: &[&dyn SupportedKxGroup] = &[r_aws::kx_group::X25519MLKEM768, r_aws::kx_group::X25519, r_aws::kx_group::SECP256R1, r_aws::kx_group::SECP384R1];
 
 /// Post-quantum-only key exchange groups for Olo-to-Olo links (Rex QUIC):
@@ -53,7 +53,7 @@ pub static PQ_PREFERRED_CIPHER_SUITES: &[SupportedCipherSuite] = &[
 pub static PQ_STRICT_CIPHER_SUITES: &[SupportedCipherSuite] = &[r_aws::cipher_suite::TLS13_AES_256_GCM_SHA384, r_aws::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256];
 
 /// Post-quantum-preferred `rustls` `CryptoProvider` for general internet TLS
-/// (HTTPS, IMAP, CalDAV, Google APIs, GitHub, AI endpoints, Token Pool).
+/// (HTTPS, IMAP, CalDAV, Google APIs, GitHub, AI endpoints, Token Manager).
 pub fn provider() -> CryptoProvider {
     let mut p = r_aws::default_provider();
     p.kx_groups = PQ_PREFERRED_KX_GROUPS.to_vec();
@@ -63,7 +63,7 @@ pub fn provider() -> CryptoProvider {
 
 /// Post-quantum-preferred `rustls` `CryptoProvider` that keeps `aws-lc-rs`'s
 /// default cipher-suite ordering (`TLS13_AES_256_GCM_SHA384` is still first),
-/// for Token Pool's exact Codex-under-authority ClientHello likeness while
+/// for Token Manager's exact Codex-under-authority ClientHello likeness while
 /// sending `X25519MLKEM768` first.
 pub fn provider_with_default_suite_order() -> CryptoProvider {
     let mut p = r_aws::default_provider();

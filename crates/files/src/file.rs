@@ -125,7 +125,7 @@ fn chmod(fd: RawFd, mode: u32) -> io::Result<()> {
     // (Its number is one on every machine Linux runs on: it came after
     // their tables were made the same. Named here because `libc` has no
     // name for it under musl on aarch64, which is what Olo's programs for
-    // Rex hosts are built for: the Token Pool's for those hosts failed to
+    // Rex hosts are built for: Token Manager's for those hosts failed to
     // build, and the app was made without it; found 2026-12-01.)
     const SYS_FCHMODAT2: libc::c_long = 452;
     // SAFETY: an empty NUL-terminated path with `AT_EMPTY_PATH`: `fd` itself.

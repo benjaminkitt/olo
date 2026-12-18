@@ -77,7 +77,7 @@ if "$ui_code" && ! grep -qE '^(crates/(kit|interface|kit-base|theme|preview)/|ve
             # (Their windows' entries named otherwise: never linted for a change
             # of theirs, the folder's name matching none, 2026-12-09.)
             updates) picked+=("OS Updates") ;;
-            pool) picked+=("Token Pool" "Token Pool on a host") ;;
+            pool) picked+=("Token Manager" "Token Manager on a host") ;;
             screen) picked+=("Agent Screens' Passwords") ;;
             *) picked+=("$app") ;;
         esac
@@ -85,7 +85,7 @@ if "$ui_code" && ! grep -qE '^(crates/(kit|interface|kit-base|theme|preview)/|ve
     if grep -q '^crates/screen-pane/' <<< "$changed"; then
         picked+=("Agent Screens' Passwords" "Armada's Screens" Rex)
     fi
-    # Only those with a window the lint opens (not the Token Pool's, a
+    # Only those with a window the lint opens (not Token Manager's, a
     # daemon's), matched as ui-lint matches a name (its letters, digits
     # and ":", in lower case; "Armada" for "Armada's Hosts" too): it fails
     # on a name it has no entry for. None: nothing to build for it.

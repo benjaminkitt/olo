@@ -593,15 +593,15 @@ fn fate(host: &str, method: &str, target: &str) -> Fate {
         return Fate::Answer(200, r#"{"code":"nothing_to_reset","windows_reset":0}"#);
     }
     if path.ends_with(":claimBankedQuotaReset") {
-        return Fate::Answer(412, r#"{"error":{"code":412,"message":"Captured by Olo's Token Pool, not sent.","status":"FAILED_PRECONDITION"}}"#);
+        return Fate::Answer(412, r#"{"error":{"code":412,"message":"Captured by Olo's Token Manager, not sent.","status":"FAILED_PRECONDITION"}}"#);
     }
     // A sign-in's renewal: refused, so no token is rotated.
     if path.ends_with("/oauth/token") || host.starts_with("auth.") || host == "platform.claude.com" || host == "console.anthropic.com" || host == "oauth2.googleapis.com" {
-        return Fate::Answer(400, r#"{"error":"invalid_grant","error_description":"Captured by Olo's Token Pool, not sent."}"#);
+        return Fate::Answer(400, r#"{"error":"invalid_grant","error_description":"Captured by Olo's Token Manager, not sent."}"#);
     }
     // A model request: refused as a client error (never retried).
     if path.starts_with("/v1/messages") || path.starts_with("/backend-api/codex/responses") || path.starts_with("/v1internal:streamGenerate") || path.starts_with("/v1internal:generate") {
-        return Fate::Answer(400, r#"{"type":"error","error":{"type":"invalid_request_error","message":"Captured by Olo's Token Pool, not sent."}}"#);
+        return Fate::Answer(400, r#"{"type":"error","error":{"type":"invalid_request_error","message":"Captured by Olo's Token Manager, not sent."}}"#);
     }
     if reads(host, method, path) {
         return Fate::Forward;
@@ -609,7 +609,7 @@ fn fate(host: &str, method: &str, target: &str) -> Fate {
     match method {
         // Logging, analytics and anything else: taken, not sent.
         "POST" => Fate::Answer(200, "{}"),
-        _ => Fate::Answer(404, r#"{"error":"Captured by Olo's Token Pool, not sent."}"#),
+        _ => Fate::Answer(404, r#"{"error":"Captured by Olo's Token Manager, not sent."}"#),
     }
 }
 
@@ -933,8 +933,8 @@ async fn connection(rec: Arc<Recorder>, mut client: TcpStream) -> Option<()> {
     let whole = !chunked && length.is_none_or(|n| body.len() == n);
     let reserve = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("x-openai-codex-luna-reserve"));
     let fate = match fate(&sni, &method, &target) {
-        Fate::Forward if !honest || wall.is_some() => Fate::Answer(401, r#"{"error":"Captured by Olo's Token Pool, not sent: not the account's own sign-in."}"#),
-        Fate::Forward if !whole || reserve => Fate::Answer(400, r#"{"error":"Captured by Olo's Token Pool, not sent: not a plain read."}"#),
+        Fate::Forward if !honest || wall.is_some() => Fate::Answer(401, r#"{"error":"Captured by Olo's Token Manager, not sent: not the account's own sign-in."}"#),
+        Fate::Forward if !whole || reserve => Fate::Answer(400, r#"{"error":"Captured by Olo's Token Manager, not sent: not a plain read."}"#),
         f => f,
     };
     rec.sent.lock().unwrap().push(Sent {
@@ -1770,10 +1770,10 @@ pub fn capture(account: &Account, cred: &Credential, progress: &dyn Fn(&str)) ->
             // (Two of rustls's never agree on it: said once, whatever
             // the two orders were.)
             [only] if only.starts_with(crate::hello::ORDER) => "are the same but for the order of their extensions".to_owned(),
-            _ => format!("differ in {} things (the client's | the pool's): {}", apart.len(), apart.join("; ")),
+            _ => format!("differ in {} things (the client's | Token Manager's): {}", apart.len(), apart.join("; ")),
         };
         if !said.contains(&what) {
-            tracing::info!("pool: {}'s TLS offer to {} ({}) and the pool's {what}", p.client(), h.host, h.run);
+            tracing::info!("pool: {}'s TLS offer to {} ({}) and Token Manager's {what}", p.client(), h.host, h.run);
             said.push(what);
         }
     }

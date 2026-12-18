@@ -3,7 +3,7 @@
 //!
 //! A question goes to Preferences ▸ AI's Calendar model
 //! (`AiSettings::calendar`: Astra 6 at Medium by default, through the
-//! Token Pool) on a worker, with the day and hour it is, the person's
+//! Token Manager) on a worker, with the day and hour it is, the person's
 //! zone, and the events of the calendars shown from a month back to
 //! four months on, one a line ([`listing`]). The answer is JSON: its
 //! words, told as they come; the events it points to (by their number

@@ -1,7 +1,7 @@
-//! A Token Pool's control socket: how a pool is shown and managed by
+//! A Token Manager's control socket: how a pool is shown and managed by
 //! something that isn't its own window. Each computer's pool is its own
 //! (`gateway::hosted`), and the one on a Rex host has no window there:
-//! Olo Rex Client shows it (the same window the Token Pool app shows of
+//! Olo Rex Client shows it (the same window Token Manager shows of
 //! the desktop's), and everything that window does is one of these
 //! askings.
 //!
@@ -68,7 +68,7 @@ pub fn socket() -> PathBuf {
     olo_xdg::state_dir().join("pool-host.sock")
 }
 
-/// Where a desktop's pool (the Token Pool app) listens: a name of its own,
+/// Where a desktop's pool (Token Manager) listens: a name of its own,
 /// so a computer that is both a desktop and a Rex host never has one
 /// answer for the other.
 pub fn desktop_socket() -> PathBuf {
@@ -328,7 +328,7 @@ impl Shared {
     pub fn add_local(self: &Arc<Self>, provider: Provider, target: Option<&str>) -> Result<(String, String, bool), String> {
         let _work = crate::ownership::admit(provider)?;
         if !provider.is_served() {
-            return Err(format!("The Token Pool doesn’t serve {}.", provider.client()));
+            return Err(format!("Token Manager doesn’t serve {}.", provider.client()));
         }
         let found = crate::import::this_computer(provider).found?;
         let said = SignedInAs { email: found.email.clone(), plan: found.plan.clone(), org: found.org.clone(), separate: false };
@@ -365,14 +365,14 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
             Err(why) => failed(why),
         },
         Ask::SignIn { id } => {
-            let Some(provider) = shared.pool.lock().unwrap().account(&id).map(|a| a.provider) else { return failed("That account isn’t in the pool any more.".into()) };
+            let Some(provider) = shared.pool.lock().unwrap().account(&id).map(|a| a.provider) else { return failed("That account isn’t in Token Manager any more.".into()) };
             match shared.add_local(provider, Some(&id)) {
                 Ok((id, name, _)) => json!({"ok": true, "id": id, "name": name, "again": true}),
                 Err(why) => failed(why),
             }
         }
         Ask::Remove { id } => {
-            let Some(name) = shared.pool.lock().unwrap().account(&id).map(|a| a.name.clone()) else { return failed("That account isn’t in the pool any more.".into()) };
+            let Some(name) = shared.pool.lock().unwrap().account(&id).map(|a| a.name.clone()) else { return failed("That account isn’t in Token Manager any more.".into()) };
             match shared.remove(&id) {
                 Ok(()) => json!({"ok": true, "name": name}),
                 Err(why) => failed(why),
@@ -388,7 +388,7 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
         Ask::Enable { id, on } => shared.set_enabled(&id, on).map_or_else(failed, |()| done()),
         Ask::Redeem { id, credit } => {
             if !shared.has_runtime() {
-                return failed("The pool’s gateway isn’t running yet.".into());
+                return failed("Token Manager’s gateway isn’t running yet.".into());
             }
             let s = shared.clone();
             match shared.wait(async move { s.redeem_credit(&id, credit.as_deref(), crate::gateway::Why::Asked).await }) {
@@ -405,7 +405,7 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
             if shared.set_never_credits(on) {
                 done()
             } else {
-                failed("The pool’s accounts aren’t open yet.".into())
+                failed("Token Manager’s accounts aren’t open yet.".into())
             }
         }
         Ask::Client { provider, on } => {
@@ -441,13 +441,13 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
         },
         Ask::Give { ids, to } => {
             if !shared.has_runtime() {
-                return failed("The pool’s gateway isn’t running yet.".into());
+                return failed("Token Manager’s gateway isn’t running yet.".into());
             }
             let s = shared.clone();
             match shared.wait(async move { s.give(&ids, &to).await }) {
                 Some(Ok(accounts)) => json!({"ok": true, "accounts": accounts}),
                 Some(Err(why)) => failed(why),
-                None => failed("The pool didn’t answer in time; nothing was given.".into()),
+                None => failed("Token Manager didn’t answer in time; nothing was given.".into()),
             }
         }
         Ask::Take { accounts, from } => match shared.take(accounts, &from) {
@@ -456,7 +456,7 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
         },
         Ask::Stop => match shared.stop(SAVE_WITHIN) {
             Ok(()) => json!({"stopping": true}),
-            Err(why) => failed(format!("The Token Pool is still running. It couldn’t save the accounts. {why}")),
+            Err(why) => failed(format!("Token Manager is still running. It couldn’t save the accounts. {why}")),
         },
         // (Done once answered: `serve`'s loop.)
         Ask::Upgrade => json!({"upgrading": true}),
@@ -627,7 +627,7 @@ fn listen(shared: Arc<Shared>, path: PathBuf, take_over: bool) -> std::io::Resul
     }
     // (One left by a service that ended badly: nobody listens on it.)
     if !take_over && UnixStream::connect(&path).is_ok() {
-        return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, "a Token Pool already serves this account"));
+        return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, "a Token Manager already serves this account"));
     }
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path)?;
@@ -658,14 +658,14 @@ fn listen(shared: Arc<Shared>, path: PathBuf, take_over: bool) -> std::io::Resul
                 }
             };
             match ask {
-                Ask::Stop | Ask::Upgrade if !shared.is_hosted() => reply(&mut stream, json!({"error": "This Token Pool is a desktop’s: its session starts and stops it."})),
+                Ask::Stop | Ask::Upgrade if !shared.is_hosted() => reply(&mut stream, json!({"error": "This Token Manager is a desktop’s: its session starts and stops it."})),
                 // (A desktop's: its app hands over to a copy of itself,
                 // which takes this socket's name as it starts.)
                 Ask::Restart if !shared.is_hosted() => {
                     let said = if shared.restart() {
                         json!({"ok": true, "restarting": true})
                     } else {
-                        json!({"error": "This Token Pool can’t start itself again; restart it in Preferences ▸ Services."})
+                        json!({"error": "This Token Manager can’t start itself again; restart it in Preferences ▸ Services."})
                     };
                     reply(&mut stream, said);
                 }
@@ -726,7 +726,7 @@ fn listen(shared: Arc<Shared>, path: PathBuf, take_over: bool) -> std::io::Resul
 /// output.
 pub fn watch_here(mut said: impl FnMut(&str) -> bool) -> Result<(), String> {
     use std::io::BufRead as _;
-    let mut stream = UnixStream::connect(socket()).map_err(|e| format!("The Token Pool isn’t running here ({e})."))?;
+    let mut stream = UnixStream::connect(socket()).map_err(|e| format!("Token Manager isn’t running here ({e})."))?;
     stream.write_all(b"{\"do\":\"watch\"}\n").map_err(|e| e.to_string())?;
     let mut lines = std::io::BufReader::new(stream);
     let mut line = String::new();
@@ -749,10 +749,10 @@ pub fn watch_here(mut said: impl FnMut(&str) -> bool) -> Result<(), String> {
 /// One asking put to the service on this machine, and its answer: what
 /// `olo-pool-host ctl` does with its input.
 pub fn ask_here(line: &str) -> Result<String, String> {
-    let mut stream = UnixStream::connect(socket()).map_err(|e| format!("The Token Pool isn’t running here ({e})."))?;
+    let mut stream = UnixStream::connect(socket()).map_err(|e| format!("Token Manager isn’t running here ({e})."))?;
     stream.write_all(format!("{}\n", line.trim()).as_bytes()).map_err(|e| e.to_string())?;
     let said = read_said(&stream, Duration::from_secs(120))?;
-    if said.trim().is_empty() { Err("The Token Pool here ended before it answered.".into()) } else { Ok(format!("{said}\n")) }
+    if said.trim().is_empty() { Err("Token Manager here ended before it answered.".into()) } else { Ok(format!("{said}\n")) }
 }
 
 /// The most one asking or answer on the control socket holds: every

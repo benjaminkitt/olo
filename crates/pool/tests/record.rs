@@ -44,7 +44,7 @@ fn put_back_leaves_a_record_it_cant_read_and_the_clients_as_they_are() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "refused: {said}");
     let path = at("config/olo/pool-clients.json").display().to_string();
-    assert!(said.contains(&format!("The Token Pool’s record of your clients’ settings, {path}, isn’t JSON at line 4 column 5")), "{said}");
+    assert!(said.contains(&format!("Token Manager’s record of your clients’ settings, {path}, isn’t JSON at line 4 column 5")), "{said}");
     assert!(!said.contains("s3cret") && !said.contains("dana"), "what the record holds is never said: {said}");
     let same = |p: &str, b: &[u8]| assert_eq!(std::fs::read(at(p)).unwrap(), b, "{p} as it was");
     same("config/olo/pool-clients.json", record);

@@ -6,7 +6,7 @@
 //! (Ben, 2026-12-01: "everything should be in there organized with a
 //! left sidebar and horizontal tabs … a consistent design pattern and
 //! look/feel across all the olo apps"). A pane lists its [`Section`]s
-//! in the kit's `Sidebar` or, for short lists like Token Pool's, in tabs.
+//! in the kit's `Sidebar` or, for short lists like Token Manager's, in tabs.
 //! Each [`Page`] is one of the app's own, or a page the desktop's panel
 //! already has (Notifications, Default Apps, an account's tab of
 //! Integrations, an assistant's box of AI), the same settings shown
@@ -124,7 +124,7 @@ pub enum Page {
     Ai(&'static [ai::Part]),
     /// Each Security tab owns its own Defaults and Revert.
     Security(security::Tab),
-    /// The widget editor in Deskbar and Token Pool.
+    /// The widget editor in Deskbar and Token Manager.
     DeskbarWidgets,
     /// The Passwords app's settings.
     Passwords,
@@ -532,7 +532,7 @@ impl Panel {
             // (The apps' panes by other names.)
             "rex-client" | "olo-rex" => Some(Panel::Rex),
             "styledit" | "styledediting" | "styled_edit" => Some(Panel::StyledEdit),
-            "token-pool" | "tokens" => Some(Panel::Pool),
+            "token-manager" | "token-pool" | "tokens" => Some(Panel::Pool),
             "agent-screens" | "screen-viewer" => Some(Panel::Screens),
             "olo-doctor" => Some(Panel::Doctor),
             "olo-updates" | "os-updates" => Some(Panel::Updates),
@@ -641,7 +641,7 @@ impl Panel {
             Panel::Mail => "Mail",
             Panel::Updates => "OS Updates",
             Panel::Passwords => "Passwords",
-            Panel::Pool => "Token Pool",
+            Panel::Pool => "Token Manager",
             Panel::Screens => "Agent Screens",
             Panel::StyledEdit => "StyledEdit",
             Panel::Telegram => "Telegram",
@@ -1525,7 +1525,7 @@ mod tests {
         // No panel or pane is wider than the smallest screen has room for
         // beside Deskbar, but one that can be laid out narrower: it would
         // scroll across there. (AI's three columns were 1100 points, six
-        // too many; with a sidebar beside them, in Token Pool's pane, 1276.)
+        // too many; with a sidebar beside them, in Token Manager's pane, 1276.)
         for pane in Panel::every().chain([Panel::AirPods]) {
             assert!(pane.design().0 <= olo_kit::screen_room_across() || pane.narrowest().is_some(), "{pane:?}: {} across", pane.design().0);
         }

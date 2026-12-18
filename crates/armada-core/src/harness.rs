@@ -168,7 +168,7 @@ pub fn flags_name_a_mode(cli: CliKind, flags: &[String]) -> bool {
 /// agent set`, an agent's `AgentUpsert` and anyone's `AgentSetEntry`), in words: a name that
 /// isn't one, or one that is the daemon's to give each run: its sockets and ids and its
 /// home, set over whatever an entry says; its temporary folder and containers' socket; and
-/// the Token Pool's address, proxies and certificate, which `--token-pool` gives or takes
+/// Token Manager's address, proxies and certificate, which `--token-manager` gives or takes
 /// away (named by an agent, a child's provider key could go where it said). A person's tree
 /// file may still name the temporary folder or containers' socket, as before. None where it
 /// may.
@@ -182,7 +182,7 @@ pub fn env_name_refused(name: &str) -> Option<String> {
     } else if crate::temp::TEMP_VARS.contains(&name) {
         "its temporary folder, the agent’s own in ~/tmp"
     } else if name.starts_with("OLO_POOL_") || olo_armada_pty::pty::TOKEN_POOL_ENV_VARS.contains(&name) {
-        "the Token Pool’s, given or taken away with `--token-pool on|off`"
+        "Token Manager’s, given or taken away with `--token-manager on|off`"
     } else {
         match name {
             "HOME" => "the account’s home",

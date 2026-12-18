@@ -21,43 +21,43 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const HANG_GUARD: Duration = Duration::from_secs(60);
 
 #[test]
-#[ignore = "live: the Token Pool proxy on loopback"]
+#[ignore = "live: Token Manager proxy on loopback"]
 fn connect_before_the_accounts_open() {
     exercise("connect_before_the_accounts_open", Case::Start);
 }
 
 #[test]
-#[ignore = "live: the Token Pool proxy in a successor process"]
+#[ignore = "live: Token Manager proxy in a successor process"]
 fn connect_during_a_pool_handover() {
     exercise("connect_during_a_pool_handover", Case::Handover);
 }
 
 #[test]
-#[ignore = "live: the Token Pool proxy on loopback"]
+#[ignore = "live: Token Manager proxy on loopback"]
 fn losing_the_last_usable_account_on_an_open_connection() {
     exercise("losing_the_last_usable_account_on_an_open_connection", Case::Disable);
 }
 
 #[test]
-#[ignore = "live: the Token Pool proxy on loopback"]
+#[ignore = "live: Token Manager proxy on loopback"]
 fn a_provider_with_no_local_accounts_uses_the_clients_sign_in() {
     exercise("a_provider_with_no_local_accounts_uses_the_clients_sign_in", Case::NoLocal);
 }
 
 #[test]
-#[ignore = "live: the Token Pool proxy on loopback"]
+#[ignore = "live: Token Manager proxy on loopback"]
 fn turning_the_pool_back_on_takes_the_next_request_on_a_direct_connection() {
     exercise("turning_the_pool_back_on_takes_the_next_request_on_a_direct_connection", Case::Off);
 }
 
 #[test]
-#[ignore = "live: the Token Pool proxy on loopback"]
+#[ignore = "live: Token Manager proxy on loopback"]
 fn a_failed_open_answers_without_waiting_and_recovers_on_the_same_connection() {
     exercise("a_failed_open_answers_without_waiting_and_recovers_on_the_same_connection", Case::Failed);
 }
 
 #[test]
-#[ignore = "live: the Token Pool proxy on loopback"]
+#[ignore = "live: Token Manager proxy on loopback"]
 fn an_unknown_peer_must_retry_before_sending_a_request() {
     exercise("an_unknown_peer_must_retry_before_sending_a_request", Case::Unknown);
 }

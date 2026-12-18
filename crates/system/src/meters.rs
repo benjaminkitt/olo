@@ -41,7 +41,7 @@ pub struct Sources {
     pub sensors: Vec<(String, String)>,
     /// Whether it has a battery.
     pub battery: bool,
-    /// Token Pool's providers and the quotas their accounts have, as it
+    /// Token Manager's providers and the quotas their accounts have, as it
     /// last said (none while it isn't running).
     pub pool: Vec<(String, Vec<String>)>,
 }
@@ -87,7 +87,7 @@ pub struct Reading {
     pub note: Option<String>,
     /// Its value in words, where the unit's own won't do ("62% left").
     pub words: Option<String>,
-    /// Its tip's lines after what it measures (a Token Pool widget's
+    /// Its tip's lines after what it measures (a Token Manager widget's
     /// accounts), instead of each series' value.
     pub detail: Vec<String>,
     /// What's left of what it measures, 0 to 1, for a widget that warns
@@ -224,7 +224,7 @@ pub fn describe(measure: &Measure, sources: &Sources) -> String {
                 PoolView::Each => ", each account",
                 PoolView::Serving => ", the account answering now",
             };
-            format!("Token Pool: {what}{how}")
+            format!("Token Manager: {what}{how}")
         }
         // "Weather: Next Hours, the next 6 hours, chance of rain".
         Measure::App { app, glance, options } => match olo_protocol::glance::kind(app, glance) {
@@ -251,16 +251,16 @@ fn capitalised(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-/// What a Token Pool widget shows at `now` (seconds since the epoch):
+/// What a Token Manager widget shows at `now` (seconds since the epoch):
 /// from the meters the pool last wrote (`olo_protocol::pool`). A series
 /// for each quota chosen (each account's in Each, as "Work 5-hour" when
 /// there are several quotas); `left` is the least left of them, what
 /// warns and tells.
 pub fn pool_reading(m: Option<&PoolMeters>, measure: &Measure, now: i64) -> Reading {
     let Measure::Pool { provider, quotas, view, used, count_off, .. } = measure else { return Reading::missing(Unit::Percent, "not the pool") };
-    let Some(m) = m else { return Reading::missing(Unit::Percent, "Token Pool isn't running") };
+    let Some(m) = m else { return Reading::missing(Unit::Percent, "Token Manager isn't running") };
     if !m.loaded {
-        return Reading::missing(Unit::Percent, "Token Pool is opening its accounts");
+        return Reading::missing(Unit::Percent, "Token Manager is opening its accounts");
     }
     let shown = |left: f64| if *used { 100.0 - left } else { left };
     let word = if *used { "used" } else { "left" };
@@ -770,7 +770,7 @@ fn statvfs(path: &str) -> Option<(u64, u64)> {
 mod tests {
     use super::*;
 
-    /// A Token Pool widget's reading: two Claude accounts' 5-hour quota
+    /// A Token Manager widget's reading: two Claude accounts' 5-hour quota
     /// together, each, used rather than left, the one answering, out on
     /// both (when one's back), and nothing while the pool isn't running.
     #[test]
@@ -818,7 +818,7 @@ mod tests {
         assert!(r.detail[0].starts_with("5-hour: 35% left"), "{:?}", r.detail);
         // Not running.
         let r = pool_reading(None, &measure, now);
-        assert!(r.values.is_empty() && r.note.as_deref() == Some("Token Pool isn't running"));
+        assert!(r.values.is_empty() && r.note.as_deref() == Some("Token Manager isn't running"));
         // Scoped-only Antigravity account works in default Together & Serving views.
         let agy_acc = PoolAccount {
             id: "agy1".into(),

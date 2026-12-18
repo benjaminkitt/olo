@@ -1,5 +1,5 @@
 //! Behavior test for `olo-pool-host keep` (`POOL-CGROUP`, 1a0567ah):
-//! the keeper must forward signals and wait ONLY for Token Pool processes,
+//! the keeper must forward signals and wait ONLY for Token Manager processes,
 //! never killing or blocking on unrelated reparented children (such as
 //! Codex's app-server daemon).
 

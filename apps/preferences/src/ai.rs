@@ -1,4 +1,4 @@
-//! AI and Token Pool share a feature list. An app opens the same
+//! AI and Token Manager share a feature list. An app opens the same
 //! controls directly, with the data it shares and what needs approval.
 
 use olo_kit::{
@@ -21,7 +21,7 @@ pub enum Part {
     ClaudeCode,
 }
 
-/// The Token Pool page leaves screen history alone.
+/// The Token Manager page leaves screen history alone.
 pub const SPENT: &[Part] = &[Part::Ask, Part::Emoji, Part::Weather, Part::Calendar, Part::Mail, Part::ClaudeCode];
 
 pub fn page_size(parts: &[Part]) -> (u32, u32) {
@@ -98,7 +98,7 @@ pub(super) fn show_group(cx: &mut olo_kit::WindowCx, group: &str) {
 fn inspector(ui: &mut Ui, show_history: bool) {
     ui.small_notes(true);
     ui.ruled_section("Assistants", |ui| {
-        ui.note("Olo uses the Codex accounts in Token Pool order.");
+        ui.note("Olo uses the Codex accounts in Token Manager’s order.");
         // The order never depends on the current models or enabled flags.
         let rows = FEATURES;
         let list = ui.cx.window_state::<Inspector>().list.clone();
