@@ -8441,9 +8441,14 @@ tool's without being told, and ends with it however it ends: stopped
 by its own tidying, killed at a time limit, crashed (`owner_of`: the
 caller's program is a file under `tools/`; a watcher holds both by
 pidfd). An owner may remove the desktop's folder before it ends (a
-failing Rust test drops its scratch folder as it unwinds), so the
-watcher stops the desktop from the record it read when the desktop
-started. A tool that means to leave one up says `--owner none` (or
+failing Rust test drops its scratch folder as it unwinds), so `start`
+hands the watcher the desktop's record and returns only once the
+watcher holds it, and the watcher stops the desktop from that record.
+It removes the folder only while it is still that desktop's, since
+another desktop of the same name may have started there. If the
+watcher doesn't start, `start` stops the desktop and fails, and an
+`--owner` that is neither a PID nor `none` is refused before anything
+starts. A tool that means to leave one up says `--owner none` (or
 sets `TSESSION_OWNER=none`: `outside-check --keep`). One started from
 a shell, by a person or an agent, is nobody's and stays until it is
 stopped: stop yours. Everything of a test desktop carries

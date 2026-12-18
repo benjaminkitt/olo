@@ -6,14 +6,16 @@ Use the dev builds of app_server, olo-bus and olo-calendar.
 import json
 import os
 import select
+import shlex
 import shutil
 import signal
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 
 ROOT = Path(__file__).resolve().parents[2]
 TSESSION = ROOT / "tools/dev/tsession"
@@ -23,9 +25,8 @@ scratch = Path(tempfile.mkdtemp(prefix="tsstop-", dir=os.environ["TMPDIR"]))
 name = scratch.name
 
 
-def ts(desk, *args, fixture="", inherited=None):
-    shim = """
-import runpy, signal, sys
+SHIM = """
+import json, os, runpy, shutil, signal, sys
 script, fixture, *args = sys.argv[1:]
 module = runpy.run_path(script)
 # The test child handles USR1 by starting a delayed exit. STOP leaves
@@ -35,9 +36,30 @@ if fixture == "slow":
 elif fixture == "stuck":
     signal.SIGKILL = signal.SIGSTOP
     module["main"].__globals__["KILL_HANG_GUARD"] = 0.1
+# The watcher is the test's stand-in, which never says it is watching.
+elif fixture == "held-watcher":
+    sys.executable = os.environ["TEST_WATCHER"]
+# Just before the watcher moves its desktop's folder aside, the whole
+# desktops' folder is removed and made again with another desktop's
+# folder of the same name in it.
+elif fixture == "swap-at-rename":
+    rename = os.rename
+    def swapped(*given, **named):
+        os.rename = rename
+        desks = os.path.join(os.environ["TSESSION_DIR"], "desks")
+        shutil.rmtree(desks)
+        os.makedirs(os.path.join(desks, os.environ["TEST_NAME"]), mode=0o700)
+        for file, text in json.loads(os.environ["TEST_SECOND"]).items():
+            with open(os.path.join(desks, os.environ["TEST_NAME"], file), "w") as kept:
+                kept.write(text)
+        return rename(*given, **named)
+    os.rename = swapped
 sys.argv = [script, *args]
 module["main"]()
 """
+
+
+def ts(desk, *args, fixture="", inherited=None, closed=False):
     home = desk / "h"
     env = {
         "PATH": f"{TARGET / 'debug'}:/usr/bin:/bin",
@@ -57,9 +79,9 @@ module["main"]()
         wrapper.chmod(0o700)
         env["TSESSION_BUSD"] = str(wrapper)
     try:
-        command = ["-c", shim, str(TSESSION), fixture] if fixture in ("slow", "stuck") else [str(TSESSION)]
+        command = ["-c", SHIM, str(TSESSION), fixture] if fixture in ("slow", "stuck", "held-watcher") else [str(TSESSION)]
         result = subprocess.run(
-            ["/usr/bin/python3", *command, *args],
+            [*(["/bin/sh", "-c", 'exec "$@" <&-', "sh"] if closed else []), "/usr/bin/python3", *command, *args],
             env=env, capture_output=True, text=True, timeout=HANG_GUARD,
         )
     except subprocess.TimeoutExpired as e:
@@ -133,6 +155,89 @@ while True:
         proc.stdout.close()
 
 
+@contextmanager
+def stand_ins():
+    """Processes that wait until killed, each with the environment it is
+    given: a desktop's ID for a compositor or a client, none for an owner.
+    What is left of them, and of anything else added to the list, is
+    killed at the end."""
+    started = []
+    waiting = "import signal; print('ready', flush=True); signal.pause()"
+
+    def stand_in(env):
+        proc = subprocess.Popen([sys.executable, "-c", waiting], env=env, start_new_session=True, stdout=subprocess.PIPE)
+        started.append(proc)
+        assert select.select([proc.stdout], [], [], HANG_GUARD)[0], "a stand-in did not start"
+        assert proc.stdout.readline() == b"ready\n"
+        return proc
+
+    try:
+        yield stand_in, started
+    finally:
+        for proc in started:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=HANG_GUARD)
+            if proc.stdout:
+                proc.stdout.close()
+
+
+def watcher(desk, record, compositor, owner, started, fixture="", env=None):
+    """The watcher `start --owner` leaves, started as `start` starts it
+    (the folder and record on its stdin, fds of the desktops' folder, the
+    compositor and the owner passed to it), once it says it is watching."""
+    folder = info(desk).parent
+    made = folder.stat()
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(desk), "TMPDIR": str(desk), "TSESSION_DIR": str(desk), **(env or {})}
+    command = ["-c", SHIM, str(TSESSION), fixture] if fixture else [str(TSESSION)]
+    with ExitStack() as fds:
+        held = [os.open(folder.parent, os.O_RDONLY | os.O_DIRECTORY)]
+        fds.callback(os.close, held[0])
+        for proc in (compositor, owner):
+            held.append(os.pidfd_open(proc.pid))
+            fds.callback(os.close, held[-1])
+        proc = subprocess.Popen(["/usr/bin/python3", *command, "_watch", name, str(owner.pid)], env=env,
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=held, start_new_session=True)
+    started.append(proc)
+    with proc.stdin as given:
+        given.write(json.dumps({"folder": str(folder), "made": [made.st_dev, made.st_ino], "record": record,
+                                "desks": held[0], "session": held[1], "owner": held[2]}).encode())
+    assert select.select([proc.stdout], [], [], HANG_GUARD)[0], "the watcher's hang guard expired before it was watching"
+    assert proc.stdout.readline() == b"watching\n", "the watcher did not say it was watching"
+    return proc
+
+
+def owner_ends():
+    """The owner ends with the desktop's folder as it was: the watcher ends
+    the desktop and removes its folder, and the desktops' folder is left
+    empty."""
+    desk = scratch / "ends"
+    desk.mkdir(mode=0o700)
+    (desk / "desks").mkdir(mode=0o700)
+    info(desk).parent.mkdir()
+    marker = {"OLO_TEST_DESKTOP_ID": os.urandom(16).hex()}
+    with stand_ins() as (stand_in, started):
+        compositor, client, owner = stand_in(marker), stand_in(marker), stand_in({})
+        record = {**marker, "WAYLAND_DISPLAY": "fixture", "pid": compositor.pid}
+        info(desk).write_text(json.dumps(record))
+        (info(desk).parent / "sentinel").write_text("the desktop's")
+        # (A FIFO with a pid file's name, which nothing writes to.)
+        os.mkfifo(info(desk).parent / "stray.pid", 0o600)
+        watching = watcher(desk, record, compositor, owner, started)
+        owner.kill()
+        try:
+            status = watching.wait(timeout=HANG_GUARD)
+        except subprocess.TimeoutExpired:
+            watching.kill()
+            watching.wait()
+            raise AssertionError("the watcher hung reading the desktop's folder") from None
+        assert status == 0, "the watcher failed"
+        assert compositor.poll() is not None and client.poll() is not None, "the owner ended, and its desktop kept running"
+        left = sorted(path.name for path in (desk / "desks").iterdir())
+        assert not left, f"the watcher left the desktop's folder: {left}"
+    print("The owner ended, and the watcher stopped the desktop and removed its folder.")
+
+
 def owner_gone():
     """A failing test's desktop: the test's scratch folder, with the
     desktop's folder and record in it, is removed as the test unwinds,
@@ -143,47 +248,281 @@ def owner_gone():
     (desk / "desks").mkdir(mode=0o700)
     info(desk).parent.mkdir()
     marker = {"OLO_TEST_DESKTOP_ID": os.urandom(16).hex()}
-    waiting = "import signal; print('ready', flush=True); signal.pause()"
-    started = []
-
-    def stand_in(env):
-        proc = subprocess.Popen([sys.executable, "-c", waiting], env=env, start_new_session=True, stdout=subprocess.PIPE)
-        started.append(proc)
-        assert select.select([proc.stdout], [], [], HANG_GUARD)[0], "a stand-in did not start"
-        assert proc.stdout.readline() == b"ready\n"
-        return proc
-
-    try:
+    with stand_ins() as (stand_in, started):
         compositor, client, owner = stand_in(marker), stand_in(marker), stand_in({})
-        info(desk).write_text(json.dumps({**marker, "WAYLAND_DISPLAY": "fixture", "pid": compositor.pid}))
-        env = {"PATH": "/usr/bin:/bin", "HOME": str(desk), "TMPDIR": str(desk), "TSESSION_DIR": str(desk)}
-        watcher = subprocess.Popen(["/usr/bin/python3", str(TSESSION), "_watch", name, str(owner.pid)], env=env,
-                                   stdin=subprocess.DEVNULL, start_new_session=True)
-        started.append(watcher)
-        # It holds the compositor and the owner by pidfd once it has read
-        # the record, and waits on both.
-        until = time.monotonic() + HANG_GUARD
-        while sum(os.readlink(f) == "anon_inode:[pidfd]" for f in Path(f"/proc/{watcher.pid}/fd").iterdir()) < 2:
-            assert watcher.poll() is None, "the watcher ended before the owner did"
-            assert time.monotonic() < until, "the watcher's hang guard expired before it read the record"
-            time.sleep(0.01)
+        record = {**marker, "WAYLAND_DISPLAY": "fixture", "pid": compositor.pid}
+        info(desk).write_text(json.dumps(record))
+        watching = watcher(desk, record, compositor, owner, started)
         shutil.rmtree(desk)
         owner.kill()
-        owner.wait(timeout=HANG_GUARD)
-        with os.fdopen(os.pidfd_open(compositor.pid), "rb") as a, os.fdopen(os.pidfd_open(client.pid), "rb") as b:
-            running, until = {a, b}, time.monotonic() + HANG_GUARD
+        assert watching.wait(timeout=HANG_GUARD) == 0, "the watcher failed"
+        assert compositor.poll() is not None and client.poll() is not None, \
+            "the owner ended after the desktop's folder went, and the desktop kept running"
+        assert not desk.exists(), "the watcher made the removed folder again"
+    print("The owner ended after the desktop's folder went, and the watcher stopped the desktop.")
+
+
+def name_reused():
+    """The owner removes only the desktop's folder, and another desktop of
+    the same name starts there before the owner ends: the watcher ends
+    the first desktop and forgets its display, and leaves the second
+    one's processes, files and display as they are."""
+    desk = scratch / "reused"
+    run = desk / "run"
+    folder = info(desk).parent
+    for path in (desk, desk / "desks", run):
+        path.mkdir(mode=0o700)
+    folder.mkdir()
+    # Each display's socket and lock in the runtime folder, as app_server leaves them.
+    first_display, second_display = ([run / f"wayland-{n}", run / f"wayland-{n}.lock"] for n in (7, 8))
+    first, second = ({"OLO_TEST_DESKTOP_ID": os.urandom(16).hex()} for _ in range(2))
+    with stand_ins() as (stand_in, started):
+        compositor, client, owner = stand_in(first), stand_in(first), stand_in({})
+        record = {**first, "WAYLAND_DISPLAY": "wayland-7", "pid": compositor.pid}
+        info(desk).write_text(json.dumps(record))
+        watching = watcher(desk, record, compositor, owner, started)
+        shutil.rmtree(folder)
+        folder.mkdir()
+        theirs, their_client = stand_in(second), stand_in(second)
+        kept = {info(desk): json.dumps({**second, "WAYLAND_DISPLAY": "wayland-8", "pid": theirs.pid}),
+                folder / f"client.{their_client.pid}.pid": str(their_client.pid),
+                folder / "sentinel": "the second desktop's"}
+        for path, text in kept.items():
+            path.write_text(text)
+        for path in first_display + second_display:
+            path.touch()
+        owner.kill()
+        assert watching.wait(timeout=HANG_GUARD) == 0, "the watcher failed"
+        assert compositor.poll() is not None and client.poll() is not None, "the owner ended, and its desktop kept running"
+        assert theirs.poll() is None and their_client.poll() is None, "the watcher ended the desktop started in its folder since"
+        assert all(path.exists() and path.read_text() == text for path, text in kept.items()), \
+            "the watcher removed the files of the desktop started in its folder since"
+        assert not any(path.exists() for path in first_display), "the watcher left the ended desktop's display"
+        assert all(path.exists() for path in second_display), "the watcher removed the other desktop's display"
+    print("The watcher ended its own desktop and forgot its display, and left the one started in its folder since.")
+
+
+def parent_swapped():
+    """The whole desktops' folder is removed and made again, with another
+    desktop's folder of the same name in it, just as the watcher moves
+    its desktop's folder aside: the watcher works in the desktops'
+    folder its desktop was made in, and the new one is left alone."""
+    desk = scratch / "swapped"
+    desk.mkdir(mode=0o700)
+    (desk / "desks").mkdir(mode=0o700)
+    folder = info(desk).parent
+    folder.mkdir()
+    marker = {"OLO_TEST_DESKTOP_ID": os.urandom(16).hex()}
+    second = {"env.json": json.dumps({"OLO_TEST_DESKTOP_ID": os.urandom(16).hex(), "WAYLAND_DISPLAY": "wayland-8"}),
+              "sentinel": "the second desktop's"}
+    with stand_ins() as (stand_in, started):
+        compositor, client, owner = stand_in(marker), stand_in(marker), stand_in({})
+        record = {**marker, "WAYLAND_DISPLAY": "fixture", "pid": compositor.pid}
+        info(desk).write_text(json.dumps(record))
+        watching = watcher(desk, record, compositor, owner, started, "swap-at-rename",
+                           {"TEST_NAME": name, "TEST_SECOND": json.dumps(second)})
+        owner.kill()
+        assert watching.wait(timeout=HANG_GUARD) == 0, "the watcher failed"
+        assert compositor.poll() is not None and client.poll() is not None, "the owner ended, and its desktop kept running"
+        kept = {path.name: path.read_text() for path in folder.iterdir()} if folder.is_dir() else {}
+        assert kept == second, "the watcher removed the files of the desktop in the desktops' folder made again"
+    print("The desktops' folder was made again as the watcher moved its folder aside, and the new one was left alone.")
+
+
+def removed_at_once():
+    """A real desktop whose owner removes the scratch folder as soon as
+    `start` returns, then ends: `start` returns only once the watcher
+    holds the desktop's record, so the compositor, its bus and a client
+    all end, and nothing makes the folder again."""
+    # (Its home is elsewhere: the compositor writes its shader cache there
+    # until it ends, making the cache's folders again.)
+    desk, home = scratch / "gone", scratch / "gone-home"
+    desk.mkdir(mode=0o700)
+    home.mkdir(mode=0o700)
+    with stand_ins() as (stand_in, _), ExitStack() as handles:
+        owner = stand_in({})
+        ts(desk, "start", name, "1280x800", "--light", "--scale", "1", "--home", str(home), "--owner", str(owner.pid))
+        record = json.loads(info(desk).read_text())
+        pids = [record["pid"], *(int(f.read_text()) for f in info(desk).parent.glob("*.pid"))]
+        running = {handles.enter_context(os.fdopen(os.pidfd_open(pid), "rb")) for pid in pids}
+        # (What the desktop writes meanwhile is removed too.)
+        until = time.monotonic() + HANG_GUARD
+        while desk.exists():
+            assert time.monotonic() < until, "the scratch folder's removal hang guard expired"
+            shutil.rmtree(desk, ignore_errors=True)
+        client = stand_in({"OLO_TEST_DESKTOP_ID": record["OLO_TEST_DESKTOP_ID"]})
+        running.add(handles.enter_context(os.fdopen(os.pidfd_open(client.pid), "rb")))
+        owner.kill()
+        until = time.monotonic() + HANG_GUARD
+        while running and (left := until - time.monotonic()) > 0:
+            running -= set(select.select(list(running), [], [], left)[0])
+        for handle in running:
+            signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
+        assert not running, "the owner removed the folder as start returned and ended, and the desktop kept running"
+        assert not desk.exists(), "the watcher made the removed folder again"
+    print("The owner removed the folder as start returned, and the watcher stopped the desktop.")
+
+
+def stdin_closed():
+    """A real `start --owner` run with its stdin closed, so the first fds it
+    opens would be 0: its owner ends with the desktop's folder whole, and
+    the watcher ends the desktop and removes the folder."""
+    desk = scratch / "closed"
+    desk.mkdir(mode=0o700)
+    (desk / "h").mkdir(mode=0o700)
+    with stand_ins() as (stand_in, _), ExitStack() as handles:
+        owner = stand_in({})
+        try:
+            ts(desk, "start", name, "1280x800", "--light", "--scale", "1", "--home", str(desk / "h"),
+               "--owner", str(owner.pid), closed=True)
+            record = json.loads(info(desk).read_text())
+            mine, watchers = b"\0".join([b"_watch", name.encode(), str(owner.pid).encode(), b""]), []
+            for proc in Path("/proc").iterdir():
+                try:
+                    if proc.name.isdigit() and mine in (proc / "cmdline").read_bytes():
+                        watchers.append(int(proc.name))
+                except OSError:
+                    pass
+            assert len(watchers) == 1, f"one watcher for the owner: {watchers}"
+            running = {handles.enter_context(os.fdopen(os.pidfd_open(pid), "rb")) for pid in (record["pid"], watchers[0])}
+            owner.kill()
+            until = time.monotonic() + HANG_GUARD
             while running and (left := until - time.monotonic()) > 0:
                 running -= set(select.select(list(running), [], [], left)[0])
-            assert not running, "the owner ended after the desktop's folder went, and the desktop kept running"
-        watcher.wait(timeout=HANG_GUARD)
-        print("The owner ended after the desktop's folder went, and the watcher stopped the desktop.")
+            for handle in running:
+                signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
+            assert not running, "the owner ended, and the desktop or its watcher kept running"
+            assert not info(desk).parent.exists(), "the watcher left the desktop's folder"
+        finally:
+            if info(desk).exists():
+                ts(desk, "stop", name)
+    print("A start with its stdin closed kept the watcher's fds its own, and the watcher removed the folder.")
+
+
+def unwatched():
+    """`start --owner` whose watcher never says it is watching: `start`
+    fails, saying so, and stops its desktop by its own record. Once with
+    the folder as it was, where the logs stay and the record and pid
+    files go; once with another desktop of the same name started in its
+    folder meanwhile, which is left alone."""
+    fake, ready = scratch / "watcher", scratch / "watcher-ready"
+    os.mkfifo(ready, 0o600)
+    fake.write_text(f"#!/bin/sh\necho $$ > {shlex.quote(str(ready))}\nexec sleep {HANG_GUARD}\n")
+    fake.chmod(0o700)
+    outcome = []
+
+    def failed(desk, meanwhile):
+        """`start`'s error once the test, having run `meanwhile`, ends its watcher."""
+        desk.mkdir(mode=0o700)
+        (desk / "h").mkdir(mode=0o700)
+
+        def run():
+            try:
+                ts(desk, "start", name, "1280x800", "--light", "--scale", "1", "--home", str(desk / "h"),
+                   "--owner", str(owner.pid), fixture="held-watcher", inherited={"TEST_WATCHER": str(fake)})
+                outcome.append(None)
+            except RuntimeError as error:
+                outcome.append(str(error))
+
+        here = os.open(ready, os.O_RDONLY | os.O_NONBLOCK)
+        thread = threading.Thread(target=run)
+        try:
+            thread.start()
+            assert select.select([here], [], [], HANG_GUARD)[0], "the stand-in watcher did not start"
+            held = os.pidfd_open(int(os.read(here, 64)))
+            try:
+                meanwhile()
+            finally:
+                signal.pidfd_send_signal(held, signal.SIGKILL)
+                os.close(held)
+            thread.join(HANG_GUARD)
+            assert not thread.is_alive(), "start's hang guard expired"
+            error = outcome.pop()
+            assert error and "watcher" in error, f"start went on without its watcher: {error}"
+        finally:
+            os.close(here)
+
+    def running(desk):
+        # Everything of a desktop has its runtime folder in its environment.
+        mine, left = f"XDG_RUNTIME_DIR={desk / 'run'}".encode(), []
+        for proc in Path("/proc").iterdir():
+            try:
+                if proc.name.isdigit() and mine in (proc / "environ").read_bytes().split(b"\0"):
+                    left.append(int(proc.name))
+            except OSError:
+                pass
+        return left
+
+    with stand_ins() as (stand_in, _), ExitStack() as handles:
+        owner = stand_in({})
+        desk = scratch / "unwatched"
+        try:
+            failed(desk, lambda: None)
+            folder = info(desk).parent
+            assert (folder / "app_server.log").exists() and (folder / "watch.log").exists(), "the failed start removed its logs"
+            assert not info(desk).exists() and not list(folder.glob("*.pid")), "the failed start left its record or pid files"
+            assert not running(desk), "the failed start left its desktop running"
+        finally:
+            if info(desk).exists():
+                ts(desk, "stop", name)
+
+        desk, first = scratch / "replaced", []
+
+        def replace():
+            # The first desktop, held by pidfd, and a second in its folder.
+            folder = info(desk).parent
+            record = json.loads(info(desk).read_text())
+            for pid in (record["pid"], *(int(f.read_text()) for f in folder.glob("*.pid"))):
+                first.append(handles.enter_context(os.fdopen(os.pidfd_open(pid), "rb")))
+            shutil.rmtree(folder)
+            folder.mkdir()
+            second = {"OLO_TEST_DESKTOP_ID": os.urandom(16).hex()}
+            theirs, their_client = stand_in(second), stand_in(second)
+            kept.update({info(desk): json.dumps({**second, "WAYLAND_DISPLAY": "wayland-8", "pid": theirs.pid}),
+                         folder / f"client.{their_client.pid}.pid": str(their_client.pid),
+                         folder / "sentinel": "the second desktop's"})
+            for path, text in kept.items():
+                path.write_text(text)
+            others.extend((theirs, their_client))
+
+        kept, others = {}, []
+        try:
+            failed(desk, replace)
+            assert all(proc.poll() is None for proc in others), "the failed start ended the desktop started in its folder since"
+            assert all(path.exists() and path.read_text() == text for path, text in kept.items()), \
+                "the failed start removed the files of the desktop started in its folder since"
+            waiting, until = set(first), time.monotonic() + HANG_GUARD
+            while waiting and (left := until - time.monotonic()) > 0:
+                waiting -= set(select.select(list(waiting), [], [], left)[0])
+            assert not waiting, "the failed start left its desktop running"
+        finally:
+            for handle in first:
+                if not select.select([handle], [], [], 0)[0]:
+                    signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
+    print("A start whose watcher didn't start stopped its desktop by its record, and left the one started in its folder since.")
+
+
+def owner_refused():
+    """`start` refuses an owner it couldn't watch (a number past a PID's
+    range, thousands of digits, an empty value, or `--owner` with nothing
+    after it) before it starts anything."""
+    desk = scratch / "refused"
+    desk.mkdir(mode=0o700)
+    (desk / "h").mkdir(mode=0o700)
+    try:
+        for owner in (["--owner", "9999999999"], ["--owner"], ["--owner", ""], ["--owner", "9" * 5000]):
+            given = shlex.join(owner)[:40]
+            try:
+                ts(desk, "start", name, "1280x800", "--light", "--scale", "1", "--home", str(desk / "h"), *owner)
+            except RuntimeError as error:
+                assert not info(desk).parent.exists(), f"start made a desktop for {given} before refusing it"
+                assert "--owner" in str(error), error
+            else:
+                raise AssertionError(f"start took {given}")
     finally:
-        for proc in started:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=HANG_GUARD)
-            if proc.stdout:
-                proc.stdout.close()
+        if info(desk).exists():
+            ts(desk, "stop", name)
+    print("Start refused owners it couldn't watch, and --owner with nothing after it, before starting anything.")
 
 
 @contextmanager
@@ -283,7 +622,14 @@ def main():
                         "--mount-proc", sys.executable, __file__, "--mounts"], check=True)
         slow_stop("slow")
         slow_stop("stuck")
+        owner_ends()
         owner_gone()
+        name_reused()
+        parent_swapped()
+        removed_at_once()
+        stdin_closed()
+        unwatched()
+        owner_refused()
         first, second = start(a, "slow-bus"), start(b)
         left, right = (json.loads(info(desk).read_text()) for desk in (a, b))
         for desk, session in ((a, left), (b, right)):
