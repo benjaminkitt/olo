@@ -1580,6 +1580,44 @@ with `|| exit 1`. On 2026-12-18 a scratch cleanup continued past its
 failed count check this way. The two folders it removed were on the
 list anyway.
 
+### Zig's shared cache kept Jato from storing the carried builds (2026-12-18, zig-cache)
+
+The four carried scripts (`crates/armadad-carried`,
+`crates/rex-link-carried`, `crates/diskbackup-host`, `apps/pool`)
+compile C with Zig in their nested Cargo builds. Zig kept it all in
+`~/.cache/zig`, which every script, target and worktree on the account
+shared. Jato doesn't store a build in which a file one script's tool
+changed was also examined by another script or another build:
+`jato why` named `~/.cache/zig/h/timestamp`, written by
+rex-link-carried's script and read by armadad-carried's, and Armada's
+build was never stored. Each nested Cargo now gets caches of its own
+under `CACHE/olo/zig/ID/PACKAGE/ZIG-TARGET` (`tools/carried.rs`), where
+CACHE is `$XDG_CACHE_HOME` when it is absolute, else `~/.cache`, and ID
+is a hash of the checkout and its target folder. The layout was
+verified on Jato 0.22.274:
+- Kept under the target folder or `OUT_DIR`, the caches still missed.
+  CACHE is taken to be outside the checkout and the target folder: an
+  `XDG_CACHE_HOME` inside the target folder brings that back.
+- Shared by every worktree (no ID), one worktree's build of changed C
+  rewrote index files that another worktree's stored build had read,
+  and that build was no longer put back whole.
+- `CACHE/olo/zig` is made by hand once for each cache root
+  (`mkdir -p ~/.cache/olo/zig` on this host). Jato checks the entries
+  of a folder a build script made, so if one worktree's script made
+  it, each other worktree's first build there changes it.
+
+On this host the change was measured with Jato 0.22.275 and 0.22.277
+(`jato build -p olo-armada -p olo-rex -p olo-pool`, two runs before it
+and three after). All five Cargo runs succeeded, and Jato stored none
+of them, each for a reason in Armada's nested aarch64 build. The first
+was refused because the nested Cargo examined olo-armada-pty's saved
+diagnostics (`fingerprint/output-lib-olo_armada_pty`) before writing
+them. The other four were refused because
+`armadad/aarch64-unknown-linux-musl/aarch64-unknown-linux-musl/release/build/adler2/HASH/out`
+changed during the build. Both are being reproduced in Jato. No run
+named a Zig cache. Until Jato stores a whole build of Armada, the hit
+on a repeat and the restore into an empty target are not shown.
+
 ### A carried program missing from OUT_DIR (2026-12-12, release-cache)
 
 On a partial restore, Jato left out a build script's copy in `OUT_DIR`

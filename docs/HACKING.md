@@ -23404,13 +23404,29 @@ line, before its last, says how long each part took. What is kept:
   programs for x86_64 and aarch64 Linux. If a nested Cargo command fails
   or leaves a missing or empty executable, the build stops with the
   package, target and Cargo's diagnostics (`tools/carried.rs`).
+  Each nested Cargo compiles its C with Zig into caches of its own, one
+  pair for each program and machine, in `olo/zig/ID` under the cache
+  root: `$XDG_CACHE_HOME` when it is absolute, else `~/.cache`. ID is a
+  hash of the checkout and its target folder, so each worktree has its
+  own. In Zig's shared `~/.cache/zig`, a script examined files that
+  another script's Zig, or another worktree's build, had changed, and
+  Jato didn't store the build: Armada's scripts ran again on each build.
+  Kept under the target folder, the caches still kept Jato from storing
+  it, so the cache root is taken to be outside the checkout and the
+  target folder. Make `olo/zig` under the cache root once, before its
+  first build (`mkdir -p ~/.cache/olo/zig` where `XDG_CACHE_HOME` is
+  unset). Jato checks the entries of each folder a build script made,
+  so where one worktree's script made it, each other worktree's first
+  build there keeps the first worktree's build from being put back
+  whole once.
   Pre-push runs `tools/dev/carried-build-check` when the push changes one
   of the four build scripts, `tools/carried.rs` or the check itself. It
   tries all three failures and removes the two generated files to check
-  that Cargo replaces them. Without Zig, Rex builds its Rust-only helper
-  and the other three omit their host programs. For a local check, set
-  `OLO_REX_LINK_SKIP`, `OLO_DISKBACKUP_HOST_SKIP`, `OLO_POOL_HOST_SKIP`
-  and `OLO_ARMADAD_SKIP` to skip the host builds.
+  that Cargo replaces them, and checks that each script gives its nested
+  Cargo Zig caches of its own. Without Zig, Rex builds its Rust-only
+  helper and the other three omit their host programs. For a local
+  check, set `OLO_REX_LINK_SKIP`, `OLO_DISKBACKUP_HOST_SKIP`,
+  `OLO_POOL_HOST_SKIP` and `OLO_ARMADAD_SKIP` to skip the host builds.
 - **The limits** (request 84): olo-crash's own, which the script writes
   as numbers, each named by its constant (`crates/release`'s test
   `the_release_machines_limits_are_olo_crashs` fails where they differ):

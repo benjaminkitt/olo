@@ -90,11 +90,12 @@ fn main() {
     if !zig && !skip {
         println!("cargo:warning=zig isn't installed (`dnf install zig`): Olo Agent Armada is built without its daemon for hosts, and sets a host up with this computer's own");
     }
+    let zig_home = if zig { carried::zig_home(&root, &out) } else { None };
     // (Both at once, each in a folder of its own: one waits on nothing
     // of the other's.)
     let builds = std::thread::scope(|scope| {
-        let (root, target) = (&root, &target);
-        let workers = HOSTS.map(|(triple, _)| scope.spawn(move || if zig { build(root, &target.join(triple), triple) } else { Vec::new() }));
+        let (root, target, zig_home) = (&root, &target, zig_home.as_deref());
+        let workers = HOSTS.map(|(triple, _)| scope.spawn(move || if zig { build(root, &target.join(triple), triple, zig_home) } else { Vec::new() }));
         workers.map(|worker| worker.join().unwrap())
     });
     let mut id = 0xcbf29ce484222325u64;
@@ -147,7 +148,8 @@ fn wrappers(dir: &Path, triple: &str) -> std::io::Result<(PathBuf, PathBuf)> {
     Ok((cc, ar))
 }
 
-fn build(root: &Path, target: &Path, triple: &str) -> Vec<u8> {
+/// `zig_home`: where Zig keeps its caches (`carried::zig_home`).
+fn build(root: &Path, target: &Path, triple: &str, zig_home: Option<&Path>) -> Vec<u8> {
     let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cargo.current_dir(root).args(["build", "--release", "--locked", "-p", "olo-armadad", "--bin", "olo-armadad", "--bin", "oa", "--target", triple, "--target-dir"]).arg(target);
     // (What this build was told is not for that one: its flags, its
@@ -182,6 +184,7 @@ fn build(root: &Path, target: &Path, triple: &str) -> Vec<u8> {
         }
     }
     let (cc, ar) = wrappers(target, triple).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-armadad on {triple}: {e}"));
+    carried::zig_caches(&mut cargo, zig_home, "olo-armadad", &triple.replace("-unknown", "")).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-armadad on {triple}: {e}"));
     let under = triple.replace('-', "_");
     cargo
         // (And no path of this computer in what the C compiler writes.)
