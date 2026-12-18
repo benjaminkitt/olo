@@ -1399,10 +1399,11 @@ before HOME changes:
 
 ### Where scratch goes, and when it goes (2026-12-08)
 
-Scratch goes in a folder of your own under `/var/tmp`, and goes once it
-has served, not at a sweep later (Ben, that day: ">300gb of build
+In Armada, keep scratch in your own `$TMPDIR`. Outside Armada, use a
+folder of your own under `/var/tmp`. Remove scratch as soon as it has
+served its purpose. Ben asked on 2026-12-08, ">300gb of build
 artifacts etc in /var/tmp are we cleaning things up when they're no
-longer needed?"):
+longer needed?"
 
 - An item's scratch (its pictures, logs, scripts) within the hour of
   its landing; what its report cites stays until then.
@@ -1440,6 +1441,27 @@ longer needed?"):
   between its subvolumes, each mounted at a path of its own, are one
   file system's (Linux allows a clone across mounts of one btrfs since
   5.18), so a cache and a target there share their blocks.
+
+### `set -e` does nothing in Claude Code's Bash tool (2026-12-18)
+
+Claude Code's Bash tool runs each command before the end of an `&&`
+list (`… && eval '<command>' && pwd -P >| …`, as `/proc/$$/cmdline`
+shows). Bash ignores `set -e` in every command of an `&&` list except
+the last, and in subshells started there, so a failing step does not
+stop the steps after it. A harmless reproduction:
+
+```
+( set -e; false; echo "went on" )  # in the Bash tool: prints "went on"
+bash -c 'set -e; false; echo "went on"'  # prints nothing and exits 1
+```
+
+A script run as its own `bash` process, such as a job (`oa job run …
+bash FILE`), starts outside that list, so `set -e` works there. In the
+Bash tool, guard anything that removes or overwrites with an explicit
+test (`if [ "$n" -eq 30 ]; then rm -rf -- …; fi`), or end each step
+with `|| exit 1`. On 2026-12-18 a scratch cleanup continued past its
+failed count check this way. The two folders it removed were on the
+list anyway.
 
 ### A carried program missing from OUT_DIR (2026-12-12, release-cache)
 
