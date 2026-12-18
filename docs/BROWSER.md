@@ -773,6 +773,14 @@ that distinction, run `tools/browser/fault-check "$TMPDIR/pause" navigation`.
 The check suspends its own Hub, invokes Reload without a key press,
 chooses Wait and resumes the Hub. The server must see one reload.
 
+An engine can stop while two windows of a profile show its pages. To
+check that, run `tools/browser/fault-check "$TMPDIR/windows" windows`.
+The check opens Open Page in the second window, ends its own engine
+and waits for both windows to say so. Open Page must still be up. The
+check cancels it and reloads the second window, which starts the
+engine again, and the first window must still show its notice. Then it
+reloads the first window and presses a key in its page.
+
 ### Check a running session across upgrades
 
 [The session check](../tools/browser/session-check) opens a named

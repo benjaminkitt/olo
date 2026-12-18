@@ -241,6 +241,27 @@ Each note: what to do, then why (what happened), then how to apply it.
   Downloads did not open for it. The count of starts belongs to the
   run. While it outlived the run, a start whose engine had ended
   opened an empty Downloads.
+- **A Browser window names the engine run in what it asks of the
+  engine.** A run numbers its views, downloads, requests and tokens
+  from the start, and the next run gives the same numbers to other
+  things. A tab keeps the run its view was opened on (`Tab::run`, from
+  `Profile::open`, which starts the engine and sends `Open` under one
+  hold of the engine's lock). `Profile::send` refuses a command for a
+  run that has gone, and `Msg::Lost` and `Msg::Event` carry their
+  run. A window can open a page on the next run before it hears that
+  the last one went, so `Tab::lost` takes only the tabs of the lost
+  run, and `lost::Loss` says what else of the window was that run's:
+  the page it shows, a close check, a Save Download panel. A retired
+  tab gets a new identity, and a close under way has to follow it
+  (`Closing::renamed`) or it stops at that tab. Before, the old run's
+  end destroyed that new page. A press on an old Downloads row, or an
+  old agreement to stop downloads, could stop the next run's download
+  of the same number (2026-12-18).
+- **Read one of several windows by its surface.** `desk.nodes()`
+  finds a window's tree by its title, and two Browser windows on one
+  address have the same title. `desk.ask(hints=[SURFACE])` gives the
+  controls of the window with that surface, in front or not. The
+  fault check's `windows` case reads each window's notice that way.
 - **Check both copies of FFmpeg.** Fedora 44 supplied libavcodec 62
   here. Ladybird built its own libavcodec 63 without H.264. A check
   limited to VP9 and AV1 missed a failure to install the H.264 picture

@@ -13,6 +13,7 @@ mod fullscreen;
 mod inspector;
 mod launch;
 mod location;
+mod lost;
 mod media;
 mod memory;
 mod notices;
@@ -188,8 +189,8 @@ impl Application {
             AppEvent::Pressure(action) => {
                 if action == watchdog::Pressure::Trim {
                     for owner in self.owners() {
-                        let _ = owner.send(None, 0, next_id(), Action::Processes);
-                        let _ = owner.send(None, 0, next_id(), Action::Trim);
+                        owner.ask(Action::Processes);
+                        owner.ask(Action::Trim);
                     }
                 }
                 for (&id, handle) in &self.windows {
@@ -283,14 +284,16 @@ enum Msg {
     OpenFile(url::Url),
     Display(Identity, u64, u64, share::Choice),
     Clipboard(Identity, u64, u64, String),
-    ChooseDownload(u64, String, std::path::PathBuf),
+    ChooseDownload(u64, u64, String, std::path::PathBuf),
     Geometry(u64, Viewport),
     Present(Identity, u64, Presentation),
     Rejected(Identity, u64, ExternalMemory, Viewport),
     Checking(u8),
     Ready,
-    Event(Box<Event>),
-    Lost(String),
+    /// An event from the engine run of the given number.
+    Event(u64, Box<Event>),
+    /// The engine run of the given number has gone, with the reason.
+    Lost(u64, String),
     Library(Option<Arc<Library>>),
     /// Darken This Site could not save its change to the site list.
     SiteUnsaved(olo_kit::settings::light_sites::Unsaved),
@@ -335,6 +338,8 @@ struct Browser {
     prompt: Option<Prompt>,
     credentials: Option<passwords::Popup>,
     files: Option<olo_kit::LocalWindow<olo_kit::file_panel::PanelView>>,
+    /// The engine run whose download the Save Download panel in `files` asks about.
+    saving: Option<u64>,
     upload: Option<upload::Upload>,
     preview: Option<printing::Preview>,
     timer: Option<(Instant, TimerId)>,
@@ -394,6 +399,14 @@ impl Browser {
             target.send(Msg::Command("about-engine".into()));
         });
         let (library, downloads) = profile.register(id, cx.messenger());
+        // A tab can arrive from another window on an engine run that ended while the tab was
+        // in transit. This window was not registered yet to receive Msg::Lost, so compare the
+        // tab's run with the profile's current downloads run.
+        for tab in &mut tabs {
+            if tab.requested && tab.run != downloads.run() {
+                tab.lost(tab.run, tr("The process showing this page stopped."));
+            }
+        }
         let shown = cx.is_window_shown();
         for (i, tab) in tabs.iter_mut().enumerate() {
             tab.visibility(&profile, i == selected && shown);
@@ -463,6 +476,7 @@ impl Browser {
             prompt: None,
             credentials: None,
             files: None,
+            saving: None,
             upload: None,
             preview: None,
             timer: None,
@@ -533,6 +547,12 @@ impl Browser {
         if let Some(panel) = self.files.take() {
             panel.close(cx);
         }
+        self.saving = None;
+        self.close_page_panels(cx);
+    }
+
+    // The upload and the print that the page on show asked for.
+    fn close_page_panels(&mut self, cx: &mut Cx<Self>) {
         self.cancel_upload(cx);
         self.cancel_print(cx);
         if self.panel == Some(Panel::Print) {
@@ -833,13 +853,13 @@ impl View for Browser {
                     let _ = tab.post(&self.profile, request, Action::Clipboard { text });
                 }
             }
-            Msg::ChooseDownload(request, name, folder) => self.download_path(request, name, folder, cx),
+            Msg::ChooseDownload(run, request, name, folder) => self.download_path(run, request, name, folder, cx),
             Msg::OpenFile(url) => self.navigate(url.to_string(), cx),
             Msg::Command(command) => {
                 self.command(&command, cx);
             }
             Msg::Geometry(tab, viewport) => self.geometry(tab, viewport, cx),
-            Msg::Event(event) => self.event(*event, cx),
+            Msg::Event(run, event) => self.event(run, *event, cx),
             Msg::Present(id, view, presentation) => {
                 if self.tab().id != id || self.tab().view != view || !self.showing_page() {
                     return;
@@ -884,22 +904,29 @@ impl View for Browser {
                 self.tab_mut().bitmap = !self.profile.gpu.load(Ordering::Acquire);
                 cx.invalidate();
             }
-            Msg::Lost(error) => {
-                self.close_file_panels(cx);
-                self.checking = None;
-                self.clear_surface(cx);
-                self.dismiss_prompt(cx);
-                for tab in &mut self.tabs {
-                    if tab.requested {
-                        let address = tab.url().to_owned();
-                        tab.retire(&self.profile);
-                        tab.pending_url = Some(address);
-                        tab.error = Some(tabs::PageError::Failed(error.clone()));
+            Msg::Lost(run, error) => {
+                // A window can open a page on the next engine run before it hears that the
+                // last one has gone. It then puts away only what belonged to the lost run.
+                // An Open Page panel belongs to no run and stays.
+                let loss = lost::Loss::of(&self.tabs, self.selected, self.closing.as_ref(), self.saving, run);
+                if loss.save {
+                    if let Some(panel) = self.files.take() {
+                        panel.close(cx);
                     }
+                    self.saving = None;
                 }
+                if loss.page {
+                    self.close_page_panels(cx);
+                    self.checking = None;
+                    self.clear_surface(cx);
+                    self.dismiss_prompt(cx);
+                }
+                lost::retire(&mut self.tabs, self.closing.as_mut(), run, &error);
                 // The engine can disconnect while its close check is in
                 // flight. No document remains to answer that request.
-                if let Some(exit) = self.closing.take().and_then(|batch| batch.exit) {
+                if loss.close
+                    && let Some(exit) = self.closing.take().and_then(|batch| batch.exit)
+                {
                     self.finish_exit(exit, cx);
                     return;
                 }

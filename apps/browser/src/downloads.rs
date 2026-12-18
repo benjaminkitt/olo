@@ -57,6 +57,11 @@ impl std::ops::Deref for Seen {
 }
 
 impl Seen {
+    /// The engine run these downloads belong to. 0 while none runs.
+    pub fn run(&self) -> u64 {
+        self.run
+    }
+
     /// Takes the profile's downloads as they are now. True when the
     /// engine run they belong to has started a transfer since this
     /// window last looked. Each start is told once, at the first look
@@ -108,8 +113,15 @@ impl Transfers {
         Self { current: Mutex::default(), profile, reports }
     }
 
-    pub fn snapshot(&self) -> List {
-        self.current.lock().unwrap().list.clone()
+    /// The engine run the downloads belong to. 0 while none runs.
+    pub fn run(&self) -> u64 {
+        self.current.lock().unwrap().run
+    }
+
+    /// The unfinished downloads, with the engine run they belong to.
+    pub fn pending(&self) -> (u64, Vec<u64>) {
+        let current = self.current.lock().unwrap();
+        (current.run, current.list.values().filter(|item| item.status <= 1).map(|item| item.download).collect())
     }
 
     /// The downloads as they are now, for a window to keep.
@@ -362,14 +374,15 @@ mod tests {
         // refresh for it. Nothing of that transfer is left to show.
         assert_eq!(transfers.update(7, under_way(6), true), Some(true));
         transfers.end();
-        assert_eq!(badge(), 0);
+        assert_eq!((badge(), transfers.run()), (0, 0));
         assert!(!window.refresh(&transfers), "a transfer whose engine had ended opened an empty list");
         assert!(window.is_empty());
         // Another engine run begins. The first run's receiver still held an update. It is
         // refused, so no window is told.
         transfers.begin(8);
+        assert_eq!(transfers.run(), 8);
         assert_eq!(transfers.update(7, Download { received: 20, ..under_way(4) }, true), None);
-        assert_eq!((transfers.snapshot().len(), badge()), (0, 0));
+        assert_eq!((transfers.seen().len(), badge()), (0, 0));
         // The new run shows a download from an earlier session again. That is no transfer
         // starting, for the held window either.
         assert_eq!(transfers.update(8, Download { restored: true, status: 2, ..under_way(9) }, true), Some(true));

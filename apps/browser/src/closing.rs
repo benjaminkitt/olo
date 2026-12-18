@@ -1,7 +1,7 @@
 //! Keep all the tabs until the last page agrees to close. LibWeb only
 //! offers a beforeunload prompt for a visible document.
 
-use crate::{Action, AppEvent, Browser, Identity, Msg, app, next_id, prompt::Question};
+use crate::{Action, AppEvent, Browser, Identity, Msg, app, next_id, prompt::Question, tabs::Tab};
 use olo_kit::{Cx, TimerId, files, words};
 use std::{io::ErrorKind, sync::Arc};
 
@@ -9,6 +9,9 @@ use std::{io::ErrorKind, sync::Arc};
 pub struct Exit {
     quit: bool,
     profile: u64,
+    // The engine run whose downloads were approved. Another run can
+    // give one of its own the same number.
+    run: u64,
     approved: Arc<[u64]>,
 }
 
@@ -20,19 +23,21 @@ pub enum DownloadCheck {
 impl DownloadCheck {
     // The prompt covers only the transfers present at the request. A
     // later download needs its own decision before the last window goes.
-    pub fn progress(&self, list: &crate::downloads::List) -> (String, Option<&'static str>) {
+    pub fn progress(&self, now: &crate::downloads::Seen) -> (String, Option<&'static str>) {
         let (Self::BeforeQuit(exit) | Self::LastWindow(exit)) = self;
+        // The downloads of another engine run are not the ones this prompt asked about.
+        let item = |id: &u64| now.get(id).filter(|_| now.run() == exit.run);
         let mut count = 0;
         let mut received = 0u64;
         let mut total = Some(0u64);
-        for item in exit.approved.iter().filter_map(|id| list.get(id)).filter(|d| d.status <= 1) {
+        for item in exit.approved.iter().filter_map(item).filter(|d| d.status <= 1) {
             count += 1;
             received = received.saturating_add(item.received);
             total = total.zip(item.total).and_then(|(sum, len)| sum.checked_add(len));
         }
         if count == 0 {
             let outcome = if let [id] = &*exit.approved {
-                match list.get(id).map(|d| d.status) {
+                match item(id).map(|d| d.status) {
                     Some(2) => words::tr("Download complete"),
                     Some(3) => words::tr("Cancelled"),
                     Some(_) => words::tr("Download failed"),
@@ -48,6 +53,49 @@ impl DownloadCheck {
             text.push_str(&format!(" / {}", files::format_size(size)));
         }
         (text, None)
+    }
+}
+
+/// What a close does next.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// Ask the page of the tab at this index whether it can close.
+    Ask(usize),
+    /// A target is no longer the page the close was asked for. The close ends there.
+    Changed,
+    /// Every target has agreed or has no page to ask.
+    Done,
+}
+
+impl Closing {
+    /// The tab whose page was asked whether it can close and has not answered.
+    pub fn awaited(&self) -> Option<Identity> {
+        self.targets.get(self.next).copied()
+    }
+
+    /// A target keeps its place under a new identity. The end of an
+    /// engine run gives each of its tabs a new one (`lost::retire`).
+    pub fn renamed(&mut self, old: Identity, new: Identity) {
+        for id in self.targets.iter_mut().chain([&mut self.first]) {
+            if *id == old {
+                *id = new;
+            }
+        }
+    }
+
+    // Passes the targets that have no page to ask.
+    fn step(&mut self, tabs: &[Tab]) -> Step {
+        while let Some(&id) = self.targets.get(self.next) {
+            let Some(i) = tabs.iter().position(|tab| tab.id == id) else { return Step::Changed };
+            let tab = &tabs[i];
+            // There is nothing to ask until a view has opened. Destroy
+            // withdraws a queued navigation if the engine is still starting.
+            if tab.requested && tab.view != 0 && tab.error.is_none() && !tab.hung {
+                return Step::Ask(i);
+            }
+            self.next += 1;
+        }
+        Step::Done
     }
 }
 
@@ -76,8 +124,8 @@ impl Browser {
         if !self.prepare_close(cx) {
             return;
         }
-        let pending = self.profile.pending_downloads();
-        let exit = Exit { quit: true, profile: self.profile.number, approved: pending.into() };
+        let (run, pending) = self.profile.pending_downloads();
+        let exit = Exit { quit: true, profile: self.profile.number, run, approved: pending.into() };
         // Ask in the window where Quit was chosen, before closing any
         // other windows. The transfers keep running during page checks.
         if exit.approved.is_empty() {
@@ -96,8 +144,8 @@ impl Browser {
 
     pub fn finish_exit(&mut self, exit: Exit, cx: &mut Cx<Self>) {
         let approved = if exit.profile == self.profile.number { exit.approved.as_ref() } else { &[] };
-        if let Err(pending) = self.profile.finish_window(self.id, approved) {
-            let current = Exit { quit: exit.quit, profile: self.profile.number, approved: pending.into() };
+        if let Err((run, pending)) = self.profile.finish_window(self.id, exit.run, approved) {
+            let current = Exit { quit: exit.quit, profile: self.profile.number, run, approved: pending.into() };
             self.ask(Question::QuitDownloads(DownloadCheck::LastWindow(current)), cx);
             if !cx.is_window_active() {
                 cx.activate_window();
@@ -135,26 +183,24 @@ impl Browser {
     }
 
     fn continue_close(&mut self, mut batch: Closing, cx: &mut Cx<Self>) {
-        while let Some(&id) = batch.targets.get(batch.next) {
-            let Some(i) = self.tabs.iter().position(|tab| tab.id == id) else { return };
-            let tab = &self.tabs[i];
-            // There is nothing to ask until a view has opened. Destroy
-            // withdraws a queued navigation if the engine is still starting.
-            if tab.requested && tab.view != 0 && tab.error.is_none() && !tab.hung {
-                let request = next_id();
-                match tab.post(&self.profile, request, Action::CheckClose) {
-                    Ok(()) => {
-                        batch.request = request;
-                        batch.showing = false;
-                        self.closing = Some(batch);
-                        self.time_close(cx);
-                        return;
-                    }
-                    Err(e) if matches!(e.kind(), ErrorKind::NotConnected | ErrorKind::BrokenPipe) => {}
-                    Err(_) => return self.stalled_close(i, cx),
+        loop {
+            let i = match batch.step(&self.tabs) {
+                Step::Ask(i) => i,
+                Step::Changed => return,
+                Step::Done => break,
+            };
+            let request = next_id();
+            match self.tabs[i].post(&self.profile, request, Action::CheckClose) {
+                Ok(()) => {
+                    batch.request = request;
+                    batch.showing = false;
+                    self.closing = Some(batch);
+                    self.time_close(cx);
+                    return;
                 }
+                Err(e) if matches!(e.kind(), ErrorKind::NotConnected | ErrorKind::BrokenPipe) => batch.next += 1,
+                Err(_) => return self.stalled_close(i, cx),
             }
-            batch.next += 1;
         }
 
         if let Some(exit) = batch.exit {
@@ -258,5 +304,53 @@ impl Browser {
             batch.next += 1;
             self.continue_close(batch, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lost::{self, Loss};
+
+    fn page(run: u64) -> Tab {
+        let mut tab = Tab::blank(1, 1);
+        tab.committed = "http://one.test/".into();
+        (tab.requested, tab.run, tab.view) = (true, run, 5);
+        tab
+    }
+
+    fn close(targets: &[&Tab], first: &Tab) -> Closing {
+        Closing { exit: None, targets: targets.iter().map(|tab| tab.id).collect(), first: first.id, next: 0, request: 0, showing: false, timeout: None }
+    }
+
+    /// Close Other Tabs keeps the fourth tab and asks the page of each of the others in
+    /// turn. The end of engine run 7 reaches the window while a page of run 8 is answering.
+    #[test]
+    fn a_close_goes_on_past_a_tab_whose_engine_run_went_while_another_page_answered() {
+        let mut tabs = [page(8), page(7), page(8), page(7)];
+        let mut batch = close(&[&tabs[0], &tabs[1], &tabs[2]], &tabs[3]);
+        assert_eq!(batch.step(&tabs), Step::Ask(0));
+        // The answer the close waits for is run 8's, so the close stays.
+        assert!(!Loss::of(&tabs, 0, Some(&batch), None, 7).close);
+        lost::retire(&mut tabs, Some(&mut batch), 7, "gone");
+        // The first page agrees. The second tab has no page left to ask, and the third
+        // page is asked.
+        batch.next += 1;
+        assert_eq!(batch.step(&tabs), Step::Ask(2), "the close stopped at a tab whose engine run had gone");
+        // The kept tab was on run 7 too. The close still ends on it, and it is no target.
+        assert!(batch.first == tabs[3].id && !batch.targets.contains(&tabs[3].id));
+        batch.next += 1;
+        assert_eq!(batch.step(&tabs), Step::Done);
+
+        // A close that waits on a page of run 7 has nobody left to answer it.
+        let tabs = [page(8), page(7)];
+        assert!(Loss::of(&tabs, 0, Some(&close(&[&tabs[1]], &tabs[0])), None, 7).close);
+
+        // A tab whose page was replaced any other way still ends the close.
+        let mut tabs = [page(8), page(8)];
+        let mut batch = close(&[&tabs[0], &tabs[1]], &tabs[0]);
+        tabs[1] = page(8);
+        batch.next = 1;
+        assert_eq!(batch.step(&tabs), Step::Changed);
     }
 }

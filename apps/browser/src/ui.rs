@@ -1006,6 +1006,9 @@ impl Browser {
                 if self.downloads.is_empty() {
                     rows = rows.child(div().p(px(m::SPACING)).child(StringView::new("No downloads yet.").dim(true)));
                 }
+                // A button names the engine run that listed its download. The window may have
+                // taken another run's list by the time it handles the press.
+                let run = self.downloads.run();
                 for (id, download) in self.downloads.iter().rev() {
                     let name = crate::downloads::file_name(&download.path);
                     let state = match download.status {
@@ -1028,13 +1031,13 @@ impl Browser {
                     }
                     let mut line = div().flex().gap(px(m::TIGHT)).items_center();
                     match download.status {
-                        0 if download.resumable => line = line.child(button(cx, "Pause", format!("pause:{id}")).small()),
-                        1 => line = line.child(button(cx, "Resume", format!("resume:{id}")).small().enabled(download.resumable)),
-                        2 => line = line.child(button(cx, "Show in Tracker", format!("reveal:{id}")).small()),
+                        0 if download.resumable => line = line.child(button(cx, "Pause", format!("pause:{run}:{id}")).small()),
+                        1 => line = line.child(button(cx, "Resume", format!("resume:{run}:{id}")).small().enabled(download.resumable)),
+                        2 => line = line.child(button(cx, "Show in Tracker", format!("reveal:{run}:{id}")).small()),
                         _ => {}
                     }
                     if download.status <= 1 {
-                        line = line.child(button(cx, "Cancel", format!("cancel:{id}")).small());
+                        line = line.child(button(cx, "Cancel", format!("cancel:{run}:{id}")).small());
                     }
                     let mut row = div()
                         .p(px(m::SPACING))

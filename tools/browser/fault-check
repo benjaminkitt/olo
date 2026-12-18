@@ -229,6 +229,51 @@ def exercise(desk, case, server, dest, stack):
             return
         desk.wait_title("Station 2")
         assert server.hits["get"] == 2
+    elif case == "windows":
+        # A second window of the profile shows a page from the same engine.
+        one = desk.window()
+        action("window")
+        two = until(lambda: next((w for w in desk.windows() if w["id"] != one["id"] and w["focused"] and desk.mapped(w)), None))
+        desk.navigate(address)
+        desk.wait_title("Station 2")
+        # Open Page is up in the second window as the engine stops.
+        action("open")
+        panel = until(lambda: next((w for w in desk.windows() if w["title"] == "Open Page" and desk.mapped(w)), None))
+
+        def offered(window):
+            # A hint tree lists one window's controls by its surface, whichever window is in front.
+            return any(n.get("name") == "Open in Chrome…" for tree in desk.ask(hints=[window["surface"]]) for n in tree["nodes"])
+
+        def reload(window):
+            assert desk.ask(invoke_in={"surface": window["surface"], "command": "reload"})["ok"]
+
+        def title(window):
+            return next(w["title"] for w in desk.windows() if w["id"] == window["id"])
+
+        victim = interrupt(desk, root, "olo-browser-eng")
+        until(lambda: victim not in desk.sample(root)["tree"])
+        until(lambda: offered(one) and offered(two), 10)
+        # Open Page belongs to no engine. The file chosen there opens on the next one.
+        assert any(w["id"] == panel["id"] and desk.mapped(w) for w in desk.windows()), "Open Page closed when the engine stopped"
+        # The panel is kept out of the tree an agent reads, so it is closed as a window.
+        assert desk.ipc("close", id=panel["id"])["type"] == "ok"
+        until(lambda: all(w["id"] != panel["id"] for w in desk.windows()))
+        desk.ipc("activate", id=two["id"])
+        until(lambda: (desk.window() or {}).get("id") == two["id"])
+        print("Open Page stayed open when the engine stopped.", flush=True)
+        # The second window's reload starts the engine again. The first window's page
+        # was lost with the engine before. It still says so.
+        reload(two)
+        desk.wait_title("Station 3")
+        assert offered(one) and not offered(two)
+        print("One window reloaded onto a new engine and the other kept its notice.", flush=True)
+        # The first window's own reload brings its page back, and the second window keeps its page.
+        reload(one)
+        until(lambda: title(one).startswith("Station 4 ·"), 25)
+        assert not offered(one) and not offered(two) and title(two).startswith("Station 3 ·")
+        assert desk.ipc("close", id=two["id"])["type"] == "ok"
+        until(lambda: len(desk.windows()) == 1 and desk.window() and desk.window()["id"] == one["id"])
+        print("Both windows have pages from the new engine.", flush=True)
     elif case == "recover":
         desk.key(31)
         until(lambda: desk.control("Wait"), 7)
@@ -303,7 +348,7 @@ def exercise(desk, case, server, dest, stack):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("cases", nargs="*", default="renderer gpu network hub submit adapter stall recover navigation hung".split())
+    parser.add_argument("cases", nargs="*", default="renderer gpu network hub submit adapter windows stall recover navigation hung".split())
     parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--video", type=Path)
     args = parser.parse_args()

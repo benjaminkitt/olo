@@ -736,6 +736,11 @@ impl Browser {
             return true;
         }
         let number = |p: &str| command.strip_prefix(p)?.parse::<u64>().ok();
+        // A download's button names the engine run that listed it, then the download.
+        let download = |p: &str| {
+            let (run, download) = command.strip_prefix(p)?.split_once(':')?;
+            Some((run.parse::<u64>().ok()?, download.parse::<u64>().ok()?))
+        };
         match command {
             "exit-fullscreen" => return self.exit_fullscreen(None, cx),
             "print" => self.open_print(cx),
@@ -747,6 +752,7 @@ impl Browser {
             "open" if !self.file_panel_open(cx) && self.upload.is_none() && self.preview.is_none() && !crate::capture::locked() => {
                 let target = cx.messenger();
                 let panel = FilePanel::open(olo_xdg::user_dir("DOCUMENTS").unwrap_or_default()).types(&["html", "htm", "xhtml"]);
+                self.saving = None;
                 self.files = file_panel::show_here(cx, "Open Page", panel, move |answer| {
                     if let PanelResult::Chosen(path) = answer.result
                         && let Ok(url) = url::Url::from_file_path(path)
@@ -972,17 +978,17 @@ impl Browser {
                     self.show_panel(None, cx);
                 }
             }
-            _ if let Some(download) = number("pause:") => {
-                let _ = self.profile.send(None, 0, next_id(), Action::Pause { download });
+            _ if let Some((run, download)) = download("pause:") => {
+                let _ = self.profile.send(run, None, 0, next_id(), Action::Pause { download });
             }
-            _ if let Some(download) = number("resume:") => {
-                let _ = self.profile.send(None, 0, next_id(), Action::Resume { download });
+            _ if let Some((run, download)) = download("resume:") => {
+                let _ = self.profile.send(run, None, 0, next_id(), Action::Resume { download });
             }
-            _ if let Some(download) = number("cancel:") => {
-                let _ = self.profile.send(None, 0, next_id(), Action::Cancel { download });
+            _ if let Some((run, download)) = download("cancel:") => {
+                let _ = self.profile.send(run, None, 0, next_id(), Action::Cancel { download });
             }
-            _ if let Some(id) = number("reveal:") => {
-                if let Some(item) = self.downloads.get(&id) {
+            _ if let Some((run, id)) = download("reveal:") => {
+                if let Some(item) = self.downloads.get(&id).filter(|_| self.downloads.run() == run) {
                     let file = PathBuf::from(&item.path);
                     if file.is_absolute() && item.status == 2 {
                         cx.work(

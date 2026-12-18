@@ -323,7 +323,7 @@ impl Browser {
             }
         }
         let answer = |request, action| {
-            let _ = self.profile.send(Some(p.id), self.tab().view, request, action);
+            let _ = self.profile.send(self.tab().run, Some(p.id), self.tab().view, request, action);
         };
         match p.question {
             Question::Passkey(sheet) => {
@@ -482,7 +482,7 @@ impl Browser {
             Question::Passkey(sheet) => return sheet.body(self, cx, sites),
             Question::BeforeUnload(_) | Question::QuitDownloads(_) => {
                 let (subject, finished) = match &p.question {
-                    Question::QuitDownloads(check) => check.progress(&self.profile.transfers.snapshot()),
+                    Question::QuitDownloads(check) => check.progress(&self.profile.transfers.seen()),
                     _ => (self.tab().origin(), None),
                 };
                 let (tone, title, detail, accept) = if let Some(outcome) = finished {

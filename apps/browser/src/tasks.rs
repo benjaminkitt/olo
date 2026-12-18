@@ -5,7 +5,6 @@
 use crate::{
     AppEvent, Profile, app,
     memory::{MIB, Process, Usage},
-    next_id,
     tabs::Life,
     watchdog::Entry,
 };
@@ -127,7 +126,7 @@ impl Manager {
         }
         let Some(owner) = self.owner.upgrade() else { return cx.close_window() };
         self.running = true;
-        let _ = owner.send(None, 0, next_id(), Action::Processes);
+        owner.ask(Action::Processes);
         let number = owner.number;
         let watch = owner.watch.clone();
         cx.work(move || watch.inspect(number), |(usage, entries)| Message::Measured(usage, entries));

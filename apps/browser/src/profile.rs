@@ -28,6 +28,61 @@ struct Running<E = Engine> {
     theme: PageTheme,
 }
 
+/// What takes a run's commands.
+trait Commands {
+    fn send(&self, command: Command) -> io::Result<()>;
+}
+
+impl Commands for Engine {
+    fn send(&self, command: Command) -> io::Result<()> {
+        Engine::send(self, command)
+    }
+}
+
+/// Gives `command` to engine run `run`. Another run, or none, refuses
+/// it. A window asks one run for something by a number that run gave
+/// it (a view, a download, a request), and the next run can use the
+/// same number for something else.
+fn deliver<E: Commands>(engine: &Mutex<Option<Running<E>>>, run: u64, command: Command) -> io::Result<()> {
+    let running = engine.lock().unwrap();
+    running.as_ref().filter(|running| running.generation == run).ok_or(io::ErrorKind::NotConnected)?.engine.send(command)
+}
+
+// Two window loopers can finish their page checks together. Count a
+// window as gone as soon as it agrees to leave. Only the last one can
+// stop the profile's downloads, and only those shown at approval. The
+// approval names downloads of one engine run. Another run's download
+// with one of those numbers was never asked about, so it is not
+// approved, and each cancel goes to the approved run alone.
+fn agree<E: Commands>(routes: &Mutex<Routes>, engine: &Mutex<Option<Running<E>>>, transfers: &Transfers, window: u64, run: u64, approved: &[u64]) -> Result<(), (u64, Vec<u64>)> {
+    let mut routes = routes.lock().unwrap();
+    let last = routes.windows.keys().all(|id| *id == window || routes.leaving.contains(id));
+    let (now, pending) = if last { transfers.pending() } else { (run, Vec::new()) };
+    if pending.iter().any(|id| now != run || approved.binary_search(id).is_err()) {
+        return Err((now, pending));
+    }
+    routes.leaving.insert(window);
+    drop(routes);
+    for download in pending {
+        let _ = deliver(engine, now, Command { id: None, view: 0, request: next_id(), action: Action::Cancel { download } });
+    }
+    Ok(())
+}
+
+/// Gives the engine run that is there the command `command` makes for
+/// it, starting a run with `start` when there is none. Returns the
+/// run's number. Both happen under one hold of the lock, so the
+/// command reaches the run the caller is told and no other.
+fn seat<E: Commands>(engine: &Mutex<Option<Running<E>>>, start: impl FnOnce() -> io::Result<Running<E>>, command: impl FnOnce(u64) -> Command) -> io::Result<u64> {
+    let mut running = engine.lock().unwrap();
+    let running = match &mut *running {
+        Some(running) => running,
+        empty => empty.insert(start()?),
+    };
+    running.engine.send(command(running.generation))?;
+    Ok(running.generation)
+}
+
 #[derive(Default)]
 struct Routes {
     library: Arc<Library>,
@@ -189,26 +244,16 @@ impl Profile {
         self.routes.lock().unwrap().players.remove(&window);
     }
 
-    pub fn pending_downloads(&self) -> Vec<u64> {
-        self.transfers.snapshot().values().filter(|item| item.status <= 1).map(|item| item.download).collect()
+    /// The unfinished downloads, with the engine run they belong to.
+    pub fn pending_downloads(&self) -> (u64, Vec<u64>) {
+        self.transfers.pending()
     }
 
-    // Two window loopers can finish their page checks together. Count a
-    // window as gone as soon as it agrees to leave. Only the last one
-    // can stop the profile's downloads, and only those shown at approval.
-    pub fn finish_window(&self, window: u64, approved: &[u64]) -> Result<(), Vec<u64>> {
-        let mut routes = self.routes.lock().unwrap();
-        let last = routes.windows.keys().all(|id| *id == window || routes.leaving.contains(id));
-        let pending = if last { self.pending_downloads() } else { Vec::new() };
-        if pending.iter().any(|id| approved.binary_search(id).is_err()) {
-            return Err(pending);
-        }
-        routes.leaving.insert(window);
-        drop(routes);
-        for download in pending {
-            let _ = self.send(None, 0, next_id(), Action::Cancel { download });
-        }
-        Ok(())
+    /// Counts `window` as gone if it may go. `approved` names the
+    /// downloads of engine run `run` that the person agreed to stop. A
+    /// refusal gives the downloads to ask about, with their run.
+    pub fn finish_window(&self, window: u64, run: u64, approved: &[u64]) -> Result<(), (u64, Vec<u64>)> {
+        agree(&self.routes, &self.engine, &self.transfers, window, run, approved)
     }
 
     pub fn unregister(&self, window: u64) {
@@ -229,11 +274,18 @@ impl Profile {
         }
     }
 
-    pub fn start(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>) -> io::Result<()> {
-        let mut running = self.engine.lock().unwrap();
-        if running.is_some() {
-            return Ok(());
+    /// Opens a view for `id` with the action `open` makes for the engine
+    /// run it will be on, starting the engine when none runs. Returns
+    /// that run's number, which the view's later commands name.
+    pub fn open(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>, id: Identity, request: u64, open: impl FnOnce(u64) -> Action) -> io::Result<u64> {
+        if id.profile != self.number {
+            return Err(io::ErrorKind::InvalidInput.into());
         }
+        seat(&self.engine, || self.start(check), |run| Command { id: Some(id), view: 0, request, action: open(run) })
+    }
+
+    // Called with the engine's lock held.
+    fn start(self: &Arc<Self>, check: Option<olo_browser_engine::Verification>) -> io::Result<Running> {
         let root = engine_directory()?;
         let profile = self.directory.clone();
         let theme = preferences::page_theme(self.light_sites.hosts().unwrap_or_default());
@@ -266,26 +318,32 @@ impl Profile {
         // The first window to start the Hub queues its theme before any
         // window can open a view, even while verification is in progress.
         engine.send(Command { id: None, view: 0, request: next_id(), action: Action::Theme(theme.clone()) })?;
-        // The receiver waits for this lock, so the list takes this run's updates from the
-        // first one on.
+        // The receiver waits for the engine's lock, so the list takes this run's updates
+        // from the first one on.
         self.transfers.begin(generation);
-        *running = Some(Running { generation, engine, theme });
-        Ok(())
+        Ok(Running { generation, engine, theme })
     }
 
-    pub fn send(&self, id: Option<Identity>, view: u64, request: u64, action: Action) -> io::Result<()> {
+    /// Sends engine run `run` a command about something of that run.
+    /// It fails with `NotConnected` once that run has gone.
+    pub fn send(&self, run: u64, id: Option<Identity>, view: u64, request: u64, action: Action) -> io::Result<()> {
         if id.is_some_and(|i| i.profile != self.number) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let engine = self.engine.lock().unwrap();
-        engine.as_ref().ok_or(io::ErrorKind::NotConnected)?.engine.send(Command { id, view, request, action })
+        deliver(&self.engine, run, Command { id, view, request, action })
+    }
+
+    /// Asks the engine that runs now, whichever run it is, for something
+    /// about the profile as a whole.
+    pub fn ask(&self, action: Action) {
+        let running = self.engine.lock().unwrap();
+        if let Some(running) = running.as_ref() {
+            let _ = running.engine.send(Command { id: None, view: 0, request: next_id(), action });
+        }
     }
 
     pub fn reply(&self, generation: u64, action: Action) {
-        let running = self.engine.lock().unwrap();
-        if let Some(running) = running.as_ref().filter(|r| r.generation == generation) {
-            let _ = running.engine.send(Command { id: None, view: 0, request: next_id(), action });
-        }
+        let _ = deliver(&self.engine, generation, Command { id: None, view: 0, request: next_id(), action });
     }
 
     pub fn high_resolution(&self, active: bool) {
@@ -343,7 +401,7 @@ impl Receiver {
                 drop(running);
                 drop(ended);
                 owner.broadcast(|| Msg::DownloadsChanged(true));
-                owner.broadcast(|| Msg::Lost(error.clone()));
+                owner.broadcast(|| Msg::Lost(self.generation, error.clone()));
                 return false;
             }
             if let Change::Ready { hub, gpu } = event.change {
@@ -418,10 +476,10 @@ impl Receiver {
         };
         let Some(route) = route else {
             if let Change::PipOpen { player, .. } = change {
-                let _ = owner.send(id, player, next_id(), Action::PipEnd { keep_playing: true });
+                let _ = owner.send(self.generation, id, player, next_id(), Action::PipEnd { keep_playing: true });
             }
             if let Change::Related { token, .. } = change {
-                let _ = owner.send(None, 0, next_id(), Action::ForgetRelated { token });
+                let _ = owner.send(self.generation, None, 0, next_id(), Action::ForgetRelated { token });
             }
             return true;
         };
@@ -452,7 +510,7 @@ impl Receiver {
                 }
             }
         } else {
-            route.send(Msg::Event(Box::new(Event { id, view, change })));
+            route.send(Msg::Event(self.generation, Box::new(Event { id, view, change })));
         }
         true
     }
@@ -542,8 +600,98 @@ mod tests {
         }
     }
 
-    fn run(generation: u64, engine: Option<Held>) -> Option<Running<Option<Held>>> {
+    fn run<E>(generation: u64, engine: E) -> Option<Running<E>> {
         Some(Running { generation, engine, theme: PageTheme { dark: false, force_dark: false, exceptions: Arc::default() } })
+    }
+
+    /// A command's request number, and the download it asks to stop.
+    type Taken = (u64, Option<u64>);
+
+    /// Stands in for an engine. It keeps what it is sent.
+    #[derive(Clone, Default)]
+    struct Asked(Arc<Mutex<Vec<Taken>>>);
+
+    impl Commands for Asked {
+        fn send(&self, command: Command) -> io::Result<()> {
+            let stop = match command.action {
+                Action::Cancel { download } => Some(download),
+                _ => None,
+            };
+            self.0.lock().unwrap().push((command.request, stop));
+            Ok(())
+        }
+    }
+
+    impl Asked {
+        fn taken(&self) -> Vec<Taken> {
+            std::mem::take(&mut self.0.lock().unwrap())
+        }
+    }
+
+    fn command(request: u64, action: Action) -> Command {
+        Command { id: None, view: 0, request, action }
+    }
+
+    /// A tab's commands name the engine run its view was opened on.
+    #[test]
+    fn a_view_opens_on_the_engine_run_its_tab_is_told_and_no_other_run_takes_its_commands() {
+        let engine = Mutex::new(None);
+        let (seven, eight) = (Asked::default(), Asked::default());
+        // The command to open a view is made for the run it goes to. Here its request
+        // number says which.
+        let open = |run| command(run, Action::Processes);
+        // No engine runs. Opening a view starts one and tells the tab which.
+        assert_eq!(seat(&engine, || Ok(run(7, seven.clone()).unwrap()), open).unwrap(), 7);
+        // A second view opens on the run that is there.
+        assert_eq!(seat(&engine, || panic!("a second engine was started over one that runs"), open).unwrap(), 7);
+        assert_eq!(seven.taken(), [(7, None), (7, None)]);
+        // That run goes, and another window starts the next before the first tab's window
+        // hears of it.
+        *engine.lock().unwrap() = None;
+        assert_eq!(seat(&engine, || Ok(run(8, eight.clone()).unwrap()), open).unwrap(), 8);
+        // The next run numbers its own views and downloads from the start, so the first
+        // tab's command is refused.
+        let refused = deliver(&engine, 7, command(1, Action::Cancel { download: 4 }));
+        assert_eq!(refused.map_err(|error| error.kind()), Err(io::ErrorKind::NotConnected));
+        deliver(&engine, 8, command(2, Action::Cancel { download: 4 })).unwrap();
+        assert_eq!(eight.taken(), [(8, None), (2, Some(4))]);
+        // An engine that fails to start leaves none, and the tab is told so.
+        *engine.lock().unwrap() = None;
+        let failed = seat(&engine, || Err::<Running<Asked>, _>(io::ErrorKind::NotFound.into()), open);
+        assert_eq!(failed.map_err(|error| error.kind()), Err(io::ErrorKind::NotFound));
+        assert!(engine.lock().unwrap().is_none());
+    }
+
+    /// The person agreed to stop an engine run's downloads so that the last window could close.
+    #[test]
+    fn agreeing_to_stop_an_engine_runs_downloads_stops_none_of_the_next_runs() {
+        let looper = olo_kit::app_kit::Looper::new("windows");
+        let routes = Mutex::new(Routes::default());
+        let (reports, _) = Reports::held();
+        let transfers = Transfers::new(1, reports);
+        let (seven, eight) = (Asked::default(), Asked::default());
+        let engine = Mutex::new(run(7, seven.clone()));
+        enter(&routes, &transfers, 1, Messenger::new(looper.handle(), |_, _: Msg| {}));
+        transfers.begin(7);
+        transfers.update(7, under_way(4), true);
+        // The window asks about the one download, and the person agrees to stop it.
+        assert_eq!(transfers.pending(), (7, vec![4]));
+        // Before the window acts on the answer its engine goes. A page starts the next
+        // run, whose first download is numbered 4 as well.
+        *engine.lock().unwrap() = None;
+        transfers.end();
+        transfers.begin(8);
+        *engine.lock().unwrap() = run(8, eight.clone());
+        transfers.update(8, under_way(4), true);
+        // The answer was about the other download. The window stays and is given this
+        // one to ask about.
+        assert_eq!(agree(&routes, &engine, &transfers, 1, 7, &[4]), Err((8, vec![4])));
+        assert!(!routes.lock().unwrap().leaving.contains(&1));
+        assert!(seven.taken().is_empty() && eight.taken().is_empty(), "a download was stopped that nobody agreed to stop");
+        // The person agrees again. That download is stopped and the window goes.
+        assert_eq!(agree(&routes, &engine, &transfers, 1, 8, &[4]), Ok(()));
+        assert!(routes.lock().unwrap().leaving.contains(&1));
+        assert_eq!(eight.taken().iter().map(|(_, stop)| *stop).collect::<Vec<_>>(), [Some(4)]);
     }
 
     /// The profile's last window closes on its looper while another window opens on its own.
@@ -569,7 +717,7 @@ mod tests {
         // One closes. The other keeps the engine and the download.
         assert!(leave(&routes, &engine, &transfers, &hub, 2).is_none());
         assert_eq!(engine.lock().unwrap().as_ref().map(|running| running.generation), Some(7));
-        assert_eq!((transfers.snapshot().len(), badge(), hub.load(Ordering::Acquire)), (1, 1, 70));
+        assert_eq!((transfers.seen().len(), badge(), hub.load(Ordering::Acquire)), (1, 1, 70));
 
         std::thread::scope(|scope| {
             // A check that fails here lets the held engine go as it unwinds.
