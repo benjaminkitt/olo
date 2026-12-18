@@ -62,20 +62,26 @@ something nobody here has is in "Blocked", with what it waits for.
   (6ad895a9a, fb44fb4e7), the page size fix for 16 KiB kernels
   (021f1b8a7) and pull request #124's merge (f38b10c96). #124 has its
   closing comment and was closed by hand at 20:48 UTC.
-- **Backup: retrying a failed import prunes the pre-import undo backup
-  (P1) and the offered undo hits the same unwritable file (P2, live QA
-  on `a31d5d22c`).** `import_only` creates its undo backup and prunes
-  the backups folder to `KEEP = 5` before writing any file
-  (`apps/preferences/src/backup.rs:2013-2029`), so five retries that
-  each create another undo backup delete the first stopped import's
-  undo backup holding the original settings. Separately, the file loop
-  writes every file even when disk already holds the exact same regular
-  file, mode, owner, and bytes, causing an offered undo import to fail
-  again on the same unmodified unwritable file. Move pruning to the
-  finished (`Ok`) path, keep stopped imports' backups, remove a refused
-  run's own undo backup (keeping its keyring key if another backup
-  still needs it, as `prune` does at `:2870-2891`), and skip writing
-  unchanged regular files.
+- **Backup: successful `prune` can delete manual exports and replaced
+  files (P1, pre-existing).** `prune`
+  (`apps/preferences/src/backup.rs:3092-3123`, `is_backup_name` at
+  `:81-84`) treats every regular file ending in a recognized backup
+  extension as an automatic backup, so a manual export or unrelated
+  `.olo-backup` file in the backups folder is silently deleted when
+  oldest and over `KEEP`. A file replacing a candidate between
+  `Disk.identity(&p)` (`:3108`) and `remove_file(&p)` (`:3113`) is also
+  deleted because the import lock excludes only other imports. Limit
+  pruning to verified automatic backups and protect replacements (with
+  a manual export and a replaced oldest file as controls).
+- **Backup: `prune` opens candidates through blocking `inspect(&p)`
+  (P2, pre-existing).** After checking `file_type().is_file()` and
+  `Disk.identity(&p)` (`apps/preferences/src/backup.rs:3096,3108`),
+  `prune` calls `inspect(&p)` (`:3112`), which opens the path with
+  blocking `File::open` (`:1342-1343,1356-1357`). If a FIFO takes that
+  name before `inspect`, an import finishing over `KEEP` can hang
+  waiting for a writer while holding the import lock. Open the prune
+  candidate with `open_regular` (`:2887`) and skip anything that cannot
+  be verified (distinct from the `write_backup` TOCTOU item).
 - **Armada: Helm tiles become small agent views (Ben's request).**
   Ben, 2026-12-17 at 18:04 UTC, for the agent doing the redesign:
   "when in helm view and we show the tiled lead terminals, for each
@@ -20389,12 +20395,62 @@ spaces when another filter changes. Four tests, each failing on main
   open until this work lands.
 - **Carried build scripts share `~/.cache/zig` and miss whole-build
   caching (P2).** `crates/armadad-carried/build.rs` and
-  `crates/rex-link-carried/build.rs` invoke `zig cc` without isolating
+  `crates/rex-link-carried/build.rs` (and any other carried build
+  scripts running `zig cc`) invoke Zig without isolating
   `ZIG_GLOBAL_CACHE_DIR` or `ZIG_LOCAL_CACHE_DIR`. `jato why` reports
   that `olo-armadad-carried`'s build script reads `~/.cache/zig/h/timestamp`
   written by `olo-rex-link-carried`'s build script, stopping whole-build
   caching of `olo-armada` (~19 minutes per test build). Give each
-  carried build script its own Zig cache folder under its target folder.
+  package and target triple its own sibling Zig global and local cache
+  folders outside both `CARGO_TARGET_DIR` and `OUT_DIR` (putting them
+  inside either directory still misses whole-build caching on Jato
+  0.22.272+), and verify repeat hits and empty-target restores with
+  `jato why`.
+- **Backup: `write_backup` reads file bytes and permissions in two
+  separate path lookups (P2, pre-existing).**
+  `apps/preferences/src/backup.rs:995-1014,1158-1168` collects regular
+  files and then calls `std::fs::read(&path)` followed by
+  `std::fs::metadata(&path)` with `.unwrap_or(0o644)`. If a `0600` file
+  disappears after the read, the archive records `0644`, which restore
+  writes back; a replacement supplies the wrong mode, and a FIFO
+  replacing a regular file before `std::fs::read` stalls the pass. Read
+  bytes and mode through one regular-file handle (`open_regular`)
+  without assuming a wider mode on metadata failure.
+- **Armada: keys held past the 2 s window or 64 KiB cap drop silently
+  (P2, live QA on `a698bac90`).** `finish_picture`
+  (`apps/armada/src/terminal_view/picture.rs:150-170`) drops held
+  typing 2 s after the first held input (`:76-88`), and `Held::push`
+  (`:82-90`) plus encoded-paste checks (`:48-73`, `main.rs:6637`, where
+  brackets can push a paste just inside 64 KiB over the cap) drop past
+  64 KiB with no user notice. Adopted design: show one status-line
+  failure message (`say_for`, `FAILED_FOR` 20 s) as the same live run's
+  screen arrives when held input was dropped by either limit, never
+  echoing keys or a count, not cleared by typing, and silent on
+  switch-away, lock, ended run (`main.rs:6633-6634`), or a changed run
+  (different PTY, `:160-167`). Wording across all 13 catalogs:
+  `"Nothing typed: {}’s terminal was still connecting. Type it again."`
+  Verify with 2× dark and light pictures at minimum width with a long
+  handle, plus tests for inside-hold, past-hold, over-cap encoded
+  paste, and switch-away.
+- **Kit `ScrollView` and `olo-screen`: offscreen rows keep full frames
+  and covered controls stay clickable (P2, pre-existing, agent-facing,
+  live QA on `5367b7785`).** Rows wholly scrolled out of a kit
+  `ScrollView` keep full unclipped frames in the accessibility tree
+  overlapping outside controls, and controls covered by Deskbar or
+  another window are not marked covered. `olo-screen click NAME
+  --name ...` (`apps/screen/src/main.rs:115`) then presses the covering
+  control (such as Agent Screens or Deskbar) and reports success
+  instead of scrolling into view or refusing (extending the scroll and
+  layer checks documented for web pages at `apps/screen/SKILL.md:299-306`
+  to native `ScrollView` lists and cross-window occlusion). Clip or
+  mark offscreen rows and covered controls, and make `click` and `set`
+  scroll offscreen native targets into view or refuse.
+- **Armada: `New ▸ New Terminal` and `Cmd+T` from Status leave keyboard
+  focus unset (P2, live QA on `5367b7785`).** Opening a new terminal
+  via sidebar `New ▸ New Terminal` (even from a focused terminal) or
+  via `Cmd+T` from Status rendered the prompt with `focused=null`,
+  dropping typed text until clicked. Verify on `bd15f4cb4` and the A1
+  follow-up and keep regression tests covering both paths.
 - **Quick Look: image height stays tall after stepping back to a smaller
   image (P2, pre-existing, confirmed in live QA on `00e498da3`).**
   Stepping from a tall image (400×1100, window 470×687) back to a
@@ -20662,12 +20718,14 @@ spaces when another filter changes. Four tests, each failing on main
   undo backup name, and remembered part selections.
 - **Preferences Backup: stopped-import card wraps raw paths mid-name,
   mixes apostrophes, and leaves OS errors English in German (P3, live
-  QA on `a31d5d22c`).** `apps/preferences/src/backup.rs` around line
-  2117 prints full paths that wrap mid-segment, mixes straight
-  `couldn't` with curly `backup’s`, orphans a closing `“` onto a new
-  line at 2× in German, and leaves `Permission denied (os error 13)`
-  untranslated. Shorten home paths (`~/.local/state/…`), translate the
-  reason, and use curly apostrophes.
+  QA on `a31d5d22c`).** `apps/preferences/src/backup.rs:2187` prints
+  full `dest.display()` paths that wrap mid-segment instead of calling
+  `crate::terminal::tilde`, mixes straight `couldn't` / `can't` /
+  `What's` (~10 UI strings including `:2187,3484,3811`) with curly
+  `backup’s`, orphans a closing `“` onto a new line at 2× in German,
+  and leaves `Permission denied (os error 13)` untranslated. Shorten
+  home paths (`~/.local/state/…`), translate the reason, and use curly
+  apostrophes across Backup UI strings.
 - **Preferences Backup: refusal messages omit underlying reason for
   directories, stopped keyring, and truncated archives (P3,
   pre-existing, live QA on `a31d5d22c`).** When a target vault path is
@@ -20730,15 +20788,111 @@ spaces when another filter changes. Four tests, each failing on main
 - **Armada: minor UI polish and late-answer focus follow-up (P3,
   pre-existing).** German closing quote cut (`„other.txt…`) and
   half-tile 2× left-edge finding from instant-switching pictures;
-  Providers main-window project field (`Cedar Market`) and heading
-  (`Agent Programs`) sit 2 px off level at `72,37` (share baseline,
-  check in A2/A4); `ProviderLoginDialog` repeats "waiting for link" in
+  five sidebar pages (`Agent Pins`, `Activity`, `Vault`, `Providers`,
+  and `Agent Screens`) sit 2 px off level beside the project switcher
+  in `olo-screen review` (share baseline, check in A4);
+  `ProviderLoginDialog` repeats "waiting for link" in
   both the URL field hint and step 2's line, and a sign-in replaced by
   another start shows "Sign-in cancelled" instead of explaining that a
-  newer sign-in replaced it; `apps/armada/src/main.rs:6106` uses an em
+  newer sign-in replaced it; `apps/armada/src/main.rs:6176` uses an em
   dash in the "host account updated" status message (replace across all
   13 language catalogs); and a late terminal/lead answer stealing keyboard focus after the person
   has started typing elsewhere (separate from A1).
+- **Preview and Viewer: `Body::Image` windows omit the 12 pt image
+  margin, rescaling pictures that fill their body (P3, pre-existing).**
+  `ideal_size` (`crates/preview/src/kit/mod.rs:955-967`, called for
+  pictures by `apps/tracker/src/quicklook.rs:450` and
+  `apps/viewer/src/main.rs:731`) sizes a `Body::Image` body to the
+  picture's scaled dimensions while `ImageView`
+  (`crates/kit/src/widgets/image_view.rs:638`) insets 12 pt
+  (`m::SPACING`) on all four sides, rescaling pictures that reach the
+  body edge (for example, an `1800 × 420` picture whose body reaches
+  `1800 × 420` gets 52 pt side margins and draws at 94% even at 1×; a
+  tiny `64 × 64` picture already fits at 100% inside the minimum body
+  after the 24 pt deduction). Adopted design (limited to `Body::Image`,
+  leaving the page `fit` path at `:977-980` untouched): compute scale
+  as `min((max_w - 24) / pw, (max_h - 24) / ph, 1.0)` and size the body
+  to scaled picture plus 24 pt each way (keeping the `320 × 200` preview
+  body minimum, Quick Look's `460` wide minimum for rotatable images,
+  Viewer's `400 × 220` outer minimum at `apps/viewer/src/main.rs:336-347,732`
+  and `pdfview.rs:48`, and the zoom-only footer percentage). Picture
+  Quick Look and Viewer with `1800 × 420`, `900 × 1800`, `600 × 400`,
+  and `64 × 64` at 1×, 1.5×, and 2× in light and dark, measuring all
+  four margins (and retake Quick Look's journal right half if this
+  lands before release).
+- **Armada: Helm ▸ Tiles ▸ Open leaves the selected agent row scrolled
+  out of sight (P3, live QA on `5367b7785`).** Opening a lead or agent
+  near the bottom of a long agent list from Helm Tiles opens its
+  terminal and selects its row without scrolling the agent list to show
+  it (`Go ▸ Focus Agent Tree` scrolls the first agent as of
+  `bd15f4cb4`). Scroll the selected row into view on Helm Open too.
+- **Armada: stopping an agent mid-attach shows a blank terminal and raw
+  red `no live PTY` error (P3, live QA on `a698bac90`).**
+  `apps/armada/src/main.rs:2871-2873` chooses the friendly `"isn't
+  running"` text only when `!live || waits.is_some()`, so an agent that
+  stops while the app still believed it live shows a blank pane and the
+  raw daemon error in red until clicked away and back. Match the
+  daemon's `no_live_pty` error directly as well.
+- **Armada: `'Uploaded, nothing typed'` toast tip clips after three
+  paths and vanishes after 20 s (P3, live QA on `a698bac90`).** Pasting
+  four or more files into a terminal that switches away mid-upload
+  clips the tooltip mid-filename on the third path and leaves no record
+  once the 20 s toast expires.
+- **Armada: stopped terminal's kept screen shows a stuck fit-size
+  banner after window resize (P3, live QA on `a698bac90`).** Enlarging
+  the Armada window while viewing a stopped or ended terminal's
+  preserved screen shows `"At another window’s size: click or type here
+  to fit it"`, which does nothing when clicked or typed into. Suppress
+  the fit-size banner for stopped or ended terminals.
+- **Armada: upload sizes stay English in every language and German
+  toast uses stiff `'jenes Terminal'` (P3, pre-existing and
+  `a698bac90`).** `crates/armada-proto/src/files.rs:336` `size_said`
+  (used in `apps/armada/src/transfers.rs:484,716,875`,
+  `attachments.rs:117`, and related views) formats with literal
+  `byte`/`bytes` and `.` instead of `olo-kit-base`'s locale-aware
+  `format_size`, and `data/words/de.txt:20314` reads `'jenes Terminal
+  wurde beendet.'` instead of `'das Terminal wurde beendet.'`.
+- **Armada: German project switcher reads `'… auf Dieser Computer'`
+  instead of `'… auf diesem Computer'` (P3, pre-existing, live QA on
+  `5367b7785`).** Combining `{} auf {}` with `'Dieser Computer'`
+  produces ungrammatical nominative case (currently pinned by
+  `apps/armada/src/main.rs:11188`); use a dedicated local-host string
+  (`'{} auf diesem Computer'`) in German and update the test.
+- **Armada: direct sign-in warning alert is dropped if the main window
+  switched hosts before completion (P3, follow-up to Antigravity Commit
+  1).** `ProviderAuthUpdated` returns early on a `connect_generation`
+  mismatch before opening the partial-install warning alert, and the
+  sign-in dialog does not block switching hosts underneath it; include
+  the host name in the alert and show it even after a host switch.
+- **Armada: `Msg::GoToPerson` attaches a terminal twice when switching
+  from another tab to an agent in the same project (P3, pre-existing
+  follow-up to `bd15f4cb4`).** From Vault, using Who's Here to follow
+  a person viewing an agent in the same project runs
+  `SelectTab(Agent)` and then `sync_terminal_for_selected`
+  (`apps/armada/src/main.rs:5816-5817,5834-5841`), so `SelectTab` asks
+  for the terminal (`:5848-5849`) and the second call forces another
+  request (`:2734-2735,2780-2783`), queuing a second full snapshot
+  (`term_sync.rs:226-229`). Skip the explicit sync when `SelectTab`
+  just showed `Agent`, matching `ShowAgent` (`:5889-5894`), and add a
+  one-attach regression test.
+- **Armada: direct sign-in daemon internal step names reach callers and
+  the dialog error line raw (P3, pre-existing).**
+  `crates/armada-core/src/agy_auth.rs:247,268,325,336,801-812` return
+  internal labels (`create staging dir`, `spawn … sign-in`,
+  `unknown provider login session` from `submit_code`,
+  `send authorization code`, `create/write/sync temp token file`,
+  `install provider token`) that reach the dialog error line directly
+  (`apps/armada/src/provider_login_dialog.rs:203,244-247,359-360`).
+  `poll_login` (`:312`) and `cancel_login` (`:361`) return the same
+  raw `unknown provider login session` label to daemon callers (the
+  dialog currently ignores poll errors and cancel replies at
+  `:110-112,127-135,211-213,229-231`). Replace those raw daemon labels
+  with actionable user sentences.
+- **Armada tests: pre-existing clippy `cloned_ref_to_slice_refs`
+  warning in `engine.rs` (P3, pre-existing from `79c845bae`).**
+  `crates/armada-core/src/engine.rs:19260` writes
+  `assert_eq!(plan.affected[0].jobs,[queued.job_id.clone()])`; pass
+  `std::slice::from_ref(&queued.job_id)` to clear the clippy warning.
 - **Backup: give `InstallError::Moved` its own catalogued sentence (P3,
   from `a31d5d22c`).** Today `InstallError::Moved` nests an uncatalogued
   fragment inside an older template; give it one standalone sentence
@@ -20759,10 +20913,11 @@ spaces when another filter changes. Four tests, each failing on main
   reformats five untouched files (`about.rs`, `datetime.rs`,
   `display.rs`, `main.rs`, `shortcuts/commands.rs`); run a clean
   formatting commit so future diffs stay noise-free.
-- **Armada `"Upload stopped"` toast has no stay timer (P3).** Route
-  `"Upload stopped"` in `apps/armada/src/transfers.rs` through `say`
-  (`SAID_FOR`) so it clears after a normal stay instead of lingering
-  until replaced or being cleared early by an earlier toast's timer.
+- **Armada `"Upload stopped"` toast has no stay timer (P3, confirmed
+  in live QA on `5367b7785`).** Route `"Upload stopped"` in
+  `apps/armada/src/transfers.rs:816-826` through `say` (`SAID_FOR`) so
+  it clears after a normal stay instead of lingering until replaced or
+  being cleared early by an earlier toast's timer.
 - **Backup failure card and ordinary files created after undo capture
   (P3).** If another program creates an ordinary file after undo
   capture and before a failed import overwrites it, Backup's failure
@@ -20824,12 +20979,6 @@ spaces when another filter changes. Four tests, each failing on main
   Press Command+D in Armada, then a key the desktop handles, then
   H within five seconds. Choose Host still opens. Check a tiling
   shortcut, a hint and the keyboard guide with a private window.
-- **A dialog moves when someone presses a tab (P2).** In Manage
-  Hosts, choosing Operator Identity moves the tabs down 54 or 55
-  points. Keep placing a window over its parent or in the middle
-  of the display until the first press or keystroke. After that,
-  a change to its own height keeps its top edge unless it needs
-  to move up to fit. Check Quick Look before anyone touches it.
 - **A run can lose its sockets while Armada remakes them (P2).**
   The Agent Cut Off check twice failed at the second removal.
   Check the gap in `endpoints.rs` between binding the sockets and
@@ -20843,12 +20992,6 @@ spaces when another filter changes. Four tests, each failing on main
   terminal can lose its connection before writing the paste, or
   time out waiting for the clipboard. Say when a paste was dropped
   as the terminal already does when a paste is too large.
-- **A new terminal can leave a hidden screen under control (P2).**
-  When a terminal opens on another page, Armada can skip the work
-  it does when someone leaves Agent Screens by clicking a row.
-  Check an active grant, a grant on its way and a Stop waiting for
-  the helper. Also check what has the keyboard after the switch.
-  Check a new project separately, since it resets the screen pane.
 - **Activity can miss a changed pin after a page switch (P2).**
   A direct page change can leave a seen pin among the new rows.
   The next notice for it can then skip a refresh. Check the count
@@ -37578,6 +37721,36 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**`op` CLI: read env-file references whole, and check `-o` paths
+  before Passwords is asked (P2 and P3).**~~ Whole `op://` values in
+  env files now go to Passwords whole (matching process environment
+  variables, preventing `op://dev/app/user+tag` from resolving `user`
+  with `+tag` appended), `export<TAB>` and unquoted variable trailing
+  spaces (`B=$A`) work cleanly, `-o` refuses folders, sockets (and
+  links to sockets), missing trailing-`/` or `/.` paths, and unwritable
+  parents/devices before prompting or contacting Passwords, devices
+  like `/dev/null` write without `--force`, and every output write
+  error names its path (`9f8f22577`).
+- ~~**Armada: mend the review's findings in the new sidebar, Helm
+  `⌘P`, question guards, and hidden screen release (A1, P2).**~~
+  Disabled the location field and cross-project/host `Go` items while a
+  page or agent alert asks a question, added `Switch Project…` (`⌘P`)
+  to Helm, fixed arrow keys passing Agent Screens and Back restoring
+  filter and sidebar focus, scrolled the first agent into sight on Down
+  and Focus Agent Tree, routed `TerminalOpened` and `ProjectMade`
+  through `SelectTab` so hidden Agent Screens release control, and
+  removed the double attach in `ShowAgent` (`bd15f4cb4`).
+- ~~**Backup: keep a stopped import's undo backup and skip unchanged
+  files on restore (P1 and P2).**~~ Moved `prune` to the finished
+  (`Ok`) path, added pre-move metadata and bounded private SHA-256
+  verification in `discard_undo` with non-blocking opens in
+  `forget_keys` and neutral recovery messages across all 13 language
+  catalogs, and skipped rewriting ordinary files the user owns with one
+  link, matching bytes, and matching permissions
+  (`apps/preferences/src/backup.rs:784-793,2176`; Token Manager's pair
+  takes its own path), so offered undo restores succeed when such an
+  unmodified file sits in a read-only folder (an identical hard-linked
+  file there still needs a write) (`cde67c119`).
 - ~~**Preferences and `app_server`: changing Appearance reverts Display
   scale to 100% (P2).**~~ `configure_output` in
   `crates/app_server/src/desktop.rs` now broadcasts `SettingsChanged`
