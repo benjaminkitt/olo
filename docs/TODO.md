@@ -20668,6 +20668,24 @@ spaces when another filter changes. Four tests, each failing on main
   Check every other app for content kept in attributes. Show Ben
   what would be lost and what each app could use instead on an
   Agent Pin. Wait for his choice on those other apps.
+- **Google setup opens Olo Passwords with 1Password selected (from issue
+  #131, high priority).** In a private test home with no accounts, Add
+  Account in Preferences ▸ Integrations ▸ Google opened Olo Passwords
+  before the person could choose Set Up by Hand. The reporter saw an
+  unlock request. In `apps/preferences/src/google.rs` the button starts
+  the agent path at line 643. Its worker asks `google_logins` for a list
+  at line 224. That starts Olo Passwords
+  (`crates/google/src/setup.rs:41-68`). Give the person a choice before
+  asking either manager for anything. Test both settings in private
+  homes, including manual setup with neither manager running. Accepted
+  on 2026-12-18 for the bugs lane after the release blockers. Check the
+  other reports separately in Browser, Chrome, Agent Screens, Rex,
+  Armada, DiskBackup, Weather, Tracker and at sign-in. Pull request #86
+  covered Weather's references to existing keys. The wider choices go to
+  Ben with pictures from design-tp2. What does the setting govern, where
+  do new keys go and how does a feature say it needs a manager the
+  person did not choose? Keep earlier items accessible. Leave the issue
+  open for this work.
 - **A layer hidden behind a window is still asked to draw (issue
   #129, P2).** A layer-shell client that asks for a frame on every
   redraw keeps getting a frame callback about once a second while an
