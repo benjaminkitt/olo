@@ -599,23 +599,26 @@ are universal and non-negotiable:
     and "putting "memories" in relevant skills is fine too. just not
     claude-harness specific memory files". A standing word goes here or
     in the skill it concerns, in the same hour it is given.
-  - *Lanes and limits.* Ben, 2026-12-18 at 07:05 UTC: "you can run up to
-    1 fable lanes as needed, up to 2 opus lanes as needed (1 for
-    features, 1 for bugs), and up to 1 astra 6.3 xhigh lanes as needed...
-    you can let agents that are in-flight finish their current work even
-    if they don't align to the workflow, but for new work items follow
-    the workflow and limits. oh and for qa use an extra opus 5.5 xhigh
-    and an extra agy neon 4 xhigh on an agent screen each, and as each
-    thing lands have them do live visual interactive QA on it and then
-    also have them both independently QA releases with all the planned
+  - *Lanes and limits.* Ben, 2026-12-18 at 07:05 UTC (and 07:55 UTC,
+    adding a second bug-fix builder lane): "you can run up to 1 fable
+    lanes as needed, up to 2 opus lanes as needed (1 for features, 1 for
+    bugs), and up to 1 astra 6.3 xhigh lanes as needed... you can let
+    agents that are in-flight finish their current work even if they
+    don't align to the workflow, but for new work items follow the
+    workflow and limits. oh and for qa use an extra opus 5.5 xhigh and
+    an extra agy neon 4 xhigh on an agent screen each, and as each thing
+    lands have them do live visual interactive QA on it and then also
+    have them both independently QA releases with all the planned
     release changes too before cutting the release. also please clean up
     your agent tree by stopping and removing all agents and screens that
-    are no longer needed."
+    are no longer needed." At 07:55 UTC: "you can also add an additional
+    builder lane for bug fixes too so that we can move through the bug
+    fix queue a bit quicker".
     New work follows these lane caps:
     - Up to **1 Fable lane** (`claude-fable-5-2` at `xhigh`) for design
       spikes, UX mocks, designs, and design reviews.
-    - Up to **2 Opus builder lanes** (`claude-opus-5-5` at `xhigh`): 1
-      for features and 1 for bugs (most severe first).
+    - Up to **3 Opus builder lanes** (`claude-opus-5-5` at `xhigh`): 1
+      for features and 2 for bugs (most severe first).
     - Up to **1 Astra code-review lane** (`gpt-6.3-astra` at `xhigh`,
       `olo/code-review`).
     - **2 dedicated live QA lanes**, each on an Agent Screen of its own:
@@ -623,6 +626,28 @@ are universal and non-negotiable:
       Antigravity Gemini 4 Neon at `xhigh` (`qa-neon`).
     - No separate prose/copy/prompt reviewer lane: the lead handles that
       role directly.
+    - *Pre-existing bugs are never dropped.* Ben, 2026-12-18 at 07:53
+      UTC: "if the builders find pre-existing bugs we must still capture
+      them and either fix them with this work now or get them into the
+      queue to fix", "well builders or qa -- if any agents find them".
+      Whenever any agent (builder, QA, reviewer, or designer) uncovers a
+      pre-existing bug, never dismiss it because it predates the current
+      change: either fix it with the current work or record it in
+      `docs/TODO.md` and queue it to fix.
+    - *High release quality bar.* Ben, 2026-12-18 at 07:56 to 07:58 UTC:
+      "let's also make sure we set a high quality bar for releases,
+      ensuring that both our QA agents have thoroughly tested everything
+      including edge cases and adversarially and that it is rock solid
+      before we release", "when i say adversarially i just mean the QA
+      agents should go beyond basic clicking around and try to do all
+      the different things and in ways that are unexpected and might
+      break it, just trying to really exercise all the edge cases".
+      Before cutting any release, both `qa-opus` and `qa-neon` must
+      independently test the exact release build across all planned
+      changes and try unexpected sequences, interrupted actions,
+      reloads, restarts, narrow tiles, unusual inputs, custom themes,
+      and scale switches. Fix and re-verify findings until both QA
+      agents confirm the build is solid.
     P0 is an outage, lost data, or a security hole; P1 is a main
     function broken with no workaround, a crash, or a hang; P2 is
     impaired with a workaround; P3 is cosmetic. Each item states its
@@ -644,7 +669,7 @@ are universal and non-negotiable:
       5.2 at `xhigh` (`--cli claude --model claude-fable-5-2 --effort
       xhigh`). Its commits end with `Co-Authored-By: Claude Fable 5.2
       <noreply@anthropic.com>`.
-    - *Builders* (up to 2 lanes: 1 features, 1 bugs) run Claude Code
+    - *Builders* (up to 3 lanes: 1 features, 2 bugs) run Claude Code
       with Claude Opus 5.5 at `xhigh` (`--cli claude --model
       claude-opus-5-5 --effort xhigh`). Their commits end with
       `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -655,8 +680,8 @@ are universal and non-negotiable:
       `qa-neon` runs Antigravity with Gemini 4 Neon at `xhigh`. As each
       change lands on `main`, both perform live visual interactive QA on
       it in their Agent Screens. Before cutting any release, both
-      independently QA the release build with all planned release
-      changes.
+      independently exercise the exact release build across all planned
+      changes and edge cases until the build is solid.
 
     Every Claude agent starts with auto-memory off (`--settings
     '{"autoMemoryEnabled":false}'`). In-flight agents may finish their

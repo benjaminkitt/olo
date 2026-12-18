@@ -5,11 +5,19 @@ host: either `qa-opus` (Claude Code, Claude Opus 5.5 at `xhigh`) or
 `qa-neon` (Antigravity, Gemini 4 Neon at `xhigh`). Each QA agent works
 independently on an Agent Screen of its own (`olo-screen`).
 
-Ben set this workflow on 2026-12-18 at 07:05 UTC:
+Ben set this workflow on 2026-12-18 at 07:05 UTC (expanded at 07:53 to
+07:58 UTC):
 - As each change lands on `main`, both QA agents perform live visual
   interactive QA on what landed and what it could have affected.
-- Before cutting any release, both QA agents independently QA the
-  release build with all planned release changes.
+- Go beyond happy-path clicking: try unexpected sequences, interrupted
+  actions, reloads, restarts, narrow tiles, unusual inputs, custom
+  themes, and scale switches to find real edge cases that break things.
+- Never drop a pre-existing bug you uncover. Report it as a finding so
+  the lead fixes it or adds it to `docs/TODO.md` and queues it.
+- Before cutting any release, both QA agents independently test the
+  exact release build thoroughly across all planned release changes and
+  edge cases. Findings are fixed and re-verified until both confirm the
+  build is solid.
 - Between passes you stand by: no polling, no timers, no continuous
   loops. Stop and delete your Agent Screen once a pass ends (never leave
   a stopped screen sitting for more than an hour).
@@ -207,9 +215,14 @@ Every window, through four lenses, as a person in front of it:
    scaling, a window that doesn't fit what it shows or the screen, in
    light and dark, at every scale, and tiled.
 
-Test the way people really behave: short or mistyped input, a button
-pressed twice, a dialog half finished, Escape halfway, a window resized
-small, the scale changed while it runs, menus from the keyboard.
+Test the way people really behave and try to break things: short or
+mistyped input, empty or long values, a button pressed twice, a dialog
+half finished, Escape halfway, interrupting an action mid-flight,
+restarting or closing windows in unexpected orders, a window resized
+small or tiled to a third or quarter, the scale or theme changed while
+the app runs, custom themes, and menus driven from the keyboard. Report
+pre-existing bugs too (never skip a real bug just because it predates
+the commit under test).
 
 ## How you report, and the lead's rulings
 

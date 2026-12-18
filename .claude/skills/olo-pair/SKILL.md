@@ -124,7 +124,7 @@ copy, and prompts under the humanizer skill (no separate copy reviewer).
 second review. Where the UX changed, the designer (Claude Fable 5.2 at
 `xhigh`, up to 1 lane) checks the pictures against its design.
 
-The builder (Claude Opus 5.5 at `xhigh`, up to 2 lanes: 1 features, 1
+The builder (Claude Opus 5.5 at `xhigh`, up to 3 lanes: 1 features, 2
 bugs) sends its review package (the patch or commit ids with a SHA-256,
 the base commit, what it is for, the tests run, and pictures where the
 UX or the words changed) to `olo/olo-lead`, `olo/code-review`, and the
@@ -147,8 +147,13 @@ and decides no UX itself. You design nothing yourself: assign every
 design to the designer. As each change lands on `main`, both QA agents
 (`qa-opus` on Claude Opus 5.5 `xhigh` and `qa-neon` on Antigravity
 Gemini 4 Neon `xhigh`) run live visual interactive QA on their own Agent
-Screens, and both independently QA every release build with all planned
-release changes before cutting a release. The rules are in `CLAUDE.md`
+Screens, going beyond basic happy-path clicks to exercise edge cases and
+unexpected sequences. Both independently QA every release build with all
+planned release changes before cutting a release, and findings are fixed
+and re-verified until both confirm the build is solid. Whenever any
+agent (builder, QA, reviewer, or designer) uncovers a pre-existing bug,
+never drop it: either fix it with the current work or add it to
+`docs/TODO.md` and queue it to fix. The rules are in `CLAUDE.md`
 ("Reviews", "Lanes and limits", "Which model", and "Design is Fable's,
 building is Opus's").
 
@@ -188,25 +193,44 @@ worth is what you put into it:
    ```
    (the pre-push hook builds the release workspace: run it in the
    background and hand over the next item meanwhile).
-2. **QA, right after the push:** `tools/dev/pair qa land "WHAT LANDED,
-   IN A LINE OR TWO: WHAT TO TRY"` (in the background: it builds). It
-   moves the QA tree (`/var/tmp/olo-pair/qa-tree`, a detached checkout
-   nobody works in) to main's HEAD, builds it as `tsession` runs it
-   (`jato build --workspace`, dev profile; log
-   `/var/tmp/olo-pair/qa-build.log`), and tells the QA agent `LANDED:
-   HASH — …`. A build that fails tells QA nothing and is the builder's
-   next item. More than two lines to say: write a file and
-   `tools/dev/pair tell qa FILE` after. QA ends its pass with `QA HASH:
-   N findings`.
-3. **A release** when a feature is in, or a batch of fixes worth having:
-   notes in `/var/tmp/olo-pair/notes-*.md`, then
-   `OLO_NO_HOST_UPGRADE=1 tools/publish-release.sh NOTES.md` in the
-   background, never with a commit made between the push and its first
-   step (it publishes the HEAD it finds there, which must be on origin).
-   The host's agents service is replaced only by `tools/dev/host-upgrade`
-   after the timed note in `/var/tmp/shiftup/olo-agent-needs-answers.md`
-   (CLAUDE.md, "Leave the host's agents alone too"). Read its last line
-   when it ends.
+2. **QA, right after the push (Armada workflow):** Send `LANDED: HASH`
+   with what changed and what to try via `oa tell` to both `qa-opus` and
+   `qa-neon` (`.claude/skills/olo-pair/qa.md`). Each checks out `HASH`,
+   builds what changed (including candidate `olo-screen`, `olo-session`,
+   and affected desktop binaries for desktop changes), and runs live
+   visual interactive QA independently on its own Agent Screen.
+   - *Legacy `tools/dev/pair` flow (outside Armada):* Run
+     `tools/dev/pair qa land "WHAT LANDED, IN A LINE OR TWO: WHAT TO
+     TRY"` in the background to update `/var/tmp/olo-pair/qa-tree`,
+     build with `jato build --workspace` (dev profile; log
+     `/var/tmp/olo-pair/qa-build.log`), and tell the single QA agent
+     `LANDED: HASH — …`. More than two lines to say: write a file and
+     `tools/dev/pair tell qa FILE` after. QA ends its pass with `QA
+     HASH: N findings`.
+3. **A release** once every item in hand is done and pushed (`CLAUDE.md`,
+   "One release when the work in hand is done" and "One release, and its
+   two exceptions"; ask Ben on the decisions pin before any interim
+   release):
+   - Before publishing, both `qa-opus` and `qa-neon` must independently
+     complete a thorough edge-case QA pass on the exact same release
+     candidate (`CLAUDE.md`, "Lanes and limits" and "High release
+     quality bar"). Both QA reports must name that same release
+     candidate; if any fix replaces it, run another pass on the
+     replacement build before publishing.
+   - Publish only from the exact artifacts both QA agents verified.
+     Until the staged-artifact handoff is built (tracked in
+     `docs/TODO.md`), `tools/publish-release.sh:1222-1223,1393-1398`
+     builds fresh artifacts and publishes straight from them on a real
+     run, which by itself cannot establish byte identity with an earlier
+     QA build.
+   - Once artifact handoff is in place: write release notes (in
+     `$TMPDIR/` on Armada, or `/var/tmp/olo-pair/notes-*.md` in the
+     legacy flow), then publish in the background with
+     `OLO_NO_HOST_UPGRADE=1` against the pushed `HEAD` (never with a
+     commit made between the push and its first step). The host's agents
+     service is replaced only by `tools/dev/host-upgrade` after the
+     timed note (`CLAUDE.md`, "Leave the host's agents alone too"). Read
+     its last line when it ends.
 4. A release that fails, or a push the hook refuses: that is the
    builder's next item.
 

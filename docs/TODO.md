@@ -359,26 +359,8 @@ something nobody here has is in "Blocked", with what it waits for.
   `crates/rex-link/tests/quic.rs:620,627` converts a resident size
   with a fixed 4096, so its 16 MiB check allows 64 MiB on such a
   kernel.
-- **A Vault key set to Inactive is offered again by an older service
-  (P1, blocks the release; pr-agent-2 after instant switching).** From
-  `code-review` on 0eef44916 and 3df037d95, 2026-12-17 at 20:51 UTC,
-  confirmed by the lead in the code. Key Use is saved only in the item's
-  summary (`crates/armada-core/src/vault_policy.rs:116-129`; Inactive
-  writes nothing else). v2026.12.17's service decides what to offer over
-  SSH from a reservation and from `release_ssh` alone, so when the
-  service is replaced by that release (a person's admin approval;
-  `host_setup.rs:5637-5658`, `vault_service.rs:68-75`) it lists a shared
-  item's inactive key for project agents and signs with it. That older
-  service also writes summaries back without tags, `key_use` or Ask, and
-  on the way back `migrate_key_use` is skipped (`user_version` is
-  already 1) and `edit` refuses an item with no Key Use, so an SSH key
-  stays unusable. Key Use has not been released: the fix saves Inactive
-  in a form the released reader refuses, repairs items when the store
-  opens, and is tested against the released reader's two checks for
-  every Key Use value. The lead reads it twice. The reviewer found no
-  way for an agent to approve a signature on its own connection.
 - **Two first installs at once can leave Browser's engine and its record
-  apart (P2, pr-agent-2's queue).** From `code-review` on bebcecf66:
+  apart (P2, bugs lane).** From `code-review` on bebcecf66:
   `crates/release/src/browser.rs:133-146,117-120`. With no
   `previous_browser`, `prepare` returns an error and drops the Releases
   lock, and a first install takes no lock, so a second Setup can place
@@ -400,26 +382,15 @@ something nobody here has is in "Blocked", with what it waits for.
   `initialize_and_publish` twice and never passes that gate; the fix's
   test drives the scanner through no modes, a mode DRM rejects, and one
   that works.
-- **Browser profiles: one download badge for two profiles, and a
-  finished download's notice that loses Show in Tracker (P2 each,
-  browser-1, before the profiles controls).** From `code-review` on
-  4fe2d1eeb and bffb2af85. Each profile reports only its own total under
-  `olo-browser.desktop` and Deskbar keys the badge by app
-  (`apps/deskbar/src/sni.rs:455-465`), so one profile's zero clears
-  another's count. The app keeps a weak reference to a profile
-  (`apps/browser/src/main.rs:104,116-124,218-220`), so closing a
-  profile's last window while another stays open drops its notifier and
-  its action map, and the notice can only raise Browser. browser-1 says
-  whether a private window makes the second reachable today; if so it
-  goes into this release.
-- **Browser: what is left of the dark pages review (P3 and one doubt,
-  browser-1).** A second copy of Browser replaces the memory reading's
-  only file name, so Preferences shows a limit the first copy does not
-  enforce (`apps/browser/src/memory.rs:134-140,191`). And a doubt for
-  the engine: whether a busy same-site worker can use a cached response
+- **Browser: Clear Site Data same-site worker cache stale read (P3,
+  remaining from the dark pages review).** Confirmed on the built engine
+  for the IP-host case: both pages and workers saw a stale cached
+  response for synchronous XHR and `fetch` started in the same busy task
   after Clear Site Data reported success (patches 0012 and 0014 post
-  one-way invalidations and do not wait), which browser-1 answers on the
-  built engine. The lock and the linked folder are done (`0943e2f87`).
+  one-way invalidations and do not wait). The next read after that task
+  received fresh data, and at-rest controls passed. The lock, linked
+  folder (`0943e2f87`), and second-copy page limit (`d1772417c`) are
+  done.
 - **The code reviewer's seventh group and its last check (2026-12-17 at
   21:07 and 21:09 UTC; all P2 but one; found by reading, each to be
   reproduced by its owner).** The sweep of the 96 commits since
@@ -510,13 +481,13 @@ something nobody here has is in "Blocked", with what it waits for.
   error the window shows. The probe added with the styles fix already
   does this.
 - **`op inject` does not expand `${VAR:-default}` (Ben's report of
-  2026-12-17, 21:39 UTC; P2; pr-agent-2, for the next release).** Ben:
+  2026-12-17, 21:39 UTC; P2; pr-agent-3, for the next release).** Ben:
   "our olo op cli standin doesn't work the same as the 1p one and fails
   to inject env vars. please fix it so it works the same and include in
   next release". A template whose references take a vault's name from a
   variable with a default stopped another project's setup: `expand` in
   `apps/op/src/text.rs` knows `$VAR` and `${VAR}` and takes everything
-  up to `}` for the name. pr-agent-2 compares every form 1Password's
+  up to `}` for the name. pr-agent-3 compares every form 1Password's
   pages give for `op inject`, `op run`, `op read` and the reference
   syntax (defaults, unset and empty variables, enclosed and unenclosed
   references, names with spaces, query attributes) with what the
@@ -531,31 +502,24 @@ something nobody here has is in "Blocked", with what it waits for.
   of writing. Test a link to an existing folder and one whose target
   is created during the import. In each case the file outside the
   root must stay untouched.
-- **Report what a failed import left behind (P1).** Backup can leave
-  Token Manager's files and key out of step, or say nothing was
-  imported after writing some of the other files. Keep the store
-  lock through the last check. Install the key last and never write
-  it back during recovery. The Import tab and the command must say
-  which changes were confirmed, which remain uncertain and when the
-  undo backup can help. The command should exit 1 for a refusal and
-  2 for a partial or uncertain import. A failed import sends no
-  settings to the running desktop.
 - **The layout check can miss the Hosts tab (P2).** Two pre-push
   runs missed it at 1.5×. The same failure occurred twice at 2×
   under load. Choosing Operator Identity shrank Manage Hosts from
-  427 to 251 points and moved the tab strip down 54 points. The
-  check used the new controls with the old window position. Wait
-  for the sizes to agree before aiming, then check that the point
-  is still inside the window before pressing. Whether the tabs
-  should move is a separate design question.
+  427 to 251 points and moved the tab strip down 54 points. Dialog
+  placement now keeps an in-use dialog's top edge fixed (`04d11c439`),
+  stopping Manage Hosts from jumping on tab switches. The layout check
+  itself should still wait for sizes to agree before aiming and confirm
+  the target point stays inside the window before pressing.
 - **Backup, two things its undo commit leaves (P1 and P2, older faults;
-  from that commit's review on 2026-12-17; builder-23 after it).** An
-  import stores Passwords' key before it writes the vault, and a failure
-  between the two leaves a key that opens nothing here; Token Manager's
-  pair has a way back and Passwords needs the same. And a copy of an
-  automatic backup kept outside the backups folder opens only while a
-  backup inside it still names its key: pruning removes the key with the
-  last of them, and nothing says the copy can no longer be opened.
+  from that commit's review on 2026-12-17; bugs lane).** Passwords'
+  vault is written as an ordinary file (`apps/preferences/src/backup.rs:203`,
+  `:2088-2117`) and its key is installed later (`:2155-2163`), so a
+  failure on a following ordinary file can leave the new vault with the
+  old key; Token Manager's pair has a guarded path and Passwords needs
+  the same. And a copy of an automatic backup kept outside the backups
+  folder opens only while a backup inside it still names its key:
+  pruning removes the key with the last of them, and nothing says the
+  copy can no longer be opened.
 - **Moving other programs' secrets to another computer (feature, from
   the decision above).** What other programs keep in the login keyring
   no longer travels in a backup. To carry it, Backup would hand the
@@ -899,7 +863,13 @@ something nobody here has is in "Blocked", with what it waits for.
   older Browser keeps the windows when all of them are the
   original's, and a restart with nothing to reopen leaves one Start
   Page. Part two is the controls, designed by Claude Fable 5.2 at
-  `xhigh` after the Armada redesign ships. Decided for it already:
+  `xhigh` and approved by Ben on 2026-12-18 (`browser-profiles` pin:
+  first profile shows as "Original" until renamed, Archive refuses while
+  windows are open and explains what to close first, no profile colours
+  in this item), queued for the Opus features lane after the Armada
+  redesign ships, with `design-fable` reviewing the built pictures and
+  the five agent CLI commands (`profiles create`, `rename`, `default`,
+  `archive`, `restore`) riding with the build. Decided for it already:
   every window shows its profile's name in its tab and in Deskbar's
   list; the two refusal sentences that say "its other profiles" are
   reworded with the word the controls use; a launch that cannot open
@@ -20450,6 +20420,16 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
+- **StyledEdit: ordinary Save replaces an externally changed file
+  without checking, and Word/OpenDocument export skips unreadable
+  pictures (P1, pre-existing, separate from Save All and File-attributes
+  designs).** `apps/styled-edit/src/doc.rs:1365-1381` and
+  `main.rs:2650-2657` save without checking whether the file changed on
+  disk since load; `convert.rs:518-527` and `pictures.rs:183-186` skip
+  unreadable pictures during conversion. Both stay open as separate
+  fixes outside the accepted `save-all-build.md` (which keeps ordinary
+  Markdown, plain text, and code Save unchanged) and `fa-builder-note.md`
+  (which applies the picture rule only to Rich Text).
 - **StyledEdit defaults to Markdown (P1, from Ben).** On 2026-12-18
   at 01:53 UTC Ben asked to stop saving styles in file attributes.
   Make Markdown the default format. Keep existing documents readable,
@@ -20461,24 +20441,6 @@ spaces when another filter changes. Four tests, each failing on main
   Check every other app for content kept in attributes. Show Ben
   what would be lost and what each app could use instead on an
   Agent Pin. Wait for his choice on those other apps.
-- **1Password support across all Olo features and Google setup fix
-  (issue #131, medium priority, after the upcoming release).** On
-  2026-12-18 Ben approved the settled design for all five remaining
-  features with 1Password and scheduled the work at medium priority
-  after the upcoming release: PM1 chosen manager only (Olo never opens
-  the unselected manager), PM2 save new app keys in the chosen manager
-  (keeping earlier items accessible with an option to copy them over),
-  and PK1 Option A (store passkeys created by Olo in 1Password). In a
-  private test home with no accounts, Add Account in Preferences ▸
-  Integrations ▸ Google opened Olo Passwords before Set Up by Hand
-  (`apps/preferences/src/google.rs:643,224`,
-  `crates/google/src/setup.rs:41-68`); give the person a choice before
-  asking either manager for anything. Build the 1Password keychain
-  service, Preferences ▸ Security ▸ Password Manager UI, Browser and
-  Chrome filling/saving/passkeys, Agent Screen item sharing, remote-host
-  SSH keys, and `op` in Rex in stages after the release ships, tested in
-  private homes with a fake 1Password desktop socket. Leave issue #131
-  open until this work lands.
 - **Armada can upload a picture that was never pasted (P1).**
   When the clipboard offers a picture alone, `paste_item` reads it
   and finds no text. Then `read_clipboard` reads the clipboard again.
@@ -20501,6 +20463,153 @@ spaces when another filter changes. Four tests, each failing on main
   settings for the extra part even though it never appeared to the
   person. Store an explicit allow-list of chosen parts or verify the
   file identity at import time, and test the replaced-file order.
+- **1Password support across all Olo features and Google setup fix
+  (issue #131, medium priority, after the upcoming release).** On
+  2026-12-18 Ben approved the settled design for all five remaining
+  features with 1Password and scheduled the work at medium priority
+  after the upcoming release: PM1 chosen manager only (Olo never opens
+  the unselected manager), PM2 save new app keys in the chosen manager
+  (keeping earlier items accessible with an option to copy them over),
+  and PK1 Option A (store passkeys created by Olo in 1Password). In a
+  private test home with no accounts, Add Account in Preferences ▸
+  Integrations ▸ Google opened Olo Passwords before Set Up by Hand
+  (`apps/preferences/src/google.rs:643,224`,
+  `crates/google/src/setup.rs:41-68`); give the person a choice before
+  asking either manager for anything. Build the 1Password keychain
+  service, Preferences ▸ Security ▸ Password Manager UI, Browser and
+  Chrome filling/saving/passkeys, Agent Screen item sharing, remote-host
+  SSH keys, and `op` in Rex in stages after the release ships, tested in
+  private homes with a fake 1Password desktop socket. Leave issue #131
+  open until this work lands.
+- **Preferences and `app_server`: changing Appearance (or another
+  preference) reverts Display scale to 100% (P2, live QA on
+  `922220398`).** `configure_output` in
+  `crates/app_server/src/desktop.rs:3396-3480,3657-3673` mutates and
+  saves `self.settings.display` (`:3450,3459`) without broadcasting
+  `self.settings_changed()`. Preferences keeps its stale copy of
+  `display.outputs`, so the next `SetSettings` (for example toggling
+  Light/Dark in Appearance) overwrites the scale back to 100%. Because
+  `settings_changed()` also saves (`rescue.rs:483-485`), replace the
+  `save_settings` calls on success to avoid saving twice, and add a
+  regression test for changing Display scale followed by toggling
+  Appearance.
+- **Browser: retired tabs after engine loss report "Throttled ·
+  Loading…" in the Tabs menu and accessibility names (P2, live QA on
+  `922220398`).** `protect()` (`apps/browser/src/tabs.rs:245-277`) never
+  checks `error` (only `deadline()` at `:281` does), and `Tab::lost`
+  resets `view = 0` while leaving `life = Throttled`. A hidden retired
+  tab with `view == 0` therefore gets "Loading…" alongside the old
+  `life` label in the Tabs menu (`commands.rs:466-467`) and tab
+  accessibility labels (`ui.rs:484,492`), whereas All Tabs
+  (`ui.rs:164-168`) shows only the label and `life`. Show the stopped or
+  error state instead of "Throttled · Loading…".
+- **Browser: narrow or short panels drop to 6 pt insets (P2, live QA on
+  `922220398`).** `apps/browser/src/ui.rs:884-885,1060,1069` switches on
+  `narrow || compact` (`width < 560.` or `height < 326.`) and cuts panel
+  insets from 16 pt (`WINDOW_INSET`) to 6 pt, causing `window-edge`
+  layout review errors in narrow tiles (thirds and quarters) and on wide
+  short panels across Downloads, History, Bookmarks, Site Permissions,
+  Suggestions, and Recovery. Keep proper window insets in both
+  dimensions and check every tiled size.
+- **Browser: a second copy opening an already-used profile fails with
+  "Ladybird stopped (exit status: 1)" (P2, pre-existing, separate from
+  `d1772417c`).** Opening a profile already held by a first Browser copy
+  in a second copy lands on "Ladybird stopped (exit status: 1)", and
+  Reload keeps failing until the first copy releases it.
+- **Deskbar and Browser: red unread dot appears beside the blue download
+  progress bar (P2, live QA on `922220398`).**
+  `apps/browser/src/downloads.rs:221` sets `count-visible: true` while
+  downloads run, making Deskbar (`apps/deskbar/src/main.rs:2094`,
+  `:5210` onward when `unread_dots` is on; design note at `:112-117`)
+  draw the red "unread or waiting" dot beside the blue progress bar even
+  though nothing is unread or waiting for input.
+- **Preferences ▸ Browser ▸ Downloads: false copy promises a Save panel
+  that never opens (P2, live QA on `922220398`).**
+  `apps/preferences/src/browser.rs:238` states "Browser asks where to
+  save each file. The file panel starts in your Downloads folder.",
+  while today's pinned engine saves directly to `~/Downloads` without
+  asking. Update the copy across all 13 catalogs to match current
+  behavior ("Browser saves each file in your Downloads folder.") until
+  per-download prompting is wired up.
+- **Browser: close-downloads prompt says "Closing Browser now" when
+  another window stays open, and uses mismatched byte formatting (P2,
+  live QA on `922220398`).** `apps/browser/src/prompt.rs:107` says
+  "Closing Browser now will stop unfinished downloads." even when a
+  private window keeps Browser open, and `apps/browser/src/closing.rs:51-54`
+  formats sizes as "10.2 MB / 30.0 MB" while Downloads
+  (`apps/browser/src/ui.rs:1021-1024`) uses "6.6 of 30 MB". Distinguish
+  closing a profile's windows from quitting Browser and match Downloads'
+  format across all 13 catalogs.
+- **Kit sidebar: keyboard focus is omitted from `agent::Node` (P2, live
+  QA on `922220398`).** `crates/kit/src/widgets/sidebar.rs:629-638` sets
+  `selected: Some(selected)` on sidebar rows without setting `focused`
+  (`chosen == Some(i) && focused`), so agents cannot tell when a kit
+  sidebar holds keyboard focus.
+- **Kit sidebar: long heading value disappears completely instead of
+  middle-cutting (P2, pre-existing, caught during Armada A4 design).**
+  `crates/kit/src/widgets/sidebar.rs:559` drops a long host value
+  entirely when space is tight instead of middle-truncating it.
+- **Kit `ScrollView`: Tabbing to a control below the fold does not
+  scroll it into view (P2, pre-existing, caught during Antigravity plan
+  step design).** `crates/interface/src/dispatch.rs:935` (`focus_next`)
+  moves keyboard focus to controls outside a `ScrollView`'s visible
+  region without scrolling them into view. Scheduled with the
+  Antigravity plan-step build.
+- **Armada: Activity Remove File Cancel drops keyboard focus (P2,
+  reproduced during A1 testing).** Cancelling Remove File on Activity
+  leaves nothing focused after a click or Space so Down stops moving;
+  `apps/armada/src/activity_tab.rs:1394-1396` clears `activity.confirm`,
+  which `keyboard.rs:56-57,69-72` misses when restoring focus. Have
+  `design-fable` settle where focus returns, then fix and test.
+- **Armada: Sign In to Antigravity and direct Codex dialog pre-existing
+  faults (P2/P3, caught during plan-step design and code review).**
+  `apps/armada/src/provider_login_dialog.rs`:
+  - `:90-95,141-159,269,285,363-366`: New Sign-In Link keeps the stale
+    URL, code, and "Completing…" button until the new session answers,
+    and after the answer refreshes only the URL field so an earlier
+    authorization code can stay in the field and keep Complete Sign-In
+    enabled for the new request.
+  - `:285`: Complete Sign-In stays enabled after a failed sign-in.
+  - `:290`: account header and right label sit 1 px off level at 2×.
+  - Direct Codex device-code dialog (`:90-95,125-130,149-155,243`;
+    `crates/armada-core/src/agy_auth.rs:238-242,311-313,360-372`): New
+    Sign-In Link while a device code is shown retains the old session so
+    `apply_session` skips starting polling for the new session, and a
+    late cancelled update from the old poll can replace the new session;
+    test two successive device-code sessions with the first cancellation
+    delivered last.
+  - Direct Codex device-code dialog (`:79-81,181-189,203,268,285,337-350,363-366`;
+    `agy_auth.rs:317-321`): Complete Sign-In is enabled with no typed
+    code and sends an empty code that the daemon rejects, and Return in
+    the manual code field sends `SubmitCode` directly even when the
+    button is disabled while busy (have `design-fable` settle which
+    controls stay enabled).
+  - Separately: `:333,360` daemon detail and error sentences display in
+    English in every language (not in `data/words`);
+    `apps/armadad/src/cli.rs:3839,3871` replace stock wording
+    ("seamlessly").
+- **Release: stage and publish byte-identical verified release
+  artifacts (P2).** `tools/publish-release.sh:1222-1223,1393-1398`
+  builds its own artifacts and goes straight to publication on a real
+  run, so a dry run plus a second build of the same commit does not
+  prove byte identity with what `qa-opus` and `qa-neon` tested. Separate
+  building the release candidate from publishing those exact verified
+  artifacts.
+- **Codex: send-first picker order records `NotTaken` instead of
+  `BehindKept` (P2, follow-up from `bd4bb0a49`).** When a message is
+  sent before Codex's picker watcher records the picker, the receipt
+  records `NotTaken` where `BehindKept` is expected
+  (`crates/armada-core/src/engine/tests/codex_wait_tests.rs:1672-1675`).
+- **Armada: `oa prune` fails on `0500` read-only temporary directories
+  and times out on large temp cleanups (P2, observed during lane
+  prunes).** `oa prune` returns `Permission denied` (`pruned_leaving`,
+  `os error 13`) when an agent's temporary folder holds `0500` test
+  fixture directories, and its client IPC call can hit `Resource
+  temporarily unavailable (os error 11)` when removing a multi-gigabyte
+  temporary folder takes longer than the socket read timeout. Restore
+  user write permissions inside the pruned agent's own temporary folder
+  without following symlinks, and avoid timing out the client while
+  large temp removals finish.
 - **Release script ignores a non-zero exit 1 from the AppImage packer
   (P2).** `tools/package-armada-appimage.sh:38-39,116` can exit 1
   before writing the AppImage (for example if `mksquashfs` fails), but
@@ -20544,6 +20653,52 @@ spaces when another filter changes. Four tests, each failing on main
   with 8 pictures) because the folded tab does not hold the images
   before the render deadline. Wait cleanly for pin pictures or load
   them independently of the folded tab's cache.
+- **Browser: hovered link URL stays stuck in the status bar after
+  opening Downloads (P3, live QA on `922220398`).** Opening Downloads
+  covers the page without clearing the last hovered link URL or hand
+  cursor (`apps/browser/src/events.rs:373`, `ui.rs:613`).
+- **Browser: Downloads says "No downloads yet." after prior-session
+  downloads (P3, live QA on `922220398`).**
+  `apps/browser/src/ui.rs:1007` shows "No downloads yet." in a fresh
+  session even when files were downloaded in a previous run. It already
+  routes through `tr` via `StringView::new`
+  (`crates/kit/src/widgets/views.rs:42-44`, `words.rs:32-40`) with the
+  key in all 13 catalogs; update the wording and catalog keys across all
+  13 languages.
+- **Browser: `memory.rs` watch-exhaustion handoff fallback (P3, from
+  review of `d1772417c`).** When `inotify` refuses a second copy's watch
+  (`apps/browser/src/memory.rs:157-175`), quitting the first copy cannot
+  hand off the page limit until a watch succeeds; retry off the UI
+  thread on the next engine attachment when coverage was missing.
+- **`op` CLI: optional 1Password CLI 2.43.0 parity and env-file key
+  variables (P3, follow-up from `op inject` compatibility audit).**
+  `apps/op/src/main.rs:27-28` currently models 1Password CLI `2.32.0`.
+  If targeting `2.43.0` parity beyond the `${VAR:-default}` fix, add
+  full `--strict`, `--no-warning`, and `OP_INJECT_NO_WARNING` behavior,
+  plus env-file key variables (`${PREFIX}_TOKEN=...`).
+- **Backup: give `InstallError::Moved` its own catalogued sentence (P3,
+  from `a31d5d22c`).** Today `InstallError::Moved` nests an uncatalogued
+  fragment inside an older template; give it one standalone sentence
+  across all 13 language catalogs. (Post-capture ordinary files on the
+  failure card are tracked in the existing Backup entry below.)
+- **Armada: replace `AgyLoginPoll` waits with a long-poll
+  (`AgyLoginWait`) (P3, proposed cleanup).** On `a31d5d22c`,
+  `apps/armada/src/provider_login_dialog.rs` polls `AgyLoginPoll` in
+  three distinct waits: every 250 ms before the URL arrives (`:105-110`),
+  every 250 ms after code submission (`:207-215`), and every 1 s only
+  while a device code is shown (`:121-136,149-155`, which
+  `crates/armada-core/src/agy_auth.rs:613-623` extracts only for Codex;
+  Antigravity waiting for a pasted code does not poll every second).
+  Adding a blocking `AgyLoginWait` RPC after the `agy` 1.6.0 sign-in fix
+  lands will replace those polling loops.
+- **Quick Look: image height stays tall after stepping back to a smaller
+  image (P3, noticed in `04d11c439` visual review).** Check `fit` when
+  stepping from a taller image back to a smaller one.
+- **Preferences: format five untouched files (P3, noticed during Browser
+  profiles prototype).** `jato cargo fmt -p olo-preferences` currently
+  reformats five untouched files (`about.rs`, `datetime.rs`,
+  `display.rs`, `main.rs`, `shortcuts/commands.rs`); run a clean
+  formatting commit so future diffs stay noise-free.
 - **Armada `"Upload stopped"` toast has no stay timer (P3).** Route
   `"Upload stopped"` in `apps/armada/src/transfers.rs` through `say`
   (`SAID_FOR`) so it clears after a normal stay instead of lingering
@@ -37363,6 +37518,41 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Backup: say truthfully what a failed import left (P1).**~~
+  `put_pool` writes Token Manager's vault files and then its key under
+  the store lock (never rolling the key back) and attempts selective
+  rollback of files it wrote and still owns on a failure inside
+  `put_pool`, which can still leave partial changes if rollback fails
+  (`apps/preferences/src/backup.rs:2474-2491`, `:2526-2555`). If a later
+  file write fails, Backup leaves earlier writes in place and reports
+  what it can verify about Token Manager (`:2117-2136`), or reports the
+  files as unchecked if the lock fails (`:2619-2625`). The command exits
+  1 for refusals and 2 for partial or uncertain imports, and Preferences
+  shows a stop card with remembered part choices across all 13 language
+  catalogs (`a31d5d22c`).
+- ~~**Keep an inactive Vault key out of an older service's SSH (P1).**~~
+  Inactive SSH keys also write a `release_keys` row that v2026.12.17's
+  service refuses, and opening the store repairs stripped summaries and
+  tracks share changes (`6ee25b23f`).
+- ~~**`app_server`: a window in use keeps its top when it changes its
+  size (P2).**~~ Once a person interacts with a centred window or dialog
+  by press or key, self-resizing keeps its top edge anchored on its
+  saved display so tab strips do not jump (growth can still push the
+  window up to stay on screen, and moving or resizing by hand drops the
+  anchor); untouched dialogs are placed again even when previously held
+  at the foot (`crates/app_server/src/layout.rs:1129-1163`, `04d11c439`).
+- ~~**Browser: keep the first copy's page limit when a second copy
+  starts (P3).**~~ A second Browser copy watches the first copy's memory
+  limit file instead of overwriting it, taking over when the first exits
+  (`d1772417c`).
+- ~~**Pin the Codex picker test in both orders (P2).**~~ Both send-first
+  and read-first orders are pinned deterministically for briefs and
+  messages (`bd4bb0a49`).
+- ~~**Browser profiles: download badge per profile and Show in Tracker
+  after a profile's last window closes (P2).**~~ Browser's shared worker
+  sums per-profile download counts for Deskbar, and Notifications
+  handles Show in Tracker from the notice's saved path even after
+  Browser quits (`2607163bc`).
 - ~~**Goals for running agents (request 271).**~~ A person or the
   project's lead can set, update or check a goal with `oa goal`
   or Agent ▸ Goal… (`f9fc6d032`). Codex and Claude Code also accept

@@ -9614,3 +9614,16 @@ nightly from rust-overlay (`rust-bin.nightly."2026-11-14"`), `mold`,
 the libraries app_server links. nixpkgs names libseat's package `seatd`.
 libdisplay-info-sys 0.3 takes libdisplay-info below 0.4, and nixpkgs
 26.11 has 0.4.0, so the shell needs 0.3.0 built from its tarball.
+
+## Catching `tracing` events in parallel Rust tests (2026-12-18)
+
+A test that catches `tracing` events with
+`tracing::dispatcher::with_default` (or `tracing::subscriber::with_default`)
+can miss them when tests run in parallel. With a single dispatcher in
+the process, `tracing-core` asks only the current thread's default
+whether a call site is wanted. If another test's thread reaches the line
+first, it caches "never" for every thread. As `apps/preferences/src/backup.rs`
+does in `logged()` (`:5527-5543`), keep two `Dispatch` values alive for
+the test process, call `tracing::callsite::rebuild_interest_cache()`
+once, use `tracing::dispatcher::with_default`, and check that a probe
+line was caught.
