@@ -494,7 +494,14 @@ fn a_replaced_request_keeps_its_sheet_but_cannot_answer_the_next_one() {
         // Use the instant of receipt, independent of how long drawing took.
         let receipt = ask(&window, move |app, _| app.signing.local_time("A", host_now));
         assert_eq!(ask(&dismissed, move |view, _| view.remaining(receipt)), 90_000);
-        ask(&dismissed, |_, cx| cx.headless_key("escape")).recv_timeout(WAIT).unwrap();
+        // Escape closes the sheet, and a closed window never draws again, so
+        // `ask` would wait for a draw that never comes. Send it with `update`,
+        // wait until it is on the sheet's queue, then until the sheet closes.
+        let (sent, queued) = std::sync::mpsc::channel();
+        dismissed.update(move |_, cx| {
+            let _ = sent.send(cx.headless_key("escape"));
+        });
+        queued.recv_timeout(WAIT).expect("the sheet runs the update").recv_timeout(WAIT).expect("Escape reaches the sheet's queue");
         wait_closed(&dismissed);
         let (first, sheet) = open();
         assert!(comes_to_show(&sheet, "Approve Once"));
