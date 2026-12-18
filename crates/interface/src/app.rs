@@ -201,6 +201,40 @@ impl Drop for Asked {
     }
 }
 
+/// A window the program expects and has not asked for yet: one that work
+/// on another thread opens when it answers (a file read on a worker,
+/// whose document opens afterwards, or the alert that says it couldn't
+/// be read). [`open_window`] counts a window from the call, but nothing
+/// counts between the request for such work and its answer, so a program
+/// whose last window closed in that stretch ended and the answer's
+/// window never opened.
+///
+/// An expected window counts as a window from [`expect_window`] until it
+/// is dropped: the program runs on, and a check for the last window
+/// queued before it was taken stands down (`quit_if_empty`). Send it
+/// with the work and with its answer, and drop it after the window is
+/// asked for, or when no window will come. Dropped, it is counted out as
+/// a closed window is, on any thread, so a program with nothing else
+/// open ends then.
+///
+/// [`close_all_and_quit`] asks windows to close and has nothing to ask
+/// of an expected one: the program runs on until it is dropped.
+#[must_use = "the program is kept running only while this is held"]
+pub struct ExpectedWindow {
+    /// Held for its drop, which gives the count back. None when it was
+    /// taken before the program ran.
+    _counted: Option<Asked>,
+}
+
+/// Counts a window the program expects ([`ExpectedWindow`]). From any
+/// thread. Taken before the program runs ([`run`]), it counts nothing,
+/// then and when it is dropped.
+pub fn expect_window() -> ExpectedWindow {
+    let Some(shared) = shared() else { return ExpectedWindow { _counted: None } };
+    let loopers = shared.loopers.lock().unwrap_or_else(|e| e.into_inner());
+    ExpectedWindow { _counted: Some(Asked::new(Some(&loopers))) }
+}
+
 pub(crate) fn window_closed() {
     let Some(shared) = shared() else { return };
     let left = shared.windows.fetch_sub(1, Ordering::AcqRel).saturating_sub(1);
@@ -266,7 +300,9 @@ pub(crate) fn close_refused() {
     }
 }
 
-/// How many windows the program has open.
+/// How many windows the program has: those open, those on their way
+/// ([`open_window`] counts from the call) and those it expects
+/// ([`expect_window`]).
 pub fn window_count() -> usize {
     shared().map(|s| s.windows.load(Ordering::Acquire)).unwrap_or(0)
 }
@@ -433,9 +469,11 @@ pub fn close_all_and_quit() {
     let was = shared.resident.swap(false, Ordering::AcqRel);
     shared.was_resident.fetch_or(was, Ordering::AcqRel);
     // Read the window count while holding `loopers` so `open_window`
-    // updates the count and the looper list together: any window counted
-    // here already has its looper in the list and receives `request_close`
-    // once built.
+    // updates the count and the looper list together: any window it
+    // counted here already has its looper in the list and receives
+    // `request_close` once built. (A window the program expects is
+    // counted with no looper, and nothing is asked of it:
+    // `ExpectedWindow`.)
     let loopers = shared.loopers.lock().unwrap_or_else(|e| e.into_inner());
     if shared.windows.load(Ordering::Acquire) == 0 {
         drop(loopers);

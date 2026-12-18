@@ -3647,7 +3647,14 @@ alert opened as the last document closes). If opening or building the
 window fails, its count is released. When the count reaches zero, the
 app's looper reads it again before the app ends (`quit_if_empty`), so a
 window that fails while startup is still opening windows doesn't end
-the windows opened after it. `proxy()` gives any thread a `Proxy` to
+the windows opened after it. An app that will open a window when work on
+another thread answers (a document once its file is read, or the alert
+that it couldn't be) takes `expect_window()` when it starts the work.
+The `ExpectedWindow` counts as a window until it is dropped, so the app
+doesn't end if its last window closes before the answer. Send it with
+the work and the answer, and drop it after `open_window`, or when no
+window will come. Quit has nothing to ask of an expected window: the
+app runs on until it is dropped. `proxy()` gives any thread a `Proxy` to
 send messages the app takes in `message_handler` (a forwarded
 `instance::Launch`).
 
