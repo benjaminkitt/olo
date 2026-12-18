@@ -478,26 +478,61 @@ def window_tabs(name, pid, wid, trees=None):
             for n in nodes if n.get("role") == "Tab" and (n.get("selected") or n.get("clickable"))]
 
 
+# How long window_tree waits for app_server's window size to match the app's
+# tree size before aiming at a point inside it.
+PLACE_HANG_GUARD = 75
+
+
 def window_tree(name, pid, wid, trees=None):
     """Window `wid`'s (as list_windows gives it, its id there) and its tree's nodes (none
     where it is gone or has none); None where its tree can't be told from another window's
-    of the app (window_tabs says how)."""
-    w = next((w for w in windows_of(name, pid) if w["id"] == wid), None)
-    if w is None:
-        return {}, []
-    if trees is None:
-        trees = ask_app(pid, {"tree": True}) or []
-    trees = [t for t in trees if not t.get("layer") and t.get("nodes") and t["nodes"][0].get("name") == w["title"]]
-    if w.get("surface") is not None:
-        exact = next((t for t in trees if t.get("surface") == w["surface"]), None)
-        if exact is not None:
-            return w, exact["nodes"]
-    if len(trees) > 1:
-        c = w.get("content") or w["frame"]
-        trees = [t for t in trees if abs(t.get("width", 0) - c["width"]) <= 1 and abs(t.get("height", 0) - c["height"]) <= 1]
-        if len(trees) != 1:
-            return None
-    return w, trees[0]["nodes"] if trees else []
+    of the app (window_tabs says how).
+
+    The two must form one pair: app_server's content size must match the tree's size within
+    1 point. The tree is matched by surface, or else by title (and by size when several share
+    the title). A tree of another surface is never the window's, whatever its title and size.
+    Until they agree, both are read again, including the tree, because `trees` (an earlier
+    answer from after_input) can reflect a size change app_server has not applied yet. Once
+    the sizes have disagreed, a reply without the window's tree (an app whose window looper
+    is busy answers for the others alone) is read again too, and so is a window app_server
+    lists with no place on the screen. When a window moves on resize, its tree coordinates
+    match app_server only once the sizes agree. If they do not agree within
+    PLACE_HANG_GUARD, TimeoutError fails the entry and reports the last sizes read. (Manage
+    Hosts shrinks from 427 to 251 points tall on Operator Identity, and on a busy computer
+    app_server moved it 54 points lower up to 0.6 s after the app drew the page. Pairing the
+    earlier window place with the newer Hosts tab aimed 1 point above the dialog, where the
+    pointer was over Armada's window, and app_server refused the click, 2026-12-18.)"""
+    guard, reads, seen = time.monotonic() + PLACE_HANG_GUARD, 0, None
+    while True:
+        reads += 1
+        w = next((w for w in windows_of(name, pid) if w["id"] == wid), None)
+        if w is None:
+            return {}, []
+        if trees is None:
+            trees = ask_app(pid, {"tree": True}) or []
+        mine = [t for t in trees if not t.get("layer") and t.get("nodes") and t["nodes"][0].get("name") == w["title"]]
+        if w.get("surface") is not None:
+            mine = [t for t in mine if t.get("surface") in (None, w["surface"])]
+            mine = [t for t in mine if t.get("surface") == w["surface"]] or mine
+        c = w.get("content") or w.get("frame")
+        if not mine and seen is None:
+            return w, []
+        if c and mine:
+            fits = [t for t in mine if abs(t.get("width", 0) - c["width"]) <= 1 and abs(t.get("height", 0) - c["height"]) <= 1]
+            if len(fits) > 1:
+                return None
+            if fits:
+                return w, fits[0]["nodes"]
+        if mine:
+            seen = [f"{t.get('width')} × {t.get('height')}" for t in mine]
+        if time.monotonic() >= guard:
+            where = f"as {c['width']} × {c['height']} at ({c['x']}, {c['y']})" if c else "with no place on the screen"
+            raise TimeoutError(
+                f"the place hang guard expired: app_server reports {w['title']} {where}, "
+                f"while the app's {'trees are' if len(seen) > 1 else 'tree is'} {', '.join(seen)}, after reading both {reads} time{'s' if reads != 1 else ''}"
+            )
+        trees = None
+        time.sleep(0.05)
 
 
 # What an app's pop-up of its folded tabs is called in its tree (the kit's MenuField, a
@@ -627,6 +662,8 @@ def reach_page(name, pid, wid, page, pages):
     if form[0] == "pop-up":
         at = form[2].middle
         over = covered(name, pid, wid, *at)
+        if isinstance(over, str):
+            return over
         if over:
             return ("covered", over)
         rows, why = open_section(name, pid, wid, at)
@@ -643,6 +680,8 @@ def reach_page(name, pid, wid, page, pages):
             return f"the Section field went away and the app offered {len(tabs)} of its {len(pages)} tabs"
         _, x, y, _ = tabs[pages.index(page)]
         over = covered(name, pid, wid, x, y)
+        if isinstance(over, str):
+            return over
         if over:
             return ("covered", over)
         trees, why = press(name, pid, wid, x, y)
@@ -699,10 +738,22 @@ def same_named_tabs(pid, title):
 
 def covered(name, pid, wid, x, y):
     """The window over (x, y) of window `wid`, if another is: a click
-    there is that window's (a dialog over its parent's tabs). None if not."""
+    there is that window's (a dialog over its parent's tabs). None if not.
+
+    When window `wid` is gone, no longer on the screen (app_server lists it with no place),
+    or (x, y) lies outside its content (its tab and border are outside its content), the
+    point came from stale geometry; return the reason as a string for the entry's error.
+    Nothing is pressed, and it is never reported as another window covering the tab."""
     wins = ipc(name, {"type": "list_windows"}).get("windows", [])
     me = next((w for w in wins if w.get("id") == wid), None)
-    if me is None or me.get("stack") is None:
+    if me is None:
+        return "the window closed after its place was read"
+    c = me.get("content")
+    if not c:
+        return f"{me.get('title') or 'the window'} left the screen after its place was read"
+    if not (c["x"] <= x < c["x"] + c["width"] and c["y"] <= y < c["y"] + c["height"]):
+        return f"{me.get('title') or 'the window'} moved or resized after its place was read: ({x:g}, {y:g}) is outside its content, {c['width']} × {c['height']} at ({c['x']}, {c['y']})"
+    if me.get("stack") is None:
         return None
     for w in wins:
         f = w.get("frame")
@@ -806,6 +857,8 @@ def reach(name, pid, wid, tab, x, y, look_menu=None, *, position=None):
         section = window_section(name, pid, wid) if position is not None else None
         if section:
             over = covered(name, pid, wid, *section.middle)
+            if isinstance(over, str):
+                return over
             if over:
                 return ("covered", over)
             pages, why = section_pages(name, pid, wid, section)
@@ -827,6 +880,8 @@ def reach(name, pid, wid, tab, x, y, look_menu=None, *, position=None):
         aimed = min(matches, key=lambda t: abs(t[2] - y) + abs(t[1] - x))
         label, nx, ny, shown = aimed
         over = covered(name, pid, wid, nx, ny)
+        if isinstance(over, str):
+            return over
         if over:
             return ("covered", over)
         if shown:
@@ -922,6 +977,8 @@ def each_page(name, pid, wid, form, look, whose):
     so, builder-8, 2026-12-09.)"""
     _, first, field = form
     over = covered(name, pid, wid, *field.middle)
+    if isinstance(over, str):
+        return ([first], [], [(ALL_PAGES, f"{over}, so its pages could not be read")]), 0
     if over:
         return ([first], [(ALL_PAGES, "covered", whose(over))], []), 0
     pages, why = section_pages(name, pid, wid, field)
@@ -990,6 +1047,8 @@ def walk_tab_strip(name, pid, wid, tabs, look, look_menu, whose, *, review_first
     if first is None:
         return [], [], []
     over = covered(name, pid, wid, first[1], first[2])
+    if isinstance(over, str):
+        return [first[0]], [], [(tab, over) for tab, _, _, shown in tabs if not shown]
     if over:
         return [first[0]], [(tab, "covered", whose(over)) for tab, _, _, shown in tabs if not shown], []
     if review_first:
@@ -2654,6 +2713,106 @@ def watch(lint, work, keep=False):
         shutil.rmtree(work, ignore_errors=True)
 
 
+# The place control for self_test: loads the lint given as its first argument as a module and
+# runs it with the rest. After each press on Manage Hosts, app_server's dialog geometry from
+# before the press stands in for the next three window lists the lint requests: the same three
+# reads the lint made between a tab press and the next aim (the post-press check, the next
+# reach's Section pop-up lookup, and the aim) before it waited for the list and tree to agree.
+# Once app_server updates the dialog to its new page's size, the control moves the dialog 60
+# points with Place: down when the page is shorter, up when taller. The Hosts tab's middle is
+# 53 points below the frame's top, so pairing the held list with the new tree aims above the
+# frame after pressing Operator Identity, as happened on a busy computer, whether or not
+# app_server repositions a dialog on resize. Refused presses and presses off the dialog's tabs
+# are counted without holding or moving. What the control saw goes to UI_LINT_PLACE_RECORD.
+PLACE_CONTROL = r'''
+import importlib.machinery, importlib.util, json, os, sys, threading, time
+lint = sys.argv[1]
+sys.argv = [lint, *sys.argv[2:]]
+loader = importlib.machinery.SourceFileLoader("ui_lint_place_control", lint)
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("ui_lint_place_control", loader))
+loader.exec_module(m)
+TITLE, HELD, BY, GUARD = "Manage Hosts", 3, 60, 75
+real_ipc, real_ask = m.ipc, m.ask_app
+lock = threading.Lock()
+seen = {"presses": 0, "refused": 0, "missed": 0, "moved": 0, "held": 0}
+hold = {"entry": None, "left": 0}
+
+
+def dialog(name):
+    return next((w for w in real_ipc(name, {"type": "list_windows"}).get("windows", []) if w.get("title") == TITLE), None)
+
+
+def until(what, test):
+    bound = time.monotonic() + GUARD
+    while time.monotonic() < bound:
+        got = test()
+        if got:
+            return got
+        time.sleep(0.05)
+    raise TimeoutError(f"the place control's hang guard expired before {what}")
+
+
+def sized(name, pid):
+    """The dialog as app_server gives it and its tree, where the two agree on its size."""
+    d = dialog(name)
+    tree = next((t for t in real_ask(pid, {"tree": True}) or [] if not t.get("layer") and t.get("nodes") and t["nodes"][0].get("name") == TITLE), None)
+    return (d, tree) if d and tree and abs(d["content"]["width"] - tree["width"]) <= 1 and abs(d["content"]["height"] - tree["height"]) <= 1 else None
+
+
+def on_a_tab(d, tree, at):
+    c = d["content"]
+    return at is not None and any(n.get("role") == "Tab" and n.get("clickable") and not n.get("selected")
+                                  and c["x"] + n["x"] <= at[0] < c["x"] + n["x"] + n["width"] and c["y"] + n["y"] <= at[1] < c["y"] + n["y"] + n["height"]
+                                  for n in tree["nodes"])
+
+
+def ipc(name, req):
+    if req.get("type") != "synthetic":
+        reply = real_ipc(name, req)
+        if req.get("type") == "list_windows":
+            with lock:
+                if hold["left"]:
+                    hold["left"] -= 1
+                    seen["held"] += 1
+                    b = hold["entry"]
+                    reply = {**reply, "windows": [dict(w, frame=b["frame"], content=b["content"]) if w.get("id") == b["id"] else w for w in reply.get("windows", [])]}
+        return reply
+    d = dialog(name)
+    if d is None or not any(e.get("type") == "button_on" and e.get("pressed") and e.get("window") == d["id"] for e in req.get("events", [])):
+        return real_ipc(name, req)
+    before, tree = until("app_server and the app agreed on the dialog's size", lambda: sized(name, d["pid"]))
+    at = next(((e["x"], e["y"]) for e in reversed(req["events"]) if e.get("type") == "move"), None)
+    reply = real_ipc(name, req)
+    tab = reply.get("type") == "ok" and on_a_tab(before, tree, at)
+    with lock:
+        seen["presses"] += 1
+        seen["refused"] += reply.get("type") != "ok"
+        seen["missed"] += reply.get("type") == "ok" and not tab
+    if not tab:
+        return reply
+    was = before["content"]["height"]
+    now, _ = until("app_server had the dialog at its new page's size", lambda: (s := sized(name, d["pid"])) and abs(s[0]["content"]["height"] - was) > 1 and s)
+    f = now["frame"]
+    placed = real_ipc(name, {"type": "place", "id": now["id"], "frame": dict(f, y=f["y"] + (BY if now["content"]["height"] < was else -BY))})
+    if placed.get("type") == "ok":
+        until("the dialog was moved", lambda: (n := dialog(name)) and n["frame"]["y"] != f["y"] and not n.get("settling"))
+    with lock:
+        seen["moved"] += placed.get("type") == "ok"
+        hold.update(entry=before, left=HELD)
+    return reply
+
+
+m.ipc = ipc
+code = 1
+try:
+    code = m.main()
+finally:
+    with open(os.environ["UI_LINT_PLACE_RECORD"], "w") as f:
+        json.dump(seen, f)
+sys.exit(code)
+'''
+
+
 def self_test():
     """The lint of what the tree hasn't built, given a target folder of its own with nothing
     built in it, a home of its own (its cache there) and a PATH holding the app's program,
@@ -3035,6 +3194,145 @@ def folded_cases(saved):
     return checks
 
 
+def place_cases(saved):
+    """Verify paired geometry and stale-point guards using faked app_server window lists and
+    app trees (Manage Hosts on Operator Identity, 251 points tall at y 149): an earlier tree
+    older than app_server's list is read again, not waited on, whether matched by surface or
+    among two windows of the same title, and is never reported as "not told apart"; a dialog
+    that moved, moved so the point falls on its tab or border, closed, or left the screen
+    after the point was read is not pressed and reports the reason instead of a covering
+    window; a list and tree that never agree, or a window listed with no place, raise the
+    place hang guard error with both sizes; each_tab, whose first tree answer is of the
+    Hosts page, then without the dialog's tree, then of another surface alone, walks both
+    tabs once its own tree comes, and raises the guard's error with the last sizes read where
+    it never comes. The lint's clock is faked here, so its reads again take no time. Returns
+    (what, ok) pairs."""
+    g = globals()
+    me = os.getpid()
+    guard, real_time = g["PLACE_HANG_GUARD"], g["time"]
+
+    class Clock:
+        now = 0.0
+
+        def __getattr__(self, name):
+            return getattr(real_time, name)
+
+        def monotonic(self):
+            return self.now
+
+        def sleep(self, seconds):
+            self.now += seconds
+
+    hosts = lambda y, h: {"id": 2, "surface": 68, "title": "Manage Hosts", "pid": me, "stack": 0,
+                          "frame": {"x": 266, "y": y - 26, "width": 634, "height": h + 31},
+                          "content": {"x": 271, "y": y, "width": 624, "height": h}}
+    off_screen = {"id": 2, "surface": 68, "title": "Manage Hosts", "pid": me}
+    tab = lambda name, x, width, shown: {"name": name, "role": "Tab", "x": x, "y": 16, "width": width, "height": 22, "selected": shown, "clickable": not shown}
+    tree = lambda h, shown: [{"title": "Manage Hosts", "surface": 68, "width": 624, "height": h, "nodes": [
+        {"name": "Manage Hosts", "role": "Window"}, tab("Hosts", 24, 74, shown == "Hosts"), tab("Operator Identity", 100, 146, shown != "Hosts")]}]
+    other = {"title": "Manage Hosts", "surface": 69, "width": 624, "height": 251, "nodes": [
+        {"name": "Manage Hosts", "role": "Window"}, tab("Unrelated", 24, 74, True), tab("Other", 100, 146, False)]}
+    asked, pressed = [], []
+
+    def session(*lists):
+        g.update(saved)
+        g["time"] = Clock()
+        answers = list(lists)
+        g["ipc"] = lambda name, req: {"windows": answers.pop(0) if len(answers) > 1 else answers[0]} if req["type"] == "list_windows" else {"type": "ok"}
+        g["ask_app"] = lambda pid, req, timeout=6, bound=None: asked.append(req) or tree(251, "Operator Identity")
+        g["press"] = lambda name, pid, wid, x, y: pressed.append((x, y)) or ([], "pressed")
+        asked.clear()
+        pressed.clear()
+
+    def walk(settles):
+        """each_tab on the dialog shown on Operator Identity, as app_server lists it, its
+        app's tree answers first those of partial(settles), then its own: what each_tab
+        returned (or the guard's words), the tabs pressed and the looks."""
+        g.update(saved)
+        g["time"] = Clock()
+        state = {"shown": "Operator Identity", "at": None}
+        presses, looks = [], []
+        page = lambda: tree(427 if state["shown"] == "Hosts" else 251, state["shown"])
+        place = lambda: hosts(95, 427) if state["shown"] == "Hosts" else hosts(149, 251)
+
+        def partial():
+            yield tree(427, "Hosts")
+            while True:
+                yield []
+                yield [other]
+                if settles:
+                    return
+        replies = partial()
+
+        def ipc(name, req):
+            if req["type"] == "list_windows":
+                return {"windows": [place()]}
+            for e in req.get("events", []):
+                if e["type"] == "move":
+                    state["at"] = (e["x"], e["y"])
+                elif e["type"] == "button_on" and e["pressed"]:
+                    c, (x, y) = place()["content"], state["at"]
+                    hit = next((n["name"] for n in page()[0]["nodes"] if n.get("role") == "Tab" and c["x"] + n["x"] <= x < c["x"] + n["x"] + n["width"]
+                                and c["y"] + n["y"] <= y < c["y"] + n["y"] + n["height"]), None)
+                    presses.append(hit)
+                    state["shown"] = hit or state["shown"]
+            return {"type": "ok"}
+
+        def ask(pid, req, timeout=6, bound=None):
+            if req.get("tree_after_input"):
+                return {"trees": page()}
+            got = next(replies, None)
+            return page() if got is None else got
+
+        g.update(ipc=ipc, ask_app=ask)
+        try:
+            return each_tab("s", me, place(), looks.append), presses, looks
+        except TimeoutError as x:
+            return str(x), presses, looks
+
+    checks = []
+    try:
+        got = {}
+        alert = {"title": "Manage Hosts", "width": 300, "height": 120, "nodes": [{"name": "Manage Hosts", "role": "Window"}]}
+        for what, old in (("its own", tree(427, "Hosts")), ("two of its title", [dict(tree(427, "Hosts")[0], surface=None), alert])):
+            session([hosts(149, 251)])
+            w, nodes = window_tree("s", me, 2, old)
+            got[what] = w["content"]["y"], [n["name"] for n in nodes if n.get("selected")], list(asked)
+        checks.append((f"a tree the app gave already, older than app_server's list, read again: {got}",
+                       all(g == (149, ["Operator Identity"], [{"tree": True}]) for g in got.values()) and len(got) == 2))
+        said = {}
+        for what, after in (("moved", [hosts(209, 251)]), ("in its tab and border", [hosts(180, 251)]), ("gone", []), ("off the screen", [off_screen])):
+            session([hosts(149, 251)], after)
+            said[what] = reach("s", me, 2, "Hosts", 332, 176), list(pressed)
+        checks.append((f"a dialog moved, its content off the point, gone or off the screen after the point was read: not pressed, said {said}",
+                       said == {"moved": ("Manage Hosts moved or resized after its place was read: (332, 176) is outside its content, 624 × 251 at (271, 209)", []),
+                                "in its tab and border": ("Manage Hosts moved or resized after its place was read: (332, 176) is outside its content, 624 × 251 at (271, 180)", []),
+                                "gone": ("the window closed after its place was read", []),
+                                "off the screen": ("Manage Hosts left the screen after its place was read", [])}))
+        g["PLACE_HANG_GUARD"] = 0
+        said = {}
+        for what, listed in (("of another size", hosts(95, 427)), ("with no place", off_screen)):
+            session([listed])
+            try:
+                said[what] = reach("s", me, 2, "Hosts", 332, 176), list(pressed)
+            except TimeoutError as x:
+                said[what] = str(x), list(pressed)
+        checks.append((f"a list and a tree that never agree: {said}",
+                       said == {"of another size": ("the place hang guard expired: app_server reports Manage Hosts as 624 × 427 at (271, 95), while the app's tree is 624 × 251, after reading both 1 time", []),
+                                "with no place": ("the place hang guard expired: app_server reports Manage Hosts with no place on the screen, while the app's tree is 624 × 251, after reading both 1 time", [])}))
+        g["PLACE_HANG_GUARD"] = guard
+        settled, never = walk(True), walk(False)
+        checks.append((f"each_tab through a reply without the dialog's tree and one of another surface alone: {settled}; never its own: {never}",
+                       settled == ((["Operator Identity", "Hosts"], [], []), ["Hosts", "Operator Identity"], ["Hosts"])
+                       and isinstance(never[0], str) and never[1:] == ([], [])
+                       and never[0].startswith("the place hang guard expired: app_server reports Manage Hosts as 624 × 251 at (271, 149), while the app's tree is 624 × 427, after reading both ")))
+    finally:
+        g["PLACE_HANG_GUARD"] = guard
+        g["time"] = real_time
+        g.update(saved)
+    return checks
+
+
 def nested_tabs_case():
     """A screen's three tabs can be pressed only while their parent is shown."""
     g = globals()
@@ -3267,6 +3565,7 @@ def looks_self_test(scratch, missing):
                        looked == ["Chats"] and missed == [("More", "opens a menu", None)] and lost == [] and escapes == 1 and errors == []))
         checks += folded_cases(saved)
         checks += held_app_cases(saved)
+        checks += place_cases(saved)
     finally:
         g.update(saved)
     # (Whose entry is whose app at the run's end: the program each runs. A family with no
@@ -3338,14 +3637,16 @@ def looks_self_test(scratch, missing):
                     pass
         return found[0], kept[:24] + [f"ran on after its folder went: {cmd}" for cmd in sorted(ran_on)]
 
-    def lint_in(tag, args, extra=None):
-        """A lint of Armada in a home and a work folder of its own, started. (Their names
-        short: its seeds' agents' sockets are made under them.)"""
+    def lint_in(tag, args, extra=None, via=None):
+        """Start a lint of Armada in its own home and work folder; `via` names a wrapper
+        script that runs the lint passed as its first argument (PLACE_CONTROL). (Names stay
+        short because the seeds' agent sockets live under them.)"""
         work_in, home = os.path.join(scratch, f"w{tag}"), os.path.join(scratch, f"h{tag}")
         os.makedirs(work_in)
         os.makedirs(home)
         env = {**base, "HOME": home, "UI_LINT_WORK_IN": work_in, **(extra or {})}
-        return work_in, subprocess.Popen([*me, "--no-cache", "--scales", "1", *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        lint = [*me[:1], via, *me[1:]] if via else me
+        return work_in, subprocess.Popen([*lint, "--no-cache", "--scales", "1", *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     # (A dialog over its window's tabs (Hosts', in every look), the run holding that dialog's
     # entry alone: the tabs under it said, as the entry that looks there wasn't run; no
@@ -3358,6 +3659,26 @@ def looks_self_test(scratch, missing):
     checks.append((f"a dialog over its window's tabs, its entry alone, left out of the tiled check by name: {told + tiled_in + under[:2] or out[-4:]}, exit {run.returncode}",
                    run.returncode == 0 and len(told) == 1 and bool(under) and len(tiled_in) == 1 and not any("zoomed" in l or "a vertical half" in l for l in under)
                    and out[-1].startswith("ui-lint: 0 errors, ")))
+    gone_within(work_in, 60)
+    # Real-session check through PLACE_CONTROL: after each press on Manage Hosts, return
+    # app_server's pre-press geometry for the next three window lists and move the dialog once
+    # it reaches its new page's size. Every press must land on a tab and leave the entry clean.
+    # Without waiting for the list and tree to agree, the press restoring Hosts was aimed where
+    # the pointer was over Armada's window; app_server refused the click, and the entry said
+    # "could not restore its own tab".
+    control, record = os.path.join(scratch, "place_control.py"), os.path.join(scratch, "place-control.json")
+    with open(control, "w") as f:
+        f.write(PLACE_CONTROL)
+    work_in, run = lint_in("p", ["Armada's Hosts"], {"UI_LINT_PLACE_RECORD": record}, via=control)
+    out = run.communicate(timeout=600)[0].splitlines()
+    try:
+        with open(record) as f:
+            seen = json.load(f)
+    except (OSError, ValueError):
+        seen = None
+    checks.append((f"Manage Hosts' place read across its change of size, the dialog moved after each press: {out[-3:]}, exit {run.returncode}, the control saw {seen}",
+                   run.returncode == 0 and any(l.startswith("Armada's Hosts: 0 errors") for l in out) and out[-1].startswith("ui-lint: 0 errors")
+                   and seen is not None and seen["presses"] >= 2 and seen["refused"] == seen["missed"] == 0 and seen["moved"] == seen["presses"] and seen["held"] == 3 * seen["presses"]))
     gone_within(work_in, 60)
     # (Homes too deep for their seeds' sockets, as under an agent's TMPDIR (2026-12-10: every
     # seed stopped, "29 errors"): the seed puts them in a short folder of its own, TMPDIR's
