@@ -28300,14 +28300,14 @@ or fitted whole), kept, and the windows drawn again as each comes.
   file and reads it again as it changes (Preferences ▸ Notifications and
   Deskbar write it). While quiet nothing pops up or sounds but errors.
   It is quiet too while the screen is shared (`while_sharing`, on unless
-  turned off: "While sharing the screen" in Preferences' Do Not Disturb
-  box), from olo-portal's `SharingState`, the file watched: then errors
-  wait in the history as well, and the banners on screen when the share
-  starts go into it as if they had timed out. Anything shown live on an
-  AirPlay receiver (`olo-airplay show`, a live play in
-  `olo_protocol::airplay::all`, its folder watched) counts as a share
-  too, as a display shown on a room's TV has the banners in it; a film
-  played there doesn't.
+  turned off: "While sharing or recording the screen" in Preferences'
+  Do Not Disturb box), from olo-portal's `SharingState`, the file
+  watched: then errors wait in the history as well, and the banners on
+  screen when the share starts go into it as if they had timed out.
+  Anything shown live on an AirPlay receiver (`olo-airplay show`, a
+  live play in `olo_protocol::airplay::all`, its folder watched) counts
+  as a share too, as a display shown on a room's TV has the banners in
+  it; a film played there doesn't.
   It publishes `NotificationState` (`unread`, `quiet`, and `apps`: each
   app with notes unread and in sight, by desktop entry and name, a
   website's as its browser's, with its newest's `(time, id)`) to
