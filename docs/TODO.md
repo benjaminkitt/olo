@@ -20657,6 +20657,17 @@ spaces when another filter changes. Four tests, each failing on main
 
 ## Not started (highest priority first)
 
+- **StyledEdit defaults to Markdown (P1, from Ben).** On 2026-12-18
+  at 01:53 UTC Ben asked to stop saving styles in file attributes.
+  Make Markdown the default format. Keep existing documents readable,
+  including styles saved by earlier versions. A copy of a new file
+  must carry its formatting with it even when the destination drops
+  every extended attribute. Check plain text, existing Markdown and
+  rich text that Markdown cannot express. Tell the person before a
+  save would lose anything. The design goes to design-saveall.
+  Check every other app for content kept in attributes. Show Ben
+  what would be lost and what each app could use instead on an
+  Agent Pin. Wait for his choice on those other apps.
 - **A layer hidden behind a window is still asked to draw (issue
   #129, P2).** A layer-shell client that asks for a frame on every
   redraw keeps getting a frame callback about once a second while an
