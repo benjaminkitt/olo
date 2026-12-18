@@ -687,16 +687,6 @@ something nobody here has is in "Blocked", with what it waits for.
   keyring item for the store's key is neither exported nor imported; and
   the part “Programs’ Secrets” is no longer listed. Olo's own secrets go
   on travelling one by one in a sealed backup.
-- **olo-secrets keeps a name it cannot make a path from (P0, older
-  fault; found by `code-review` on 2026-12-17; builder-23, its own
-  commit after Backup's undo).** The service writes an alias or a
-  collection's name to its store before it checks that the name makes a
-  D-Bus path. A name that does not is on disk from then, and
-  `alias_path` panics on it at every later start, so the login keyring
-  never comes up again. And once the built-in session collection has
-  been deleted, the next new collection is given its id. A name is
-  checked before anything is changed, the service starts with a bad name
-  already on disk, and the session's id is never given out.
 - **Backup, two things its undo commit leaves (P1 and P2, older faults;
   from that commit's review on 2026-12-17; builder-23 after it).** An
   import stores Passwords' key before it writes the vault, and a failure
@@ -988,16 +978,6 @@ something nobody here has is in "Blocked", with what it waits for.
   `oa project list --json` carries it; and the pictures go on a pin
   for Ben, saying which colours were left out and why. Order: A1, K5,
   the colour, A2.
-- **A Vault signing test fails when its sheet closes (P3, the Bugs
-  lane).** `vault_signing::a_replaced_request_keeps_its_sheet_but_cannot_answer_the_next_one`
-  sends Escape through the test helper `ask`
-  (`apps/armada/src/vault_signing.rs`), which waits for an answer
-  from a window that Escape has just closed, and ends with
-  Disconnected in `apps/armada/src/projects.rs`. builder-23 hit it
-  once in a full run on 2026-12-17 and it passed alone, and
-  design-fable hit it once the same day in A1's full run. The mend:
-  send what closes a window with `WindowHandle::update` and then
-  wait for the window to close.
 - **Armada words a failed save in the system's English (P3).** A
   save that fails shows the system's own text under the alert's
   first line, such as "File exists (os error 17)", in every
@@ -37353,6 +37333,24 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**A Vault signing test fails when its sheet closes (P3).**~~
+  Escape closes the review sheet, so waiting for its next draw failed
+  whenever the key ran before a draw. The test now waits for Escape to
+  reach the queue and for the sheet to close. It still checks that an
+  answer to an earlier request cannot approve the next one.
+- ~~**A bad alias keeps the login keyring from starting (P0).**~~
+  The service checks aliases before saving them. At startup it skips
+  invalid aliases already on disk and repairs collection ids that
+  cannot be part of a D-Bus path. The built-in session collection
+  keeps its id even after deletion.
+- ~~**Keep imported keyrings apart from local edits.**~~
+  Outside the login keyring, a file gets its own collection id. If an
+  import would replace a local edit, the file gets a new id and the old
+  collection keeps its items and aliases. A record from an older version
+  can stand for two different items if a file name or label has a
+  newline. Keeping both readings protects a deletion. A new item with
+  the other reading and the same attributes and time stays in its file
+  until its time changes.
 - ~~**Show the drag guide from the keyboard (issue #127).**~~
   Pull request #130, merged in `038e09925`. Ctrl+Alt+Cmd+G shows the
   guide for the focused window without moving it or the pointer. Its
