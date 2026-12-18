@@ -83,8 +83,10 @@ impl ArmadaEngine {
             app.ticket == open.ticket && app.person == open.user.handle
                 && self.people.user_of(conn).as_ref() == Some(&app.person)
                 && match &open.user.auth_level {
-                    // SAFETY: getuid has no preconditions.
-                    AuthLevel::LocalPeer { uid } => app.local && *uid == unsafe { libc::getuid() },
+                    // (Only a peer of the daemon's own user reaches this with a
+                    // local header: the socket's credentials say so, and QUIC and
+                    // the ssh bridge put their verified key in its place.)
+                    AuthLevel::LocalPeer { .. } => app.local,
                     AuthLevel::VerifiedKey { fingerprint } => !app.local && !fingerprint.is_empty(),
                     AuthLevel::ClaimedHandle { .. } => false,
                 }

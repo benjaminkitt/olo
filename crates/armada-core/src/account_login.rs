@@ -163,7 +163,15 @@ impl ArmadaEngine {
 
     pub(crate) fn private_login(self: &Arc<Self>, line: &str, mut reader: BufReader<UnixStream>, out: UnixStream) {
         if line.len() > wire::MAX_HEADER { return }
-        let Ok(open) = serde_json::from_str::<Open>(line) else { return };
+        let Ok(mut open) = serde_json::from_str::<Open>(line) else { return };
+        // (A local app's uid is the kernel's word, checked before this, never the
+        // header's. Older apps send 0, newer ones their real uid. The daemon
+        // records the same owner for both, so a client that still holds the
+        // reconnect key can return with either header.)
+        if let olo_armada_proto::AuthLevel::LocalPeer { uid } = &mut open.user.auth_level {
+            // SAFETY: getuid has no preconditions.
+            *uid = unsafe { libc::getuid() };
+        }
         if open.version != wire::VERSION || !self.login_person(&open) || !crate::pool::PROGRAMS.contains(&open.program) { return }
         let within = Some(Duration::from_secs(5));
         if out.set_read_timeout(within).is_err() || out.set_write_timeout(within).is_err() { return }

@@ -110,18 +110,27 @@ test "$reply" = fictional-input
 printf 'finished\n'
 "#);
     let mut user = person("ana").user.unwrap();
-    // SAFETY: getuid has no preconditions.
-    user.auth_level = AuthLevel::LocalPeer { uid: unsafe { libc::getuid() } };
+    // (The uid older apps on this computer send. The daemon reads the real one
+    // from the socket.)
+    user.auth_level = AuthLevel::LocalPeer { uid: 0 };
     let (tx, rx) = mpsc::sync_channel(128);
     let conn = eng.people.join(user.clone(), PresenceVia::Local, None, false, false, tx, None);
     eng.ports_join(conn, user.handle.clone(), olo_armada_proto::ports::Support { version: 1, ..Default::default() }, PresenceVia::Local);
     let ticket = loop {
         if let ServerPush::Ports { ticket, .. } = rx.recv_timeout(HANG_GUARD).unwrap() { break ticket }
     };
+    // The same person's app on another computer: its ticket never opens a local sign-in.
+    let (far_tx, far_rx) = mpsc::sync_channel(128);
+    let far = eng.people.join(user.clone(), PresenceVia::Ssh, None, false, false, far_tx, None);
+    eng.ports_join(far, user.handle.clone(), olo_armada_proto::ports::Support { version: 1, ..Default::default() }, PresenceVia::Ssh);
+    let far_ticket = loop {
+        if let ServerPush::Ports { ticket, .. } = far_rx.recv_timeout(HANG_GUARD).unwrap() { break ticket }
+    };
     for (i, cli) in [CliKind::Codex, CliKind::Claude, CliKind::Antigravity, CliKind::Codex, CliKind::Claude].into_iter().enumerate() {
         eng.agy_auth.override_cli(cli, fake.clone());
         let mut open = Open { program: cli, version: VERSION, user: user.clone(), ticket: ticket.clone() };
         refused(connect(&eng, &open, Principal::Operator, false, None));
+        refused(connect(&eng, &Open { program: cli, version: VERSION, user: user.clone(), ticket: far_ticket.clone() }, Principal::Operator, true, None));
         refused(connect(&eng, &open, Principal::Agent { agent_id: "sam".into(), spawn: 1 }, true, None));
         open.version = 0;
         refused(connect(&eng, &open, Principal::Operator, true, None));
@@ -157,7 +166,11 @@ printf 'finished\n'
         refused(connect(&eng, &open, Principal::Agent { agent_id: "sam".into(), spawn: 2 }, false, Some(&key)));
         open.user.handle = "kim".into();
         refused(connect(&eng, &open, Principal::Operator, true, Some(&key)));
-        open.user = user.clone();
+        // (A newer app sends its real uid. Holding the reconnect key, it returns
+        // to the same sign-in.)
+        // SAFETY: getuid has no preconditions.
+        open.user.auth_level = AuthLevel::LocalPeer { uid: unsafe { libc::getuid() } };
+        open.user.handle = user.handle.clone();
         let mut app = connect(&eng, &open, Principal::Operator, true, Some(&key));
         assert!(expect(&mut app, Kind::Key) == key);
         assert!(expect(&mut app, Kind::Output).starts_with(b"fictional-display"));

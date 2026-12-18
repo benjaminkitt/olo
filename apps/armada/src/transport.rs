@@ -341,8 +341,11 @@ impl ArmadaConn {
                         PathBuf::from(home).join(".local/state/olo-armada").join(SOCKET_NAME)
                     })),
                 };
-                let user =
-                    UserIdentity { handle: local_user.handle.clone(), email: local_user.email.clone(), display_name: local_user.display_name.clone(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+                // (The daemon reads the uid from the socket. Older daemons compared this
+                // one with their own, so it is the real one.)
+                // SAFETY: getuid has no preconditions.
+                let uid = unsafe { libc::getuid() };
+                let user = UserIdentity { handle: local_user.handle.clone(), email: local_user.email.clone(), display_name: local_user.display_name.clone(), auth_level: AuthLevel::LocalPeer { uid } };
                 return Ok(Self::LocalUnix { sock_path, user, next_id: Arc::default(), wait: ANSWER_WAIT });
             }
             #[cfg(not(unix))]
