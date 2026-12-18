@@ -619,7 +619,7 @@ impl KeyboardLayer {
 
 // Bind the private lock protocol on a socket pair. Exercise the keyboard
 // before the locker draws its first buffer, then unlock through the protocol.
-fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&mut Rig)) {
+pub(super) fn lock_cycle(rig: &mut Rig, start: impl FnOnce(&mut Rig), locked: impl FnOnce(&mut Rig)) {
     let (server, peer) = UnixStream::pair().unwrap();
     let locker = rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
     rig.state.lock.use_test_locker(locker.id());

@@ -2092,6 +2092,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             // A stationary swipe gets no more motion before the lift.
             // Take it now so it cannot change workspaces after Down.
             self.swipe_gives_way();
+            // (The guide its shortcut put up goes as the switcher opens.
+            // It would go with the keyboard, but a choice that is a tab
+            // of a group leaves the keyboard where it is.)
+            self.snap_put_away();
             self.twitch = Some(Twitch { apps, all, rows, displays, on, order, row, index, home, focus, stacks, unhidden: None });
         }
         let Some(t) = self.twitch.as_mut() else { return };

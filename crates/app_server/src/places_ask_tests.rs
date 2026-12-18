@@ -4,23 +4,27 @@
 //! window that has the keyboard, which a window named is given first
 //! when what has it gives it up. Whoever asked hears why when no guide
 //! came up, and a request refused for what is held or keeps the keys
-//! leaves the desktop as it was.
+//! leaves the desktop as it was. The guide never stands beside anything
+//! else that waits for the next key: what begins to wait with the guide
+//! up puts the guide away.
 use olo_protocol::{Reply, Request, SyntheticEvent as Input, Tile, TouchPhase};
 use smithay::backend::input::{TabletToolCapabilities, TabletToolDescriptor, TabletToolType};
 
 use super::{
     program_key_tests::gone,
-    touch_input_tests::{KeyboardLayer, Window},
+    touch_input_tests::{KeyboardLayer, Window, lock_cycle},
 };
 use crate::{
     focus::KeyboardFocusTarget,
-    input_thread::{Abs, Ev, Tablet, Threaded, test_touch_device},
+    input_thread::{Abs, Dev, Ev, Tablet, Threaded, test_tablet_device},
     power::PALETTE_LAYER,
     shell::{WindowElement, snap::NoGuide},
     test_panels::{HEIGHT, Rig, WIDTH, isolated},
 };
 
+const ESC: u32 = 1;
 const A: u32 = 30;
+const H: u32 = 35;
 const R: u32 = 19;
 const U: u32 = 22;
 const Y: u32 = 21;
@@ -28,6 +32,7 @@ const TAB: u32 = 15;
 const RETURN: u32 = 28;
 const CTRL: u32 = 29;
 const ALT: u32 = 56;
+const SHIFT: u32 = 42;
 const COMMAND: u32 = 125;
 const BTN_LEFT: u32 = 0x110;
 
@@ -63,14 +68,11 @@ impl Desk {
 
     /// What the Palette, a menu or an agent sends for `window`'s guide.
     fn ask(&mut self, window: &WindowElement) -> Reply {
-        let (connection, _peer) = crate::ipc::Conn::test_pair();
-        self.rig.state.handle_ipc(Request::RunShortcut { id: "show-places".into(), window: Some(window.id()), output: None }, &connection).unwrap()
+        ask(&mut self.rig, window)
     }
 
-    /// The window the guide is up for by its shortcut, if it is up.
     fn guide(&self) -> Option<u64> {
-        let shown = self.rig.state.snap_info();
-        shown.window.filter(|_| shown.keyboard)
+        guide(&self.rig)
     }
 
     /// Whether `window` fills the left half, where the guide's A puts it.
@@ -83,6 +85,19 @@ impl Desk {
     fn in_front(&self) -> u64 {
         self.rig.state.space.elements().last().unwrap().id()
     }
+}
+
+/// The request for `window`'s guide, as the Palette, a menu and an agent
+/// send it.
+fn ask(rig: &mut Rig, window: &WindowElement) -> Reply {
+    let (connection, _peer) = crate::ipc::Conn::test_pair();
+    rig.state.handle_ipc(Request::RunShortcut { id: "show-places".into(), window: Some(window.id()), output: None }, &connection).unwrap()
+}
+
+/// The window the guide is up for by its shortcut, if it is up.
+fn guide(rig: &Rig) -> Option<u64> {
+    let shown = rig.state.snap_info();
+    shown.window.filter(|_| shown.keyboard)
 }
 
 fn refused(reply: &Reply, why: NoGuide, window: &WindowElement) -> bool {
@@ -103,11 +118,35 @@ fn held_refuses(mut desk: Desk, hold: impl FnOnce(&mut Desk), let_go: impl FnOnc
     assert_eq!((desk.guide(), desk.in_front()), (Some(blue.id()), blue.id()));
 }
 
-fn pen(down: bool) -> Ev<Tablet> {
+/// Two tablets of one model. Their pens have no serial number, so the
+/// two pens read alike and only the tablet tells them apart.
+fn tablets() -> [Dev; 2] {
+    [test_tablet_device(3, "tablet-a"), test_tablet_device(4, "tablet-b")]
+}
+
+/// The pen of `tablet`, its tip down or lifted.
+fn pen(tablet: &Dev, down: bool) -> Ev<Tablet> {
     let at = Abs { x: 0.5, y: 0.5, fx: 0.5, fy: 0.5 };
-    let tool = TabletToolDescriptor { tool_type: TabletToolType::Pen, hardware_serial: 1, hardware_id_wacom: 0, capabilities: TabletToolCapabilities::empty() };
+    let tool = TabletToolDescriptor { tool_type: TabletToolType::Pen, hardware_serial: 0, hardware_id_wacom: 0, capabilities: TabletToolCapabilities::empty() };
     let tip = Tablet { tool, at, dx: 0.0, dy: 0.0, axes: [(0.0, false); 6], wheel: (0.0, 0, false), near: true, down, button: (0, 0, false) };
-    Ev { time: 1000, device: test_touch_device(3, "pen", "DSI-1"), data: tip }
+    Ev { time: 1000, device: tablet.clone(), data: tip }
+}
+
+/// A shortcut of two keys that belongs to the desktop: Control, Option
+/// and Y, then U.
+fn desktop_group(rig: &mut Rig) {
+    let two_keys = olo_protocol::shortcuts::CommandShortcut { name: "Two keys".into(), command: "/bin/sh".into(), keys: vec!["Ctrl+Alt+Y U".into()] };
+    assert_eq!(rig.replace_commands(vec![two_keys]), Reply::Ok);
+}
+
+/// A shortcut of two keys that the window with the keyboard keeps for
+/// itself, as Armada keeps Command+D then H. Here it is Control, Shift
+/// and Y, then H. app_server passes the first key on and the window waits
+/// for the second. (Told to the keymap once a key has gone to this window,
+/// which is when app_server reads the window's own groups.)
+fn window_group(rig: &mut Rig) {
+    tap(rig, SHIFT);
+    rig.state.keymap.window_chords(&[("Ctrl+Shift+Y H".parse().unwrap(), None, "host")], "olo.test", true);
 }
 
 /// The Palette's layer takes every key while it shows, so a window
@@ -239,6 +278,31 @@ fn a_press_holding_the_pointer_refuses_the_request_and_brings_nothing_forward() 
     });
 }
 
+/// A menu's hold of the pointer is no press, but a button held down on
+/// the menu is one. Before, the request put Amber's menu away under the
+/// press and brought Blue forward.
+#[test]
+fn a_button_held_on_a_menu_refuses_the_request() {
+    isolated("input_handler::places_ask_tests::a_button_held_on_a_menu_refuses_the_request", || {
+        let mut desk = Desk::new();
+        let (amber, blue) = (desk.amber.clone(), desk.blue.clone());
+        let menu = desk.amber_app.open_menu(&mut desk.rig);
+        assert!(desk.rig.state.synthetic_input(Input::Move { x: f64::from(WIDTH / 2), y: f64::from(HEIGHT / 2) }));
+        assert!(desk.rig.state.synthetic_input(Input::Button { button: BTN_LEFT, pressed: true }));
+        assert!(desk.rig.state.menu_holds_pointer(), "the press ended the menu's hold of the pointer");
+        let reply = desk.ask(&blue);
+        assert!(refused(&reply, NoGuide::Held, &blue), "{reply:?}");
+        let keyboard = desk.rig.state.seat.get_keyboard().unwrap().current_focus();
+        assert!(desk.guide().is_none() && matches!(keyboard, Some(KeyboardFocusTarget::Popup(_))) && desk.in_front() == amber.id(), "the refused request put the menu away: {keyboard:?}");
+
+        assert!(desk.rig.state.synthetic_input(Input::Button { button: BTN_LEFT, pressed: false }));
+        assert_eq!(desk.ask(&blue), Reply::Ok);
+        assert_eq!((desk.guide(), desk.in_front()), (Some(blue.id()), blue.id()));
+        desk.amber_app.close_menu(&mut desk.rig, menu);
+        assert_eq!(desk.guide(), Some(blue.id()), "the menu's going put the guide away");
+    });
+}
+
 /// A finger put down on a window that takes no touch is the pointer, and
 /// holds nothing until it moves or lifts. Before, the request brought
 /// Blue forward under the finger, and the click made as the finger
@@ -333,13 +397,13 @@ fn a_window_put_away_by_rescue_stays_there() {
     });
 }
 
-/// Keyboard hints and the Overview each take letters too, and a shortcut
-/// of two parts waits for its second key. Hints asked for go before the
-/// guide comes up, the Overview steps aside, and the shortcut is let go.
-/// Before, hints stayed and their letters arrived over the guide.
+/// Keyboard hints and the Overview each take letters too, and give way
+/// to a request as they do to a window brought forward: hints asked for
+/// go before the guide comes up, and the Overview steps aside. Before,
+/// hints stayed and their letters arrived over the guide.
 #[test]
-fn hints_the_overview_and_a_waiting_shortcut_give_way_to_the_guide() {
-    isolated("input_handler::places_ask_tests::hints_the_overview_and_a_waiting_shortcut_give_way_to_the_guide", || {
+fn hints_and_the_overview_give_way_to_the_guide() {
+    isolated("input_handler::places_ask_tests::hints_and_the_overview_give_way_to_the_guide", || {
         let mut desk = Desk::new();
         let amber = desk.amber.clone();
         desk.rig.state.settings.keyboard.hints = true;
@@ -354,38 +418,217 @@ fn hints_the_overview_and_a_waiting_shortcut_give_way_to_the_guide() {
         assert_eq!(desk.ask(&amber), Reply::Ok);
         desk.rig.state.overview_tick();
         assert!(desk.guide() == Some(amber.id()) && desk.rig.state.overview.as_ref().is_none_or(|o| o.leaving()), "the guide is up under the Overview");
+    });
+}
 
-        // The first part of a shortcut of two, then the guide and its A:
-        // the U typed after is the window's, not the shortcut's second key.
+/// A shortcut of two keys owns the next key once it has its first, so a
+/// request that comes while it waits is refused and the shortcut goes on
+/// waiting. Before, the request let the shortcut go and its second key
+/// landed on the guide, where a letter can place the window.
+#[test]
+fn a_shortcut_waiting_for_its_second_key_refuses_the_request() {
+    isolated("input_handler::places_ask_tests::a_shortcut_waiting_for_its_second_key_refuses_the_request", || {
+        let mut desk = Desk::new();
+        let amber = desk.amber.clone();
+
+        // One the window keeps for itself: its first key went on to the
+        // window, and so does the second.
+        window_group(&mut desk.rig);
+        desk.amber_app.take_keys(&mut desk.rig);
+        desk.rig.state.press_physical(&[CTRL, SHIFT, Y]);
+        assert!(desk.amber_app.take_keys(&mut desk.rig).contains(&Y), "the window's own first key reached it");
+        let reply = desk.ask(&amber);
+        assert!(refused(&reply, NoGuide::Waiting, &amber), "{reply:?}");
+        assert!(desk.guide().is_none());
+        tap(&mut desk.rig, H);
+        assert_eq!(desk.amber_app.take_keys(&mut desk.rig), [H, H], "the window's second key reached it");
         assert_eq!(desk.ask(&amber), Reply::Ok);
-        let two_keys = olo_protocol::shortcuts::CommandShortcut { name: "Two keys".into(), command: "/bin/sh".into(), keys: vec!["Ctrl+Alt+Y U".into()] };
-        assert_eq!(desk.rig.replace_commands(vec![two_keys]), Reply::Ok);
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+        assert!(desk.guide().is_none(), "asked again, the guide goes");
+
+        // One of the desktop's: Escape after the refusal is still the
+        // shortcut's key, and lets it go.
+        desktop_group(&mut desk.rig);
         desk.rig.state.press_physical(&[CTRL, ALT, Y]);
         assert!(desk.rig.state.keymap.chord_waiting().is_some());
+        let reply = desk.ask(&amber);
+        assert!(refused(&reply, NoGuide::Waiting, &amber), "{reply:?}");
+        assert!(desk.guide().is_none() && desk.rig.state.keymap.chord_waiting().is_some(), "the refused request let the shortcut go");
+        desk.amber_app.take_keys(&mut desk.rig);
+        tap(&mut desk.rig, ESC);
+        assert!(desk.rig.state.keymap.chord_waiting().is_none() && desk.amber_app.take_keys(&mut desk.rig).is_empty(), "Escape was not the shortcut's");
         assert_eq!(desk.ask(&amber), Reply::Ok);
-        tap(&mut desk.rig, A);
-        assert!(desk.guide().is_none());
+    });
+}
+
+/// A shortcut of two keys that begins with the guide up puts the guide
+/// away first, as a shortcut of one key does, and has the next key.
+/// Before, the guide stayed and read that key: Escape put away only the
+/// guide, and the U typed next ran the command the person had cancelled.
+#[test]
+fn a_shortcut_of_two_keys_begun_puts_the_guide_away() {
+    isolated("input_handler::places_ask_tests::a_shortcut_of_two_keys_begun_puts_the_guide_away", || {
+        let mut desk = Desk::new();
+        let amber = desk.amber.clone();
+        desktop_group(&mut desk.rig);
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+        assert_eq!(desk.guide(), Some(amber.id()));
+        desk.rig.state.press_physical(&[CTRL, ALT, Y]);
+        assert!(desk.guide().is_none() && desk.rig.state.keymap.chord_waiting().is_some(), "the guide stayed as the shortcut began");
+        tap(&mut desk.rig, ESC);
+        assert!(desk.rig.state.keymap.chord_waiting().is_none(), "Escape left the shortcut waiting");
         desk.amber_app.take_keys(&mut desk.rig);
         tap(&mut desk.rig, U);
-        assert_eq!(desk.amber_app.take_keys(&mut desk.rig), [U, U], "the shortcut still waited for its second key");
+        assert_eq!(desk.amber_app.take_keys(&mut desk.rig), [U, U], "U is typed into Amber");
+    });
+}
+
+/// The same for a shortcut the window keeps for itself: app_server
+/// passes its first key on, and the window waits for the second. Before,
+/// the guide stayed and took that second key.
+#[test]
+fn a_windows_own_shortcut_begun_puts_the_guide_away() {
+    isolated("input_handler::places_ask_tests::a_windows_own_shortcut_begun_puts_the_guide_away", || {
+        let mut desk = Desk::new();
+        let amber = desk.amber.clone();
+        window_group(&mut desk.rig);
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+        assert_eq!(desk.guide(), Some(amber.id()));
+        desk.amber_app.take_keys(&mut desk.rig);
+        desk.rig.state.press_physical(&[CTRL, SHIFT, Y]);
+        assert!(desk.guide().is_none(), "the guide stayed as the window's own shortcut began");
+        assert!(desk.amber_app.take_keys(&mut desk.rig).contains(&Y), "the first key reached the window");
+        tap(&mut desk.rig, H);
+        assert_eq!(desk.amber_app.take_keys(&mut desk.rig), [H, H], "the second key is the window's");
+    });
+}
+
+/// Preferences begins to record a shortcut with the guide up: the next
+/// keys are the recording's, so the guide goes. Before, the guide stayed
+/// and took the Escape meant to end the recording.
+#[test]
+fn a_recording_begun_puts_the_guide_away() {
+    isolated("input_handler::places_ask_tests::a_recording_begun_puts_the_guide_away", || {
+        let mut desk = Desk::new();
+        let amber = desk.amber.clone();
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+        assert_eq!(desk.guide(), Some(amber.id()));
+        desk.rig.state.record_shortcut(true);
+        assert!(desk.guide().is_none(), "the guide stayed as the recording began");
+        tap(&mut desk.rig, ESC);
+        assert!(!desk.rig.state.keymap.recording(), "Escape left the recording on");
+    });
+}
+
+/// The lock screen takes every key, the password's letters among them,
+/// and the guide reads keys before anything else does. The guide goes as
+/// the screen locks, and a request is refused while it is locked: a
+/// guide under the lock would take the S of a password as a place.
+/// (`lock_cycle` types S, Right and Return while locked, and checks that
+/// the lock screen got each.)
+#[test]
+fn the_lock_holds_the_guide_off() {
+    isolated("input_handler::places_ask_tests::the_lock_holds_the_guide_off", || {
+        let mut desk = Desk::new();
+        let amber = desk.amber.clone();
+        lock_cycle(
+            &mut desk.rig,
+            |rig| {
+                assert_eq!(ask(rig, &amber), Reply::Ok);
+                assert_eq!(guide(rig), Some(amber.id()));
+            },
+            |rig| {
+                assert!(guide(rig).is_none(), "the guide stayed under the lock");
+                let reply = ask(rig, &amber);
+                assert!(refused(&reply, NoGuide::Locked, &amber) && guide(rig).is_none(), "{reply:?}");
+            },
+        );
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+        assert_eq!(desk.guide(), Some(amber.id()));
+    });
+}
+
+/// The key that ends the screen saver goes on to whatever takes keys, so
+/// no guide stands under the saver: one that is up goes as the saver
+/// starts, and a request is refused while it runs. Before, a guide under
+/// the saver took the key that ended it and could place a window.
+#[test]
+fn the_screen_saver_holds_the_guide_off() {
+    isolated("input_handler::places_ask_tests::the_screen_saver_holds_the_guide_off", || {
+        let mut desk = Desk::new();
+        let (amber, blue) = (desk.amber.clone(), desk.blue.clone());
+        desk.rig.state.saver.use_test_launches();
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+        desk.rig.state.start_screen_saver(true);
+        assert!(desk.rig.state.saver.running() && desk.guide().is_none(), "the guide stayed under the screen saver");
+        let reply = desk.ask(&blue);
+        assert!(refused(&reply, NoGuide::Asleep, &blue), "{reply:?}");
+        assert!(desk.guide().is_none() && desk.in_front() == amber.id(), "the refused request brought a window forward");
+        desk.rig.state.stop_screen_saver();
+        assert_eq!(desk.ask(&blue), Reply::Ok);
+        assert_eq!(desk.guide(), Some(blue.id()));
+    });
+}
+
+/// The same for displays that fall asleep: the key that wakes them goes
+/// on to whatever takes keys.
+#[test]
+fn sleeping_displays_hold_the_guide_off() {
+    isolated("input_handler::places_ask_tests::sleeping_displays_hold_the_guide_off", || {
+        let mut desk = Desk::new();
+        let (amber, blue) = (desk.amber.clone(), desk.blue.clone());
+        let power = &mut desk.rig.state.settings.power;
+        (power.display_off_minutes, power.battery_display_off_minutes, power.lock_on_display_off) = (5, None, false);
+        desk.rig.state.settings.screen_saver.enabled = false;
+        assert_eq!(desk.ask(&amber), Reply::Ok);
+        // Five minutes with nothing touched.
+        desk.rig.state.power.test_idle_for(std::time::Duration::from_secs(300));
+        desk.rig.state.power_tick();
+        assert!(desk.rig.state.power.display_asleep() && desk.guide().is_none(), "the guide stayed as the displays fell asleep");
+        let reply = desk.ask(&blue);
+        assert!(refused(&reply, NoGuide::Asleep, &blue), "{reply:?}");
+        assert!(desk.guide().is_none() && desk.in_front() == amber.id(), "the refused request brought a window forward");
+        desk.rig.state.power_activity();
+        assert_eq!(desk.ask(&blue), Reply::Ok);
+        assert_eq!(desk.guide(), Some(blue.id()));
     });
 }
 
 /// A pen's tip put down puts the guide away, as a click and a finger do,
 /// and no guide comes up under a tip that is down: a pen holds no device.
 /// Before, the guide stayed up under the pen and took the next letter.
+///
+/// Two pens with no serial number read alike, so each is known by its
+/// tablet: one lifting leaves the other down, and a tablet unplugged
+/// takes only its own pen with it. Before, the second pen's lift let the
+/// guide come up under the first pen's stroke.
 #[test]
 fn a_pens_tip_puts_the_guide_away_and_holds_it_off_while_down() {
     isolated("input_handler::places_ask_tests::a_pens_tip_puts_the_guide_away_and_holds_it_off_while_down", || {
         let mut desk = Desk::new();
-        let amber = desk.amber.clone();
+        let (amber, blue) = (desk.amber.clone(), desk.blue.clone());
+        let [first, second] = tablets();
+        for tablet in [&first, &second] {
+            desk.rig.state.on_device_added::<Threaded>(tablet.clone());
+        }
         assert_eq!(desk.ask(&amber), Reply::Ok);
         assert_eq!(desk.guide(), Some(amber.id()));
-        desk.rig.state.on_tablet_tool_tip::<Threaded>(pen(true));
+        desk.rig.state.on_tablet_tool_tip::<Threaded>(pen(&first, true));
         assert!(desk.guide().is_none(), "the guide stayed up under the pen");
         tap(&mut desk.rig, A);
         assert!(!desk.in_left_half(&amber) && desk.amber_app.take_keys(&mut desk.rig).contains(&A), "A is typed into Amber again");
 
-        held_refuses(desk, |_| {}, |desk| desk.rig.state.on_tablet_tool_tip::<Threaded>(pen(false)));
+        // The second tablet's pen comes down and lifts: the first is
+        // still down.
+        desk.rig.state.on_tablet_tool_tip::<Threaded>(pen(&second, true));
+        desk.rig.state.on_tablet_tool_tip::<Threaded>(pen(&second, false));
+        let reply = desk.ask(&blue);
+        assert!(refused(&reply, NoGuide::Held, &blue), "the other tablet's pen lifted this one: {reply:?}");
+
+        // The first tablet is unplugged with its pen down, and the
+        // second stays: that pen lifts no more, so nothing is held but
+        // the second pen while it is down.
+        desk.rig.state.on_device_removed::<Threaded>(first);
+        held_refuses(desk, |desk| desk.rig.state.on_tablet_tool_tip::<Threaded>(pen(&second, true)), |desk| desk.rig.state.on_tablet_tool_tip::<Threaded>(pen(&second, false)));
     });
 }

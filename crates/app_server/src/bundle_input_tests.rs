@@ -418,11 +418,16 @@ fn cancelling_twitcher_leaves_a_bundled_tab_and_a_hidden_stack_alone() {
         let windows = [amber, blue];
         state.restore(amber);
 
+        // (The guide of places is up for the window with the keyboard:
+        // it goes as the switcher opens, though the keyboard stays.)
+        assert_eq!(state.snap_ask(amber), Ok(()));
+        assert_eq!(state.snap_info().window, Some(amber.id()));
         let next = Action::NextApp { back: false, all: true };
         state.keymap_action(next);
         let t = state.twitch.as_ref().unwrap();
         assert_eq!(t.rows[t.row].1[t.index], blue.id());
         assert_eq!(state.focused_window().as_ref(), Some(amber), "a preview gave the bundled client the keyboard");
+        assert_eq!(state.snap_info().window, None, "the guide of places stayed under the switcher");
         state.keymap_action(Action::SwitchCancel);
         assert!(state.twitch.is_none());
         assert!(state.bundles.of(blue.id()).unwrap().contains(blue.id()));

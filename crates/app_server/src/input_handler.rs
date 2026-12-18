@@ -322,7 +322,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.chord_focus(id, local);
         }
         let focus = app.as_deref().map_or(crate::keymap::Focus::Olo, |id| crate::keymap::Focus::of(id, &self.settings.keyboard.terminal_apps, &self.settings.keyboard.browser_apps));
-        let outs = self.keymap.feed(key, pressed, std::time::Instant::now(), opts, focus);
+        let now = std::time::Instant::now();
+        let outs = self.keymap.feed(key, pressed, now, opts, focus);
+        // The first key of a group the window keeps for itself goes on to
+        // the window, which then waits for the second. The guide goes
+        // first, as it does when a group of the desktop's begins
+        // (`chord_begun`), or it would take that second key.
+        if self.keymap.passed_on_first(now) {
+            self.snap_put_away();
+        }
         // ⌘ on a tab's cut title: its tip at once (`tabtip`).
         if pressed && self.keymap.command_held() {
             self.tab_tip_now();
@@ -930,19 +938,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// Whether a press or a move is in hand, which nothing asked for by
     /// name comes forward over (`snap_ask`): a grab of the pointer that
-    /// isn't a menu's (a button held, a window moved or resized, a tab or
-    /// a drag-and-drop dragged), a grab of the touch screen, a finger
+    /// isn't a menu's (a window moved or resized, a tab or a
+    /// drag-and-drop dragged), a grab of the touch screen, a finger
     /// down (one that is the pointer has no grab until it moves or
-    /// lifts: `touch_down`), a pen's tip down (no grab either), a window
-    /// pressed in the Overview (`overview_button` takes the button
-    /// before the seat does), or a swipe on the touchpad that app_server
-    /// holds (a workspace sliding, the Overview held).
+    /// lifts: `touch_down`), a pen's tip down (no grab either), any
+    /// button down (`corner_buttons`: a menu's hold of the pointer is no
+    /// press, but a button held on the menu is one), a window pressed in
+    /// the Overview (`overview_button` takes the button before the seat
+    /// does), or a swipe on the touchpad that app_server holds (a
+    /// workspace sliding, the Overview held).
     pub(crate) fn press_held(&self) -> bool {
         (self.pointer.is_grabbed() && !self.menu_holds_pointer())
             || self.seat.get_touch().is_some_and(|t| t.is_grabbed())
             || self.touch_pointer.is_some()
             || self.touch_screens.has_contact(|_| true)
             || !self.pens_down.is_empty()
+            || !self.corner_buttons.is_empty()
             || self.overview_held()
             || self.swipe_held()
     }
@@ -1969,7 +1980,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // A pen's tip put down puts away the guide its shortcut put up,
         // as a click and a finger do (`snap_put_away`). It is noted as
         // down until it lifts, since it holds no device (`press_held`).
-        let pen = evt.tool();
+        // (With its tablet: two pens of one model with no serial number
+        // read alike.)
+        let pen = (evt.device().id(), evt.tool());
         self.pens_down.retain(|down| *down != pen);
         if evt.tip_state() == TabletToolTipState::Down {
             self.snap_put_away();
@@ -2097,11 +2110,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let tablet_seat = self.seat.tablet_seat();
 
             tablet_seat.remove_tablet(&TabletDescriptor::from(&device));
+            // (A pen down on it lifts no more: its tablet has gone.)
+            let gone = device.id();
+            self.pens_down.retain(|(tablet, _)| *tablet != gone);
 
             // If there are no tablets in seat we can remove all tools
             if tablet_seat.count_tablets() == 0 {
                 tablet_seat.clear_tools();
-                self.pens_down.clear();
             }
         }
     }
@@ -2217,6 +2232,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if !on {
             return;
         }
+        // The next keys are the recording's. The guide its shortcut put
+        // up would take them first, Escape included.
+        self.snap_put_away();
         let ticket = self.recording_shortcut;
         let timer = smithay::reexports::calloop::timer::Timer::from_duration(std::time::Duration::from_secs(30));
         let _ = self.handle.insert_source(timer, move |_, _, state| {
@@ -2909,7 +2927,7 @@ impl AnvilState<UdevData> {
                     }
                     ProximityState::Out => {
                         // (Taken away with its tip down, it is down no more.)
-                        let pen = evt.tool();
+                        let pen = (evt.device().id(), evt.tool());
                         self.pens_down.retain(|down| *down != pen);
                         tool.proximity_out(self, &tablet::tool::ProximityOutEvent { serial: SCOUNTER.next_serial(), time: evt.time() });
                     }

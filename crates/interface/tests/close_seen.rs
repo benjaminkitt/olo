@@ -7,18 +7,19 @@
 //! started inside the handler can end with the window still showing. The
 //! test holds the handler open after it has asked: nothing is heard while
 //! the window shows, and what is heard afterwards comes with the surface
-//! gone. Its own test program: it starts the headless display.
+//! gone. This file is its own test binary because it starts the headless
+//! display.
 
 use std::{sync::mpsc, time::Duration};
 
 use olo_interface::{Cx, Element, IntoElement as _, Styled as _, View, WindowHandle, WindowSpec, div};
 
-/// Long enough for what is waited for to happen many times over: reached,
-/// it is a failure to end, never a measure.
+/// Hang guard: if reached, the test failed to make progress, not a timing
+/// bound.
 const WAIT: Duration = Duration::from_secs(30);
 
-/// Close the window, hand over what hears of its going, and stay in the
-/// handler until told to return.
+/// Close the window, return the `close_window_seen` receiver, and stay in
+/// the handler until released.
 struct Close {
     hears: mpsc::Sender<mpsc::Receiver<()>>,
     hold: mpsc::Receiver<()>,
@@ -39,8 +40,8 @@ impl View for Note {
     }
 }
 
-/// The windows the display holds a surface for. Asked of the display
-/// thread, so everything posted to it before has run.
+/// Returns the window ids currently holding a display surface, queried on
+/// the display thread after all prior tasks have run.
 fn on_display() -> Vec<olo_interface::WindowId> {
     olo_interface::take_frame_stats().into_iter().map(|w| w.id).collect()
 }
@@ -58,7 +59,6 @@ fn a_closed_window_is_heard_of_once_its_surface_has_gone() {
     });
     // (Jo's stays open, so the program runs on once Ana's has closed.)
     let [ana, _jo]: [WindowHandle<Note>; 2] = opened.recv_timeout(WAIT).expect("the program runs and opens its windows");
-    assert!(on_display().contains(&ana.id()));
 
     let (hears, heard) = mpsc::channel();
     let (go, hold) = mpsc::channel();

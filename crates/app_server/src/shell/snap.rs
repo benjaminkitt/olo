@@ -584,6 +584,9 @@ type BuiltGuide = (GuideLayout, Vec<(u64, Arranged)>, bool);
 pub enum NoGuide {
     /// The screen is locked.
     Locked,
+    /// The screen saver runs or the displays are asleep: the next key is
+    /// the one that wakes the screen.
+    Asleep,
     /// The window's program is going away, and the window with it.
     Gone,
     /// The window is picture in picture.
@@ -601,6 +604,9 @@ pub enum NoGuide {
     Switching,
     /// Preferences is recording a shortcut: the next keys are its.
     Recording,
+    /// A shortcut of two keys has its first and waits for its second
+    /// (`Keymap::group_waits`).
+    Waiting,
     /// A layer keeps the keyboard while it shows (`keyboard_layer`).
     Overlay,
     /// A menu of the window's own has the keyboard and keeps it.
@@ -623,6 +629,7 @@ impl NoGuide {
     pub fn reason(self, id: u64) -> String {
         match self {
             NoGuide::Locked => "The screen is locked.".into(),
+            NoGuide::Asleep => "The screen saver is on or the displays are asleep. Try again once the screen is awake.".into(),
             // (What a request for a window that has gone is answered.)
             NoGuide::Gone => "no such window".into(),
             NoGuide::PictureInPicture => format!("Window {id} is picture in picture, so the guide has no places for it."),
@@ -632,6 +639,7 @@ impl NoGuide {
             NoGuide::Held => "The pointer or a touch is held by a press or move. Try again once it is released.".into(),
             NoGuide::Switching => "The app switcher is open. Try again once it closes.".into(),
             NoGuide::Recording => "A shortcut is being recorded. Try again once recording finishes.".into(),
+            NoGuide::Waiting => "A shortcut is waiting for its second key. Try again once the shortcut finishes.".into(),
             NoGuide::Overlay => "An overlay (such as the Palette) has the keyboard. Close it first.".into(),
             NoGuide::OwnMenu => format!("Window {id} has a menu open, and the menu has the keyboard. Close the menu first."),
             NoGuide::NoKeyboard => format!("Window {id} couldn't be given the keyboard, so the guide can't be shown."),
@@ -859,17 +867,21 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// brings it, when what has the keyboard gives it up: another
     /// window, another surface's menu, a layer that doesn't keep it.
     ///
-    /// The request is refused, with nothing brought forward or put away,
-    /// while a press or a move is in hand (`press_held`) and while
-    /// something keeps the keys: the app switcher, a shortcut being
-    /// recorded, a layer that keeps the keyboard while it shows
+    /// The guide never stands beside anything else that waits for the
+    /// next key. The request is refused, with nothing brought forward or
+    /// put away, while a press or a move is in hand (`press_held`) and
+    /// while something keeps the keys: the screen saver or sleeping
+    /// displays (the next key wakes the screen), the app switcher, a
+    /// shortcut being recorded, a shortcut of two keys waiting for its
+    /// second, a layer that keeps the keyboard while it shows
     /// (`keyboard_layer`, the Palette's: an agent never takes the
     /// keyboard from a field a person is typing in), a menu of the
-    /// window's own.
+    /// window's own. Each of those puts the guide away when it begins
+    /// with the guide up.
     ///
-    /// What else takes letters or presses goes as the guide comes: the
-    /// Overview, keyboard hints, a held letter's accents and a shortcut
-    /// waiting for its second key.
+    /// What else takes letters or presses gives way to a request, as it
+    /// does to `Request::Activate`: the Overview, keyboard hints and a
+    /// held letter's accents go as the guide comes.
     ///
     /// Ok says the guide is up for `window` now, or that this put it
     /// away. Anything else is an Err with why, which a request answers
@@ -882,6 +894,11 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         if self.lock.locked() {
             return Err(NoGuide::Locked);
+        }
+        // The key that wakes the screen goes on to whatever takes keys. A
+        // guide put up under the saver would take it and place a window.
+        if self.saver.running() || self.power.display_asleep() {
+            return Err(NoGuide::Asleep);
         }
         // (It takes no keyboard: `focus_window`.)
         if !super::wm::live(window) {
@@ -909,6 +926,13 @@ impl<B: Backend + 'static> AnvilState<B> {
         if self.keymap.recording() {
             return Err(NoGuide::Recording);
         }
+        // A shortcut of two keys owns the next key. Let go of here, its
+        // second key would land on the guide and could place the window.
+        // (Decided before the layer: the panel that shows what the
+        // shortcut can be finished with is the Palette's.)
+        if self.keymap.group_waits(std::time::Instant::now()) {
+            return Err(NoGuide::Waiting);
+        }
         if self.keyboard_layer().is_some() {
             return Err(NoGuide::Overlay);
         }
@@ -930,15 +954,13 @@ impl<B: Backend + 'static> AnvilState<B> {
                 return Err(NoGuide::NoKeyboard);
             }
         }
-        // Keyboard hints take letters too, a held letter's accents take
-        // digits and clicks (the wait for a letter still held goes with
-        // the strip), and a shortcut waiting for its second key would
-        // take the first letter typed once the guide has gone.
+        // Keyboard hints take letters too, and a held letter's accents
+        // take digits and clicks (the wait for a letter still held goes
+        // with the strip).
         if self.hints.active() {
             self.hints.close();
         }
         self.accents_dismiss();
-        self.chord_let_go();
         let Some(snap) = self.snap_by_keys(window) else { return Err(NoGuide::NoDisplay) };
         tracing::info!(window = window.id(), "drag guide shown by its shortcut");
         self.snap = Some(snap);

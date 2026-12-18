@@ -464,6 +464,21 @@ impl Keymap {
         self.pending.map(|(first, _)| first)
     }
 
+    /// Whether a shortcut of two keys has its first and waits for its
+    /// second at `now`: a group of the desktop's, or one of the focused
+    /// window's own whose first key was passed on to it with no key
+    /// since. The window keeps its own wait, which only it can end, so
+    /// the second is what app_server knows of it.
+    pub fn group_waits(&self, now: Instant) -> bool {
+        self.pending.is_some() || self.forwarded.is_some_and(|(_, since)| now.duration_since(since) < CHORD_WAIT)
+    }
+
+    /// Whether the key fed at `now` began a group of the focused window's
+    /// own and went on to the window.
+    pub fn passed_on_first(&self, now: Instant) -> bool {
+        self.forwarded.is_some_and(|(_, since)| since == now)
+    }
+
     /// The group that's waiting is let go of (it waited too long, the
     /// pointer was pressed): true if one was.
     pub fn chord_let_go(&mut self) -> bool {

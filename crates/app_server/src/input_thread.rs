@@ -188,6 +188,15 @@ pub(crate) fn test_touch_device(id: u64, name: &str, connector: &str) -> Dev {
     }))
 }
 
+/// A drawing tablet, for a test of its pen.
+#[cfg(test)]
+pub(crate) fn test_tablet_device(id: u64, name: &str) -> Dev {
+    Dev(Arc::new(DevInfo {
+        id, sysname: name.to_owned(), name: name.to_owned(), syspath: None, touch: (None, 0), vendor: 0, product: 0,
+        caps: cap_bit(backend::DeviceCapability::TabletTool), size: None, tap_fingers: 0, scroll_on_button: false, has_key_a: false,
+    }))
+}
+
 impl crate::touch_screens::TouchDevice for Dev {
     fn touch_id(&self) -> &str {
         &self.sysname

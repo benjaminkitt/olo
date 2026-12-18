@@ -5555,13 +5555,14 @@ it.
   (Deskbar's workspace showing).
 - `cx.close_window()` closes the window `cx` is in, from any of its
   handlers (its own button, key or menu command); `WindowHandle::close`
-  from anywhere else. `cx.close_window_seen()` closes it too, and returns
-  a receiver that hears once the display server has seen the window go (a
-  round trip answered after its surface was destroyed). A worker waits on
-  it, with a guard, before it asks the server on another connection for
-  something that needs the window gone. The Palette's commands wait so
-  (`sources::perform`); `tests/close_seen.rs` holds a handler open to show
-  that nothing is heard while the window still shows.
+  from anywhere else. `cx.close_window_seen()` also closes the window
+  and returns a receiver that fires once the display server has seen the
+  window close (a round trip answered after its surface is destroyed). A
+  worker waits on it, with a timeout, before asking the server over
+  another connection for something that needs the window gone. The
+  Palette's commands wait on it (`sources::perform`);
+  `tests/close_seen.rs` holds a handler open to verify the receiver does
+  not fire while the window is still showing.
 - Keyboard hints: app_server asks by surface (`{"hints":[ids]}`); each
   window answers with its `WindowCx::surface_id()` and what can be picked
   in it. A layer surface's tree carries its namespace (`layer`). Picking
@@ -14134,30 +14135,48 @@ keyboard is brought forward first, as `activate` brings it, when what
 has the keyboard gives it up: another window, another window's menu, or a
 layer that does not keep it.
 
+The guide never stands beside anything else that waits for the next
+key. That rule holds in both orders.
+
 A request is refused, with nothing brought forward and nothing put away,
 in two kinds of case. In the first, something is held down
-(`press_held`): a button, a window or a tab being dragged, a finger on
-the touch screen (one that has not moved yet holds no device, and
-counts), a pen's tip, a window pressed in the Overview, or a swipe on the
-touchpad that app_server holds. In the second, something keeps the keys:
-the app switcher, Preferences recording a shortcut, a menu of the
-window's own, or a layer that keeps the keyboard while it shows
-(`keyboard_layer`: the Palette, the emoji picker, a screenshot's
+(`press_held`): any button (a menu's hold of the pointer is no press,
+but a button held on the menu is one), a window or a tab being dragged, a
+finger on the touch screen (one that has not moved yet holds no device,
+and counts), a pen's tip (known by its tablet and the pen, since two pens
+with no serial number read alike), a window pressed in the Overview, or a
+swipe on the touchpad that app_server holds. In the second, something
+keeps the keys: the screen saver or sleeping displays (the next key
+wakes the screen), the app switcher, Preferences recording a shortcut, a
+shortcut of two keys waiting for its second (`Keymap::group_waits`), a
+menu of the window's own, or a layer that keeps the keyboard while it
+shows (`keyboard_layer`: the Palette, the emoji picker, a screenshot's
 selection). app_server gives every key to such a layer, so a window
 brought forward under it would lose the keyboard at the next key, and its
 guide with it. An agent therefore never takes the keyboard from a field
 a person is typing in.
+
+In the other order, each of those puts the guide away as it begins with
+the guide up: the screen saver starting and the displays falling asleep,
+the app switcher opening, a recording starting (`record_shortcut`), a
+shortcut of two keys taking its first (`chord_begun`), and a layer or a
+menu taking the keyboard (`snap_focus`). A shortcut of two keys that the
+focused window keeps for itself (Armada's Command+D, then H) counts in
+both orders by what app_server knows of it: the first key that it passed
+on to the window (`Keymap::passed_on_first`). The window's own wait for
+the second key is the window's, and app_server cannot end it.
 
 The Palette asks once its layer has gone. It closes its window with
 `cx.close_window_seen()`, and its worker waits for that answer before it
 sends the request (`sources::perform`). The Return that chose the command
 can then be let go before the request or after it.
 
-What else takes letters or presses goes as the guide comes up: keyboard
-hints, a held letter's accents (`accents_dismiss`), a shortcut waiting
-for its second key (`chord_let_go`) and the Overview, which steps aside.
-A key pressed while hints or the Overview show is theirs, as it is for
-every other shortcut, so the guide's own shortcut does nothing there.
+What else takes letters or presses gives way to a request, as it does
+to `activate`: keyboard hints and a held letter's accents
+(`accents_dismiss`) go as the guide comes up, and the Overview steps
+aside. A key pressed while hints or the Overview show is theirs, as it
+is for every other shortcut, so the guide's own shortcut does nothing
+there.
 
 For `show-places`, `run_shortcut` answers `ok` only when the guide is now
 up for that window, or when the request put that window's guide away. In
@@ -14165,11 +14184,13 @@ every other case it answers an error that says why (`NoGuide::reason`),
 so that an agent never types a guide's letter into a window:
 
 - the screen is locked;
+- the screen saver is on or the displays are asleep;
 - the window is picture in picture, full screen or of a fixed size, or it
   is a dialog, an alert or another child window;
 - a press or a move holds the pointer or a finger;
 - the app switcher is open;
 - a shortcut is being recorded;
+- a shortcut is waiting for its second key;
 - an overlay (such as the Palette) keeps the keyboard;
 - a menu of the window's own is open and keeps the keyboard;
 - the window could not be given the keyboard;
@@ -14291,7 +14312,9 @@ request as the Palette, a menu and an agent send it: under the Palette's
 layer and after it has gone, with Return let go last; with a menu going
 before the request and after it; for a window behind the one typed into;
 and in each case that is refused, where it checks that the desktop is
-left as it was.
+left as it was. It also begins each thing that waits for the next key
+with the guide up, and checks that the guide goes and that the key goes
+where that thing sends it.
 
 ## Keyboard hints (app_server hints.rs, Preferences ▸ Keyboard ▸ Shortcuts)
 
