@@ -877,9 +877,18 @@ fn copied(path: &Path, receipt: FileId, kind: Kind) -> Result<held_clipboard::Cl
 }
 
 /// What a picture just saved puts on the clipboard: as its Copy does (the
-/// picture, the file, its path as text), else its path alone.
+/// picture, the file, its path as text), else its path alone. Its path
+/// goes under every name of text either way, as when it was the path
+/// alone (STRING and TEXT too).
 pub fn just_saved(path: &Path, receipt: FileId) -> held_clipboard::Clip {
-    copied(path, receipt, Kind::Picture).unwrap_or_else(|_| held_clipboard::text(&path.display().to_string()))
+    let text = held_clipboard::text(&path.display().to_string());
+    let Ok(mut clip) = copied(path, receipt, Kind::Picture) else { return text };
+    for (mime, data) in text {
+        if !clip.iter().any(|(m, _)| *m == mime) {
+            clip.push((mime, data));
+        }
+    }
+    clip
 }
 
 #[cfg(test)]
@@ -1062,6 +1071,14 @@ mod tests {
         let clip = copied(&back, three, Kind::Picture).unwrap();
         assert_eq!(clip.first().map(|(m, d)| (m.as_str(), d.to_vec())), Some(("image/png", b"\x89PNG three".to_vec())));
         assert!(clip.iter().any(|(m, _)| m == "text/uri-list"));
+        // The shortcut's and Save's: that, and the path under each name of
+        // text a path alone had (a program that asks for STRING alone).
+        let shortcut = just_saved(&back, three);
+        assert_eq!(shortcut.first().map(|(m, _)| m.as_str()), Some("image/png"));
+        for (name, _) in held_clipboard::text("") {
+            let given: Vec<&[u8]> = shortcut.iter().filter(|(m, _)| *m == name).map(|(_, d)| &d[..]).collect();
+            assert_eq!(given, [back.to_str().unwrap().as_bytes()], "the path as {name}");
+        }
         let video = copied(&back, three, Kind::Recording).unwrap();
         assert!(!video.iter().any(|(m, _)| m == "image/png"), "a recording goes as its file alone");
         assert!(copied(&back, saved, Kind::Picture).is_err());

@@ -12,7 +12,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use olo_kit::RenderImage;
@@ -34,6 +34,40 @@ pub struct Pictures {
     send: Option<Arc<dyn Fn(Loaded) + Send + Sync>>,
     /// Pictures on the web: the file each is kept in, and its address.
     web: HashMap<PathBuf, String>,
+    /// Pictures pasted, decoded once (`Pictures::pasted`).
+    pasted: Pasted,
+}
+
+/// A pasted picture decoded whole, and its size in pixels as its file has
+/// it: None when it can't be read.
+pub type Decoded = Option<(Arc<RenderImage>, (u32, u32))>;
+
+/// The pictures pasted in a window, each decoded once, on the worker of
+/// the paste that first asks for it. A paste of the same picture while it
+/// decodes waits for that decode; one after it is given it. A held
+/// picture's name is its bytes' hash, so a path is one picture. One that
+/// couldn't be read isn't kept: the next paste reads its file again, which
+/// may be whole by then. What it keeps is what the window's slots keep to
+/// draw, for as long.
+#[derive(Clone, Default)]
+pub struct Pasted(Arc<Mutex<HashMap<PathBuf, Arc<OnceLock<Decoded>>>>>);
+
+impl Pasted {
+    /// The picture held at `path`, decoded (once, if it can be read). On a
+    /// worker.
+    pub fn decoded(&self, path: &Path) -> Decoded {
+        let once = self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(path.to_owned()).or_default().clone();
+        let decoded = once.get_or_init(|| decode_sized(path).ok()).clone();
+        if decoded.is_none() {
+            // (Its decode, and no later one: a paste that waited on it
+            // takes out only what it waited on.)
+            let mut pasted = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if pasted.get(path).is_some_and(|now| Arc::ptr_eq(now, &once)) {
+                pasted.remove(path);
+            }
+        }
+        decoded
+    }
 }
 
 /// The largest picture fetched from the web.
@@ -103,6 +137,12 @@ impl Pictures {
         }
     }
 
+    /// The pictures pasted in this window, for a paste's worker to decode
+    /// each once.
+    pub fn pasted(&self) -> Pasted {
+        self.pasted.clone()
+    }
+
     /// A worker's picture, kept.
     pub fn loaded(&mut self, l: Loaded) {
         let slot = match l.1 {
@@ -152,14 +192,23 @@ fn fetch(url: &str, to: &Path) -> Result<(), String> {
 }
 
 fn decode(path: &Path) -> Result<Arc<RenderImage>, String> {
+    decode_sized(path).map(|(image, _)| image)
+}
+
+/// The picture at `path` decoded whole, as it's drawn, and its size in
+/// pixels as its file has it. On a worker.
+pub fn decode_sized(path: &Path) -> Result<(Arc<RenderImage>, (u32, u32)), String> {
+    #[cfg(test)]
+    tests::DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (img, _) = olo_images::open(path)?;
+    let px = (img.width(), img.height());
     let img = if img.width().max(img.height()) > MOST { img.thumbnail(MOST, MOST) } else { img };
     // (The kit's pictures are BGRA, alpha straight.)
     let mut bgra = img.to_rgba8();
     for p in bgra.pixels_mut() {
         p.0.swap(0, 2);
     }
-    Ok(Arc::new(RenderImage::new([image::Frame::new(bgra)])))
+    Ok((Arc::new(RenderImage::new([image::Frame::new(bgra)])), px))
 }
 
 /// The points a picture `px` pixels big takes: its pixels at 96 to the
@@ -203,19 +252,45 @@ pub fn holding() -> PathBuf {
         .join("olo/styled-edit/pictures")
 }
 
-/// Keep picture bytes `data` as a file (in `holding`): its path.
+/// The kind of picture `data` is, as a file's extension, when it's one
+/// StyledEdit reads, by its first bytes. None for anything else: nothing,
+/// a drawing in SVG, text.
+pub fn kind(data: &[u8]) -> Option<&'static str> {
+    if let Some((ext, _)) = olo_richtext::kind_of_image(data) {
+        return Some(ext);
+    }
+    if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
+        return Some("tiff");
+    }
+    if olo_images::is_jxl(data) {
+        return Some("jxl");
+    }
+    olo_images::heif_brand(data).map(|brand| match brand {
+        olo_images::Heif::Avif => "avif",
+        olo_images::Heif::Hevc => "heic",
+    })
+}
+
+/// Keep picture bytes `data` as a file (in `holding`): its path. Each
+/// writer writes a file of its own and renames it into place, so the same
+/// picture held twice at once is whole for both.
 pub fn hold(data: &[u8]) -> Option<PathBuf> {
     use std::hash::{Hash, Hasher};
-    let ext = olo_richtext::kind_of_image(data).map_or("png", |k| k.0);
+    static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ext = kind(data).unwrap_or("png");
     let mut h = std::collections::hash_map::DefaultHasher::new();
     data.hash(&mut h);
     let dir = holding();
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join(format!("{:016x}.{ext}", h.finish()));
     if !path.exists() {
-        let tmp = path.with_extension("saving");
-        std::fs::write(&tmp, data).ok()?;
-        std::fs::rename(&tmp, &path).ok()?;
+        let writer = WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_extension(format!("{ext}.{}-{writer}.saving", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, &path)) {
+            let _ = std::fs::remove_file(&tmp);
+            tracing::warn!("holding a pasted picture: {e}");
+            return None;
+        }
     }
     Some(path)
 }
@@ -322,6 +397,44 @@ pub(crate) mod tests {
     /// The pictures a test's child held in its own cache (`own_cache`).
     pub(crate) fn held_in(dir: &tempfile::TempDir) -> usize {
         std::fs::read_dir(dir.path().join("cache/olo/styled-edit/pictures")).map_or(0, |d| d.count())
+    }
+
+    /// How many times a picture has been decoded (`decode_sized`).
+    pub(crate) static DECODED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// The same picture pasted twice at once (two windows, or a paste
+    /// pressed again) is held whole for both. Before, both wrote the one
+    /// `.saving` file: one rename could land while the other was still
+    /// writing, its worker decoding half a picture, and the other's rename
+    /// failed, its paste lost with no word.
+    #[test]
+    fn a_picture_held_twice_at_once_is_whole_for_both() {
+        if let Some(dir) = own_cache("pictures::tests::a_picture_held_twice_at_once_is_whole_for_both") {
+            assert_eq!(held_in(&dir), 1, "one picture kept, and nothing half written left beside it");
+            return;
+        }
+        const AT_ONCE: usize = 8;
+        let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+        data.extend((0..8u32 << 20).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8));
+        let data = Arc::new(data);
+        let start = Arc::new(std::sync::Barrier::new(AT_ONCE));
+        let holders: Vec<_> = (0..AT_ONCE)
+            .map(|_| {
+                let (data, start) = (data.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    let path = hold(&data)?;
+                    // (Read as soon as it's held, as the paste's worker does.)
+                    Some((std::fs::read(&path).ok()? == *data, path))
+                })
+            })
+            .collect();
+        let held: Vec<_> = holders.into_iter().map(|h| h.join().unwrap()).collect();
+        assert!(
+            held.iter().all(|h| h.as_ref().is_some_and(|(whole, _)| *whole)),
+            "a picture held at once with another was lost or read half written: {:?}",
+            held.iter().map(|h| h.as_ref().map(|(whole, _)| whole)).collect::<Vec<_>>()
+        );
     }
 
     #[test]

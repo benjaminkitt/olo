@@ -2400,6 +2400,17 @@ pub fn edit<V: EditorHost>(host: &mut V, key: usize, edit: Edit, cx: &mut Cx<V>)
     run(host, key, k, cx);
 }
 
+/// Pastes `item`, already read, in editor `key` of `host`, as Paste does
+/// once the clipboard has been read: through [`Document::paste`], and by
+/// the editor's own rules (empty text changes nothing, text put in a
+/// table's cell keeps its cells). StyledEdit pastes the text that came
+/// with a picture it couldn't read this way.
+pub fn paste_read<V: EditorHost>(host: &mut V, key: usize, item: ClipboardItem, cx: &mut Cx<V>) {
+    let mut item = Some(item);
+    host.editor(key, cx, &mut |ed, _, _| ed.pasted = item.take());
+    run_now(host, key, Cmd::Paste, cx);
+}
+
 /// Runs command `k` on editor `key` of `host`. A Paste once what the
 /// clipboard holds is read, off the looper (`paste_item`: a program
 /// slow to give what it copied never holds the editor up), where the
@@ -2411,11 +2422,7 @@ fn run<V: EditorHost>(host: &mut V, key: usize, k: Cmd, cx: &mut Cx<V>) {
         host.editor(key, cx, &mut |_, doc, _| pictures = doc.takes_pictures());
         let then = move |item: Option<ClipboardItem>| {
             let Some(item) = item else { return };
-            doer.run(move |host, cx| {
-                let mut item = Some(item);
-                host.editor(key, cx, &mut |ed, _, _| ed.pasted = item.take());
-                run_now(host, key, Cmd::Paste, cx);
-            });
+            doer.run(move |host, cx| paste_read(host, key, item, cx));
         };
         if pictures {
             olo_interface::clipboard::paste_with_picture(then);

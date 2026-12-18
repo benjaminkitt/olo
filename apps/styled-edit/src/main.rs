@@ -127,9 +127,11 @@ enum DocMsg {
     /// error: the file is there and couldn't be looked at), for a window
     /// restored over it with unsaved changes.
     Styles(PathBuf, Stamp, std::io::Result<bool>),
-    /// A picture to put in at the selection: its file and its size in
-    /// pixels.
-    Picture(PathBuf, Option<(u32, u32)>),
+    /// A picture to put in at the selection: its file, its size in
+    /// pixels (none: it can't be read), the text pasted with it, which
+    /// goes in instead when it can't, and the picture decoded, when its
+    /// worker decoded it (a paste's), so it isn't decoded again.
+    Picture(PathBuf, Option<(u32, u32)>, Option<String>, Option<Arc<olo_kit::RenderImage>>),
     /// One of its pictures decoded: drawn from now on.
     PictureLoaded(pictures::Loaded),
     /// A copy written in another format.
@@ -378,8 +380,9 @@ struct DocView {
     /// Its Find and Replace windows, and its Header & Footer one.
     finds: [Option<LocalWindow<FindView>>; 2],
     margins: Option<LocalWindow<MarginsView>>,
-    /// A picture pasted (its bytes), to put in once kept.
-    pasted: Option<Vec<u8>>,
+    /// A picture pasted (its bytes, and the text that came with it), to
+    /// put in once kept.
+    pasted: Option<(Vec<u8>, Option<String>)>,
     /// Styled, source code or Markdown.
     mode: Mode,
     /// The link right-clicked in a Markdown document (Open Link).
@@ -398,7 +401,7 @@ struct Styled<'a> {
     /// document's).
     pictures: &'a RefCell<pictures::Pictures>,
     folder: Option<&'a Path>,
-    pasted: &'a mut Option<Vec<u8>>,
+    pasted: &'a mut Option<(Vec<u8>, Option<String>)>,
     editable: bool,
     mode: &'a mut Mode,
     palette: &'a olo_theme::Palette,
@@ -576,18 +579,18 @@ impl editor::Document for Styled<'_> {
         if !self.mode.is_styled() {
             return item.text();
         }
-        // A picture on the clipboard goes in as one; else its text.
+        // A picture on the clipboard goes in as one, when it's one
+        // StyledEdit reads (not an empty one, nor a drawing in SVG); else
+        // its text.
         for e in item.entries() {
-            match e {
-                ClipboardEntry::Image(img) => {
-                    *self.pasted = Some(img.bytes.clone());
-                    return None;
-                }
-                ClipboardEntry::Data(d) if d.mime.starts_with("image/") => {
-                    *self.pasted = Some(d.bytes.to_vec());
-                    return None;
-                }
-                _ => {}
+            let bytes: &[u8] = match e {
+                ClipboardEntry::Image(img) => &img.bytes,
+                ClipboardEntry::Data(d) if d.mime.starts_with("image/") => &d.bytes,
+                _ => continue,
+            };
+            if pictures::kind(bytes).is_some() {
+                *self.pasted = Some((bytes.to_vec(), item.text()));
+                return None;
             }
         }
         item.text()
@@ -648,12 +651,17 @@ impl EditorHost for DocView {
         // (Typed over: the misspelled word's place is no longer its.)
         self.spell = None;
         // A picture pasted: kept as a file (on a worker), then put in.
-        if let Some(data) = self.pasted.take() {
+        if let Some((data, text)) = self.pasted.take() {
             let to = cx.messenger();
+            let pasted = self.pictures.borrow().pasted();
             std::thread::spawn(move || {
                 if let Some(path) = pictures::hold(&data) {
-                    let px = pictures::pixels(&path);
-                    to.send(DocMsg::Picture(path, px));
+                    // (Decoded whole before it goes in, once for each
+                    // picture: a picture whose header reads but whose
+                    // pixels don't is its text.)
+                    let decoded = pasted.decoded(&path);
+                    let px = decoded.as_ref().map(|d| d.1);
+                    to.send(DocMsg::Picture(path, px, text, decoded.map(|d| d.0)));
                 }
             });
         }
@@ -1707,15 +1715,24 @@ impl View for DocView {
                     self.read_again_if_changed(cx);
                 }
             }
-            DocMsg::Picture(path, px) => {
+            DocMsg::Picture(path, px, text, decoded) => {
                 // (Chosen while the document could be changed. It can't
                 // be now: the picture is left out.)
                 if !self.editable() {
                     return;
                 }
                 let Some(px) = px else {
+                    // (Pasted with its text: the text goes in instead, as
+                    // a Paste of it would put it. An empty text is none,
+                    // and the alert says why nothing went in.)
+                    if let Some(text) = text.filter(|t| !t.is_empty()) {
+                        return editor::paste_read(self, 0, ClipboardItem::new_string(text), cx);
+                    }
                     return self.error(olo_kit::tr!("“{}” isn't a picture StyledEdit can read.", file_name(&path)), cx);
                 };
+                if let Some(image) = decoded {
+                    self.pictures.borrow_mut().loaded(pictures::Loaded(path.clone(), Ok(image)));
+                }
                 let (width, height) = pictures::fit(px, PICTURE_ROOM.0, PICTURE_ROOM.1);
                 let alt = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 let sel = self.bytes();
@@ -3230,7 +3247,7 @@ impl DocView {
         let to = cx.messenger();
         std::thread::spawn(move || {
             let px = pictures::pixels(&path);
-            to.send(DocMsg::Picture(path, px));
+            to.send(DocMsg::Picture(path, px, None, None));
         });
         cx.activate_window();
     }
@@ -3833,8 +3850,8 @@ mod tests {
     };
 
     use super::{
-        After, Align, Arc, Asked, Common, DocMsg, DocView, Format, Hub, Misspelled, Mutex, Ordering, PanelWindow, Purpose, Run, SavedDoc, Shared, Stamp, Style, ToHub, Unsaved, WindowOptions, Work, doc,
-        file_panel, fonts, stamp, to_hub,
+        After, Align, Arc, Asked, ClipboardEntry, ClipboardItem, Common, DocMsg, DocView, EditorHost as _, Format, Hub, Misspelled, Mutex, Ordering, PanelWindow, Purpose, Run, SavedDoc, Shared,
+        Stamp, Style, ToHub, Unsaved, WindowOptions, Work, doc, file_panel, fonts, stamp, to_hub,
     };
     use olo_kit::{Cx, View, WindowHandle, words::tr};
 
@@ -4458,7 +4475,7 @@ mod tests {
         // A picture comes into the copy. Then the two questions that
         // were open about the first file are answered, Revert and Don’t
         // Save: both are about a document this no longer is.
-        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48))));
+        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48)), None, None));
         let with_picture = on(&window, |d, _| (d.doc.text().to_owned(), d.doc.generation, d.doc.edited()));
         assert!(with_picture.2, "the picture didn’t come into the document");
         let asked = Some(from.clone());
@@ -4543,6 +4560,161 @@ mod tests {
         assert_eq!(text_in(&original), "Agenda", "an export made while the file was read was written over it");
         assert!(on(&window, |d, _| d.may_run("export:md") && d.doc.text() == "Agenda"), "the document read can't be exported");
         window.close();
+        close_what_is_left();
+    }
+
+    /// Paste in a styled document takes a picture only when StyledEdit
+    /// can read it, and keeps the text that came with it. An empty picture
+    /// or a drawing (SVG) offered beside text pastes the text. So does a
+    /// picture whose header reads but whose pixels don't, found on the
+    /// paste's worker before it goes in. That text goes in as Paste puts
+    /// text, and one put in a table's cells keeps them. An empty text is
+    /// none: the selection stays and the alert says why. A picture pasted
+    /// again, or twice at once, is decoded once, and one that couldn't be
+    /// read is read again at the next paste.
+    #[test]
+    fn a_picture_styled_edit_cant_read_pastes_the_text_that_came_with_it() {
+        // (The paste's worker keeps the picture in the cache: this runs in
+        // a cache of its own.)
+        if let Some(dir) = crate::pictures::tests::own_cache("tests::a_picture_styled_edit_cant_read_pastes_the_text_that_came_with_it") {
+            assert_eq!(crate::pictures::tests::held_in(&dir), 3, "the three pictures pasted, kept in their own cache");
+            return;
+        }
+        use olo_kit::{ClipboardData, ClipboardString, Image, ImageFormat};
+        use std::time::Instant;
+        // (The lint's program, which the alert is read from.)
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open(None);
+        settled(&window, "opened");
+        let cells = || Some("cells as text".to_owned());
+        let paste = |picture: ClipboardEntry| {
+            let item = ClipboardItem::from_entries(vec![picture, ClipboardEntry::String(ClipboardString::new("cells as text".into()))]);
+            on(&window, move |d, cx| {
+                let mut text = None;
+                d.editor(0, cx, &mut |_, doc, _| text = doc.paste(&item, 0..0));
+                (text, d.pasted.take())
+            })
+        };
+        let empty = ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, Vec::new()));
+        assert_eq!(paste(empty), (cells(), None), "an empty picture");
+        let drawing = ClipboardEntry::Data(ClipboardData { mime: "image/svg+xml".into(), bytes: b"<svg xmlns='http://www.w3.org/2000/svg'/>"[..].into() });
+        assert_eq!(paste(drawing), (cells(), None), "a drawing");
+        let png = b"\x89PNG\r\n\x1a\nthe rest".to_vec();
+        assert_eq!(paste(ClipboardEntry::Image(Image::from_bytes(ImageFormat::Png, png.clone()))), (None, Some((png, cells()))), "a picture");
+
+        // A BMP whose header reads (4 × 4) and whose pixels aren't there,
+        // given to the paste's worker as a Paste does: its text goes in.
+        let mut bmp = b"BM".to_vec();
+        for v in [102u32, 0, 54, 40, 4, 4] {
+            bmp.extend(v.to_le_bytes());
+        }
+        bmp.extend(1u16.to_le_bytes());
+        bmp.extend(24u16.to_le_bytes());
+        bmp.extend([0u8; 24]);
+        let before = on(&window, move |d, cx| {
+            d.pasted = Some((bmp, cells()));
+            d.edited(0, cx);
+            d.doc.generation
+        });
+        let until = Instant::now() + HANG_GUARD;
+        while on(&window, |d, _| d.doc.generation) == before {
+            assert!(Instant::now() < until, "hit the hang guard waiting for the paste's worker");
+        }
+        assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), "cells as text", "a picture whose pixels can't be read");
+
+        // A picture pasted twice at once, then again: each paste puts it
+        // in, and it's decoded once.
+        let png_of = |rgba: [u8; 4]| {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(4, 4, image::Rgba(rgba))).write_to(&mut png, image::ImageFormat::Png).unwrap();
+            png.into_inner()
+        };
+        let png = png_of([0, 160, 80, 255]);
+        let decoded = || crate::pictures::tests::DECODED.load(std::sync::atomic::Ordering::Relaxed);
+        let (before, pictures) = (decoded(), |d: &DocView| d.doc.pictures_in(0..d.doc.text().len()).len());
+        let paste_png = |png: &[u8], times: usize| {
+            let png = png.to_vec();
+            on(&window, move |d, cx| {
+                for _ in 0..times {
+                    d.pasted = Some((png.clone(), cells()));
+                    d.edited(0, cx);
+                }
+            });
+        };
+        let until_pasted = |what: &str, done: fn(&DocView) -> bool| {
+            let until = Instant::now() + HANG_GUARD;
+            while !on(&window, move |d, _| done(d)) {
+                assert!(Instant::now() < until, "hit the hang guard waiting for {what}");
+            }
+        };
+        let keep_only_cells = || {
+            on(&window, |d, _| {
+                let (from, to) = ("cells as text".len(), d.doc.text().len());
+                let change = d.doc.replace(from..to, "", from..from);
+                d.changed(change, from..from);
+            })
+        };
+        paste_png(&png, 2);
+        until_pasted("two pictures pasted", |d| d.doc.pictures_in(0..d.doc.text().len()).len() >= 2);
+        paste_png(&png, 1);
+        until_pasted("three pictures pasted", |d| d.doc.pictures_in(0..d.doc.text().len()).len() >= 3);
+        assert_eq!(decoded() - before, 1, "a picture pasted twice at once, then again, decoded again");
+        keep_only_cells();
+
+        // A picture whose held file was broken when pasted (its text goes
+        // in) is read again at the next paste, and goes in once the file
+        // is whole.
+        let red = png_of([200, 40, 40, 255]);
+        let held = crate::pictures::hold(&red).expect("a picture held");
+        std::fs::write(&held, &red[..red.len() / 2]).unwrap();
+        paste_png(&red, 1);
+        until_pasted("the text of a picture that couldn't be read", |d| d.doc.text() == "cells as textcells as text");
+        assert_eq!(on(&window, move |d, _| pictures(d)), 0, "a broken picture went in");
+        std::fs::remove_file(&held).unwrap();
+        paste_png(&red, 1);
+        let until = Instant::now() + HANG_GUARD;
+        loop {
+            let (now, text) = on(&window, move |d, _| (pictures(d), d.doc.text().len()));
+            if now > 0 {
+                break;
+            }
+            assert!(text <= "cells as textcells as text".len(), "a picture that couldn't be read wasn't read again: its text went in again");
+            assert!(Instant::now() < until, "hit the hang guard waiting for the picture read again");
+        }
+        keep_only_cells();
+
+        // An empty text is no text: the selection stays, and the alert
+        // says why nothing went in.
+        let unread = || PathBuf::from("/nonexistent/0123456789abcdef.png");
+        on(&window, |d, _| d.editor.select(d.doc.text(), 0..d.doc.text().len()));
+        window.messenger().send(DocMsg::Picture(unread(), None, Some(String::new()), None));
+        assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), "cells as text", "an empty text took the selection away");
+        assert!(says("isn't a picture StyledEdit can read"), "nothing went in, and nothing said why: {:?}", said());
+        window.close();
+
+        // Text put across a table's first cell and its tab keeps the
+        // cells: its newline is a space, and the tab stays.
+        let table = open(None);
+        settled(&table, "opened");
+        let counts = |t: &str| (t.matches('\t').count(), t.matches('\n').count());
+        assert!(on(&table, |d, cx| d.command("table:insert", cx)), "no table inserted");
+        // (The editor knows a table's cells from its layout: drawn, as the
+        // table is before anyone pastes in it.)
+        let (drawn, laid) = mpsc::channel();
+        table.with(move |cx| {
+            cx.flush_then(move |_| {
+                let _ = drawn.send(());
+            })
+        });
+        laid.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the table to be drawn");
+        let before = on(&table, move |d, _| {
+            let first = d.doc.text().find('\t').expect("a table's cells");
+            d.editor.select(d.doc.text(), 0..first + 1);
+            counts(d.doc.text())
+        });
+        table.messenger().send(DocMsg::Picture(unread(), None, Some("x\ny".into()), None));
+        assert_eq!(on(&table, move |d, _| (counts(d.doc.text()), d.doc.text().contains("x y"))), (before, true), "text pasted in a table's cells broke them");
+        table.close();
         close_what_is_left();
     }
 
@@ -4789,7 +4961,7 @@ mod tests {
         // What was begun before finishes now: the picture chosen in
         // Insert Picture arrives, and OK is pressed in Header & Footer.
         // Neither changes a document that can't be changed any more.
-        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48))));
+        window.messenger().send(DocMsg::Picture(dir.join("Photo.png"), Some((64, 48)), None, None));
         on(&window, |d, cx| {
             let margins = d.margins.expect("Header & Footer is open");
             margins.update(cx, |m, cx| m.done(true, cx));

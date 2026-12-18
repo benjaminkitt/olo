@@ -48,10 +48,10 @@ like pixel alignment is.
    program that copied writes it when it gets round to it (or never, if
    it's stuck), so Paste reads it with `cx.paste_item()` (or
    `paste_as(types)` for one form, or `clipboard::paste_with_picture`
-   where a picture can go: the picture first, then the text, so a
-   screenshot or a picture file copied in Tracker pastes as the
-   picture and not as its path; `tools/dev/paste-picture-check` tries
-   it in StyledEdit) and puts it in when it comes, and a
+   where a picture can go, so a screenshot or a picture file copied in
+   Tracker pastes as the picture and not as its path;
+   `tools/dev/paste-picture-check` tries it in StyledEdit) and puts it
+   in when it comes, and a
    Paste item is enabled by `cx.clipboard_has_text()`, not a read; never
    `read_from_clipboard`.
 2. **Show progress and keep it live.** Long work shows what it is doing:
@@ -6615,7 +6615,24 @@ it.
   the command key held the pointer over a link is a hand, drawn again
   as the key goes down or up in the focused editor, which is the only
   place a modifier's change reaches, and as the pointer moves with it
-  held). `editor::view(host, key,
+  held). From another program's copy, a document that takes pictures
+  is given, in this order, the picture a copied file list names when it
+  names one picture file here (as it's offered beside the list, else
+  read from the file), else the text, else a picture copied as one, so
+  cells a spreadsheet offers with a picture of them paste as text. This
+  program's own copy comes whole, as it was copied. A picture is one of
+  `clipboard::PICTURE_TYPES` (not SVG); a file is one by its name's
+  ending, in any case (`png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp`,
+  `tif`, `tiff`, `heic`, `heif`, `avif`, `jxl`), never by the MIME
+  database. None is empty, a picture offered is read up to 128 MiB and
+  a file up to 64 MiB, and the file list up to 64 KiB. The text comes
+  with the picture. StyledEdit decodes a pasted picture whole on a
+  worker before it goes in, once for each picture in a window
+  (`pictures::Pasted`), and pastes the text instead when it can't read
+  it, with `editor::paste_read`, which pastes an item already read
+  as Paste does (empty text changes nothing, a table's cells are kept).
+  `clipboard::paste_item` reads as it always did: a picture only where
+  there's no text, of any size. `editor::view(host, key,
   options, cx)` is the element: a `ScrollView` that
   scrolls itself (a scroll alone, the wheel's, the fingers', their
   glide's, a bar's, lays out what shows and draws the text again in
@@ -17921,13 +17938,22 @@ made that much smaller, `frame`). The buttons are a spacing below the
 form's last row and the window as tall as that (`Layout::height`,
 `fits_content`): a fixed 276-point height had let "Save in:" slip under
 New screenshot and Save once the kit's rows grew. After
-Save the window closes and the app holds the picture on the clipboard
-with the file and its path as text, as the notification's Copy puts it
-(`saved::just_saved`; a chat, a web page or StyledEdit pastes the
-picture, a terminal or a text field the path), with
-`olo_kit_base::clipboard::hold` until something else is copied, then
-ends; the kit's clipboard offers images and data in their own MIME
-types (`ClipboardItem::from_entries`, `new_data`). The picture
+Save the window closes and the app holds the shot on the clipboard
+(`saved::just_saved`): the picture in its own type (`image/png`, or
+`image/jpeg` for a JPEG; left out past 128 MiB), the file as
+`x-special/gnome-copied-files` and `text/uri-list`, and its path as
+text under every text type (`text/plain;charset=utf-8`, `text/plain`,
+`UTF8_STRING`, `STRING`, `TEXT`). When the file can't be read back, the
+path alone is held. StyledEdit's rich text pastes the picture, a
+terminal the path. The shortcut's shot is held the same way. Both hold
+it with `olo_kit_base::clipboard::hold_then` until something else is
+copied, then end. The notification's Copy (`saved::copied`) puts the
+same picture and file, with the path under `text/plain;charset=utf-8`,
+`text/plain` and `UTF8_STRING` only, and fails with an error when the
+file can't be read back. Copy in Screenshot's own window puts the
+picture alone, as `image/png`. The kit's clipboard offers images and
+data in their own MIME types (`ClipboardItem::from_entries`,
+`new_data`). The picture
 app_server writes for it (`olo-screenshot-PID.png` in the runtime
 directory, memory) goes when it quits, and one left by a Screenshot
 that was killed is swept at the next start. `--silent [--window [ID]]`
