@@ -26527,6 +26527,12 @@ StyledEdit не может прочитать изображение «{}».
 “{}” wasn’t closed: {}.
 «{}» не закрыто: {}.
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+Файл «{}» не удалён, но вернуть его на место не удалось: {}. Он хранится в {}.
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+Файл «{}» не удалён; теперь он называется «{}» в той же папке.
+
 “{}”, made {}{}. What's checked comes back:
 «{}», создано {}{}. Будут восстановлены отмеченные данные:
 

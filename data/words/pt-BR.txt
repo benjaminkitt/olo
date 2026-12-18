@@ -26038,6 +26038,12 @@ Entre em “{}” para poder navegar. Clique para abrir a página de login da re
 “{}” wasn’t closed: {}.
 “{}” não foi fechado: {}.
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+“{}” não foi excluído, mas não pôde ser devolvido ao lugar: {}. Ele está guardado em {}.
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+“{}” não foi excluído; agora se chama “{}” na mesma pasta.
+
 “{}”, made {}{}. What's checked comes back:
 “{}”, criado em {}{}. Os itens marcados serão restaurados:
 

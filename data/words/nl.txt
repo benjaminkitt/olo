@@ -26038,6 +26038,12 @@ Ongeldige begintijd ‘{}’. Probeer 14:30 of 2:30 PM.
 “{}” wasn’t closed: {}.
 ‘{}’ werd niet gesloten: {}.
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+‘{}’ is niet verwijderd, maar kon daar niet worden teruggezet: {}. Het staat nu in {}.
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+‘{}’ is niet verwijderd; het heet nu ‘{}’ in dezelfde map.
+
 “{}”, made {}{}. What's checked comes back:
 ‘{}’, gemaakt {}{}. Aangevinkte onderdelen worden teruggezet:
 

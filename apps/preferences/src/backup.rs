@@ -740,13 +740,58 @@ pub trait Files: Sync {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         std::fs::read(path)
     }
+    /// Whether `dest` already holds what `write` would leave there
+    /// (`same_file`), so an import can leave it alone.
+    fn same(&self, dest: &Path, bytes: &[u8], mode: u32) -> bool {
+        same_file(dest, bytes, mode)
+    }
     /// An `flock` on `path`, held while the file it returns is open.
     fn lock(&self, path: &Path) -> io::Result<std::fs::File> {
         lock_file(path)
     }
+    /// `from` renamed `to`, never over anything there (`rename_new`).
+    fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
+        rename_new(from, to)
+    }
 }
 
 impl Files for Disk {}
+
+/// `from` renamed `to`, never over anything there: the name is tried, not
+/// looked for (`renameat2`'s `RENAME_NOREPLACE`), and one that is taken
+/// is `AlreadyExists`. Where the file system can't rename without
+/// replacing, a hard link and then the old name removed, which can't
+/// replace anything either.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::other("a name with a NUL in it"));
+    let (from_c, to_c) = (c(from)?, c(to)?);
+    // SAFETY: two NUL-terminated paths of our own.
+    if unsafe { libc::renameat2(libc::AT_FDCWD, from_c.as_ptr(), libc::AT_FDCWD, to_c.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
+        return Ok(());
+    }
+    match io::Error::last_os_error() {
+        e if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => std::fs::hard_link(from, to).and_then(|()| std::fs::remove_file(from)),
+        e => Err(e),
+    }
+}
+
+/// Whether `path` is a regular file of this user's own, with no other
+/// name (not a link, nor a hard link's), holding exactly `bytes`, with
+/// `mode`'s permission bits and no setuid, setgid or sticky bit: what
+/// writing it would leave. A file that can't be read, or anything that
+/// differs, is written as usual.
+fn same_file(path: &Path, bytes: &[u8], mode: u32) -> bool {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    // (O_NONBLOCK: a pipe there can't hold the import up.)
+    let Ok(file) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) else { return false };
+    // SAFETY: geteuid has no preconditions and can't fail.
+    let me = unsafe { libc::geteuid() };
+    let mut held = Zeroizing::new(Vec::new());
+    file.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 1 && m.uid() == me && m.mode() & 0o7777 == mode & 0o777 && m.len() == bytes.len() as u64)
+        && (&file).take(bytes.len() as u64 + 1).read_to_end(&mut held).is_ok()
+        && held.as_slice() == bytes
+}
 
 /// A folder overlap or path alias that prevents Backup from telling files apart.
 #[derive(Clone, Debug)]
@@ -2021,15 +2066,26 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         }
     };
     let before = undo.as_ref().map(|u| u.path.clone());
-    if let Some(dir) = backups_dir(roots) {
-        let mut protected = vec![input];
-        if let Some(path) = &before {
-            protected.push(Disk.identity(path).map_err(|e| unreadable(path, e).to_string())?);
-        }
-        prune(&dir, keyring, &protected, manifest.sealed.as_ref().map(|s| s.salt.as_str()));
-    }
+    let input_salt = manifest.sealed.as_ref().map(|s| s.salt.clone());
+    // (Refused: nothing here changed, so the undo backup made for it holds
+    // nothing anyone needs. Kept, five retries that each made another undo
+    // backup would push out the undo backup of an import that stopped
+    // part-way, the only copy of what that import replaced.)
+    let refuse = |why: String| {
+        // (One run of text: the refusal, ended with its full stop, then what
+        // became of a file at the undo backup's name that Backup didn't
+        // delete.)
+        let why = match discard_undo(undo.as_ref(), here, input_salt.as_deref()) {
+            Some(moved) if why.ends_with(['.', '。', '।']) => format!("{why} {moved}"),
+            Some(moved) => format!("{why}. {moved}"),
+            None => why,
+        };
+        ImportError::Refused(why)
+    };
+    let mut protected = vec![input];
+    protected.extend(undo.as_ref().map(|u| u.own.id));
     if cancel.load(Ordering::Relaxed) {
-        return Err("Cancelled.".into());
+        return Err(refuse("Cancelled.".into()));
     }
     let uncertain = |what: &str, replaced: bool| {
         let what = part_name(what);
@@ -2074,7 +2130,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                 pool = Some(left);
                 places = Some((found, false));
             }
-            Err(PoolFailed { failed, left: None, .. }) => return Err(ImportError::Refused(failed)),
+            Err(PoolFailed { failed, left: None, .. }) => return Err(refuse(failed)),
             Err(PoolFailed { failed, retry, left }) => return Err(stopped(failed, retry, left, true, 0, 0, 0, false)),
         }
         written += pool_written;
@@ -2113,6 +2169,19 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                 notes.extend(said);
             }
         }
+        // (Already as the backup has it: left alone, as nothing would
+        // change, so a folder that can't be written doesn't stop the
+        // import there. The undo backup of an import stopped by such a
+        // folder holds the file as it still is, and puts the rest back.)
+        if here.files.same(&dest, &bytes, mode) {
+            if desktop {
+                settings = serde_json::from_slice(&bytes).ok();
+            }
+            written += 1;
+            done += bytes.len() as u64;
+            progress(done, total);
+            continue;
+        }
         let new = matches!(dest.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound);
         if let Err(e) = here.files.write(&dest, &bytes, mode) {
             let failed = olo_kit::tr!("“{}” couldn't be written: {}", dest.display(), e);
@@ -2131,7 +2200,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
             // (Nothing here changed yet: Token Manager's part skipped or
             // its files the same, and no other file written.)
             if others == 0 && !pool_changed {
-                return Err(ImportError::Refused(failed));
+                return Err(refuse(failed));
             }
             return Err(stopped(failed, Retry::Write, pool, pool_changed, others, new_here, kept, desktop_written));
         }
@@ -2225,6 +2294,11 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                 olo_kit::words::tr("Keyboard: the Mac profile came along, ⌘ on the Super key (the Windows key on most PC keyboards). Preferences ▸ Keyboard picks another for this keyboard.").into(),
             );
         }
+    }
+    // Only now, with the import finished: one refused or stopped part-way
+    // prunes nothing.
+    if let Some(dir) = backups_dir(roots) {
+        prune(&dir, keyring, &protected, input_salt.as_deref());
     }
     Ok(Imported { manifest, files: written, secrets: stored, before, settings, notes })
 }
@@ -2800,6 +2874,177 @@ struct Undo {
     /// The files it holds (their names in a backup): the only ones its
     /// import can put back.
     captured: std::collections::HashSet<PathBuf>,
+    /// The salt naming the keyring key it is sealed with.
+    salt: Option<String>,
+    /// The file as Backup wrote it (`held`), read before it was published:
+    /// what has its name now may be another program's.
+    own: Written,
+}
+
+/// The regular file at `path`, opened once without following a link or
+/// waiting on a pipe: something put there since it was looked at can't
+/// hold Backup up.
+fn open_regular(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    Ok(file)
+}
+
+/// A file as Backup wrote it: its identity, its length and the SHA-256 of
+/// its bytes (None: not read, `held`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Written {
+    id: Identity,
+    len: u64,
+    sha: Option<[u8; 32]>,
+}
+
+/// The regular file at `path` (not a link), read through one handle. With
+/// `like`, its bytes are read only where its identity and length are
+/// `like`'s, and then no more of them than that length and one byte: a
+/// file another program is still writing can't keep Backup reading.
+/// Another identity or length is what it found, its bytes not read; an
+/// error is a file it couldn't read to tell.
+fn held(path: &Path, like: Option<&Written>) -> io::Result<Written> {
+    use sha2::Digest as _;
+    use std::os::unix::fs::MetadataExt;
+    let file = open_regular(path)?;
+    let m = file.metadata()?;
+    let id = (m.dev(), m.ino());
+    if like.is_some_and(|w| (w.id, w.len) != (id, m.len())) {
+        return Ok(Written { id, len: m.len(), sha: None });
+    }
+    let mut hash = sha2::Sha256::new();
+    let mut chunk = vec![0; 64 * 1024];
+    let mut bytes = (&file).take(m.len() + 1);
+    let mut len = 0;
+    loop {
+        match bytes.read(&mut chunk)? {
+            0 => break,
+            n => {
+                hash.update(&chunk[..n]);
+                len += n as u64;
+            }
+        }
+    }
+    Ok(Written { id, len, sha: Some(hash.finalize().into()) })
+}
+
+/// The undo backup of an import that then changed nothing, taken away, so
+/// a refused import leaves no backup behind. What has its name is left
+/// alone unless it is a regular file with the identity and length of the
+/// file Backup wrote (`Undo::own`). Such a file is moved into a private
+/// folder first, and removed there only if it is still that file (`held`).
+/// Anything else, such as the undo backup rewritten in place or a file
+/// that couldn't be read to tell, goes back (`put_back`). Its key goes as
+/// a pruned backup's does (`forget_keys`). Where anything is in doubt, the
+/// file and its key stay. Where a file Backup didn't delete can't go back
+/// under its name, what is said of it, to follow the refusal: its name,
+/// and where it is now.
+fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> Option<String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let undo = undo?;
+    let (dir, name) = (undo.path.parent()?, undo.path.file_name()?);
+    // (Only a reason to leave it: a file that looks like it is checked
+    // again once moved.)
+    match undo.path.symlink_metadata() {
+        Ok(m) if m.is_file() && ((m.dev(), m.ino()), m.len()) == (undo.own.id, undo.own.len) => {}
+        // (Another program's, or the undo backup taken away: wherever it
+        // went, it and its key stay.)
+        Ok(_) => return None,
+        Err(e) => {
+            if e.kind() != io::ErrorKind::NotFound {
+                tracing::warn!("backup: couldn't take away {}: {e}", undo.path.display());
+            }
+            return None;
+        }
+    }
+    // (Only ever emptied and then removed with `remove_dir`, never with
+    // anything in it.)
+    let private = match tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(dir) {
+        Ok(private) => private.keep(),
+        Err(e) => {
+            tracing::warn!("backup: couldn't take away {}: {e}", undo.path.display());
+            return None;
+        }
+    };
+    let aside = private.join(name);
+    if let Err(e) = std::fs::rename(&undo.path, &aside) {
+        // (NotFound: another program took it away, and wherever it went,
+        // it and its key stay.)
+        if e.kind() != io::ErrorKind::NotFound {
+            tracing::warn!("backup: couldn't take away {}: {e}", undo.path.display());
+        }
+        let _ = std::fs::remove_dir(&private);
+        return None;
+    }
+    sync_folder(&undo.path);
+    let ours = match held(&aside, Some(&undo.own)) {
+        Ok(found) if found == undo.own => true,
+        Ok(_) => {
+            tracing::warn!("backup: {} isn't the undo backup Backup wrote", undo.path.display());
+            false
+        }
+        // (Maybe Backup's own still: kept all the same.)
+        Err(e) => {
+            tracing::warn!("backup: couldn't check {}: {e}", aside.display());
+            false
+        }
+    };
+    if ours {
+        match std::fs::remove_file(&aside) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir(&private);
+                if let Some(salt) = &undo.salt {
+                    forget_keys(dir, here.keyring, std::collections::HashSet::from([salt.clone()]), input_salt);
+                }
+                return None;
+            }
+            Err(e) => tracing::warn!("backup: couldn't remove {}: {e}", aside.display()),
+        }
+    }
+    // (Said only of a file that isn't the undo backup, or couldn't be read
+    // to tell: an undo backup of Backup's own that couldn't be removed is
+    // a backup like the others, and the import changed nothing it would
+    // put back.)
+    let whose = if ours { "the undo backup" } else { "the file" };
+    let named = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    match put_back(here.files, &aside, &undo.path) {
+        Ok(at) => {
+            let _ = std::fs::remove_dir(&private);
+            if at == undo.path {
+                return None;
+            }
+            tracing::warn!("backup: {whose} at {} is now at {}", undo.path.display(), at.display());
+            (!ours).then(|| olo_kit::tr!("“{}” wasn’t deleted; it is now named “{}” in the same folder.", named(&undo.path), named(&at)))
+        }
+        Err(e) => {
+            tracing::warn!("backup: {whose} at {} is kept at {}: {e}", undo.path.display(), aside.display());
+            let shown = crate::terminal::tilde(&aside, Path::new(&here.origin.home));
+            (!ours).then(|| olo_kit::tr!("“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.", named(&undo.path), e, shown))
+        }
+    }
+}
+
+/// `from` moved back to `wanted`, or to the next free numbered name beside
+/// it, never over anything there (`Files::rename_new`).
+fn put_back(files: &dyn Files, from: &Path, wanted: &Path) -> io::Result<PathBuf> {
+    let stem = wanted.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    for n in 1..=1000 {
+        let to = if n == 1 { wanted.to_owned() } else { wanted.with_file_name(format!("{stem} {n}.{EXTENSION}")) };
+        match files.rename_new(from, &to) {
+            Ok(()) => {
+                sync_folder(&to);
+                return Ok(to);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
 fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cancel: &AtomicBool, targets: &[&Path], changes: &[Change<'_>]) -> Result<Undo, String> {
@@ -2810,6 +3055,8 @@ fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cance
     let (manifest, pair) = write_backup(roots, &draft, &Seal::Keyring, here, Include::Undo(targets, changes), &|_, _| {}, cancel)?;
     let pool_key = manifest.secrets.iter().any(|w| w == secrets::POOL_KEY.what);
     let captured = manifest.files.iter().map(|f| PathBuf::from(&f.path)).collect();
+    // (Read in the private folder, before anything else can reach it.)
+    let own = held(&draft, None);
     let publish = || -> io::Result<PathBuf> {
         let stamp = here.system.now().strftime("%Y-%m-%d %H.%M.%S").to_string();
         let stem = olo_kit::tr!("Before import {}", stamp);
@@ -2827,13 +3074,18 @@ fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cance
         }
         Err(io::ErrorKind::AlreadyExists.into())
     };
-    let path = publish().map_err(|e| {
+    let published = match own {
+        Ok(own) => publish().map(|path| (path, own)),
+        Err(e) => Err(e),
+    };
+    let (path, own) = published.map_err(|e| {
         if let Some(seal) = &manifest.sealed {
             let _ = here.keyring.delete(&backup_key_attrs(&seal.salt));
         }
         e.to_string()
     })?;
-    Ok(Undo { path, pair, pool_key, captured })
+    let salt = manifest.sealed.map(|s| s.salt);
+    Ok(Undo { path, pair, pool_key, captured, salt, own })
 }
 
 /// Keep only the newest automatic backups (and the keys of those gone).
@@ -2867,8 +3119,18 @@ fn prune(dir: &Path, keyring: &dyn Keyring, protected: &[Identity], input_salt: 
             }
         }
     }
-    // A copy of a backup shares the same key. Check the remaining backups before deleting that key.
-    if removed.is_empty() {
+    forget_keys(dir, keyring, removed, input_salt);
+}
+
+/// The keys of `salts` deleted, but for any a file left in `dir` names, or
+/// the backup being imported (`input_salt`): a copy of a backup shares its
+/// key. Every regular file there is inspected, whatever its name, each
+/// opened once (`open_regular`), and one that can't be keeps every key.
+fn forget_keys(dir: &Path, keyring: &dyn Keyring, mut salts: std::collections::HashSet<String>, input_salt: Option<&str>) {
+    if let Some(salt) = input_salt {
+        salts.remove(salt);
+    }
+    if salts.is_empty() {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -2878,15 +3140,12 @@ fn prune(dir: &Path, keyring: &dyn Keyring, protected: &[Identity], input_salt: 
         if !kind.is_file() {
             continue;
         }
-        let Ok(m) = inspect(&entry.path()) else { return };
+        let Ok(m) = open_regular(&entry.path()).map_err(|e| e.to_string()).and_then(|file| manifest_of(open_file(file)?)) else { return };
         if let Some(s) = m.sealed {
-            removed.remove(&s.salt);
+            salts.remove(&s.salt);
         }
     }
-    if let Some(salt) = input_salt {
-        removed.remove(salt);
-    }
-    for salt in removed {
+    for salt in salts {
         let _ = keyring.delete(&backup_key_attrs(&salt));
     }
 }
@@ -4733,6 +4992,312 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"earlier");
     }
 
+    /// An import stopped part-way by a folder it can't write in (here the
+    /// terminal's, in Olo's state) saves the one copy of what it replaced,
+    /// its undo backup. Retried while the folder is still read-only, the
+    /// import is refused and leaves no backup or key of its own, however
+    /// often it runs, and prunes none of the older ones: five retries that
+    /// each made another undo backup used to push that one out. A retry
+    /// that changes something stops part-way and prunes nothing either. A
+    /// retry leaves alone the files the stopped import wrote, as they are
+    /// already the backup's. A file with the same bytes in another mode is
+    /// still written, by the stopped import and again by the undo. The
+    /// undo backup imports while the folder is still read-only: the file
+    /// there is as the undo backup holds it, so it's left alone, and the
+    /// others come back.
+    #[test]
+    fn a_stopped_import_is_retried_and_undone_while_its_folder_stays_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        /// The folder read-only while it lives, writable again after.
+        struct ReadOnly<'a>(&'a Path);
+        impl Drop for ReadOnly<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        let (theirs_dir, theirs) = dirs("stopped-theirs");
+        let (_base, roots) = dirs("stopped");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let (clock, moded, session) = (roots[0].1.join("clock.json"), roots[0].1.join("mode.json"), roots[1].1.join("terminal/qa-session.json"));
+        let read = |path: &Path| String::from_utf8(std::fs::read(path).unwrap()).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        write_atomic(&theirs[0].1.join("clock.json"), b"theirs", 0o600).unwrap();
+        write_atomic(&theirs[0].1.join("mode.json"), b"same", 0o600).unwrap();
+        write_atomic(&theirs[1].1.join("terminal/qa-session.json"), b"theirs", 0o600).unwrap();
+        let backup = theirs_dir.path().join("theirs.olo-backup");
+        export(&theirs, &backup, &Seal::Open, &me, &|_, _| {}, &no).unwrap();
+        write_atomic(&clock, b"here", 0o600).unwrap();
+        write_atomic(&moded, b"same", 0o644).unwrap();
+        write_atomic(&session, b"here", 0o600).unwrap();
+        let folder = session.parent().unwrap();
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let _writable_again = ReadOnly(folder);
+        if std::fs::File::create(folder.join("probe")).is_ok() {
+            println!("not tried: a read-only folder doesn't stop this user (root?)");
+            return;
+        }
+
+        let l = left(import(&roots, &backup, None, &me, &|_, _| {}, &no), "stopped");
+        assert!(l.failed.contains("qa-session.json"), "{}", l.failed);
+        let undo = l.undo.expect("an undo backup");
+        assert_eq!((read(&clock), read(&moded), mode(&moded), read(&session)), ("theirs".into(), "same".into(), 0o600, "here".into()));
+        let dir = backups_dir(&roots).unwrap();
+        let backups = || std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>();
+        let backup_keys = || keys.items.lock().unwrap().keys().filter(|a| a.iter().any(|(k, v)| k == "purpose" && v == "backup-key")).count();
+        for n in 0..=KEEP {
+            refused(import(&roots, &backup, None, &me, &|_, _| {}, &no), &format!("retry {n}"));
+            assert_eq!((backups(), backup_keys()), (vec![undo.clone()], 1), "retry {n}");
+        }
+        // Nor does a refused import prune: five older automatic backups
+        // beside the undo backup are all still there after another retry.
+        let mut kept: Vec<PathBuf> = (1..=KEEP).map(|n| dir.join(format!("Before import 2026-01-0{n} 00.00.00.olo-backup"))).collect();
+        for (n, path) in kept.iter().enumerate() {
+            std::fs::copy(&undo, path).unwrap();
+            let older = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(n as u64 + 1);
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(older).unwrap();
+        }
+        refused(import(&roots, &backup, None, &me, &|_, _| {}, &no), "retry beside older backups");
+        kept.push(undo.clone());
+        kept.sort();
+        let mut now = backups();
+        now.sort();
+        assert_eq!((now, backup_keys()), (kept.clone(), 1));
+        // (The clock's file saved again since: this retry changes it.)
+        write_atomic(&clock, b"changed", 0o600).unwrap();
+        let again = left(import(&roots, &backup, None, &me, &|_, _| {}, &no), "stopped again");
+        kept.push(again.undo.expect("a second undo backup"));
+        kept.sort();
+        let mut now = backups();
+        now.sort();
+        assert_eq!((now, backup_keys()), (kept, 2));
+
+        import(&roots, &undo, None, &me, &|_, _| {}, &no).unwrap();
+        assert_eq!((read(&clock), read(&moded), mode(&moded), read(&session)), ("here".into(), "same".into(), 0o644, "here".into()));
+    }
+
+    /// Which names in a folder were opened or moved away since the watch
+    /// began (inotify), to show a file was left alone, not only that it's
+    /// still there.
+    struct Watch(std::os::fd::OwnedFd);
+
+    impl Watch {
+        fn new(dir: &Path) -> Watch {
+            use std::os::{
+                fd::{AsRawFd, FromRawFd},
+                unix::ffi::OsStrExt,
+            };
+            // SAFETY: no pointers; the descriptor it returns is ours alone.
+            let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+            assert!(fd >= 0, "{}", io::Error::last_os_error());
+            // SAFETY: the descriptor just opened, owned from here on.
+            let fd = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+            let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).unwrap();
+            // SAFETY: our own descriptor and a NUL-terminated path.
+            assert!(unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), libc::IN_OPEN | libc::IN_MOVED_FROM) } >= 0, "{}", io::Error::last_os_error());
+            Watch(fd)
+        }
+
+        fn touched(&self) -> Vec<std::ffi::OsString> {
+            use std::os::{fd::AsRawFd, unix::ffi::OsStrExt};
+            let mut events = vec![0u8; 64 * 1024];
+            // SAFETY: our own descriptor, into a buffer of the length given.
+            let read = unsafe { libc::read(self.0.as_raw_fd(), events.as_mut_ptr().cast(), events.len()) };
+            // (Each event: wd, mask, cookie, then the name's length and the
+            // name, padded with NULs.)
+            let (mut names, mut at) = (Vec::new(), 0);
+            while at + 16 <= read.max(0) as usize {
+                let len = u32::from_ne_bytes(events[at + 12..at + 16].try_into().unwrap()) as usize;
+                let name = events[at + 16..at + 16 + len].split(|b| *b == 0).next().unwrap_or_default();
+                names.push(std::ffi::OsStr::from_bytes(name).to_owned());
+                at += 16 + len;
+            }
+            names
+        }
+    }
+
+    /// A refused import takes away only the undo backup it wrote. While it
+    /// runs, another program can move that undo backup aside and put a
+    /// large file of its own under its name, rewrite it in place at its own
+    /// length, or copy it. Whatever that program made stays (the large
+    /// file never opened or moved), and so does a key that a backup left
+    /// in the folder still needs.
+    #[test]
+    fn a_refused_import_takes_away_only_its_own_undo_backup() {
+        for case in ["moved aside", "rewritten", "copied"] {
+            let (theirs_dir, theirs) = dirs("own-undo-theirs");
+            let (_base, roots) = dirs("own-undo");
+            let keys = Memory::default();
+            let no = AtomicBool::new(false);
+            write_atomic(&theirs[0].1.join("clock.json"), b"theirs", 0o600).unwrap();
+            let backup = theirs_dir.path().join("theirs.olo-backup");
+            export(&theirs, &backup, &Seal::Open, &on(&keys, &here("/home/local", "local")), &|_, _| {}, &no).unwrap();
+            write_atomic(&roots[0].1.join("clock.json"), b"here", 0o600).unwrap();
+            let dir = backups_dir(&roots).unwrap();
+            let (aside, copy) = (dir.join("moved aside.olo-backup"), dir.join("saved copy"));
+            let undo = Mutex::new(None);
+            let rewritten = Mutex::new(Vec::new());
+            let watch = Mutex::new(None);
+            // (As the clock's file, the backup's only one, fails to go in.)
+            let meddling = Faulty::new(vec![("clock.json", Fault::Write)]).meanwhile(|path, _| {
+                if !path.is_some_and(|p| p.ends_with("clock.json")) {
+                    return;
+                }
+                let at = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).find(|p| p.to_string_lossy().contains("Before import")).unwrap();
+                match case {
+                    "moved aside" => {
+                        std::fs::rename(&at, &aside).unwrap();
+                        // (Large, so reading it whole would hold the import up.)
+                        let theirs = std::fs::File::create(&at).unwrap();
+                        (&theirs).write_all(b"another program's").unwrap();
+                        theirs.set_len(1 << 36).unwrap();
+                        drop(theirs);
+                        *watch.lock().unwrap() = Some(Watch::new(&dir));
+                    }
+                    "rewritten" => {
+                        // (Its own length, so only its bytes differ.)
+                        let mut bytes = std::fs::read(&at).unwrap();
+                        bytes.iter_mut().for_each(|b| *b = !*b);
+                        std::fs::OpenOptions::new().write(true).open(&at).unwrap().write_all(&bytes).unwrap();
+                        *rewritten.lock().unwrap() = bytes;
+                    }
+                    _ => {
+                        std::fs::copy(&at, &copy).unwrap();
+                    }
+                }
+                *undo.lock().unwrap() = Some(at);
+            });
+            let mut me = on(&keys, &here("/home/local", "local"));
+            me.files = &meddling;
+            refused(import(&roots, &backup, None, &me, &|_, _| {}, &no), case);
+            let touched = watch.lock().unwrap().take().map(|w| w.touched()).unwrap_or_default();
+            let at = undo.lock().unwrap().clone().expect("an undo backup");
+            let mut now: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+            now.sort();
+            let backup_keys = keys.items.lock().unwrap().keys().filter(|a| a.iter().any(|(k, v)| k == "purpose" && v == "backup-key")).count();
+            let plain = on(&keys, &here("/home/local", "local"));
+            match case {
+                "moved aside" => {
+                    assert!(!touched.iter().any(|name| at.file_name() == Some(name)), "{case}: opened or moved: {touched:?}");
+                    assert_eq!((now, backup_keys), (vec![at.clone(), aside.clone()], 1), "{case}");
+                    let mut start = Vec::new();
+                    std::fs::File::open(&at).unwrap().take(17).read_to_end(&mut start).unwrap();
+                    assert_eq!((std::fs::metadata(&at).unwrap().len(), start.as_slice()), (1 << 36, b"another program's".as_slice()));
+                    import(&roots, &aside, None, &plain, &|_, _| {}, &no).unwrap();
+                }
+                "rewritten" => {
+                    assert_eq!((now, backup_keys), (vec![at.clone()], 1), "{case}");
+                    assert_eq!(std::fs::read(&at).unwrap(), *rewritten.lock().unwrap());
+                }
+                _ => {
+                    assert_eq!((now, backup_keys), (vec![copy.clone()], 1), "{case}");
+                    import(&roots, &copy, None, &plain, &|_, _| {}, &no).unwrap();
+                }
+            }
+        }
+    }
+
+    /// Where another program's file at the undo backup's name can't go back
+    /// under that name, the refusal says where it went: beside it under a
+    /// numbered name where something newer has taken the name, or in the
+    /// private folder, from `~`, where it can't be moved at all.
+    #[test]
+    fn a_refusal_says_where_another_programs_file_went() {
+        for case in ["name taken", "can't go back"] {
+            let (theirs_dir, theirs) = dirs("displaced-theirs");
+            let (base, roots) = dirs("displaced");
+            let home = base.path().to_str().unwrap().to_owned();
+            let keys = Memory::default();
+            let no = AtomicBool::new(false);
+            write_atomic(&theirs[0].1.join("clock.json"), b"theirs", 0o600).unwrap();
+            let backup = theirs_dir.path().join("theirs.olo-backup");
+            export(&theirs, &backup, &Seal::Open, &on(&keys, &here(&home, "local")), &|_, _| {}, &no).unwrap();
+            write_atomic(&roots[0].1.join("clock.json"), b"here", 0o600).unwrap();
+            let dir = backups_dir(&roots).unwrap();
+            let (undo, rewritten) = (Mutex::new(None::<PathBuf>), Mutex::new(Vec::new()));
+            let mut faults = vec![("clock.json", Fault::Write)];
+            if case == "can't go back" {
+                faults.push(("backups", Fault::Rename));
+            }
+            let meddling = Faulty::new(faults).meanwhile(|path, _| {
+                let Some(path) = path else { return };
+                if path.ends_with("clock.json") {
+                    // (As the clock's file fails to go in: the undo backup
+                    // rewritten in place, at its own length.)
+                    let at = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).find(|p| p.to_string_lossy().contains("Before import")).unwrap();
+                    let mut bytes = std::fs::read(&at).unwrap();
+                    bytes.iter_mut().for_each(|b| *b = !*b);
+                    std::fs::OpenOptions::new().write(true).open(&at).unwrap().write_all(&bytes).unwrap();
+                    *rewritten.lock().unwrap() = bytes;
+                    *undo.lock().unwrap() = Some(at);
+                } else if case == "name taken" && undo.lock().unwrap().as_deref() == Some(path) {
+                    // (As it goes back: a newer file under its name.)
+                    std::fs::write(path, b"newer").unwrap();
+                }
+            });
+            let mut me = on(&keys, &here(&home, "local"));
+            me.files = &meddling;
+            let why = refused(import(&roots, &backup, None, &me, &|_, _| {}, &no), case);
+            let at = undo.lock().unwrap().clone().expect("an undo backup");
+            let name = at.file_name().unwrap().to_str().unwrap();
+            let theirs = rewritten.lock().unwrap().clone();
+            assert!(why.contains(&format!("the disk is full. “{name}” wasn’t deleted")), "{case}: {why}");
+            if case == "name taken" {
+                let numbered = at.with_file_name(format!("{} 2.olo-backup", at.file_stem().unwrap().to_str().unwrap()));
+                assert!(why.ends_with(&format!("; it is now named “{}” in the same folder.", numbered.file_name().unwrap().to_str().unwrap())), "{why}");
+                assert_eq!((std::fs::read(&at).unwrap(), std::fs::read(&numbered).unwrap()), (b"newer".to_vec(), theirs));
+            } else {
+                let private = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).find(|p| p.is_dir()).expect("the private folder, kept");
+                let kept = private.join(name);
+                assert!(why.ends_with(&format!(", though it couldn’t be put back there: the disk is full. It is kept at ~/{}.", kept.strip_prefix(&home).unwrap().display())), "{why}");
+                assert_eq!(std::fs::read(&kept).unwrap(), theirs);
+                assert!(!at.exists());
+            }
+        }
+    }
+
+    /// A file with the backup's bytes that has another name too (a hard
+    /// link), or a link to one that another program puts in place of a file
+    /// while an import runs, isn't taken for the backup's file: the import
+    /// puts a file of its own there, and the other file stays as it was.
+    #[test]
+    fn a_target_with_another_name_is_replaced_not_followed() {
+        let (theirs_dir, theirs) = dirs("linked-theirs");
+        let (base, roots) = dirs("linked");
+        let keys = Memory::default();
+        let no = AtomicBool::new(false);
+        write_atomic(&theirs[0].1.join("clock.json"), b"theirs", 0o600).unwrap();
+        write_atomic(&theirs[0].1.join("shared.json"), b"theirs", 0o600).unwrap();
+        write_atomic(&theirs[0].1.join("terminal.json"), b"theirs", 0o600).unwrap();
+        let backup = theirs_dir.path().join("theirs.olo-backup");
+        export(&theirs, &backup, &Seal::Open, &on(&keys, &here("/home/local", "local")), &|_, _| {}, &no).unwrap();
+        let (clock, shared, terminal) = (roots[0].1.join("clock.json"), roots[0].1.join("shared.json"), roots[0].1.join("terminal.json"));
+        write_atomic(&clock, b"here", 0o600).unwrap();
+        write_atomic(&terminal, b"here", 0o600).unwrap();
+        let elsewhere = base.path().join("elsewhere.json");
+        write_atomic(&elsewhere, b"theirs", 0o600).unwrap();
+        let linked = base.path().join("linked.json");
+        write_atomic(&linked, b"theirs", 0o600).unwrap();
+        std::fs::hard_link(&linked, &shared).unwrap();
+        // (As the clock's file goes in: the terminal's comes after it.)
+        let linking = Faulty::new(vec![]).meanwhile(|path, _| {
+            if path.is_some_and(|p| p.ends_with("clock.json")) {
+                std::fs::remove_file(&terminal).unwrap();
+                std::os::unix::fs::symlink(&elsewhere, &terminal).unwrap();
+            }
+        });
+        let mut me = on(&keys, &here("/home/local", "local"));
+        me.files = &linking;
+        import(&roots, &backup, None, &me, &|_, _| {}, &no).unwrap();
+        use std::os::unix::fs::MetadataExt;
+        assert!(!terminal.is_symlink());
+        assert_eq!((std::fs::metadata(&shared).unwrap().nlink(), std::fs::metadata(&linked).unwrap().nlink()), (1, 1));
+        for path in [&clock, &shared, &terminal, &elsewhere, &linked] {
+            assert_eq!(std::fs::read(path).unwrap(), b"theirs", "{}", path.display());
+        }
+    }
+
     #[test]
     fn undo_pruning_a_copy_keeps_the_key_of_the_other_backup() {
         let (_base, roots) = dirs("copied");
@@ -5045,15 +5610,17 @@ mod tests {
         Remove,
         /// Each read fails.
         Unreadable,
+        /// Each rename to it, or into it (a folder), fails.
+        Rename,
     }
 
     /// Another program, as Backup works: run before each of Backup's
-    /// writes (with its path) or locks (with its number, from 0).
+    /// writes and renames (with its path) or locks (with its number, from 0).
     type Meanwhile<'a> = Mutex<Box<dyn FnMut(Option<&Path>, usize) + Send + 'a>>;
 
     /// This computer's disk, but for chosen faults: `faults` by the end of
     /// the path, the lock numbered `refuse_lock` refused, and `meanwhile`
-    /// before each write and lock.
+    /// before each write, rename and lock.
     struct Faulty<'a> {
         faults: Vec<(&'static str, Fault)>,
         refuse_lock: Option<usize>,
@@ -5101,6 +5668,22 @@ mod tests {
             match self.fault(path) {
                 Some(Fault::Unreadable) => Err(io::Error::other("it can’t be read")),
                 _ => std::fs::read(path),
+            }
+        }
+        fn same(&self, dest: &Path, bytes: &[u8], mode: u32) -> bool {
+            !matches!(self.fault(dest), Some(Fault::Unreadable)) && same_file(dest, bytes, mode)
+        }
+        fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
+            let n = {
+                let mut writes = self.writes.lock().unwrap();
+                let n = writes.entry(to.into()).or_default();
+                *n += 1;
+                *n - 1
+            };
+            (self.meanwhile.lock().unwrap())(Some(to), n);
+            match self.fault(to).or_else(|| self.fault(to.parent()?)) {
+                Some(Fault::Rename) => Err(io::Error::other("the disk is full")),
+                _ => rename_new(from, to),
             }
         }
         fn lock(&self, path: &Path) -> io::Result<std::fs::File> {
@@ -5755,6 +6338,9 @@ mod tests {
         quiet.files = &faulty;
         let l = left(import_only(&plain, &sealed, Some("pw"), &quiet, &settings, &|_, _| {}, &no), "left out");
         assert!(l.pool.is_none() && l.undo_files == 1, "{l:?}");
+        // (The desktop saved its settings since, so the next import writes
+        // them again. It would leave alone a file already the backup's.)
+        write_atomic(&plain[0].1.join("app_server.json"), b"{\"other\":2}", 0o600).unwrap();
         let meddling = Faulty::new(vec![("terminal.json", Fault::Write)]).meanwhile(|path, _| {
             if path.is_some_and(|f| f.ends_with("app_server.json")) {
                 unkeyed.put(secrets::POOL_KEY, b"key R");

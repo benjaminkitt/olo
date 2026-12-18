@@ -25795,6 +25795,12 @@ Tracker에서 ‘{}’ 항목을 표시할 수 없습니다. {}
 “{}” wasn’t closed: {}.
 ‘{}’이(가) 닫히지 않았습니다: {}.
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+‘{}’은(는) 삭제하지 않았지만, 원래 자리로 되돌리지 못했습니다: {}. {}에 보관되어 있습니다.
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+‘{}’은(는) 삭제하지 않았습니다. 이제 같은 폴더에서 이름이 ‘{}’입니다.
+
 “{}”, made {}{}. What's checked comes back:
 ‘{}’, 생성: {}{}. 선택한 항목을 복원합니다:
 

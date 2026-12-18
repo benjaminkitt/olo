@@ -10852,11 +10852,35 @@ lint at a time).
   with a key kept in the login keyring, `Seal::Keyring`, secrets and
   all, so an import can be undone by importing that, here only). An
   import keeps its own backup and key even if the clock moved back, and
-  imports in the same second use numbered names. Pruning skips this
-  import's automatic backup and its input by device and inode (never
-  deleting a key either names), and deletes a keyring key only after
-  inspecting every regular file left in the backups folder regardless of
-  name (any file that cannot be inspected keeps every key). A copy of an
+  imports in the same second use numbered names. Pruning runs only once
+  an import has finished, and one that stops part-way prunes nothing, so
+  retries can't push out the undo backup holding what an earlier,
+  stopped import replaced. An import that is refused (nothing here
+  changed) takes away the automatic backup it made (`discard_undo`).
+  Backup reads that file's device, inode, length and SHA-256 in its
+  private folder before publishing it. Whatever has its name later is
+  left alone, with its key, unless it is a regular file with that
+  device, inode and length. Such a file Backup moves into a private
+  folder in the backups folder, checks again there, reading no more than
+  that length and one byte, and removes it only if it is still that
+  file. Anything else, such as the backup rewritten in place or a file
+  Backup couldn't read to the end, goes back under its name without
+  replacing anything there (`Files::rename_new`), and the log says which
+  it was. An automatic backup of Backup's own that can't be removed goes
+  back too, and only the log says so. Where something newer has taken that
+  name, the file goes beside it under a numbered name, and where it can't
+  be moved at all, it stays in the private folder, which is then never
+  removed. For a file it didn't delete, the refusal then says where it is:
+  its new name, or its whole path from `~` and the reason it couldn't be
+  moved. It doesn't say whose the file is, since one Backup couldn't read
+  may still be its own. The log says where it went too, since the next
+  import clears the message beside Import. Pruning skips this import's
+  automatic backup and its input by device and inode (never deleting a key
+  either names). Pruning and a refused import's cleanup delete a keyring
+  key only after inspecting every regular file left in the backups folder
+  regardless of name, each opened once without following a link or waiting
+  on a pipe (`forget_keys`: any file that cannot be inspected keeps every
+  key). A copy of an
   automatic backup kept outside the backups folder opens only while a
   backup that names its key remains in that folder. Before publishing
   the automatic backup, storing its key, pruning, updating keyring
@@ -10976,7 +11000,13 @@ lint at a time).
   panel's filter does not list those older endings. Import then replaces
   each file atomically, keeping its mode (names outside the two roots
   are refused; files the backup lacks are left alone), and puts its
-  secrets in the keyring. Made on another computer
+  secrets in the keyring. An ordinary file that is already the backup's is
+  left alone (`Files::same`): a regular file of this user's with no other
+  name (not a link, nor a hard link's), the same permission bits, no
+  setuid, setgid or sticky bit, and the same bytes. So a folder that can't
+  be written stops no import over a file it wouldn't change, the undo
+  backup of an import that folder stopped included. Token Manager's pair
+  is written as before, even where it matches. Made on another computer
   (`Manifest::from_elsewhere`), a backup is moved in: paths under the
   old home folder are moved to this one's (`rehome`: where it's a path's
   start and a whole name), displays known by their port instead of their

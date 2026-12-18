@@ -25795,6 +25795,12 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” wasn’t closed: {}.
 「{}」は閉じられませんでした：{}。
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+「{}」は削除していませんが、元の場所に戻せませんでした：{}。{} に保管されています。
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+「{}」は削除していません。同じフォルダー内で「{}」という名前になっています。
+
 “{}”, made {}{}. What's checked comes back:
 「{}」（作成：{}{}）。チェックした項目を復元します：
 

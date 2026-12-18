@@ -26038,6 +26038,12 @@ other: „{}“ und {n} weitere Programme laufen noch in diesem Fenster. Trotzde
 “{}” wasn’t closed: {}.
 „{}“ wurde nicht geschlossen: {}.
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+„{}“ wurde nicht gelöscht, konnte aber nicht an seinen Platz zurückgelegt werden: {}. Die Datei liegt jetzt unter {}.
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+„{}“ wurde nicht gelöscht; die Datei heißt jetzt „{}“ im selben Ordner.
+
 “{}”, made {}{}. What's checked comes back:
 „{}“, erstellt {}{}. Was markiert ist, kommt zurück:
 

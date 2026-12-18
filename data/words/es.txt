@@ -26038,6 +26038,12 @@ No se importó «{}»: {}
 “{}” wasn’t closed: {}.
 «{}» no se cerró: {}.
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+«{}» no se eliminó, aunque no se pudo devolver a su sitio: {}. Se guarda en {}.
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+«{}» no se eliminó; ahora se llama «{}» en la misma carpeta.
+
 “{}”, made {}{}. What's checked comes back:
 «{}», hecha {}{}. Lo marcado vuelve:
 

@@ -26038,6 +26038,12 @@ Indirizzo di invito “{}” non valido. Usa nome@example.org e separa più indi
 “{}” wasn’t closed: {}.
 “{}” non è stato chiuso: {}.
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+“{}” non è stato eliminato, ma non è stato possibile rimetterlo al suo posto: {}. Si trova in {}.
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+“{}” non è stato eliminato; ora si chiama “{}” nella stessa cartella.
+
 “{}”, made {}{}. What's checked comes back:
 “{}”, creato {}{}. Gli elementi selezionati verranno ripristinati:
 

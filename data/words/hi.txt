@@ -26036,6 +26036,12 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” wasn’t closed: {}.
 “{}” बंद नहीं हुआ: {}।
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+“{}” हटाया नहीं गया, हालाँकि इसे वहाँ वापस नहीं रखा जा सका: {}। यह {} पर रखा गया है।
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+“{}” हटाया नहीं गया; अब उसी फ़ोल्डर में इसका नाम “{}” है।
+
 “{}”, made {}{}. What's checked comes back:
 “{}”, बना {}{}। चुने हुए आइटम बहाल होंगे:
 

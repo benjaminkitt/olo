@@ -8596,6 +8596,8 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” was not imported: {}
 “{}” wasn’t closed: the list changed since you opened the menu. Try again.
 “{}” wasn’t closed: {}.
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
 “{}”, made {}{}. What's checked comes back:
 “{}”’s folder is now {}. Agents already running stay where they are.
 … ({} earlier lines omitted)

@@ -25795,6 +25795,12 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 “{}” wasn’t closed: {}.
 「{}」未能關閉：{}。
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+「{}」未被刪除，但無法放回原處：{}。它保存在 {}。
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+「{}」未被刪除；它現在在同一資料夾中名為「{}」。
+
 “{}”, made {}{}. What's checked comes back:
 「{}」，建立於 {}{}。將恢復勾選的內容：
 
