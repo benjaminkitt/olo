@@ -8440,7 +8440,10 @@ commands then see only your desktops. Without it, the tools use
 tool's without being told, and ends with it however it ends: stopped
 by its own tidying, killed at a time limit, crashed (`owner_of`: the
 caller's program is a file under `tools/`; a watcher holds both by
-pidfd). A tool that means to leave one up says `--owner none` (or
+pidfd). An owner may remove the desktop's folder before it ends (a
+failing Rust test drops its scratch folder as it unwinds), so the
+watcher stops the desktop from the record it read when the desktop
+started. A tool that means to leave one up says `--owner none` (or
 sets `TSESSION_OWNER=none`: `outside-check --keep`). One started from
 a shell, by a person or an agent, is nobody's and stays until it is
 stopped: stop yours. Everything of a test desktop carries

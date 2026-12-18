@@ -133,6 +133,59 @@ while True:
         proc.stdout.close()
 
 
+def owner_gone():
+    """A failing test's desktop: the test's scratch folder, with the
+    desktop's folder and record in it, is removed as the test unwinds,
+    and the test (the desktop's owner) ends after. Stand-ins carry the
+    desktop's ID in place of a compositor and a client."""
+    desk = scratch / "owner"
+    desk.mkdir(mode=0o700)
+    (desk / "desks").mkdir(mode=0o700)
+    info(desk).parent.mkdir()
+    marker = {"OLO_TEST_DESKTOP_ID": os.urandom(16).hex()}
+    waiting = "import signal; print('ready', flush=True); signal.pause()"
+    started = []
+
+    def stand_in(env):
+        proc = subprocess.Popen([sys.executable, "-c", waiting], env=env, start_new_session=True, stdout=subprocess.PIPE)
+        started.append(proc)
+        assert select.select([proc.stdout], [], [], HANG_GUARD)[0], "a stand-in did not start"
+        assert proc.stdout.readline() == b"ready\n"
+        return proc
+
+    try:
+        compositor, client, owner = stand_in(marker), stand_in(marker), stand_in({})
+        info(desk).write_text(json.dumps({**marker, "WAYLAND_DISPLAY": "fixture", "pid": compositor.pid}))
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(desk), "TMPDIR": str(desk), "TSESSION_DIR": str(desk)}
+        watcher = subprocess.Popen(["/usr/bin/python3", str(TSESSION), "_watch", name, str(owner.pid)], env=env,
+                                   stdin=subprocess.DEVNULL, start_new_session=True)
+        started.append(watcher)
+        # It holds the compositor and the owner by pidfd once it has read
+        # the record, and waits on both.
+        until = time.monotonic() + HANG_GUARD
+        while sum(os.readlink(f) == "anon_inode:[pidfd]" for f in Path(f"/proc/{watcher.pid}/fd").iterdir()) < 2:
+            assert watcher.poll() is None, "the watcher ended before the owner did"
+            assert time.monotonic() < until, "the watcher's hang guard expired before it read the record"
+            time.sleep(0.01)
+        shutil.rmtree(desk)
+        owner.kill()
+        owner.wait(timeout=HANG_GUARD)
+        with os.fdopen(os.pidfd_open(compositor.pid), "rb") as a, os.fdopen(os.pidfd_open(client.pid), "rb") as b:
+            running, until = {a, b}, time.monotonic() + HANG_GUARD
+            while running and (left := until - time.monotonic()) > 0:
+                running -= set(select.select(list(running), [], [], left)[0])
+            assert not running, "the owner ended after the desktop's folder went, and the desktop kept running"
+        watcher.wait(timeout=HANG_GUARD)
+        print("The owner ended after the desktop's folder went, and the watcher stopped the desktop.")
+    finally:
+        for proc in started:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=HANG_GUARD)
+            if proc.stdout:
+                proc.stdout.close()
+
+
 @contextmanager
 def detached(env, exports=""):
     """A client outside the recorded trees, with a child that hides its ID."""
@@ -230,6 +283,7 @@ def main():
                         "--mount-proc", sys.executable, __file__, "--mounts"], check=True)
         slow_stop("slow")
         slow_stop("stuck")
+        owner_gone()
         first, second = start(a, "slow-bus"), start(b)
         left, right = (json.loads(info(desk).read_text()) for desk in (a, b))
         for desk, session in ((a, left), (b, right)):
