@@ -13,3 +13,5 @@ vendor/ghostty-vt/lib/**/*.a filter=lfs diff=lfs merge=lfs -text
 # union does wrong, and `journal.py check` finds it).
 docs/journal/entries.json merge=union
 docs/journal/README.md merge=union
+# A kept RTF file is checked byte for byte (its mark's digest): never converted.
+crates/richtext/testdata/*.rtf -text

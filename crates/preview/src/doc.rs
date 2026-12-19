@@ -530,11 +530,34 @@ pub fn office(path: &Path, ext: &str) -> Result<Update, String> {
 
 /// A word processor's document as blocks: headings, paragraphs, lists
 /// (numbered as they count), quotations, code and tables. Empty
-/// paragraphs are spacing, left out.
+/// paragraphs are spacing, left out. Pictures aren't shown, and one in
+/// the text never runs the words on its two sides together.
 pub fn rich(doc: olo_richtext::Document) -> Vec<Block> {
     use olo_richtext as rt;
+    // (Pictures in a row, between text that ends and starts with no
+    // space, are one plain space: in a link, when both sides are in it.)
     let spans = |spans: &[rt::Span]| -> Vec<Span> {
-        spans.iter().map(|s| Span { text: s.text.clone(), bold: s.bold, italic: s.italic, code: s.monospace, strike: s.strike, link: s.link.is_some(), url: s.link.clone() }).collect()
+        let mut out: Vec<Span> = Vec::new();
+        let mut pictured = false;
+        let mut before: Option<&rt::Span> = None;
+        for s in spans {
+            if s.picture.is_some() {
+                pictured = true;
+                continue;
+            }
+            let Some(first) = s.text.chars().next() else { continue };
+            if std::mem::take(&mut pictured)
+                && let Some(b) = before
+                && b.text.chars().next_back().is_some_and(|c| !c.is_whitespace())
+                && !first.is_whitespace()
+            {
+                let url = b.link.clone().filter(|_| b.link == s.link);
+                out.push(Span { text: " ".into(), link: url.is_some(), url, ..Default::default() });
+            }
+            out.push(Span { text: s.text.clone(), bold: s.bold, italic: s.italic, code: s.monospace, strike: s.strike, link: s.link.is_some(), url: s.link.clone() });
+            before = Some(s);
+        }
+        out
     };
     let mut blocks = Vec::new();
     let mut quoted = false;
@@ -597,7 +620,7 @@ pub fn rich(doc: olo_richtext::Document) -> Vec<Block> {
             }
             rt::Kind::Code => {
                 // One block for neighbouring lines of code.
-                let line: String = p.spans.iter().map(|s| s.text.as_str()).collect();
+                let line: String = text.iter().map(|s| s.text.as_str()).collect();
                 match blocks.last_mut() {
                     Some(Block::Code { lines, tokens, .. }) => {
                         lines.push(line);
@@ -846,5 +869,41 @@ mod tests {
         assert!(matches!(&b[7], Block::QuoteEnd));
         assert!(matches!(&b[8], Block::Code { lines, .. } if lines.len() == 2));
         assert!(matches!(&b[9], Block::Table { rows, .. } if rows.len() == 2 && plain(&rows[1][1]) == "2"));
+    }
+
+    /// A picture in a Word document's text isn't shown, and leaves the
+    /// words on its two sides apart: "10", a picture and "20" read
+    /// "10 20", in a cell and in code too, and in a link the space is
+    /// the link's. A space the text has already, on either side, isn't
+    /// doubled, and a paragraph of a picture alone adds nothing.
+    #[test]
+    fn pictures_in_word_text_keep_words_apart() {
+        use olo_richtext as rt;
+        let picture = || rt::Span { picture: Some(rt::Picture { data: b"\x89PNG\r\n\x1a\n".to_vec(), width: 8.0, height: 8.0, alt: "A dot".into() }), ..Default::default() };
+        let text = |t: &str| rt::Span::default().with_text(t);
+        let para = |spans| rt::Paragraph { spans, ..Default::default() };
+        let between = || vec![text("10"), picture(), text("20")];
+        let url = || Some("https://example.com/".to_owned());
+        let linked = |s: rt::Span| rt::Span { link: url(), ..s };
+        let doc = rt::Document {
+            paragraphs: vec![
+                para(between()),
+                para(vec![text("symbol "), picture(), text(" means")]),
+                para(vec![text("a "), picture(), text("bc"), picture(), text(" d")]),
+                para(vec![picture(), rt::Span { bold: true, ..picture() }]),
+                para(between().into_iter().map(linked).collect()),
+                rt::Paragraph { table: Some(rt::Table { rows: vec![vec![vec![para(between())]]], ..Default::default() }), ..Default::default() },
+                rt::Paragraph { kind: rt::Kind::Code, ..para(between()) },
+            ],
+            ..Default::default()
+        };
+        let b = rich(rt::read_docx(&rt::write_docx(&doc).unwrap()).unwrap());
+        assert_eq!(b.len(), 6, "{b:?}");
+        assert!(matches!(&b[0], Block::Para(s) if plain(s) == "10 20"), "{:?}", b[0]);
+        assert!(matches!(&b[1], Block::Para(s) if plain(s) == "symbol  means"), "{:?}", b[1]);
+        assert!(matches!(&b[2], Block::Para(s) if plain(s) == "a bc d"), "{:?}", b[2]);
+        assert!(matches!(&b[3], Block::Para(s) if plain(s) == "10 20" && s.iter().all(|s| s.link && s.url == url())), "{:?}", b[3]);
+        assert!(matches!(&b[4], Block::Table { rows, .. } if plain(&rows[0][0]) == "10 20"), "{:?}", b[4]);
+        assert!(matches!(&b[5], Block::Code { lines, .. } if *lines == ["10 20"]), "{:?}", b[5]);
     }
 }

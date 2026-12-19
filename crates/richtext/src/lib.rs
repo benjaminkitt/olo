@@ -62,7 +62,10 @@ pub struct Paragraph {
     /// Tab stops, in points from the text's left edge, left to right.
     pub tabs: Vec<Tab>,
     /// A picture here instead of text (its spans are empty), placed as
-    /// the paragraph is aligned.
+    /// the paragraph is aligned. A paragraph that is one picture and
+    /// nothing else, in plain text and set only by its alignment, comes
+    /// this way (`Document::tidy`); a picture among a paragraph's text,
+    /// or a styled one, is a span's ([`Span::picture`]).
     pub picture: Option<Picture>,
 }
 
@@ -178,6 +181,15 @@ pub struct Table {
     /// Each column's width, relative to the others (any unit); none:
     /// as wide as each other.
     pub widths: Vec<f32>,
+    /// Each cell's end, by row and column: its character formatting, as
+    /// a span with no text (and no link: that is the text's). A program
+    /// that keeps a row as one line gives it to the tab between two
+    /// cells. RTF writes it in a group around the cell's `\cell` that
+    /// starts again from `\plain`, Word as the cell's last paragraph
+    /// mark; OpenDocument has no place for it. A monospaced family's name
+    /// reads back as `monospace`, as in text ([`Span::font`]). Empty when
+    /// every end is plain (`Document::tidy`).
+    pub ends: Vec<Vec<Span>>,
 }
 
 impl Table {
@@ -235,19 +247,46 @@ pub struct Span {
     pub strike: bool,
     pub size: Option<f32>,
     pub color: Option<[u8; 3]>,
+    /// A font family of its own. The readers take a family whose name
+    /// holds "mono", "courier", "consolas", "menlo", "code" or "fixed"
+    /// (Consolas, Fira Code) as `monospace` with no family, in text and
+    /// in cells' ends alike. The writers write a family as named.
     pub font: Option<String>,
+    /// Monospaced, in the writer's own monospaced family when `font` is
+    /// none.
     pub monospace: bool,
     pub link: Option<String>,
+    /// A picture in the line instead of text (the span's text is empty),
+    /// in the span's style: a link's picture is part of the link.
+    pub picture: Option<Picture>,
 }
 
 impl Span {
-    /// The same style, other text.
+    /// Text in the same style and link (a picture span's picture is not
+    /// copied).
     pub fn with_text(&self, text: impl Into<String>) -> Span {
-        Span { text: text.into(), ..self.clone() }
+        let Span { bold, italic, underline, strike, size, color, ref font, monospace, ref link, .. } = *self;
+        Span { text: text.into(), bold, italic, underline, strike, size, color, font: font.clone(), monospace, link: link.clone(), picture: None }
     }
 
+    /// Whether two spans have the same character formatting (their
+    /// text, link and picture aside).
+    fn same_format(&self, o: &Span) -> bool {
+        (self.bold, self.italic, self.underline, self.strike, self.monospace) == (o.bold, o.italic, o.underline, o.strike, o.monospace)
+            && self.size == o.size
+            && self.color == o.color
+            && self.font == o.font
+    }
+
+    /// Whether two spans of text look the same and link to the same
+    /// place. A picture span is like no other.
     fn same_style(&self, o: &Span) -> bool {
-        Span { text: String::new(), ..self.clone() } == Span { text: String::new(), ..o.clone() }
+        self.picture.is_none() && o.picture.is_none() && self.same_format(o) && self.link == o.link
+    }
+
+    /// Whether it has no character formatting of its own.
+    fn plain(&self) -> bool {
+        self.same_format(&Span::default())
     }
 }
 
@@ -326,8 +365,12 @@ impl Document {
     /// Neighbouring spans of the same style run together, empty ones go,
     /// and a paragraph holding a line break becomes two; tables' cells
     /// likewise, every row as wide as the widest, every cell with a
-    /// paragraph, column widths shares of the width (or none), and a
-    /// table with no rows gone.
+    /// paragraph, column widths shares of the width (or none), cell ends
+    /// one a cell (or none when all are plain), and a table with no rows
+    /// gone. A picture span keeps its place and is never run together
+    /// with another (one with no data goes); a paragraph that is one
+    /// plain picture span and nothing else becomes a picture paragraph
+    /// ([`Paragraph::picture`]), so each document has one form.
     pub fn tidy(&mut self) {
         self.paragraphs = tidy(std::mem::take(&mut self.paragraphs));
     }
@@ -345,7 +388,16 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
             continue;
         }
         if let Some(mut t) = p.table.take() {
-            t.rows.retain(|r| !r.is_empty());
+            // Empty rows go, and their ends with them. (A table whose
+            // ends are all plain has none to keep: nothing is made for it.)
+            let mut ends = std::mem::take(&mut t.ends);
+            if ends.iter().flatten().all(Span::plain) {
+                ends.clear();
+                t.rows.retain(|r| !r.is_empty());
+            } else {
+                ends.resize_with(t.rows.len(), Vec::new);
+                (t.rows, ends) = std::mem::take(&mut t.rows).into_iter().zip(ends).filter(|(r, _)| !r.is_empty()).unzip();
+            }
             if t.rows.is_empty() {
                 continue;
             }
@@ -354,6 +406,17 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
                 t.widths.clear();
             }
             t.widths = if t.widths.is_empty() { Vec::new() } else { t.shares() };
+            // One end a cell, its formatting alone, while an end of a
+            // cell kept has some.
+            if ends.iter().any(|row| row.iter().take(columns).any(|e| !e.plain())) {
+                for row in &mut ends {
+                    row.resize_with(columns, Span::default);
+                    for end in row.iter_mut() {
+                        (end.text, end.picture, end.link) = (String::new(), None, None);
+                    }
+                }
+                t.ends = ends;
+            }
             for row in &mut t.rows {
                 row.resize_with(columns, Vec::new);
                 for cell in row.iter_mut() {
@@ -369,9 +432,16 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
         let spans = std::mem::take(&mut p.spans);
         let mut cur = p.clone();
         for s in spans {
+            // A picture: where it is, never run together with another.
+            if let Some(picture) = &s.picture {
+                if !picture.data.is_empty() {
+                    cur.spans.push(Span { text: String::new(), ..s });
+                }
+                continue;
+            }
             for (k, piece) in s.text.split('\n').enumerate() {
                 if k > 0 {
-                    out.push(std::mem::replace(&mut cur, Paragraph { spans: Vec::new(), ..p.clone() }));
+                    out.push(lone_picture(std::mem::replace(&mut cur, Paragraph { spans: Vec::new(), ..p.clone() })));
                 }
                 if piece.is_empty() {
                     continue;
@@ -382,9 +452,26 @@ fn tidy(paragraphs: Vec<Paragraph>) -> Vec<Paragraph> {
                 }
             }
         }
-        out.push(cur);
+        out.push(lone_picture(cur));
     }
     out
+}
+
+/// A paragraph that is one plain picture span and nothing else, set only
+/// by its alignment, as the picture paragraph it is written as.
+fn lone_picture(mut p: Paragraph) -> Paragraph {
+    let Paragraph { kind, list, indent, align, spans, table, left, first, right, tabs, picture } = &p;
+    let set_by_alignment_alone = *kind == Kind::Body && list.is_none() && *indent == 0 && table.is_none() && *left == 0.0 && *first == 0.0 && *right == 0.0 && tabs.is_empty() && picture.is_none();
+    let plain_picture = |s: &Span| s.picture.is_some() && s.text.is_empty() && s.link.is_none() && s.plain();
+    if set_by_alignment_alone
+        && let [only] = spans.as_slice()
+        && plain_picture(only)
+    {
+        let align = *align;
+        let picture = p.spans.pop().and_then(|s| s.picture);
+        return Paragraph { picture, align, ..Paragraph::default() };
+    }
+    p
 }
 
 /// What kind of file this is, by its name: "docx", "odt", "rtf" or None.
@@ -428,7 +515,7 @@ pub fn write(path: &Path, doc: &Document) -> Result<(), String> {
 
 pub use docx::{read as read_docx, write as write_docx};
 pub use odt::{read as read_odt, write as write_odt};
-pub use rtf::{read as read_rtf, write as write_rtf};
+pub use rtf::{MARK_LIMIT, Unmarked, check_mark, read as read_rtf, write as write_rtf};
 
 #[cfg(test)]
 mod tests {
@@ -471,11 +558,35 @@ mod tests {
                         plain.with_text("."),
                     ],
                 ),
+                // Pictures in the text: plain, bold and a link's.
+                p(
+                    Kind::Body,
+                    vec![
+                        plain.with_text("A printer "),
+                        Span { picture: Some(printer()), ..plain.clone() },
+                        plain.with_text(" in the text, a bold one "),
+                        Span { bold: true, picture: Some(printer()), ..plain.clone() },
+                        plain.with_text(" and two links, one plain "),
+                        Span { link: Some("https://example.com/printer".into()), picture: Some(printer()), ..plain.clone() },
+                        plain.with_text(" and one blue and underlined of its own "),
+                        Span { link: Some("https://example.com/printer".into()), picture: Some(printer()), color: Some([0, 0, 0xff]), underline: true, ..plain.clone() },
+                        plain.with_text("."),
+                    ],
+                ),
+                // A picture of its own size alone: a span still, not a
+                // picture paragraph.
+                p(Kind::Body, vec![Span { size: Some(12.0), picture: Some(printer()), ..plain.clone() }]),
                 Paragraph { list: Some(List { numbered: false, level: 0 }), ..p(Kind::Body, vec![plain.with_text("bullet")]) },
                 Paragraph { list: Some(List { numbered: true, level: 1 }), ..p(Kind::Body, vec![plain.with_text("numbered, deeper")]) },
                 Paragraph { list: Some(List { numbered: false, level: 0 }), ..p(Kind::Body, vec![plain.with_text("bullet again")]) },
                 p(Kind::Quote, vec![plain.with_text("A quotation.")]),
                 p(Kind::Code, vec![Span { monospace: true, ..plain.with_text("let x = 1;") }]),
+                // Pictures in code and a heading: plain, and bold of its own.
+                p(Kind::Code, vec![Span { monospace: true, ..plain.with_text("draw(") }, Span { picture: Some(printer()), ..plain.clone() }, Span { monospace: true, ..plain.with_text(");") }]),
+                p(
+                    Kind::Heading2,
+                    vec![plain.with_text("Plain "), Span { picture: Some(printer()), ..plain.clone() }, plain.with_text(" and bold "), Span { bold: true, picture: Some(printer()), ..plain.clone() }],
+                ),
                 Paragraph { align: Align::Center, ..p(Kind::Heading2, vec![plain.with_text("Centred")]) },
                 Paragraph { indent: 2, align: Align::Justify, ..p(Kind::Body, vec![plain.with_text("Indented twice.")]) },
                 Paragraph {
@@ -501,6 +612,23 @@ mod tests {
                                 vec![Paragraph { align: Align::Right, ..p(Kind::Body, vec![plain.with_text("12")]) }],
                             ],
                             vec![vec![p(Kind::Body, vec![Span { italic: true, ..plain.with_text("second") }])], vec![p(Kind::Body, vec![])]],
+                            vec![
+                                vec![p(Kind::Body, vec![plain.with_text("Logo "), Span { picture: Some(printer()), ..plain.clone() }])],
+                                vec![Paragraph { align: Align::Center, picture: Some(printer()), ..Default::default() }],
+                            ],
+                            vec![vec![p(Kind::Code, vec![Span { monospace: true, ..plain.with_text("let y = 2;") }])], vec![p(Kind::Heading1, vec![plain.with_text("Big")])]],
+                        ],
+                        // The header row's cells end in bold, as their
+                        // text does. Then ends that a cell's own look
+                        // could stand for: the body's size, the
+                        // document's font, a plain end in code and a
+                        // bold one in a heading.
+                        ends: vec![
+                            vec![Span { bold: true, ..plain.clone() }; 2],
+                            vec![Span { size: Some(12.0), ..plain.clone() }, Span { font: Some("Noto Sans".into()), ..plain.clone() }],
+                            vec![plain.clone(); 2],
+                            vec![plain.clone(); 2],
+                            vec![plain.clone(), Span { bold: true, ..plain.clone() }],
                         ],
                     }),
                     ..Default::default()
@@ -560,36 +688,103 @@ mod tests {
 
     #[test]
     fn odt_round_trip() {
-        let doc = sample();
+        let mut doc = sample();
+        // (OpenDocument has no place for a cell's end.)
+        for p in &mut doc.paragraphs {
+            if let Some(t) = &mut p.table {
+                t.ends.clear();
+            }
+        }
         let back = read_odt(&write_odt(&doc).unwrap()).unwrap();
         assert_eq!(back, doc);
+    }
+
+    /// `tidy` keeps the ends of the cells it keeps: a table cut to one
+    /// column whose cut cell's end was bold has no ends, so tidying it
+    /// again changes nothing.
+    #[test]
+    fn tidy_keeps_the_ends_of_the_cells_it_keeps() {
+        let cell = vec![Paragraph { spans: vec![Span::default().with_text("A")], ..Default::default() }];
+        let table = Table { rows: vec![vec![cell]], ends: vec![vec![Span::default(), Span { bold: true, ..Default::default() }]], ..Default::default() };
+        let mut doc = Document { paragraphs: vec![Paragraph { table: Some(table), ..Default::default() }], ..Default::default() };
+        doc.tidy();
+        assert_eq!(doc.paragraphs[0].table.as_ref().expect("the table").ends, Vec::<Vec<Span>>::new());
+    }
+
+    /// Text made in a picture span's style and link (`with_text`, for a
+    /// caption) is text: the picture isn't copied into it.
+    #[test]
+    fn text_in_a_pictures_style_is_text() {
+        let link = Some("https://example.com/".to_owned());
+        let picture = Span { bold: true, link: link.clone(), picture: Some(printer()), ..Default::default() };
+        assert_eq!(picture.with_text("Caption"), Span { text: "Caption".into(), bold: true, link, ..Default::default() });
+    }
+
+    /// A Word or OpenDocument file with one of its parts (`name`) changed.
+    fn rezipped(bytes: &[u8], name: &str, change: impl Fn(&str) -> String) -> Vec<u8> {
+        use std::io::{Read as _, Write as _};
+        let mut from = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut to = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for k in 0..from.len() {
+            let mut file = from.by_index(k).unwrap();
+            let part = file.name().unwrap().into_owned();
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).unwrap();
+            if part == name {
+                data = change(std::str::from_utf8(&data).unwrap()).into_bytes();
+            }
+            to.start_file(part, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            to.write_all(&data).unwrap();
+        }
+        to.finish().unwrap().into_inner()
     }
 
     /// An OpenDocument header and footer with nothing in them, not even
     /// a paragraph, are set still: their pages print no number.
     #[test]
     fn an_empty_opendocument_header_is_set() {
-        use std::io::{Read as _, Write as _};
-        let mut from = zip::ZipArchive::new(std::io::Cursor::new(write_odt(&sample()).unwrap())).unwrap();
-        let mut to = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         // (Each one's paragraph taken out: `<style:header/>`.)
         let emptied = |xml: &str, tag: &str| {
             let (before, rest) = xml.split_once(&format!("<style:{tag}>")).expect("one there");
             let (_, after) = rest.split_once(&format!("</style:{tag}>")).expect("its end");
             format!("{before}<style:{tag}/>{after}")
         };
-        for k in 0..from.len() {
-            let mut file = from.by_index(k).unwrap();
-            let name = file.name().unwrap().into_owned();
-            let mut data = Vec::new();
-            file.read_to_end(&mut data).unwrap();
-            if name == "styles.xml" {
-                data = emptied(&emptied(std::str::from_utf8(&data).unwrap(), "header"), "footer").into_bytes();
-            }
-            to.start_file(name, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
-            to.write_all(&data).unwrap();
-        }
-        let doc = read_odt(&to.finish().unwrap().into_inner()).unwrap();
+        let odt = rezipped(&write_odt(&sample()).unwrap(), "styles.xml", |xml| emptied(&emptied(xml, "header"), "footer"));
+        let doc = read_odt(&odt).unwrap();
         assert!(doc.page_set && doc.header.iter().chain(&doc.footer).all(String::is_empty), "{:?} {:?}", doc.header, doc.footer);
+    }
+
+    /// An OpenDocument picture outside any paragraph (anchored to the
+    /// page) is kept, a paragraph of its own where it stands.
+    #[test]
+    fn an_opendocument_picture_on_the_page_is_kept() {
+        let doc = Document {
+            paragraphs: vec![Paragraph { picture: Some(printer()), ..Default::default() }, Paragraph { spans: vec![Span::default().with_text("After")], ..Default::default() }],
+            ..Default::default()
+        };
+        let odt = rezipped(&write_odt(&doc).unwrap(), "content.xml", |xml| {
+            let (before, rest) = xml.split_once("<draw:frame").expect("the picture");
+            let (frame, after) = rest.split_once("</draw:frame>").expect("its end");
+            let before = &before[..before.rfind("<text:p").expect("its paragraph")];
+            let after = after.strip_prefix("</text:p>").expect("its paragraph's end");
+            format!("{before}<draw:frame{}</draw:frame>{after}", frame.replace("as-char", "page"))
+        });
+        assert_eq!(read_odt(&odt).unwrap().paragraphs, doc.paragraphs);
+    }
+
+    /// Word's record of what a run's, a paragraph mark's or a
+    /// paragraph's formatting was before a tracked change
+    /// (`w:rPrChange`, `w:pPrChange`) is history: the text, a cell's end
+    /// and the paragraph read as they are now.
+    #[test]
+    fn word_formatting_history_is_left_out() {
+        let doc = sample();
+        let docx = rezipped(&write_docx(&doc).unwrap(), "word/document.xml", |xml| {
+            let change = "w:id=\"1\" w:author=\"A\" w:date=\"2026-12-01T00:00:00Z\"";
+            assert!(xml.contains("<w:b/></w:rPr>") && xml.contains("</w:pPr>"));
+            xml.replace("<w:b/></w:rPr>", &format!("<w:b/><w:rPrChange {change}><w:rPr><w:b w:val=\"0\"/></w:rPr></w:rPrChange></w:rPr>"))
+                .replace("</w:pPr>", &format!("<w:pPrChange {change}><w:pPr><w:pStyle w:val=\"Heading1\"/><w:jc w:val=\"right\"/></w:pPr></w:pPrChange></w:pPr>"))
+        });
+        assert_eq!(read_docx(&docx).unwrap(), doc);
     }
 }

@@ -344,7 +344,7 @@ pub fn from_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Ru
                             }
                             match &cp.picture {
                                 Some(pic) => rich_picture(&mut b, pic)?,
-                                None => rich_spans(&mut b, &cp.spans),
+                                None => rich_spans(&mut b, &cp.spans)?,
                             }
                         }
                     }
@@ -354,7 +354,7 @@ pub fn from_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Ru
                 b.start(rich_para(&p));
                 match &p.picture {
                     Some(pic) => rich_picture(&mut b, pic)?,
-                    None => rich_spans(&mut b, &p.spans),
+                    None => rich_spans(&mut b, &p.spans)?,
                 }
             }
         }
@@ -411,9 +411,13 @@ fn rich_para(p: &olo_richtext::Paragraph) -> Para {
 }
 
 /// `olo_richtext` spans as text in StyledEdit's styles (on the
-/// paragraph's own).
-fn rich_spans(b: &mut Builder, spans: &[olo_richtext::Span]) {
+/// paragraph's own), a picture among them as a picture.
+fn rich_spans(b: &mut Builder, spans: &[olo_richtext::Span]) -> std::io::Result<()> {
     for sp in spans {
+        if let Some(pic) = &sp.picture {
+            rich_picture(b, pic)?;
+            continue;
+        }
         let mut s = b.base();
         s.bold |= sp.bold;
         s.italic |= sp.italic;
@@ -435,6 +439,7 @@ fn rich_spans(b: &mut Builder, spans: &[olo_richtext::Span]) {
         }
         b.text(&sp.text, &s);
     }
+    Ok(())
 }
 
 /// The document as `olo_richtext`'s, for Word or OpenDocument: every
@@ -474,6 +479,7 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
                 font: (!s.family.is_empty() && s.family != MONOSPACE).then(|| s.family.clone()),
                 monospace: s.family == MONOSPACE,
                 link: s.link.clone(),
+                picture: None,
             })
             .collect()
     };

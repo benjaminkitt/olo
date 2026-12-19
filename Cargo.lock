@@ -9415,6 +9415,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "quick-xml 0.42.0",
+ "sha2 0.11.1",
  "zip",
 ]
 

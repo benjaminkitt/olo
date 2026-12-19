@@ -7,8 +7,12 @@
 //! out. Written as Word and LibreOffice read it: a style sheet and a
 //! list table, and each paragraph's formatting spelled out, since an RTF
 //! reader takes a paragraph's look from its own words, not its style.
+//! A file this writes carries a mark right after its first line: the
+//! digest of its other bytes ([`check_mark`]).
 
 use std::{collections::HashMap, fmt::Write as _};
+
+use sha2::{Digest as _, Sha256};
 
 use crate::{Align, Document, Kind, List, Paragraph, Picture, Span, Tab, TabAlign, Table, xml::is_mono};
 
@@ -24,6 +28,22 @@ const LINK_BLUE: [u8; 3] = [0x05, 0x63, 0xC1];
 /// RTF's `\levelnfc` for a bullet, and for no number at all.
 const NFC_BULLET: i32 = 23;
 const NFC_NONE: i32 = 255;
+
+/// What every file the writer makes begins with; the mark is the very
+/// next thing.
+const HEADER: &str = "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n";
+/// The mark: an ignorable group of fixed length, its version, then the
+/// digest in 64 lowercase hex digits, then its line's end.
+const MARK_START: &str = "{\\*\\olomark";
+const MARK_VERSION: &str = "1";
+const MARK_END: &str = "}\n";
+const MARK_LEN: usize = MARK_START.len() + MARK_VERSION.len() + 1 + 64 + MARK_END.len();
+/// What the digest begins with: its purpose and the mark's version.
+const MARK_TAG: &[u8] = b"olo-richtext rtf mark 1\0";
+/// The largest file [`check_mark`] looks at.
+pub const MARK_LIMIT: usize = 256 << 20;
+/// How many bytes the check reads between asking whether to stop.
+const STOP_EVERY: usize = 1 << 20;
 
 /// The style sheet: each kind's style number is its place here.
 const KINDS: [(Kind, &str); 7] =
@@ -178,10 +198,11 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
         }
         match &p.table {
             Some(table) => write_table(&mut body, table, numbered_lists, &mut counts, &mut t),
-            None => paragraph(&mut body, p, numbered_lists, &mut counts, &mut t, None),
+            None => paragraph(&mut body, p, numbered_lists, &mut counts, &mut t, Place::Flow),
         }
     }
-    let mut out = String::from("{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl");
+    // The mark's digest is filled in last, over everything else.
+    let mut out = format!("{HEADER}{MARK_START}{MARK_VERSION} {:064}{MARK_END}{{\\fonttbl", 0);
     for (i, f) in t.fonts.iter().enumerate() {
         let family = if i == 1 || is_mono(f) { "\\fmodern" } else { "\\fnil" };
         let _ = write!(out, "{{\\f{i}{family}\\fcharset0 {};}}", text(f));
@@ -233,7 +254,33 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
     }
     out.push_str(&body);
     out.push_str("}\n");
-    Ok(out.into_bytes())
+    let mut bytes = out.into_bytes();
+    let hex_at = HEADER.len() + MARK_START.len() + MARK_VERSION.len() + 1;
+    let digest = mark_digest(&bytes, &|| false).expect("never stopped");
+    bytes[hex_at..hex_at + 64].copy_from_slice(&digest);
+    Ok(bytes)
+}
+
+/// The mark's digest of a file the writer made, in lowercase hex:
+/// SHA-256 over its tag, every byte before the mark and every byte after
+/// it. `Err` when `stop` says to.
+fn mark_digest(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<[u8; 64], Unmarked> {
+    let mut hash = Sha256::new();
+    hash.update(MARK_TAG);
+    for part in [&bytes[..HEADER.len()], &bytes[HEADER.len() + MARK_LEN..]] {
+        for chunk in part.chunks(STOP_EVERY) {
+            if stop() {
+                return Err(Unmarked::Stopped);
+            }
+            hash.update(chunk);
+        }
+    }
+    let mut hex = [0u8; 64];
+    for (k, b) in hash.finalize().iter().enumerate() {
+        hex[2 * k] = b"0123456789abcdef"[(b >> 4) as usize];
+        hex[2 * k + 1] = b"0123456789abcdef"[(b & 15) as usize];
+    }
+    Ok(hex)
 }
 
 /// Points in twentieths (twips).
@@ -255,25 +302,39 @@ fn write_table(out: &mut String, table: &Table, numbered_list: u32, counts: &mut
             let _ = write!(out, "\\clbrdrt\\brdrs\\brdrw10\\clbrdrl\\brdrs\\brdrw10\\clbrdrb\\brdrs\\brdrw10\\clbrdrr\\brdrs\\brdrw10\\cellx{edge}");
         }
         out.push('\n');
+        let plain = Span::default();
         for c in 0..edges.len() {
+            let end = table.ends.get(r).and_then(|ends| ends.get(c)).unwrap_or(&plain);
             match row.get(c).filter(|cell| !cell.is_empty()) {
                 Some(cell) => {
                     for (k, p) in cell.iter().enumerate() {
-                        paragraph(out, p, numbered_list, counts, t, Some(k + 1 == cell.len()));
+                        paragraph(out, p, numbered_list, counts, t, if k + 1 == cell.len() { Place::EndsCell(end) } else { Place::InCell });
                     }
                 }
-                None => out.push_str("\\pard\\plain\\intbl\\cell\n"),
+                None => {
+                    out.push_str("\\pard\\plain\\intbl");
+                    cell_end(out, end, Kind::Body, t);
+                }
             }
         }
         out.push_str("\\row\n");
     }
 }
 
-/// A paragraph, ended by `\par`; in a table (`cell`: whether it is its
-/// cell's last), the last of its cell's ends the cell instead.
-fn paragraph(out: &mut String, p: &Paragraph, numbered_list: u32, counts: &mut [u32; 9], t: &mut Tables, cell: Option<bool>) {
+/// Where a paragraph is: in the flow, in a table's cell, or the last of
+/// its cell, which ends the cell (in that end's formatting).
+#[derive(Clone, Copy)]
+enum Place<'a> {
+    Flow,
+    InCell,
+    EndsCell(&'a Span),
+}
+
+/// A paragraph, ended by `\par`; the last of a cell's ends the cell
+/// instead.
+fn paragraph(out: &mut String, p: &Paragraph, numbered_list: u32, counts: &mut [u32; 9], t: &mut Tables, place: Place) {
     let style = KINDS.iter().position(|(k, _)| *k == p.kind).unwrap_or(0);
-    let _ = write!(out, "\\pard\\plain{}\\s{style}{}", if cell.is_some() { "\\intbl" } else { "" }, para_look(p.kind));
+    let _ = write!(out, "\\pard\\plain{}\\s{style}{}", if matches!(place, Place::Flow) { "" } else { "\\intbl" }, para_look(p.kind));
     let mut marker = None;
     match p.list {
         Some(l) => {
@@ -332,18 +393,41 @@ fn paragraph(out: &mut String, p: &Paragraph, numbered_list: u32, counts: &mut [
                 // (A quotation mark would end the field's argument.)
                 let _ = write!(out, "{{\\field{{\\*\\fldinst{{HYPERLINK \"{}\"}}}}{{\\fldrslt", text(&url.replace('"', "%22")));
                 while i < p.spans.len() && p.spans[i].link.as_ref() == Some(url) {
-                    run(out, &p.spans[i], true, t);
+                    run(out, &p.spans[i], true, p.kind, t);
                     i += 1;
                 }
                 out.push_str("}}");
             }
             None => {
-                run(out, &p.spans[i], false, t);
+                run(out, &p.spans[i], false, p.kind, t);
                 i += 1;
             }
         }
     }
-    out.push_str(if cell == Some(true) { "\\cell\n" } else { "\\par\n" });
+    match place {
+        Place::EndsCell(end) => cell_end(out, end, p.kind, t),
+        _ => out.push_str("\\par\n"),
+    }
+}
+
+/// Whether a cell's end or a picture, in a paragraph of `kind`, is
+/// written with formatting of its own: in a group that starts again from
+/// `\plain`, so every reader gives it that formatting and this one reads
+/// it back exactly. It is when it has any, or in code, whose look a
+/// reader would take as its own; else it is in the kind's look, which
+/// the reader takes off.
+fn own_look(s: &Span, kind: Kind) -> bool {
+    !s.plain() || look(kind).mono
+}
+
+/// A cell's end, in its last paragraph's kind: `\cell`, in the kind's
+/// look or one of its own ([`own_look`]).
+fn cell_end(out: &mut String, end: &Span, kind: Kind, t: &mut Tables) {
+    if own_look(end, kind) {
+        let _ = writeln!(out, "{{\\plain{} \\cell}}", words(end, false, t));
+    } else {
+        out.push_str("\\cell\n");
+    }
 }
 
 /// A PNG or JPEG as `\\pict`, its bytes in hex, as big as it is on the
@@ -369,7 +453,30 @@ fn picture(out: &mut String, pic: &Picture) {
     out.push_str("}}");
 }
 
-fn run(out: &mut String, s: &Span, link: bool, t: &mut Tables) {
+/// A span: its formatting's words in a group, then its text or its
+/// picture. A picture's formatting is its own ([`own_look`]), and a link's
+/// look is its text's, not a picture's.
+fn run(out: &mut String, s: &Span, link: bool, kind: Kind, t: &mut Tables) {
+    let own = s.picture.is_some() && own_look(s, kind);
+    let words = words(s, link && s.picture.is_none(), t);
+    out.push('{');
+    if own {
+        out.push_str("\\plain");
+    }
+    if own || !words.is_empty() {
+        out.push_str(&words);
+        out.push(' ');
+    }
+    match &s.picture {
+        Some(pic) => picture(out, pic),
+        None => out.push_str(&text(&s.text)),
+    }
+    out.push('}');
+}
+
+/// A span's formatting as words (a link's look added), after the
+/// paragraph's `\plain` and its kind's look.
+fn words(s: &Span, link: bool, t: &mut Tables) -> String {
     let mut words = String::new();
     if let Some(f) = &s.font {
         let _ = write!(words, "\\f{}", t.font(f));
@@ -394,13 +501,7 @@ fn run(out: &mut String, s: &Span, link: bool, t: &mut Tables) {
     if let Some(c) = s.color.or(link.then_some(LINK_BLUE)) {
         let _ = write!(words, "\\cf{}", t.color(c));
     }
-    out.push('{');
-    if !words.is_empty() {
-        out.push_str(&words);
-        out.push(' ');
-    }
-    out.push_str(&text(&s.text));
-    out.push('}');
+    words
 }
 
 // ---- reading ----
@@ -463,6 +564,15 @@ struct State {
     /// Tab stops so far, and how the next lines text up.
     tabs: Vec<Tab>,
     tab_align: TabAlign,
+    /// The character formatting is a cell end's or a picture's own (a
+    /// `\plain` in a group opened inside the paragraph), and whether a
+    /// size and a font were set since.
+    own: bool,
+    size_set: bool,
+    font_set: bool,
+    /// How deep in groups the paragraph's `\pard` was (none yet: any
+    /// depth is less). It ends with the group it was in.
+    pard_depth: usize,
 }
 
 impl State {
@@ -491,12 +601,17 @@ impl State {
             right: 0,
             tabs: Vec::new(),
             tab_align: TabAlign::Left,
+            own: false,
+            size_set: false,
+            font_set: false,
+            pard_depth: usize::MAX,
         }
     }
 
-    fn plain(&mut self, deff: i32) {
+    fn plain(&mut self, deff: i32, own: bool) {
         (self.bold, self.italic, self.underline, self.strike, self.hidden) = (false, false, false, false, false);
         (self.size, self.font, self.color) = (24, deff, 0);
+        (self.own, self.size_set, self.font_set) = (own, false, false);
     }
 
     fn pard(&mut self) {
@@ -570,16 +685,19 @@ struct Reader {
     ignorable: bool,
     spans: Vec<Span>,
     paragraphs: Vec<Paragraph>,
-    /// The table being read, its row, and the row's cell.
+    /// The table being read, its row, the row's cell, and the row's
+    /// cells' ends.
     table: Option<Table>,
     row: Vec<Vec<Paragraph>>,
     cell: Vec<Paragraph>,
+    row_ends: Vec<Span>,
     /// The page's header's and footer's text (`Dest::Page`).
     margins: [Option<String>; 2],
-    /// The picture being read (`Dest::Pict`), and whether the paragraph
-    /// ended by a `\\par` was one already pushed.
+    /// The picture being read (`Dest::Pict`).
     pict: Option<Pict>,
-    pictured: bool,
+    /// The spans of the paragraph whose formatting is their own (pictures
+    /// written with it, [`own_look`]), by place: no look comes off them.
+    own_spans: Vec<usize>,
     /// The picture property being read: its name and value.
     prop: (String, String),
     /// The row being defined repeats at the top of each page.
@@ -633,9 +751,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         table: None,
         row: Vec::new(),
         cell: Vec::new(),
+        row_ends: Vec::new(),
         margins: [None, None],
         pict: None,
-        pictured: false,
+        own_spans: Vec::new(),
         prop: (String::new(), String::new()),
         row_header: false,
         row_edges: Vec::new(),
@@ -665,22 +784,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
             b'\\' => {
                 let Some(&c) = bytes.get(i) else { break };
                 if c.is_ascii_alphabetic() {
-                    let start = i;
-                    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-                        i += 1;
-                    }
-                    let word = std::str::from_utf8(&bytes[start..i]).unwrap_or("");
-                    let num_start = i;
-                    if i < bytes.len() && bytes[i] == b'-' {
-                        i += 1;
-                    }
-                    while i < bytes.len() && bytes[i].is_ascii_digit() {
-                        i += 1;
-                    }
-                    let param = std::str::from_utf8(&bytes[num_start..i]).ok().and_then(|s| s.parse::<i64>().ok()).map(|v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
-                    if i < bytes.len() && bytes[i] == b' ' {
-                        i += 1;
-                    }
+                    let Some((word, param, next)) = control_word(bytes, i, |_| true) else { break };
+                    i = next;
+                    let word = std::str::from_utf8(word).unwrap_or("");
                     if word == "bin" {
                         // Binary data: its bytes, unread.
                         r.flush();
@@ -756,6 +862,150 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     }
     doc.tidy();
     Ok(doc)
+}
+
+/// The control word whose letters begin at `i`: its word, its number
+/// (as `i64` parses it, none when it overflows, then held to `i32`), and
+/// where what follows it begins (past the space that ends it). `go_on` is
+/// asked at each of its bytes, and `None` comes back when it says no.
+fn control_word(bytes: &[u8], mut i: usize, mut go_on: impl FnMut(usize) -> bool) -> Option<(&[u8], Option<i32>, usize)> {
+    let start = i;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        if !go_on(i) {
+            return None;
+        }
+        i += 1;
+    }
+    let word = &bytes[start..i];
+    let negative = i < bytes.len() && bytes[i] == b'-';
+    if negative {
+        i += 1;
+    }
+    let (mut value, mut digits) = (Some(0i64), false);
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        if !go_on(i) {
+            return None;
+        }
+        let d = i64::from(bytes[i] - b'0');
+        value = value.and_then(|v| v.checked_mul(10)).and_then(|v| if negative { v.checked_sub(d) } else { v.checked_add(d) });
+        digits = true;
+        i += 1;
+    }
+    let param = value.filter(|_| digits).map(|v| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32);
+    if i < bytes.len() && bytes[i] == b' ' {
+        i += 1;
+    }
+    Some((word, param, i))
+}
+
+/// Why a file's mark doesn't stand: [`check_mark`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unmarked {
+    /// No mark where the writer puts it: another program's file, or one
+    /// written before there was a mark.
+    Absent,
+    /// A mark of a version this build doesn't know.
+    Version(u32),
+    /// The mark is not as the writer writes it, or the bytes around it
+    /// are not the ones it was made over.
+    Changed,
+    /// The mark's control word in another place.
+    Elsewhere,
+    /// A second mark.
+    Twice,
+    /// Larger than the check reads ([`MARK_LIMIT`]).
+    TooLarge,
+    /// Stopped (`stop`) before the check finished.
+    Stopped,
+}
+
+/// Whether `bytes` carry a mark of a version this build knows, in the
+/// one place the writer puts it, after exactly the first line it
+/// writes, with the mark's control word nowhere else, and are the bytes
+/// the mark's digest was made over. It says nothing of who wrote the
+/// file: anyone can make a digest. `stop` is asked before each mebibyte
+/// read, and the check ends with [`Unmarked::Stopped`] when it says to.
+pub fn check_mark(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<(), Unmarked> {
+    if bytes.len() > MARK_LIMIT {
+        return Err(Unmarked::TooLarge);
+    }
+    let at = HEADER.len();
+    let here = bytes.get(at..).is_some_and(|b| b.starts_with(MARK_START.as_bytes()));
+    if here {
+        // Its version: a later one's mark is read by its own rules. (A
+        // `u32` has ten digits at most, so eleven are enough to look at.)
+        let rest = &bytes[at + MARK_START.len()..];
+        let digits = &rest[..rest.iter().take(11).take_while(|b| b.is_ascii_digit()).count()];
+        if digits != MARK_VERSION.as_bytes() {
+            let version = std::str::from_utf8(digits).ok().and_then(|d| d.parse::<u32>().ok()).filter(|v| v.to_string().as_bytes() == digits);
+            return Err(version.map_or(Unmarked::Changed, Unmarked::Version));
+        }
+        // After exactly the writer's first line (the mark's word in its
+        // place is a second mark).
+        if bytes[..at] != *HEADER.as_bytes() {
+            return Err(if mark_word(&bytes[..at], stop)? { Unmarked::Twice } else { Unmarked::Changed });
+        }
+        // Then one space, 64 lowercase hex digits and the line's end,
+        // exactly.
+        let shape = rest
+            .get(digits.len()..digits.len() + 1 + 64 + MARK_END.len())
+            .is_some_and(|m| m[0] == b' ' && m[1..65].iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && m[65..] == *MARK_END.as_bytes());
+        if !shape {
+            return Err(Unmarked::Changed);
+        }
+    }
+    if mark_word(&bytes[if here { at + MARK_LEN } else { 0 }..], stop)? {
+        return Err(if here { Unmarked::Twice } else { Unmarked::Elsewhere });
+    }
+    if !here {
+        return Err(Unmarked::Absent);
+    }
+    let hex_at = at + MARK_START.len() + MARK_VERSION.len() + 1;
+    if mark_digest(bytes, stop)? != bytes[hex_at..hex_at + 64] {
+        return Err(Unmarked::Changed);
+    }
+    Ok(())
+}
+
+/// Whether the mark's control word is in `bytes`, read as the reader
+/// reads them: `\\`, `\{` and `\}` are characters, `\'hh` a byte, and
+/// `\binN`'s N bytes data.
+fn mark_word(bytes: &[u8], stop: &dyn Fn() -> bool) -> Result<bool, Unmarked> {
+    let word = MARK_START.trim_start_matches("{\\*\\").as_bytes();
+    // (Asked at the first byte read and at the first of each mebibyte
+    // after, inside a word or its number too.)
+    let mut next = 0;
+    let mut go_on = |i: usize| {
+        if i < next {
+            return true;
+        }
+        next = (i / STOP_EVERY + 1) * STOP_EVERY;
+        !stop()
+    };
+    let mut i = 0;
+    while i < bytes.len() {
+        if !go_on(i) {
+            return Err(Unmarked::Stopped);
+        }
+        let b = bytes[i];
+        i += 1;
+        if b != b'\\' {
+            continue;
+        }
+        match bytes.get(i) {
+            Some(c) if c.is_ascii_alphabetic() => {
+                let (w, param, after) = control_word(bytes, i, &mut go_on).ok_or(Unmarked::Stopped)?;
+                if w == word {
+                    return Ok(true);
+                }
+                i = if w == b"bin" { after.saturating_add(param.unwrap_or(0).max(0) as usize) } else { after };
+            }
+            Some(b'\'') => i += 3,
+            Some(_) => i += 1,
+            None => {}
+        }
+    }
+    Ok(false)
 }
 
 impl Reader {
@@ -857,29 +1107,41 @@ impl Reader {
         if self.st.hidden {
             return;
         }
-        self.pictured = false;
         let st = &self.st;
-        let (font, monospace) = match self.fonts.get(&st.font) {
-            Some((name, _)) if st.font != self.deff => {
-                if is_mono(name) {
-                    (None, true)
-                } else {
-                    (Some(name.as_str()), false)
-                }
-            }
-            _ => (None, false),
-        };
-        let color = self.colors.get(st.color).copied().flatten();
-        let size = Some(st.size as f32 / 2.0);
+        let (font, monospace, color, size) = formatting(st, &self.fonts, self.deff, &self.colors);
         if let Some(last) = self.spans.last_mut()
+            && last.picture.is_none()
             && (last.bold, last.italic, last.underline, last.strike, last.size, last.color, last.font.as_deref(), last.monospace, last.link.as_ref())
                 == (st.bold, st.italic, st.underline, st.strike, size, color, font, monospace, st.link.as_ref())
         {
             last.text.push(c);
             return;
         }
-        self.spans.push(Span {
-            text: c.to_string(),
+        let span = Span { text: c.to_string(), ..self.styled() };
+        self.spans.push(span);
+    }
+
+    /// A span's formatting as its own, after a `\plain` in its group: a
+    /// size only as set, and a font only as set (the document's too; a
+    /// monospaced one's name as `monospace`, as text's is).
+    fn own_formatting(&self, mut s: Span) -> Span {
+        if !self.st.size_set {
+            s.size = None;
+        }
+        if self.st.font_set
+            && let Some((name, _)) = self.fonts.get(&self.st.font)
+        {
+            (s.font, s.monospace) = if is_mono(name) { (None, true) } else { (Some(name.clone()), false) };
+        }
+        s
+    }
+
+    /// The character formatting that holds, as a span with no text.
+    fn styled(&self) -> Span {
+        let st = &self.st;
+        let (font, monospace, color, size) = formatting(st, &self.fonts, self.deff, &self.colors);
+        Span {
+            text: String::new(),
             bold: st.bold,
             italic: st.italic,
             underline: st.underline,
@@ -889,7 +1151,8 @@ impl Reader {
             font: font.map(str::to_owned),
             monospace,
             link: st.link.clone(),
-        });
+            picture: None,
+        }
     }
 
     /// A destination's group closed.
@@ -935,9 +1198,10 @@ impl Reader {
             }
             Dest::Numbering => self.st.numbering = self.numbering_now.take(),
             Dest::Pict => {
-                // A PNG or JPEG: a paragraph of its own, as big as it
-                // wants to be (else its pixels at 96 per inch), placed as
-                // the paragraph it's in is.
+                // A PNG or JPEG: in the text where it is, in the
+                // formatting that holds there, as big as it wants to be
+                // (else its pixels at 96 per inch). Alone in its
+                // paragraph, it is placed as the paragraph is.
                 let Some(p) = self.pict.take() else { return };
                 let Some(_) = p.kind.filter(|_| !p.data.is_empty()) else { return };
                 let size = |goal: i32, px: i32, scale: i32| {
@@ -945,19 +1209,13 @@ impl Reader {
                     pt * if scale > 0 { scale as f32 / 100.0 } else { 1.0 }
                 };
                 let picture = Picture { width: size(p.goal.0, p.px.0, p.scale.0), height: size(p.goal.1, p.px.1, p.scale.1), data: p.data, alt: p.alt };
-                if !self.spans.is_empty() {
-                    let align = self.st.align;
-                    self.end_paragraph();
-                    self.st.align = align;
-                }
-                let para = Paragraph { picture: Some(picture), align: self.st.align, ..Paragraph::default() };
-                if self.st.intbl {
-                    self.cell.push(para);
+                let span = Span { picture: Some(picture), ..self.styled() };
+                if self.st.own {
+                    self.own_spans.push(self.spans.len());
+                    self.spans.push(self.own_formatting(span));
                 } else {
-                    self.end_table();
-                    self.paragraphs.push(para);
+                    self.spans.push(span);
                 }
-                self.pictured = true;
             }
             _ => {}
         }
@@ -1154,18 +1412,24 @@ impl Reader {
                 }
             }
             // Characters.
-            "plain" => st.plain(self.deff),
+            "plain" => {
+                let own = self.stack.len() > st.pard_depth;
+                st.plain(self.deff, own);
+            }
             "b" => st.bold = on,
             "i" => st.italic = on,
             "ul" | "uld" | "uldb" | "ulw" | "ulth" | "uldash" | "uldashd" | "uldashdd" | "ulwave" | "ulhwave" | "ululdbwave" | "ulthd" | "ulthdash" => st.underline = on,
             "ulnone" => st.underline = false,
             "strike" | "striked" => st.strike = on,
             "v" | "deleted" => st.hidden = on,
-            "fs" => st.size = if param.is_some() { n.clamp(2, 3276) } else { 24 },
-            "f" => st.font = n,
+            "fs" => (st.size, st.size_set) = (if param.is_some() { n.clamp(2, 3276) } else { 24 }, true),
+            "f" => (st.font, st.font_set) = (n, true),
             "cf" => st.color = n.max(0) as usize,
             // Paragraphs.
-            "pard" => st.pard(),
+            "pard" => {
+                st.pard();
+                st.pard_depth = self.stack.len();
+            }
             "s" => st.style = n,
             "ql" => st.align = Align::Left,
             "qc" => st.align = Align::Center,
@@ -1188,27 +1452,35 @@ impl Reader {
             "outlinelevel" => st.outline = Some(n),
             "intbl" => st.intbl = true,
             "itap" => st.intbl = n > 0,
-            // (The picture's own paragraph ended already.)
-            "par" if self.pictured && self.spans.is_empty() => self.pictured = false,
             "par" => self.end_paragraph(),
             "line" => self.text('\n'),
             // (A table in a cell: its cells a tab apart.)
             "tab" | "nestcell" => self.text('\t'),
             "trowd" => {
+                // (What came before the table and no `\par` ended is a
+                // paragraph of its own still, a picture alone, say.)
+                if !self.st.intbl && !self.spans.is_empty() {
+                    self.end_paragraph();
+                }
                 self.row_header = false;
                 self.row_edges.clear();
             }
             "cellx" => self.row_edges.push(n),
             "trhdr" => self.row_header = true,
             "cell" => {
-                // (A picture ending the cell ended its own paragraph
-                // already, as before a `\par`.)
-                if !(self.pictured && self.spans.is_empty()) {
-                    let p = self.take_paragraph();
-                    self.cell.push(p);
+                // Its end: the formatting that holds at `\cell`. One of its
+                // own (`{\plain … \cell}`) is that exactly, a size and a
+                // font only as set; else its last paragraph's look comes
+                // off, as its text's does.
+                let own = self.st.own;
+                let mut end = if own { self.own_formatting(self.styled()) } else { self.styled() };
+                let p = self.take_paragraph();
+                if !own {
+                    unlook(&mut end, &look(p.kind));
                 }
-                self.pictured = false;
+                self.cell.push(p);
                 self.row.push(std::mem::take(&mut self.cell));
+                self.row_ends.push(end);
             }
             "row" => self.end_row(),
             "emdash" => self.text('\u{2014}'),
@@ -1244,6 +1516,7 @@ impl Reader {
             self.row.push(std::mem::take(&mut self.cell));
         }
         let row = std::mem::take(&mut self.row);
+        let ends = std::mem::take(&mut self.row_ends);
         let table = self.table.get_or_insert_with(Table::default);
         if table.rows.is_empty() {
             table.header = self.row_header;
@@ -1252,6 +1525,7 @@ impl Reader {
             table.widths = self.row_edges.iter().map(|&e| std::mem::replace(&mut last, e).abs_diff(e) as f32).collect();
         }
         table.rows.push(row);
+        table.ends.push(ends);
     }
 
     fn end_table(&mut self) {
@@ -1297,28 +1571,54 @@ impl Reader {
         tabs.sort_by(|a, b| a.x.total_cmp(&b.x));
         let lk = look(kind);
         let mut spans = std::mem::take(&mut self.spans);
-        for s in &mut spans {
-            if lk.bold {
-                s.bold = false;
-            }
-            if lk.italic {
-                s.italic = false;
-            }
-            if s.size == Some(lk.size) {
-                s.size = None;
-            }
-            if lk.mono {
-                s.monospace = true;
-            }
-            if s.link.is_some() {
-                s.underline = false;
-                if matches!(s.color, Some(LINK_BLUE) | Some([0, 0, 0xff])) {
-                    s.color = None;
-                }
+        // (The places of spans of their own come in order: one pass.)
+        let mut own = std::mem::take(&mut self.own_spans).into_iter().peekable();
+        for (k, s) in spans.iter_mut().enumerate() {
+            if own.next_if_eq(&k).is_none() {
+                unlook(s, &lk);
             }
         }
         Paragraph { kind, list, indent, align: st.align, spans, table: None, left, first, right, tabs, picture: None }
     }
+}
+
+/// A span with what its paragraph's kind looks like taken off, and a
+/// link's look from its text: the formatting of its own.
+fn unlook(s: &mut Span, lk: &Look) {
+    if lk.bold {
+        s.bold = false;
+    }
+    if lk.italic {
+        s.italic = false;
+    }
+    if s.size == Some(lk.size) {
+        s.size = None;
+    }
+    if lk.mono {
+        s.monospace = true;
+    }
+    if s.link.is_some() && s.picture.is_none() {
+        s.underline = false;
+        if matches!(s.color, Some(LINK_BLUE) | Some([0, 0, 0xff])) {
+            s.color = None;
+        }
+    }
+}
+
+/// The character formatting that holds, as a span has it: its font (a
+/// monospaced one as `monospace`), colour and size.
+fn formatting<'a>(st: &State, fonts: &'a HashMap<i32, (String, Option<u16>)>, deff: i32, colors: &[Option<[u8; 3]>]) -> (Option<&'a str>, bool, Option<[u8; 3]>, Option<f32>) {
+    let (font, monospace) = match fonts.get(&st.font) {
+        Some((name, _)) if st.font != deff => {
+            if is_mono(name) {
+                (None, true)
+            } else {
+                (Some(name.as_str()), false)
+            }
+        }
+        _ => (None, false),
+    };
+    (font, monospace, colors.get(st.color).copied().flatten(), Some(st.size as f32 / 2.0))
 }
 
 #[cfg(test)]
@@ -1354,10 +1654,111 @@ mod tests {
         // A table whose last cell ends in a picture, then an empty
         // paragraph and another table: two tables still, the picture once.
         let p = |text: &str| Paragraph { spans: vec![Span::default().with_text(text)], ..Paragraph::default() };
-        let table = |widths: Vec<f32>, rows| Paragraph { table: Some(Table { header: false, widths, rows }), ..Paragraph::default() };
+        let table = |widths: Vec<f32>, rows| Paragraph { table: Some(Table { widths, rows, ..Table::default() }), ..Paragraph::default() };
         let pictured = Paragraph { picture: Some(crate::tests::printer()), ..Paragraph::default() };
         doc.paragraphs = vec![table(vec![0.75, 0.25], vec![vec![vec![p("Logo")], vec![p("Sam"), pictured]]]), Paragraph::default(), table(vec![0.5, 0.5], vec![vec![vec![p("Kim")], vec![p("Zoe")]]])];
         assert_eq!(read(&write(&doc).unwrap()).unwrap(), doc);
+    }
+
+    /// The mark: a file the writer made passes; one changed anywhere, its
+    /// mark not exactly as written, of a later version, in another place
+    /// or twice, too large to check, or checked when asked to stop,
+    /// doesn't; nor another program's file.
+    #[test]
+    fn the_mark() {
+        let never = || false;
+        let written = String::from_utf8(write(&crate::tests::sample()).unwrap()).unwrap();
+        assert_eq!(check_mark(written.as_bytes(), &never), Ok(()));
+        let mark = &written[HEADER.len()..HEADER.len() + MARK_LEN];
+        let hex = &mark[MARK_START.len() + 2..MARK_START.len() + 66];
+        let edited = |from: &str, to: &str| {
+            assert!(written.contains(from), "{from}");
+            written.replacen(from, to, 1).into_bytes()
+        };
+        // (A file whose mark's digest is made again, over what it has.)
+        let remarked = |mut bytes: Vec<u8>| {
+            let at = HEADER.len() + MARK_START.len() + 2;
+            let digest = mark_digest(&bytes, &never).unwrap();
+            bytes[at..at + 64].copy_from_slice(&digest);
+            bytes
+        };
+        let check = |bytes: &[u8]| check_mark(bytes, &never);
+        // Changed after the mark, and in the line before it.
+        assert_eq!(check(&edited("A Title", "A Titld")), Err(Unmarked::Changed));
+        assert_eq!(check(&edited("\\uc1", "\\uc2")), Err(Unmarked::Changed));
+        assert_eq!(check(&remarked(edited("\\uc1", "\\uc2"))), Err(Unmarked::Changed));
+        // The mark's word in the first line too: a second mark.
+        assert_eq!(check(&remarked(edited("\\ansicpg1252", "\\olomark1234"))), Err(Unmarked::Twice));
+        // The mark itself: its digits in capitals, one short or one over,
+        // a space more, another line end.
+        assert!(hex.bytes().any(|b| b.is_ascii_alphabetic()));
+        assert_eq!(check(&edited(hex, &hex.to_ascii_uppercase())), Err(Unmarked::Changed));
+        assert_eq!(check(&edited(hex, &hex[1..])), Err(Unmarked::Changed));
+        assert_eq!(check(&edited(hex, &format!("{hex}0"))), Err(Unmarked::Changed));
+        assert_eq!(check(&edited(hex, &format!(" {hex}"))), Err(Unmarked::Changed));
+        assert_eq!(check(&edited(&format!("{hex}}}\n"), &format!("{hex}}}\r\n"))), Err(Unmarked::Changed));
+        for version in ["01 ", " ", "-1 ", "4294967296 ", "99999999999 "] {
+            assert_eq!(check(&edited("olomark1 ", &format!("olomark{version}"))), Err(Unmarked::Changed), "{version}");
+        }
+        // Another version's: not this build's to judge, whatever follows.
+        assert_eq!(check(&edited("olomark1 ", "olomark2 ")), Err(Unmarked::Version(2)));
+        assert_eq!(check(&edited("olomark1 ", "olomark0 ")), Err(Unmarked::Version(0)));
+        assert_eq!(check(&edited("olomark1 ", "olomark2x")), Err(Unmarked::Version(2)));
+        // In another place: after the font table, and before the end.
+        let moved = written.replacen(mark, "", 1);
+        assert_eq!(check(moved.replacen("{\\colortbl", &format!("{mark}{{\\colortbl"), 1).as_bytes()), Err(Unmarked::Elsewhere));
+        assert_eq!(check(format!("{}{mark}}}\n", moved.strip_suffix("}\n").unwrap()).as_bytes()), Err(Unmarked::Elsewhere));
+        // A second mark, the first's digest right.
+        let twice = format!("{}{mark}}}\n", written.strip_suffix("}\n").unwrap()).into_bytes();
+        assert_eq!(check(&remarked(twice)), Err(Unmarked::Twice));
+        // Read as the reader reads: a binary's bytes and the two after
+        // `\'` are no word, and a word right after either is one.
+        let with = |group: &str| check(&remarked(format!("{}{group}}}\n", written.strip_suffix("}\n").unwrap()).into_bytes()));
+        assert_eq!(with("{\\*\\x\\bin8 \\olomark}"), Ok(()));
+        assert_eq!(with("{\\*\\x\\bin3 abc\\olomark}"), Err(Unmarked::Twice));
+        assert_eq!(with("{\\*\\x\\'4\\olomark}"), Ok(()));
+        assert_eq!(with("{\\*\\x\\'41\\olomark}"), Err(Unmarked::Twice));
+        // Another program's file, and one too large to look at.
+        assert_eq!(check(b"{\\rtf1\\ansi Hello\\par}"), Err(Unmarked::Absent));
+        assert_eq!(check(&vec![0; MARK_LIMIT + 1]), Err(Unmarked::TooLarge));
+        // Asked to stop, and asked again inside a word or a number
+        // longer than a mebibyte.
+        assert_eq!(check_mark(written.as_bytes(), &|| true), Err(Unmarked::Stopped));
+        let asked = std::cell::Cell::new(0);
+        let second = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 1
+        };
+        for &run in b"a7" {
+            let mut long = b"{\\rtf1\\ansi \\x".to_vec();
+            long.resize(long.len() + (3 << 20), run);
+            asked.set(0);
+            assert_eq!(check_mark(&long, &second), Err(Unmarked::Stopped), "{}", run as char);
+        }
+        // The mark's words as the document's text are text.
+        let doc = Document { paragraphs: vec![Paragraph { spans: vec![Span::default().with_text(format!("\\olomark1 and {mark}"))], ..Default::default() }], ..Default::default() };
+        assert_eq!(check(&write(&doc).unwrap()), Ok(()));
+    }
+
+    /// A cell's end in `{\plain … \cell}` is its own formatting: a
+    /// `\pard` in a group before it ends with that group, and a
+    /// monospaced font's name reads as `monospace`, as text's does.
+    #[test]
+    fn ends_of_their_own() {
+        let doc =
+            read(br"{\rtf1\deff0{\fonttbl{\f0 Times New Roman;}{\f1 Consolas;}}\trowd\cellx1000\cellx2000\pard\intbl A{\pard\intbl B}{\plain\fs24 \cell}\pard\intbl C{\plain\f1 \cell}\row}").unwrap();
+        let t = doc.paragraphs[0].table.as_ref().expect("the table");
+        assert_eq!(t.ends, [[Span { size: Some(12.0), ..Span::default() }, Span { monospace: true, ..Span::default() }]]);
+    }
+
+    /// A file this build wrote (the sample), kept: every later build
+    /// takes it as unchanged and reads it as the document it was. (When
+    /// the sample grows, compare this file with the sample as it was.)
+    #[test]
+    fn a_kept_file_passes() {
+        let kept = include_bytes!("../testdata/rtf-mark-1.rtf");
+        assert_eq!(check_mark(kept, &|| false), Ok(()));
+        assert_eq!(read(kept).unwrap(), crate::tests::sample());
     }
 
     #[test]

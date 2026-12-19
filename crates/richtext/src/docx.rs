@@ -76,7 +76,7 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
         }
         match &p.table {
             Some(t) => table(&mut body, t, &mut refs, numbered_lists),
-            None => paragraph(&mut body, p, &mut refs, numbered_lists),
+            None => paragraph(&mut body, p, &mut refs, numbered_lists, None),
         }
     }
     // (Word wants a paragraph last, after a table.)
@@ -173,11 +173,9 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
     Ok(z.finish().map_err(|e| e.to_string())?.into_inner())
 }
 
-fn paragraph<'a>(out: &mut String, p: &'a Paragraph, refs: &mut Refs<'a>, numbered_list: u32) {
-    if let Some(pic) = &p.picture {
-        return picture(out, pic, p.align, refs);
-    }
-    let links = &mut refs.links;
+/// A paragraph; the last of a table's cell carries the cell's end
+/// (`end`) as its mark's formatting.
+fn paragraph<'a>(out: &mut String, p: &'a Paragraph, refs: &mut Refs<'a>, numbered_list: u32, end: Option<&Span>) {
     out.push_str("<w:p><w:pPr>");
     if let Some(id) = style_id(p.kind) {
         let _ = write!(out, "<w:pStyle w:val=\"{id}\"/>");
@@ -218,24 +216,32 @@ fn paragraph<'a>(out: &mut String, p: &'a Paragraph, refs: &mut Refs<'a>, number
     if let Some(jc) = jc {
         let _ = write!(out, "<w:jc w:val=\"{jc}\"/>");
     }
+    if let Some(end) = end {
+        mark(out, end);
+    }
     out.push_str("</w:pPr>");
+    if let Some(pic) = &p.picture {
+        out.push_str("<w:r>");
+        drawing(out, pic, refs);
+        out.push_str("</w:r>");
+    }
     let mut i = 0;
     while i < p.spans.len() {
         match &p.spans[i].link {
             Some(url) => {
-                let n = links.iter().position(|l| l == url).unwrap_or_else(|| {
-                    links.push(url.clone());
-                    links.len() - 1
+                let n = refs.links.iter().position(|l| l == url).unwrap_or_else(|| {
+                    refs.links.push(url.clone());
+                    refs.links.len() - 1
                 });
                 let _ = write!(out, "<w:hyperlink r:id=\"rIdL{}\">", n + 1);
                 while i < p.spans.len() && p.spans[i].link.as_ref() == Some(url) {
-                    run(out, &p.spans[i]);
+                    run(out, &p.spans[i], refs);
                     i += 1;
                 }
                 out.push_str("</w:hyperlink>");
             }
             None => {
-                run(out, &p.spans[i]);
+                run(out, &p.spans[i], refs);
                 i += 1;
             }
         }
@@ -243,26 +249,20 @@ fn paragraph<'a>(out: &mut String, p: &'a Paragraph, refs: &mut Refs<'a>, number
     out.push_str("</w:p>");
 }
 
-/// A picture's paragraph: the picture inline, at its size, its file in
-/// `word/media`.
-fn picture<'a>(out: &mut String, pic: &'a Picture, align: Align, refs: &mut Refs<'a>) {
+/// A picture, inline in its run, at its size, its file in `word/media`.
+fn drawing<'a>(out: &mut String, pic: &'a Picture, refs: &mut Refs<'a>) {
     let Some((ext, _)) = pic.kind() else { return };
     refs.media.push((ext, &pic.data));
     let n = refs.media.len();
     let (cx, cy) = ((pic.width.max(1.0) * EMU).round() as u64, (pic.height.max(1.0) * EMU).round() as u64);
     let alt = esc(&pic.alt);
-    let jc = match align {
-        Align::Center => "<w:jc w:val=\"center\"/>",
-        Align::Right => "<w:jc w:val=\"right\"/>",
-        _ => "",
-    };
     let _ = write!(
         out,
-        "<w:p><w:pPr>{jc}</w:pPr><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/>\
+        "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/>\
          <wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{alt}\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a=\"{A}\" noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>\
          <a:graphic xmlns:a=\"{A}\"><a:graphicData uri=\"{PIC}\"><pic:pic xmlns:pic=\"{PIC}\"><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"image{n}.{ext}\" descr=\"{alt}\"/><pic:cNvPicPr/></pic:nvPicPr>\
          <pic:blipFill><a:blip r:embed=\"rIdP{n}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
-         <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"
+         <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"
     );
 }
 
@@ -380,10 +380,22 @@ fn table<'a>(out: &mut String, t: &'a Table, refs: &mut Refs<'a>, numbered_list:
         }
         for (c, w) in widths.iter().enumerate() {
             let _ = write!(out, "<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/></w:tcPr>");
+            let end = t.ends.get(r).and_then(|ends| ends.get(c)).filter(|e| **e != Span::default());
             match row.get(c).filter(|cell| !cell.is_empty()) {
-                Some(cell) => cell.iter().for_each(|p| paragraph(out, p, refs, numbered_list)),
+                Some(cell) => {
+                    for (k, p) in cell.iter().enumerate() {
+                        paragraph(out, p, refs, numbered_list, end.filter(|_| k + 1 == cell.len()));
+                    }
+                }
                 // (A cell holds a paragraph at least.)
-                None => out.push_str("<w:p/>"),
+                None => match end {
+                    Some(end) => {
+                        out.push_str("<w:p><w:pPr>");
+                        mark(out, end);
+                        out.push_str("</w:pPr></w:p>");
+                    }
+                    None => out.push_str("<w:p/>"),
+                },
             }
             out.push_str("</w:tc>");
         }
@@ -392,12 +404,38 @@ fn table<'a>(out: &mut String, t: &'a Table, refs: &mut Refs<'a>, numbered_list:
     out.push_str("</w:tbl>");
 }
 
-fn run(out: &mut String, s: &Span) {
+/// A span: its formatting, then its text or its picture.
+fn run<'a>(out: &mut String, s: &'a Span, refs: &mut Refs<'a>) {
     out.push_str("<w:r><w:rPr>");
     // (In the order Word's schema has them.)
     if s.link.is_some() {
         out.push_str("<w:rStyle w:val=\"Hyperlink\"/>");
     }
+    char_props(out, s);
+    out.push_str("</w:rPr>");
+    if let Some(pic) = &s.picture {
+        drawing(out, pic, refs);
+    }
+    for (k, piece) in s.text.split('\t').enumerate() {
+        if k > 0 {
+            out.push_str("<w:tab/>");
+        }
+        if !piece.is_empty() {
+            let _ = write!(out, "<w:t xml:space=\"preserve\">{}</w:t>", esc(piece));
+        }
+    }
+    out.push_str("</w:r>");
+}
+
+/// A paragraph mark's formatting: a cell's end.
+fn mark(out: &mut String, end: &Span) {
+    out.push_str("<w:rPr>");
+    char_props(out, end);
+    out.push_str("</w:rPr>");
+}
+
+/// A span's character properties after its style, in the schema's order.
+fn char_props(out: &mut String, s: &Span) {
     let font = s.font.as_deref().or(s.monospace.then_some(MONO));
     if let Some(f) = font {
         let f = esc(f);
@@ -421,16 +459,6 @@ fn run(out: &mut String, s: &Span) {
     if s.underline {
         out.push_str("<w:u w:val=\"single\"/>");
     }
-    out.push_str("</w:rPr>");
-    for (k, piece) in s.text.split('\t').enumerate() {
-        if k > 0 {
-            out.push_str("<w:tab/>");
-        }
-        if !piece.is_empty() {
-            let _ = write!(out, "<w:t xml:space=\"preserve\">{}</w:t>", esc(piece));
-        }
-    }
-    out.push_str("</w:r>");
 }
 
 fn styles(font: Option<&str>) -> String {
@@ -577,22 +605,32 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     let mut doc = Document { font, ..Document::default() };
     let mut para = Paragraph::default();
     let mut span = Span::default();
+    // The paragraph mark's formatting (`w:pPr`'s `w:rPr`), and the
+    // table's cell's end: its last paragraph's.
+    let mut mark = Span::default();
+    let mut in_mark = false;
+    let mut cell_end = Span::default();
     let (mut in_ppr, mut in_rpr, mut in_run, mut in_text) = (false, false, false, false);
     let (mut num_id, mut ilvl): (Option<String>, u8) = (None, 0);
     let mut link: Option<String> = None;
     // The table being read (one in a cell comes in as its paragraphs).
     let mut table_depth = 0;
     let mut table = Table::default();
-    // The picture being read, and the paragraph's so far with how many
-    // of its spans came before each (a paragraph of their own each).
+    // The picture being read.
     let mut drawing: Option<Picture> = None;
-    let mut pictures: Vec<(usize, Picture)> = Vec::new();
+    // How deep in a tracked change's record of the properties before it
+    // (`w:rPrChange`, `w:pPrChange`, a table's): history, left out.
+    let history = |n: &str| n.ends_with("PrChange") || n.ends_with("PrExChange") || n == "tblGridChange";
+    let mut in_change = 0usize;
     for e in events(&main) {
         match e {
+            X::Start(n, _) if in_change > 0 => in_change += usize::from(history(&n)),
+            X::End(n) if in_change > 0 => in_change -= usize::from(history(&n)),
+            X::Start(n, _) if history(&n) => in_change = 1,
             X::Start(n, a) => match n.as_str() {
                 "p" => {
                     para = Paragraph::default();
-                    pictures.clear();
+                    mark = Span::default();
                     (num_id, ilvl) = (None, 0);
                 }
                 "drawing" => drawing = Some(Picture::default()),
@@ -617,6 +655,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
                 }
                 "pPr" => in_ppr = true,
                 "rPr" if in_run => in_rpr = true,
+                "rPr" if in_ppr => in_mark = true,
                 "pStyle" if in_ppr => {
                     let id = attr(&a, "val").unwrap_or("");
                     let name = names.get(id).map_or(id, String::as_str);
@@ -666,21 +705,8 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
                     in_run = true;
                     span = Span { link: link.clone(), ..Span::default() };
                 }
-                "b" if in_rpr => span.bold = on(&a),
-                "i" if in_rpr => span.italic = on(&a),
-                "strike" | "dstrike" if in_rpr => span.strike = on(&a),
-                "u" if in_rpr => span.underline = !matches!(attr(&a, "val"), Some("none")),
-                "color" if in_rpr => span.color = attr(&a, "val").and_then(hex_color),
-                "sz" if in_rpr => span.size = attr(&a, "val").and_then(|v| v.parse::<f32>().ok()).map(|h| h / 2.0),
-                "rFonts" if in_rpr => {
-                    if let Some(f) = attr(&a, "ascii").or(attr(&a, "hAnsi")) {
-                        if is_mono(f) {
-                            span.monospace = true;
-                        } else {
-                            span.font = Some(f.to_owned());
-                        }
-                    }
-                }
+                _ if in_rpr => char_property(&mut span, &n, &a),
+                _ if in_mark => char_property(&mut mark, &n, &a),
                 "t" if in_run => in_text = true,
                 "tab" if in_run && !in_ppr => para.spans.push(span.with_text("\t")),
                 "br" | "cr" if in_run => para.spans.push(span.with_text("\n")),
@@ -691,11 +717,15 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
                         table = Table::default();
                     }
                 }
-                "tr" if table_depth == 1 => table.rows.push(Vec::new()),
+                "tr" if table_depth == 1 => {
+                    table.rows.push(Vec::new());
+                    table.ends.push(Vec::new());
+                }
                 "tc" if table_depth == 1 => {
                     if let Some(row) = table.rows.last_mut() {
                         row.push(Vec::new());
                     }
+                    cell_end = Span::default();
                 }
                 "tblHeader" if table_depth == 1 && table.rows.len() == 1 => table.header = on(&a),
                 "gridCol" if table_depth == 1 => table.widths.push(attr(&a, "w").and_then(|v| v.parse().ok()).unwrap_or(0.0)),
@@ -711,38 +741,32 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
                         (para.indent, para.left, para.first, para.right) = (0, 0.0, 0.0, 0.0);
                     }
                 }
-                "rPr" => in_rpr = false,
+                "rPr" => (in_rpr, in_mark) = (false, false),
                 "r" => in_run = false,
                 "t" => in_text = false,
                 "hyperlink" => link = None,
+                // A picture: in the text where it is, in its run's
+                // formatting.
                 "drawing" => {
                     if let Some(pic) = drawing.take().filter(|p| !p.data.is_empty()) {
-                        pictures.push((para.spans.len(), pic));
+                        para.spans.push(Span { text: String::new(), picture: Some(pic), ..span.clone() });
                     }
                 }
                 "p" => {
                     let p = std::mem::take(&mut para);
-                    // Its pictures, each a paragraph between its text's.
-                    let mut paragraphs = Vec::new();
-                    let mut spans = p.spans.clone().into_iter();
-                    let mut taken = 0;
-                    for (at, pic) in pictures.drain(..) {
-                        let before: Vec<Span> = spans.by_ref().take(at - taken).collect();
-                        taken = at;
-                        if !before.is_empty() {
-                            paragraphs.push(Paragraph { spans: before, ..p.clone() });
+                    match table.rows.last_mut().and_then(|r| r.last_mut()) {
+                        Some(cell) if table_depth > 0 => {
+                            if table_depth == 1 {
+                                cell_end = std::mem::take(&mut mark);
+                            }
+                            cell.push(p);
                         }
-                        paragraphs.push(Paragraph { picture: Some(pic), align: p.align, ..Paragraph::default() });
+                        _ => doc.paragraphs.push(p),
                     }
-                    let rest: Vec<Span> = spans.collect();
-                    if paragraphs.is_empty() || !rest.is_empty() {
-                        paragraphs.push(Paragraph { spans: rest, ..p });
-                    }
-                    for p in paragraphs {
-                        match table.rows.last_mut().and_then(|r| r.last_mut()) {
-                            Some(cell) if table_depth > 0 => cell.push(p),
-                            _ => doc.paragraphs.push(p),
-                        }
+                }
+                "tc" if table_depth == 1 => {
+                    if let Some(ends) = table.ends.last_mut() {
+                        ends.push(std::mem::take(&mut cell_end));
                     }
                 }
                 "tbl" => {
@@ -766,6 +790,28 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     doc.page_set = header_footer.iter().any(Option::is_some);
     doc.tidy();
     Ok(doc)
+}
+
+/// One of a run's character properties (`w:rPr`'s), on its span.
+fn char_property(span: &mut Span, name: &str, a: &[(String, String)]) {
+    match name {
+        "b" => span.bold = on(a),
+        "i" => span.italic = on(a),
+        "strike" | "dstrike" => span.strike = on(a),
+        "u" => span.underline = !matches!(attr(a, "val"), Some("none")),
+        "color" => span.color = attr(a, "val").and_then(hex_color),
+        "sz" => span.size = attr(a, "val").and_then(|v| v.parse::<f32>().ok()).map(|h| h / 2.0),
+        "rFonts" => {
+            if let Some(f) = attr(a, "ascii").or(attr(a, "hAnsi")) {
+                if is_mono(f) {
+                    span.monospace = true;
+                } else {
+                    span.font = Some(f.to_owned());
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A toggle property's value: on unless it says off.
