@@ -84,13 +84,15 @@ let
 
   # Opened with dlopen by Olo or the crates under it (EGL and GL by
   # smithay, Vulkan by blade, VA-API, Wayland's client side for nested
-  # windows): found through the programs' RUNPATH.
+  # windows, libxkbcommon by the vendored xkbcommon crate the apps read
+  # keys with): found through the programs' RUNPATH.
   runtimeLibraries = [
     alsa-lib
     fdk_aac
     kmod
     libglvnd
     libva
+    libxkbcommon
     linux-pam
     pipewire
     vulkan-loader
