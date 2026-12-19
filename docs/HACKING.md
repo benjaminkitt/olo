@@ -25230,6 +25230,15 @@ one are always told apart:
   before, every figure had a quantum more: not Olo's.) Don't judge the
   delay with clicks in silence: the level stage boosts and limits them,
   and a speech model takes them for noise.
+- **While an app records**, the engine gives each capture
+  time to start streaming and acquire an active link. If either stays
+  missing, it replaces that capture behind the same source. Repeated
+  failures back off. The deadline clears when the capture recovers or the
+  last app stops recording. If a device disappears, the device watcher
+  selects an available microphone or drops the echo reference. A lost
+  PipeWire core ends the engine. The service clears its live status and
+  publishes the processed source again when the sound server and a
+  microphone are available.
 - **Settings** `voice.json` in the config folder
   (`olo_protocol::voice::Settings`: enabled, mode, echo cancellation,
   noise, normalize), followed by inotify. **State** `olo-voice.json` in

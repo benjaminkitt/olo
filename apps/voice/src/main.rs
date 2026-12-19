@@ -10,7 +10,7 @@ mod engine;
 
 use std::process::ExitCode;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use olo_protocol::voice::{Boosts, Mode, Model, NODE, Noise, Settings, State};
 use olo_system::audio::{self, Devices, Kind};
@@ -114,8 +114,17 @@ fn set(pairs: &[String]) -> Result<(), String> {
 enum Event {
     Devices(Option<Devices>),
     Settings,
-    Engine,
+    Engine(u64),
+    EngineExited(u64, String),
     Quit,
+}
+
+struct RunningEngine {
+    id: u64,
+    engine: engine::Engine,
+    config: engine::Config,
+    last_frames: (u64, u64),
+    reset_volume: bool,
 }
 
 fn service() -> ExitCode {
@@ -149,102 +158,144 @@ fn service() -> ExitCode {
     let mut microphone = before.microphone;
     // How loud a voice came in from each microphone heard (dB).
     let mut heard: std::collections::BTreeMap<String, f32> = microphone.clone().zip(before.speech_db).into_iter().collect();
-    let mut engine: Option<engine::Engine> = None;
-    let mut config: Option<engine::Config> = None;
+    let mut engine: Option<RunningEngine> = None;
+    let mut next_engine = 0;
+    let mut retry_at: Option<Instant> = None;
     let mut state = State { pid: std::process::id(), ..State::default() };
-    let mut last_frames = (0u64, 0u64);
     let mut followed: Option<Followed> = None;
 
     loop {
-        // Only while recording is there anything to report as time goes.
-        let event = if state.active { rx.recv_timeout(Duration::from_secs(2)).ok() } else { rx.recv().ok().or(Some(Event::Quit)) };
+        let wait = retry_at.map(|t| t.saturating_duration_since(Instant::now())).or_else(|| state.active.then_some(Duration::from_secs(2)));
+        let event = match wait {
+            Some(wait) => match rx.recv_timeout(wait) {
+                Ok(event) => Some(event),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => Some(Event::Quit),
+            },
+            None => Some(rx.recv().unwrap_or(Event::Quit)),
+        };
         match event {
-            Some(Event::Devices(d)) => devices = d,
+            Some(Event::Devices(d)) => {
+                if devices.is_none() || d.is_none() {
+                    retry_at = None;
+                }
+                devices = d;
+            }
             Some(Event::Settings) => (settings, boosts) = (Settings::load(), Boosts::load()),
-            Some(Event::Engine) | None => {}
+            Some(Event::Engine(id)) if engine.as_ref().is_some_and(|e| e.id == id) => {}
+            Some(Event::EngineExited(id, error)) if engine.as_ref().is_some_and(|e| e.id == id) => {
+                engine = None;
+                followed = None;
+                state.error = Some(error);
+                // The Pulse connection can outlive this engine. Leave time
+                // for its devices to change before using the same list again.
+                retry_at = Some(Instant::now() + Duration::from_secs(3));
+            }
+            Some(Event::Engine(_) | Event::EngineExited(..)) => continue,
+            None => {}
             Some(Event::Quit) => break,
         }
 
-        let Some(d) = &devices else {
-            state.running = false;
-            state.error = Some("no sound server".into());
-            let _ = state.save();
-            continue;
-        };
-        let default_in = d.default_device(Kind::Input).map(|x| x.name.clone());
-        let real = |n: &str| n != NODE && d.inputs.iter().any(|i| i.name == n);
-        // The person (or something) chose a microphone: that's the one.
-        if let Some(def) = default_in.as_deref().filter(|n| real(n)) {
-            microphone = Some(def.to_owned());
+        let default_in = devices.as_ref().and_then(|d| d.default_device(Kind::Input)).map(|x| x.name.clone());
+        if let Some(d) = &devices {
+            let real = |n: &str| n != NODE && d.inputs.iter().any(|i| i.name == n);
+            // The person (or something) chose a microphone: that's the one.
+            if let Some(def) = default_in.as_deref().filter(|n| real(n)) {
+                microphone = Some(def.to_owned());
+            }
+            if !microphone.as_deref().is_some_and(real) {
+                microphone = d.inputs.iter().find(|i| i.name != NODE).map(|i| i.name.clone());
+            }
+            state.microphone_label = microphone.as_ref().and_then(|m| d.inputs.iter().find(|i| &i.name == m)).map(|i| i.description.clone());
+            state.microphone = microphone.clone();
+            state.boost_db = microphone.as_deref().map_or(0.0, |m| boosts.of(m));
         }
-        if !microphone.as_deref().is_some_and(real) {
-            microphone = d.inputs.iter().find(|i| i.name != NODE).map(|i| i.name.clone());
-        }
-        state.microphone_label = microphone.as_ref().and_then(|m| d.inputs.iter().find(|i| &i.name == m)).map(|i| i.description.clone());
-        state.microphone = microphone.clone();
-        state.boost_db = microphone.as_deref().map_or(0.0, |m| boosts.of(m));
 
-        if settings.enabled && microphone.is_some() {
+        if !settings.enabled || (devices.is_some() && microphone.is_none()) {
+            give_back(engine.take(), &default_in, &microphone);
+            followed = None;
+            retry_at = None;
+            state.error = settings.enabled.then(|| "no microphone".into());
+        } else if let (Some(d), Some(microphone)) = (&devices, &microphone) {
             let speakers = d.default_device(Kind::Output).filter(|o| !o.private).map(|o| o.name.clone());
             let want = engine::Config {
-                microphone: microphone.clone().unwrap_or_default(),
+                microphone: microphone.clone(),
                 label: state.microphone_label.clone().unwrap_or_default(),
                 speakers: speakers.filter(|_| settings.echo_cancellation),
                 settings,
                 boost_db: state.boost_db,
             };
-            match &engine {
-                None => {
-                    let tx = std::sync::Mutex::new(tx.clone());
-                    engine = Some(engine::Engine::start(want.clone(), move || _ = tx.lock().unwrap().send(Event::Engine)));
+            match &mut engine {
+                None if retry_at.is_none_or(|t| Instant::now() >= t) => {
+                    retry_at = None;
+                    let id = next_engine;
+                    next_engine += 1;
+                    let tx = tx.clone();
+                    let started = engine::Engine::start(want.clone(), move |notice| {
+                        let event = match notice {
+                            engine::Notice::Changed => Event::Engine(id),
+                            engine::Notice::Exited(error) => Event::EngineExited(id, error),
+                        };
+                        let _ = tx.send(event);
+                    });
+                    engine = Some(RunningEngine { id, engine: started, config: want, last_frames: (0, 0), reset_volume: false });
                 }
-                Some(e) if config.as_ref() != Some(&want) => e.reconfigure(want.clone()),
-                Some(_) => {}
+                Some(e) if e.config != want => {
+                    e.engine.reconfigure(want.clone());
+                    e.config = want;
+                }
+                _ => {}
             }
-            state.echo_cancelling = want.speakers.is_some();
-            config = Some(want);
-            // Ours, once it's there, is where recordings come from.
-            if d.inputs.iter().any(|i| i.name == NODE)
-                && default_in.as_deref() != Some(NODE)
-                && let Err(e) = audio::set_default(Kind::Input, NODE)
-            {
-                tracing::warn!("voice: can't make the processed microphone the default: {e}");
-            }
-            state.running = true;
-            state.error = None;
-            if let Some(m) = &microphone {
-                follow(&mut followed, d, m);
-            }
-        } else {
-            give_back(engine.take(), &default_in, &microphone);
-            followed = None;
-            config = None;
-            state.running = false;
-            state.echo_cancelling = false;
-            state.error = (settings.enabled && microphone.is_none()).then(|| "no microphone".into());
+        } else if engine.is_none() {
+            retry_at = None;
+            state.error = Some("no sound server".into());
         }
 
-        if let Some(e) = &engine {
+        if let Some(RunningEngine { engine, config, last_frames, reset_volume: reset_pending, .. }) = &mut engine {
             use std::sync::atomic::Ordering::Relaxed;
+            state.running = engine.stats.ready.load(Relaxed);
+            state.echo_cancelling = state.running && config.speakers.is_some();
+            state.error = None;
             let was = state.active;
-            state.active = e.stats.active.load(Relaxed);
-            if was && !state.active {
-                reset_volume(d);
+            state.active = engine.stats.active.load(Relaxed);
+            *reset_pending = !state.active && (was || *reset_pending);
+            if state.running
+                && let Some(d) = &devices
+            {
+                // Ours, once it's there, is where recordings come from.
+                if d.inputs.iter().any(|i| i.name == NODE)
+                    && default_in.as_deref() != Some(NODE)
+                    && let Err(e) = audio::set_default(Kind::Input, NODE)
+                {
+                    tracing::warn!("voice: can't make the processed microphone the default: {e}");
+                }
+                if let Some(m) = &microphone {
+                    follow(&mut followed, d, m);
+                }
+                if *reset_pending && !engine.stats.active.load(Relaxed) {
+                    reset_volume(d);
+                    *reset_pending = false;
+                }
             }
-            state.dropouts = e.stats.dropouts.load(Relaxed);
-            state.latency_ms = (e.stats.latency_samples.load(Relaxed) as u64 * 1000 / 48_000) as u32;
-            let now = (e.stats.frames.load(Relaxed), e.stats.frame_ns.load(Relaxed));
+            state.dropouts = engine.stats.dropouts.load(Relaxed);
+            state.latency_ms = (engine.stats.latency_samples.load(Relaxed) as u64 * 1000 / 48_000) as u32;
+            let now = (engine.stats.frames.load(Relaxed), engine.stats.frame_ns.load(Relaxed));
             if now.0 > last_frames.0 {
                 state.frame_us = ((now.1 - last_frames.1) / (now.0 - last_frames.0) / 1000) as u32;
             }
-            last_frames = now;
+            *last_frames = now;
             if let Some(m) = &microphone
-                && let Some(db) = e.stats.speech_db(m)
+                && let Some(db) = engine.stats.speech_db(m)
             {
                 heard.insert(m.clone(), db);
             }
         } else {
+            state.running = false;
             state.active = false;
+            state.echo_cancelling = false;
+            state.latency_ms = 0;
+            state.frame_us = 0;
+            state.dropouts = 0;
         }
         state.speech_db = microphone.as_ref().and_then(|m| heard.get(m)).copied();
         let _ = state.save();
@@ -331,7 +382,7 @@ fn reset_volume(d: &Devices) {
 }
 
 /// Stop processing; if ours was the default, the microphone is again.
-fn give_back(engine: Option<engine::Engine>, default_in: &Option<String>, microphone: &Option<String>) {
+fn give_back(engine: Option<RunningEngine>, default_in: &Option<String>, microphone: &Option<String>) {
     if default_in.as_deref() == Some(NODE)
         && let Some(m) = microphone
     {

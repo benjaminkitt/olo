@@ -10094,6 +10094,7 @@ dependencies = [
  "olo-voice",
  "pipewire",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]
