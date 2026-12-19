@@ -15466,6 +15466,9 @@ Saving {}…
 Saving…
 正在保存…
 
+Exporting…
+正在导出…
+
 Scala
 Scala
 
@@ -35236,8 +35239,8 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 此登录属于 {} 上的 Token Manager，不会影响你的其他会话。
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit 当时仍在读取或保存文档，因此未能保存副本。
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit 当时仍在读取、保存或导出文档，因此未保存副本。
 
 The document closed before the copy could be saved.
 在保存副本之前，文档已关闭。
@@ -35248,8 +35251,14 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
 未能读取文档文件，因此未导出任何内容。
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit 当时仍在读取文档，或文档窗口已关闭，因此未导出任何内容。
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit 即将重启以完成升级，因此未导出任何内容。重启后再重新导出。
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit 当时仍在读取、保存或导出文档，因此未导出任何内容。
+
+The document closed before it could be exported.
+文档在导出前已关闭。
 
 Import stopped part-way
 导入中途停止

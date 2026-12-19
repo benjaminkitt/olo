@@ -12,7 +12,7 @@ use std::{
 use olo_kit::{WindowHandle, notify::NoteEvent, widgets::SaveAllQuestion};
 
 use super::*;
-use crate::{lock, save_all::tests_seam};
+use crate::{Panel, file_name, lock, save_all::tests_seam};
 
 /// Runs the calling test as a program of its own, with a state folder of
 /// its own (where the receipts of saved files are kept). True in the
@@ -240,7 +240,7 @@ fn press_in_alert(name: &'static str) {
 
 /// Presses the button named `name` in the one window that says `text`
 /// (an alert, beside a question with buttons of the same names).
-fn press_in_alert_saying(text: String, name: &'static str) {
+pub(super) fn press_in_alert_saying(text: String, name: &'static str) {
     said();
     let presses = olo_kit::ask_windows_with(HANG_GUARD, move |cx, reply| {
         let text = text.clone();
@@ -439,6 +439,439 @@ fn a_file_changed_outside_is_never_written_over() {
     press(&question, "OK");
     assert_eq!(app.act_ended(), "ended");
     close_what_is_left();
+    app.quit_done();
+}
+
+#[test]
+fn quit_counts_an_exporting_document_after_its_export() {
+    if !own_program("quit_counts_an_exporting_document_after_its_export") {
+        return;
+    }
+    let app = App::start();
+    let notes = app.file("Notes.md", "Notes");
+    let window = opened(&notes);
+    let plans = app.file("Plans.md", "Plans");
+    let other = opened(&plans);
+    on(&other, |d, _| typed(d, " for Friday"));
+    let copy = app.dir.join("Export.md");
+    let destination = copy.clone();
+    let release = hold_next(&window);
+    on(&window, move |d, cx| {
+        typed(d, " for Monday");
+        d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx);
+    });
+    hub(|hub| hub.quit());
+    assert!(on(&window, |d, _| d.pending_count.is_some()), "Quit counted a window whose export was still held");
+    release.send(()).unwrap();
+    let question = app.question();
+    press(&question, "Save All");
+    app.quit_done();
+    assert_eq!(text_in(&notes), "Notes for Monday");
+    assert_eq!(text_in(&plans), "Plans for Friday");
+    assert_eq!(text_in(&copy), "Notes for Monday");
+}
+
+#[test]
+fn a_save_answer_to_quit_waits_for_an_export_started_after_the_question() {
+    if !own_program("a_save_answer_to_quit_waits_for_an_export_started_after_the_question") {
+        return;
+    }
+    let app = App::start();
+    let notes = app.file("Notes.md", "Notes");
+    let window = opened(&notes);
+    on(&window, |d, _| typed(d, " for Monday"));
+    to_hub(ToHub::Quit);
+    app.asked_about("Notes.md", &olo_kit::tr!("Save changes to “{}” before quitting?", "Notes.md"));
+
+    let copy = app.dir.join("Export.md");
+    let destination = copy.clone();
+    let release = hold_next(&window);
+    on(&window, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx));
+    press_in_own_question("Save");
+    assert_eq!(answer(&window, |d| d.saving() || !d.doc.edited()), Some(false), "Quit started saving or closed over a held export");
+    assert_eq!(text_in(&notes), "Notes");
+
+    release.send(()).unwrap();
+    app.quit_done();
+    assert_eq!(text_in(&notes), "Notes for Monday");
+    assert_eq!(text_in(&copy), "Notes for Monday");
+}
+
+#[test]
+fn a_failed_export_is_still_said_after_quit_saves_and_closes_the_document() {
+    if !own_program("a_failed_export_is_still_said_after_quit_saves_and_closes_the_document") {
+        return;
+    }
+    let app = App::start();
+    let notes = app.file("Notes.md", "Notes");
+    let window = opened(&notes);
+    on(&window, |d, _| typed(d, " for Monday"));
+    to_hub(ToHub::Quit);
+    app.asked_about("Notes.md", &olo_kit::tr!("Save changes to “{}” before quitting?", "Notes.md"));
+
+    let name = "Export.md";
+    let copy = app.dir.join(name);
+    let destination = copy.clone();
+    let release = hold_next(&window);
+    on(&window, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx));
+    press_in_own_question("Save");
+    assert_eq!(answer(&window, |d| d.saving()), Some(false));
+    std::fs::create_dir(&copy).unwrap();
+    release.send(()).unwrap();
+    ended(&window, "Quit closing the saved document");
+    assert_eq!(app.act_ended(), "closed");
+
+    assert_eq!(text_in(&notes), "Notes for Monday");
+    assert!(says(name), "the export failure closed with the document");
+    press_in_alert_saying(name.to_owned(), "OK");
+    app.quit_done();
+}
+
+#[test]
+fn an_edit_after_save_was_chosen_during_export_gets_its_own_quit_question() {
+    if !own_program("an_edit_after_save_was_chosen_during_export_gets_its_own_quit_question") {
+        return;
+    }
+    let app = App::start();
+    let notes = app.file("Notes.md", "Notes");
+    let window = opened(&notes);
+    on(&window, |d, _| typed(d, " for Monday"));
+    let question = olo_kit::tr!("Save changes to “{}” before quitting?", "Notes.md");
+    to_hub(ToHub::Quit);
+    app.asked_about("Notes.md", &question);
+
+    let copy = app.dir.join("Export.md");
+    let destination = copy.clone();
+    let release = hold_next(&window);
+    on(&window, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx));
+    press_in_own_question("Save");
+    let (quiet, rested) = mpsc::channel();
+    on(&window, move |d, _| {
+        typed(d, " and Tuesday");
+        d.at_rest.push(quiet);
+    });
+    release.send(()).unwrap();
+    assert_ne!(rested.recv_timeout(HANG_GUARD), Err(mpsc::RecvTimeoutError::Timeout), "the export and any follow-up did not finish");
+
+    assert_eq!(text_in(&notes), "Notes", "Quit wrote an edit made after the first Save answer");
+    assert_eq!(text_in(&copy), "Notes for Monday");
+    app.asked_about("Notes.md", &question);
+    press_in_own_question("Save");
+    app.quit_done();
+    assert_eq!(text_in(&notes), "Notes for Monday and Tuesday");
+}
+
+#[test]
+fn quit_still_closes_a_clean_window_that_starts_an_export_after_the_count() {
+    if !own_program("quit_still_closes_a_clean_window_that_starts_an_export_after_the_count") {
+        return;
+    }
+    let app = App::start();
+    let notes = app.file("Notes.md", "Notes");
+    let window = opened(&notes);
+    let copy = app.dir.join("Export.md");
+    let destination = copy.clone();
+    let release = hold_next(&window);
+    let counted = window.clone();
+    hub(move |hub| {
+        hub.quit();
+        // Count reaches the window first. The hub cannot take its answer
+        // and order the close until this call returns.
+        on(&counted, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx));
+    });
+    hub(|_| {});
+    on(&window, |_, _| {});
+    release.send(()).unwrap();
+
+    assert_eq!(app.act_ended(), "closed", "Quit gave up on the clean window");
+    app.quit_done();
+    assert_eq!(text_in(&copy), "Notes");
+}
+
+#[test]
+fn quit_keeps_a_failed_export_alert_from_a_window_it_already_counted() {
+    if !own_program("quit_keeps_a_failed_export_alert_from_a_window_it_already_counted") {
+        return;
+    }
+    let app = App::start();
+    let first = opened(&app.file("Notes.md", "Notes"));
+    let second = opened(&app.file("Plans.md", "Plans"));
+    let copy = app.dir.join("Plans export.md");
+    let destination = copy.clone();
+    let hold_second = hold_next(&second);
+    on(&second, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx));
+    hub(|hub| hub.quit());
+    on(&first, |_, _| {});
+    hub(|_| {});
+
+    let name = "Notes export.md";
+    let refused = app.dir.join(name);
+    let destination = refused.clone();
+    let hold_first = hold_next(&first);
+    on(&first, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx));
+    std::fs::create_dir(&refused).unwrap();
+    released(&first, hold_first, "the export failing while Quit waits for the other window");
+    assert!(says(name), "the first export failed without an alert");
+    hold_second.send(()).unwrap();
+
+    assert_eq!(app.act_ended(), "closed");
+    ended(&first, "Quit closing Notes");
+    ended(&second, "Quit closing Plans");
+    assert_eq!(text_in(&copy), "Plans");
+    assert!(says(name), "Quit closed the export failure alert");
+    press_in_alert_saying(name.to_owned(), "OK");
+    app.quit_done();
+}
+
+#[test]
+fn quit_keeps_busy_export_and_save_as_refusals_until_they_are_read() {
+    if !own_program("quit_keeps_busy_export_and_save_as_refusals_until_they_are_read") {
+        return;
+    }
+    let app = App::start();
+    let window = opened(&app.file("Notes.md", "Notes"));
+    let copy = app.dir.join("Export.md");
+    let destination = copy.clone();
+    let release = hold_next(&window);
+    on(&window, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx));
+    hub(|hub| hub.quit());
+
+    let export = app.dir.join("Other export.md");
+    let save_as = app.dir.join("Copy.md");
+    let (export_to, save_to) = (export.clone(), save_as.clone());
+    on(&window, move |d, cx| {
+        d.chosen(Purpose::Export(Format::Markdown), Some(export_to), cx);
+        d.chosen(Purpose::SaveAs(After::Nothing), Some(save_to), cx);
+    });
+    release.send(()).unwrap();
+    assert_eq!(app.act_ended(), "closed");
+    ended(&window, "Quit closing Notes");
+
+    assert_eq!(text_in(&copy), "Notes");
+    assert!(!export.exists() && !save_as.exists());
+    assert!(says("Other export.md") && says("Copy.md"), "Quit closed a busy panel refusal");
+    press_in_alert_saying("Other export.md".to_owned(), "OK");
+    press_in_alert_saying("Copy.md".to_owned(), "OK");
+    app.quit_done();
+}
+
+fn save_as_behind_an_export(panel_message: file_panel::PanelMsg) {
+    let app = App::start();
+    let original = app.file("Notes.md", "Notes");
+    let copy = app.dir.join("Copy.md");
+    let window = opened(&original);
+    let export = on(&window, |d, cx| {
+        typed(d, " for Monday");
+        d.ask_panel(Purpose::SaveAs(After::Nothing), cx);
+        d.ask_panel(Purpose::Export(Format::Html), cx);
+        let PanelWindow::File(panel) = &d.panels.last().unwrap().window else { unreachable!() };
+        panel.clone()
+    });
+    let save = save_panel(&window);
+    to_panel(&window, &save, file_panel::PanelMsg::GoTo(copy.clone()));
+    on(&window, |d, cx| {
+        assert!(d.command("close", cx));
+    });
+    let release = hold_next(&window);
+    to_panel(&window, &export, file_panel::PanelMsg::Save);
+    if matches!(panel_message, file_panel::PanelMsg::Cancel) {
+        on(&window, |d, cx| {
+            assert!(d.command("close", cx));
+        });
+    }
+    press_in_own_question("Save");
+    let refused = matches!(panel_message, file_panel::PanelMsg::Save);
+    to_panel(&window, &save, panel_message);
+    ended(&save, "Save As answered while Export was held");
+    if refused {
+        assert!(says("Copy.md"), "the busy Save As answer did not get a refusal");
+    }
+
+    let (rest, rested) = mpsc::channel();
+    on(&window, move |d, _| d.at_rest.push(rest));
+    release.send(()).unwrap();
+    assert_ne!(rested.recv_timeout(HANG_GUARD), Err(mpsc::RecvTimeoutError::Timeout));
+    assert_eq!(text_in(&original), "Notes", "Save As fell back to overwriting the original");
+    assert!(!copy.exists());
+    assert_eq!(answer(&window, |d| d.doc.edited()), Some(true));
+    assert!(!says("Save changes to"), "Close asked again after Save As was cancelled");
+    assert!(app.dir.join("Notes.html").is_file());
+    close_what_is_left();
+    app.quit_done();
+}
+
+#[test]
+fn cancelled_save_as_during_export_does_not_save_in_place() {
+    if own_program("cancelled_save_as_during_export_does_not_save_in_place") {
+        save_as_behind_an_export(file_panel::PanelMsg::Cancel);
+    }
+}
+
+#[test]
+fn refused_save_as_during_export_does_not_save_in_place() {
+    if own_program("refused_save_as_during_export_does_not_save_in_place") {
+        save_as_behind_an_export(file_panel::PanelMsg::Save);
+    }
+}
+
+#[test]
+fn repeating_close_during_export_keeps_the_open_questions_cancel() {
+    if !own_program("repeating_close_during_export_keeps_the_open_questions_cancel") {
+        return;
+    }
+    let app = App::start();
+    let original = app.file("Notes.md", "Notes");
+    let window = opened(&original);
+    on(&window, |d, cx| {
+        typed(d, " for Monday");
+        assert!(d.command("close", cx));
+    });
+    let question = olo_kit::tr!("Save changes to “{}” before closing?", "Notes.md");
+    app.asked_about("Notes.md", &question);
+    let copy = app.dir.join("Export.md");
+    let destination = copy.clone();
+    let release = hold_next(&window);
+    on(&window, move |d, cx| {
+        d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx);
+        assert!(d.command("close", cx));
+    });
+    press_in_own_question("Cancel");
+    released(&window, release, "the export after the Close question was cancelled");
+    assert!(!says(&question), "Close asked again after Cancel");
+    assert_eq!(answer(&window, |d| d.doc.edited()), Some(true));
+    assert_eq!(text_in(&original), "Notes");
+    assert_eq!(text_in(&copy), "Notes for Monday");
+    close_what_is_left();
+    app.quit_done();
+}
+
+#[test]
+fn closing_a_document_releases_its_queued_export_answer() {
+    if !own_program("closing_a_document_releases_its_queued_export_answer") {
+        return;
+    }
+    let app = App::start();
+    let window = opened(&app.file("Notes.md", "Notes"));
+    let (panel, shared) = on(&window, |d, cx| {
+        d.ask_panel(Purpose::Export(Format::Html), cx);
+        let PanelWindow::File(panel) = &d.panels.last().unwrap().window else { unreachable!() };
+        d.shared.set_upgrading(true);
+        (panel.clone(), d.shared.clone())
+    });
+    let resume = paused(&window);
+    window.close();
+    panel.messenger().send(file_panel::PanelMsg::Save);
+    ended(&panel, "the Export panel answered before its document could close");
+    let queued = shared.upgrade_pending(false);
+    resume.send(()).unwrap();
+    ended(&window, "the document closed ahead of the accepted Export answer");
+    hub(|_| {});
+    let holds_upgrade = shared.upgrade_pending(false);
+    assert!(says("The document closed before it could be exported."));
+    assert!(!app.dir.join("Notes.html").exists());
+    press_in_alert_saying("Notes.html".to_owned(), "OK");
+    app.quit_done();
+    assert!(queued, "a panel answer accepted during upgrade did not hold it");
+    assert!(!holds_upgrade, "a closed document still holds the upgrade");
+}
+
+fn read_closed_export_refusal(app: &App, path: &Path) {
+    assert_eq!(app.act_ended(), "closed");
+    hub(|_| {});
+    let name = file_name(path);
+    assert!(!path.exists());
+    assert!(says(&name), "Quit took away the closed-document refusal for {name}");
+    press_in_alert_saying(name, "OK");
+    app.quit_done();
+}
+
+#[test]
+fn quit_keeps_an_export_answer_waiting_in_a_closed_documents_panel() {
+    if !own_program("quit_keeps_an_export_answer_waiting_in_a_closed_documents_panel") {
+        return;
+    }
+    let app = App::start();
+    let first = opened(&app.file("Notes.md", "Notes"));
+    let second = opened(&app.file("Plans.md", "Plans"));
+    let other = app.dir.join("Plans export.md");
+    let destination = other.clone();
+    let release = hold_next(&second);
+    on(&second, move |d, cx| d.chosen(Purpose::Export(Format::Markdown), Some(destination), cx));
+    hub(|hub| hub.quit());
+
+    let refused = app.dir.join("Notes export.md");
+    chosen_as_it_closed(&first, Purpose::Export(Format::Markdown), &refused);
+    release.send(()).unwrap();
+    read_closed_export_refusal(&app, &refused);
+    assert_eq!(text_in(&other), "Plans");
+}
+
+/// Holds a panel inside its callback, after a name was chosen and
+/// before the answer can reach its document or the app.
+fn held_panel_answer(window: &WindowHandle<DocView>, path: &Path) -> (WindowHandle<file_panel::PanelView>, mpsc::Sender<()>) {
+    let (started, there) = mpsc::channel();
+    let (go, held) = mpsc::channel();
+    let name = file_name(path);
+    let dir = path.parent().unwrap().to_owned();
+    let panel = on(window, move |d, cx| {
+        let (id, answer, answered) = d.panel_answer(cx);
+        let panel = file_panel::show("Export", file_panel::FilePanel::save(dir, name), move |a| {
+            let file = match a.result {
+                file_panel::PanelResult::Chosen(path) => {
+                    started.send(()).unwrap();
+                    held.recv_timeout(HANG_GUARD).expect("the test did not release the panel answer");
+                    Some(path)
+                }
+                _ => None,
+            };
+            answered(Asked::File(Purpose::Export(Format::Markdown), file));
+        });
+        d.panels.push(Panel { id, window: PanelWindow::File(panel.clone()), answer });
+        panel
+    });
+    panel.messenger().send(file_panel::PanelMsg::Save);
+    there.recv_timeout(HANG_GUARD).expect("the panel did not accept the export name");
+    (panel, go)
+}
+
+#[test]
+fn quit_keeps_a_late_export_panel_answer_from_the_last_document() {
+    if !own_program("quit_keeps_a_late_export_panel_answer_from_the_last_document") {
+        return;
+    }
+    let app = App::start();
+    let window = opened(&app.file("Notes.md", "Notes"));
+    let refused = app.dir.join("Notes export.md");
+    let (panel, go) = held_panel_answer(&window, &refused);
+    hub(move |hub| {
+        hub.quit();
+        window.close();
+        ended(&window, "the last document closed before its panel answered");
+        go.send(()).unwrap();
+        ended(&panel, "the panel answered before the hub can sweep");
+    });
+    read_closed_export_refusal(&app, &refused);
+}
+
+#[test]
+fn quit_keeps_the_app_for_a_panel_answer_after_its_window_sweep() {
+    if !own_program("quit_keeps_the_app_for_a_panel_answer_after_its_window_sweep") {
+        return;
+    }
+    let app = App::start();
+    let window = opened(&app.file("Notes.md", "Notes"));
+    let refused = app.dir.join("Notes export.md");
+    let (panel, go) = held_panel_answer(&window, &refused);
+    to_hub(ToHub::Quit);
+    assert_eq!(app.act_ended(), "closed");
+    go.send(()).unwrap();
+    // A hub round trip keeps the test independent of alert drawing speed.
+    ended(&panel, "the last panel answered after the sweep");
+    hub(|_| {});
+    assert!(!refused.exists());
+    let name = file_name(&refused);
+    assert!(says(&name), "the late panel answer lost its refusal");
+    press_in_alert_saying(name, "OK");
     app.quit_done();
 }
 

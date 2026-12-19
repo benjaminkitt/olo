@@ -15466,6 +15466,9 @@ Saving {}…
 Saving…
 저장 중…
 
+Exporting…
+내보내는 중…
+
 Scala
 Scala
 
@@ -35236,8 +35239,8 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 이 로그인은 {}의 Token Manager에 속하며 다른 세션에 영향을 주지 않습니다.
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit가 문서를 아직 읽거나 저장하는 중이어서 사본이 저장되지 않았습니다.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit가 문서를 읽거나 저장하거나 내보내는 중이어서 사본이 저장되지 않았습니다.
 
 The document closed before the copy could be saved.
 사본을 저장하기 전에 문서가 닫혔습니다.
@@ -35248,8 +35251,14 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
 문서 파일을 읽을 수 없어 아무것도 내보내지 않았습니다.
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit가 문서를 아직 읽는 중이었거나 창이 닫혀서 아무것도 내보내지 않았습니다.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit가 업그레이드를 위해 곧 재시작하므로 아무것도 내보내지 않았습니다. 재시작한 후 다시 내보내세요.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit가 문서를 읽거나 저장하거나 내보내는 중이어서 아무것도 내보내지 않았습니다.
+
+The document closed before it could be exported.
+내보내기 전에 문서가 닫혔습니다.
 
 Import stopped part-way
 가져오기가 중간에 중단되었습니다

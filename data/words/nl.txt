@@ -15524,6 +15524,9 @@ Saving {}…
 Saving…
 Opslaan…
 
+Exporting…
+Exporteren…
+
 Scala
 Scala
 
@@ -35536,8 +35539,8 @@ Deze aanmelding hoort bij Token Manager en verstoort uw andere sessies niet.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Deze aanmelding hoort bij Token Manager op {} en verstoort uw andere sessies niet.
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit was het document nog aan het lezen of opslaan, dus de kopie is niet opgeslagen.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit was het document nog aan het lezen, opslaan of exporteren. De kopie is daarom niet opgeslagen.
 
 The document closed before the copy could be saved.
 Het document is gesloten voordat de kopie kon worden opgeslagen.
@@ -35548,8 +35551,14 @@ Het bestand van het document kon niet worden gelezen, dus de kopie is niet opges
 The document’s file couldn’t be read, so nothing was exported.
 Het bestand van het document kon niet worden gelezen, dus er is niets geëxporteerd.
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit was het document nog aan het lezen of het venster is gesloten, dus er is niets geëxporteerd.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit staat op het punt te herstarten voor een upgrade, dus er is niets geëxporteerd. Exporteer opnieuw na de herstart.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit was het document nog aan het lezen, opslaan of exporteren. Er is daarom niets geëxporteerd.
+
+The document closed before it could be exported.
+Het document is gesloten voordat het kon worden geëxporteerd.
 
 Import stopped part-way
 Importeren halverwege gestopt

@@ -16,7 +16,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicI32, Ordering},
+        atomic::{AtomicBool, AtomicI32, Ordering},
     },
     time::{Duration, SystemTime},
 };
@@ -25,6 +25,7 @@ use olo_sync::Mutex;
 
 /// Where SIGURG lands.
 static PIPE: AtomicI32 = AtomicI32::new(-1);
+static COMPOSITOR_LOST: AtomicBool = AtomicBool::new(false);
 /// What comes down the pipe: the binary may have been replaced, or the
 /// compositor is gone.
 const UPGRADE: u8 = 1;
@@ -52,6 +53,7 @@ struct Hooks {
     private: Option<Arc<Private>>,
     check: Option<Arc<Check>>,
     due: Option<Due>,
+    failed: Option<Due>,
     busy: Option<Busy>,
     move_window: Option<MoveWindow>,
     refusing: Option<Refusing>,
@@ -124,11 +126,23 @@ pub fn on_upgrade_due(f: impl Fn() + Send + Sync + 'static) {
     hooks().lock().unwrap_or_else(|e| e.into_inner()).due = Some(Arc::new(f));
 }
 
+/// Resume work after a binary upgrade fails. The app keeps its compositor
+/// connection, and can accept work it stopped taking in `on_upgrade_due`.
+pub fn on_upgrade_failed(f: impl Fn() + Send + Sync + 'static) {
+    hooks().lock().unwrap_or_else(|e| e.into_inner()).failed = Some(Arc::new(f));
+}
+
 /// While `busy` says so (sharing a screen, requests under way) an upgrade
 /// of the app's binary waits; the app becomes the new version once it
 /// says no (asked four times a second while one is due).
 pub fn upgrade_waits_while(busy: impl Fn() -> bool + Send + Sync + 'static) {
     hooks().lock().unwrap_or_else(|e| e.into_inner()).busy = Some(Arc::new(busy));
+}
+
+/// Whether the connection has gone. Upgrade waits can use this to
+/// finish disk work while letting go of a wait for window input.
+pub fn compositor_lost() -> bool {
+    COMPOSITOR_LOST.load(Ordering::Acquire)
 }
 
 /// What a copy of the app on another display needs to open one of its
@@ -583,6 +597,17 @@ impl Next {
     }
 }
 
+fn upgrade_binary(binary: &Binary) {
+    wait_until_free();
+    if let Ok(next) = binary.for_exec() {
+        next.exec_with(saved_state(), false, None, None, Some(UpgradeReason::Binary));
+    }
+    let failed = hooks().lock().unwrap_or_else(|e| e.into_inner()).failed.clone();
+    if let Some(failed) = failed {
+        failed();
+    }
+}
+
 /// Listens for olo-session's signal and for the compositor going, in a
 /// session.
 pub(crate) fn init() {
@@ -606,6 +631,7 @@ pub(crate) fn init() {
     // The compositor gone: told down the same pipe, so what's done about
     // it is done on the watching thread, which may wait for the windows.
     olo_interface::on_compositor_lost(|| {
+        COMPOSITOR_LOST.store(true, Ordering::Release);
         let fd = PIPE.load(Ordering::Relaxed);
         if fd >= 0 {
             // SAFETY: a byte down our own pipe.
@@ -640,9 +666,7 @@ pub(crate) fn init() {
                     olo_interface::quit();
                     return;
                 }
-                wait_until_free();
-                let Ok(next) = binary.for_exec() else { continue };
-                next.exec_with(saved_state(), false, None, None, Some(UpgradeReason::Binary));
+                upgrade_binary(&binary);
             }
         })
         .ok();
@@ -651,6 +675,35 @@ pub(crate) fn init() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "lint")]
+    #[test]
+    fn a_failed_binary_upgrade_can_resume_work_without_a_candidate_check() {
+        use std::sync::atomic::AtomicBool;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let test = "upgrade::tests::a_failed_binary_upgrade_can_resume_work_without_a_candidate_check";
+        if crate::lint::own_program_with(test, |command| {
+            command.env("HOME", root).env("XDG_CONFIG_HOME", root).env("XDG_STATE_HOME", root).env("XDG_RUNTIME_DIR", root);
+        })
+        .is_some()
+        {
+            return;
+        }
+
+        let taking_work = Arc::new(AtomicBool::new(true));
+        let due = taking_work.clone();
+        on_upgrade_due(move || due.store(false, Ordering::Relaxed));
+        let failed = taking_work.clone();
+        on_upgrade_failed(move || {
+            assert!(!failed.swap(true, Ordering::Relaxed), "the attempted upgrade had not stopped admission");
+        });
+        let binary = Binary { path: root.join("missing-binary"), id: None };
+        assert!(binary.for_exec().unwrap().checked.is_none());
+        upgrade_binary(&binary);
+        assert!(taking_work.load(Ordering::Relaxed), "the failed upgrade left admission closed");
+    }
 
     /// Protocol errors counted in a row while each comes soon after the
     /// start before it; the third ends the app; one long after starts the

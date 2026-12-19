@@ -15524,6 +15524,9 @@ Salvataggio di {}…
 Saving…
 Salvataggio…
 
+Exporting…
+Esportazione…
+
 Scala
 Scala
 
@@ -35541,8 +35544,8 @@ Questo accesso appartiene a Token Manager e non disturberà le tue altre session
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Questo accesso appartiene a Token Manager su {} e non disturberà le tue altre sessioni.
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit stava ancora leggendo o salvando il documento, quindi la copia non è stata salvata.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit stava ancora leggendo, salvando o esportando il documento, quindi la copia non è stata salvata.
 
 The document closed before the copy could be saved.
 Il documento si è chiuso prima che la copia potesse essere salvata.
@@ -35553,8 +35556,14 @@ Non è stato possibile leggere il file del documento, quindi la copia non è sta
 The document’s file couldn’t be read, so nothing was exported.
 Non è stato possibile leggere il file del documento, quindi non è stato esportato nulla.
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit stava ancora leggendo il documento o la sua finestra si è chiusa, quindi non è stato esportato nulla.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit sta per riavviarsi per un aggiornamento, quindi non è stato esportato nulla. Esporta di nuovo dopo il riavvio.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit stava ancora leggendo, salvando o esportando il documento, quindi non è stato esportato nulla.
+
+The document closed before it could be exported.
+Il documento è stato chiuso prima che potesse essere esportato.
 
 Import stopped part-way
 Importazione interrotta a metà

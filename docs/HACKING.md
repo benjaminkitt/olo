@@ -5808,7 +5808,10 @@ it.
 - `olo_kit::on_upgrade_due(f)` and `olo_kit::upgrade_waits_while(
   busy)`: a server finishes what is under way before it becomes its new
   version (Token Manager's drain); `busy` is asked four times a second
-  while an upgrade is due.
+  while an upgrade is due. `olo_kit::on_upgrade_failed(f)` lets an app
+  resume work after a failed binary replacement without registering
+  `on_upgrade_check`. Use `olo_kit::compositor_lost()` to release
+  waits for window input while still letting disk work finish.
 - Tips are `olo_kit::tip` (the palette's tooltip colours, BeOS's pale
   yellow in light mode): see "Tips" above.
 - `olo_kit::stay_resident()` keeps an app such as Tracker or Mail running
@@ -7869,6 +7872,13 @@ for a 3-second `sleep`.
   transfer. It keeps the lock the app returns through exec. If exec
   fails, the app can resume work in its failure hook. Other apps
   continue to run the program at their installed path.
+* `olo_kit::on_upgrade_failed` reopens work stopped by `on_upgrade_due`
+  after a failed binary replacement. It works independently of the
+  resident app's candidate check and runs only for binary replacement.
+  A display move or a lost compositor follows its own recovery path.
+  The wait predicate can use `olo_kit::compositor_lost()` to keep
+  waiting for disk writes while a reload reconnects without waiting
+  for a response to an alert on the old compositor.
 * For a private transfer across exec, `olo_kit::on_upgrade_reader`
   asks the app for one reader after the kit has saved its ordinary
   state. The app decides whether the session arranged this upgrade.
@@ -21154,9 +21164,9 @@ which is left for Save All's `doc::Written`.
 `DocView::run` asks it first, so a menu, a tool bar and an agent's
 command all pass it. A command that changes the document, or how it is
 laid out and shown, needs a document that has been read and can be
-changed. Save and Save As need a document that has been read and has no
-save under way. A spelling command needs the last right-clicked word to
-still match the text at its recorded position. The menus grey what
+changed. Save, Save As and Export need the window's file work to be idle.
+A spelling command needs the last right-clicked word to still match
+the text at its recorded position. The menus grey what
 `may_run` refuses (`as_runs`), and `DocView::command` answers false for
 it, so an agent hears that its command was not taken. A file that can't
 be read is a new document only when the system reports it missing
@@ -21168,23 +21178,27 @@ changed since (a letter typed while the worker was writing), it is
 unsaved again, and what was to follow the save, closing or reverting,
 asks about those changes first (`DocView::saved`, through `leave`).
 
-A window does one thing with its file at a time (`Work`): it reads the
-file, writes it, or waits to be closed after a failed read. `load`
-starts no read while a read or a write is under way, and `save` starts
-no second writer. Requests made while the window is busy are handled
-immediately; none are queued to run later. Save does nothing while the
-file is being read. While a writer is running, what was to follow a Save
-(closing or reverting) attaches to that writer (`writer_takes`). Closing
-with the close box or Close attaches to that writer too, and Quit and
-Close All count the window only once it is idle, so the window and an
-upgrade wait until the file is written. A name chosen in
-Save As while the window is busy is not written, and StyledEdit shows an
-alert of the app's own (`app_error`), which stays open if the window
-closes. The Export commands are greyed while the file is being read or
-the window waits to be closed (`can_export`), and a name chosen then in
-an Export panel that was already open is not written and gets an alert
-of the same kind. The Save panel carries what follows it
-(`Saving::after`), until it is answered or cancelled. The Save changes
+A window does one thing with its file at a time. `Work` tracks a read,
+a save, an export (`Work::Exporting`), or a window waiting to close
+after a failed read. `load` and `can_export` require `Work::Idle`.
+Close waits for a save or export already running. A confirmed Revert or
+a Save chosen in a question can follow the export. If the document
+changes after Save is chosen, StyledEdit asks again before writing.
+A confirmed Don't Save takes precedence over a Save waiting behind the
+export. Quit and Close All count a window once it is idle. A window that
+starts exporting after the count checks the close request again once
+the export finishes. An upgrade stops admitting exports and waits for
+active saves and exports to finish. An accepted Export name holds the
+upgrade while its answer waits for the document. The writer or the
+upgrade refusal takes over the hold when the document reads the answer.
+If the compositor is lost, reconnect waits for disk writers. An export
+to a pipe fails without waiting for a reader. Export failures and busy
+panel refusals raised during Quit stay open after the documents close.
+
+A name chosen in a Save or Export panel while the window is busy is
+refused with an app-level alert (`app_error`). The person can open the
+panel again once the window is idle. The Save panel carries what follows
+it (`Saving::after`), until it is answered or cancelled. The Save changes
 question carries its number and the revision it was asked at
 (`DocView::asked`, `Token`): the window drops an answer to a question
 put away or asked again since, and a Don't Save given after the document
@@ -21197,13 +21211,19 @@ A document's file panels and its Print panel are windows on loopers of
 their own, and they close with the document's window. Each panel leaves
 its answer in a box of its own (`AnswerBox`) and wakes the window with
 the panel's id (`DocMsg::Answered`), so an answer keeps its place in the
-window's queue. A closing window tells the app it has closed
-(`ToHub::Closed`), then marks each box, then closes the panel. An answer
+window's queue. Print to PDF gives its file panel a `PdfSetup` with the
+chosen paper and page range. That setup travels with the panel's answer
+and is dropped on cancellation. Export to PDF from the menu uses the
+local paper size and the whole document. A closing window tells the app
+it has closed (`ToHub::Closed`), then marks each box, then closes the
+panel. An answer
 that was waiting, or one that arrives afterwards, is handled once
 without the window (`Asked::left_behind`): a file to open or import goes
-to the app, a name chosen in Save As or Export gets the alert a busy
-window would have shown, and a picture or a print job is dropped. The
-app has forgotten the document by then, so a file chosen in Open that is
+to the app, a name chosen in Save As gets an alert that says the
+document closed before the copy could be saved, and a name chosen in
+Export gets “The document closed before it could be exported.” A
+picture or a print job is dropped. The app has forgotten the document
+by then, so a file chosen in Open that is
 the closing document's own opens in a new window, and one that another
 document shows brings that document forward.
 

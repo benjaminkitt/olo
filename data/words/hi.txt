@@ -15524,6 +15524,9 @@ Saving {}…
 Saving…
 सहेजा जा रहा है…
 
+Exporting…
+निर्यात किया जा रहा है…
+
 Scala
 Scala
 
@@ -35539,8 +35542,8 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 यह लॉगिन {} पर Token Manager का है और आपके अन्य सत्रों में बाधा नहीं डालेगा।
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit अभी दस्तावेज़ को पढ़ या सहेज रहा था, इसलिए प्रति सहेजी नहीं गई।
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit अभी दस्तावेज़ पढ़ रहा था, सहेज रहा था या निर्यात कर रहा था, इसलिए प्रति सहेजी नहीं गई।
 
 The document closed before the copy could be saved.
 प्रति सहेजे जाने से पहले दस्तावेज़ बंद हो गया।
@@ -35551,8 +35554,14 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
 दस्तावेज़ की फ़ाइल पढ़ी नहीं जा सकी, इसलिए कुछ भी निर्यात नहीं हुआ।
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit अभी दस्तावेज़ पढ़ रहा था या उसकी विंडो बंद हो गई, इसलिए कुछ भी निर्यात नहीं हुआ।
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit अपग्रेड के लिए रीस्टार्ट होने वाला है, इसलिए कुछ भी निर्यात नहीं हुआ। रीस्टार्ट होने के बाद फिर से निर्यात करें।
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit अभी दस्तावेज़ पढ़ रहा था, सहेज रहा था या निर्यात कर रहा था, इसलिए कुछ भी निर्यात नहीं हुआ।
+
+The document closed before it could be exported.
+दस्तावेज़ निर्यात होने से पहले बंद हो गया।
 
 Import stopped part-way
 आयात बीच में रुक गया

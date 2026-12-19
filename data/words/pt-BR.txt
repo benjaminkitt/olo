@@ -15524,6 +15524,9 @@ Salvando {}…
 Saving…
 Salvando…
 
+Exporting…
+Exportando…
+
 Scala
 Scala
 
@@ -35541,8 +35544,8 @@ Este login pertence ao Token Manager e não vai interferir nas suas outras sess�
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Este login pertence ao Token Manager em {} e não vai interferir nas suas outras sessões.
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-O StyledEdit ainda estava lendo ou salvando o documento, então a cópia não foi salva.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+O StyledEdit ainda estava lendo, salvando ou exportando o documento, então a cópia não foi salva.
 
 The document closed before the copy could be saved.
 O documento foi fechado antes que a cópia pudesse ser salva.
@@ -35553,8 +35556,14 @@ Não foi possível ler o arquivo do documento, então a cópia não foi salva.
 The document’s file couldn’t be read, so nothing was exported.
 Não foi possível ler o arquivo do documento, então nada foi exportado.
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-O StyledEdit ainda estava lendo o documento ou a janela foi fechada, então nada foi exportado.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+O StyledEdit está prestes a reiniciar para uma atualização, então nada foi exportado. Exporte novamente após reiniciar.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+O StyledEdit ainda estava lendo, salvando ou exportando o documento, então nada foi exportado.
+
+The document closed before it could be exported.
+O documento foi fechado antes que pudesse ser exportado.
 
 Import stopped part-way
 Importação interrompida no meio

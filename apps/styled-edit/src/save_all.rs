@@ -17,7 +17,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex, atomic::Ordering, mpsc},
     time::Duration,
 };
 
@@ -34,7 +34,7 @@ use std::{
     os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _},
 };
 
-use crate::{DocMsg, DocView, Hub, Stamp, ToHub, Work, doc, entry, file_name, lock, saving, to_hub};
+use crate::{CloseIf, DocMsg, DocView, Hub, Stamp, ToHub, Work, doc, entry, file_name, lock, saving, to_hub};
 
 /// StyledEdit's desktop entry: its folder for new documents is kept
 /// under it, and its notifications come from it. (A test reads no
@@ -190,6 +190,8 @@ pub(crate) struct Act {
     stuck: bool,
     /// The new files the run wrote, and what each is.
     written: Vec<(PathBuf, Identity)>,
+    /// File operation alerts shown during this Quit stay open to be read.
+    file_alerts: Vec<WindowId>,
 }
 
 enum Stage {
@@ -321,8 +323,20 @@ impl Hub {
         let leaving = if others.is_some() { Leaving::Closing } else { Leaving::Quitting };
         self.save_all.acts += 1;
         let serial = self.save_all.acts;
-        self.save_all.act = Some(Act { serial, round: 0, leaving, docs, others, stage: Stage::Settling, shown: BTreeMap::new(), discard: None, stuck: false, written: Vec::new() });
+        if others.is_none() {
+            self.shared.quitting.store(serial, Ordering::Release);
+        }
+        self.save_all.act =
+            Some(Act { serial, round: 0, leaving, docs, others, stage: Stage::Settling, shown: BTreeMap::new(), discard: None, stuck: false, written: Vec::new(), file_alerts: Vec::new() });
         self.count_again();
+    }
+
+    fn take_act(&mut self) -> Option<Act> {
+        let act = self.save_all.act.take()?;
+        if act.others.is_none() {
+            self.shared.quitting.store(0, Ordering::Release);
+        }
+        Some(act)
     }
 
     /// The act, if `act` and `round` are its own now.
@@ -368,7 +382,7 @@ impl Hub {
         // so, the first in front (E5). The next Quit asks about the rest.
         let alerts: Vec<u64> = a.docs.iter().filter(|id| counts[*id].page_alert).copied().collect();
         if let Some(first) = alerts.first().copied() {
-            self.save_all.act = None;
+            self.take_act();
             self.refresh_folder();
             for id in alerts.iter().rev() {
                 self.tell(*id, DocMsg::ActOver { front: *id == first });
@@ -434,7 +448,7 @@ impl Hub {
         a.stage = Stage::Closing { waiting: a.docs.iter().copied().collect(), closed: false };
         for d in docs.iter().filter(|d| a.docs.contains(&d.id)) {
             let token = a.shown[&d.id].token.clone();
-            d.window.messenger().send(DocMsg::CloseIf { act: a.serial, round: a.round, token, discard: discard.contains(&d.id) });
+            d.window.messenger().send(DocMsg::CloseIf(CloseIf { act: a.serial, round: a.round, token, discard: discard.contains(&d.id) }));
         }
     }
 
@@ -485,21 +499,35 @@ impl Hub {
 
     /// Every document of the act has closed.
     fn act_closed(&mut self) {
-        let Some(a) = self.save_all.act.take() else { return };
-        #[cfg(test)]
-        tests_seam::ended("closed");
+        let Some(a) = self.take_act() else { return };
         match a.others {
             // (The notice's hold, if one is out, keeps the app until it
             // has gone.)
-            None => olo_kit::close_all_and_quit(),
+            None if a.file_alerts.is_empty() => olo_kit::close_all_and_quit(),
+            None => olo_kit::all_windows(move |cx| {
+                if !a.file_alerts.contains(&cx.window_id()) {
+                    cx.request_close();
+                }
+            }),
             Some(others) => olo_kit::request_close_windows(&others),
+        }
+        #[cfg(test)]
+        tests_seam::ended("closed");
+    }
+
+    pub(crate) fn keep_file_alert(&mut self, act: u64, alert: WindowId) {
+        if let Some(a) = &mut self.save_all.act
+            && a.serial == act
+            && a.others.is_none()
+        {
+            a.file_alerts.push(alert);
         }
     }
 
     /// The act ends with what is open left open. A header and footer a
     /// failed or stopped run's row couldn't keep are said now (E5).
     fn end_act(&mut self) {
-        let Some(a) = self.save_all.act.take() else { return };
+        let Some(a) = self.take_act() else { return };
         for id in &a.docs {
             self.tell(*id, DocMsg::ActOver { front: false });
         }
@@ -1242,15 +1270,23 @@ impl DocView {
         }
     }
 
-    /// Closes the window for the act, in this turn, while it is at
-    /// `token`, idle, and has nothing unsaved (or is one Don't Save named):
-    /// else it stays and the act counts again.
-    pub(crate) fn close_if(&mut self, act: u64, round: u64, token: Token, discard: bool, cx: &mut Cx<Self>) {
-        if self.token() == token && self.work == Work::Idle && (discard || !self.doc.edited()) {
-            self.put_away(cx);
-            return cx.close_window();
+    /// Closes the window for the act if its revision still matches.
+    /// An export that began after the count gets to finish first.
+    pub(super) fn close_if(&mut self, close: CloseIf, cx: &mut Cx<Self>) {
+        if self.token() == close.token && (close.discard || !self.doc.edited()) {
+            match &mut self.work {
+                Work::Idle => {
+                    self.put_away(cx);
+                    return cx.close_window();
+                }
+                Work::Exporting { follow, .. } => {
+                    follow.close = Some(close);
+                    return;
+                }
+                _ => {}
+            }
         }
-        to_hub(ToHub::Kept(act, round, self.id));
+        to_hub(ToHub::Kept(close.act, close.round, self.id));
     }
 
     /// The act is over: the alert about a header and footer a row

@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-19
 
+### StyledEdit shows an export in progress
+
+*22:15* — Exporting… appears in the status line until the PDF worker finishes.
+
+![StyledEdit shows an export in progress](2026-12-19/221524-stylededit-shows-an-export-in-progress.png)
+
+### StyledEdit hid an export in progress
+
+*22:15* — While StyledEdit wrote a PDF, the status line showed only the document details.
+
+![StyledEdit hid an export in progress](2026-12-19/221524-stylededit-hid-an-export-in-progress.png)
+
 ### A notice names the files Save All made
 
 *17:15* — After Save All makes new files, StyledEdit sends a notice naming them before it quits. Show in Tracker opens each folder with its new files selected.

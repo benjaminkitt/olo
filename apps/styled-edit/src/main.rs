@@ -34,7 +34,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -120,6 +120,8 @@ enum ToHub {
     /// A window couldn't read its file: it goes, and this is said.
     Failed(u64, String),
     Closed(u64),
+    /// A panel chose a name after its document closed.
+    ClosedPanelRefusal(String, olo_kit::ExpectedWindow),
     /// Open documents' files changed on disk (another program wrote one).
     OnDisk(Vec<PathBuf>),
     /// Something every window shows changed (spelling on or off, a word
@@ -130,6 +132,8 @@ enum ToHub {
     Quit,
     /// Deskbar's Close All for these windows, as one act.
     CloseAll(Vec<olo_kit::WindowId>),
+    /// A file operation's alert that should outlive this Quit.
+    KeepFileAlert(u64, olo_kit::WindowId),
     /// A window's answer to a count of act `.0`, round `.1`: window `.2`.
     Counted(u64, u64, u64, Box<save_all::Count>),
     /// What window `.2`'s own question, asked for act `.0`, came to.
@@ -188,8 +192,8 @@ enum DocMsg {
     Picture(PathBuf, Option<(u32, u32)>, Option<String>, Option<Arc<olo_kit::RenderImage>>),
     /// One of its pictures decoded: drawn from now on.
     PictureLoaded(pictures::Loaded),
-    /// A copy written in another format.
-    Exported(PathBuf, Result<(), String>),
+    /// A copy written in another format, with its upgrade guard.
+    Exported(PathBuf, Result<(), String>, Arc<AtomicBool>),
     /// The document sent to a printer (its title).
     Printed(String, Result<(), String>),
     /// The panel with this id answered. Its answer waits in the panel's
@@ -229,12 +233,7 @@ enum DocMsg {
         report: Box<olo_kit::widgets::Report>,
     },
     /// Closed for the act, at `token`, if nothing changed.
-    CloseIf {
-        act: u64,
-        round: u64,
-        token: save_all::Token,
-        discard: bool,
-    },
+    CloseIf(CloseIf),
     /// The act is over: an alert that waited for it shows.
     ActOver {
         front: bool,
@@ -256,11 +255,30 @@ enum After {
     Row(u64, u64),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct CloseIf {
+    act: u64,
+    round: u64,
+    token: save_all::Token,
+    discard: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ExportFollow {
+    after: After,
+    /// A confirmed discard or Revert applies to this revision.
+    confirmed: Option<save_all::Token>,
+    /// Save chosen in a question that was already open.
+    save: Option<save_all::Token>,
+    /// A Quit or Close All that counted the window before the export began.
+    close: Option<CloseIf>,
+}
+
 /// What a window is doing with its file. It reads or writes one file at
 /// a time, so no answer can arrive for a document the window no longer
 /// holds, and no older writer can finish after a newer one. Requests
-/// made while the window is busy are handled immediately (`DocView::save`,
-/// `load`, `leave`); none are queued to run later.
+/// made while it is busy go through `save`, `load` and `leave`. A
+/// confirmed action that follows a writer waits for its answer.
 #[derive(Clone, Debug, PartialEq)]
 enum Work {
     Idle,
@@ -272,6 +290,11 @@ enum Work {
         to: PathBuf,
         generation: u64,
         after: After,
+    },
+    /// Writing a copy, with any save, close or revert waiting for it.
+    Exporting {
+        to: PathBuf,
+        follow: ExportFollow,
     },
     /// Its file couldn't be opened, and the app is about to close the
     /// window (`cant_open`). Nothing is read or written any more.
@@ -588,9 +611,6 @@ struct DocView {
     /// Tests waiting for this window's workers (`tell_rest`).
     #[cfg(test)]
     at_rest: Vec<std::sync::mpsc::Sender<()>>,
-    /// Exports being written, for the tests that wait for them.
-    #[cfg(test)]
-    exporting: usize,
     /// The misspelled word right-clicked. Forgotten when the text
     /// changes: its place is no longer the word's.
     spell: Option<Misspelled>,
@@ -604,9 +624,6 @@ struct DocView {
     /// The tool bars show (Document ▸ Show Toolbars).
     tool_bars: bool,
     pictures: RefCell<pictures::Pictures>,
-    /// The paper and pages the next PDF is made with (the Print panel's,
-    /// when it chose a PDF).
-    pdf_setup: Option<(olo_print::Paper, Option<(u32, u32)>)>,
     /// The file panels and the Print panel it has open. They close with
     /// the window (`window_closing`).
     panels: Vec<Panel>,
@@ -1066,15 +1083,12 @@ impl DocView {
             on_disk: Stamp::Missing,
             #[cfg(test)]
             at_rest: Vec::new(),
-            #[cfg(test)]
-            exporting: 0,
             spell: None,
             words: None,
             ruler,
             page_view: false,
             tool_bars,
             pictures: RefCell::new(pictures),
-            pdf_setup: None,
             panels: Vec::new(),
             last_panel: 0,
             finds: [None, None],
@@ -1373,8 +1387,14 @@ impl DocView {
         if self.loading() {
             info = "Loading…".into();
         }
-        if self.saving() {
-            info.push_str("   Saving…");
+        let activity = match self.work {
+            Work::Writing { .. } => Some("Saving…"),
+            Work::Exporting { .. } => Some(olo_kit::words::tr("Exporting…")),
+            _ => None,
+        };
+        if let Some(activity) = activity {
+            info.push_str("   ");
+            info.push_str(activity);
         }
         // (In the person's language, with what an alert said about it.)
         if self.read_only {
@@ -2066,7 +2086,7 @@ impl View for DocView {
         // (While a writer is out the window stays, with nothing unsaved
         // too: it closes when the file is written, and says so when it
         // couldn't be. An upgrade waits for the same answer.)
-        if self.doc.edited() || self.saving() {
+        if self.doc.edited() || self.writing() {
             self.leave(After::Close, cx);
             return false;
         }
@@ -2633,6 +2653,8 @@ enum Asked {
     /// A file panel: what it was for and the file chosen (None if it was
     /// cancelled).
     File(Purpose, Option<PathBuf>),
+    /// An accepted export name holds the upgrade while the answer waits.
+    Export(Format, PathBuf, ExportHold),
     /// The Save panel (None if it was cancelled).
     Save(Option<Chose>),
     /// The Print panel (None if it was cancelled).
@@ -2648,14 +2670,17 @@ impl Asked {
     /// closed document is not printed, and a cancelled panel chose
     /// nothing.
     fn left_behind(self) {
-        match self {
-            Asked::File(Purpose::Open, Some(path)) => to_hub(ToHub::Open(path)),
-            Asked::File(Purpose::Import, Some(path)) => to_hub(ToHub::Import(path)),
-            Asked::File(Purpose::SaveAs(_), Some(path)) => app_error(not_saved_closed_said(&file_name(&path))),
-            Asked::Save(Some(chose)) => app_error(not_saved_closed_said(&file_name(&chose.path))),
-            Asked::File(Purpose::Export(_), Some(path)) => app_error(not_exported_said(&file_name(&path))),
-            Asked::File(Purpose::Picture, _) | Asked::File(_, None) | Asked::Save(None) | Asked::Print(_) => {}
-        }
+        let said = match self {
+            Asked::File(Purpose::Open, Some(path)) => return to_hub(ToHub::Open(path)),
+            Asked::File(Purpose::Import, Some(path)) => return to_hub(ToHub::Import(path)),
+            Asked::File(Purpose::SaveAs(_), Some(path)) => not_saved_closed_said(&file_name(&path)),
+            Asked::Save(Some(chose)) => not_saved_closed_said(&file_name(&chose.path)),
+            Asked::File(Purpose::Export(_), Some(path)) | Asked::Export(_, path, _) => not_exported_closed_said(&file_name(&path)),
+            Asked::File(Purpose::Picture, _) | Asked::File(_, None) | Asked::Save(None) | Asked::Print(_) => return,
+        };
+        // The document or its panel still counts as a window on this
+        // looper. Keep the app alive until the Hub has opened the alert.
+        to_hub(ToHub::ClosedPanelRefusal(said, olo_kit::expect_window()));
     }
 }
 
@@ -2755,7 +2780,13 @@ enum Format {
     Word,
     OpenDocument,
     Rtf,
-    Pdf,
+    Pdf(Option<PdfSetup>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PdfSetup {
+    paper: olo_print::Paper,
+    pages: Option<(u32, u32)>,
 }
 
 impl Format {
@@ -2766,7 +2797,7 @@ impl Format {
             Format::Word => "docx",
             Format::OpenDocument => "odt",
             Format::Rtf => "rtf",
-            Format::Pdf => "pdf",
+            Format::Pdf(_) => "pdf",
         }
     }
 }
@@ -2798,8 +2829,14 @@ struct Shared {
     ruler: AtomicBool,
     /// New windows show the tool bars (as the last one shown or hidden).
     tool_bars: AtomicBool,
-    /// Each window's "a save is under way" (an upgrade waits for them).
+    /// Active saves and exports that an upgrade waits for.
     saving: Mutex<Vec<Weak<AtomicBool>>>,
+    /// The upgrade thread has stopped admitting exports.
+    upgrading: AtomicBool,
+    /// Queued Export answers and upgrade refusals still open.
+    export_holds: AtomicUsize,
+    /// The active Quit's serial, or zero.
+    quitting: AtomicU64,
     /// Where new documents go, as last read on a worker.
     folder: Mutex<save_all::Folder>,
     /// A read of it in the language chosen now has been asked for.
@@ -2811,12 +2848,49 @@ impl Shared {
         self.common.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn upgrade_pending(&self, compositor_lost: bool) -> bool {
+        let writers = lock(&self.saving);
+        writers.iter().any(|writer| writer.upgrade().is_some_and(|busy| busy.load(Ordering::Relaxed))) || (!compositor_lost && self.export_holds.load(Ordering::Acquire) != 0)
+    }
+
+    fn set_upgrading(&self, upgrading: bool) {
+        let _writers = lock(&self.saving);
+        self.upgrading.store(upgrading, Ordering::Relaxed);
+    }
+
+    fn reserve_export(self: &Arc<Self>) -> ExportHold {
+        let _writers = lock(&self.saving);
+        self.export_holds.fetch_add(1, Ordering::Relaxed);
+        ExportHold(self.clone())
+    }
+
+    fn export_guard(&self, hold: ExportHold) -> Result<Arc<AtomicBool>, ExportHold> {
+        let mut writers = lock(&self.saving);
+        if self.upgrading.load(Ordering::Relaxed) {
+            return Err(hold);
+        }
+        writers.retain(|writer| writer.strong_count() > 0);
+        let busy = Arc::new(AtomicBool::new(true));
+        writers.push(Arc::downgrade(&busy));
+        // Register the writer before giving back the answer's hold.
+        drop(hold);
+        Ok(busy)
+    }
+
     /// Whether the folder's untitled numbers were read in another
     /// language than the one chosen now, and no read in this one has been
     /// asked for yet (true once until the next read).
     fn folder_language_changed(&self) -> bool {
         let read_in = lock(&self.folder).language;
         !read_in.is_empty() && read_in != olo_kit::words::current().code && !self.folder_stale.swap(true, Ordering::Relaxed)
+    }
+}
+
+struct ExportHold(Arc<Shared>);
+
+impl Drop for ExportHold {
+    fn drop(&mut self) {
+        self.0.export_holds.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -3063,7 +3137,18 @@ impl Drop for Opening {
 
 /// Says something went wrong, with no window to say it over.
 fn app_error(message: String) {
-    let _ = open_app_alert("StyledEdit", "warning", &message, &["OK"], |_| {});
+    app_error_window(&message, || {});
+}
+
+fn app_error_window(message: &str, dismissed: impl Fn() + Send + Sync + 'static) -> olo_kit::WindowId {
+    open_app_alert("StyledEdit", "warning", message, &["OK"], move |_| dismissed()).id()
+}
+
+fn file_alert(quit: u64, message: &str, dismissed: impl Fn() + Send + Sync + 'static) {
+    let alert = app_error_window(message, dismissed);
+    if quit != 0 {
+        to_hub(ToHub::KeepFileAlert(quit, alert));
+    }
 }
 
 impl Hub {
@@ -3352,10 +3437,18 @@ impl Hub {
                 self.follow_files();
                 self.act_window_closed(id);
             }
+            ToHub::ClosedPanelRefusal(message, expected) => {
+                // Open and register on the Hub's looper. Either this
+                // alert joins the current Quit, or its sweep has run.
+                let alert = app_error_window(&message, || {});
+                self.keep_file_alert(self.shared.quitting.load(Ordering::Relaxed), alert);
+                drop(expected);
+            }
             ToHub::OnDisk(paths) => self.tell_all(|| DocMsg::OnDisk(paths.clone())),
             ToHub::Again(respell) => self.tell_all(|| DocMsg::Again(respell)),
             ToHub::Quit => self.quit(),
             ToHub::CloseAll(ids) => self.close_all(ids),
+            ToHub::KeepFileAlert(act, alert) => self.keep_file_alert(act, alert),
             ToHub::Counted(act, round, id, count) => self.counted(act, round, id, *count),
             ToHub::One(act, round, id, word) => self.one(act, round, id, word),
             ToHub::Kept(act, round, id) => self.kept(act, round, id),
@@ -3514,7 +3607,7 @@ const ANY_DOCUMENT: [&str; 17] = [
 /// nothing to do in the window, which a Close that followed the writer
 /// can have closed before the alert is read.
 fn not_saved_while_busy_said(name: &str) -> String {
-    let why = olo_kit::words::tr("StyledEdit was still reading or saving the document, so the copy wasn’t saved.");
+    let why = olo_kit::words::tr("StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.");
     olo_kit::tr!("“{}” couldn't be saved. {}", name, why).to_string()
 }
 
@@ -3535,11 +3628,19 @@ fn not_saved_unread_said(name: &str) -> String {
     olo_kit::tr!("“{}” couldn't be saved. {}", name, why).to_string()
 }
 
-/// Alert text shown when a name chosen in an Export panel couldn't be
-/// written because the window was reading the document's file or had
-/// closed.
+/// What an Export panel says when its document's window is busy.
 fn not_exported_said(name: &str) -> String {
-    let why = olo_kit::words::tr("StyledEdit was still reading the document, or its window closed, so nothing was exported.");
+    let why = olo_kit::words::tr("StyledEdit was still reading, saving or exporting the document, so nothing was exported.");
+    olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
+}
+
+fn not_exported_during_upgrade_said(name: &str) -> String {
+    let why = olo_kit::words::tr("StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.");
+    olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
+}
+
+fn not_exported_closed_said(name: &str) -> String {
+    let why = olo_kit::words::tr("The document closed before it could be exported.");
     olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
 }
 
@@ -3549,6 +3650,22 @@ fn not_exported_said(name: &str) -> String {
 fn not_exported_unread_said(name: &str) -> String {
     let why = olo_kit::words::tr("The document’s file couldn’t be read, so nothing was exported.");
     olo_kit::tr!("“{}” couldn't be written. {}", name, why).to_string()
+}
+
+fn write_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::{fs::File, io::Write as _, os::unix::fs::OpenOptionsExt as _};
+
+    let not_regular = || olo_kit::words::tr("not a regular file").to_string();
+    if path.metadata().is_ok_and(|info| !info.is_file()) {
+        return Err(not_regular());
+    }
+    // Follow an existing symlink as before. Check the opened file before
+    // truncating it, since the name can change after the panel's check.
+    let mut file = File::options().write(true).create(true).truncate(false).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path).map_err(|e| e.to_string())?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err(not_regular());
+    }
+    file.set_len(0).and_then(|()| file.write_all(bytes)).map_err(|e| e.to_string())
 }
 
 /// A worker the tests hold before it touches the file waits for their
@@ -3687,16 +3804,7 @@ impl DocView {
                 self.editor.relayout();
                 cx.invalidate();
             }
-            DocMsg::Exported(path, result) => {
-                #[cfg(test)]
-                {
-                    self.exporting -= 1;
-                    self.tell_rest();
-                }
-                if let Err(e) = result {
-                    self.error(olo_kit::tr!("“{}” couldn't be written. {}", file_name(&path), e), cx);
-                }
-            }
+            DocMsg::Exported(path, result, _guard) => self.exported(path, result, cx),
             DocMsg::Printed(title, result) => {
                 if let Err(e) = result {
                     self.error(olo_kit::tr!("“{}” couldn't be printed. {}", title, e), cx);
@@ -3708,6 +3816,7 @@ impl DocView {
                 let Some(at) = self.panels.iter().position(|panel| panel.id == id) else { return };
                 match self.panels.remove(at).answer.take() {
                     Some(Asked::File(purpose, path)) => self.chosen(purpose, path, cx),
+                    Some(Asked::Export(format, path, hold)) => self.export(path, format, hold, cx),
                     Some(Asked::Save(chose)) => self.save_answered(chose, cx),
                     Some(Asked::Print(choice)) => self.print_chosen(choice, cx),
                     None => {}
@@ -3723,7 +3832,7 @@ impl DocView {
                 #[cfg(test)]
                 self.tell_rest();
             }
-            DocMsg::CloseIf { act, round, token, discard } => self.close_if(act, round, token, discard, cx),
+            DocMsg::CloseIf(close) => self.close_if(close, cx),
             DocMsg::ActOver { front } => self.act_over(front, cx),
             DocMsg::Close => cx.close_window(),
             DocMsg::Again(respell) => {
@@ -3737,6 +3846,17 @@ impl DocView {
 
     fn error(&self, message: String, cx: &mut Cx<Self>) {
         let _ = open_alert(cx, "StyledEdit", "warning", &message, &["OK"], |_, _| {});
+    }
+
+    /// The file alert stays open through the Quit under way when it appeared.
+    fn file_work_error(&self, message: String, owner: Option<&mut Cx<Self>>) {
+        let quit = self.shared.quitting.load(Ordering::Acquire);
+        if quit == 0
+            && let Some(cx) = owner
+        {
+            return self.error(message, cx);
+        }
+        file_alert(quit, &message, || {});
     }
 
     /// `path` as the app read it for this window before it opened it
@@ -4140,7 +4260,7 @@ impl DocView {
     /// at and no save is under way.
     #[cfg(test)]
     fn tell_rest(&mut self) {
-        if !(self.loading() || self.checking_styles || self.stamping.is_some() || self.saving() || self.keeps_asked.is_some() || self.exporting > 0) {
+        if !(self.loading() || self.checking_styles || self.stamping.is_some() || self.writing() || self.keeps_asked.is_some()) {
             for waiting in self.at_rest.drain(..) {
                 let _ = waiting.send(());
             }
@@ -4179,8 +4299,20 @@ impl DocView {
     /// else the Save panel, saying why (part 4 of the file-attributes
     /// design).
     fn save_own(&mut self, after: After, cx: &mut Cx<Self>) {
+        // The existing panel already owns this save and what follows
+        // it. Cancel or refusal then ends that request.
+        if matches!(self.work, Work::Idle | Work::Exporting { .. })
+            && let Some(s) = &mut self.saving
+        {
+            if after != After::Nothing {
+                s.after = after;
+            }
+            olo_kit::raise(s.window.as_ref());
+            return;
+        }
         // One writer at a time, and none beside a reader.
-        match &self.work {
+        let save_at = matches!(self.work, Work::Exporting { .. }).then(|| self.token());
+        match &mut self.work {
             Work::Idle => {}
             // A Save beside a writer leaves what was to follow it
             // (closing, reverting) with that writer, whose answer asks
@@ -4189,19 +4321,16 @@ impl DocView {
                 self.writer_takes(after);
                 return;
             }
+            Work::Exporting { follow, .. } => {
+                follow.save = save_at;
+                if follow.after != After::Close {
+                    follow.after = after;
+                }
+                return;
+            }
             // Nothing is written while the file is being read, or once
             // it couldn't be opened.
             Work::Reading(_) | Work::Closing => return,
-        }
-        // The Save panel is open for this save: what was to follow waits
-        // for its answer, and the panel comes to the front with the
-        // keyboard, as it is.
-        if let Some(s) = &mut self.saving {
-            if after != After::Nothing {
-                s.after = after;
-            }
-            olo_kit::raise(s.window.as_ref());
-            return;
         }
         // A file it couldn't read: the panel, saying StyledEdit can't
         // tell whether it changed.
@@ -4292,7 +4421,11 @@ impl DocView {
 
     fn start_writing(&mut self, to: PathBuf, generation: u64, after: After, cx: &mut Cx<Self>) {
         self.work = Work::Writing { to, generation, after };
-        self.saving_said.store(true, Ordering::Relaxed);
+        {
+            // An export can hand off to this save. The upgrade check must see one writer or the other.
+            let _writers = lock(&self.shared.saving);
+            self.saving_said.store(true, Ordering::Relaxed);
+        }
         cx.invalidate();
     }
 
@@ -4737,7 +4870,7 @@ impl DocView {
             // own is read (a Close that follows the writer).
             _ => {
                 self.saving = None;
-                return app_error(not_saved_while_busy_said(&file_name(&chose.path)));
+                return self.file_work_error(not_saved_while_busy_said(&file_name(&chose.path)), None);
             }
         }
         if self.saving.is_none() {
@@ -5152,7 +5285,7 @@ impl DocView {
         // While a writer is out the window waits for its answer, asked
         // or not: the writer takes what was to follow, and `saved` comes
         // back here when it has written.
-        if self.writer_takes(after) {
+        if self.export_takes(after, false) || self.writer_takes(after) {
             return;
         }
         if !self.doc.edited() {
@@ -5179,7 +5312,7 @@ impl DocView {
     /// opening to its end, design ruling a on point G). The menu and
     /// agents go by this one.
     fn may_revert(&self) -> bool {
-        self.path.is_some() && self.doc.edited() && !self.saving() && self.saving.is_none()
+        self.path.is_some() && self.doc.edited() && !self.writing() && self.saving.is_none()
     }
 
     /// Handles Revert to Saved confirmation, `asked` as the question was
@@ -5194,7 +5327,7 @@ impl DocView {
     fn finish(&mut self, after: After, cx: &mut Cx<Self>) {
         // Never close or revert while a writer is running: Don't Save and a
         // confirmed Revert wait for its result, like closing does.
-        if self.writer_takes(after) {
+        if self.export_takes(after, true) || self.writer_takes(after) {
             return;
         }
         match after {
@@ -5223,10 +5356,17 @@ impl DocView {
         self.last_panel += 1;
         let (id, answer, to) = (self.last_panel, AnswerBox::default(), cx.messenger());
         let boxed = answer.clone();
-        (id, answer, move |asked| match boxed.put(asked) {
-            Some(asked) => asked.left_behind(),
-            None => {
-                to.send(DocMsg::Answered(id));
+        let shared = self.shared.clone();
+        (id, answer, move |asked| {
+            let asked = match asked {
+                Asked::File(Purpose::Export(format), Some(path)) => Asked::Export(format, path, shared.reserve_export()),
+                asked => asked,
+            };
+            match boxed.put(asked) {
+                Some(asked) => asked.left_behind(),
+                None => {
+                    to.send(DocMsg::Answered(id));
+                }
             }
         })
     }
@@ -5302,8 +5442,8 @@ impl DocView {
         match choice.printer.clone() {
             // A PDF: where to, first.
             None => {
-                self.pdf_setup = Some((choice.paper, choice.pages));
-                self.ask_panel(Purpose::Export(Format::Pdf), cx);
+                let setup = PdfSetup { paper: choice.paper, pages: choice.pages };
+                self.ask_panel(Purpose::Export(Format::Pdf(Some(setup))), cx);
             }
             Some(printer) => self.print(printer, choice, cx),
         }
@@ -5319,7 +5459,7 @@ impl DocView {
             Purpose::SaveAs(after) => self.save(Some(path), after, cx),
             Purpose::Picture => self.put_picture(path, cx),
             Purpose::Import => to_hub(ToHub::Import(path)),
-            Purpose::Export(f) => self.export(path, f, cx),
+            Purpose::Export(f) => self.export(path, f, self.shared.reserve_export(), cx),
         }
     }
 
@@ -5354,40 +5494,49 @@ impl DocView {
         });
     }
 
-    /// Whether a copy in another format can be made now. While its file
-    /// is read the window holds an empty document (or the one before a
-    /// Revert), and an export made then wrote that to the name chosen:
-    /// over the document's own file, when that was the name. A window
-    /// waiting to be closed after a failed read holds nothing, or the
-    /// text from before that read: neither is the file.
+    /// Export and the other operations on this window's file take turns.
     fn can_export(&self) -> bool {
-        !matches!(self.work, Work::Reading(_) | Work::Closing)
+        self.work == Work::Idle && !self.shared.upgrading.load(Ordering::Relaxed)
     }
 
     /// A copy of the document in `format` at `to` (on a worker); the
     /// document stays as it is, and where.
-    fn export(&mut self, to: PathBuf, format: Format, cx: &mut Cx<Self>) {
-        // (Taken before a refusal, so the paper and pages of a PDF that
-        // wasn't made don't go to the next one.)
-        let setup = if format == Format::Pdf { self.pdf_setup.take() } else { None };
-        // The Export commands are greyed then (`may_run`). This is a name
-        // chosen in an Export panel that was already open.
-        if !self.can_export() {
+    fn export(&mut self, to: PathBuf, format: Format, hold: ExportHold, cx: &mut Cx<Self>) {
+        if self.work != Work::Idle {
             let said = if matches!(self.work, Work::Closing) { not_exported_unread_said } else { not_exported_said };
-            return app_error(said(&file_name(&to)));
+            return self.file_work_error(said(&file_name(&to)), None);
         }
-        let done = cx.messenger();
+        let guard = match self.shared.export_guard(hold) {
+            Ok(guard) => guard,
+            Err(hold) => {
+                let quit = self.shared.quitting.load(Ordering::Acquire);
+                let hold = Mutex::new(Some(hold));
+                file_alert(quit, &not_exported_during_upgrade_said(&file_name(&to)), move || {
+                    drop(lock(&hold).take());
+                });
+                return;
+            }
+        };
+        self.work = Work::Exporting { to: to.clone(), follow: ExportFollow { after: After::Nothing, confirmed: None, save: None, close: None } };
+        cx.invalidate();
+
+        let window = olo_kit::expect_window();
+        let messenger = cx.messenger();
+        let done = move |path, result| {
+            messenger.send(DocMsg::Exported(path, result, guard));
+            drop(window);
+        };
         #[cfg(test)]
-        {
-            self.exporting += 1;
-        }
-        if format == Format::Pdf {
-            let (paper, range) = setup.unwrap_or((olo_print::local_paper(), None));
+        let held = self.held.take();
+        if let Format::Pdf(setup) = format {
+            let PdfSetup { paper, pages: range } = setup.unwrap_or_else(|| PdfSetup { paper: olo_print::local_paper(), pages: None });
             let (input, title) = self.page_input();
             std::thread::spawn(move || {
+                #[cfg(test)]
+                wait_for_test(held);
                 let pages = chosen(pages::pages(input, paper), range);
-                let r = olo_print::pdf(&pages, &title).and_then(|pdf| std::fs::write(&to, pdf).map_err(|e| e.to_string()));
-                done.send(DocMsg::Exported(to, r));
+                let r = olo_print::pdf(&pages, &title).and_then(|pdf| write_export(&to, &pdf));
+                done(to, r);
             });
             return;
         }
@@ -5396,6 +5545,8 @@ impl DocView {
         let page = d.doc.page.clone();
         let source = d.source();
         std::thread::spawn(move || {
+            #[cfg(test)]
+            wait_for_test(held);
             // Markdown as Markdown is its own text, as written.
             let own = matches!(source, Some(convert::Source::Markdown(_))) && format == Format::Markdown;
             if let Some(source) = source.as_ref().filter(|_| !own) {
@@ -5410,11 +5561,47 @@ impl DocView {
                 Format::Word => olo_richtext::write_docx(&rich()),
                 Format::OpenDocument => olo_richtext::write_odt(&rich()),
                 Format::Rtf => olo_richtext::write_rtf(&rich()),
-                Format::Pdf => unreachable!("made above"),
+                Format::Pdf(_) => unreachable!("made above"),
             };
-            let r = out.and_then(|bytes| std::fs::write(&to, bytes).map_err(|e| e.to_string()));
-            done.send(DocMsg::Exported(to, r));
+            let r = out.and_then(|bytes| write_export(&to, &bytes));
+            done(to, r);
         });
+    }
+
+    fn exported(&mut self, path: PathBuf, result: Result<(), String>, cx: &mut Cx<Self>) {
+        let Work::Exporting { to, follow } = &self.work else { return };
+        if *to != path {
+            return;
+        }
+        let follow = follow.clone();
+        self.work = Work::Idle;
+        cx.invalidate();
+        if let Err(error) = result {
+            let said = olo_kit::tr!("“{}” couldn't be written. {}", file_name(&path), error);
+            let will_close = follow.close.is_some() || follow.after == After::Close || self.act_turn.is_some() || self.pending_count.is_some();
+            self.file_work_error(said, (!will_close).then_some(&mut *cx));
+        }
+        if let Some(at) = follow.save {
+            if at == self.token() {
+                self.save_own(follow.after, cx);
+            } else if self.act_turn.is_some() {
+                self.act_word(save_all::OneWord::Changed);
+            } else if follow.after != After::Nothing {
+                self.leave(follow.after, cx);
+            }
+        } else if follow.confirmed.is_some_and(|at| at == self.token()) {
+            self.finish(follow.after, cx);
+        } else if follow.after != After::Nothing {
+            self.leave(follow.after, cx);
+        }
+        if let Some(close) = follow.close {
+            self.close_if(close, cx);
+        }
+        if self.saving.is_none() {
+            self.stamp_if_waiting(cx);
+        }
+        #[cfg(test)]
+        self.tell_rest();
     }
 
     /// The Find or Replace window for this document (one each).
@@ -5523,6 +5710,32 @@ impl DocView {
         matches!(self.work, Work::Writing { .. })
     }
 
+    fn writing(&self) -> bool {
+        matches!(self.work, Work::Writing { .. } | Work::Exporting { .. })
+    }
+
+    /// Keep a close ahead of a Revert, and remember what a discard confirmed.
+    fn export_takes(&mut self, after: After, confirmed: bool) -> bool {
+        let at = (confirmed && matches!(self.work, Work::Exporting { .. })).then(|| self.token());
+        let Work::Exporting { follow, .. } = &mut self.work else { return false };
+        match after {
+            // The question owns a repeat Close until the person answers it.
+            After::Close if confirmed || (!self.asking && follow.after != After::Close) => {
+                follow.after = after;
+                follow.confirmed = at;
+                if confirmed {
+                    follow.save = None;
+                }
+            }
+            After::Revert if follow.after != After::Close && follow.save.is_none() => {
+                follow.after = after;
+                follow.confirmed = at;
+            }
+            _ => {}
+        }
+        true
+    }
+
     /// Gives the writer that is out what is to follow it, and says
     /// whether one is out. Closing always follows. Reverting follows
     /// only a writer of the document's own file with nothing following
@@ -5604,7 +5817,7 @@ impl DocView {
             "new-rich" => to_hub(ToHub::NewRich),
             "open" => self.ask_panel(Purpose::Open, cx),
             "import" => self.ask_panel(Purpose::Import, cx),
-            "export:pdf" => self.ask_panel(Purpose::Export(Format::Pdf), cx),
+            "export:pdf" => self.ask_panel(Purpose::Export(Format::Pdf(None)), cx),
             "export:md" => self.ask_panel(Purpose::Export(Format::Markdown), cx),
             "export:html" => self.ask_panel(Purpose::Export(Format::Html), cx),
             "export:docx" => self.ask_panel(Purpose::Export(Format::Word), cx),
@@ -6005,6 +6218,9 @@ fn main() {
             ruler: AtomicBool::new(true),
             tool_bars: AtomicBool::new(true),
             saving: Mutex::default(),
+            upgrading: AtomicBool::new(false),
+            export_holds: AtomicUsize::new(0),
+            quitting: AtomicU64::new(0),
             folder: Mutex::default(),
             folder_stale: AtomicBool::new(false),
         });
@@ -6016,9 +6232,13 @@ fn main() {
             let docs: Vec<serde_json::Value> = windows.iter().filter_map(|s| serde_json::from_str(s).ok()).collect();
             serde_json::to_string(&docs).ok()
         });
-        // A save under way: the new version waits.
+        // Close export admission before the upgrade checks for active writers.
+        let due = shared.clone();
+        olo_kit::on_upgrade_due(move || due.set_upgrading(true));
+        let failed = shared.clone();
+        olo_kit::on_upgrade_failed(move || failed.set_upgrading(false));
         let busy = shared.clone();
-        olo_kit::upgrade_waits_while(move || busy.saving.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|b| b.upgrade().is_some_and(|b| b.load(Ordering::Relaxed))));
+        olo_kit::upgrade_waits_while(move || busy.upgrade_pending(olo_kit::compositor_lost()));
         let restored = olo_kit::restored_state().and_then(|s| serde_json::from_str::<Vec<SavedDoc>>(&s).ok());
         match restored {
             Some(docs) if !docs.is_empty() => {
@@ -6051,6 +6271,9 @@ mod tests {
                 ruler: true.into(),
                 tool_bars: true.into(),
                 saving: Mutex::default(),
+                upgrading: false.into(),
+                export_holds: 0.into(),
+                quitting: 0.into(),
                 folder: Mutex::default(),
                 folder_stale: false.into(),
             };
@@ -6094,6 +6317,7 @@ mod tests {
     };
     use olo_kit::{Cx, View, WindowHandle, widgets::Unsaved, words::tr};
 
+    mod export_work;
     mod save_all_acts;
 
     /// Ends a test whose window never answers; no test waits this long.
@@ -6106,6 +6330,9 @@ mod tests {
             ruler: true.into(),
             tool_bars: true.into(),
             saving: Mutex::default(),
+            upgrading: false.into(),
+            export_holds: 0.into(),
+            quitting: 0.into(),
             folder: Mutex::default(),
             folder_stale: false.into(),
         })
@@ -6746,7 +6973,7 @@ mod tests {
         assert!(!on(&window, |d, _| d.doc.edited()), "not saved: {:?}", said());
         let out = scratch.path().join("note.rtf");
         let to = out.clone();
-        on(&window, move |d, cx| d.export(to, Format::Rtf, cx));
+        on(&window, move |d, cx| d.chosen(Purpose::Export(Format::Rtf), Some(to), cx));
         settled(&window, "exported");
         let rich = olo_richtext::read_rtf(&std::fs::read(&out).unwrap()).unwrap();
         // (In its line, beside the words after it.)
@@ -9007,7 +9234,11 @@ mod tests {
     /// the same way.
     #[test]
     fn a_documents_panels_close_with_it_and_a_name_chosen_is_handled_once() {
-        let _lint = olo_kit::lint::Lint::new();
+        if !own_program("a_documents_panels_close_with_it_and_a_name_chosen_is_handled_once") {
+            return;
+        }
+        let app_ended = styled_edit();
+        let more_documents = olo_kit::expect_window();
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
         // A document with unsaved typing and its Save As panel open. The
@@ -9051,6 +9282,7 @@ mod tests {
         ended(&window, "a document closed with its panel stopped");
         let _ = go.send(());
         ended(&panel, "a panel that chose a name after its document closed");
+        hub(|_| {});
         assert_eq!(refused("Window first.txt"), 1, "{:?}", said());
         assert_eq!(text_in(&path), "Agenda");
 
@@ -9063,9 +9295,12 @@ mod tests {
         ended(&panel, "a panel that chose a name");
         let _ = go.send(());
         ended(&window, "a document closed ahead of a chosen name");
+        hub(|_| {});
         assert_eq!(refused("Name first.txt"), 1, "{:?}", said());
         assert_eq!(text_in(&path), "Agenda");
         close_what_is_left();
+        drop(more_documents);
+        app_ended.recv_timeout(HANG_GUARD).expect("StyledEdit did not exit after the panel refusals");
     }
 
     /// StyledEdit keeps no window of its own: it ends when its last

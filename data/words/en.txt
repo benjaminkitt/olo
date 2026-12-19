@@ -5153,6 +5153,7 @@ Saving the video…
 Saving {} of {}: {}…
 Saving {}…
 Saving…
+Exporting…
 Scala
 Scale:
 Scan
@@ -11743,11 +11744,15 @@ Token Manager: “{}” couldn’t be written: {}
 Token Manager: “{}” couldn’t be taken away: {}
 This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
 The document closed before the copy could be saved.
 The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+The document closed before it could be exported.
 Import stopped part-way
 Import stopped part-way.
 Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
