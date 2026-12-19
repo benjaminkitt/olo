@@ -293,7 +293,7 @@ impl Checks {
                     let again = checks.done(result.as_ref().err().copied(), |caller| {
                         checks.answer(&daemon, &target, caller, &result);
                     });
-                    if let Err(Failure::Writer(why @ State::Repair(_))) = result {
+                    if let Err(Failure::Writer(why @ State::Repair(..))) = result {
                         daemon.writer_repair(cli, why, || checks.current(&daemon, cli));
                     }
                     if !again { break }

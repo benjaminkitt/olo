@@ -5,11 +5,11 @@ use olo_armada_proto::activity::AccountStep;
 use olo_armada_proto::{AccountReason, CliKind, UserIdentity, account_login::{self as wire, Kind, Open}};
 use olo_armada_pty::SpawnedPty;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     io::{self, BufReader, Read, Write},
     net::Shutdown,
     os::unix::net::UnixStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc::{self, SyncSender}},
     thread,
     time::{Duration, Instant},
@@ -18,6 +18,8 @@ use zeroize::Zeroizing;
 
 const DEADLINE: Duration = Duration::from_secs(600);
 const SCREEN: usize = 8 * wire::MAX_BYTES;
+// How many events a sign-in's queue holds.
+const EVENTS: usize = 16;
 type Bytes = Zeroizing<Vec<u8>>;
 
 #[derive(Default)]
@@ -26,9 +28,28 @@ pub(super) struct Sessions(Mutex<Book>);
 #[derive(Default)]
 struct Book {
     live: HashMap<CliKind, Arc<Session>>,
+    // Programs whose sign-in has ended and whose outcome the app has yet
+    // to be sent: free for a new sign-in, not yet for a replacement.
+    replying: Vec<CliKind>,
     choosing: HashSet<CliKind>,
     pending: bool,
     replacing: bool,
+    // Run by the worker between freeing the program and the reply.
+    #[cfg(test)]
+    between: Option<Box<dyn FnOnce() + Send>>,
+    // Run once agy's help has ended, before the sign-in hears of it.
+    #[cfg(test)]
+    help_ended: Option<Box<dyn FnOnce() + Send>>,
+    // Run by the worker just before it asks the pool to save.
+    #[cfg(test)]
+    before_save: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Book {
+    // Nothing a replacement or a switch waits for.
+    fn idle(&self) -> bool {
+        self.live.is_empty() && self.replying.is_empty() && self.choosing.is_empty()
+    }
 }
 
 struct Session {
@@ -47,7 +68,10 @@ enum Event {
     Command(Kind, Bytes),
     Output(Bytes),
     Eof,
-    Exit,
+    // Whether the program exited with 0.
+    Exit(bool),
+    // Whether agy signs in on plain lines, as its help said.
+    Help(bool),
     Stop,
     #[cfg(test)]
     Time(Instant),
@@ -62,7 +86,7 @@ impl Drop for Choice {
         if let Some(engine) = self.0.upgrade() {
             let mut book = engine.sign_ins.0.lock().unwrap();
             book.choosing.remove(&self.1);
-            if book.pending && book.live.is_empty() && book.choosing.is_empty() {
+            if book.pending && book.idle() {
                 engine.ptys.wake_forker();
             }
         }
@@ -71,26 +95,46 @@ impl Drop for Choice {
 
 impl Sessions {
     pub(super) fn active(&self, cli: CliKind) -> bool {
-        self.0.lock().unwrap().live.contains_key(&cli)
+        let book = self.0.lock().unwrap();
+        book.live.contains_key(&cli) || book.replying.contains(&cli)
     }
 }
 
 struct Lease {
     engine: Arc<ArmadaEngine>,
     program: CliKind,
+    // The session taken off the book, once the program is free.
+    released: Option<Option<Arc<Session>>>,
+}
+
+impl Lease {
+    // Frees the program for the next sign-in, before the app hears the
+    // outcome, so that its Try Again finds it free. Keep the program
+    // reserved until the staging peer has closed. Until the outcome is
+    // sent the program is `replying`: no replacement, switch or run starts.
+    fn release(&mut self) {
+        if self.released.is_some() { return }
+        let roster = self.engine.pool.roster(self.program);
+        let mut book = self.engine.sign_ins.0.lock().unwrap();
+        self.released = Some(book.live.remove(&self.program));
+        book.replying.push(self.program);
+        self.engine.login_finished(self.program, roster.ok());
+    }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        // Keep the program reserved until the staging peer has closed.
+        self.release();
+        let session = self.released.take().flatten();
         // Reopen even on cancel. A reset may have arrived in the meantime.
-        let roster = self.engine.pool.roster(self.program);
+        // (After the app has heard, so a replacement waits for that.)
         let mut book = self.engine.sign_ins.0.lock().unwrap();
-        let session = book.live.remove(&self.program);
-        if book.pending && book.live.is_empty() && book.choosing.is_empty() {
+        if let Some(at) = book.replying.iter().position(|p| *p == self.program) {
+            book.replying.swap_remove(at);
+        }
+        if book.pending && book.idle() {
             self.engine.ptys.wake_forker();
         }
-        self.engine.login_finished(self.program, roster.ok());
         drop(book);
         self.engine.account_view_changed();
         if let Some(s) = session && let Some(recheck) = s.recheck.lock().unwrap().take() {
@@ -119,7 +163,7 @@ impl ArmadaEngine {
 
     pub(super) fn mode_permit(self: &Arc<Self>, cli: CliKind) -> Option<Choice> {
         let mut book = self.sign_ins.0.lock().unwrap();
-        if book.live.contains_key(&cli) || book.replacing || !book.choosing.insert(cli) {
+        if book.live.contains_key(&cli) || book.replying.contains(&cli) || book.replacing || !book.choosing.insert(cli) {
             return None;
         }
         Some(Choice(Arc::downgrade(self), cli))
@@ -130,7 +174,7 @@ impl ArmadaEngine {
     pub fn replace_after_login(&self, requested: bool) -> Option<Replacing<'_>> {
         let mut book = self.sign_ins.0.lock().unwrap();
         book.pending |= requested;
-        if !book.pending || !book.live.is_empty() || !book.choosing.is_empty() || book.replacing {
+        if !book.pending || !book.idle() || book.replacing {
             return None;
         }
         book.pending = false;
@@ -151,12 +195,17 @@ impl ArmadaEngine {
     }
 
     /// The scheduler's hard stop takes priority even with a full input queue.
+    /// It ends any wait on the pool at once. The pool hears the sign-in end
+    /// once the worker has ended the program and lets go of the stage. Once
+    /// it returns, the worker asks the pool to save nothing more.
     pub fn stop_private_login(&self, program: CliKind) {
         if let Some(s) = self.sign_ins.0.lock().unwrap().live.get(&program) {
+            let pool = s.pool.lock().unwrap();
             s.stop.store(true, Ordering::Release);
-            if let Some(socket) = s.pool.lock().unwrap().as_ref() {
-                let _ = socket.shutdown(Shutdown::Both);
+            if let Some(socket) = pool.as_ref() {
+                let _ = socket.shutdown(Shutdown::Read);
             }
+            drop(pool);
             let _ = s.events.try_send(Event::Stop);
         }
     }
@@ -200,14 +249,14 @@ impl ArmadaEngine {
         let bin = self.agy_auth.find_cli_binary(program)?;
         let mut key = Zeroizing::new([0; wire::KEY_BYTES]);
         getrandom::fill(&mut *key).ok()?;
-        let (tx, rx) = mpsc::sync_channel(16);
+        let (tx, rx) = mpsc::sync_channel(EVENTS);
         let session = Arc::new(Session { owner: open.user.clone(), key, stop: false.into(), pool: Mutex::default(), attached: false.into(), recheck: Mutex::default(), events: tx });
         {
             let mut book = self.sign_ins.0.lock().unwrap();
             if book.pending || book.replacing || book.choosing.contains(&program) || book.live.contains_key(&program) { return None }
             book.live.insert(program, session.clone());
         }
-        let lease = Lease { engine: self.clone(), program };
+        let mut lease = Lease { engine: self.clone(), program, released: None };
         if self.changing_mode(program) { return None }
         let s = session.clone();
         thread::Builder::new().name("private-sign-in".into()).spawn(move || {
@@ -215,6 +264,13 @@ impl ArmadaEngine {
             let mut terminal = Terminal::new();
             let result = terminal.run(&lease, &s, bin, rx).unwrap_or(Kind::NoAccount);
             s.pool.lock().unwrap().take();
+            terminal.child.take();
+            lease.release();
+            #[cfg(test)]
+            {
+                let between = lease.engine.sign_ins.0.lock().unwrap().between.take();
+                if let Some(between) = between { between() }
+            }
             terminal.dispose(result);
             let (step, words) = if matches!(result, Kind::Added) {
                 (AccountStep::Added, "Account added.")
@@ -284,10 +340,60 @@ impl Terminal {
         }
     }
 
-    fn launch(&mut self, lease: &Lease, bin: PathBuf, root: PathBuf, tx: SyncSender<Event>) -> io::Result<()> {
+    // agy 1.6 and later sign in on plain lines, which this terminal shows as
+    // they are. Its help is asked in the home's own `tmp`, and removed
+    // after, on a thread of its own: the sign-in hears Cancel and a stop
+    // meanwhile, and they end the help. The sign-in goes on only once the
+    // help has been reaped, or its guard has run out again after the halt.
+    // What else the app sends meanwhile is `held` for the program, as many
+    // as the event queue holds. None: the sign-in is over.
+    fn ask_help(&mut self, lease: &Lease, session: &Session, (bin, root): (&Path, &Path), rx: &mpsc::Receiver<Event>, deadline: Instant, held: &mut VecDeque<Event>) -> io::Result<Option<bool>> {
+        // (agy's help ends within its own guard once halted. Its end comes
+        // on a channel of its own, which a full event queue can't hold up.)
+        struct Halting(crate::agy_auth::Halt, mpsc::Receiver<()>);
+        impl Drop for Halting {
+            fn drop(&mut self) {
+                self.0.now();
+                let _ = self.1.recv();
+            }
+        }
+        let (ended, end) = mpsc::channel();
+        let halt = Halting(crate::agy_auth::Halt::default(), end);
+        let (engine, help, events) = (lease.engine.clone(), halt.0.clone(), session.events.clone());
+        let (bin, tmp, path) = (bin.to_owned(), root.join("tmp"), crate::account_path::path(&lease.engine.home_dir, Some(bin), None));
+        thread::Builder::new().name("agy-help-wait".into()).spawn(move || {
+            let line_mode = engine.agy_auth.agy_line_mode(&bin, &[], &tmp, &path, &help);
+            #[cfg(test)]
+            {
+                let ended = engine.sign_ins.0.lock().unwrap().help_ended.take();
+                if let Some(ended) = ended { ended() }
+            }
+            let _ = ended.send(());
+            let _ = events.send(Event::Help(line_mode));
+        })?;
+        loop {
+            let Ok(event) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else { return Ok(None) };
+            match event {
+                Event::Help(line_mode) => return Ok(Some(line_mode)),
+                Event::Connect(app) => self.connect(app, session),
+                Event::Disconnect => self.detach(),
+                Event::Command(Kind::Decline | Kind::Cancel, _) | Event::Stop => return Ok(None),
+                #[cfg(test)]
+                Event::Time(time) if time >= deadline => return Ok(None),
+                Event::Command(..) if held.len() < EVENTS => held.push_back(event),
+                Event::Command(..) => return Err(io::ErrorKind::WouldBlock.into()),
+                _ => {}
+            }
+            if Instant::now() >= deadline || session.stop.load(Ordering::Acquire) { return Ok(None) }
+        }
+    }
+
+    // Whether only a clean exit may add the account.
+    fn launch(&mut self, lease: &Lease, bin: PathBuf, root: PathBuf, line_mode: bool, tx: SyncSender<Event>) -> io::Result<bool> {
         let path = crate::account_path::path(&lease.engine.home_dir, Some(&bin), None);
-        let cfg = crate::agy_auth::private_config(lease.program, bin, root, path);
-        let (input, pending) = mpsc::sync_channel::<Bytes>(4);
+        let cfg = crate::agy_auth::private_login_config(lease.program, bin, root, path, line_mode);
+        // (Room for every key held while agy's help was asked.)
+        let (input, pending) = mpsc::sync_channel::<Bytes>(EVENTS);
         let child = Child(SpawnedPty::spawn(&cfg).map_err(|_| io::ErrorKind::Other)?, input);
         let mut write = std::fs::File::from(child.0.master.try_clone()?);
         thread::Builder::new().name("login-input".into()).spawn(move || {
@@ -299,8 +405,8 @@ impl Terminal {
         let mut read = std::fs::File::from(child.0.master.try_clone()?);
         let exit = tx.clone();
         thread::Builder::new().name("login-exit".into()).spawn(move || {
-            olo_armada_pty::ended_unwaited(pid, true);
-            let _ = exit.send(Event::Exit);
+            let clean = olo_armada_pty::ended_unwaited(pid, true) == Some((0, None));
+            let _ = exit.send(Event::Exit(clean));
         })?;
         thread::Builder::new().name("login-output".into()).spawn(move || {
             let mut buffer = Zeroizing::new([0; wire::MAX_BYTES]);
@@ -315,7 +421,7 @@ impl Terminal {
             let _ = tx.send(Event::Eof);
         })?;
         self.child = Some(child);
-        Ok(())
+        Ok(line_mode)
     }
 
     fn run(&mut self, lease: &Lease, session: &Session, bin: PathBuf, rx: mpsc::Receiver<Event>) -> io::Result<Kind> {
@@ -325,18 +431,51 @@ impl Terminal {
         self.connect(app, session);
         if !lease.engine.login_owner(lease.program) { return Ok(NoAccount) }
         let (mut stage, root) = Stage::open(lease, deadline, session)?;
+        let outcome = self.staged(lease, session, (bin, root), rx, &mut stage, deadline);
+        // (The program has ended, and been reaped, before the pool hears the
+        // sign-in end, so nothing of it writes in the home the pool removes.)
+        self.end_program();
+        outcome
+    }
+
+    // Ends the program, if it runs, and reaps it.
+    fn end_program(&mut self) {
+        self.child.take();
+    }
+
+    // The sign-in from the pool's staging home on (`root`; none: a save the
+    // pool kept for a retry).
+    fn staged(&mut self, lease: &Lease, session: &Session, (bin, root): (PathBuf, Option<PathBuf>), rx: mpsc::Receiver<Event>, stage: &mut Stage, deadline: Instant) -> io::Result<Kind> {
+        use Kind::*;
         let stopped = || Instant::now() >= deadline || session.stop.load(Ordering::Acquire);
         if stopped() { return Ok(NoAccount) }
         let retry = root.is_none();
+        let (mut strict, mut held) = (false, VecDeque::new());
         if let Some(root) = root {
-            self.launch(lease, bin, root, session.events.clone())?;
+            let line_mode = lease.program == CliKind::Antigravity && match self.ask_help(lease, session, (&bin, &root), &rx, deadline, &mut held)? {
+                Some(line_mode) => line_mode,
+                None => {
+                    // (A Cancel discards the sign-in. After a stop the pool
+                    // hears the end when the stage goes.)
+                    if !stopped() { stage.0.write_all(b"X")?; }
+                    return Ok(NoAccount);
+                }
+            };
+            if stopped() { return Ok(NoAccount) }
+            strict = self.launch(lease, bin, root, line_mode, session.events.clone())?;
         } else {
             self.state = Some(SaveFailed);
             self.send(SaveFailed, &[]);
         }
-        let (mut closed, mut exited, mut eof) = (retry, retry, retry);
+        let (mut closed, mut exited, mut eof, mut failed) = (retry, retry, retry, false);
         loop {
-            let Ok(event) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else { return Ok(NoAccount) };
+            let event = match held.pop_front() {
+                Some(event) => event,
+                None => {
+                    let Ok(event) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) else { return Ok(NoAccount) };
+                    event
+                }
+            };
             #[cfg(test)]
             if let Event::Time(time) = event && time >= deadline { return Ok(NoAccount) }
             if stopped() { return Ok(NoAccount) }
@@ -351,7 +490,7 @@ impl Terminal {
                     continue;
                 }
                 Event::Eof => { eof = true; None }
-                Event::Exit => { exited = true; None }
+                Event::Exit(clean) => { exited = true; failed = strict && !clean; None }
                 Event::Command(Input, data) if !closed && !exited => {
                     self.child.as_ref().unwrap().1.try_send(data).map_err(|_| io::ErrorKind::WouldBlock)?;
                     continue;
@@ -365,6 +504,7 @@ impl Terminal {
                 Event::Command(Confirm, _) if self.state == Some(Standby) => Some(b'Y'),
                 Event::Command(Retry, _) if self.state == Some(SaveFailed) => Some(b'R'),
                 Event::Command(Decline | Cancel, _) => {
+                    self.end_program();
                     stage.0.write_all(b"X")?;
                     return Ok(NoAccount);
                 }
@@ -372,6 +512,15 @@ impl Terminal {
                 _ => continue,
             };
             if !(exited && eof) { continue }
+            if failed {
+                // (agy in line mode saves its sign-in once the code is
+                // accepted, which can be before its plan list, and what it
+                // exits with after a q there hasn't been seen. Only an exit
+                // with 0 adds the account. The app keeps what agy printed.)
+                self.end_program();
+                stage.0.write_all(b"X")?;
+                return Ok(NoAccount);
+            }
             if self.child.take().is_some() {
                 self.state = Some(Exited);
                 self.send(Exited, &[]);
@@ -379,7 +528,12 @@ impl Terminal {
             if !closed { continue }
             if stopped() { return Ok(NoAccount) }
             zeroize::Zeroize::zeroize(&mut *self.screen);
-            let outcome = stage.capture(command.unwrap_or(b'C'), deadline)?;
+            #[cfg(test)]
+            {
+                let before_save = lease.engine.sign_ins.0.lock().unwrap().before_save.take();
+                if let Some(before_save) = before_save { before_save() }
+            }
+            let outcome = stage.capture(command.unwrap_or(b'C'), deadline, session)?;
             if !matches!(outcome, Standby | SaveFailed) { return Ok(outcome) }
             self.state = Some(outcome);
             self.send(outcome, &[]);
@@ -388,7 +542,32 @@ impl Terminal {
 }
 
 // This socket owns the clean folder. Losing it never means "capture".
-struct Stage(UnixStream);
+// The pool's socket for one sign-in, and the sign-in's deadline.
+struct Stage(UnixStream, Instant);
+
+impl Drop for Stage {
+    // The pool lets go of the program's sign-in (its staging home and its
+    // lock) before it closes this socket. Waiting for that here, until the
+    // deadline and for 20 s at most, means a Try Again told the outcome
+    // finds the program free, unless the pool takes longer. A stop shuts
+    // the socket's reading half, which ends the wait at once.
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Write);
+        let until = Instant::now() + self.1.saturating_duration_since(Instant::now()).min(Duration::from_secs(20));
+        let mut rest = [0; 64];
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() || self.0.set_read_timeout(Some(left)).is_err() { return }
+            match self.0.read(&mut rest) {
+                Ok(0) => return,
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    }
+}
+
 impl Stage {
     fn open(lease: &Lease, deadline: Instant, session: &Session) -> io::Result<(Self, Option<PathBuf>)> {
         let pool = &lease.engine.pool;
@@ -405,7 +584,7 @@ impl Stage {
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;
         let request = serde_json::json!({"do":"login","provider":program,"operation":id});
         writeln!(stream, "{request}")?;
-        let mut stage = Self(stream);
+        let mut stage = Self(stream, deadline);
         match stage.reply(deadline)? {
             b'O' => Ok((stage, Some(root))),
             b'R' => Ok((stage, None)),
@@ -421,8 +600,12 @@ impl Stage {
         Ok(reply[0])
     }
 
-    fn capture(&mut self, command: u8, deadline: Instant) -> io::Result<Kind> {
+    fn capture(&mut self, command: u8, deadline: Instant, session: &Session) -> io::Result<Kind> {
+        // (Asked under the lock a stop takes, so never once a stop has come.)
+        let pool = session.pool.lock().unwrap();
+        if session.stop.load(Ordering::Acquire) { return Ok(Kind::NoAccount) }
         self.0.write_all(&[command])?;
+        drop(pool);
         Ok(match self.reply(deadline)? {
             b'A' => {
                 let _ = self.0.write_all(b"D");
@@ -446,6 +629,21 @@ impl Sessions {
     pub(super) fn detached(&self, cli: CliKind) -> bool {
         self.0.lock().unwrap().live.get(&cli).is_some_and(|s| !s.attached.load(Ordering::Acquire))
     }
+    // Runs `then` on the next sign-in's worker once it has freed its
+    // program, before the app hears the outcome.
+    pub(super) fn between_release_and_reply(&self, then: impl FnOnce() + Send + 'static) {
+        self.0.lock().unwrap().between = Some(Box::new(then));
+    }
+    // Runs `then` once the next help of agy has exited and been reaped,
+    // before the sign-in that asked it goes on.
+    pub(super) fn when_help_ended(&self, then: impl FnOnce() + Send + 'static) {
+        self.0.lock().unwrap().help_ended = Some(Box::new(then));
+    }
+    // Runs `then` on the next sign-in's worker just before it asks the pool
+    // to save.
+    pub(super) fn before_save(&self, then: impl FnOnce() + Send + 'static) {
+        self.0.lock().unwrap().before_save = Some(Box::new(then));
+    }
 }
 
 #[cfg(test)]
@@ -461,7 +659,7 @@ impl ArmadaEngine {
             stop: false.into(), pool: Mutex::new(Some(pool)), attached: false.into(), recheck: Mutex::default(),
         });
         assert!(self.sign_ins.0.lock().unwrap().live.insert(program, session).is_none());
-        let _lease = Lease { engine: self.clone(), program };
+        let _lease = Lease { engine: self.clone(), program, released: None };
         run(peer);
     }
 }

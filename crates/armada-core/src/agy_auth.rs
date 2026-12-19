@@ -106,8 +106,39 @@ pub struct AgyAuthManager {
     current: Mutex<Option<String>>,
     /// Kept while each program file stays the same.
     line_modes: Mutex<LineModes>,
-    /// How long `agy login --help` may take ([`AGY_HELP_HANG_GUARD`]; shorter in a test).
-    help_guard: Duration,
+    /// How long `agy login --help` may take ([`AGY_HELP_HANG_GUARD`]; another in a test).
+    help_guard: Mutex<HelpTime>,
+}
+
+/// How long agy's help has to answer, and then, once it has been ended, to be reaped.
+#[derive(Clone)]
+struct HelpTime {
+    answer: Duration,
+    reap: Duration,
+    // (What a test hears of the help's steps.)
+    #[cfg(test)]
+    steps: Option<Arc<dyn Fn(HelpStep) + Send + Sync>>,
+}
+
+impl HelpTime {
+    #[cfg(test)]
+    fn step(&self, step: HelpStep) {
+        if let Some(steps) = &self.steps {
+            steps(step);
+        }
+    }
+}
+
+/// A step of agy's help that a test can wait for.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum HelpStep {
+    /// Its time to answer ran out, and it was ended.
+    GuardRanOut,
+    /// It has exited, and its reaper is about to reap it.
+    BeforeReap,
+    /// A halt came while it was being reaped, and changed nothing.
+    HaltIgnored,
 }
 
 impl AgyAuthManager {
@@ -136,8 +167,27 @@ impl AgyAuthManager {
             sessions: Mutex::new(HashMap::new()),
             current: Mutex::new(None),
             line_modes: Mutex::new(HashMap::new()),
-            help_guard: AGY_HELP_HANG_GUARD,
+            help_guard: Mutex::new(HelpTime {
+                answer: AGY_HELP_HANG_GUARD,
+                reap: AGY_HELP_HANG_GUARD,
+                #[cfg(test)]
+                steps: None,
+            }),
         }
+    }
+
+    /// Gives agy's help `answer` to answer in from now on, and `reap` to be reaped in once
+    /// it has been ended.
+    #[cfg(test)]
+    pub fn set_help_guard(&self, answer: Duration, reap: Duration) {
+        let mut time = self.help_guard.lock().unwrap();
+        (time.answer, time.reap) = (answer, reap);
+    }
+
+    /// Tells `steps` of each step of agy's help from now on (none: no longer).
+    #[cfg(test)]
+    pub(crate) fn watch_help(&self, steps: Option<Arc<dyn Fn(HelpStep) + Send + Sync>>) {
+        self.help_guard.lock().unwrap().steps = steps;
     }
 
     /// Runs `program` for harness `cli` from now on (a test's fake).
@@ -472,7 +522,7 @@ impl AgyAuthManager {
 
         // (Asked on the sign-in's own PATH, its browser shim first. A link the help left is
         // not this sign-in's.)
-        let line_mode = cli == CliKind::Antigravity && self.agy_line_mode(&bin_path, &prefix, staging_dir, &env["PATH"]);
+        let line_mode = cli == CliKind::Antigravity && self.agy_line_mode(&bin_path, &prefix, staging_dir, &env["PATH"], &Halt::default());
         let _ = std::fs::remove_file(&url_file);
         let mut cfg = login_config(cli, bin_path, staging_dir.to_owned(), env, Default::default(), line_mode);
         cfg.argv.splice(1..1, prefix);
@@ -560,7 +610,7 @@ impl AgyAuthManager {
     /// Whether this agy signs in on plain lines, `agy login --no-browser` (agy 1.6 and
     /// later). Its own help says so, asked once for each program and asked again when the
     /// program file changes. An older agy gets its full-screen sign-in, as before.
-    fn agy_line_mode(&self, bin: &Path, prefix: &[String], staging: &Path, path: &str) -> bool {
+    pub(crate) fn agy_line_mode(&self, bin: &Path, prefix: &[String], staging: &Path, path: &str, halt: &Halt) -> bool {
         let stamp = std::fs::metadata(bin).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
         let key = (bin.to_owned(), prefix.to_vec());
         if let Some(&(known, line_mode)) = self.line_modes.lock().unwrap().get(&key)
@@ -571,7 +621,8 @@ impl AgyAuthManager {
         // (Only a whole answer is kept: one read to its end from a help that exited 0. A help
         // that hung, failed or could not start is asked again at the next sign-in. Meanwhile
         // a flag it did print is used, and without one the sign-in uses the full-screen view.)
-        let help = agy_help(bin, prefix, staging, path, self.help_guard);
+        let time = self.help_guard.lock().unwrap().clone();
+        let help = agy_help(bin, prefix, staging, path, &time, halt);
         if help.whole {
             self.line_modes.lock().unwrap().insert(key, (stamp, help.lists_no_browser));
         }
@@ -584,6 +635,40 @@ impl AgyAuthManager {
 /// hangs.)
 const AGY_HELP_HANG_GUARD: Duration = Duration::from_secs(20);
 
+/// Ends a help still running, with whatever it started, once its sign-in has gone (a Cancel,
+/// a stop). A help not yet started then never starts.
+#[derive(Clone, Default)]
+pub(crate) struct Halt(Arc<Mutex<Halted>>);
+
+// Whether it was halted, and where the help's wait hears it.
+#[derive(Default)]
+struct Halted {
+    halted: bool,
+    wake: Option<std::sync::mpsc::Sender<Option<bool>>>,
+}
+
+impl Halt {
+    pub(crate) fn now(&self) {
+        let mut halt = self.0.lock().unwrap();
+        halt.halted = true;
+        if let Some(tx) = halt.wake.take() {
+            let _ = tx.send(None);
+        }
+    }
+
+    // Starts the help unless it was halted, and from then on a halt reaches
+    // its wait at `tx`. Under the lock, a halt comes either first, and
+    // nothing starts, or after, and ends what started. None: halted.
+    fn start(&self, cmd: &mut std::process::Command, tx: &std::sync::mpsc::Sender<Option<bool>>) -> Option<std::io::Result<std::process::Child>> {
+        let mut halt = self.0.lock().unwrap();
+        if halt.halted {
+            return None;
+        }
+        halt.wake = Some(tx.clone());
+        Some(cmd.spawn())
+    }
+}
+
 /// What `agy login --help` said: whether it lists `--no-browser`, and whether its answer was
 /// whole, read to its end from a help that exited 0 within its guard.
 #[derive(Default)]
@@ -594,17 +679,17 @@ struct Help {
 
 /// Asks `agy login --help` in a home of its own in the sign-in's staging folder, removed
 /// after it, so nothing it might write reaches a real home or the sign-in's own.
-fn agy_help(bin: &Path, prefix: &[String], staging: &Path, path: &str, guard: Duration) -> Help {
+fn agy_help(bin: &Path, prefix: &[String], staging: &Path, path: &str, time: &HelpTime, halt: &Halt) -> Help {
     let home = staging.join("help-home");
     if std::fs::DirBuilder::new().mode(0o700).create(&home).is_err() {
         return Help::default();
     }
-    let said = ask_agy_help(bin, prefix, &home, path, guard);
+    let said = ask_agy_help(bin, prefix, &home, path, time, halt);
     let _ = std::fs::remove_dir_all(&home);
     said
 }
 
-fn ask_agy_help(bin: &Path, prefix: &[String], home: &Path, path: &str, guard: Duration) -> Help {
+fn ask_agy_help(bin: &Path, prefix: &[String], home: &Path, path: &str, time: &HelpTime, halt: &Halt) -> Help {
     use std::io::Read as _;
     use std::os::unix::process::CommandExt as _;
     use std::process::Stdio;
@@ -641,7 +726,9 @@ fn ask_agy_help(bin: &Path, prefix: &[String], home: &Path, path: &str, guard: D
     // One thread reads the help to its end, so that it never waits on a full pipe, waits
     // for its exit and reaps it. It starts first, so no help is started that nothing reaps.
     let reading = {
-        let (heard, reaped) = (heard.clone(), reaped.clone());
+        let (heard, reaped, tx) = (heard.clone(), reaped.clone(), tx.clone());
+        #[cfg(test)]
+        let watch = time.clone();
         std::thread::Builder::new().name("agy-login-help".into()).spawn(move || {
             const FLAG: &[u8] = b"--no-browser";
             let Ok(mut child) = take.recv() else { return };
@@ -674,29 +761,33 @@ fn ask_agy_help(bin: &Path, prefix: &[String], home: &Path, path: &str, guard: D
                 // SAFETY: kill has no preconditions.
                 unsafe { libc::kill(-group, libc::SIGKILL) };
             }
+            #[cfg(test)]
+            watch.step(HelpStep::BeforeReap);
             let mut reaped = reaped.lock().unwrap();
             let succeeded = child.wait().is_ok_and(|status| status.success());
             *reaped = true;
             drop(reaped);
-            let _ = tx.send(intact && succeeded);
+            let _ = tx.send(Some(intact && succeeded));
         })
     };
     if reading.is_err() {
         return Help::default();
     }
+    let child = halt.start(&mut cmd, &tx);
+    drop(tx);
     // (The command holds the pipe's writing ends: they go with it, so the reading ends.)
-    let child = cmd.spawn();
     drop(cmd);
-    let Ok(child) = child else { return Help::default() };
+    let Some(Ok(child)) = child else { return Help::default() };
     let group = libc::pid_t::try_from(child.id()).ok();
     if give.send(child).is_err() {
         return Help::default();
     }
-    let whole = match rx.recv_timeout(guard) {
-        Ok(whole) => whole,
-        Err(_) => {
-            // No whole answer in time: the help ends now, with anything it started, and the
-            // thread reaps it.
+    let first = rx.recv_timeout(time.answer);
+    let whole = match first {
+        Ok(Some(whole)) => whole,
+        Ok(None) | Err(_) => {
+            // Halted, or no whole answer in time: the help ends now, with anything it
+            // started, and the thread reaps it.
             let reaped = reaped.lock().unwrap();
             if let Some(group) = group
                 && !*reaped
@@ -705,7 +796,17 @@ fn ask_agy_help(bin: &Path, prefix: &[String], home: &Path, path: &str, guard: D
                 unsafe { libc::kill(-group, libc::SIGKILL) };
             }
             drop(reaped);
-            let _ = rx.recv_timeout(guard);
+            #[cfg(test)]
+            if first.is_err() {
+                time.step(HelpStep::GuardRanOut);
+            }
+            // (Only the reaper's word ends this wait before its time. A halt that comes
+            // now, after the time to answer ran out, finds the help ending already.)
+            let until = Instant::now() + time.reap;
+            while let Ok(None) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                #[cfg(test)]
+                time.step(HelpStep::HaltIgnored);
+            }
             false
         }
     };
@@ -745,6 +846,12 @@ pub fn cli_display_name(cli: CliKind) -> &'static str {
 }
 
 pub(crate) fn private_config(cli: CliKind, bin: PathBuf, root: PathBuf, path: String) -> PtySpawnConfig {
+    private_login_config(cli, bin, root, path, false)
+}
+
+/// [`private_config`] for Add Account's terminal, where an agy that signs in on plain
+/// lines (`line_mode`) runs `agy login --no-browser`.
+pub(crate) fn private_login_config(cli: CliKind, bin: PathBuf, root: PathBuf, path: String, line_mode: bool) -> PtySpawnConfig {
     let mut env = BTreeMap::from([
         ("HOME".into(), root.to_string_lossy().into_owned()),
         ("DBUS_SESSION_BUS_ADDRESS".into(), "unix:path=/dev/null".into()),
@@ -758,7 +865,7 @@ pub(crate) fn private_config(cli: CliKind, bin: PathBuf, root: PathBuf, path: St
         ("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state"), ("TMPDIR", "tmp")] {
         env.insert(name.into(), root.join(path).to_string_lossy().into_owned());
     }
-    login_config(cli, bin, root, env, olo_armada_pty::Inherit::Nothing, false)
+    login_config(cli, bin, root, env, olo_armada_pty::Inherit::Nothing, line_mode)
 }
 
 fn login_config(cli: CliKind, bin_path: PathBuf, staging_dir: PathBuf, mut env: BTreeMap<String, String>, inherit: olo_armada_pty::Inherit, line_mode: bool) -> PtySpawnConfig {
@@ -1444,8 +1551,8 @@ esac
         let (state_dir, home_dir) = (root.join("state"), root.join("home"));
         std::fs::create_dir_all(&state_dir).unwrap();
         std::fs::create_dir_all(&home_dir).unwrap();
-        let mut mgr = AgyAuthManager::with_agy_binary(state_dir, home_dir.clone(), fake_line_agy(root));
-        mgr.help_guard = guard;
+        let mgr = AgyAuthManager::with_agy_binary(state_dir, home_dir.clone(), fake_line_agy(root));
+        mgr.set_help_guard(guard, guard);
         (Arc::new(mgr), home_dir)
     }
 

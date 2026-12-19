@@ -9504,7 +9504,7 @@ fn account_hold_action(hold: &olo_armada_proto::AccountHold) -> &'static str {
         Unfinished => "Resume change in Providers",
         Managed => "Update Armada for Account Pool",
         CodexStatus | ClaudeStatus | AgyStatus => "Restore status line",
-        CheckRepair => "Restore sign-in file",
+        CheckRepair | UnifiedRepair => "Restore sign-in file",
         Unreachable => "Token Manager is offline. Restart it.",
         Incompatible => "Update Token Manager",
     })

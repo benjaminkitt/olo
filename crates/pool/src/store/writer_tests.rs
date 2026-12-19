@@ -347,6 +347,32 @@ fn a_private_check_leaves_the_next_writer_the_last_complete_save() {
     assert!(KIM.active(&pool).unwrap().auth == renewed);
     assert_eq!(fs::read_to_string(next.path().join("conversation")).unwrap(), "fictional transcript");
     next.finish(&pool).unwrap();
+    drop(next);
+    // A file opened to others counts as changed. It stays as it is, and the
+    // private copy put back lets the check finish.
+    let mut s = check(KIM, "ok");
+    let mut third = renewed.clone();
+    third["token"]["refresh_token"] = "fictional third renewal".into();
+    replace(&stage(KIM).join(file), &third);
+    s.write_all(b"S").unwrap();
+    reply(&s, "ok");
+    end(s);
+    fs::set_permissions(root.join(file), fs::Permissions::from_mode(0o644)).unwrap();
+    let mut retry = check(KIM, "recover");
+    retry.write_all(b"F").unwrap();
+    repair(&retry, "auth");
+    end(retry);
+    let copy = root.join(format!("{file}.before-check"));
+    assert_eq!(fs::metadata(root.join(file)).unwrap().mode() & 0o777, 0o644);
+    assert!(fs::read(root.join(file)).unwrap() == serde_json::to_vec(&renewed).unwrap());
+    assert!(fs::read(&copy).unwrap() == serde_json::to_vec(&renewed).unwrap());
+    fs::rename(&copy, root.join(file)).unwrap();
+    let mut retry = check(KIM, "recover");
+    retry.write_all(b"F").unwrap();
+    reply(&retry, "ok");
+    end(retry);
+    assert!(fs::read(root.join(file)).unwrap() == serde_json::to_vec(&third).unwrap());
+    assert!(!stage(KIM).exists());
     listener.set_nonblocking(true).unwrap();
     assert!(matches!(listener.accept(), Err(e) if e.kind() == ErrorKind::WouldBlock));
 }
@@ -845,4 +871,381 @@ fn a_disabled_standby_cannot_take_over_from_an_older_preview() {
     assert_eq!(toggle(OTHER.id,3,1,1,true)["managed"], "ok");
     assert_eq!(list("agy"), original);
     assert_eq!(ask(switch_request())["managed"], "staged");
+}
+
+// agy 1.6 keeps a Google sign-in in its unified slot, which it reads while
+// its marker exists, and leaves the older file where it was.
+const LEGACY: &str = ".gemini/antigravity-cli/antigravity-oauth-token";
+const UNIFIED: &str = ".gemini/antigravity-cli/antigravity-oauth-token-unified";
+const MARKER: &str = ".gemini/antigravity-unified-session";
+
+fn mode(path: &Path) -> u32 {
+    fs::symlink_metadata(path).unwrap().mode() & 0o7777
+}
+
+fn agy_marker(path: &Path, mode: u32) {
+    fs::write(path, "").unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+#[ignore = "live: an agy 1.6 sign-in through Add Account, a run and two switches"]
+fn a_unified_sign_in_keeps_agys_slot_from_add_account_to_retirement() {
+    use crate::ownership::managed::Installation;
+    use std::io::Read;
+    if std::env::var_os("POOL_TEST_CASE").is_none() {
+        return isolated("native_tests::writer_tests::a_unified_sign_in_keeps_agys_slot_from_add_account_to_retirement", "socket");
+    }
+    let pool = pool();
+    let _daemon = UnixListener::bind(std::env::var_os("OLO_ARMADA_SOCK").unwrap()).unwrap();
+    let addr = std::env::temp_dir().join("pool.sock");
+    crate::host::serve_at(pool.clone(), addr.clone()).unwrap();
+    let folder = olo_xdg::config_dir().join("managed/agy");
+    // Add Account: agy's folders are private before agy runs (agy makes them
+    // 0755), and only a marker agy could have made is taken.
+    let add = |id: &str, marker: &dyn Fn(&Path)| {
+        let mut s = UnixStream::connect(&addr).unwrap();
+        s.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        writeln!(s, "{}", json!({"do":"login","provider":"agy","operation":id})).unwrap();
+        let mut answer = [0];
+        s.read_exact(&mut answer).unwrap();
+        assert_eq!(answer, [b'O']);
+        let home = folder.join(format!(".login-{id}"));
+        assert_eq!((mode(&home.join(".gemini")), mode(&home.join(".gemini/antigravity-cli"))), (0o700, 0o700));
+        replace(&home.join(UNIFIED), &agy());
+        marker(&home.join(MARKER));
+        s.write_all(b"C").unwrap();
+        s.read_exact(&mut answer).unwrap();
+        if answer == *b"A" {
+            s.write_all(b"D").unwrap();
+        }
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(s.read(&mut [0]).unwrap(), 0);
+        answer[0]
+    };
+    let outside = std::env::temp_dir().join("outside");
+    fs::write(&outside, "").unwrap();
+    // Each plants a marker that agy would never make.
+    type Plant<'a> = &'a dyn Fn(&Path);
+    let refused: [(&str, Plant); 5] = [
+        ("00000000000000a1", &|m| symlink(&outside, m).unwrap()),
+        ("00000000000000a2", &|m| fs::hard_link(&outside, m).unwrap()),
+        ("00000000000000a3", &|m| agy_marker(m, 0o664)),
+        ("00000000000000a4", &|m| fs::write(m, vec![b'x'; 5 << 10]).unwrap()),
+        ("00000000000000a5", &|m| fs::create_dir(m).unwrap()),
+    ];
+    for (id, marker) in refused {
+        assert_eq!(add(id, marker), b'N', "the marker of {id}");
+        assert!(Target { id, ..KIM }.read(&pool).is_err() && !folder.join(format!(".login-{id}")).exists());
+    }
+    assert_eq!(add(KIM.id, &|m| agy_marker(m, 0o644)), b'A');
+    let saved = KIM.active(&pool).unwrap();
+    assert!(saved.unified && saved.auth == agy());
+    drop(saved);
+    // A run gets the unified file and a private, empty marker, and no file
+    // of the older slot. agy's renewal is saved in its slot.
+    let writer = Writer::open(&pool, run(KIM)).unwrap();
+    let old = writer.path();
+    assert_eq!((mode(&old.join(UNIFIED)), mode(&old.join(MARKER))), (0o600, 0o600));
+    assert!(fs::read(old.join(MARKER)).unwrap().is_empty() && !old.join(LEGACY).exists());
+    let mut renewed = agy();
+    renewed["token"]["refresh_token"] = "fictional renewal".into();
+    replace(&old.join(UNIFIED), &renewed);
+    writer.finish(&pool).unwrap();
+    drop(writer);
+    let saved = KIM.active(&pool).unwrap();
+    assert!(saved.unified && saved.auth == renewed && saved.revision == 2);
+    drop(saved);
+    // A switch to an older account stages only the older file.
+    let mut ana = agy();
+    ana["id_token_email"] = "ana@example.invalid".into();
+    ana["token"]["refresh_token"] = "fictional spare".into();
+    OTHER.save(&pool, "ana", None, ana.clone(), None).unwrap();
+    let switch = |operation: &str, generation: u64, from: (&str, u64), to: (&str, u64)| {
+        let change = json!({"provider":"agy","operation":operation,"generation":generation,
+            "from":{"id":from.0,"sign_in":1,"revision":from.1},"to":{"id":to.0,"sign_in":1,"revision":to.1}});
+        Installation::open(serde_json::from_value(change).unwrap()).unwrap()
+    };
+    let away = switch("000000000000000b", 3, (KIM.id, 2), (OTHER.id, 1));
+    assert!(away.prepare(&pool).unwrap());
+    let other = folder.join(format!("4-{}", OTHER.id));
+    assert!(fs::read(other.join(LEGACY)).unwrap() == serde_json::to_vec(&ana).unwrap());
+    assert!(!other.join(UNIFIED).exists() && !other.join(MARKER).exists());
+    away.publish(&pool).unwrap();
+    // The old folder as agy can leave it, its older file still there when
+    // the switch is verified, and as a stopped retirement leaves it after
+    // the token went. Only files as verified go, on a retry too.
+    replace(&old.join(LEGACY), &agy());
+    away.verify(&pool).unwrap();
+    fs::remove_file(old.join(UNIFIED)).unwrap();
+    let mut later = agy();
+    later["token"]["refresh_token"] = "fictional sign-in after the verification".into();
+    replace(&old.join(LEGACY), &later);
+    assert!(away.retire(&pool).is_err() && old.join(LEGACY).exists() && old.join(MARKER).exists());
+    replace(&old.join(LEGACY), &agy());
+    away.retire(&pool).unwrap();
+    assert!(![UNIFIED, LEGACY, MARKER].iter().any(|file| old.join(file).exists()));
+    drop(away);
+    // Back to the unified account: its new folder is in agy's unified slot.
+    let back = switch("000000000000000c", 4, (OTHER.id, 1), (KIM.id, 2));
+    assert!(back.prepare(&pool).unwrap());
+    let home = folder.join(format!("5-{}", KIM.id));
+    assert_eq!((mode(&home.join(UNIFIED)), mode(&home.join(MARKER))), (0o600, 0o600));
+    assert!(fs::read(home.join(UNIFIED)).unwrap() == serde_json::to_vec(&renewed).unwrap() && !home.join(LEGACY).exists());
+    back.publish(&pool).unwrap();
+    back.verify(&pool).unwrap();
+    // A sign-in changed after the verification, or agy moved to its other
+    // slot since, holds the switch.
+    let mut later = ana.clone();
+    later["token"]["refresh_token"] = "fictional spare after the verification".into();
+    replace(&other.join(LEGACY), &later);
+    assert!(back.retire(&pool).is_err() && other.join(LEGACY).exists());
+    replace(&other.join(LEGACY), &ana);
+    agy_marker(&other.join(MARKER), 0o600);
+    assert!(back.retire(&pool).is_err() && other.join(LEGACY).exists());
+    fs::remove_file(other.join(MARKER)).unwrap();
+    back.retire(&pool).unwrap();
+    assert!(!other.join(LEGACY).exists());
+    drop(back);
+    let writer = Writer::open(&pool, run(Target { generation: 5, ..KIM })).unwrap();
+    writer.finish(&pool).unwrap();
+}
+
+#[test]
+#[ignore = "live: quota checks that move an older account into agy's unified slot and back"]
+fn a_check_moves_the_runs_sign_in_to_the_slot_agy_saved_it_in() {
+    use std::io::Read;
+    if std::env::var_os("POOL_TEST_CASE").is_none() {
+        return isolated("native_tests::writer_tests::a_check_moves_the_runs_sign_in_to_the_slot_agy_saved_it_in", "socket");
+    }
+    let pool = pool();
+    let _daemon = UnixListener::bind(std::env::var_os("OLO_ARMADA_SOCK").unwrap()).unwrap();
+    let addr = std::env::temp_dir().join("pool.sock");
+    crate::host::serve_at(pool.clone(), addr.clone()).unwrap();
+    let check = |state: &str| {
+        let mut s = UnixStream::connect(&addr).unwrap();
+        s.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        writeln!(s, "{}", json!({"do":"check","run":run(KIM)})).unwrap();
+        assert_eq!(crate::host::read_said(&s, HANG_GUARD).unwrap(), json!({"managed":state}).to_string());
+        s
+    };
+    let said = |s: &mut UnixStream, command: &[u8]| {
+        s.write_all(command).unwrap();
+        serde_json::from_str::<Value>(&crate::host::read_said(s, HANG_GUARD).unwrap()).unwrap()
+    };
+    let end = |mut s: UnixStream| {
+        s.shutdown(std::net::Shutdown::Write).unwrap();
+        assert_eq!(s.read(&mut [0]).unwrap(), 0);
+    };
+    let ok = json!({"managed":"ok"});
+    let bytes = |auth: &Value| serde_json::to_vec(auth).unwrap();
+    // An account saved before this build, whose record names no slot.
+    KIM.save(&pool, "kim", None, agy(), None).unwrap();
+    assert!(!ownership_bytes().to_string().contains("unified"));
+    let writer = Writer::open(&pool, run(KIM)).unwrap();
+    let live = writer.path();
+    writer.finish(&pool).unwrap();
+    drop(writer);
+    let stage = live.with_file_name(format!(".check-3-{}", KIM.id));
+    // The check's agy signs in again as agy 1.6 does. The run's folder
+    // follows: the unified file and a private marker, and no older file.
+    let mut s = check("ok");
+    let mut moved = agy();
+    moved["token"]["refresh_token"] = "fictional sign-in in the new slot".into();
+    replace(&stage.join(UNIFIED), &moved);
+    agy_marker(&stage.join(MARKER), 0o644);
+    assert!(said(&mut s, b"S") == ok);
+    let saved = KIM.active(&pool).unwrap();
+    assert!(saved.unified && saved.auth == moved);
+    drop(saved);
+    assert!(ownership_bytes().to_string().contains(r#""unified":true"#));
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(UNIFIED)).unwrap() == bytes(&moved) && !live.join(LEGACY).exists());
+    assert!(fs::read(live.join(MARKER)).unwrap().is_empty() && mode(&live.join(MARKER)) == 0o600);
+    // An edit beside a check is kept, and the copy is named for its slot.
+    let mut s = check("ok");
+    let mut renewed = moved.clone();
+    renewed["token"]["refresh_token"] = "fictional renewal".into();
+    replace(&stage.join(UNIFIED), &renewed);
+    assert!(said(&mut s, b"S") == ok);
+    let mut edited = moved.clone();
+    edited["token"]["refresh_token"] = "fictional independent edit".into();
+    replace(&live.join(UNIFIED), &edited);
+    assert!(said(&mut s, b"F") == json!({"managed":"conflict","id":KIM.id,"generation":3,"repair":"auth_unified"}));
+    end(s);
+    let copy = live.join(format!("{UNIFIED}.before-check"));
+    assert!(fs::read(&copy).unwrap() == bytes(&moved));
+    fs::remove_file(copy).unwrap();
+    replace(&live.join(UNIFIED), &renewed);
+    let mut s = check("recover");
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    // agy moving back to its older slot, and a crash after the marker went
+    // and before the unified file did: the check's end finishes the move.
+    let mut s = check("ok");
+    let mut back = renewed.clone();
+    back["token"]["refresh_token"] = "fictional sign-in in the older slot".into();
+    fs::remove_file(stage.join(MARKER)).unwrap();
+    replace(&stage.join(LEGACY), &back);
+    assert!(said(&mut s, b"S") == ok);
+    assert!(!KIM.active(&pool).unwrap().unified);
+    replace(&live.join(LEGACY), &back);
+    fs::remove_file(live.join(MARKER)).unwrap();
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(LEGACY)).unwrap() == bytes(&back));
+    assert!(!live.join(UNIFIED).exists() && !live.join(MARKER).exists());
+    assert!(!stage.exists());
+    // The run's agy moves its own sign-in while a check renews it where it
+    // was. None of that is the check's to change, and the check waits.
+    let stale = json!({"managed":"conflict"});
+    let mut s = check("ok");
+    let mut kept = back.clone();
+    kept["token"]["refresh_token"] = "fictional renewal in place".into();
+    replace(&stage.join(LEGACY), &kept);
+    assert!(said(&mut s, b"S") == ok);
+    agy_marker(&live.join(MARKER), 0o600);
+    assert!(said(&mut s, b"F") == stale);
+    fs::remove_file(live.join(MARKER)).unwrap();
+    let mut theirs = back.clone();
+    theirs["token"]["refresh_token"] = "fictional sign-in of the run's agy".into();
+    replace(&live.join(UNIFIED), &theirs);
+    assert!(said(&mut s, b"F") == stale);
+    end(s);
+    assert!(fs::read(live.join(LEGACY)).unwrap() == bytes(&back) && fs::read(live.join(UNIFIED)).unwrap() == bytes(&theirs));
+    fs::remove_file(live.join(UNIFIED)).unwrap();
+    let mut s = check("recover");
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(LEGACY)).unwrap() == bytes(&kept));
+    // The check moves it to the unified slot, and the run's agy writes that
+    // file before the marker moved. Its file stays, and the renewal beside
+    // it, put in its place, lets the move go on.
+    let mut s = check("ok");
+    let mut up = kept.clone();
+    up["token"]["refresh_token"] = "fictional sign-in moved again".into();
+    replace(&stage.join(UNIFIED), &up);
+    agy_marker(&stage.join(MARKER), 0o600);
+    assert!(said(&mut s, b"S") == ok);
+    replace(&live.join(UNIFIED), &theirs);
+    assert!(said(&mut s, b"F") == json!({"managed":"conflict","id":KIM.id,"generation":3,"repair":"auth_unified"}));
+    end(s);
+    let copy = live.join(format!("{UNIFIED}.before-check"));
+    assert!(fs::read(&copy).unwrap() == bytes(&up) && fs::read(live.join(UNIFIED)).unwrap() == bytes(&theirs));
+    assert!(fs::read(live.join(LEGACY)).unwrap() == bytes(&kept) && !live.join(MARKER).exists());
+    fs::rename(&copy, live.join(UNIFIED)).unwrap();
+    let mut s = check("recover");
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(UNIFIED)).unwrap() == bytes(&up) && live.join(MARKER).exists() && !live.join(LEGACY).exists());
+    // Back to the older slot, and a final save that stopped after the marker
+    // went. The run's agy then wrote the new file, and later the old one:
+    // each is kept in turn, with the copy that lets the move go on.
+    let mut s = check("ok");
+    let mut down = up.clone();
+    down["token"]["refresh_token"] = "fictional sign-in moved back".into();
+    fs::remove_file(stage.join(MARKER)).unwrap();
+    replace(&stage.join(LEGACY), &down);
+    assert!(said(&mut s, b"S") == ok);
+    end(s);
+    fs::remove_file(live.join(MARKER)).unwrap();
+    replace(&live.join(LEGACY), &theirs);
+    let mut s = check("recover");
+    assert!(said(&mut s, b"F") == json!({"managed":"conflict","id":KIM.id,"generation":3,"repair":"auth"}));
+    end(s);
+    let copy = live.join(format!("{LEGACY}.before-check"));
+    assert!(fs::read(&copy).unwrap() == bytes(&down));
+    fs::rename(&copy, live.join(LEGACY)).unwrap();
+    replace(&live.join(UNIFIED), &theirs);
+    let mut s = check("recover");
+    assert!(said(&mut s, b"F") == json!({"managed":"conflict","id":KIM.id,"generation":3,"repair":"auth_unified"}));
+    end(s);
+    let copy = live.join(format!("{UNIFIED}.before-check"));
+    assert!(fs::read(&copy).unwrap() == bytes(&up));
+    fs::rename(&copy, live.join(UNIFIED)).unwrap();
+    let mut s = check("recover");
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(LEGACY)).unwrap() == bytes(&down) && !live.join(UNIFIED).exists() && !live.join(MARKER).exists());
+    // To the unified slot once more, and a final save that stopped after it
+    // wrote the new file: the next one moves the marker and removes the old.
+    let mut s = check("ok");
+    let mut again = down.clone();
+    again["token"]["refresh_token"] = "fictional sign-in moved once more".into();
+    replace(&stage.join(UNIFIED), &again);
+    agy_marker(&stage.join(MARKER), 0o600);
+    assert!(said(&mut s, b"S") == ok);
+    end(s);
+    replace(&live.join(UNIFIED), &again);
+    let mut s = check("recover");
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(UNIFIED)).unwrap() == bytes(&again) && live.join(MARKER).exists() && !live.join(LEGACY).exists());
+    // agy moves a sign-in it didn't renew: the same bytes, in the other slot.
+    let mut s = check("ok");
+    fs::remove_file(stage.join(MARKER)).unwrap();
+    replace(&stage.join(LEGACY), &again);
+    assert!(said(&mut s, b"S") == ok);
+    let saved = KIM.active(&pool).unwrap();
+    assert!(!saved.unified && saved.auth == again);
+    drop(saved);
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(LEGACY)).unwrap() == bytes(&again) && !live.join(UNIFIED).exists() && !live.join(MARKER).exists());
+    // The old file changed after the marker moved, before the final save
+    // removed it: it stays, as after a stop there, and the copy beside it
+    // lets the move go on.
+    let mut s = check("ok");
+    let mut last = again.clone();
+    last["token"]["refresh_token"] = "fictional last move".into();
+    replace(&stage.join(UNIFIED), &last);
+    agy_marker(&stage.join(MARKER), 0o600);
+    assert!(said(&mut s, b"S") == ok);
+    let (old, mine) = (live.join(LEGACY), theirs.clone());
+    let meanwhile: Box<dyn FnOnce() + Send> = Box::new(move || replace(&old, &mine));
+    *crate::ownership::managed::MARKER_MOVED.lock().unwrap() = Some((fs::canonicalize(&live).unwrap(), meanwhile));
+    assert!(said(&mut s, b"F") == json!({"managed":"conflict","id":KIM.id,"generation":3,"repair":"auth"}));
+    end(s);
+    assert!(crate::ownership::managed::MARKER_MOVED.lock().unwrap().is_none());
+    assert!(fs::read(live.join(LEGACY)).unwrap() == bytes(&theirs) && fs::read(live.join(UNIFIED)).unwrap() == bytes(&last) && live.join(MARKER).exists());
+    let copy = live.join(format!("{LEGACY}.before-check"));
+    assert!(fs::read(&copy).unwrap() == bytes(&again));
+    fs::rename(&copy, live.join(LEGACY)).unwrap();
+    let mut s = check("recover");
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(UNIFIED)).unwrap() == bytes(&last) && live.join(MARKER).exists() && !live.join(LEGACY).exists());
+    // The marker went after the final save moved it, before the old file
+    // went: the old file and the receipt stay. With the marker back, a
+    // retry finishes the move.
+    let mut s = check("ok");
+    fs::remove_file(stage.join(MARKER)).unwrap();
+    replace(&stage.join(LEGACY), &last);
+    assert!(said(&mut s, b"S") == ok);
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(LEGACY)).unwrap() == bytes(&last) && !live.join(UNIFIED).exists() && !live.join(MARKER).exists());
+    let mut s = check("ok");
+    let mut lost = last.clone();
+    lost["token"]["refresh_token"] = "fictional move whose marker went".into();
+    replace(&stage.join(UNIFIED), &lost);
+    agy_marker(&stage.join(MARKER), 0o600);
+    assert!(said(&mut s, b"S") == ok);
+    let (marker, receipt) = (live.join(MARKER), fs::read(live.join(".revision")).unwrap());
+    let gone = marker.clone();
+    let meanwhile: Box<dyn FnOnce() + Send> = Box::new(move || fs::remove_file(&gone).unwrap());
+    *crate::ownership::managed::MARKER_MOVED.lock().unwrap() = Some((fs::canonicalize(&live).unwrap(), meanwhile));
+    assert!(said(&mut s, b"F") == stale);
+    end(s);
+    assert!(crate::ownership::managed::MARKER_MOVED.lock().unwrap().is_none());
+    assert!(fs::read(live.join(LEGACY)).unwrap() == bytes(&last) && fs::read(live.join(UNIFIED)).unwrap() == bytes(&lost) && !marker.exists());
+    assert!(fs::read(live.join(".revision")).unwrap() == receipt, "a held move advanced the run's receipt");
+    agy_marker(&marker, 0o600);
+    let mut s = check("recover");
+    assert!(said(&mut s, b"F") == ok);
+    end(s);
+    assert!(fs::read(live.join(UNIFIED)).unwrap() == bytes(&lost) && marker.exists() && !live.join(LEGACY).exists());
+    assert!(fs::read(live.join(".revision")).unwrap() != receipt);
+    assert!(!stage.exists());
 }

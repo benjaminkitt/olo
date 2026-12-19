@@ -102,11 +102,74 @@ fn files(root: &File, provider: Provider, create: bool) -> Result<File> {
     directory(&at(&gemini).join("antigravity-cli"), create)
 }
 
-fn names(provider: Provider) -> (&'static str, Option<&'static str>) {
+// `unified` names agy's unified slot, which agy reads while its marker
+// exists. Other programs have one slot.
+fn names(provider: Provider, unified: bool) -> (&'static str, Option<&'static str>) {
     match provider {
         Provider::Claude => (".credentials.json", Some(".claude.json")),
         Provider::Codex => ("auth.json", None),
+        Provider::Antigravity if unified => ("antigravity-oauth-token-unified", None),
         Provider::Antigravity => ("antigravity-oauth-token", None),
+    }
+}
+
+// agy's marker, in `.gemini`.
+const MARKER: &str = "antigravity-unified-session";
+const MARKER_LIMIT: u64 = 4 << 10;
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+// The slot of the sign-in in this home: whether agy's marker is there.
+fn unified(root: &File, provider: Provider) -> Result<bool> {
+    if provider != Provider::Antigravity {
+        return Ok(false);
+    }
+    marker(&directory(&at(root).join(".gemini"), false)?)
+}
+
+// agy only tests that its marker exists, so its bytes are never read here.
+// agy makes it with a mode that could not be observed: any mode passes
+// that has no special bits and no write bit for others. A link, a second
+// name or a large file does not.
+fn marker(gemini: &File) -> Result<bool> {
+    let file = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(at(gemini).join(MARKER)) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(Invalid),
+    };
+    let m = file.metadata().map_err(|_| Store)?;
+    // SAFETY: geteuid has no preconditions.
+    let ours = m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o7022 == 0;
+    if !m.is_file() || !ours || m.nlink() != 1 || m.len() > MARKER_LIMIT {
+        return Err(Invalid);
+    }
+    Ok(true)
+}
+
+// The pool's own marker is empty and private. One already there must be
+// one the pool wrote. Written after the token, so agy never finds the
+// marker without its sign-in.
+fn write_marker(root: &File) -> Result<()> {
+    let gemini = directory(&at(root).join(".gemini"), false)?;
+    if present(&at(&gemini).join(MARKER))? && !read(&gemini, MARKER)?.is_empty() {
+        return Err(Stale);
+    }
+    write_private(&at(&gemini).join(MARKER), b"").and_then(|()| gemini.sync_all()).map_err(|_| Store)
+}
+
+fn remove_marker(gemini: &File) -> Result<()> {
+    if marker(gemini)? {
+        fs::remove_file(at(gemini).join(MARKER)).map_err(|_| Store)?;
+    }
+    gemini.sync_all().map_err(|_| Store)
+}
+
+fn remove_if_present(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(Store),
+        _ => Ok(()),
     }
 }
 
@@ -134,18 +197,21 @@ fn read(dir: &File, name: &str) -> Result<Zeroizing<Vec<u8>>> {
 }
 
 fn snapshot(root: &File, p: Provider) -> Result<Record> {
-    let (auth, metadata) = names(p);
     let pair = || -> Result<_> {
+        let slot = unified(root, p)?;
+        let (auth, metadata) = names(p, slot);
         let dir = files(root, p, false)?;
-        Ok((read(&dir, auth)?, metadata.map(|name| read(&dir, name)).transpose()?))
+        Ok((slot, read(&dir, auth)?, metadata.map(|name| read(&dir, name)).transpose()?))
     };
-    // A rename of either file between these reads invalidates the pair.
+    // The slot and the bytes are read twice and must match. A change
+    // between the reads that alters either invalidates the pair. One that
+    // puts back the same bytes, or the same marker, does not.
     let first = pair()?;
     if first != pair()? {
         return Err(Stale);
     }
     let parse = |bytes: &Zeroizing<Vec<u8>>| serde_json::from_slice(bytes).map_err(|_| Invalid);
-    Record::files(p, parse(&first.0)?, first.1.as_ref().map(parse).transpose()?)
+    Record::files(p, parse(&first.1)?, first.2.as_ref().map(parse).transpose()?, first.0)
 }
 
 // Written after the sealed record. If the pool stops between writes,
@@ -175,10 +241,78 @@ struct Before {
     receipt: [u8; 32],
     auth: [u8; 32],
     profile: Option<[u8; 32]>,
+    // The run's Antigravity slot when the check began. Older builds wrote
+    // none: the legacy slot.
+    #[serde(default, skip_serializing_if = "is_false")]
+    unified: bool,
+    // The file in agy's other slot when the check began. Older builds
+    // pinned none.
+    #[serde(default, skip_serializing_if = "Pin::unpinned")]
+    other: Pin,
 }
+
+// A file as it was found: its hash, or no file there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Pin {
+    #[default]
+    Unpinned,
+    Absent,
+    Present([u8; 32]),
+}
+
+impl Pin {
+    fn unpinned(&self) -> bool {
+        *self == Self::Unpinned
+    }
+
+    fn of(dir: &File, name: &str) -> Result<Self> {
+        Ok(match hash(dir, name)? {
+            Some(hash) => Self::Present(hash),
+            None => Self::Absent,
+        })
+    }
+
+    // Whether `now` is the file pinned. Nothing pinned is no file.
+    fn holds(self, now: Seen) -> bool {
+        match self {
+            Self::Present(hash) => now == Seen::Is(hash),
+            Self::Absent | Self::Unpinned => now == Seen::Absent,
+        }
+    }
+}
+
+// A file as a final save finds it. One it can't read (a link, another
+// owner, open to others) counts as changed, as any other edit does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seen {
+    Absent,
+    Is([u8; 32]),
+    Unreadable,
+}
+
+fn seen(dir: &File, name: &str) -> Result<Seen> {
+    if !present(&at(dir).join(name))? {
+        return Ok(Seen::Absent);
+    }
+    Ok(fingerprint(dir, name).map_or(Seen::Unreadable, Seen::Is))
+}
+
+// Run between the marker's move and the old file's removal in a run
+// folder under the path given, to change a file there as another writer
+// could.
+#[cfg(test)]
+pub(crate) type Meanwhile = (PathBuf, Box<dyn FnOnce() + Send>);
+#[cfg(test)]
+pub(crate) static MARKER_MOVED: std::sync::Mutex<Option<Meanwhile>> = std::sync::Mutex::new(None);
 
 fn fingerprint(dir: &File, name: &str) -> Result<[u8; 32]> {
     Ok(Sha256::digest(&*read(dir, name)?).into())
+}
+
+// A file's hash, or none where there is no file.
+fn hash(dir: &File, name: &str) -> Result<Option<[u8; 32]>> {
+    if present(&at(dir).join(name))? { fingerprint(dir, name).map(Some) } else { Ok(None) }
 }
 
 impl Before {
@@ -189,16 +323,24 @@ impl Before {
         }
         let root = directory(&path, false)?;
         let dir = files(&root, run.provider, false)?;
-        let (auth, profile) = names(run.provider);
+        let slot = unified(&root, run.provider)?;
+        let (auth, profile) = names(run.provider, slot);
+        // (agy can leave its other slot's file behind. The final save never
+        // takes one it didn't find.)
+        let other = if run.provider == Provider::Antigravity { Pin::of(&dir, names(run.provider, !slot).0)? } else { Pin::Unpinned };
         let before = Self {
             revision: saved.revision,
             receipt: fingerprint(&root, ".revision")?,
             auth: fingerprint(&dir, auth)?,
             profile: profile.map(|key| fingerprint(&dir, key)).transpose()?,
+            unified: slot,
+            other,
         };
         let receipt: Receipt = serde_json::from_slice(&read(&root, ".revision")?).map_err(|_| Invalid)?;
         let current = snapshot(&root, run.provider)?;
-        if receipt.revision != saved.revision || current.auth != saved.auth || current.metadata != saved.metadata {
+        // (The marker read again by the snapshot: a slot that changed
+        // between the two reads holds.)
+        if receipt.revision != saved.revision || !current.same_files(saved) || slot != saved.unified {
             return Err(Stale);
         }
         let keep = |dir: &File, name: &str, hash| {
@@ -213,17 +355,47 @@ impl Before {
         if let (Some(key), Some(hash)) = (profile, before.profile) {
             keep(&dir, key, hash)?;
         }
+        if let Pin::Present(hash) = before.other {
+            keep(&dir, names(run.provider, !slot).0, hash)?;
+        }
         Ok(Some(before))
     }
 }
 
 impl Writer {
-    fn repair(&self, dir: &File, name: &str, expected: [u8; 32], kind: &'static str) -> Result<()> {
-        let source = format!(".original-{name}");
+    // `unified` is the slot the copy's file is in, which names it.
+    fn repair(&self, dir: &File, name: &str, expected: [u8; 32], kind: &'static str, unified: bool) -> Result<()> {
+        self.copy_beside(dir, name, &format!(".original-{name}"), expected, kind, unified)
+    }
+
+    // A copy of the renewal a slot's move writes at `name`. Put in place,
+    // the next final save goes on from there.
+    fn renewal(&self, dir: &File, name: &str, renewed: &[u8], unified: bool) -> Result<()> {
+        let source = format!(".renewal-{name}");
+        if !present(&at(dir).join(format!("{name}.before-check")))? && !present(&at(&self.root).join(&source))? {
+            write_private(&at(&self.root).join(&source), renewed).map_err(|_| Store)?;
+        }
+        self.copy_beside(dir, name, &source, Sha256::digest(renewed).into(), "auth", unified)
+    }
+
+    // Once the marker has moved: the new file as written, the old one as
+    // it was or gone.
+    fn moved(&self, dir: &File, (old, new): (&str, &str), original: [u8; 32], renewed: &[u8], unified: bool) -> Result<()> {
+        if seen(dir, new)? != Seen::Is(Sha256::digest(renewed).into()) {
+            return self.renewal(dir, new, renewed, unified);
+        }
+        let now = seen(dir, old)?;
+        if now != Seen::Absent && now != Seen::Is(original) {
+            return self.repair(dir, old, original, "auth", !unified);
+        }
+        Ok(())
+    }
+
+    fn copy_beside(&self, dir: &File, name: &str, source: &str, expected: [u8; 32], kind: &'static str, unified: bool) -> Result<()> {
         let copy = format!("{name}.before-check");
-        let path = at(&self.root).join(&source);
+        let path = at(&self.root).join(source);
         if present(&path)? {
-            if fingerprint(&self.root, &source)? != expected {
+            if fingerprint(&self.root, source)? != expected {
                 return Err(Stale);
             }
             crate::store::rename_new(&path, &at(dir).join(&copy)).map_err(|_| Store)?;
@@ -232,7 +404,7 @@ impl Writer {
             return Err(Stale);
         }
         dir.sync_all().and_then(|()| self.root.sync_all()).map_err(|_| Store)?;
-        Err(Failure::Repair(kind))
+        Err(Failure::Repair(if kind == "auth" && unified { "auth_unified" } else { kind }))
     }
 
     fn reconcile(&self, pool: &Shared) -> Result<()> {
@@ -242,25 +414,65 @@ impl Writer {
             return if present(&path)? { Err(Stale) } else { Ok(()) };
         };
         let saved = self.run.account().read(pool)?;
+        let p = self.run.provider;
         let root = directory(&path, false)?;
-        let dir = files(&root, self.run.provider, false)?;
-        let (auth, profile) = names(self.run.provider);
+        let dir = files(&root, p, false)?;
+        let (auth, profile) = names(p, before.unified);
         let next = read(&self.root, ".revision")?;
         let renewed = Zeroizing::new(serde_json::to_vec(&saved.auth).map_err(|_| Invalid)?);
         if let Some(name) = profile {
             let hash = before.profile.ok_or(Invalid)?;
             if fingerprint(&dir, name) != Ok(hash) {
-                return self.repair(&dir, name, hash, "profile");
+                return self.repair(&dir, name, hash, "profile", before.unified);
             }
         }
         let receipt = match read(&root, ".revision") {
             Ok(bytes) if bytes == next || <[u8; 32]>::from(Sha256::digest(&*bytes)) == before.receipt => bytes,
-            _ => return self.repair(&root, ".revision", before.receipt, "revision"),
+            _ => return self.repair(&root, ".revision", before.receipt, "revision", before.unified),
         };
-        let current = match read(&dir, auth) {
-            Ok(bytes) if bytes == renewed || <[u8; 32]>::from(Sha256::digest(&*bytes)) == before.auth => bytes,
-            _ => return self.repair(&dir, auth, before.auth, "auth"),
-        };
+        // (The check can move an Antigravity sign-in to agy's other slot,
+        // saved with it. The run's folder follows: the new slot's file,
+        // then the marker, then the old slot's file goes. Each step goes on
+        // only from what the one before it left, whatever stopped between
+        // them. An invalid marker holds.)
+        let slot = unified(&root, p)?;
+        let renewal: [u8; 32] = Sha256::digest(&*renewed).into();
+        let current = seen(&dir, auth)?;
+        let moving = saved.unified != before.unified;
+        let new = names(p, saved.unified).0;
+        let fresh = if moving { seen(&dir, new)? } else { Seen::Absent };
+        if !moving {
+            // agy in the folder moved its own sign-in, or a file came where
+            // there was none: none of it is the check's to change.
+            if slot != before.unified {
+                return Err(Stale);
+            }
+            if p == Provider::Antigravity && !before.other.unpinned() {
+                let other = names(p, !before.unified).0;
+                if !before.other.holds(seen(&dir, other)?) {
+                    let Pin::Present(original) = before.other else { return Err(Stale) };
+                    return self.repair(&dir, other, original, "auth", !before.unified);
+                }
+            }
+            if current != Seen::Is(before.auth) && current != Seen::Is(renewal) {
+                return self.repair(&dir, auth, before.auth, "auth", before.unified);
+            }
+        } else if slot == before.unified {
+            // Before the marker moves: the old file as it was, the new one
+            // as pinned or as written.
+            if current != Seen::Is(before.auth) {
+                return self.repair(&dir, auth, before.auth, "auth", before.unified);
+            }
+            if fresh != Seen::Is(renewal) && !before.other.holds(fresh) {
+                if let Pin::Present(original) = before.other {
+                    return self.repair(&dir, new, original, "auth", saved.unified);
+                }
+                return self.renewal(&dir, new, &renewed, saved.unified);
+            }
+        } else {
+            // After: the new file as written, the old one as it was or gone.
+            self.moved(&dir, (auth, new), before.auth, &renewed, saved.unified)?;
+        }
         // Never replace a run's Claude profile with the reduced profile
         // in the vault. If the account itself changed, keep both copies.
         if profile.is_some() && snapshot(&root, self.run.provider)?.metadata != saved.metadata {
@@ -271,7 +483,43 @@ impl Writer {
             if updated.revision != saved.revision || !valid_id(&updated.operation) {
                 return Err(Stale);
             }
-            if current != renewed {
+            if moving {
+                if slot == before.unified {
+                    if fresh != Seen::Is(renewal) {
+                        write(&dir, new, &saved.auth)?;
+                    }
+                    // (On disk before the marker sends agy to it, also where
+                    // an earlier save wrote it and stopped before its sync.)
+                    dir.sync_all().map_err(|_| Store)?;
+                    if saved.unified {
+                        write_marker(&root)?;
+                    } else {
+                        remove_marker(&directory(&at(&root).join(".gemini"), false)?)?;
+                    }
+                }
+                // (The marker's move on disk before the old file goes, also
+                // where an earlier save moved it and stopped before its sync.)
+                directory(&at(&root).join(".gemini"), false)?.sync_all().map_err(|_| Store)?;
+                #[cfg(test)]
+                {
+                    let mut hook = MARKER_MOVED.lock().unwrap();
+                    if hook.as_ref().is_some_and(|(under, _)| fs::read_link(at(&root)).is_ok_and(|p| p.starts_with(under))) {
+                        let (_, meanwhile) = hook.take().unwrap();
+                        drop(hook);
+                        meanwhile();
+                    }
+                }
+                // (The marker and both files again just before the old
+                // file goes. A marker that no longer selects the new file,
+                // or can't be read, holds with nothing touched; a file
+                // changed during the syncs stays, as after a stop there.)
+                if unified(&root, p)? != saved.unified {
+                    return Err(Stale);
+                }
+                self.moved(&dir, (auth, new), before.auth, &renewed, saved.unified)?;
+                remove_if_present(&at(&dir).join(auth))?;
+                dir.sync_all().map_err(|_| Store)?;
+            } else if current != Seen::Is(renewal) {
                 write(&dir, auth, &saved.auth)?;
             } else {
                 dir.sync_all().map_err(|_| Store)?;
@@ -363,10 +611,13 @@ impl Writer {
                 directory(&at(&root).join("tmp"), true)?;
             }
             let dir = files(&root, run.provider, true)?;
-            let (auth, metadata) = names(run.provider);
+            let (auth, metadata) = names(run.provider, saved.unified);
             write(&dir, auth, &saved.auth)?;
             if let Some(name) = metadata {
                 write(&dir, name, saved.metadata.as_ref().ok_or(Invalid)?)?;
+            }
+            if saved.unified {
+                write_marker(&root)?;
             }
             write(&root, ".revision", &Receipt { operation: run.operation.clone(), revision: saved.revision })?;
             fs::rename(stage, &path).and_then(|()| program.sync_all()).map_err(|_| Store)?;
@@ -415,7 +666,7 @@ impl Writer {
         let account = run.account();
         let saved = run.saved(pool, self.check)?;
         let next = snapshot(&root, run.provider)?;
-        let unchanged = saved.auth == next.auth && saved.metadata == next.metadata;
+        let unchanged = saved.same_files(&next);
         let revision = if saved.revision == receipt.revision {
             if unchanged {
                 return Ok(());
@@ -465,6 +716,27 @@ pub(super) struct Publication {
     source: (u64, u64),
     root: (u64, u64),
     settings: [Option<[u8; 32]>; 2],
+    // The outgoing Antigravity folder as `verify` found it, which is all
+    // that `retire` removes. It goes when the switch is done. An older
+    // build can't read a switch in between, and holds Antigravity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outgoing: Option<Outgoing>,
+}
+
+// agy's slot then (its marker), the selected file and the other slot's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Outgoing {
+    unified: bool,
+    auth: [u8; 32],
+    other: Option<[u8; 32]>,
+}
+
+// An Antigravity folder's marker and files.
+fn pin(root: &File, p: Provider) -> Result<Outgoing> {
+    let unified = unified(root, p)?;
+    let dir = files(root, p, false)?;
+    Ok(Outgoing { unified, auth: hash(&dir, names(p, unified).0)?.ok_or(Stale)?, other: hash(&dir, names(p, !unified).0)? })
 }
 
 impl Publication {
@@ -509,7 +781,7 @@ fn check_copy(root: &File, provider: Provider, saved: &Record, operation: Option
         }
     }
     let observed = snapshot(root, provider)?;
-    if observed.auth != saved.auth || observed.metadata != saved.metadata {
+    if !observed.same_files(saved) {
         return Err(Stale);
     }
     Ok(())
@@ -521,10 +793,11 @@ fn settings_file(provider: Provider) -> &'static str {
 
 // The daemon checks launch flags and settings before sending P. Pin
 // those settings across the pointer write. Never import another home.
-fn staged_settings(root: &File, provider: Provider) -> Result<[Option<[u8; 32]>; 2]> {
+// `unified` is the incoming sign-in's slot, whose marker may be there.
+fn staged_settings(root: &File, provider: Provider, unified: bool) -> Result<[Option<[u8; 32]>; 2]> {
     let dir = files(root, provider, false)?;
     let config = settings_file(provider);
-    let (auth, profile) = names(provider);
+    let (auth, profile) = names(provider, unified);
     let only = |dir: &File, allowed: &[&str]| {
         for entry in fs::read_dir(at(dir)).map_err(|_| Store)? {
             let name = entry.map_err(|_| Store)?.file_name();
@@ -541,7 +814,7 @@ fn staged_settings(root: &File, provider: Provider) -> Result<[Option<[u8; 32]>;
     if provider == Provider::Antigravity {
         only(root, &[".gemini", ".revision"])?;
         let gemini = directory(&at(root).join(".gemini"), false)?;
-        only(&gemini, &["antigravity-cli"])?;
+        only(&gemini, if unified { &["antigravity-cli", MARKER][..] } else { &["antigravity-cli"][..] })?;
         gemini.sync_all().map_err(|_| Store)?;
     } else {
         allowed.push(".revision");
@@ -578,9 +851,13 @@ impl Installation {
     // The final writer must have verified the outgoing directory, even
     // on a host where the person changes accounts before the first run.
     fn original(&self, saved: &Record) -> Result<(u64, u64)> {
+        node(&self.outgoing(saved)?)
+    }
+
+    fn outgoing(&self, saved: &Record) -> Result<File> {
         let dir = directory(&self.path(false)?, false)?;
         check_copy(&dir, self.change.provider, saved, None)?;
-        node(&dir)
+        Ok(dir)
     }
 
     fn root(&self, selection: &Publication) -> Result<File> {
@@ -609,7 +886,7 @@ impl Installation {
             }
             self.program.sync_all().map_err(|_| Store)?;
             directory(&olo_xdg::config_dir().join("managed"), false)?.sync_all().map_err(|_| Store)?;
-            *slot = Some(Publication { change: c.clone(), phase: Phase::Building, source, root: node(&dir)?, settings: [None; 2] });
+            *slot = Some(Publication { change: c.clone(), phase: Phase::Building, source, root: node(&dir)?, settings: [None; 2], outgoing: None });
             Ok(Phase::Building)
         })?;
         if matches!(phase, Phase::Published | Phase::Retiring | Phase::Ready) {
@@ -623,7 +900,7 @@ impl Installation {
                 return Err(Stale);
             }
             let dir = files(&root, c.provider, state.phase == Phase::Building)?;
-            let settings = staged_settings(&root, c.provider)?;
+            let settings = staged_settings(&root, c.provider, incoming.unified)?;
             if state.phase != Phase::Building {
                 check_copy(&root, c.provider, incoming, Some(&c.operation))?;
                 if state.phase == Phase::Reverted {
@@ -637,7 +914,7 @@ impl Installation {
             }
             // Rebuild only the unpublished files in this pinned directory.
             // A different sign-in, link or unknown file needs repair.
-            let (auth, metadata) = names(c.provider);
+            let (auth, metadata) = names(c.provider, incoming.unified);
             let stage = |dir: &File, name, value: &serde_json::Value| {
                 if present(&at(dir).join(name))? && read(dir, name)? != Zeroizing::new(serde_json::to_vec(value).map_err(|_| Invalid)?) {
                     return Err(Stale);
@@ -648,6 +925,9 @@ impl Installation {
             if let Some(name) = metadata {
                 stage(&dir, name, incoming.metadata.as_ref().ok_or(Invalid)?)?;
             }
+            if incoming.unified {
+                write_marker(&root)?;
+            }
             stage(&root, ".revision", &serde_json::json!({"operation":c.operation,"revision":incoming.revision}))?;
             for (name, hash) in [settings_file(c.provider), ".armada-status"].into_iter().zip(settings) {
                 if hash.is_some() {
@@ -657,7 +937,7 @@ impl Installation {
             state.phase = Phase::Staged;
             state.settings = [None; 2];
             check_copy(&root, c.provider, incoming, Some(&c.operation))?;
-            staged_settings(&root, c.provider)?;
+            staged_settings(&root, c.provider, incoming.unified)?;
             Ok(true)
         })
     }
@@ -671,7 +951,7 @@ impl Installation {
             }
             let root = self.root(state)?;
             check_copy(&root, c.provider, incoming, Some(&c.operation))?;
-            state.settings = staged_settings(&root, c.provider)?;
+            state.settings = staged_settings(&root, c.provider, incoming.unified)?;
             state.phase = Phase::Published;
             Ok(())
         })
@@ -691,21 +971,35 @@ impl Installation {
             let verify = || {
                 let root = self.root(state)?;
                 check_copy(&root, c.provider, incoming, Some(&c.operation))?;
-                if !state.ready() && staged_settings(&root, c.provider)? != state.settings {
+                if !state.ready() && staged_settings(&root, c.provider, incoming.unified)? != state.settings {
                     return Err(Stale);
                 }
-                if state.phase == Phase::Published && self.original(old)? != state.source {
+                if state.phase != Phase::Published {
+                    return Ok(None);
+                }
+                let prior = self.outgoing(old)?;
+                if node(&prior)? != state.source {
                     return Err(Stale);
                 }
-                Ok(())
+                // (What `retire` may remove of agy's: the files as checked here,
+                // in the slot checked.)
+                let pin = (c.provider == Provider::Antigravity).then(|| pin(&prior, c.provider)).transpose()?;
+                if pin.is_some_and(|pin| pin.unified != old.unified) {
+                    return Err(Stale);
+                }
+                Ok(pin)
             };
             let verified = verify();
             if state.phase == Phase::Published {
                 state.phase = if verified.is_ok() { Phase::Retiring } else { Phase::Reverted };
+                if let Ok(pin) = &verified {
+                    state.outgoing = *pin;
+                }
             }
-            Ok(verified)
+            Ok(verified.map(|_| ()))
         })?
     }
+
 
     pub(crate) fn retire(&self, pool: &Shared) -> Result<()> {
         let c = &self.change;
@@ -719,7 +1013,7 @@ impl Installation {
             }
             let root = self.root(state)?;
             check_copy(&root, c.provider, incoming, Some(&c.operation))?;
-            if staged_settings(&root, c.provider)? != state.settings {
+            if staged_settings(&root, c.provider, incoming.unified)? != state.settings {
                 return Err(Stale);
             }
             // Leave settings, the Claude profile and all transcripts in place.
@@ -728,16 +1022,49 @@ impl Installation {
                 return Err(Stale);
             }
             let dir = files(&prior, c.provider, false)?;
-            let auth = at(&dir).join(names(c.provider).0);
-            if present(&auth)? {
-                check_copy(&prior, c.provider, old, None)?;
-                if node(&files(&prior, c.provider, false)?)? != node(&dir)? {
-                    return Err(Stale);
+            let Some(pin) = state.outgoing.filter(|_| c.provider == Provider::Antigravity) else {
+                let auth = at(&dir).join(names(c.provider, old.unified).0);
+                if present(&auth)? {
+                    check_copy(&prior, c.provider, old, None)?;
+                    if node(&files(&prior, c.provider, false)?)? != node(&dir)? {
+                        return Err(Stale);
+                    }
+                    fs::remove_file(auth).map_err(|_| Store)?;
                 }
-                fs::remove_file(auth).map_err(|_| Store)?;
+                dir.sync_all().map_err(|_| Store)?;
+                state.phase = Phase::Ready;
+                return Ok(());
+            };
+            // (agy can leave its other slot's file behind when it moves a
+            // sign-in. That is a sign-in too, and goes with the account.
+            // Only the files `verify` pinned go, whatever stopped a retire
+            // before: each one still here must be as pinned. The marker
+            // goes last, so it gone with a file left, or one where none
+            // was, holds the switch.)
+            let (selected, other) = (names(c.provider, pin.unified).0, names(c.provider, !pin.unified).0);
+            let (auth, leftover) = (hash(&dir, selected)?, hash(&dir, other)?);
+            let marker = unified(&prior, c.provider)?;
+            let left = auth.is_some() || leftover.is_some();
+            if auth.is_some_and(|hash| hash != pin.auth) || leftover.is_some_and(|hash| Some(hash) != pin.other) || (marker && !pin.unified) || (left && marker != pin.unified) {
+                return Err(Stale);
+            }
+            if auth.is_some() {
+                check_copy(&prior, c.provider, old, None)?;
+            }
+            if node(&files(&prior, c.provider, false)?)? != node(&dir)? {
+                return Err(Stale);
+            }
+            for (name, there) in [(selected, auth), (other, leftover)] {
+                if there.is_some() {
+                    fs::remove_file(at(&dir).join(name)).map_err(|_| Store)?;
+                }
             }
             dir.sync_all().map_err(|_| Store)?;
+            if pin.unified {
+                remove_marker(&directory(&at(&prior).join(".gemini"), false)?)?;
+            }
             state.phase = Phase::Ready;
+            state.outgoing = None;
             Ok(())
         })
     }
@@ -891,9 +1218,9 @@ pub(crate) fn serve(pool: &Shared, mut stream: UnixStream, request: Request) -> 
                     drop(writer);
                     return reply(&mut stream, Ok(()));
                 }
-                if let Err(Failure::Repair(kind)) = result {
+                if let Err(Failure::Repair(file)) = result {
                     let w = writer.lock().unwrap();
-                    return writeln!(stream, "{}", serde_json::json!({"managed":"conflict","id":w.run.id,"generation":w.run.generation,"repair":kind}));
+                    return writeln!(stream, "{}", serde_json::json!({"managed":"conflict","id":w.run.id,"generation":w.run.generation,"repair":file}));
                 }
                 reply(&mut stream, result)?;
             }

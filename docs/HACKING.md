@@ -37646,6 +37646,39 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     write behind, the operation ID and the complete set must match.
     A missing file, link, wrong owner or unsafe mode blocks the swap.
     A downgrade holds this program because it carries `native`.
+  - Antigravity 1.6 reads its sign-in from
+    `.gemini/antigravity-cli/antigravity-oauth-token-unified` while
+    `.gemini/antigravity-unified-session` exists, and from
+    `antigravity-oauth-token` while it does not. A native record says
+    which with `unified: true`. A record without that field, as an
+    older build saved it, holds the older file. Add Account makes
+    `.gemini` and `.gemini/antigravity-cli` 0700 before agy starts,
+    since agy makes them 0755, and saves the file the marker selects.
+    agy only checks that the marker exists. The pool accepts one only
+    as an account-owned regular file with one link, no special bits,
+    no write bits for group or others and at most 4 KiB, opened
+    without following a link. A run's folder holds the record's file
+    and, for the unified file, an empty 0600 marker. A check pins the
+    run folder's marker and both files when it starts. When its agy
+    saves the sign-in in the other file, the check's final save writes
+    that file, syncs, moves the marker, syncs, then removes the old
+    file. Each step goes on only from what the step before it left, so
+    a crash between them leaves a folder the next final save
+    completes. The marker and both files are read again just before
+    the old file goes: a file changed during the syncs stays, and a
+    marker that no longer selects the new file holds with the old
+    file and the receipt untouched. Anything else holds. Where a
+    file differs, or can't be read, the copy beside it (`.before-check`)
+    lets the save go on once it is put in place: the original, or
+    during a move the renewal, also where a file came where none was.
+    A marker that agy in the folder moved, or a file where none was
+    while the check keeps its slot, holds with nothing touched. A
+    switch's verification pins the outgoing folder's marker and both
+    files in the slot it verified, and retiring it removes only those,
+    the marker last. Anything changed since holds the switch.
+    The Token Manager does not serve Antigravity. Its import, browser
+    sign-in and capture code still use the older filename, and need
+    the same rule if it ever does.
   - A private quota check sends `check` with the same `run` fields
     and peer checks as `manage`. Only `check` can borrow a standby.
     It takes the same program lock, excludes sign-in and leaves the
@@ -37656,24 +37689,34 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     and revision, in that order. The `.before` receipt in the check
     folder holds the previous revision and file hashes. Recovery accepts
     either the original bytes or the completed write for each file.
-    An independent edit blocks release. The host leaves the edit alone
-    and moves the private original beside it with `.before-check`
-    appended to its name. It never replaces another file at that name.
-    Activity, `oa status` and Agent Details identify the account and both
-    filenames. Move the original back into place and retry. The pool
-    checks the bytes before updating the folder with any renewal.
+    An independent edit, or a file it can no longer read (a link,
+    another owner, a mode open to others), blocks release. The host
+    leaves that file alone and moves the private copy that lets the
+    check finish beside it, with `.before-check` appended to its name:
+    the original, or for an Antigravity move the renewal. It never
+    replaces another file at that name. Activity, `oa status` and Agent
+    Details identify the account and both filenames. Move that copy
+    into place and retry. The pool checks the bytes before updating the
+    folder with any renewal.
     After a disconnect, `recover` means finish the old check with `F`
     and request a clean folder before starting a program. When an
     ordinary launch or another account finds the check, the host returns
     `conflict` with `recover: true`, the generation and the opaque ID.
     This socket accepts only `F`. A file conflict on that final save adds
-    `repair` (`auth`, `profile` or `revision`) to the ID and generation.
-    An older daemon sees a conflict and leaves the marker. An older host
-    refuses `check` and cannot take over its marker with `manage`.
+    `repair` (`auth`, `profile` or `revision`, and `auth_unified` for
+    agy's unified file) to the ID and generation. The daemon shows it as
+    the hold `check_repair`, or `unified_repair` for agy's unified file.
+    An older daemon reads `auth_unified` as a plain conflict, and an
+    older app or `oa` reads `unified_repair` as an unknown hold, so
+    neither names the older file. An older daemon sees a conflict and
+    leaves the marker. An older host refuses `check` and cannot take
+    over its marker with `manage`.
   - The daemon watches the parent directory, including close-write
-    and rename. It asks for a full reread after lost events and on
-    exit. A personal terminal using that root gets to close on its
-    own. The worker waits on its process descriptor, checks for other
+    and rename. For Antigravity it watches `.gemini/antigravity-cli`
+    for both sign-in files and `.gemini` for the marker. It asks for a
+    full reread after lost events and on exit. A personal terminal
+    using that root gets to close on its own. The worker waits on its
+    process descriptor, checks for other
     writers again and requests the final save. A conflict gets one
     recheck and a transient final write error gets one retry. A busy
     lock keeps the files for Retry without spending that retry.
@@ -37714,11 +37757,35 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   - The ten minutes for sign-in run from the first connection. A
     reconnect cannot extend them. Daemon replacement waits until
     sign-in ends. A hard stop cancels it. While the program runs,
-    Return goes to its terminal and the dialog offers only Cancel.
-    Once it exits, Save Account becomes the default. Try Again opens
-    a clean terminal after an incomplete sign-in or retries the same
-    save after a storage error. Adding or replacing an account never
-    moves a running conversation to another account or resumes one.
+    Return and Esc go to its terminal and the dialog offers only
+    Cancel. Once it exits, Save Account becomes the default. agy in
+    line mode can save a token before its plan list, so Add Account
+    takes its sign-in only when it exits with 0. Another exit, or a
+    sign-in that ends before the program does, shows “No account
+    added” above what the program printed, or as a card when it
+    printed nothing. Try Again then opens a clean terminal; it also
+    retries the same save after a storage error. Before the daemon
+    tells the app, it waits for the pool to let go of the staged
+    sign-in, until the deadline and for 20 s at most, so Try Again
+    normally starts at once. When the pool takes longer, or while a
+    daemon replacement waits to start, Try Again can still be refused,
+    and pressing it again later starts the sign-in. A daemon
+    replacement waits until the app has been told. Cancel closes the
+    dialog in every state, first telling the daemon to discard a
+    sign-in still open, ahead of any typing still queued. A dialog
+    that lost its connection closes without reaching the daemon. The
+    daemon then ends the sign-in's terminal at its deadline, and a
+    save the pool has a receipt for stays for a retry. Esc does the
+    same as Cancel wherever the terminal doesn't have the keyboard.
+    Cancel and a hard stop end the program, and the pool hears the
+    sign-in end only once the program has been reaped. After a hard
+    stop the daemon asks the pool to save nothing more. Cancel or a
+    hard stop while agy's help is asked ends the help, and agy's
+    sign-in never starts. The sign-in ends once the help has been
+    reaped, for which the daemon waits 20 s at most. What the app
+    sends meanwhile (keys, resizes and the rest, up to 16 messages)
+    waits for agy. Adding or replacing an account never moves a
+    running conversation to another account or resumes one.
     Choose “Add Account…” in Providers to open the sign-in terminal.
   - On pool socket v3, `account_pool` revision 1 also accepts a
     private `login` request from the verified daemon. It names the

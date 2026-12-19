@@ -8061,6 +8061,18 @@ above is of the days before). What met:
   can come before the plan list, as above. The full-screen `agy` writes its
   settings, logs, caches and conversations into `$HOME/.gemini` (folders
   0755, most files 0644).
+- Add Account runs `agy login --no-browser` in a home the Account Pool makes.
+  The pool refuses a `.gemini` folder of 0755, so it makes `.gemini` and
+  `.gemini/antigravity-cli` 0700 before agy starts. Traced with strace, `agy
+  login --no-browser` makes no folder and changes no mode up to the code's
+  exchange. Its save after a real code has not been traced. agy never opens
+  or reads the marker, so the pool writes an empty one. A full-screen `agy`
+  with no arguments asks for a browser, which the pool's home has none of,
+  and comes to "No account added". agy may have saved a token by its plan
+  list, and what it exits with after a q there has not been seen, so the
+  daemon takes Add Account's sign-in only after agy exits with 0. Any other
+  end has the pool discard the sign-in's folder, and the dialog shows "No
+  account added" above what agy printed.
 - To probe `agy` safely, give it a home of its own under your temporary
   folder, `DBUS_SESSION_BUS_ADDRESS` at a socket that isn't there, made-up
   codes and tokens, and `https_proxy` at a closed port such as

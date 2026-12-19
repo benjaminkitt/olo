@@ -966,6 +966,12 @@ impl TerminalView {
         self.overlay.as_ref().map(|o| o.cells.iter().map(|(c, _)| *c).collect()).unwrap_or_default()
     }
 
+    /// Whether anything was printed here, in its history too (spaces and line ends aside).
+    pub(crate) fn holds_text(&self) -> bool {
+        let text = self.drawn.borrow().term.format(olo_rex_vt::FormatKind::Plain, false, true).unwrap_or_default();
+        zeroize::Zeroizing::new(text).chars().any(|c| !c.is_whitespace())
+    }
+
     /// The copy's text, its history's too, as plain text.
     #[cfg(test)]
     pub(crate) fn copy_text(&self) -> String {
@@ -1810,6 +1816,9 @@ impl View for TerminalView {
         div()
             .id("armada-terminal")
             .track_focus(&focus)
+            // (Its well and cursor show whether it has the keyboard, also
+            // when the window takes it away.)
+            .on_focus_changed(|_, cx| cx.invalidate_owner())
             .size_full()
             .relative()
             .on_mouse_move(cx.listener(Self::pointer_moved))

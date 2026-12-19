@@ -367,7 +367,8 @@ OWN_STATE = {
 # daemon or a tool writing a sign-in is what this check is for. No file's words are read.
 SIGN_INS = {
     "claude": [r"\.claude/\.credentials\.json(\.(lock|tmp)[^/]*)?"],
-    "agy": [r"\.gemini/antigravity-cli/antigravity-oauth-token"],
+    # (agy 1.6 keeps a Google sign-in in its unified file, beside the older one.)
+    "agy": [r"\.gemini/antigravity-cli/antigravity-oauth-token(-unified)?"],
 }
 # The cache of a program a harness runs of its own: Claude Code runs the account's `gh` in a
 # folder, which wrote ~/.cache/gh/… (run 1208-223323, 2026-12-08), as `~/.cache/claude-cli-
@@ -8630,6 +8631,8 @@ def self_test():
             f'201 openat(AT_FDCWD<{case}>, "{token}", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600) = 31<{token}>',
             f'202 openat(AT_FDCWD<{case}>, "{token}", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600) = 32<{token}>',
         ]
+        unified = token.with_name(token.name + "-unified")
+        renewed_unified = [f'204 openat(AT_FDCWD<{case}>, "{unified}", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600) = 33<{unified}>']
         gh = HOME / ".cache/gh/b2/05/d22758db02b93a10fa116b76119b86a3c270eb337f800c2e70f270c027a3"
         ran_gh = [  # (The `gh` Claude Code ran, writing its cache: run 1208-223323.)
             f'301 mkdirat(AT_FDCWD<{case}>, "{gh.parent.parent}", 0755) = 0',
@@ -8653,6 +8656,7 @@ def self_test():
             (what_db, db, "and once by a process whose folder the trace never says", folded + [f'104 unlink("{db}-journal") = 0'], False),
             ("Antigravity's sign-in", token, "written by the case's harnesses alone, in its folder", renewed, True),
             ("Antigravity's sign-in", token, "and once by a process working elsewhere", renewed + [f'203 openat(AT_FDCWD<{HOME}>, "{token}", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600) = 7<{token}>'], False),
+            ("Antigravity's unified sign-in", unified, "written by the case's harness alone, in its folder", renewed_unified, True),
             ("gh's cache", gh, "written by the `gh` the case's Claude Code ran, in its folder", ran_gh, True),
             ("gh's cache", gh, "and once by a process working elsewhere", ran_gh + [f'303 openat(AT_FDCWD<{HOME}>, "{gh}", O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0644) = 8<{gh}>'], False),
             ("Claude Code's plugin marketplace", staging, "refreshed by it as it starts, named by folder", refreshed, True),

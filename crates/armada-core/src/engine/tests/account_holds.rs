@@ -62,7 +62,8 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
                     pending = !fixed.load(std::sync::atomic::Ordering::Acquire);
                 }
                 let result = if pending {
-                    json!({"managed":"conflict","repair":"auth","id":"0000000000000006","generation":3})
+                    // (A sign-in in agy's unified slot: the copy kept is of that file.)
+                    json!({"managed":"conflict","repair":"auth_unified","id":"0000000000000006","generation":3})
                 } else { json!({"managed":"ok"}) };
                 writeln!(stream, "{result}").unwrap();
                 continue;
@@ -176,7 +177,7 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
         let holds = status();
         let hold = holds.iter().find(|h| h.programs.contains(&agy)).unwrap();
         let line = hold.line();
-        assert!(line.contains("Antigravity") && line.contains("0000000000000006") && line.contains("antigravity-oauth-token.before-check"), "{line}");
+        assert!(line.contains("Antigravity") && line.contains("0000000000000006") && line.contains("antigravity-oauth-token-unified.before-check"), "{line}");
         assert_eq!(view(agy).account_hold.as_ref(), Some(hold));
         assert_eq!(activity().iter().filter(|i| i.line == line && i.wording.is_some()).count(), 1);
     }
