@@ -9,7 +9,7 @@ description: >
   PLAN, GO, READY, FIX, COMMIT, COMMITTED), writing item files, snapshotting
   and reading every line, picture, and piece of prose itself (with
   olo/code-review on GPT 6.3 Astra xhigh giving a second code review and the
-  designer on Claude Fable 5.2 xhigh reviewing UX changes), landing, and
+  designer on Claude Fable 5.2 high reviewing UX changes), landing, and
   triaging QA findings within the hour. Use at the start of every lead
   session and whenever a builder or QA agent needs anything.
 ---
@@ -124,10 +124,11 @@ Gemini 4 Neon at `xhigh`) reviews all work itself, including all prose,
 copy, and prompts under the humanizer skill (no separate copy reviewer).
 `olo/code-review` (Codex, GPT 6.3 Astra at `xhigh`) gives the code its
 second review. Where the UX changed, the designer (Claude Fable 5.2 at
-`xhigh`, up to 1 lane) checks the pictures against its design.
+`high`, up to 1 lane) checks the pictures against its design.
 
 The builder (Claude Opus 5.5 at `xhigh`, up to 3 lanes: 1 features, 2
-bugs) sends its review package (the patch or commit ids with a SHA-256,
+bugs; or GPT 6.2 Sol at `xhigh` on Codex, up to 3 more lanes for bugs
+only) sends its review package (the patch or commit ids with a SHA-256,
 the base commit, what it is for, the tests run, and pictures where the
 UX or the words changed) to `olo/olo-lead`, `olo/code-review`, and the
 designer (where the UX changed), all at once. `olo/code-review` answers
@@ -144,7 +145,7 @@ with `CODE OK` and, where the UX changed, `DESIGN OK` in hand. The
 builder then commits, and its `READY` gives the commit id and names the
 lead's approval, `CODE OK`, and `DESIGN OK` (or says that the UX did not
 change). Design spikes and all UX design are done only by the designer
-(Claude Fable 5.2 at `xhigh`). A builder writes all code to that design
+(Claude Fable 5.2 at `high`). A builder writes all code to that design
 and decides no UX itself. You design nothing yourself: assign every
 design to the designer. As each change lands on `main`, both QA agents
 (`qa-opus` on Claude Opus 5.5 `xhigh` and `qa-neon` on Antigravity

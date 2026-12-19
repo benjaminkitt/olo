@@ -250,7 +250,7 @@ are universal and non-negotiable:
     comes out, and a severity. It reads only: it builds nothing and runs
     nothing.
   - Where a builder changed the UX, the designer of the item (Claude
-    Fable 5.2 at `xhigh`, "Design is Fable's, building is Opus's", below)
+    Fable 5.2 at `high`, "Design is Fable's, building is Opus's", below)
     looks at its pictures and answers `DESIGN OK`, or what differs from
     its design.
   The builder sends its review package (the patch or commit ids with a
@@ -307,12 +307,13 @@ are universal and non-negotiable:
   outside the item goes to `docs/TODO.md` in its words, or becomes the
   next item when it is a bug. Nothing is released that the lead has not
   read. Design is reviewed by a designer. The UX is designed only by
-  agents on Claude Fable 5.2 at `xhigh` and built by builders on Claude
-  Opus 5.5 at `xhigh` ("Design is Fable's, building is Opus's", in the
-  Armada section below). The designer checks the builder's pictures
-  against its design, and the lead looks at every picture too. An
-  outside pull request that changes the UX gets a design review from the
-  designer the lead names before it lands.
+  agents on Claude Fable 5.2 at `high` and built by builders on Claude
+  Opus 5.5, or on GPT 6.2 Sol for a bug fix, both at `xhigh` ("Design
+  is Fable's, building is Opus's", in the Armada section below). The
+  designer checks the builder's pictures against its design, and the
+  lead looks at every picture too. An outside pull request that changes
+  the UX gets a design review from the designer the lead names before
+  it lands.
 - **Leave the person's session alone.** Never reload, upgrade or install
   into it unless asked. Work reaches it as a release (below): their
   session asks GitHub for Olo's releases and offers a newer one in
@@ -512,9 +513,9 @@ are universal and non-negotiable:
   false` in its `--settings` JSON file), and
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, especially under `--restricted`,
   which ignores `~/.claude/settings.json`. `tools/dev/pair` does it for
-  the QA agent (its self-test checks it). The builder is Codex, whose
-  memories are off by the same rule: what it learns goes in
-  `docs/AGENT-NOTES.md`.
+  the QA agent (its self-test checks it). Every Codex agent (the code
+  reviewer, the bug-fix builders on GPT 6.2 Sol) has its memories off
+  by the same rule: what it learns goes in `docs/AGENT-NOTES.md`.
 - **A work list beside the lead.** At the start of every lead session,
   open a pane to the right of yours with the list of the work (the
   `olo-worklist` skill: `tools/dev/worklist open`; the builder and the
@@ -685,12 +686,19 @@ are universal and non-negotiable:
     your agent tree by stopping and removing all agents and screens that
     are no longer needed." At 07:55 UTC: "you can also add an additional
     builder lane for bug fixes too so that we can move through the bug
-    fix queue a bit quicker".
+    fix queue a bit quicker". On 2026-12-19 at 21:18 UTC he added three
+    builder lanes on Codex for bugs: "let's fire up 3 extra builder
+    lanes of type codex on gpt 6.2 sol xhigh and have them dedicated to
+    working on bugs". At 21:23 UTC he set the effort of every Fable
+    agent: "let's also change it so all our fable agents for whatever we
+    use them run on high reasoning level instead of xhigh or max".
     New work follows these lane caps:
-    - Up to **1 Fable lane** (`claude-fable-5-2` at `xhigh`) for design
+    - Up to **1 Fable lane** (`claude-fable-5-2` at `high`) for design
       spikes, UX mocks, designs, and design reviews.
     - Up to **3 Opus builder lanes** (`claude-opus-5-5` at `xhigh`): 1
       for features and 2 for bugs (most severe first).
+    - Up to **3 Sol builder lanes** (`gpt-6.2-sol` at `xhigh`, on
+      Codex), for bugs only (most severe first).
     - Up to **1 Astra code-review lane** (`gpt-6.3-astra` at `xhigh`,
       `olo/code-review`).
     - **2 dedicated live QA lanes**, each on an Agent Screen of its own:
@@ -731,20 +739,29 @@ are universal and non-negotiable:
     prune agents and screens that are no longer needed once their
     in-flight work lands (preserving any design artifacts or pin files
     still needed for queued work first).
-  - *Which model.* Ben, 2026-12-18 at 07:05 UTC (updating 00:47 UTC):
+  - *Which model.* Ben, 2026-12-18 at 07:05 UTC (updating 00:47 UTC),
+    and 2026-12-19 at 21:18 and 21:23 UTC ("Lanes and limits", above):
     - *The lead* runs Antigravity with Gemini 4 Neon at `xhigh` (Ben sets
       the lead's harness and model; the lead never changes its own or
       asks him to). It reviews all work and handles prose, copy, and
       prompt review directly. Its commits end with
       `Assisted-by: Gemini 4 Neon (Antigravity)`.
     - *The designer* (up to 1 lane) runs Claude Code with Claude Fable
-      5.2 at `xhigh` (`--cli claude --model claude-fable-5-2 --effort
-      xhigh`). Its commits end with `Co-Authored-By: Claude Fable 5.2
+      5.2 at `high` (`--cli claude --model claude-fable-5-2 --effort
+      high`). Its commits end with `Co-Authored-By: Claude Fable 5.2
       <noreply@anthropic.com>`.
+    - *Every Claude Fable 5.2 agent* runs at `high` (`--effort high`),
+      never `xhigh` or `max`, whatever it is used for: a designer, a
+      Codex agent moved to Fable after a false content notice (below),
+      or anything else.
     - *Builders* (up to 3 lanes: 1 features, 2 bugs) run Claude Code
       with Claude Opus 5.5 at `xhigh` (`--cli claude --model
       claude-opus-5-5 --effort xhigh`). Their commits end with
       `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+    - *Bug-fix builders on Codex* (up to 3 more lanes, bugs only) run
+      Codex with GPT 6.2 Sol at `xhigh` (`--cli codex --model
+      gpt-6.2-sol --effort xhigh`). Their commits end with
+      `Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>`.
     - *The code reviewer* (up to 1 lane) runs Codex with GPT 6.3 Astra
       at `xhigh` (`--cli codex --model gpt-6.3-astra --effort xhigh`).
     - *Live visual QA* (2 extra lanes, each on its own Agent Screen):
@@ -771,7 +788,10 @@ are universal and non-negotiable:
     fable 5.2 xhigh must do a design review. please codify in the
     rules/skills etc." (From 2026-12-17 at 20:23 UTC to this rule, Fable
     agents also wrote the UX code and builders on GPT 6.3 Astra did the
-    technical implementation under it.) The UX is what a person sees or
+    technical implementation under it.) Since 2026-12-19 the designer
+    runs at `high`, and the bug-fix builders on GPT 6.2 Sol build to its
+    designs as the Opus builders do ("Which model", above).
+    The UX is what a person sees or
     does: a layout, a control, a menu, a shortcut, an icon, a flow, the
     words on screen. A designer does every design spike and designs
     every change to the UX: the mocks, the choice between alternatives,
@@ -829,15 +849,17 @@ are universal and non-negotiable:
     Armada does the same by itself at the first notice: it gives the agent
     one fresh session with its transcript. If the notice comes again, the
     agent enters the `filtered` state and stops accepting messages from
-    other agents, and the lead moves it to Claude Fable 5.2 at `xhigh`
-    without asking Ben: `oa agent harness olo HANDLE --cli claude --model
-    claude-fable-5-2 --effort xhigh --yes`, then `oa agent set olo HANDLE
+    other agents, and the lead moves it to Claude Fable 5.2 at `high`
+    (since 2026-12-19: "Which model", above) without asking Ben: `oa
+    agent harness olo HANDLE --cli claude --model claude-fable-5-2
+    --effort high --yes`, then `oa agent set olo HANDLE
     -- --settings '{"autoMemoryEnabled":false}'`, a stop, a start and a
     brief that says where its work stands. The agent keeps its folder, its
     commits and its transcript. The lead writes the move on the board.
-    Since 2026-12-18 the code reviewer is the project's one Codex agent
-    by default, and the rule holds for it and for any other Codex agent
-    Ben asks for. Besides putting an agent on its kind's model ("Which
+    The project's Codex agents are the code reviewer (since 2026-12-18)
+    and the bug-fix builders on GPT 6.2 Sol (since 2026-12-19), and the
+    rule holds for each of them and for any other Codex agent Ben asks
+    for. Besides putting an agent on its kind's model ("Which
     model", above), this is the only case in which the lead changes an
     agent's model by itself. A quota stop is never an exception (see
     Quota, above).

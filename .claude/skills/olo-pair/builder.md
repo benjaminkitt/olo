@@ -199,8 +199,10 @@ Write `READY CODE` in this order:
   measured, and what the lead's review found and what was done.
 - Where the item has a GitHub issue, name it in the body: `Ref #N` for
   one stage of the item, `Fixes #N` in the commit that finishes it.
-- End it with:
+- End it with your model's trailer:
   `Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>`
+  On the Armada host, `CLAUDE.md` ("Which model") gives each builder
+  model's trailer.
 - Commit only after `COMMIT CODE`, with only the paths approved. If
   anything changed after `READY`, tell the lead before committing.
 
