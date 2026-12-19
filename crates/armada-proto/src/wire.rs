@@ -120,6 +120,12 @@ pub struct TreeSummary {
     /// ([`crate::PinInfo::wants_person`]). (0 from an older daemon.)
     #[serde(default)]
     pub pins_wanting: usize,
+    /// Its accent colour ([`crate::project::ACCENTS`]), not sent when it has none (none from
+    /// an older daemon). A later host may send a name this build doesn't know: a reader that
+    /// draws the colour draws nothing for it, and a reader that prints it (`oa`) prints the
+    /// name as sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
 }
 
 /// What a folder on the host holds ([`Request::FsList`]): for choosing an agent's or a
@@ -343,6 +349,11 @@ pub struct DaemonStatus {
     /// [`Request::TreeCreate`] there, in a folder that is there, and changes none.)
     #[serde(default)]
     pub projects: bool,
+    /// It keeps a project's accent colour ([`TreeSummary::accent`], [`Request::ProjectEdit`]).
+    /// False from an older daemon, which ignores the colour in a request and answers it as
+    /// done: `oa` and the app ask for a colour only where this is true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project_accents: bool,
     /// The account's temporary folder, the `TMPDIR` of everything the daemon starts (an
     /// agent's a folder of its own in it): `~/tmp` (said so); else, a test's or a scratch
     /// daemon's, or where `~/tmp` couldn't be used, the folder used. (A daemon from before
@@ -1195,10 +1206,16 @@ pub enum Request {
         root_cwd: String,
         #[serde(default)]
         make_folder: bool,
+        /// Its accent colour ([`crate::project::ACCENTS`]). An older daemon ignores it:
+        /// [`DaemonStatus::project_accents`] says whether this one keeps it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
     },
     /// Project `tree_id` renamed (`name`) or given another folder (`root_cwd`, made as
-    /// [`Request::ProjectCreate`] makes one): what runs in it stays where it is. A person's
-    /// alone. Answered [`ResponseData::Project`]. (A daemon from before refuses it.)
+    /// [`Request::ProjectCreate`] makes one): what runs in it stays where it is. A person's,
+    /// or the project's named lead's where that lead is not a fork. Answered
+    /// [`ResponseData::Project`], and told to no app where nothing changed. (A daemon from
+    /// before refuses it.)
     ProjectEdit {
         tree_id: String,
         #[serde(default)]
@@ -1207,6 +1224,12 @@ pub enum Request {
         root_cwd: Option<String>,
         #[serde(default)]
         make_folder: bool,
+        /// Its accent colour set (one of [`crate::project::ACCENTS`]) or cleared
+        /// ([`crate::project::NO_ACCENT`]); none leaves it as it is. A name not in the list
+        /// refuses the whole edit (`invalid_accent`). An older daemon ignores it:
+        /// [`DaemonStatus::project_accents`] says whether this one keeps it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
     },
 
     // --- Trees & Manifests ---

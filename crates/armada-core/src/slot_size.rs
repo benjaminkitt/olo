@@ -170,7 +170,7 @@ mod tests {
         let person = CallerContext::operator();
         // (Every agent is in a project, made first: ARMADA-HOST-12.)
         for name in ["Website", "Billing"] {
-            assert!(ask(&eng, &person, Request::ProjectCreate { name: name.into(), root_cwd: cwd.clone(), make_folder: false }).ok);
+            assert!(ask(&eng, &person, Request::ProjectCreate { name: name.into(), root_cwd: cwd.clone(), make_folder: false, accent: None }).ok);
         }
         for (tree, handle, parent) in [("website", "lead", None), ("website", "b-1", Some("lead")), ("billing", "lead", None)] {
             let mut m = AgentManifest::minimal(tree, handle, CliKind::Command, &cwd);

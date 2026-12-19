@@ -4664,6 +4664,17 @@ impl ArmadaEngine {
             Err(crate::db::DbError::NotFound(_)) if maker.is_none() => None,
             Err(e) => return Err(dbe(e)),
         };
+        // (Its accent colour as the manifest asks: none named, an older `oa`'s export among
+        // them, keeps the project's; "none" clears it (`Some(None)`). A name not in the list
+        // refuses the whole manifest here, before anything of it is applied. A person's
+        // manifest that names none takes the colour where it is written, `upsert_tree_as_asked`:
+        // it may wait for its agents' runs, and a colour set meanwhile is kept. A lead's is
+        // written only where the project is still `before`, `apply_lead_manifest`.)
+        let accent_asked = match manifest.accent.take() {
+            None => None,
+            Some(asked) => Some(olo_armada_proto::project::accent_after(None, Some(&asked)).map_err(|why| ("invalid_accent".to_owned(), why))?),
+        };
+        manifest.accent = accent_asked.clone().unwrap_or_else(|| before.as_ref().and_then(|tree| tree.accent.clone()));
         // An older client exports both Astra levels as Max. Restore them
         // before expanding templates or comparing a lead's edits.
         let mut kept = Vec::new();
@@ -4735,7 +4746,7 @@ impl ArmadaEngine {
             // get_tree reads current entries from agents. A duplicate in the
             // project would keep old launch values after a harness change.
             let agents = std::mem::take(&mut manifest.agents);
-            self.db.upsert_tree(&manifest).map_err(dbe)?;
+            self.db.upsert_tree_as_asked(&manifest, accent_asked.as_ref().map(Option::as_deref)).map_err(dbe)?;
             for agent in &agents {
                 self.db.upsert_agent(agent).map_err(dbe)?;
             }
@@ -5126,8 +5137,8 @@ impl ArmadaEngine {
 
             Request::TreeList => Ok(ResponseData::Trees(self.db.list_trees().map_err(dbe)?)),
 
-            Request::ProjectCreate { name, root_cwd, make_folder } => self.project_create(caller, &name, &root_cwd, make_folder),
-            Request::ProjectEdit { tree_id, name, root_cwd, make_folder } => self.project_edit(caller, &tree_id, name.as_deref(), root_cwd.as_deref(), make_folder),
+            Request::ProjectCreate { name, root_cwd, make_folder, accent } => self.project_create(caller, &name, &root_cwd, make_folder, accent.as_deref()),
+            Request::ProjectEdit { tree_id, name, root_cwd, make_folder, accent } => self.project_edit(caller, &tree_id, name.as_deref(), root_cwd.as_deref(), make_folder, accent.as_deref()),
 
             Request::TreeCreate { manifest } => self.tree_create(caller, manifest),
 
@@ -9042,6 +9053,7 @@ impl ArmadaEngine {
             change_harness: true,
             files: true,
             projects: true,
+            project_accents: true,
             path_limits_unkept: Vec::new(),
             old_ssh_folders: Vec::new(),
             account_secrets: Vec::new(),
@@ -13972,7 +13984,7 @@ for i in range(0, len(args), 2):
         let pushed = eng.subscribe_push();
         let ask = |caller: &CallerContext, request| eng.handle(RpcEnvelope { id: 1, caller: caller.clone(), request });
         let op = CallerContext::operator();
-        let create = |name: &str, folder: &str, make_folder: bool| ask(&op, Request::ProjectCreate { name: name.into(), root_cwd: folder.into(), make_folder });
+        let create = |name: &str, folder: &str, make_folder: bool| ask(&op, Request::ProjectCreate { name: name.into(), root_cwd: folder.into(), make_folder, accent: None });
 
         let missing = create("Été 2026", "~/projects/été", false);
         assert_eq!((missing.error_code.as_deref(), missing.error.as_deref()), (Some("folder_missing"), Some("There’s no folder ~/projects/été on this host.")));
@@ -13989,9 +14001,9 @@ for i in range(0, len(args), 2):
         assert_eq!(again.error.as_deref(), Some("There’s already a project named “Été 2026” on this host. Choose another name."));
         let shop = create("Shop", "~", false);
         assert!(shop.ok, "{:?}", shop.error);
-        let renamed = ask(&op, Request::ProjectEdit { tree_id: "shop".into(), name: Some("ÉTÉ 2026".into()), root_cwd: None, make_folder: false });
+        let renamed = ask(&op, Request::ProjectEdit { tree_id: "shop".into(), name: Some("ÉTÉ 2026".into()), root_cwd: None, make_folder: false, accent: None });
         assert_eq!(renamed.error_code.as_deref(), Some("name_taken"), "renamed to another's name");
-        let moved = ask(&op, Request::ProjectEdit { tree_id: "shop".into(), name: Some("Shop Front".into()), root_cwd: Some("~/shop".into()), make_folder: true });
+        let moved = ask(&op, Request::ProjectEdit { tree_id: "shop".into(), name: Some("Shop Front".into()), root_cwd: Some("~/shop".into()), make_folder: true, accent: None });
         let Some(ResponseData::Project { trees, .. }) = moved.data else { panic!("not changed: {:?}", moved.error) };
         let shop = trees.iter().find(|t| t.tree_id == "shop").unwrap();
         assert_eq!((shop.name.as_str(), home.join("shop").is_dir()), ("Shop Front", true));
@@ -14009,9 +14021,9 @@ for i in range(0, len(args), 2):
 
         let lead = agent_caller(&eng, &tree_id, "lead");
         let child = agent_caller(&eng, &tree_id, "b-1");
-        let create = Request::ProjectCreate { name: "Mine".into(), root_cwd: "~/mine".into(), make_folder: true };
+        let create = Request::ProjectCreate { name: "Mine".into(), root_cwd: "~/mine".into(), make_folder: true, accent: None };
         assert_eq!(ask(&lead, create).error_code.as_deref(), Some("forbidden"));
-        let edit = Request::ProjectEdit { tree_id: tree_id.clone(), name: Some("Summer".into()), root_cwd: Some("~/summer".into()), make_folder: true };
+        let edit = Request::ProjectEdit { tree_id: tree_id.clone(), name: Some("Summer".into()), root_cwd: Some("~/summer".into()), make_folder: true, accent: None };
         assert_eq!(ask(&child, edit.clone()).error_code.as_deref(), Some("forbidden"));
         assert!(!home.join("summer").exists());
         let Some(ResponseData::Project { trees, .. }) = ask(&lead, edit).data else { panic!("the named lead could not edit its project") };
@@ -14033,6 +14045,121 @@ for i in range(0, len(args), 2):
         eng.db.upsert_tree(&serde_json::from_value(serde_json::json!({ "tree_id": "twin", "name": "Shop Front", "root_cwd": "/var/tmp" })).unwrap()).unwrap();
         let twin = eng.db.get_tree("twin").unwrap();
         assert!(ask(&op, Request::TreeCreate { manifest: twin }).ok, "one of two of a name from before, written back as it was, refused");
+    }
+
+    /// A project's accent colour is kept as it is asked for, and only then: set as the
+    /// project is made or after, changed, cleared, named in any case and kept in lower case.
+    /// A name not in the list refuses the whole request, before any folder is made, and a
+    /// rename asked with it is refused too. A request or a manifest that names no colour (an
+    /// older app's, an older `oa`'s, an export made before the colour was set) keeps it;
+    /// "none" clears it. Its named lead can change it by a request or by its manifest;
+    /// another agent can do neither. A project with none is written and told with no
+    /// `accent` at all, as an older host wrote it.
+    #[test]
+    fn a_projects_accent_colour_is_kept_as_asked() {
+        let (eng, dir) = test_engine();
+        let cwd = lead_and_helper(&eng, &dir, CliKind::Codex);
+        let home = dir.join("home");
+        let op = CallerContext::operator();
+        let accent = |tree: &str| eng.db.get_tree(tree).unwrap().accent;
+        let set = |by: &CallerContext, colour: &str| ask(&eng, by, Request::ProjectEdit { tree_id: "website".into(), name: None, root_cwd: None, make_folder: false, accent: Some(colour.into()) });
+
+        let made = ask(&eng, &op, Request::ProjectCreate { name: "Shop".into(), root_cwd: cwd.clone(), make_folder: false, accent: Some("Teal".into()) });
+        let Some(ResponseData::Project { trees, .. }) = made.data else { panic!("not made: {:?}", made.error) };
+        assert_eq!(trees.iter().find(|t| t.tree_id == "shop").and_then(|t| t.accent.as_deref()), Some("teal"));
+        let refused = ask(&eng, &op, Request::ProjectCreate { name: "Docs".into(), root_cwd: "~/docs".into(), make_folder: true, accent: Some("blue".into()) });
+        assert_eq!((refused.error_code.as_deref(), refused.error.as_deref()), (Some("invalid_accent"), Some("There’s no accent colour “blue”. Choose teal, purple, pink or none.")));
+        assert!(eng.db.get_tree("docs").is_err() && !home.join("docs").exists(), "made with a colour refused");
+
+        // (A colour given again as it was: answered with the projects, and no app told.)
+        let quiet = |colour: &str| {
+            let pushed = eng.subscribe_push();
+            let Some(ResponseData::Project { trees, .. }) = set(&op, colour).data else { panic!("{colour} given again was refused") };
+            assert!(trees.iter().any(|t| t.tree_id == "website"), "{trees:?}");
+            let told = pushed.try_iter().filter(|p| matches!(p, ServerPush::TreesUpdated(_))).count();
+            assert_eq!(told, 0, "{colour} given again told the apps");
+        };
+
+        // Changed and cleared; a rename asked with a colour not in the list changes nothing.
+        assert!(set(&op, "PURPLE").ok);
+        assert_eq!(accent("website").as_deref(), Some("purple"));
+        quiet("purple");
+        let mixed = ask(&eng, &op, Request::ProjectEdit { tree_id: "website".into(), name: Some("Web".into()), root_cwd: Some("~/web".into()), make_folder: true, accent: Some("mauve".into()) });
+        assert_eq!(mixed.error_code.as_deref(), Some("invalid_accent"));
+        let kept = eng.db.get_tree("website").unwrap();
+        assert_eq!((kept.name.as_str(), kept.accent.as_deref(), home.join("web").exists()), ("Website", Some("purple"), false));
+        // (An older app's or `oa`'s requests, which name no colour.)
+        let old_rename = serde_json::from_value(serde_json::json!({ "method": "project_edit", "params": { "tree_id": "website", "name": "Web" } })).unwrap();
+        assert!(ask(&eng, &op, old_rename).ok);
+        assert_eq!(accent("website").as_deref(), Some("purple"), "an older app's rename lost the colour");
+        let old_create = serde_json::from_value(serde_json::json!({ "method": "project_create", "params": { "name": "Docs", "root_cwd": cwd } })).unwrap();
+        assert!(ask(&eng, &op, old_create).ok);
+        assert_eq!(accent("docs"), None);
+        assert!(set(&op, "none").ok);
+        assert_eq!(accent("website"), None);
+        quiet("none");
+        // (What the audit keeps of each edit: the colour set, the rename that left it, the
+        // clear, and nothing of a colour given again as it was.)
+        let edits: Vec<_> = eng.db.audit_details("project_edit").into_iter().map(|d| (d["name"].clone(), d.get("accent").cloned())).collect();
+        let (purple, cleared) = (Some(serde_json::json!("purple")), Some(serde_json::json!("none")));
+        assert_eq!(edits, [(serde_json::Value::Null, purple), (serde_json::json!("Web"), None), (serde_json::Value::Null, cleared)]);
+        let listed = eng.db.list_trees().unwrap();
+        let summary = listed.iter().find(|t| t.tree_id == "website").unwrap();
+        assert!(serde_json::to_value(summary).unwrap().get("accent").is_none(), "{summary:?}");
+        assert!(serde_json::to_value(eng.db.get_tree("website").unwrap()).unwrap().get("accent").is_none());
+
+        // A manifest: none named keeps the colour, "none" clears it, a name not in the list
+        // refuses it whole.
+        let mut manifest = eng.db.get_tree("website").unwrap();
+        assert!(set(&op, "pink").ok);
+        assert!(ask(&eng, &op, Request::TreeCreate { manifest: manifest.clone() }).ok);
+        assert_eq!(accent("website").as_deref(), Some("pink"), "an export from before the colour was set cleared it");
+        manifest.name = "Website".into();
+        manifest.accent = Some("mauve".into());
+        assert_eq!(ask(&eng, &op, Request::TreeCreate { manifest: manifest.clone() }).error_code.as_deref(), Some("invalid_accent"));
+        assert_eq!((eng.db.get_tree("website").unwrap().name, accent("website").as_deref()), ("Web".to_owned(), Some("pink")));
+        manifest.accent = Some("None".into());
+        assert!(ask(&eng, &op, Request::TreeCreate { manifest }).ok);
+        assert_eq!(accent("website"), None);
+        // (A person's manifest that names none, waiting for b-1's run: a colour set or
+        // cleared meanwhile from another connection stands.)
+        let key = ("website".to_owned(), "b-1".to_owned());
+        for (meanwhile, after) in [("pink", Some("pink")), ("none", None)] {
+            assert!(set(&op, "teal").ok);
+            let mut exported = eng.db.get_tree("website").unwrap();
+            exported.accent = None;
+            let held = eng.hold_run_queued("website", "b-1", RunWork::Start);
+            // (Applied on a thread of its own and waited for with a hang guard: a manifest
+            // never woken ends the test here, never in a join that waits for good.)
+            let (applying, applied) = std::sync::mpsc::channel();
+            let (by, person) = (eng.clone(), op.clone());
+            std::thread::spawn(move || {
+                let _ = applying.send(ask(&by, &person, Request::TreeCreate { manifest: exported }).ok);
+            });
+            until("the manifest waiting for b-1's run", 60, &|| eng.runs_held.lock().unwrap().get(&key).is_some_and(|q| q.waiting.len() == 1));
+            assert!(set(&op, meanwhile).ok);
+            drop(held);
+            assert!(applied.recv_timeout(Duration::from_secs(60)).expect("the manifest, its run let go, still not applied after 60 s"));
+            assert_eq!(accent("website").as_deref(), after, "the manifest wrote back the colour it read before {meanwhile} was set");
+        }
+
+        // Its named lead, and no other agent, by a request or by a manifest.
+        let (lead, helper) = (agent_caller(&eng, "website", "lead"), agent_caller(&eng, "website", "b-1"));
+        assert_eq!(set(&helper, "teal").error_code.as_deref(), Some("forbidden"));
+        let mut manifest = eng.db.get_tree("website").unwrap();
+        manifest.accent = Some("teal".into());
+        assert_eq!(ask(&eng, &helper, Request::TreeCreate { manifest: manifest.clone() }).error_code.as_deref(), Some("forbidden"));
+        assert_eq!(accent("website"), None);
+        let applied = ask(&eng, &lead, Request::TreeCreate { manifest });
+        assert!(applied.ok, "{:?}", applied.error);
+        assert_eq!(accent("website").as_deref(), Some("teal"));
+        assert!(set(&lead, "purple").ok);
+        let Some(ResponseData::TreeManifest(mut manifest)) = ask(&eng, &lead, Request::TreeExport { tree_id: "website".into() }).data else { panic!("not exported") };
+        assert_eq!(manifest.accent.as_deref(), Some("purple"));
+        manifest.accent = None;
+        let applied = ask(&eng, &lead, Request::TreeCreate { manifest });
+        assert!(applied.ok, "{:?}", applied.error);
+        assert_eq!(accent("website").as_deref(), Some("purple"), "the lead's manifest with no colour cleared it");
     }
 
     /// One lead a project: a second is refused while the first is there, stopped too, in

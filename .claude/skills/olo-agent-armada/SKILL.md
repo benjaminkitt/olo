@@ -103,13 +103,14 @@ The people connected to the host now, each once, and what each of their apps has
 A **project** is what `oa` calls a tree: a project's id is the `TREE` (`<TREE_ID>`) its commands take, and the `$OLO_ARMADA_TREE` an agent of it is given. A person makes one from a name and a folder on the host (Olo Agent Armada's Project ▸ New Project…, or `oa project create`), and the daemon makes its id from the name ("Été 2026" is `été-2026`; `-2` where taken). An agent or a terminal for a project that isn't there is refused (`no_project`), never made with it; a project has one lead (a second refused, `one_lead`: one already there never is).
 
 The project's named lead can rename it, change its folder and apply its
-manifest with `oa tree create FILE`. Use `oa tree export TREE --toml` to
-start from the saved entries. The lead can edit every agent in that
-project, including itself. It can change the model, effort, flags, tags,
-Keep It Going and Auto Approve. It cannot grant a tool it lacks.
-A fork or another agent cannot apply the manifest. Ask a person to create
-a project, choose another lead, choose or import a conversation, turn on
-account connectors, change a sandbox or answer Yes to a reserved prompt.
+manifest with `oa tree create FILE`. A lead that is a fork cannot. Use
+`oa tree export TREE --toml` to start from the saved entries. The lead
+can edit every agent in that project, including itself. It can change
+the model, effort, flags, tags, Keep It Going and Auto Approve. It
+cannot grant a tool it lacks. A fork or another agent cannot apply the
+manifest. Ask a person to create a project, choose another lead, choose
+or import a conversation, turn on account connectors, change a sandbox
+or answer Yes to a reserved prompt.
 
 `oa agent add TREE HANDLE` replaces an existing entry and keeps its
 conversation. Repeat the options you want to keep. Without them the CLI
@@ -123,11 +124,13 @@ so the next run receives a handover. Kind defaults and the caller's
 limits still apply. Keep `--parent` for a child. Use `oa agent set` or
 `oa assist` for smaller edits.
 ```bash
-oa project list                                            # Name, id, how many run, lead, folder (an agent sees its own; a lead every one, another's without its folder)
-oa project create NAME --folder DIR [--make-folder]        # Its id said; --make-folder makes DIR
+oa project list                                            # Name, id, how many run, lead, accent colour (where one has one), folder (an agent sees its own; a lead every one, another's without its folder)
+oa project create NAME --folder DIR [--make-folder] [--accent COLOUR]   # Its id said; --make-folder makes DIR
 oa project rename <TREE_ID> NAME
 oa project folder <TREE_ID> DIR [--make-folder]            # Agents already running stay where they are
+oa project accent <TREE_ID> teal|purple|pink|none
 ```
+`oa project accent TREE teal|purple|pink|none` sets or clears a project's accent colour on the host. `oa project list` shows it as `accent=teal`, and `--json` as `"accent"`. A person or the project's named lead can change it, unless that lead is a fork.
 On a host updated from before projects, the tree the app made for terminals opened with no project (`terminals`) is the project "Terminals" while it holds terminals, and gone once it holds nothing (its events stay for retention). Updated from a release before v2026.12.07, whose runs the update ends, its terminals go with their shells, and the tree with the last.
 
 ### Persistent Agent Trees & Lifecycle

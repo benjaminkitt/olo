@@ -26,6 +26,25 @@ pub const OLD_TERMINALS: &str = "terminals";
 /// What the old terminals tree is called once it is a project like any other.
 pub const OLD_TERMINALS_NAME: &str = "Terminals";
 
+/// The accent colours a project can have, by the names the host keeps, `oa` takes and
+/// prints, and an agent reads. One list, read by the daemon, `oa` and the app.
+pub const ACCENTS: &[&str] = &["teal", "purple", "pink"];
+
+/// The word that clears a project's accent colour where a colour is asked for. Never kept.
+pub const NO_ACCENT: &str = "none";
+
+/// A project's accent colour as it is after `asked` ([`ACCENTS`] or [`NO_ACCENT`], without
+/// regard to ASCII case) is applied to `kept`: `kept` where nothing is asked, none for
+/// [`NO_ACCENT`], the colour's name in lower case for one of [`ACCENTS`]. Anything else is
+/// refused in words, and nothing is applied.
+pub fn accent_after(kept: Option<String>, asked: Option<&str>) -> Result<Option<String>, String> {
+    let Some(asked) = asked else { return Ok(kept) };
+    if asked.eq_ignore_ascii_case(NO_ACCENT) {
+        return Ok(None);
+    }
+    ACCENTS.iter().find(|name| name.eq_ignore_ascii_case(asked)).map(|name| Some((*name).to_owned())).ok_or_else(|| format!("There’s no accent colour “{asked}”. Choose teal, purple, pink or none."))
+}
+
 /// `name` as it is kept: in Unicode's composed form (NFC: "é" one letter, however typed),
 /// trimmed, each run of spaces (tabs, line breaks) one space. Refused in words where it is empty, too long, or holds
 /// a control character.

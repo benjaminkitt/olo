@@ -189,6 +189,9 @@ pub enum ActivityWording {
     MadeProject { name: String, folder: String },
     RenamedProject { from: String, to: String },
     MovedProject { name: String, folder: String },
+    /// The project's accent colour set: its name in [`crate::project::ACCENTS`].
+    ChangedAccent { name: String, accent: String },
+    RemovedAccent { name: String },
     AppliedManifest { name: String },
     MadeLead { handle: String, fork: bool },
     Resumed { handle: String },

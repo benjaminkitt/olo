@@ -169,7 +169,7 @@ pub(crate) mod test_host {
     }
 
     pub(crate) fn project(id: &str, name: &str, total: usize) -> TreeSummary {
-        TreeSummary { tree_id: id.into(), name: name.into(), root_cwd: format!("/home/zoe/src/{id}"), owner_role_handle: None, lead: None, total_agents: total, live_agents: 0, attention_count: 0, pins_wanting: 0 }
+        TreeSummary { tree_id: id.into(), name: name.into(), root_cwd: format!("/home/zoe/src/{id}"), owner_role_handle: None, lead: None, total_agents: total, live_agents: 0, attention_count: 0, pins_wanting: 0, accent: None }
     }
 
     /// `f` run on `window`'s looper, once what it changed is drawn. Never for what may close

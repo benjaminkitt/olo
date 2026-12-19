@@ -6308,7 +6308,7 @@ impl ArmadaApp {
                 let from_conn = Arc::downgrade(&conn);
                 let tree = tree_id.clone();
                 cx.work(
-                    move || match conn.call_reply(Request::ProjectEdit { tree_id: tree, name: None, root_cwd: Some(folder), make_folder: false }) {
+                    move || match conn.call_reply(Request::ProjectEdit { tree_id: tree, name: None, root_cwd: Some(folder), make_folder: false, accent: None }) {
                         Ok(reply) if reply.ok => match reply.data {
                             Some(ResponseData::Project { trees, .. }) => Ok(trees),
                             _ => Err(olo_kit::words::tr("The host answered something else than the project.").to_owned()),
@@ -11256,7 +11256,7 @@ mod tree_rows {
             app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
             app.status = Some(ordered_status());
             app.active_tree = Some("t".into());
-            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 2, live_agents: 2, attention_count: 0, pins_wanting: 0 }];
+            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 2, live_agents: 2, attention_count: 0, pins_wanting: 0, accent: None }];
             let mut held = serde_json::to_value(agent("held", AgentState::Working)).unwrap();
             held.as_object_mut().unwrap().insert("wait_state".into(), serde_json::json!({ "kind": "waiting_for_lead" }));
             app.agents = vec![agent("plain", AgentState::Working), serde_json::from_value(held).unwrap()];
@@ -11440,7 +11440,7 @@ mod tree_rows {
             app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
             app.status = Some(ordered_status());
             app.active_tree = Some("t".into());
-            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 1, live_agents: 1, attention_count: 0, pins_wanting: 0 }];
+            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 1, live_agents: 1, attention_count: 0, pins_wanting: 0, accent: None }];
             app.agents = vec![agent("plain", AgentState::Working)];
             app.choose_agent("plain".into());
             app.tab = MainTab::Board;
@@ -12159,7 +12159,7 @@ mod tree_rows {
             status.presence_channel = true;
             app.status = Some(status);
             app.active_tree = Some("t".into());
-            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 6, live_agents: 6, attention_count: 0, pins_wanting: 0 }];
+            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 6, live_agents: 6, attention_count: 0, pins_wanting: 0, accent: None }];
             let with = |handle: &str, state: AgentState, more: serde_json::Value| -> AgentView {
                 let mut agent = serde_json::to_value(agent(handle, state)).unwrap();
                 agent.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -12210,7 +12210,7 @@ mod tree_rows {
             status.presence_channel = true;
             app.status = Some(status);
             app.active_tree = Some("t".into());
-            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 3, live_agents: 3, attention_count: 0, pins_wanting: 0 }];
+            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 3, live_agents: 3, attention_count: 0, pins_wanting: 0, accent: None }];
             app.agents = ["a", "b", "c"].iter().map(|h| agent(h, AgentState::Idle)).collect();
             app.selected_agent = Some("a".into());
             app
@@ -12278,7 +12278,7 @@ mod tree_rows {
             app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path: crate::test_dir::nowhere(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
             app.status = Some(ordered_status());
             app.active_tree = Some("t".into());
-            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 1, live_agents: 1, attention_count: 0, pins_wanting: 0 }];
+            app.trees = vec![TreeSummary { tree_id: "t".into(), name: "website".into(), root_cwd: "/var/tmp".into(), owner_role_handle: None, lead: None, total_agents: 1, live_agents: 1, attention_count: 0, pins_wanting: 0, accent: None }];
             app.agents = vec![agent("b-api", AgentState::Working)];
             app.tab = MainTab::Activity;
             app.activity.tree_id = Some("t".into());
@@ -17752,6 +17752,7 @@ mod command_keys {
                 live_agents: 1,
                 attention_count: 0,
                 pins_wanting: 0,
+                accent: None,
             }];
             app.agents = vec![serde_json::from_value(serde_json::json!({
                 "agent_id": "a", "handle": "a", "tree_id": "t", "cli": CliKind::Command, "role": TERMINAL_ROLE,
@@ -18183,6 +18184,7 @@ mod terminal_typing_and_status_tests {
                 live_agents: 4,
                 attention_count: 0,
                 pins_wanting: 0,
+                accent: None,
             }];
             app.active_tree = Some("site".into());
             app.agents = vec![idle_agent.clone(), working_agent.clone(), term_root.clone(), term_sub.clone()];

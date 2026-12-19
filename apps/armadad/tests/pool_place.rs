@@ -170,7 +170,7 @@ fn only_the_accounts_own_daemon_asks_its_pool_uses_its_tmp_and_writes_its_skills
     }
     assert!(!elsewhere.claude_pooled(), "Claude Code is told it goes through a pool this daemon hasn't");
     // (In a project: every agent is in one.)
-    let project = elsewhere.ask(Request::ProjectCreate { name: "t".into(), root_cwd: d.to_string_lossy().into_owned(), make_folder: false }).expect("the daemon answers");
+    let project = elsewhere.ask(Request::ProjectCreate { name: "t".into(), root_cwd: d.to_string_lossy().into_owned(), make_folder: false, accent: None }).expect("the daemon answers");
     assert!(project.ok, "{:?}", project.error);
     let b = AgentManifest::minimal("t", "b", CliKind::Claude, d.to_str().unwrap());
     assert!(b.policy.allow_token_pool, "the pool isn't allowed by default");
@@ -219,7 +219,7 @@ fn only_the_accounts_own_daemon_asks_its_pool_uses_its_tmp_and_writes_its_skills
     // harness reads them, Agent Screens' not (they aren't set up here), and a temporary
     // folder in the account's `~/tmp`, its state reached through a link as it is (before the
     // one test, in the state folder's).
-    assert!(own.ask(Request::ProjectCreate { name: "t".into(), root_cwd: d.to_string_lossy().into_owned(), make_folder: false }).is_some_and(|r| r.ok), "project t wasn't made");
+    assert!(own.ask(Request::ProjectCreate { name: "t".into(), root_cwd: d.to_string_lossy().into_owned(), make_folder: false, accent: None }).is_some_and(|r| r.ok), "project t wasn't made");
     let c = AgentManifest::minimal("t", "c", CliKind::Claude, d.to_str().unwrap());
     assert!(own.ask(Request::AgentUpsert { manifest: c, start_now: true }).is_some_and(|r| r.ok));
     let env = given_at_start(&d, "claude");

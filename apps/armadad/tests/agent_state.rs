@@ -94,7 +94,7 @@ impl Daemon {
     fn run(&self, handle: &str, env: &[(&str, String)], terminal: bool, then: &str) {
         // (In project `t`, made with the first: every agent is in a project. Asked again, its
         // name is taken, and it is there.)
-        let _ = self.ask(Request::ProjectCreate { name: "t".into(), root_cwd: self.dir.to_string_lossy().into_owned(), make_folder: false });
+        let _ = self.ask(Request::ProjectCreate { name: "t".into(), root_cwd: self.dir.to_string_lossy().into_owned(), make_folder: false, accent: None });
         let mut m = AgentManifest::minimal("t", handle, CliKind::Command, self.dir.to_str().unwrap());
         m.flags = vec!["/bin/sh".into(), "-c".into(), format!("{}; {then}; sleep 600", says(&self.dir.join(format!("{handle}.env"))))];
         m.env.insert("PATH".into(), format!("{}:/usr/bin:/bin", self.dir.join("bin").display()));
@@ -146,7 +146,7 @@ fn agent_show_resolves_a_reference_and_an_id_with_the_same_access() {
     const HANG_GUARD: Duration = Duration::from_secs(60);
     let daemon = Daemon::start("agent-reference", None);
     for project in ["t", "other"] {
-        let reply = daemon.ask(Request::ProjectCreate { name: project.into(), root_cwd: daemon.dir.to_string_lossy().into_owned(), make_folder: false }).unwrap();
+        let reply = daemon.ask(Request::ProjectCreate { name: project.into(), root_cwd: daemon.dir.to_string_lossy().into_owned(), make_folder: false, accent: None }).unwrap();
         assert!(reply.ok, "{reply:?}");
     }
     let add = |project: &str| {

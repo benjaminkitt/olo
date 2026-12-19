@@ -154,13 +154,13 @@ impl ProjectDialog {
         }
         let folder = self.folder.read(cx).text().trim().to_owned();
         let request = match &self.ask {
-            ProjectAsk::Rename { tree_id, .. } => Ok(Request::ProjectEdit { tree_id: tree_id.clone(), name: Some(name), root_cwd: None, make_folder: false }),
+            ProjectAsk::Rename { tree_id, .. } => Ok(Request::ProjectEdit { tree_id: tree_id.clone(), name: Some(name), root_cwd: None, make_folder: false, accent: None }),
             ProjectAsk::New if folder.is_empty() => {
                 self.folder_error = Some(olo_kit::words::tr("A project needs a folder on the host.").to_owned());
                 cx.invalidate();
                 return;
             }
-            ProjectAsk::New if self.projects => Ok(Request::ProjectCreate { name, root_cwd: folder, make_folder }),
+            ProjectAsk::New if self.projects => Ok(Request::ProjectCreate { name, root_cwd: folder, make_folder, accent: None }),
             ProjectAsk::New => Err((name, folder)),
         };
         self.busy = true;
@@ -419,7 +419,7 @@ mod tests {
         let creates: Vec<(String, String, bool)> = drained(&asked)
             .into_iter()
             .filter_map(|r| match r {
-                Request::ProjectCreate { name, root_cwd, make_folder } => Some((name, root_cwd, make_folder)),
+                Request::ProjectCreate { name, root_cwd, make_folder, .. } => Some((name, root_cwd, make_folder)),
                 _ => None,
             })
             .collect();

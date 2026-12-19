@@ -8715,7 +8715,7 @@ PROBE"#);
         // A terminal, opened as the app opens one: in a project (its id its name, `project`
         // wherever the test names it: the terminal was read from another once).
         let project = "work";
-        let made = alice_app.call(Request::ProjectCreate { name: project.into(), root_cwd: "/home/olo-agent-armada".into(), make_folder: false });
+        let made = alice_app.call(Request::ProjectCreate { name: project.into(), root_cwd: "/home/olo-agent-armada".into(), make_folder: false, accent: None });
         assert!(matches!(made, Ok(ResponseData::Project { .. })), "no project: {made:?}");
         let mut manifest = olo_armada_proto::AgentManifest::minimal(project, "term-1", olo_armada_proto::CliKind::Command, "/home/olo-agent-armada");
         manifest.role = Some(olo_armada_proto::TERMINAL_ROLE.into());
@@ -9320,7 +9320,7 @@ esac
         let _quic_keys = by_quic.open_keys("zq-writer-quic").expect("a keys channel by QUIC");
         let by_ssh = connect(&host, &done.host_entry, true);
         assert!(!by_quic.person_on_command_line() && !by_ssh.person_on_command_line(), "a daemon of this build was taken for an older one");
-        let made = by_ssh.call(Request::ProjectCreate { name: "work".into(), root_cwd: "/home/olo-agent-armada".into(), make_folder: false });
+        let made = by_ssh.call(Request::ProjectCreate { name: "work".into(), root_cwd: "/home/olo-agent-armada".into(), make_folder: false, accent: None });
         assert!(made.is_ok(), "no project: {made:?}");
         let term = olo_armada_proto::AgentManifest::minimal("work", "term-1", olo_armada_proto::CliKind::Command, "/home/olo-agent-armada");
         let added = by_ssh.call(Request::AgentUpsert { manifest: term, start_now: false });

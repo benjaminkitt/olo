@@ -15,7 +15,7 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
     std::fs::write(root.join("pool-clients.json"), r#"{"accounts_required":true}"#).unwrap();
     let eng = ArmadaEngine::open_with(state, root.join("daemon.sock"), home.clone(), "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(socket.clone())).unwrap();
     let ana = person("ana");
-    let made = ask(&eng, &ana, Request::ProjectCreate { name: "Site".into(), root_cwd: home.to_string_lossy().into_owned(), make_folder: false });
+    let made = ask(&eng, &ana, Request::ProjectCreate { name: "Site".into(), root_cwd: home.to_string_lossy().into_owned(), make_folder: false, accent: None });
     assert!(made.ok, "{:?}", made.error);
     let activity = || {
         let list = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };

@@ -10,7 +10,7 @@
 //! The tree the app made for terminals opened with no project ([`OLD_TERMINALS`]) is settled
 //! as the daemon starts and as its last terminal closes ([`ArmadaEngine::settle_old_terminals`]).
 
-use olo_armada_proto::project::{OLD_TERMINALS, checked_name};
+use olo_armada_proto::project::{OLD_TERMINALS, accent_after, checked_name};
 use olo_armada_proto::{AgentManifest, CallerContext, CliKind, ResponseData, ServerPush, TreeSummary};
 
 use crate::db::{DbError, OldTerminals};
@@ -40,6 +40,11 @@ pub(crate) fn no_project_for(tree_id: &str, rule: &str) -> Refusal {
     )
 }
 
+/// The refusal of an accent colour that isn't in the list ([`olo_armada_proto::project::ACCENTS`]).
+fn invalid_accent(why: String) -> Refusal {
+    ("invalid_accent".into(), why)
+}
+
 /// The refusal of a project's name that another project of the host has.
 pub(crate) fn name_taken(other: &str) -> Refusal {
     ("name_taken".into(), format!("There’s already a project named “{other}” on this host. Choose another name."))
@@ -47,27 +52,28 @@ pub(crate) fn name_taken(other: &str) -> Refusal {
 
 impl ArmadaEngine {
     /// [`Request::ProjectCreate`].
-    pub(crate) fn project_create(&self, caller: &CallerContext, name: &str, root_cwd: &str, make_folder: bool) -> Result<ResponseData, Refusal> {
+    pub(crate) fn project_create(&self, caller: &CallerContext, name: &str, root_cwd: &str, make_folder: bool, accent: Option<&str>) -> Result<ResponseData, Refusal> {
         self.only_a_person(caller)?;
         let by = self.acting(caller)?;
         let name = checked_name(name).map_err(|why| ("invalid_name".to_owned(), why))?;
+        let accent = accent_after(None, accent).map_err(invalid_accent)?;
         // (Its name refused before a folder is made for it.)
         if let Some(other) = self.db.tree_name_taken(&name, "").map_err(dbe)? {
             return Err(name_taken(&other));
         }
         let (folder, made) = self.project_folder(root_cwd, make_folder)?;
-        let tree_id = self.db.create_project(&name, &folder).map_err(|e| match e {
+        let tree_id = self.db.create_project(&name, &folder, accent.as_deref()).map_err(|e| match e {
             DbError::Exists(other) => name_taken(&other),
             e => dbe(e),
         })?;
-        let _ = self.db.record_audit(caller.user.as_ref(), "project_create", &tree_id, serde_json::json!({ "name": name, "folder": folder, "folder_made": made }));
+        let _ = self.db.record_audit(caller.user.as_ref(), "project_create", &tree_id, serde_json::json!({ "name": name, "folder": folder, "folder_made": made, "accent": accent }));
         let shown_folder = self.said_path(std::path::Path::new(&folder));
         self.person_acted_on_project(&tree_id, &by, &format!("made the project “{name}”, in {shown_folder}"), serde_json::json!({ "did": "made", "name": name, "folder": folder, "shown_folder": shown_folder, "folder_made": made }));
         Ok(ResponseData::Project { tree_id, trees: self.projects_changed() })
     }
 
     /// [`Request::ProjectEdit`].
-    pub(crate) fn project_edit(&self, caller: &CallerContext, tree_id: &str, name: Option<&str>, root_cwd: Option<&str>, make_folder: bool) -> Result<ResponseData, Refusal> {
+    pub(crate) fn project_edit(&self, caller: &CallerContext, tree_id: &str, name: Option<&str>, root_cwd: Option<&str>, make_folder: bool, accent: Option<&str>) -> Result<ResponseData, Refusal> {
         if let Some(me) = self.resolve_caller_agent(caller)? {
             self.require_project_owner(&me, tree_id)?;
         }
@@ -76,6 +82,9 @@ impl ArmadaEngine {
             return Err(no_project(tree_id));
         }
         let name = name.map(checked_name).transpose().map_err(|why| ("invalid_name".to_owned(), why))?;
+        // (A colour not in the list refuses the whole edit: checked here, before a folder is
+        // made or anything is written.)
+        accent_after(None, accent).map_err(invalid_accent)?;
         if let Some(name) = name.as_deref()
             && let Some(other) = self.db.tree_name_taken(name, tree_id).map_err(dbe)?
         {
@@ -89,27 +98,36 @@ impl ArmadaEngine {
         let now = self
             .db
             .update_tree(tree_id, |tree| {
-                was = Some((tree.name.clone(), tree.root_cwd.clone()));
+                was = Some((tree.name.clone(), tree.root_cwd.clone(), tree.accent.clone()));
                 if let Some(name) = new_name {
                     tree.name = name;
                 }
                 if let Some(folder) = new_folder {
                     tree.root_cwd = folder;
                 }
+                // (Checked above: what it was where nothing is asked.)
+                if let Ok(after) = accent_after(tree.accent.clone(), accent) {
+                    tree.accent = after;
+                }
             })
             .map_err(|e| match e {
                 DbError::Exists(other) => name_taken(&other),
                 e => dbe(e),
             })?;
-        let _ = self.db.record_audit(
-            caller.user.as_ref(),
-            "project_edit",
-            tree_id,
-            serde_json::json!({ "name": name, "folder": folder.as_ref().map(|(f, _)| f), "folder_made": folder_made }),
-        );
-        // (Each change it made an item of People: a name or a folder given again as it was is
-        // none.)
-        let (old_name, old_folder) = was.unwrap_or_default();
+        let (old_name, old_folder, old_accent) = was.unwrap_or_default();
+        let accent_changed = now.accent != old_accent;
+        // (A colour given again as it was, and nothing else asked, is no edit to keep.)
+        if !(accent.is_some() && name.is_none() && folder.is_none() && !accent_changed) {
+            let mut detail = serde_json::json!({ "name": name, "folder": folder.as_ref().map(|(f, _)| f), "folder_made": folder_made });
+            // (The colour only where it changed, "none" where it was cleared: a null said
+            // both that a rename left it and that it was cleared.)
+            if accent_changed {
+                detail["accent"] = now.accent.as_deref().unwrap_or(olo_armada_proto::project::NO_ACCENT).into();
+            }
+            let _ = self.db.record_audit(caller.user.as_ref(), "project_edit", tree_id, detail);
+        }
+        // (Each change it made an item of People: a name, a folder or a colour given again as
+        // it was is none.)
         if now.name != old_name {
             self.person_acted_on_project(tree_id, &by, &format!("renamed the project “{old_name}” to “{}”", now.name), serde_json::json!({ "did": "renamed", "from": old_name, "to": now.name }));
         }
@@ -118,7 +136,18 @@ impl ArmadaEngine {
             let line = format!("changed the folder of the project “{}” to {shown_folder}", now.name);
             self.person_acted_on_project(tree_id, &by, &line, serde_json::json!({ "did": "folder", "name": now.name, "shown_folder": shown_folder, "from": old_folder, "to": now.root_cwd, "folder_made": folder_made }));
         }
-        Ok(ResponseData::Project { tree_id: tree_id.to_owned(), trees: self.projects_changed() })
+        if accent_changed {
+            let line = match &now.accent {
+                Some(colour) => format!("changed the accent colour of the project “{}” to {colour}", now.name),
+                None => format!("removed the accent colour of the project “{}”", now.name),
+            };
+            self.person_acted_on_project(tree_id, &by, &line, serde_json::json!({ "did": "accent", "name": now.name, "from": old_accent, "to": now.accent }));
+        }
+        // (Nothing changed, a colour given again as it was among it: nothing was written, and
+        // no app is told. Told, every app read its People again and drew its window.)
+        let unchanged = now.name == old_name && now.root_cwd == old_folder && !accent_changed;
+        let trees = if unchanged { self.db.list_trees().unwrap_or_default() } else { self.projects_changed() };
+        Ok(ResponseData::Project { tree_id: tree_id.to_owned(), trees })
     }
 
     /// The host's projects as they are now, told every app of the people's: one was made,

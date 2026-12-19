@@ -645,7 +645,7 @@ mod tests {
         assert!(db.list_vault_items("site").unwrap().is_empty());
         assert!(db.list_vault_items("docs").unwrap().is_empty());
         assert_eq!(store.list("site", false, now_ms()).unwrap().len(), 1);
-        assert_ne!(db.create_project("Site", "/workspace").unwrap(), "site", "a new project inherited an orphaned Vault");
+        assert_ne!(db.create_project("Site", "/workspace", None).unwrap(), "site", "a new project inherited an orphaned Vault");
 
         let rolled_back = VaultCrypto::open(&old).unwrap();
         old_item(&db, &rolled_back, "docs", "login", "Rollback login", field("password", "another-fixture-password"));

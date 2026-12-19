@@ -970,6 +970,7 @@ mod tests {
                     release_repo: None,
                     host_pieces: None,
                     token_pool: None,
+                    project_accents: false,
                 };
                 let reply = RpcReply::ok(env.id, ResponseData::DaemonStatus(status));
                 // (Told before it is answered: `oa` goes on once it is.)

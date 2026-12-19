@@ -147,7 +147,7 @@ impl Daemon {
     /// Project `t`, where this daemon's agents are: every agent is in a project. (Asked
     /// again, its name is taken, and it is there.)
     fn in_project(&self) {
-        let _ = self.ask(Request::ProjectCreate { name: "t".into(), root_cwd: self.dir.to_string_lossy().into_owned(), make_folder: false });
+        let _ = self.ask(Request::ProjectCreate { name: "t".into(), root_cwd: self.dir.to_string_lossy().into_owned(), make_folder: false, accent: None });
     }
 
     /// A command agent `handle` of tree `t`, running `script`, started (a person's terminal,
@@ -965,7 +965,7 @@ fn an_agent_is_refused_a_persons_conversation_verbs() {
     std::fs::write(&fake, format!("#!/bin/sh\n{}; exec sleep 600\n", verbs("lead"))).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     // (Its project first: every agent is in one, ARMADA-HOST-12.)
-    assert!(daemon.ask(Request::ProjectCreate { name: "t".into(), root_cwd: d.to_string_lossy().into_owned(), make_folder: false }).is_some_and(|r| r.ok));
+    assert!(daemon.ask(Request::ProjectCreate { name: "t".into(), root_cwd: d.to_string_lossy().into_owned(), make_folder: false, accent: None }).is_some_and(|r| r.ok));
     let mut lead = AgentManifest::minimal("t", "lead", CliKind::Claude, d.to_str().unwrap());
     lead.role = Some("lead".into());
     lead.policy.allow_token_pool = false;

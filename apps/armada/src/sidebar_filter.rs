@@ -1083,6 +1083,7 @@ mod tests {
                     live_agents: agents.iter().filter(|a| a.state.is_live()).count(),
                     attention_count: 0,
                     pins_wanting: 0,
+                    accent: None,
                 },
                 TreeSummary {
                     tree_id: "p2".into(),
@@ -1094,6 +1095,7 @@ mod tests {
                     live_agents: 1,
                     attention_count: 0,
                     pins_wanting: 0,
+                    accent: None,
                 },
             ];
             app.agents = agents;

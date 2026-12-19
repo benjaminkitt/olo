@@ -46188,7 +46188,29 @@ fits. Losing access ends that watch instead.
   (`oa project rename`, `oa project folder`; Rename Project…, Project
   Folder…): its id never changes, and agents already running stay where
   they are. A person or the project's named lead can rename or move it.
-  Only a person can create one or choose a different lead.
+  A lead that is a fork cannot. Only a person can create one or choose a
+  different lead.
+- **A project's accent colour** (`TreeManifest.accent`,
+  `TreeSummary.accent`: teal, purple or pink, the names in
+  `project::ACCENTS`) can be set by a person when creating a project
+  (`oa project create … --accent COLOUR`) or later by a person or the
+  project's named lead (`ProjectEdit.accent`, `oa project accent TREE
+  COLOUR|none`), with the check a rename has: a lead that is a fork
+  cannot. A name is taken in any case and kept in lower case
+  (`project::accent_after`). `none` clears the colour. A colour given
+  again as it was is written nowhere and told to no app (`update_tree`
+  writes only what changed). A request or a
+  manifest that names no colour keeps it, so an older app's rename and
+  a manifest exported before the colour was set leave it as it is. A
+  name not in the list refuses the whole request, with any rename or
+  folder asked with it (`invalid_accent`). A project with no colour is
+  written and sent with no `accent` key, as an older host wrote it.
+  `DaemonStatus.project_accents` says the daemon keeps colours. An older
+  daemon ignores a colour in a request and answers as if it had kept it,
+  so `oa` reads the status first and sends a colour (`oa project
+  accent`, `--accent`, a manifest that names one) only to a host that
+  keeps it. An older daemon started on a newer daemon's store drops the
+  colour the next time it renames the project.
 - **Nothing outside a project.** A person's agent or terminal
   (`AgentUpsert`, `SessionImport`) for a project that isn't there is
   refused, `no_project`, saying how to make one (Olo on a computer with
@@ -47586,9 +47608,10 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   person does to a project itself, of no agent
   (`person_acted_on_project`, by `project:TREE`, which no handle can
   be; pressed, it goes nowhere): made (`ProjectCreate`, or `TreeCreate`
-  from a manifest, made or changed), renamed and given another folder
-  (`ProjectEdit`, an item for each that changed: a name or folder given
-  again as it was is none). Only a person's request makes one: never an agent's on its
+  from a manifest, made or changed), renamed, given another folder, and
+  given or cleared an accent colour (`ProjectEdit`, an item for each
+  that changed: a name, folder or colour given again as it was is none).
+  Only a person's request makes one: never an agent's on its
   own socket, whatever handle its envelope names (`handle` drops an
   agent's user), and never the daemon's own acts (Auto Approve's
   answer, Keep It Going's nudge, a restart it schedules: `start_held`
@@ -49549,13 +49572,14 @@ tests' asserts: heard-left-test, in the release's third try.)
 ### Applying a project manifest as its lead
 
 The project's named lead can rename it, change its folder and apply its
-manifest with `oa tree create FILE`. Use `oa tree export TREE --toml` to
-start from the saved entries. The lead can edit every agent in that
-project, including itself. It can change the model, effort, flags, tags,
-Keep It Going and Auto Approve. It cannot grant a tool it lacks.
-A fork or another agent cannot apply the manifest. Ask a person to create
-a project, choose another lead, choose or import a conversation, turn on
-account connectors, change a sandbox or answer Yes to a reserved prompt.
+manifest with `oa tree create FILE`. A lead that is a fork cannot. Use
+`oa tree export TREE --toml` to start from the saved entries. The lead
+can edit every agent in that project, including itself. It can change
+the model, effort, flags, tags, Keep It Going and Auto Approve. It
+cannot grant a tool it lacks. A fork or another agent cannot apply the
+manifest. Ask a person to create a project, choose another lead, choose
+or import a conversation, turn on account connectors, change a sandbox
+or answer Yes to a reserved prompt.
 
 `oa agent add TREE HANDLE` replaces an existing entry and keeps its
 conversation. Repeat the options you want to keep. Without them the CLI
