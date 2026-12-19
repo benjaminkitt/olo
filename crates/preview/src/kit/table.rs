@@ -10,7 +10,7 @@ use std::sync::{
 };
 
 use olo_kit::{
-    Child, Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, KeyDownEvent, ParentElement as _, SharedString, Styled as _, View, canvas, div, px, review,
+    Child, Cx, Element, FocusHandle, FontWeight, InteractiveElement as _, IntoElement as _, KeyDownEvent, ParentElement as _, SharedString, Styled as _, View, canvas, div, px, review,
     style::{self, Align},
     theme,
     widgets::{Column, ColumnListView, ListModel, MenuField, TextControl, TextField, TextFieldEvent, text_field},
@@ -33,12 +33,17 @@ pub struct TableView {
     list: ListModel,
     /// The rows shown (indices into the sheet), in order, and what for.
     shown: Option<(Key, Arc<Vec<usize>>)>,
-    /// A worker making them, for that.
-    making: Option<(Key, Arc<AtomicBool>)>,
+    /// A worker making them, for that: its stop, and which worker it is.
+    making: Option<(Key, Arc<AtomicBool>, u64)>,
+    /// Workers started, the last one's number.
+    workers: u64,
+    /// What has the keyboard when the search lets it go (the window's).
+    home: Option<FocusHandle>,
 }
 
-/// The rows a worker arranged, for what was asked.
-pub struct Arranged(Key, Vec<usize>);
+/// The rows a worker arranged: which worker (`TableView::workers`), and
+/// their order.
+pub struct Arranged(u64, Vec<usize>);
 
 impl TableView {
     pub fn new(cx: &mut Cx<Self>) -> TableView {
@@ -48,22 +53,60 @@ impl TableView {
                 cx.invalidate();
             }
         });
-        TableView { rows: None, sheet: (0, 0), search, scope: 0, list: ListModel::new(true), shown: None, making: None }
+        TableView { rows: None, sheet: (0, 0), search, scope: 0, list: ListModel::new(true), shown: None, making: None, workers: 0, home: None }
+    }
+
+    /// Its rows (where they're scrolled to).
+    pub fn list(&self) -> &ListModel {
+        &self.list
+    }
+
+    /// What has the keyboard when the search lets it go.
+    pub fn keyboard_home(&mut self, home: FocusHandle) {
+        self.home = Some(home);
+    }
+
+    /// Its search has the keyboard (not the choice of columns beside it,
+    /// whose keys are Space and Tab).
+    pub fn search_focused(&self, cx: &olo_kit::WindowCx) -> bool {
+        self.search.is_focused(cx)
+    }
+
+    /// The keyboard back from the search to the window, where the search
+    /// has it. (A press on the rows needs none of this: the window takes
+    /// the keyboard back itself, as the rows never take it.)
+    fn leave_search(&self, cx: &mut olo_kit::WindowCx) {
+        if self.search_focused(cx) {
+            match &self.home {
+                Some(home) => home.focus(cx),
+                None => cx.blur(),
+            }
+        }
     }
 
     /// Start again (another file, or another sheet of it).
     pub fn reset(&mut self) {
-        if let Some((_, cancel)) = self.making.take() {
-            cancel.store(true, atomic::Ordering::Relaxed);
-        }
+        self.stop_making();
         self.rows = None;
         self.shown = None;
         self.scope = 0;
     }
 
+    /// The worker arranging rows, if any, told to stop.
+    fn stop_making(&mut self) {
+        if let Some((_, cancel, _)) = self.making.take() {
+            cancel.store(true, atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Show `rows`, sheet `sheet` (the document's generation and which).
+    /// Other rows are arranged again: an order is of the rows it was made
+    /// for. (One made for the last file, of as many rows with its first
+    /// line as names, left out the next one's first row.)
     pub fn show(&mut self, rows: Rows, sheet: (u64, usize), cx: &mut Cx<Self>) {
         if self.sheet != sheet || self.rows.as_ref().is_none_or(|r| !Arc::ptr_eq(r, &rows)) {
+            self.stop_making();
+            self.shown = None;
             self.sheet = sheet;
             self.rows = Some(rows);
             cx.invalidate();
@@ -76,8 +119,7 @@ impl TableView {
         let sort = self.list.state().sort;
         let key = Key { sheet: self.sheet, rows: rows.len(), search: self.search.read(cx).text().trim().to_lowercase(), scope: self.scope, sort };
         if self.making.as_ref().is_some_and(|(k, ..)| *k != key) {
-            let (_, cancel) = self.making.take().expect("checked");
-            cancel.store(true, atomic::Ordering::Relaxed);
+            self.stop_making();
         }
         let stale = self.shown.as_ref().is_none_or(|(k, _)| *k != key);
         if !stale || self.making.is_some() {
@@ -90,20 +132,22 @@ impl TableView {
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let (rows, k, stop) = (rows.clone(), key.clone(), cancel.clone());
-        let made = key.clone();
-        cx.work(move || arrange(&rows, first, &k, &stop), move |order| Arranged(made, order));
-        self.making = Some((key, cancel));
+        self.workers += 1;
+        let worker = self.workers;
+        cx.work(move || arrange(&rows, first, &k, &stop), move |order| Arranged(worker, order));
+        self.making = Some((key, cancel, worker));
     }
 }
 
 impl View for TableView {
     type Message = Arranged;
 
-    fn message(&mut self, Arranged(key, order): Arranged, cx: &mut Cx<Self>) {
-        // (One for what was asked before is let go: its worker was told
-        // to stop, and what it made is for another search.)
-        if self.making.as_ref().is_some_and(|(k, stop)| *k == key && !stop.load(atomic::Ordering::Relaxed)) {
-            self.making = None;
+    fn message(&mut self, Arranged(worker, order): Arranged, cx: &mut Cx<Self>) {
+        // (Only the last worker's: one before it was told to stop, and
+        // what it made is for another search or other rows, though they
+        // ask alike.)
+        if self.making.as_ref().is_some_and(|(_, stop, w)| *w == worker && !stop.load(atomic::Ordering::Relaxed)) {
+            let (key, ..) = self.making.take().expect("checked");
             self.shown = Some((key, Arc::new(order)));
             self.list.state_mut().selected.clear();
             cx.invalidate();
@@ -188,14 +232,14 @@ impl View for TableView {
             .pt(px(m::TIGHT))
             .child(bar_ground)
             .child(row.child(count_el))
-            // Escape clears the search, then lets it go.
+            // Escape clears the search and lets it go (every row back, the
+            // keyboard back to the window: the next Escape is its). As an
+            // edit of the field's, which the table hears: set as a value,
+            // the field was empty and the rows stayed as it had found them.
             .on_key_down(cx.listener(|v: &mut TableView, e: &KeyDownEvent, cx| {
                 if e.keystroke.key == "escape" && v.search.is_focused(cx) {
-                    let empty = v.search.read(cx).text().is_empty();
-                    v.search.update(cx, |f, cx| f.set_text("", cx));
-                    if empty {
-                        cx.blur();
-                    }
+                    v.search.update(cx, |f, cx| f.replace_all("", cx));
+                    v.leave_search(cx);
                     cx.stop_propagation();
                 }
             }));
@@ -207,10 +251,60 @@ impl View for TableView {
             }
         })
         .empty_text(empty)
+        // (Edge to edge under the bar, and the keyboard the window's:
+        // its arrows go through the files.)
+        .border(false)
+        .keyboard(false)
         .on_sort(cx.listener(|_: &mut TableView, _: &(), cx| cx.invalidate()));
         // The cells line up with each other, not with the bar's search.
         let grid = canvas(|g, b| review::own_grid(g, b)).absolute().size_full();
         let _ = p;
         div().size_full().flex().flex_col().child(bar).child(div().relative().flex_1().min_h_0().child(grid).child(list)).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A late order from a worker the table no longer waits for is not
+    /// taken, though the one it waits for now was asked alike (other rows,
+    /// as many of them, the same search). The rows drawn are the second
+    /// rows' own: all of them while their worker searches, and once it
+    /// has answered, those that hold what was searched for. (An answer
+    /// was matched by what was asked, so the first rows' worker answered
+    /// for the second, and rows without it showed.)
+    #[test]
+    fn a_late_order_from_a_stopped_worker_is_not_taken() {
+        let _lint = olo_kit::lint::Lint::new();
+        // Numbers from `from`: a search for 7 finds other places in each.
+        let numbers = |from: usize| -> Rows { Arc::new((from..=ON_A_WORKER + from).map(|i| vec![i.to_string()]).collect()) };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Table", 480.0, 320.0), TableView::new);
+        window.update(move |t, cx| {
+            let (first, second) = (numbers(0), numbers(1));
+            t.search.update(cx, |s, cx| s.set_text("7", cx));
+            t.show(first.clone(), (2, 0), cx);
+            t.arrange(&first, 0, 1, cx);
+            // What the first rows' worker finds, said once the second
+            // rows' worker is out.
+            let key = Key { sheet: (2, 0), rows: first.len(), search: "7".into(), scope: 0, sort: t.list.state().sort };
+            let late = Arranged(t.workers, arrange(&first, 0, &key, &AtomicBool::new(false)));
+            t.show(second.clone(), (2, 0), cx);
+            t.arrange(&second, 0, 1, cx);
+            <TableView as View>::message(t, late, cx);
+        });
+        // Whether the bar says it is searching, and the rows drawn.
+        let drawn = |cx: &mut olo_kit::WindowCx| {
+            let nodes = olo_kit::agent::tree(cx).nodes;
+            (nodes.iter().any(|n| n.name.as_deref() == Some("Searching…")), nodes.into_iter().filter(|n| n.role == "Row").filter_map(|n| n.name).collect::<Vec<_>>())
+        };
+        let (searching, before) = olo_kit::lint::drawn(&window, drawn);
+        olo_kit::lint::until_drawn(&window, "the second rows' own order", |_, cx| !olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref() == Some("Searching…")));
+        let (_, after) = olo_kit::lint::drawn(&window, drawn);
+        window.close();
+        // (Its worker may have answered by the first frame.)
+        let found = |rows: &[String]| rows.first().is_some_and(|r| r == "7") && rows.iter().all(|r| r.contains('7'));
+        assert!(if searching { before.first().is_some_and(|r| r == "1") } else { found(&before) }, "the second rows as first drawn: {before:?}");
+        assert!(found(&after), "the second rows with 7 in them: {after:?}");
     }
 }

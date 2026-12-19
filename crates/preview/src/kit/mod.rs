@@ -10,7 +10,7 @@ mod table;
 
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -19,7 +19,7 @@ use std::{
 };
 
 use olo_kit::{
-    Bounds, Child, Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Painter, ParentElement as _, PathBuilder, Pixels,
+    Bounds, Child, Cx, Element, FocusHandle, FontWeight, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Painter, ParentElement as _, PathBuilder, Pixels,
     Point, RenderImage, ScrollHandle, SharedString, Styled as _, TextRun, TimerId, View, WindowCx, agent, canvas, div, icons, point, px, size,
     style::{self, Align},
     theme,
@@ -46,6 +46,11 @@ impl Rgba for Bitmap {
 /// A text row's height, and the room either side of the line numbers.
 const TEXT_ROW: f32 = 16.0;
 const GUTTER_PAD: f32 = 10.0;
+/// An arrow key's step, a wheel's notch (`image_view`), and the line a
+/// page keeps of what was in view where what's shown has no lines of
+/// its own (a formatted document, a font's samples).
+const ARROW: f32 = 40.0;
+const LINE: f32 = 20.0;
 /// Below a video: its title and facts, and the transport when it plays.
 const VIDEO_INFO: f32 = 2.0 * m::LABEL_ROW + 2.0 * m::SPACING;
 const TRANSPORT: f32 = 34.0;
@@ -239,6 +244,9 @@ pub struct PreviewView {
     fullscreen: bool,
     active: bool,
     text_scroll: ScrollHandle,
+    /// What has the keyboard when a field in the preview lets it go: the
+    /// window's (`keyboard_home`).
+    home: Option<FocusHandle>,
     list: ListModel,
     sheet: usize,
     table: Child<table::TableView>,
@@ -259,19 +267,27 @@ pub struct PreviewView {
     /// which is shown (a document's are its own).
     find: Option<Child<TextField>>,
     query: String,
-    text_matches: Vec<(usize, usize, usize)>,
+    /// (Shared with the drawing, which skips the one shown: not copied
+    /// each time the text is laid out.)
+    text_matches: Arc<Vec<(usize, usize, usize)>>,
     text_current: Option<usize>,
+    /// The file whose body is shown (a different one's starts at its top,
+    /// with nothing of the last one's chosen).
+    shown_path: Option<PathBuf>,
 }
 
 /// A place in a text: its line, a byte in it.
 type TextAt = (usize, usize);
 
 /// A text's lines (shared: drawn and told to agents each frame without
-/// a copy) and their token classes.
-type TextRows = (Vec<SharedString>, Vec<Vec<(u32, u32, crate::text::Tok)>>);
+/// a copy), their token classes, and how many characters its longest
+/// line has (counted once, not each time the text is laid out).
+type TextRows = (Vec<SharedString>, Vec<Vec<(u32, u32, crate::text::Tok)>>, usize);
 
 fn text_rows(t: &mut crate::text::Text) -> Arc<TextRows> {
-    Arc::new((std::mem::take(&mut t.lines).into_iter().map(SharedString::from).collect(), std::mem::take(&mut t.spans)))
+    let lines: Vec<SharedString> = std::mem::take(&mut t.lines).into_iter().map(SharedString::from).collect();
+    let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+    Arc::new((lines, std::mem::take(&mut t.spans), longest))
 }
 
 impl PreviewView {
@@ -326,6 +342,7 @@ impl PreviewView {
             fullscreen: false,
             active: true,
             text_scroll: ScrollHandle::new(),
+            home: None,
             list: ListModel::new(false),
             sheet: 0,
             table: cx.new_view(table::TableView::new),
@@ -337,7 +354,8 @@ impl PreviewView {
             text_drag: false,
             find: None,
             query: String::new(),
-            text_matches: Vec::new(),
+            text_matches: Arc::default(),
+            shown_path: None,
             text_current: None,
             text_left: 0.0,
         }
@@ -441,6 +459,15 @@ impl PreviewView {
         // pending external fetch into local decode (check BEFORE mutating
         // `generation` and `failed`).
         let same_pending = !clear_body && self.generation == generation && self.body.is_none() && self.failed.is_none();
+        // Another file: Find closes, and a field or control in what was
+        // shown that had the keyboard gives it back to the window (its
+        // keys step through the files).
+        if self.field_focused(cx) || self.table.is_focused(cx) {
+            self.go_home(cx);
+        }
+        if self.find.is_some() {
+            self.close_find(cx);
+        }
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::new(AtomicBool::new(false));
         self.item = item;
@@ -469,7 +496,7 @@ impl PreviewView {
             self.text = None;
             self.items = None;
             self.text_sel = None;
-            self.text_matches.clear();
+            self.text_matches = Arc::default();
             self.text_current = None;
         }
     }
@@ -510,6 +537,10 @@ impl PreviewView {
     fn apply(&mut self, u: Update, cx: &mut Cx<Self>) {
         match u {
             Update::Body(mut b) => {
+                if self.shown_path.as_ref() != Some(&self.item.path) {
+                    self.start_afresh(cx);
+                    self.shown_path = Some(self.item.path.clone());
+                }
                 self.forget_pictures();
                 self.font = None;
                 self.text_size = style::MONO_SIZE;
@@ -617,11 +648,36 @@ impl PreviewView {
             }
             Update::Failed(e) => {
                 self.body = None;
+                self.shown_path = None;
                 self.failed = Some(e);
                 cx.emit(PreviewEvent::Shown);
             }
         }
         cx.invalidate();
+    }
+
+    /// Another file's body has come: what it shows starts at its top, with
+    /// no row chosen and nothing the pointer held (a column's divider, a
+    /// band, a press waiting for its release). It is done here, not as
+    /// the file is asked for, so the last file stays as it was until the
+    /// next one comes; a plain text or list shown again in Quick Look
+    /// keeps its scroll. (A text read to its foot opened the next at its
+    /// foot, and a row clicked in one folder stayed chosen in the next.) A
+    /// presentation goes to the slide it was at later, once its pages are
+    /// laid out.
+    fn start_afresh(&mut self, cx: &mut Cx<Self>) {
+        self.text_scroll.set_offset(cx, point(px(0.0), px(0.0)));
+        for list in [self.list.clone(), self.table.read(cx).list().clone()] {
+            list.let_go();
+            {
+                let mut s = list.state_mut();
+                s.selected.clear();
+                s.anchor = None;
+                s.cursor = None;
+                s.roving = false;
+            }
+            list.scroll().set_offset(cx, point(px(0.0), px(0.0)));
+        }
     }
 
     /// (A picture let go leaves the GPU's atlas by itself.)
@@ -789,10 +845,144 @@ impl PreviewView {
         self.failed.is_some() && load::shown_as_picture(&self.item)
     }
 
-    /// Whether the arrow keys are free for the caller (nothing shown
-    /// scrolls or has a selection to move).
-    pub fn arrows_free(&self) -> bool {
-        self.failed.is_some() || matches!(self.body, None | Some(Body::Image { .. } | Body::Pages { .. } | Body::Media(_) | Body::Font { .. } | Body::Card { .. }))
+    // ---- the keys of the window that shows it ------------------------------
+    //
+    // Nothing shown takes the keyboard: the window holding the preview
+    // keeps it (Quick Look, a Viewer's document) and asks these what the
+    // arrows, the page keys, Home and End do.
+
+    /// What has the keyboard when a field in the preview (Find's, a
+    /// table's search) lets it go: the window's own.
+    pub fn keyboard_home(&mut self, home: FocusHandle, cx: &mut Cx<Self>) {
+        self.table.update(cx, {
+            let home = home.clone();
+            move |t, _| t.keyboard_home(home)
+        });
+        self.home = Some(home);
+    }
+
+    /// A field in the preview has the keyboard (Find's, a table's search):
+    /// its keys are its own. (Not the choice of columns beside a table's
+    /// search, which takes Space and Tab and leaves the arrows.)
+    pub fn field_focused(&self, cx: &WindowCx) -> bool {
+        self.find.as_ref().is_some_and(|f| f.is_focused(cx)) || self.table.read(cx).search_focused(cx)
+    }
+
+    /// The keyboard back from Find's field to the window, where it has it
+    /// (Find closing). A press in what's shown needs none of this: the
+    /// window takes the keyboard back itself, as nothing shown takes it.
+    fn leave_find(&mut self, cx: &mut Cx<Self>) {
+        if self.find.as_ref().is_some_and(|f| f.is_focused(cx)) {
+            self.go_home(cx);
+        }
+    }
+
+    fn go_home(&self, cx: &mut WindowCx) {
+        match &self.home {
+            Some(home) => home.focus(cx),
+            None => cx.blur(),
+        }
+    }
+
+    /// What the keys scroll in what's shown: its scroll, and its line (a
+    /// page is the view less one) and an arrow's step, in points. None
+    /// for what doesn't scroll (a picture pans: `overflow`).
+    fn scroller(&self, cx: &WindowCx) -> Option<(ScrollHandle, f32, f32)> {
+        if self.failed.is_some() {
+            return None;
+        }
+        // (An arrow is 40 pt, a wheel's notch, in whole lines or rows.)
+        match self.body.as_ref()? {
+            Body::Text(_) => Some((self.text_scroll.clone(), self.row_height(), 3.0 * self.row_height())),
+            Body::Font { .. } | Body::Pages { every: true, .. } => Some((self.text_scroll.clone(), LINE, ARROW)),
+            Body::Rich { .. } => Some((self.rich.read(cx).scroll().clone(), LINE, ARROW)),
+            Body::Listing { .. } => Some((self.list.scroll(), m::LIST_ROW, 2.0 * m::LIST_ROW)),
+            Body::Table { .. } => Some((self.table.read(cx).list().scroll(), m::LIST_ROW, 2.0 * m::LIST_ROW)),
+            _ => None,
+        }
+    }
+
+    /// Whether what's shown is wider than its view, and taller (as last
+    /// laid out): where an arrow scrolls it, in a viewer, and else steps
+    /// to the next file.
+    pub fn overflow(&self, cx: &WindowCx) -> (bool, bool) {
+        if self.picture_shown() {
+            return self.image.read(cx).overflows();
+        }
+        self.scroller(cx).map_or((false, false), |(scroll, ..)| {
+            let max = scroll.max_offset();
+            (max.width > px(0.5), max.height > px(0.5))
+        })
+    }
+
+    /// An arrow's step in what's shown: sideways (`across`) or down, back
+    /// or `forward`. It stops at the ends; a picture pans.
+    pub fn scroll_step(&mut self, across: bool, forward: bool, cx: &mut Cx<Self>) {
+        let sign = if forward { 1.0 } else { -1.0 };
+        if self.picture_shown() {
+            let by = if across { point(sign * ARROW, 0.0) } else { point(0.0, sign * ARROW) };
+            self.image.update(cx, move |v, cx| v.pan(by, cx));
+            return;
+        }
+        let Some((scroll, _, step)) = self.scroller(cx) else { return };
+        // (Across, there are no lines to keep whole. The scroll draws
+        // again by itself where it moved, and nothing where it didn't.)
+        let by = if across { point(px(-sign * ARROW), px(0.0)) } else { point(px(0.0), px(-sign * step)) };
+        scroll.scroll_by(cx, by);
+    }
+
+    /// A picture is shown (a PDF's first page in Quick Look is one too):
+    /// the keys pan it where it is larger than its view.
+    fn picture_shown(&self) -> bool {
+        self.failed.is_none() && matches!(self.body, Some(Body::Image { .. } | Body::Pages { every: false, .. }))
+    }
+
+    /// Page Down or Page Up on a picture (`page`): down or up by the view
+    /// less a line (a line at least); else End or Home: to its foot or its
+    /// top. Sideways it stays where it is, and a picture that fits from top
+    /// to foot doesn't move.
+    fn pan_picture(&mut self, page: bool, forward: bool, cx: &mut Cx<Self>) {
+        if !page {
+            self.image.update(cx, move |v, cx| v.pan_to_edge(forward, cx));
+            return;
+        }
+        let Some((_, view)) = self.image.read(cx).picture_bounds() else { return };
+        let by = (f32::from(view.size.height) - LINE).max(LINE);
+        self.image.update(cx, move |v, cx| v.pan(point(0.0, if forward { by } else { -by }), cx));
+    }
+
+    /// Page Down (`forward`) or Page Up: the view's height less a line, or
+    /// a presentation's next or previous slide. Nothing where it all
+    /// shows.
+    pub fn scroll_page(&mut self, forward: bool, cx: &mut Cx<Self>) {
+        if let Some((n, at)) = self.pages_shown() {
+            let to = if forward { (at + 1).min(n.saturating_sub(1)) } else { at.saturating_sub(1) };
+            self.go_to_page(to, cx);
+            return;
+        }
+        if self.picture_shown() {
+            self.pan_picture(true, forward, cx);
+            return;
+        }
+        let Some((scroll, line, _)) = self.scroller(cx) else { return };
+        let page = (f32::from(scroll.bounds().size.height) - line).max(line);
+        scroll.scroll_by(cx, point(px(0.0), px(if forward { -page } else { page })));
+    }
+
+    /// End (`end`) or Home: the foot or the top, a presentation's last or
+    /// first slide.
+    pub fn scroll_end(&mut self, end: bool, cx: &mut Cx<Self>) {
+        if let Some((n, _)) = self.pages_shown() {
+            self.go_to_page(if end { n.saturating_sub(1) } else { 0 }, cx);
+            return;
+        }
+        if self.picture_shown() {
+            self.pan_picture(false, end, cx);
+            return;
+        }
+        let Some((scroll, ..)) = self.scroller(cx) else { return };
+        let x = scroll.offset().x;
+        scroll.set_offset(cx, point(x, if end { -scroll.max_offset().height } else { px(0.0) }));
     }
 
     /// Show an edited picture in place of the one loaded (see
@@ -981,17 +1171,22 @@ impl PreviewView {
                 Body::Text(_) => {
                     // (Its lines are with the view that draws them.)
                     let lines = self.text.as_ref().map_or(&[][..], |t| t.0.as_slice());
-                    let longest = lines.iter().take(400).map(|l| l.chars().count()).max().unwrap_or(40);
-                    let w = (longest.clamp(40, 110) as f32 * 7.3 + 60.0).min(max_w);
-                    (w, (lines.len() as f32 * TEXT_ROW + 2.0 * m::SPACING).clamp(200.0, max_h))
+                    let longest = self.text.as_ref().map_or(40, |t| t.2);
+                    let h = (lines.len() as f32 * TEXT_ROW + 2.0 * m::SPACING).clamp(200.0, max_h);
+                    // As `text_view` lays it out: the gutter, the room
+                    // either side of a line, and the scroll bar beside
+                    // it (drawn whether the lines fill the window or not,
+                    // as BeOS's are).
+                    let (gutter, advance) = text_columns(lines.len(), self.text_size);
+                    ((gutter + GUTTER_PAD + longest.clamp(40, 110) as f32 * advance + GUTTER_PAD + olo_kit::widgets::SCROLL_BAR).ceil().min(max_w), h)
                 }
                 Body::Rich { .. } => (744.0f32.min(max_w), max_h),
                 Body::Table { sheets, .. } => {
                     let rows = sheets.first().map_or(0, |s| s.1.len());
                     let tabs = if sheets.len() > 1 { 26.0 } else { 0.0 };
-                    (880.0f32.min(max_w), (rows as f32 * m::LIST_ROW + 22.0 + tabs).clamp(200.0, max_h))
+                    (880.0f32.min(max_w), (rows as f32 * m::LIST_ROW + olo_kit::widgets::HEADER_HEIGHT + tabs).clamp(200.0, max_h))
                 }
-                Body::Listing { .. } => (560.0, (self.items.as_ref().map_or(0, |i| i.len()) as f32 * m::LIST_ROW + 22.0).clamp(200.0, max_h)),
+                Body::Listing { .. } => (560.0, (self.items.as_ref().map_or(0, |i| i.len()) as f32 * m::LIST_ROW + olo_kit::widgets::HEADER_HEIGHT).clamp(200.0, max_h)),
                 Body::Media(md) => match (&md.picture, md.video) {
                     (Some(p), true) => {
                         // Only the picture scales; the rows beneath keep their height.
@@ -1313,6 +1508,15 @@ impl View for PreviewView {
     }
 }
 
+/// A text's gutter (its line numbers, and the room either side of
+/// them) and its face's advance, one width for every character, for
+/// `lines` lines at `size`.
+fn text_columns(lines: usize, size: f32) -> (f32, f32) {
+    let digits = lines.max(1).to_string().len();
+    let advance = style::text_width_app("0000000000", size, &style::mono_font(FontWeight::NORMAL)) / 10.0;
+    ((digits as f32 * advance + 2.0 * GUTTER_PAD).ceil(), advance)
+}
+
 /// The room round and between the pages of a document shown whole.
 const PAGE_GAP: f32 = 12.0;
 /// How long the pages' size stays the same before they are made again
@@ -1561,9 +1765,12 @@ impl PreviewView {
     }
 
     pub fn close_find(&mut self, cx: &mut Cx<Self>) {
+        // (Its field had the keyboard: it goes back to the window, whose
+        // Escape is the next.)
+        self.leave_find(cx);
         self.find = None;
         self.query.clear();
-        self.text_matches.clear();
+        self.text_matches = Arc::default();
         self.text_current = None;
         self.rich.update(cx, |r, cx| r.close_find(cx));
         cx.invalidate();
@@ -1584,7 +1791,7 @@ impl PreviewView {
             cx.invalidate();
             return;
         }
-        self.text_matches.clear();
+        let mut found = Vec::new();
         if let Some(lines) = &self.text
             && !q.is_empty()
         {
@@ -1592,10 +1799,11 @@ impl PreviewView {
                 let low = line.to_lowercase();
                 // (Where lower case keeps every byte where it was.)
                 if low.len() == line.len() {
-                    self.text_matches.extend(low.match_indices(&q).map(|(a, m)| (i, a, a + m.len())));
+                    found.extend(low.match_indices(&q).map(|(a, m)| (i, a, a + m.len())));
                 }
             }
         }
+        self.text_matches = Arc::new(found);
         self.text_current = (!self.text_matches.is_empty()).then_some(0);
         self.show_text_match(cx);
         cx.invalidate();
@@ -1709,17 +1917,14 @@ impl PreviewView {
         let Some(lines) = self.text.clone() else { return div().into_any_element() };
         let p = theme::palette();
         let (font_size, row_height) = (self.text_size, self.row_height());
-        let digits = lines.0.len().max(1).to_string().len();
-        let longest = lines.0.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-        // The face's advance: one width for every character.
-        let char_w = style::text_width_app("0000000000", font_size, &style::mono_font(FontWeight::NORMAL)) / 10.0;
-        let gutter = (digits as f32 * char_w + 2.0 * GUTTER_PAD).ceil();
+        let longest = lines.2;
+        let (gutter, char_w) = text_columns(lines.0.len(), font_size);
         let content_w = gutter + longest as f32 * char_w + 2.0 * GUTTER_PAD;
         let rows = lines.0.len();
         self.text_left = gutter + GUTTER_PAD;
         let (active, sel) = (self.active, self.text_sel.map(|s| if s.0 <= s.1 { s } else { (s.1, s.0) }));
         // What Find found, but the one shown (it's the selection).
-        let found: Arc<Vec<(usize, usize, usize)>> = Arc::new(self.text_matches.iter().enumerate().filter(|(k, _)| Some(*k) != self.text_current).map(|(_, m)| *m).collect());
+        let (found, current) = (self.text_matches.clone(), self.text_current);
         let paint = canvas(move |g, b| {
             let p = theme::palette();
             // (Only the rows that show: drawn again as it's scrolled.)
@@ -1735,7 +1940,7 @@ impl PreviewView {
             if !found.is_empty() {
                 let ink = style::c(p.hue(olo_theme::Hue::Yellow)).opacity(0.45);
                 let from = found.partition_point(|m| m.0 < first);
-                for &(i, a, z) in found[from..].iter().take_while(|m| m.0 < last) {
+                for (_, &(i, a, z)) in found.iter().enumerate().skip(from).take_while(|(_, m)| m.0 < last).filter(|&(k, _)| Some(k) != current) {
                     let shaped = Self::shape_text_line(&lines.0[i], font_size);
                     let top = b.top() + px(i as f32 * row_height);
                     style::fill_rect(g, Bounds::from_corners(point(left + shaped.x_for_index(a), top), point(left + shaped.x_for_index(z), top + px(row_height))), ink);
@@ -1758,7 +1963,7 @@ impl PreviewView {
                     }
                 }
             }
-            let (lines, spans) = &*lines;
+            let (lines, spans, _) = &*lines;
             // The rows' glyphs in one place in the scene's order, not a
             // place found for each (half the time of drawing them).
             g.paint_layer(view, |g| {
@@ -1809,6 +2014,10 @@ impl PreviewView {
                 _ => cell.text(g, if it.is_dir { "—".to_owned() } else { files::format_size(it.size) }),
             }
         })
+        // (Edge to edge under the window's title, and the keyboard the
+        // window's: its arrows go through the files.)
+        .border(false)
+        .keyboard(false)
         .into_any_element()
     }
 
@@ -2530,5 +2739,211 @@ mod tests {
         let over = (h - boxes - CARD_HEADROOM) / 2.0;
         assert_eq!(over + CARD_HEADROOM, CARD_ROOM, "over the art");
         assert_eq!(h - over - boxes, CARD_ROOM, "under the button");
+    }
+
+    /// A made-up file, shown from what the test gives the preview.
+    fn made_up(name: &str) -> crate::Item {
+        crate::Item { path: std::path::PathBuf::from("/made/up").join(name), name: name.into(), is_dir: false, size: 1, modified: None, kind: files::kind_for_name(name, false, 0o644), icon: String::new() }
+    }
+
+    fn text(lines: impl Iterator<Item = String>) -> Body {
+        Body::Text(crate::text::Text { lines: lines.collect(), spans: Vec::new(), note: String::new() })
+    }
+
+    /// What `f` makes of the window's preview, on its looper, once it has
+    /// drawn what it was given last.
+    fn ask<R: Send + 'static>(window: &olo_kit::WindowHandle<PreviewView>, f: impl FnOnce(&mut PreviewView, &mut Cx<PreviewView>) -> R + Send + 'static) -> R {
+        olo_kit::lint::drawn(window, |_| ());
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |v, cx| {
+            let _ = tx.send(f(v, cx));
+        });
+        rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("hit the hang guard asking the preview")
+    }
+
+    /// The keys of the window that shows a preview (Quick Look's, a
+    /// Viewer's) move what's shown in whole lines and rows: a page is
+    /// the view less one line, an arrow three lines or two rows, End the
+    /// foot and Home the top, and nothing goes past an end. What fits
+    /// doesn't move.
+    #[test]
+    fn the_keys_move_what_is_shown_by_whole_lines_and_stop_at_its_ends() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), |cx| {
+            let mut v = PreviewView::new_pending(made_up("long.txt"), 1, false, cx);
+            v.show_body(1, text((1..=120).map(|i| format!("line {i}"))), cx);
+            v
+        });
+        // Where it's scrolled to after each key, and what it should be.
+        let keys = |scroll: fn(&PreviewView, &WindowCx) -> ScrollHandle, line: f32, step: f32| {
+            move |v: &mut PreviewView, cx: &mut Cx<PreviewView>| {
+                let handle = scroll(v, cx);
+                let (view, max) = (f32::from(handle.bounds().size.height), f32::from(handle.max_offset().height));
+                let at = |v: &PreviewView, cx: &WindowCx| -f32::from(scroll(v, cx).offset().y);
+                let overflow = v.overflow(cx);
+                v.scroll_page(true, cx);
+                let page = at(v, cx);
+                v.scroll_step(false, true, cx);
+                let arrow = at(v, cx);
+                v.scroll_end(true, cx);
+                v.scroll_step(false, true, cx);
+                let past = at(v, cx);
+                v.scroll_step(false, false, cx);
+                let back = at(v, cx);
+                v.scroll_end(false, cx);
+                (overflow, [page, arrow, past, back, at(v, cx)], [view - line, view - line + step, max, max - step, 0.0])
+            }
+        };
+        let text_scroll: fn(&PreviewView, &WindowCx) -> ScrollHandle = |v, _| v.text_scroll.clone();
+        let (overflow, moved, wanted) = ask(&window, keys(text_scroll, 16.0, 48.0));
+        assert_eq!(overflow, (false, true), "120 lines in a window 320 tall");
+        assert_eq!(moved, wanted, "a text: Page Down, Down, End then Down, Up, Home");
+
+        // A text that fits: nothing to scroll, and the keys leave it.
+        ask(&window, |v, cx| {
+            v.begin_pending(made_up("short.txt"), 2, cx);
+            v.show_body(2, text((1..=12).map(|i| format!("line {i}"))), cx);
+        });
+        let (overflow, moved, _) = ask(&window, keys(text_scroll, 16.0, 48.0));
+        assert_eq!((overflow, moved), ((false, false), [0.0; 5]), "12 lines in a window 320 tall");
+
+        // A folder's listing: 20 pt rows.
+        ask(&window, |v, cx| {
+            v.begin_pending(made_up("folder"), 3, cx);
+            let items = (1..=40).map(|i| crate::archive::Item { name: format!("file {i}"), is_dir: false, size: 10, mode: 0o644 }).collect();
+            v.show_body(3, Body::Listing { items, note: String::new() }, cx);
+        });
+        let listing: fn(&PreviewView, &WindowCx) -> ScrollHandle = |v, _| v.list.scroll();
+        let (overflow, moved, wanted) = ask(&window, keys(listing, m::LIST_ROW, 2.0 * m::LIST_ROW));
+        window.close();
+        assert_eq!(overflow, (false, true), "40 rows in a window 320 tall");
+        assert_eq!(moved, wanted, "a listing: Page Down, Down, End then Down, Up, Home");
+    }
+
+    /// A picture taller than its view, at Actual Size: End shows its foot,
+    /// chosen with Actual Size before a frame at that size is drawn too;
+    /// Home shows its top, Page Down moves it up by the view's height less
+    /// a line, and sideways it stays where → left it. One that fits from
+    /// top to foot moves on none of the four, wider than its view or not.
+    /// (End moved it by the height it was last drawn at: from fitted, it
+    /// stopped short of its foot.)
+    #[test]
+    fn the_page_keys_move_a_picture_taller_than_its_view() {
+        let _lint = olo_kit::lint::Lint::new();
+        let picture = |w: usize, h: usize| Body::Image { image: Arc::new(Bitmap { size: [w, h], rgba: vec![128; w * h * 4], p3: false }), full: [w as f32, h as f32], note: String::new() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
+            let mut v = PreviewView::new_pending(made_up("tall.png"), 1, true, cx);
+            v.show_body(1, picture(600, 2000), cx);
+            v
+        });
+        // Where the picture is drawn, and its view, after a key.
+        let key = |f: fn(&mut PreviewView, &mut Cx<PreviewView>)| {
+            ask(&window, f);
+            ask(&window, |v, cx| v.image.read(cx).picture_bounds().expect("the picture drawn"))
+        };
+        olo_kit::lint::drawn(&window, |_| ());
+        assert!(ask(&window, |v, cx| v.image.read(cx).fitted()), "drawn fitted first");
+        let (at_once, view) = key(|v, cx| {
+            v.image.update(cx, |p, cx| p.set_scale(1.0, cx));
+            v.scroll_end(true, cx);
+        });
+        let start = key(|v, cx| v.scroll_end(false, cx)).0;
+        let across = key(|v, cx| v.scroll_step(true, true, cx)).0;
+        let paged = key(|v, cx| v.scroll_page(true, cx)).0;
+        let foot = key(|v, cx| v.scroll_end(true, cx)).0;
+        let top = key(|v, cx| v.scroll_end(false, cx)).0;
+        let from = |b: Bounds<Pixels>| (f32::from(b.top() - view.top()).round(), f32::from(b.bottom() - view.bottom()).round(), f32::from(b.left()).round());
+        let height = f32::from(view.size.height).round();
+        assert_eq!(from(at_once).1, 0.0, "Actual Size and End at once, from fitted");
+        assert_eq!(from(start).0, 0.0, "Home on a picture 2000 tall");
+        assert_eq!(
+            [from(paged).0, from(foot).1, from(top).0, from(paged).2, from(foot).2, from(top).2],
+            [LINE - height, 0.0, 0.0, from(across).2, from(across).2, from(across).2],
+            "Page Down, End and Home on a picture 2000 tall"
+        );
+
+        // As tall as fits (and wider than the view): the keys leave it.
+        ask(&window, move |v, cx| {
+            v.begin_pending(made_up("wide.png"), 2, cx);
+            v.show_body(2, picture(2000, 100), cx);
+            v.image.update(cx, |p, cx| p.set_scale(1.0, cx));
+        });
+        let (before, _) = key(|_, _| {});
+        let after = key(|v, cx| {
+            v.scroll_page(true, cx);
+            v.scroll_end(true, cx);
+            v.scroll_page(false, cx);
+            v.scroll_end(false, cx);
+        })
+        .0;
+        window.close();
+        assert_eq!(after, before, "the four keys on a picture 100 tall");
+    }
+
+    /// A table shown after another of as many rows shows every row of its
+    /// own, though the last one stayed shown, and was drawn again, while
+    /// it came: one whose first line is a row shows that row, after one
+    /// whose first line was names. (The order made for the last table,
+    /// drawn again under the next one's number, was kept for the next,
+    /// and left out its first row.)
+    #[test]
+    fn a_table_shows_its_own_rows_after_another_of_as_many() {
+        let _lint = olo_kit::lint::Lint::new();
+        let table = |lines: &[&str]| Body::Table { sheets: vec![(String::new(), Arc::new(lines.iter().map(|l| l.split(',').map(str::to_owned).collect()).collect()))], note: String::new() };
+        let first = table(&["Crop,Weight", "beans,4", "kale,2", "peas,3"]);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
+            let mut v = PreviewView::new_pending(made_up("crops.csv"), 1, false, cx);
+            v.show_body(1, first, cx);
+            v
+        });
+        let rows = || olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Row").filter_map(|n| n.name).collect::<Vec<_>>();
+        assert_eq!(rows().len(), 3, "crops.csv, its first line the columns' names");
+        // The next file asked for, the last one shown and drawn again
+        // while it comes (as its "Loading" is, a while in).
+        ask(&window, |v, cx| {
+            v.reset_for(made_up("beds.csv"), 2, false, cx);
+            let _ = v.table_view(cx);
+        });
+        let second = table(&["north,east", "south,west", "upper,lower", "left,right"]);
+        ask(&window, move |v, cx| v.show_body(2, second, cx));
+        let shown = rows();
+        window.close();
+        assert!(shown.len() == 4 && shown[0].starts_with("north"), "beds.csv, every line a row: {shown:?}");
+    }
+
+    /// A text's window is as wide as its longest line needs (up to 110
+    /// characters) in the face's own advance, so the line ends 10 points
+    /// before the scroll bar at every scale, whether the lines fill the
+    /// window or not (the bar is there either way). Measured at 7.3 points
+    /// a character, a line of 92 ran under the bar's edge.
+    #[test]
+    fn a_text_ends_ten_points_before_its_scroll_bar() {
+        let _lint = olo_kit::lint::Lint::new();
+        for lines in [120, 12] {
+            text_ends_ten_points_before_its_scroll_bar(lines);
+        }
+    }
+
+    fn text_ends_ten_points_before_its_scroll_bar(lines: usize) {
+        let line = |i: usize| format!("{i:03} {}", "abcdefghij".repeat(9))[..92].to_owned();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
+            let mut v = PreviewView::new_pending(made_up("wide.txt"), 1, false, cx);
+            v.show_body(1, text((1..=lines).map(line)), cx);
+            v
+        });
+        for scale in [1.0, 1.5, 2.0] {
+            ask(&window, move |v, cx| {
+                cx.set_headless_scale(scale);
+                let (w, h) = v.ideal_size(Some((1440, 900)), 0.0, None);
+                cx.resize_window(size(px(w as f32), px(h as f32)));
+            });
+            olo_kit::lint::settle(&window);
+            let nodes = olo_kit::lint::nodes(&window);
+            let bar = nodes.iter().find(|n| n.role == "ScrollBar" && n.height > n.width).expect("the text's scroll bar");
+            let end = nodes.iter().filter(|n| n.name.as_ref().is_some_and(|t| t.len() == 92)).map(|n| n.x + n.width).fold(0.0, f32::max);
+            let gap = bar.x - end;
+            assert!(end > 0.0 && (10.0..11.0).contains(&gap), "{lines} lines at {scale}×: they end at {end}, {gap} points from the bar at {}", bar.x);
+        }
+        window.close();
     }
 }

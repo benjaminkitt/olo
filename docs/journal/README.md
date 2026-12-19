@@ -4,6 +4,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-19
+
+### Quick Look and Viewer: arrows step, page keys scroll
+
+*00:45* — Quick Look on a made-up harvest table: the table runs edge to edge in its window, without the sunken frame. ↑ ↓ ← → go to the previous or next file in Tracker whatever is shown, and Page Up, Page Down, Home and End scroll the rows. In Viewer the arrows scroll a document larger than its window, and open the next file in its folder where it fits.
+
+![Quick Look and Viewer: arrows step, page keys scroll](2026-12-19/004551-quick-look-and-viewer-arrows-step-page-keys-scro.png)
+
 ## 2026-12-18
 
 ### A screenshot pastes as the picture

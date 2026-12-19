@@ -267,6 +267,9 @@ struct Model {
     pointed: bool,
     lit: Option<usize>,
     lit_by: Option<olo_interface::NodeRef>,
+    /// It may take the keyboard (unless [`ColumnListView::keyboard`]
+    /// said not, as last shown).
+    keyboard: bool,
 }
 
 /// The app's rows in the order shown, and the sort that made it.
@@ -309,6 +312,7 @@ impl ListModel {
             pointed: false,
             lit: None,
             lit_by: None,
+            keyboard: true,
         })))
     }
 
@@ -544,9 +548,22 @@ impl ListModel {
         Bounds { origin: point(body.left(), body.top() + m.scroll.offset().y + px(row as f32 * m.row_height)), size: size(body.size.width, px(m.row_height)) }
     }
 
-    /// Gives the list the keyboard.
+    /// Forgets what a held button is doing to the list (a press on a row
+    /// waiting for its release, a band, a column's title or divider
+    /// held), so its moves and its release do nothing: for a list whose
+    /// rows or columns are replaced under it (another file shown in the
+    /// same list).
+    pub fn let_go(&self) {
+        self.0.borrow_mut().drag = None;
+    }
+
+    /// Gives the list the keyboard (none, where it never takes it:
+    /// [`ColumnListView::keyboard`]).
     pub fn focus(&self, cx: &mut WindowCx) {
         let mut m = self.0.borrow_mut();
+        if !m.keyboard {
+            return;
+        }
         if m.header_cursor.take().is_some() {
             cx.invalidate_owner();
         }
@@ -565,6 +582,9 @@ impl ListModel {
     /// Return and Space sort. Escape and Down return to the rows.
     pub fn focus_header<V: View>(&self, cx: &mut Cx<V>) -> bool {
         let mut m = self.0.borrow_mut();
+        if !m.keyboard {
+            return false;
+        }
         let columns = header_choices(&m);
         let Some(&first) = columns.first() else { return false };
         m.header_cursor = Some(m.state.sort.map(|(i, _)| i).filter(|i| columns.contains(i)).unwrap_or(first));
@@ -820,6 +840,10 @@ pub struct ColumnListView<V> {
     bare: bool,
     /// Tab passes it by ([`ColumnListView::tab_stop`]).
     passed: bool,
+    /// In its sunken frame ([`ColumnListView::border`]).
+    framed: bool,
+    /// It takes the keyboard ([`ColumnListView::keyboard`]).
+    keyboard: bool,
 }
 
 impl<V: View> ColumnListView<V> {
@@ -842,6 +866,8 @@ impl<V: View> ColumnListView<V> {
             focused: model.is_focused(cx),
             bare: false,
             passed: false,
+            framed: true,
+            keyboard: true,
         }
     }
 
@@ -895,6 +921,32 @@ impl<V: View> ColumnListView<V> {
     /// and the arrow keys still give it the keyboard.
     pub fn tab_stop(mut self, stop: bool) -> Self {
         self.passed = !stop;
+        self
+    }
+
+    /// Whether it has its sunken frame (it does, unless told). Without,
+    /// the header runs to the list's edges and the rows and the scroll
+    /// bar to its foot, in the list's own colours (unlike
+    /// [`Self::bare`]): a list that fills a pane edge to edge, as a
+    /// preview's folder listing does under its window's title.
+    pub fn border(mut self, framed: bool) -> Self {
+        self.framed = framed;
+        self
+    }
+
+    /// Whether it takes the keyboard (it does, unless told). Without, the
+    /// list itself never has it: a press selects a row and the keyboard
+    /// stays where it was, or goes to a view round the list that takes it
+    /// on a press (a window's own view, coming from a search field beside
+    /// the list). Tab passes it by, and the keys go to the view that holds
+    /// it: a preview's listing, whose arrows are its window's (Quick
+    /// Look's step through Tracker's files; Viewer's scroll the list where
+    /// it is taller or wider than the window in the arrow's direction,
+    /// else open the next file). A
+    /// selected row is drawn as in a list without the keyboard, and the
+    /// header never takes it either.
+    pub fn keyboard(mut self, takes: bool) -> Self {
+        self.keyboard = takes;
         self
     }
 
@@ -1127,12 +1179,15 @@ impl<V: View> IntoElement for ColumnListView<V> {
             let mut m = model.0.borrow_mut();
             m.rows = self.rows;
             m.row_height = self.row_height;
+            m.keyboard = self.keyboard;
             m.sortable = (self.header && self.handlers.sort.is_some() && self.columns.iter().any(|c| c.sorts)).then(|| self.columns.clone());
             if !self.focused || m.sortable.is_none() {
                 m.header_cursor = None;
             }
         }
-        let (rows, row_h, columns, handlers, focused, bare) = (self.rows, self.row_height, self.columns.clone(), self.handlers.clone(), self.focused, self.bare);
+        let (rows, row_h, columns, handlers, focused, bare) = (self.rows, self.row_height, self.columns.clone(), self.handlers.clone(), self.focused && self.keyboard, self.bare);
+        // (A bare list has no frame, nor one told it has none.)
+        let framed = self.framed && !bare;
         let (scroll, focus) = {
             let m = model.0.borrow();
             (m.scroll.clone(), m.focus.clone())
@@ -1150,9 +1205,9 @@ impl<V: View> IntoElement for ColumnListView<V> {
         // round a pixel apart).
         let s = olo_interface::scale_factor();
         let dev = |v: f32| (v * s).round() / s;
-        // (A bare list has no frame, and its bar only while its rows
-        // don't fit, as the view was last laid out.)
-        let edge = if bare { 0.0 } else { style::line_pixels(s) * 2.0 / s };
+        // (A bare list has its bar only while its rows don't fit, as the
+        // view was last laid out.)
+        let edge = if framed { style::line_pixels(s) * 2.0 / s } else { 0.0 };
         let tall = move |view: olo_interface::Size<Pixels>| view.height > px(0.0) && rows as f32 * row_h > f32::from(view.height) + 0.5;
         let barred = !bare || tall(view);
         // (Scrolled off its top, a bare list draws the sidebar's edge
@@ -1344,7 +1399,8 @@ impl<V: View> IntoElement for ColumnListView<V> {
 
         // The list's own ground and frame, inside the frame's two lines
         // as it draws them (on device pixels from the list's own edges);
-        // the header and bars go over it. It has the keyboard.
+        // the header and bars go over it. It has the keyboard, unless it
+        // never takes it.
         let focus_model = model.clone();
         let in_header = model.0.borrow().header_cursor.is_some();
         let mut root = control_canvas(move |g, b, state| {
@@ -1354,26 +1410,30 @@ impl<V: View> IntoElement for ColumnListView<V> {
             // marks its own); header and cells inside the list still share
             // this grid so column edges and row baselines are checked.
             crate::review::own_grid(g, b);
-            if !bare {
+            if framed {
                 style::fill_rect(g, style::inset(g, b, 2.0), style::c(p.list_background));
                 style::sunken(g, b, &p, state.focused && !in_header);
+            } else if !bare {
+                style::fill_rect(g, b, style::c(p.list_background));
             }
         })
-        .paint_key(style::key((bare, in_header)))
+        .paint_key(style::key((bare, framed, in_header)))
         .relative()
-        .size_full()
-        .track_focus(&focus);
-        if !self.passed {
-            root = root.tab_stop();
-        }
-        // (A selected row shows whether the list has the keyboard.)
-        root = root
-            .on_focus_changed(move |focused, cx| {
+        .size_full();
+        if self.keyboard {
+            root = root.track_focus(&focus);
+            if !self.passed {
+                root = root.tab_stop();
+            }
+            // (A selected row shows whether the list has the keyboard.)
+            root = root.on_focus_changed(move |focused, cx| {
                 if !focused {
                     focus_model.0.borrow_mut().header_cursor = None;
                 }
                 cx.invalidate_owner();
-            })
+            });
+        }
+        root = root
             .child(
                 div()
                     .absolute()
@@ -1403,7 +1463,11 @@ impl<V: View> IntoElement for ColumnListView<V> {
         }
 
         // Keys: moving (with ⇧, growing from the anchor), opening, all,
-        // typing to a name.
+        // typing to a name. (None reach a list that never takes the
+        // keyboard: they are its view's.)
+        if !self.keyboard {
+            return root;
+        }
         let names = self.names.clone();
         let key_model = model.clone();
         root.on_key_down(move |e: &KeyDownEvent, cx| {
@@ -1663,8 +1727,10 @@ fn rows_dragged(model: &ListModel, h: &Handlers, first_width: f32, e: &MouseMove
     let body = cx.listener_bounds();
     let drag = model.0.borrow().drag.clone();
     // A press on a selected row, or on a row's first column, that moves:
-    // the row dragged out.
-    if let (Some(dragged), Some(Drag::Press { at, row: Some(r), band: false, .. })) = (&h.drag, &drag) {
+    // the row dragged out (a row the list still has).
+    if let (Some(dragged), Some(Drag::Press { at, row: Some(r), band: false, .. })) = (&h.drag, &drag)
+        && *r < model.0.borrow().rows
+    {
         let d = e.position - *at;
         let on_item = model.state().selected.contains(r) || at.x < body.left() + px(first_width);
         if on_item && f32::from(d.x).hypot(f32::from(d.y)) > 3.0 {
@@ -1737,11 +1803,13 @@ fn rows_released(model: &ListModel, h: &Handlers, e: &MouseUpEvent, cx: &mut Win
     }
     let Some(Drag::Press { row, band, defer, open, at, .. }) = model.0.borrow().drag.clone() else { return };
     model.0.borrow_mut().drag = None;
-    // A double click let go where it was pressed: its row opens.
+    // A double click let go where it was pressed: its row opens (a row
+    // the list still has).
     if open {
         let d = e.position - at;
         if let (Some(r), false, Some(f)) = (row, band, &h.open)
             && f32::from(d.x).hypot(f32::from(d.y)) <= 3.0
+            && r < model.0.borrow().rows
         {
             f(&r, cx);
         }
@@ -1750,8 +1818,11 @@ fn rows_released(model: &ListModel, h: &Handlers, e: &MouseUpEvent, cx: &mut Win
         }
         return;
     }
-    // A press on a selected row, not dragged: it alone.
-    if let (Some(r), false, true) = (row, band, defer) {
+    // A press on a selected row, not dragged: it alone (a row the list
+    // still has).
+    if let (Some(r), false, true) = (row, band, defer)
+        && r < model.0.borrow().rows
+    {
         let changed = {
             let mut m = model.0.borrow_mut();
             let before = m.state.selected.clone();
@@ -1928,9 +1999,12 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
     .on_drag_move(move |e, cx| {
         let drag = move_model.0.borrow().drag.clone();
         match drag {
+            // (A column the list has: its columns can change while the
+            // button is held.)
             Some(Drag::Divider { column, x, width }) => {
-                let w = (width + f32::from(e.position.x - x)).max(move_columns[column].min_width);
-                move_model.0.borrow_mut().widths.insert(move_columns[column].title.clone(), w);
+                let Some(dragged) = move_columns.get(column) else { return };
+                let w = (width + f32::from(e.position.x - x)).max(dragged.min_width);
+                move_model.0.borrow_mut().widths.insert(dragged.title.clone(), w);
                 cx.invalidate_owner();
             }
             // A title dragged sideways: its column moves past a neighbour

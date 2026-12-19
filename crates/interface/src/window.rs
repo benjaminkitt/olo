@@ -2277,6 +2277,17 @@ impl<'a> WindowCx<'a> {
         self.read_view(self.core.root_view?)
     }
 
+    /// Reaches into the window's own view (the one its handle reaches:
+    /// what `set_main_view` named, else the outermost) when it has type
+    /// `V`, at once: for what runs as a flush ends (`after_flush`), which
+    /// `LocalWindow::update` can't reach as it runs in the window.
+    pub fn update_main_view<V: View, R>(&mut self, f: impl FnOnce(&mut V, &mut Cx<V>) -> R) -> Option<R> {
+        let view = self.core.main_view.or(self.core.root_view)?;
+        // (Asked for another type: nothing, the view left in its place.)
+        self.read_view::<V>(view)?;
+        self.update_view(view, f)
+    }
+
     /// The window's own view says what it shows again (something
     /// outside the window it shows changed: what may be pasted).
     pub fn invalidate_main_view(&mut self) {
@@ -3133,7 +3144,13 @@ impl<'a> WindowCx<'a> {
     /// Asks for the window to be this size (app_server may give
     /// another: a window in a tile keeps its tile's).
     pub fn resize_window(&mut self, size: Size<Pixels>) {
-        self.core.size_asked = Some(size);
+        // (Exactly the size it has, with none asked on the way, comes back
+        // as no new size: the stage tells the looper of a change only, so
+        // nothing is pending. Waited for, it stayed pending till the next
+        // resize, and a test settling the window waited its whole 20
+        // seconds each time. Any other size is told, half a point more
+        // too, and so is the one it had after another asked on the way.)
+        self.core.size_asked = (self.core.size_asked.is_some() || size != self.core.size).then_some(size);
         self.on_display(move |window| window.resize(size));
     }
 

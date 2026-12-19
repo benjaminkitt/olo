@@ -861,6 +861,15 @@ How Olo keeps it (do the same):
   nothing before its first frame. A test asks for a flush on the
   window (`WindowHandle::with`, `LocalWindow::with`, `lint::drawn`),
   never in an `update` of its view.
+  A test that waits for what a worker sends a view (a file loaded)
+  uses `lint::until_drawn(window, what, ready)`. It asks `ready` of the
+  window's own view now, and again only as each later flush of the
+  window ends (`WindowCx::update_main_view`). Nothing is queued between,
+  so a window whose worker is held sleeps. A test that needs a program
+  of its own (one that ends, or whose output it reads) starts it with
+  `lint::own_program(test)`. Its hang guard is for each thing heard from
+  the program, never for the whole run: a line, its output and its
+  errors closing, its end. The test writes a line as it goes.
 * **What isn't to be seen isn't drawn.** The editor draws on whole
   device pixels, so a scroll step that leaves the text on the same ones
   (the end of a glide, a fraction of a pixel a frame) is kept, not
@@ -4666,6 +4675,23 @@ it.
   its well for a list on a sidebar's ground, and `on_past_end(f)` hands
   the keyboard on from its first and last rows: see `Sidebar` below, "A
   sidebar and a list under it as one list".
+  `border(false)` drops only its sunken frame and keeps the list's own
+  ground and colours: the header runs to its sides, and its rows and
+  scroll bar to its foot (a preview's folder listing and table, edge to
+  edge in their window). `keyboard(false)` makes a list that never has
+  the keyboard itself. A press chooses a row and the keyboard stays
+  where it was, or goes to a view round the list that takes it on a
+  press (a window's own view, coming from a search field beside the
+  list). Tab passes the list by, and its header never takes the
+  keyboard either. Every key goes to the view that holds the list.
+  Quick Look's arrows go through Tracker's files. Viewer's scroll the
+  list where it is taller or wider than the window in the arrow's
+  direction, and open the next file where it fits. The page keys
+  scroll it (`ListModel::scroll`). A chosen row is drawn in the colours
+  of a list without the keyboard. `ListModel::let_go` forgets what a
+  held button is doing to a list (a press waiting for its release, a
+  band, a column's divider), for a list whose rows or columns are
+  replaced under it.
   `crates/kit/examples/list.rs` shows one.
 - **A control that can't be used is dimmed once.** `Control`'s
   `.disabled(true)` has the element layer fade the whole of it
@@ -5604,7 +5630,12 @@ it.
   less) is drawn with nearest sampling so its pixels stay sharp.
   Transparency shows over a checkerboard. `picture_bounds` says where it
   is drawn (an overlay's place), `set_still` stops pan and zoom,
-  `on_drag_out` takes a drag where it doesn't pan; `resampled(src,
+  `on_drag_out` takes a drag where it doesn't pan. `overflows` says
+  whether it is wider than its view as zoomed, and whether it is
+  taller. `pan(by)` moves it by points within its edges, and
+  `pan_to_edge(foot)` shows its foot or its top (worked out from its
+  size and the zoom chosen, so a zoom not yet drawn counts: the page
+  keys of a viewer). `resampled(src,
   size)` is the resampling alone (Lanczos made smaller, Catmull-Rom made
   bigger: a 1024 × 640 screen magnified to 1421 × 888 in 3 ms against
   9, `resample_timing`).

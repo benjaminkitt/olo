@@ -1165,6 +1165,23 @@ Learned making shortcuts of two parts (2026-11-20):
   item's place; it opens with the current item over the field, so the
   item wanted is at the field's centre plus its offset from the current
   one, in points (`tsession click` takes points).
+- **A character typed by a unit test's key needs its `key_char`.**
+  (2026-12-18, Quick Look's keys.) `cx.headless_key("7")` presses the
+  key and types nothing, so a search field stays empty and the test
+  fails far from the cause. `cx.headless_key("7->7")` gives the press
+  the character it types (what follows `->` is its `key_char`).
+- **Quick Look in a test desktop: Space on a file in Tracker, and tell
+  the two windows apart by id.** (2026-12-18.) Tracker opens a folder
+  in its column view, which titles the window after the folder
+  selected, so with a folder in Quick Look both windows carry its name.
+  Take Tracker's window id while it is still titled for its folder, and
+  treat every other window of its process as Quick Look. Quick Look
+  opens over Tracker: move Tracker aside first (`{"type":"place",
+  "id":ID,"frame":{…}}`), or a crop of Quick Look shows Tracker beside
+  it. Quick Look's ↓ steps in Tracker's order, which need not be by
+  name (a folder of a sound, a note and a PDF listed the PDF first and
+  the sound last): read the order from Tracker's tree (its `ListItem`
+  nodes) before saying a step went the wrong way.
 
 ### Geometry in a Wayland commit
 
@@ -5974,6 +5991,15 @@ the window. Send such a message with `WindowHandle::update` and wait for
 what the window reports. To see it fail once, set `BUSY_FOR` long in
 that build alone and hold the looper inside the message until the
 thread's answer is queued.
+
+A wait that asks again from `after_flush` reaches the view at once
+(`WindowCx::update_main_view`), never through `ViewRef::update` or
+`send` (2026-12-19, `lint::until_drawn`). Those queue a task for the
+looper, and a looper with a task queued doesn't sleep: it runs the task,
+flushes, and runs the `after_flush` that queues the next. That keeps a
+core busy for as long as the worker the test waits on takes. The test that holds
+the wait open and counts its questions is
+`ui_lint_until_drawn_asks_once_for_each_flush`.
 
 ### What a review signed off is what gets built
 
