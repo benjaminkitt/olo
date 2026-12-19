@@ -95,10 +95,6 @@ and the fork's own files).
 | `crates/app_server/src/lib.rs` | after `pub use state::{AnvilState, ClientState};` | `// The fork's own (FORK.md).` and `pub mod fork;` | the fork's modules |
 | `crates/app_server/src/input_handler.rs` | `physical_key`, after the Rescue chord's `match self.rescue_chord.feed(key, pressed) { … }` | `// Fork: a window that asked for every key gets it (fork/shortcuts_inhibit.rs).` and `if let Some(state) = crate::fork::shortcuts_inhibit::takes(self, key, pressed) { return self.client_key((key + 8).into(), state, time); }` | ⌘Space and other chords reach a remote desktop |
 | `crates/app_server/src/input_handler.rs` | `physical_key`, after the shortcuts_inhibit hook above | `// Fork: the person's own shortcuts to apps (fork/app_shortcuts.rs).` and `if crate::fork::app_shortcuts::take(self, key, pressed) { return KeyAction::None; }` | Ctrl+` and other keys of the person's open or bring forward an app |
-| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_begin`, after `self.stop_glide();` | `if crate::fork::workspace_swipe::begin(evt.fingers()) { return; }` | workspace swipe; four-finger overview swipe |
-| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_update`, first line | `if crate::fork::workspace_swipe::update(evt.delta()) { return; }` | workspace swipe; four-finger overview swipe |
-| `crates/app_server/src/input_handler.rs` | `on_gesture_swipe_end`, first line | `if crate::fork::workspace_swipe::end(self, evt.cancelled()) { return; }` | workspace swipe; four-finger overview swipe |
-| `crates/app_server/src/input_handler.rs` | `synthetic_input_inner`, first line of the `S::Swipe { fingers, dx, dy } =>` arm | `if crate::fork::workspace_swipe::synthetic(self, fingers, dx, dy) { return; }` | workspace swipe; four-finger overview swipe |
 | `crates/app_server/src/input_handler.rs` | `follow_to_display`, first lines | `// Fork: a program that stops answering is asked about (fork/frozen.rs).` and `crate::fork::frozen::touched(self, surface);` | the force-quit question |
 | `crates/app_server/src/shell/xdg.rs` | `impl XdgShellHandler`, after `xdg_shell_state` | `// Fork: a program answered a ping (fork/frozen.rs).` and `fn client_pong(&mut self, client: …ShellClient) { crate::fork::frozen::pong(&client); }` (upstream's trait default does nothing) | the force-quit question goes away on an answer |
 | `crates/app_server/src/power.rs` | `power_tick`, after `let display_off = if self.lock.locked() { 1 } else { display_off };` | `// Fork: Never keeps the displays on while locked (fork/lock_display.rs).` and `let display_off = crate::fork::lock_display::display_off(settings.idle_minutes(p.policy.on_battery).0, display_off);` | Moonlight finds a display while the session is locked |
@@ -106,11 +102,8 @@ and the fork's own files).
 | `Cargo.toml` | `[workspace.dependencies]`, after `olo-sync = …` | `olo-fork-settings = { path = "crates/fork-settings" }` | the fork's settings |
 | `crates/app_server/Cargo.toml`, `apps/preferences/Cargo.toml` | `[dependencies]`, after `olo-xdg.workspace = true` | `olo-fork-settings.workspace = true` | the fork's settings |
 | `apps/preferences/src/main.rs` | the `mod` list, before `mod form;` | `// The fork's own (FORK.md).` and `mod fork;` | the fork's settings in Preferences |
-| `apps/preferences/src/touchpad.rs` | `gestures`, after the `ui.choose("three-finger-drag", …)` line | `// Fork: the workspace swipe's fingers (fork.rs).` and `crate::fork::workspace_swipe(ui, t.three_finger_drag, DIVIDER, width);` | Workspace swipe: pop-up |
-| `apps/preferences/src/touchpad.rs` | `menus`, after the `vec![ … ]` | `.into_iter().chain(crate::fork::touchpad_menus()).collect()` | the window's width allows for it |
-| `apps/preferences/src/touchpad.rs` | test `every_choice_fits_its_popup` | `10 + crate::fork::touchpad_menus().len()` for upstream's `10` | the test counts the fork's pop-up too |
 | `apps/preferences/src/keyboard.rs` | `ui`, the `match st.tab`, before `_ => power_button(ui),` | `4 => crate::fork::app_shortcuts(ui, server),` | Keyboard ▸ Apps |
-| `apps/preferences/src/keyboard.rs` | `ui`, the `tabs` array | `crate::fork::APPS_TAB` after `"Power Button"` | Keyboard ▸ Apps |
+| `apps/preferences/src/keyboard.rs` | `ui`, `const TABS` | `crate::fork::APPS_TAB` after `"Power Button"` (`TABS: [&str; 5]` for upstream's 4) | Keyboard ▸ Apps |
 | `Cargo.lock` | the `olo-fork-launch` and `olo-fork-frozen` packages | their `[[package]]`s (9 lines each) | the launcher; regenerate with `cargo metadata` after taking upstream's |
 | `apps/palette/src/main.rs` | the `mod` list, after `mod window_menu;` | `// The fork's own (FORK.md).` and `mod fork;` | the All scope |
 | `apps/palette/src/main.rs` | `enum Scope`, after `Apps,` | `/// Everything at once, at first (the fork's: \`fork.rs\`).` and `All,` | the All scope |
@@ -121,7 +114,7 @@ and the fork's own files).
 | `apps/palette/src/main.rs` | `refresh`, `let by_model = …` | `let mut by_model` (All's arm calls it from its own closure) | All's order |
 | `apps/palette/src/main.rs` | `query_changed` and `next_scope`, the files worker's `if` | `fork::searches_files(…)` for upstream's `== Scope::Files` | files looked for in All too |
 | `apps/palette/src/main.rs` | test `ctrl_goes_round_olo_files_and_other_apps` | `Scope::All`/`"All"` where upstream's round came back to Olo | the round has four |
-| `crates/xdg/src/settings.rs` | generated: the `touchpad` `Gestures` rows; the `keyboard` `Apps` rows | `Setting { … name: "Workspace swipe", role: "ComboBox" }`; `Setting { panel: "keyboard", tab: "Apps", … }` (App, Record Keys) | the palette finds it; on conflict take upstream's file and run `OLO_WRITE_SETTINGS=1 cargo ui-lint` |
+| `crates/xdg/src/settings.rs` | generated: the `keyboard` `Apps` rows | `Setting { panel: "keyboard", tab: "Apps", … }` (App, Record Keys) | the palette finds it; on conflict take upstream's file and run `OLO_WRITE_SETTINGS=1 cargo ui-lint` |
 
 Each `if` is written over three lines, as rustfmt lays it out.
 
@@ -133,9 +126,9 @@ Each `if` is written over three lines, as rustfmt lays it out.
 - `tools/nix/lfs-manifest.sh`
 - `.github/workflows/nix-sync-upstream.yml`
 - `crates/app_server/src/fork/` (`mod.rs`, `settings.rs`,
-  `workspace_swipe.rs`, `shortcuts_inhibit.rs`,
-  `shortcuts_inhibit_tests.rs`, `app_shortcuts.rs`,
-  `app_shortcuts_tests.rs`, `frozen.rs`, `frozen_tests.rs`,
+  `shortcuts_inhibit.rs`, `shortcuts_inhibit_tests.rs`,
+  `app_shortcuts.rs`, `app_shortcuts_tests.rs`, `frozen.rs`,
+  `frozen_tests.rs`,
   `lock_display.rs`, `lock_display_tests.rs`, `dismiss.rs`,
   `dismiss_tests.rs`, `test_client.rs`: a Wayland client for the fork's tests)
 - `apps/fork-launch/` (`olo-fork-launch APP`: starts an app by its
@@ -153,7 +146,48 @@ Each `if` is written over three lines, as rustfmt lays it out.
 
 Newest first.
 
+### 2026-12-19: the workspace swipe is upstream's; the fork's is gone
+
+Upstream's `crates/app_server/src/swipe.rs` (#60, `24546cb32`) changes
+the workspace on a three- or four-finger swipe sideways, the fingers
+chosen in Preferences > Touchpad > Gestures > Swiping > Three fingers:,
+and opens and closes the Overview on three fingers swiped up and down.
+The three entries below asked for the same gestures days before, each
+ending "if upstream adds a workspace gesture of its own, drop this
+one."
+
+The catch-up merge `d675bc822` (2026-12-16) took upstream's rewritten
+gesture handlers, which took the four `fork::workspace_swipe::` hooks
+out of `input_handler.rs` with them: the fork's module has been inert
+since. What it left was its pop-up in Touchpad > Gestures ("Workspace
+swipe:"), writing `workspace_swipe` to `fork.json` for nothing to
+read; its row in the settings index; and this file's table, which
+still told a merge to put the hooks back. The owner (2026-12-19):
+"Complete the cleanup." All of that is gone.
+
+- Code: `crates/app_server/src/fork/workspace_swipe.rs` deleted;
+  `fork::workspace_swipe`, `fork::touchpad_menus` and `fork::clashes`
+  gone from `apps/preferences/src/fork.rs`; `ForkSettings::workspace_swipe`
+  and `SWIPES` gone from `crates/fork-settings`, which is the app
+  shortcuts alone now. `apps/preferences/src/touchpad.rs` is upstream's
+  again, line for line. A `fork.json` written before still loads (a
+  field this no longer has is ignored, and goes at the next save).
+- Tests: `cargo test -p olo-fork-settings`, 3 passed (an old file is
+  the defaults for it), and `nix build .#olo`, green: both run for this
+  entry with the pinned toolchain and `--locked`. Not run: `cargo test
+  -p olo-preferences fork::`, and `cargo ui-lint` for the settings
+  index as the panels draw it, whose row was taken out by hand here,
+  where the generator would have it. Run those two where the toolchain
+  is.
+- Conflicts: none left to meet over this. The three entries below stay
+  as the record, each marked superseded.
+
 ### 2026-12-13: four fingers up show the overview
+
+> **Superseded 2026-12-19** (the entry above): upstream's `swipe.rs`
+> opens and closes the Overview on three fingers swiped up and down.
+> The module and hooks this entry describes are gone; the text stays as
+> the record.
 
 The owner (2026-12-13) asked for Exposé on a four-finger swipe up and
 down: "Let's start with the gesture option for the overview, no
@@ -348,6 +382,12 @@ Slash commands work in All as in Olo's.
 
 ### 2026-12-12: choose the workspace swipe's fingers in Preferences
 
+> **Superseded 2026-12-19** (the entry above): upstream's own Three
+> fingers: chooser, in Swiping, sets the workspace swipe's fingers. The
+> pop-up, the `workspace_swipe` field and the module are gone; the text
+> stays as the record. Its last line said to do this the day upstream
+> added a workspace swipe of its own.
+
 The owner (2026-12-12): settings added to Olo "should be accessible in
 the UI, not nix config. That should include the workspace change
 gesture, allowing you to pick which gesture you want to trigger it."
@@ -430,6 +470,10 @@ restart (or a reboot) before this takes effect.
 - Conflicts: none with upstream, since only fork files changed.
 
 ### 2026-12-12: three fingers swiped sideways change workspaces
+
+> **Superseded 2026-12-19** (the entry above): upstream's `swipe.rs` (#60)
+> changes the workspace on a three- or four-finger swipe sideways. The
+> hooks and the module are gone; the text stays as the record.
 
 The owner asked for a Mac's workspace swipe, with three fingers
 ("Add it, three fingers.", 2026-12-12). Upstream gives every swipe of

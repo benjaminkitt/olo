@@ -1,8 +1,8 @@
 //! The fork's settings as app_server sees them: `~/.config/olo/fork.json`
 //! (`olo_fork_settings`), which Preferences writes, read again whenever
-//! it has changed. Read per gesture and per chord, so a change in
-//! Preferences takes effect on the next one, with no message between
-//! the two and nothing added to upstream's protocol.
+//! it has changed. Read per chord, so a change in Preferences takes
+//! effect on the next one, with no message between the two and nothing
+//! added to upstream's protocol.
 
 use std::cell::RefCell;
 

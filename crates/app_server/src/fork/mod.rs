@@ -9,7 +9,6 @@ pub mod frozen;
 pub mod lock_display;
 pub mod settings;
 pub mod shortcuts_inhibit;
-pub mod workspace_swipe;
 
 #[cfg(test)]
 pub(crate) mod test_client;

@@ -214,9 +214,6 @@ fn menus() -> Vec<(&'static str, Vec<&'static str>)> {
         ("Settings:", names(&MOUSE_SETTINGS)),
         ("Tooltips show after:", TIP_WAITS.iter().map(|(_, n)| *n).collect()),
     ]
-    .into_iter()
-    .chain(crate::fork::touchpad_menus())
-    .collect()
 }
 
 /// How wide a box's inside must be for a pop-up labelled `label` with
@@ -450,8 +447,6 @@ fn gestures(ui: &mut Ui, t: &TouchpadSettings) {
         let drags = DRAGS;
         let width = popup_width(ui);
         ui.choose("three-finger-drag", &drags, &t.three_finger_drag, |f| f.label("Drag with:").divider(DIVIDER).width(width), |s, v| tuned(s, |t| t.three_finger_drag = v));
-        // Fork: the workspace swipe's fingers (fork.rs).
-        crate::fork::workspace_swipe(ui, t.three_finger_drag, DIVIDER, width);
         ui.enabled_if(t.tap_to_click && t.tap_and_drag, |ui| {
             strings(ui, "drag-lock", "After tap and drag:", &DRAG_LOCKS, &t.drag_lock, |s, v| tuned(s, |t| t.drag_lock = v));
         });
@@ -748,7 +743,7 @@ mod width_tests {
         assert!(width >= 530.0 && width % 2.0 == 0.0, "{width}");
         let room = crate::windows::page_width(width);
         let menus = menus();
-        assert_eq!(menus.len(), 11 + crate::fork::touchpad_menus().len());
+        assert_eq!(menus.len(), 11);
         let font = style::ui_font(olo_kit::FontWeight::NORMAL);
         for (label, choices) in &menus {
             for choice in choices {

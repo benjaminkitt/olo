@@ -18,10 +18,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ForkSettings {
-    /// The fingers that, swiped sideways on the touchpad, change the
-    /// workspace: 0 none, 3 or 4. (Swipes of other counts go to the
-    /// window: the kit reads them as Back and Forward.)
-    pub workspace_swipe: u8,
     /// Keys that open an app, or bring its window forward if it has one
     /// open (Ben, 2026-12-12: Ctrl+` for Kitty).
     pub app_shortcuts: Vec<AppShortcut>,
@@ -29,7 +25,7 @@ pub struct ForkSettings {
 
 impl Default for ForkSettings {
     fn default() -> Self {
-        Self { workspace_swipe: 3, app_shortcuts: Vec::new() }
+        Self { app_shortcuts: Vec::new() }
     }
 }
 
@@ -42,14 +38,11 @@ pub struct AppShortcut {
     pub app: String,
 }
 
-/// The fingers a workspace swipe can be made with, and their words.
-pub const SWIPES: [(u8, &str); 3] = [(0, "Off"), (3, "Three fingers"), (4, "Four fingers")];
-
 impl ForkSettings {
     /// The settings in `path`, or the defaults (no file, or one that
     /// can't be read: the defaults rather than nothing working).
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).map(Self::normalized).unwrap_or_default()
+        std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
     }
 
     /// Written whole, through a file beside it (never half a file read).
@@ -60,14 +53,6 @@ impl ForkSettings {
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
         std::fs::rename(&tmp, path)
-    }
-
-    /// A finger count that isn't one of [`SWIPES`] is three (the default).
-    fn normalized(mut self) -> Self {
-        if !SWIPES.iter().any(|(n, _)| *n == self.workspace_swipe) {
-            self.workspace_swipe = 3;
-        }
-        self
     }
 
     /// The app `keys` (as written) bring up, if any.
@@ -90,7 +75,7 @@ pub fn path() -> PathBuf {
 }
 
 /// The settings as last read, read again when the file has changed
-/// (a `stat` per call: called per gesture and per chord, not per frame).
+/// (a `stat` per call: called per chord, not per frame).
 #[derive(Debug)]
 pub struct Watched {
     path: PathBuf,
@@ -127,20 +112,23 @@ mod tests {
     fn no_file_is_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(ForkSettings::load(&dir.path().join("fork.json")), ForkSettings::default());
-        assert_eq!(ForkSettings::default().workspace_swipe, 3);
+        assert!(ForkSettings::default().app_shortcuts.is_empty());
     }
 
     #[test]
-    fn saved_is_loaded_and_a_strange_count_is_three() {
+    fn saved_is_loaded_and_an_old_or_unreadable_file_is_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("olo/fork.json");
-        let mut s = ForkSettings { workspace_swipe: 4, ..Default::default() };
+        let mut s = ForkSettings::default();
         s.app_shortcuts.push(AppShortcut { keys: "Ctrl+Grave".into(), app: "kitty".into() });
         s.save(&path).unwrap();
         assert_eq!(ForkSettings::load(&path), s);
         assert_eq!(ForkSettings::load(&path).app_for("ctrl+grave"), Some("kitty"));
+        // A file written while the workspace swipe was the fork's own (to
+        // 2026-12-19) still loads: the field it has that this no longer
+        // does is ignored, and is gone at the next save.
         std::fs::write(&path, r#"{"workspace_swipe": 7}"#).unwrap();
-        assert_eq!(ForkSettings::load(&path).workspace_swipe, 3);
+        assert_eq!(ForkSettings::load(&path), ForkSettings::default());
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(ForkSettings::load(&path), ForkSettings::default());
     }
@@ -150,8 +138,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("fork.json");
         let mut watched = Watched::new(path.clone());
-        assert_eq!(watched.get().workspace_swipe, 3);
-        ForkSettings { workspace_swipe: 0, ..Default::default() }.save(&path).unwrap();
-        assert_eq!(watched.get().workspace_swipe, 0);
+        assert_eq!(watched.get().app_for("Ctrl+Grave"), None);
+        let shortcut = AppShortcut { keys: "Ctrl+Grave".into(), app: "kitty".into() };
+        ForkSettings { app_shortcuts: vec![shortcut], ..Default::default() }.save(&path).unwrap();
+        assert_eq!(watched.get().app_for("Ctrl+Grave"), Some("kitty"));
     }
 }
