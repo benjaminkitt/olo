@@ -35836,3 +35836,150 @@ De afbeeldingen ervan konden niet worden opgeslagen. Maak ruimte vrij in uw thui
 
 Its pictures couldn’t be stored. {}
 De afbeeldingen ervan konden niet worden opgeslagen. {}
+
+Save changes to “{}” before closing?
+Wijzigingen in ‘{}’ opslaan voordat u sluit?
+
+Save changes to “{}” before quitting?
+Wijzigingen in ‘{}’ opslaan voordat u afsluit?
+
+Save changes to “{}” before reverting?
+Wijzigingen in ‘{}’ opslaan voordat u terugkeert naar de opgeslagen versie?
+
+Save changes to “{}” before moving on?
+Wijzigingen in ‘{}’ opslaan voordat u verdergaat?
+
+Your changes will be lost if you don’t save them.
+Uw wijzigingen gaan verloren als u ze niet opslaat.
+
+Save changes to {n} documents before quitting?
+one: Wijzigingen in {n} document opslaan voordat u afsluit?
+other: Wijzigingen in {n} documenten opslaan voordat u afsluit?
+
+Save changes to {n} documents before closing?
+one: Wijzigingen in {n} document opslaan voordat u sluit?
+other: Wijzigingen in {n} documenten opslaan voordat u sluit?
+
+Save changes to {n} files before quitting?
+one: Wijzigingen in {n} bestand opslaan voordat u afsluit?
+other: Wijzigingen in {n} bestanden opslaan voordat u afsluit?
+
+Save changes to {n} files before closing?
+one: Wijzigingen in {n} bestand opslaan voordat u sluit?
+other: Wijzigingen in {n} bestanden opslaan voordat u sluit?
+
+Save {n} messages as drafts before quitting?
+one: {n} bericht als concept opslaan voordat u afsluit?
+other: {n} berichten als concept opslaan voordat u afsluit?
+
+Save {n} messages as drafts before closing?
+one: {n} bericht als concept opslaan voordat u sluit?
+other: {n} berichten als concept opslaan voordat u sluit?
+
+Messages you don’t save will be lost.
+Berichten die u niet opslaat, gaan verloren.
+
+The {n} that were never saved go to {} under the names shown.
+one: Het document dat nog nooit is opgeslagen komt onder de getoonde naam in {}.
+other: De {n} documenten die nog nooit zijn opgeslagen komen onder de getoonde namen in {}.
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: De map ‘{0}’ is niet gevonden; het document dat nog nooit is opgeslagen komt onder de getoonde naam in {1}.
+other: De map ‘{0}’ is niet gevonden; de {n} documenten die nog nooit zijn opgeslagen komen onder de getoonde namen in {1}.
+
+Saving {n} documents…
+one: {n} document opslaan…
+other: {n} documenten opslaan…
+
+Saving {n} files…
+one: {n} bestand opslaan…
+other: {n} bestanden opslaan…
+
+Saving {n} messages as drafts…
+one: {n} bericht als concept opslaan…
+other: {n} berichten als concept opslaan…
+
+{n} documents couldn’t be saved.
+one: {n} document kon niet worden opgeslagen.
+other: {n} documenten konden niet worden opgeslagen.
+
+{n} files couldn’t be saved.
+one: {n} bestand kon niet worden opgeslagen.
+other: {n} bestanden konden niet worden opgeslagen.
+
+{n} messages couldn’t be saved as drafts.
+one: {n} bericht kon niet als concept worden opgeslagen.
+other: {n} berichten konden niet als concept worden opgeslagen.
+
+The other {n} documents were saved.
+one: Het andere document is opgeslagen.
+other: De andere {n} documenten zijn opgeslagen.
+
+The other {n} files were saved.
+one: Het andere bestand is opgeslagen.
+other: De andere {n} bestanden zijn opgeslagen.
+
+The other {n} messages were saved as drafts.
+one: Het andere bericht is als concept opgeslagen.
+other: De andere {n} berichten zijn als concept opgeslagen.
+
+{} is still open, and nothing was closed.
+{} is nog geopend en er is niets gesloten.
+
+Saved
+Opgeslagen
+
+{} · Not saved
+{} · Niet opgeslagen
+
+Not saved
+Niet opgeslagen
+
+There isn’t enough room on the disk for “{}”.
+Er is niet genoeg ruimte op de schijf voor ‘{}’.
+
+You don’t have permission to change “{}”.
+U hebt geen rechten om ‘{}’ te wijzigen.
+
+You don’t have permission to save in “{}”.
+U hebt geen rechten om in ‘{}’ op te slaan.
+
+“{}” is on a read-only disk.
+‘{}’ staat op een alleen-lezen schijf.
+
+The folder “{}” can’t be found.
+De map ‘{}’ is niet gevonden.
+
+“{0}” is on “{1}”, which isn’t connected.
+‘{0}’ staat op ‘{1}’, dat niet is verbonden.
+
+“{}” changed outside this window.
+‘{}’ is buiten dit venster gewijzigd.
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+Nieuwe bestanden kunnen niet in ‘{}’ worden opgeslagen zonder het risico een ander bestand te vervangen.
+
+It couldn’t be written ({}).
+Kon niet worden geschreven ({}).
+
+Untitled
+Naamloos
+
+Untitled {}
+Naamloos {}
+
+Saved in {}
+Opgeslagen in {}
+
+Saved in {n} folders
+one: Opgeslagen in {n} map
+other: Opgeslagen in {n} mappen
+
+Save new documents in:
+Nieuwe documenten opslaan in:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+De map ‘{0}’ is niet gevonden. Nieuwe documenten gaan naar {1} totdat die map weer beschikbaar is.
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+Wanneer u ‘Alles opslaan’ kiest, gaan documenten die nog nooit zijn opgeslagen naar deze map en opent het venster Opslaan hier voor nieuwe documenten.

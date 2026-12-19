@@ -3254,8 +3254,8 @@ impl DocView {
         }
         let title = self.title();
         let doing = match after {
-            After::Revert => "reverting",
-            _ => "closing",
+            After::Revert => olo_kit::widgets::Leaving::Reverting,
+            _ => olo_kit::widgets::Leaving::Closing,
         };
         self.asking = true;
         let asked = self.path.clone();

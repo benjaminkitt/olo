@@ -26,6 +26,19 @@ pub fn shown_sender(stored: &str) -> &str {
     if stored == TOKEN_MANAGER_SENDER { "Token Manager" } else { stored }
 }
 
+/// The option a StyledEdit notice's click and its Show button start
+/// StyledEdit with: `--show-saved=` and the receipt of the save it tells
+/// of, 64 lowercase hex digits.
+pub const SHOW_SAVED: &str = "--show-saved=";
+
+/// StyledEdit takes the receipt in one argument so older builds never
+/// read it as a filename.
+pub fn styled_edit_receipt(args: &[String]) -> Option<&str> {
+    let [arg] = args else { return None };
+    let id = arg.strip_prefix(SHOW_SAVED)?;
+    (id.len() == 64 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then_some(id)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationSettings {

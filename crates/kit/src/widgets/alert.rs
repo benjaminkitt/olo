@@ -26,6 +26,8 @@ use smallvec::SmallVec;
 use super::{StringView, TextControl, TextField};
 use crate::{icons, style, theme};
 
+pub mod save_all;
+
 /// Width of a BAlert window, and of its tinted stripe down the left.
 pub const ALERT_WIDTH: f32 = 380.0;
 const ALERT_STRIPE: f32 = 30.0;
@@ -718,19 +720,53 @@ pub enum Unsaved {
     DontSave,
 }
 
-/// Asks whether to save the changes to `name` before `doing` ("closing",
-/// "reverting", "moving on"): the same question with the same buttons in
-/// every app, Cancel, Don’t Save and Save (the default), as BeOS's
-/// StyledEdit asked it. `then` hears Save or Don’t Save, or None for
-/// Cancel, Escape or the alert closed (carry on as if nothing was
-/// asked). The alert's window, for an app that brings it forward when
-/// asked again.
-pub fn ask_to_save(cx: &mut WindowCx, app: &str, name: &str, doing: &str, then: impl Fn(&Option<Unsaved>, &mut WindowCx) + 'static) -> Option<LocalWindow<Alert>> {
+/// What a person is doing that would leave unsaved changes behind. It
+/// chooses the question's sentence, which each language has whole: a
+/// word spliced into "before …?" can't be put in German's or Japanese's
+/// order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leaving {
+    /// Closing the document's window, or several windows at once.
+    Closing,
+    /// Quitting the app.
+    Quitting,
+    /// Going back to the file as it was last saved.
+    Reverting,
+    /// Showing another file in the same window (Viewer's next picture).
+    MovingOn,
+}
+
+impl Leaving {
+    /// The question about one document, `name`.
+    fn about(self, name: &str) -> String {
+        match self {
+            Leaving::Closing => crate::tr!("Save changes to “{}” before closing?", name),
+            Leaving::Quitting => crate::tr!("Save changes to “{}” before quitting?", name),
+            Leaving::Reverting => crate::tr!("Save changes to “{}” before reverting?", name),
+            Leaving::MovingOn => crate::tr!("Save changes to “{}” before moving on?", name),
+        }
+    }
+}
+
+/// What every save question says under its first line.
+fn changes_lost() -> &'static str {
+    crate::words::tr("Your changes will be lost if you don’t save them.")
+}
+
+/// Asks whether to save the changes to `name` before `leaving`: the same
+/// question with the same buttons in every app, Cancel, Don’t Save and
+/// Save (the default), as BeOS's StyledEdit asked it. `then` hears Save
+/// or Don’t Save, or None for Cancel, Escape or the alert closed (carry
+/// on as if nothing was asked). The alert's window, for an app that
+/// brings it forward when asked again. An act that leaves several
+/// unsaved documents asks about them all at once
+/// ([`save_all::ask_to_save_all`]).
+pub fn ask_to_save(cx: &mut WindowCx, app: &str, name: &str, leaving: Leaving, then: impl Fn(&Option<Unsaved>, &mut WindowCx) + 'static) -> Option<LocalWindow<Alert>> {
     // (The question in bold over what it means, as every alert of the
     // kit's says it: the question alone, in the body's weight, read as
     // a weaker, other kind of alert beside Erase's: Opus's look,
     // 2026-11-28.)
-    let message = format!("Save changes to “{name}” before {doing}?\n\nYour changes will be lost if you don’t save them.");
+    let message = format!("{}\n\n{}", leaving.about(name), changes_lost());
     open_alert(cx, app, "warning", &message, &["Cancel", "Don’t Save", "Save"], move |choice, cx| {
         then(
             &match choice {

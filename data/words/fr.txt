@@ -35840,3 +35840,150 @@ Ses images n’ont pas pu être stockées. Libérez de l’espace dans votre dos
 
 Its pictures couldn’t be stored. {}
 Ses images n’ont pas pu être stockées. {}
+
+Save changes to “{}” before closing?
+Enregistrer les modifications de « {} » avant de fermer ?
+
+Save changes to “{}” before quitting?
+Enregistrer les modifications de « {} » avant de quitter ?
+
+Save changes to “{}” before reverting?
+Enregistrer les modifications de « {} » avant de revenir à la version enregistrée ?
+
+Save changes to “{}” before moving on?
+Enregistrer les modifications de « {} » avant de continuer ?
+
+Your changes will be lost if you don’t save them.
+Vos modifications seront perdues si vous ne les enregistrez pas.
+
+Save changes to {n} documents before quitting?
+one: Enregistrer les modifications de {n} document avant de quitter ?
+other: Enregistrer les modifications de {n} documents avant de quitter ?
+
+Save changes to {n} documents before closing?
+one: Enregistrer les modifications de {n} document avant de fermer ?
+other: Enregistrer les modifications de {n} documents avant de fermer ?
+
+Save changes to {n} files before quitting?
+one: Enregistrer les modifications de {n} fichier avant de quitter ?
+other: Enregistrer les modifications de {n} fichiers avant de quitter ?
+
+Save changes to {n} files before closing?
+one: Enregistrer les modifications de {n} fichier avant de fermer ?
+other: Enregistrer les modifications de {n} fichiers avant de fermer ?
+
+Save {n} messages as drafts before quitting?
+one: Enregistrer {n} message comme brouillon avant de quitter ?
+other: Enregistrer {n} messages comme brouillons avant de quitter ?
+
+Save {n} messages as drafts before closing?
+one: Enregistrer {n} message comme brouillon avant de fermer ?
+other: Enregistrer {n} messages comme brouillons avant de fermer ?
+
+Messages you don’t save will be lost.
+Les messages que vous n’enregistrez pas seront perdus.
+
+The {n} that were never saved go to {} under the names shown.
+one: Celui qui n’a jamais été enregistré ira dans {} sous le nom indiqué.
+other: Les {n} qui n’ont jamais été enregistrés iront dans {} sous les noms indiqués.
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: Le dossier « {0} » est introuvable ; celui qui n’a jamais été enregistré ira dans {1} sous le nom indiqué.
+other: Le dossier « {0} » est introuvable ; les {n} qui n’ont jamais été enregistrés iront dans {1} sous les noms indiqués.
+
+Saving {n} documents…
+one: Enregistrement de {n} document…
+other: Enregistrement de {n} documents…
+
+Saving {n} files…
+one: Enregistrement de {n} fichier…
+other: Enregistrement de {n} fichiers…
+
+Saving {n} messages as drafts…
+one: Enregistrement de {n} message comme brouillon…
+other: Enregistrement de {n} messages comme brouillons…
+
+{n} documents couldn’t be saved.
+one: {n} document n’a pas pu être enregistré.
+other: {n} documents n’ont pas pu être enregistrés.
+
+{n} files couldn’t be saved.
+one: {n} fichier n’a pas pu être enregistré.
+other: {n} fichiers n’ont pas pu être enregistrés.
+
+{n} messages couldn’t be saved as drafts.
+one: {n} message n’a pas pu être enregistré comme brouillon.
+other: {n} messages n’ont pas pu être enregistrés comme brouillons.
+
+The other {n} documents were saved.
+one: L’autre document a été enregistré.
+other: Les {n} autres documents ont été enregistrés.
+
+The other {n} files were saved.
+one: L’autre fichier a été enregistré.
+other: Les {n} autres fichiers ont été enregistrés.
+
+The other {n} messages were saved as drafts.
+one: L’autre message a été enregistré comme brouillon.
+other: Les {n} autres messages ont été enregistrés comme brouillons.
+
+{} is still open, and nothing was closed.
+{} reste ouvert et rien n’a été fermé.
+
+Saved
+Enregistré
+
+{} · Not saved
+{} · Non enregistré
+
+Not saved
+Non enregistré
+
+There isn’t enough room on the disk for “{}”.
+L’espace disque est insuffisant pour « {} ».
+
+You don’t have permission to change “{}”.
+Vous n’avez pas l’autorisation de modifier « {} ».
+
+You don’t have permission to save in “{}”.
+Vous n’avez pas l’autorisation d’enregistrer dans « {} ».
+
+“{}” is on a read-only disk.
+« {} » se trouve sur un disque en lecture seule.
+
+The folder “{}” can’t be found.
+Le dossier « {} » est introuvable.
+
+“{0}” is on “{1}”, which isn’t connected.
+« {0} » se trouve sur « {1} », qui n’est pas connecté.
+
+“{}” changed outside this window.
+« {} » a changé en dehors de cette fenêtre.
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+Impossible d’enregistrer de nouveaux fichiers dans « {} » sans risquer d’en remplacer un autre.
+
+It couldn’t be written ({}).
+Impossible de l’écrire ({}).
+
+Untitled
+Sans titre
+
+Untitled {}
+Sans titre {}
+
+Saved in {}
+Enregistré dans {}
+
+Saved in {n} folders
+one: Enregistré dans {n} dossier
+other: Enregistré dans {n} dossiers
+
+Save new documents in:
+Enregistrer les nouveaux documents dans :
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+Le dossier « {0} » est introuvable. Les nouveaux documents iront dans {1} tant que ce dossier ne sera pas de retour.
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+Lorsque vous choisissez « Tout enregistrer », les documents qui n’ont jamais été enregistrés vont dans ce dossier, et la fenêtre Enregistrer s’y ouvre pour les nouveaux documents.

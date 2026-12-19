@@ -35535,3 +35535,132 @@ Its pictures couldn’t be stored. Free some space in your home folder, then ope
 
 Its pictures couldn’t be stored. {}
 画像を保存できませんでした。{}
+
+Save changes to “{}” before closing?
+閉じる前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before quitting?
+終了する前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before reverting?
+元に戻す前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before moving on?
+次へ進む前に「{}」の変更を保存しますか？
+
+Your changes will be lost if you don’t save them.
+保存しないと変更内容は失われます。
+
+Save changes to {n} documents before quitting?
+other: 終了する前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} documents before closing?
+other: 閉じる前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} files before quitting?
+other: 終了する前に {n} 件のファイルの変更を保存しますか？
+
+Save changes to {n} files before closing?
+other: 閉じる前に {n} 件のファイルの変更を保存しますか？
+
+Save {n} messages as drafts before quitting?
+other: 終了する前に {n} 件のメッセージを下書きとして保存しますか？
+
+Save {n} messages as drafts before closing?
+other: 閉じる前に {n} 件のメッセージを下書きとして保存しますか？
+
+Messages you don’t save will be lost.
+保存しないメッセージは失われます。
+
+The {n} that were never saved go to {} under the names shown.
+other: 一度も保存されていない {n} 件は、表示された名前で {} に保存されます。
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+other: 「{0}」が見つからないため、一度も保存されていない {n} 件は表示された名前で {1} に保存されます。
+
+Saving {n} documents…
+other: {n} 件のドキュメントを保存中…
+
+Saving {n} files…
+other: {n} 件のファイルを保存中…
+
+Saving {n} messages as drafts…
+other: {n} 件のメッセージを下書きとして保存中…
+
+{n} documents couldn’t be saved.
+other: {n} 件のドキュメントを保存できませんでした。
+
+{n} files couldn’t be saved.
+other: {n} 件のファイルを保存できませんでした。
+
+{n} messages couldn’t be saved as drafts.
+other: {n} 件のメッセージを下書きとして保存できませんでした。
+
+The other {n} documents were saved.
+other: ほかの {n} 件のドキュメントは保存されました。
+
+The other {n} files were saved.
+other: ほかの {n} 件のファイルは保存されました。
+
+The other {n} messages were saved as drafts.
+other: ほかの {n} 件のメッセージは下書きとして保存されました。
+
+{} is still open, and nothing was closed.
+{} は開いたままで、何も閉じられていません。
+
+Saved
+保存済み
+
+{} · Not saved
+{} · 未保存
+
+Not saved
+未保存
+
+There isn’t enough room on the disk for “{}”.
+ディスクに「{}」を保存する空き容量がありません。
+
+You don’t have permission to change “{}”.
+「{}」を変更する権限がありません。
+
+You don’t have permission to save in “{}”.
+「{}」に保存する権限がありません。
+
+“{}” is on a read-only disk.
+「{}」は読み取り専用のディスク上にあります。
+
+The folder “{}” can’t be found.
+フォルダー「{}」が見つかりません。
+
+“{0}” is on “{1}”, which isn’t connected.
+「{0}」がある「{1}」は接続されていません。
+
+“{}” changed outside this window.
+「{}」はこのウィンドウの外で変更されました。
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+他のファイルを置き換える恐れがあるため、「{}」には新しいファイルを保存できません。
+
+It couldn’t be written ({}).
+書き込めませんでした（{}）。
+
+Untitled
+名称未設定
+
+Untitled {}
+名称未設定 {}
+
+Saved in {}
+{} に保存済み
+
+Saved in {n} folders
+other: {n}個のフォルダーに保存
+
+Save new documents in:
+新規ドキュメントの保存先：
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+「{0}」が見つかりません。そのフォルダーが戻るまで、新規ドキュメントは {1} に保存されます。
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+「すべて保存」を選ぶと一度も保存されていないドキュメントはこのフォルダーに保存され、新規ドキュメントの保存パネルもこのフォルダーで開きます。

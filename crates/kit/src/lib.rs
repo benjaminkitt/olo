@@ -70,6 +70,7 @@ fn emoji_output(args: &[&str]) -> Option<std::process::Output> {
 pub mod person;
 pub mod pictures;
 pub mod review;
+pub mod save_folder;
 mod roster;
 pub mod search;
 pub mod spell;

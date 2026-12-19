@@ -919,6 +919,9 @@ fn keep_omitted_rex_settings(settings: &mut Settings, current: &Settings) {
     if settings.camera.save_as_previewed.is_none() {
         settings.camera.save_as_previewed = current.camera.save_as_previewed;
     }
+    if settings.save_folders.is_none() {
+        settings.save_folders.clone_from(&current.save_folders);
+    }
     if settings.security.never_lock_by_itself.is_none() {
         settings.security.never_lock_by_itself = current.security.never_lock_by_itself;
     }
@@ -4511,6 +4514,27 @@ mod settings_tests {
             keep_omitted_rex_settings(&mut next, &current);
             assert_eq!(next.browser, expected);
         }
+    }
+
+    #[test]
+    fn an_older_client_keeps_save_folders_and_preferences_can_clear_them() {
+        let set = |current: &Settings, wire: serde_json::Value| {
+            let request = serde_json::json!({ "type": "set_settings", "settings": wire });
+            let olo_protocol::Request::SetSettings { settings: mut next } = serde_json::from_value(request).unwrap() else {
+                panic!("expected SetSettings");
+            };
+            keep_omitted_rex_settings(&mut next, current);
+            next
+        };
+        let current = set(&Settings::default(), serde_json::json!({"save_folders": {"olo-styled-edit": "/work", "olo-camera": "/photos"}}));
+        let older = set(&current, serde_json::json!({"language": "de"}));
+        let mut wire = serde_json::to_value(&older).unwrap();
+        assert_eq!(wire["save_folders"], serde_json::json!({"olo-styled-edit": "/work", "olo-camera": "/photos"}));
+        wire["save_folders"] = serde_json::json!({"olo-camera": "/photos"});
+        let reset = set(&older, wire);
+        assert_eq!(reset.save_folders, Some([("olo-camera".into(), "/photos".into())].into()));
+        let cleared = set(&reset, serde_json::json!({"save_folders": {}}));
+        assert_eq!(serde_json::to_value(cleared).unwrap()["save_folders"], serde_json::json!({}));
     }
 
     /// Confirm on Screen keeps another program from taking a photo before

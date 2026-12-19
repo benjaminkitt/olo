@@ -8559,6 +8559,7 @@ dependencies = [
  "olo-app",
  "olo-crash",
  "olo-emoji",
+ "olo-files",
  "olo-images",
  "olo-interface",
  "olo-kit-base",

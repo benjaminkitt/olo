@@ -35535,3 +35535,132 @@ Its pictures couldn’t be stored. Free some space in your home folder, then ope
 
 Its pictures couldn’t be stored. {}
 無法存放它的圖片。{}
+
+Save changes to “{}” before closing?
+關閉前要儲存對「{}」的變更嗎？
+
+Save changes to “{}” before quitting?
+結束前要儲存對「{}」的變更嗎？
+
+Save changes to “{}” before reverting?
+還原前要儲存對「{}」的變更嗎？
+
+Save changes to “{}” before moving on?
+繼續前要儲存對「{}」的變更嗎？
+
+Your changes will be lost if you don’t save them.
+如果不儲存，你的變更將會遺失。
+
+Save changes to {n} documents before quitting?
+other: 結束前要儲存對 {n} 份文件的變更嗎？
+
+Save changes to {n} documents before closing?
+other: 關閉前要儲存對 {n} 份文件的變更嗎？
+
+Save changes to {n} files before quitting?
+other: 結束前要儲存對 {n} 個檔案的變更嗎？
+
+Save changes to {n} files before closing?
+other: 關閉前要儲存對 {n} 個檔案的變更嗎？
+
+Save {n} messages as drafts before quitting?
+other: 結束前要將 {n} 則訊息儲存為草稿嗎？
+
+Save {n} messages as drafts before closing?
+other: 關閉前要將 {n} 則訊息儲存為草稿嗎？
+
+Messages you don’t save will be lost.
+未儲存的訊息將會遺失。
+
+The {n} that were never saved go to {} under the names shown.
+other: 從未儲存過的 {n} 份文件將以顯示的名稱儲存到 {}。
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+other: 找不到「{0}」，因此從未儲存過的 {n} 份文件將以顯示的名稱儲存到 {1}。
+
+Saving {n} documents…
+other: 正在儲存 {n} 份文件…
+
+Saving {n} files…
+other: 正在儲存 {n} 個檔案…
+
+Saving {n} messages as drafts…
+other: 正在將 {n} 則訊息儲存為草稿…
+
+{n} documents couldn’t be saved.
+other: 有 {n} 份文件無法儲存。
+
+{n} files couldn’t be saved.
+other: 有 {n} 個檔案無法儲存。
+
+{n} messages couldn’t be saved as drafts.
+other: 有 {n} 則訊息無法儲存為草稿。
+
+The other {n} documents were saved.
+other: 其餘 {n} 份文件已儲存。
+
+The other {n} files were saved.
+other: 其餘 {n} 個檔案已儲存。
+
+The other {n} messages were saved as drafts.
+other: 其餘 {n} 則訊息已儲存為草稿。
+
+{} is still open, and nothing was closed.
+{} 仍保持開啟，未關閉任何視窗。
+
+Saved
+已儲存
+
+{} · Not saved
+{} · 未儲存
+
+Not saved
+未儲存
+
+There isn’t enough room on the disk for “{}”.
+磁碟空間不足，無法儲存「{}」。
+
+You don’t have permission to change “{}”.
+你沒有權限變更「{}」。
+
+You don’t have permission to save in “{}”.
+你沒有權限儲存到「{}」。
+
+“{}” is on a read-only disk.
+「{}」位於唯讀磁碟上。
+
+The folder “{}” can’t be found.
+找不到資料夾「{}」。
+
+“{0}” is on “{1}”, which isn’t connected.
+「{0}」所在的「{1}」未連線。
+
+“{}” changed outside this window.
+「{}」已在此視窗外變更。
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+在「{}」中儲存新檔案可能會取代其他檔案，因此無法儲存在此資料夾中。
+
+It couldn’t be written ({}).
+無法寫入（{}）。
+
+Untitled
+未命名
+
+Untitled {}
+未命名 {}
+
+Saved in {}
+已儲存到 {}
+
+Saved in {n} folders
+other: 已儲存到 {n} 個資料夾
+
+Save new documents in:
+新文件儲存到：
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+找不到「{0}」。在該資料夾恢復之前，新文件將儲存到 {1}。
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+選擇「全部儲存」時，從未儲存過的文件會儲存到此資料夾，新文件的儲存面板也會預設在此開啟。

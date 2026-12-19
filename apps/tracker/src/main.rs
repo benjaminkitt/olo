@@ -91,12 +91,10 @@ pub enum ToHub {
     Marks(PathBuf, Option<HashSet<String>>),
     /// DiskBackup went on or off, or finished a backup (on, its last).
     Backup(bool, Option<i64>),
-    /// A remote `rex://HOST/PATH` was stat'ed off the looper for Reveal.
-    RemoteRevealed {
-        orig: PathBuf,
-        in_parent: bool,
-        result: Result<rex::StatResult, String>,
-    },
+    /// What one request to show things comes to, read on a worker: its
+    /// number ([`Reveals::ask`]), its paths on this computer or on Rex
+    /// hosts, and whether this is its last part.
+    Show(u64, Shows, bool),
     /// A remote rename finished off the looper.
     RemoteRenamed {
         win: Option<u64>,
@@ -267,6 +265,159 @@ struct Hub {
     watched: BTreeSet<PathBuf>,
     look: Option<Looking>,
     preview_generation: u64,
+    /// Requests to show things, so an older one read late never takes a
+    /// folder's selection from a newer one.
+    reveals: Reveals,
+}
+
+/// Requests to show things (`--reveal`, a folder's Show), numbered as
+/// they are asked. Each is read on a worker, so an older one can be read
+/// after a newer one was shown: it is shown, but not in the folders the
+/// newer one has selected in.
+#[derive(Debug, Default)]
+struct Reveals {
+    asked: u64,
+    /// Requests asked and not wholly shown yet.
+    out: BTreeSet<u64>,
+    /// Each folder's newest request that selected in it, while an older
+    /// one is out.
+    shown: HashMap<PathBuf, u64>,
+}
+
+impl Reveals {
+    /// A new request's number.
+    fn ask(&mut self) -> u64 {
+        self.asked += 1;
+        self.out.insert(self.asked);
+        self.asked
+    }
+
+    /// What may be shown of a part of request `asked` (its last, `done`):
+    /// its files in folders where no newer request has selected, every
+    /// folder it asked for itself, and every path it couldn't show, so a
+    /// newer request takes nothing else from it. (A folder opened or
+    /// brought forward keeps its selection, so a request for the folder
+    /// alone takes no older request's files from it.)
+    fn take(&mut self, asked: u64, mut shows: Shows, done: bool) -> Shows {
+        shows.folders.retain(|(folder, files)| {
+            if files.is_empty() {
+                return true;
+            }
+            let newer = self.shown.get(folder).is_some_and(|&shown| shown > asked);
+            if !newer {
+                self.shown.insert(folder.clone(), asked);
+            }
+            !newer
+        });
+        if done {
+            self.out.remove(&asked);
+        }
+        // (A folder's number is kept only while an older request could
+        // still come.)
+        match self.out.first() {
+            Some(&oldest) => self.shown.retain(|_, shown| *shown > oldest),
+            None => self.shown.clear(),
+        }
+        shows
+    }
+}
+
+/// What one request to show things comes to (`--reveal`, a folder's
+/// Show): each folder to open with the files of it to select together,
+/// in the order asked.
+#[derive(Debug, Default, PartialEq)]
+pub struct Shows {
+    /// A folder and its files to select (none: the folder was asked for).
+    folders: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// A host's path that couldn't be asked about (Rex isn't running, the
+    /// host is gone): its folder's window opens and says why.
+    unreachable: Vec<PathBuf>,
+    /// Paths on a host with nothing there, as the person reads them.
+    nothing: Vec<String>,
+}
+
+/// One thing asked to be shown, as it was read.
+#[derive(Debug, PartialEq)]
+enum Found {
+    Folder(PathBuf),
+    File { folder: PathBuf, file: PathBuf },
+    Unreachable(PathBuf),
+    Nothing(String),
+}
+
+impl Shows {
+    /// What was found, each folder once with all its files.
+    fn of(found: impl IntoIterator<Item = Found>) -> Shows {
+        let mut shows = Shows::default();
+        for found in found {
+            match found {
+                Found::Folder(folder) => {
+                    shows.files_of(folder);
+                }
+                Found::File { folder, file } => {
+                    // (Asked twice, or through a link to its folder: one
+                    // row is selected, so one path is asked of the window.)
+                    let files = shows.files_of(folder);
+                    if !files.contains(&file) {
+                        files.push(file);
+                    }
+                }
+                Found::Unreachable(path) => shows.unreachable.push(path),
+                Found::Nothing(said) => shows.nothing.push(said),
+            }
+        }
+        shows
+    }
+
+    fn files_of(&mut self, folder: PathBuf) -> &mut Vec<PathBuf> {
+        let at = match self.folders.iter().position(|(f, _)| *f == folder) {
+            Some(at) => at,
+            None => {
+                self.folders.push((folder, Vec::new()));
+                self.folders.len() - 1
+            }
+        };
+        &mut self.folders[at].1
+    }
+}
+
+/// What `path` is: a folder to open, or a file to select in its folder
+/// (a folder too, `in_parent`). Reads the disk, or asks its Rex host:
+/// call it from a worker.
+fn found(path: &Path, in_parent: bool) -> Found {
+    if let Some(rp) = fs::rex_path(path) {
+        if let Some(local) = rp.local_path() {
+            return found(&local, in_parent);
+        }
+        return match rex::stat(&rp) {
+            Ok(st) if st.exists => {
+                let canon = fs::RexPath::new(&st.host, &st.resolved);
+                let is_dir = st.entry.as_ref().is_some_and(|e| e.is_dir);
+                match canon.parent() {
+                    Some(parent) if !is_dir || in_parent => Found::File { folder: parent.to_path_buf(), file: canon.to_path_buf() },
+                    _ => Found::Folder(canon.to_path_buf()),
+                }
+            }
+            Ok(st) => Found::Nothing(fs::RexPath::new(&st.host, &st.resolved).to_uri()),
+            // (Rex isn't running or the host is disconnected: its folder's
+            // window shows the live status and the error.)
+            Err(_) => Found::Unreachable(rp.to_path_buf()),
+        };
+    }
+    let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+    match (path.parent(), path.file_name()) {
+        (Some(dir), Some(name)) if in_parent || !path.is_dir() => {
+            let folder = canonical(dir);
+            let file = folder.join(name);
+            Found::File { folder, file }
+        }
+        _ => Found::Folder(canonical(path)),
+    }
+}
+
+/// Whether `path` is on a Rex host, and not this computer's by Rex.
+fn on_host(path: &Path) -> bool {
+    fs::rex_path(path).is_some_and(|rp| rp.local_path().is_none())
 }
 
 /// What an upgraded Tracker needs to reopen its windows as they were.
@@ -402,78 +553,64 @@ impl Hub {
     }
 
     /// Show `path`: a folder opens; anything else is selected in its
-    /// folder's window. `rex://local/…` resolves directly to this desktop.
-    fn reveal(&mut self, path: &Path) {
-        if let Some(rp) = fs::rex_path(path) {
-            if let Some(local) = rp.local_path() {
-                if local.is_dir() {
-                    self.open_folder(&local);
-                } else {
-                    self.show_in_parent(&local);
-                }
-                return;
-            }
-            let orig = rp.to_path_buf();
-            std::thread::spawn(move || {
-                let result = rex::stat(&rp);
-                to_hub(ToHub::RemoteRevealed { orig, in_parent: false, result });
-            });
-            return;
-        }
-        if path.is_dir() {
-            self.open_folder(path);
-        } else {
-            self.show_in_parent(path);
-        }
+    /// folder's window (a folder too, `in_parent`). `rex://local/…` is
+    /// this desktop's.
+    fn reveal(&mut self, path: &Path, in_parent: bool) {
+        self.reveal_all(vec![path.to_owned()], in_parent);
     }
 
-    /// Open `path`'s folder with it selected.
-    fn show_in_parent(&mut self, path: &Path) {
-        if let Some(rp) = fs::rex_path(path) {
-            if let Some(local) = rp.local_path() {
-                self.show_in_parent(&local);
-                return;
-            }
-            let orig = rp.to_path_buf();
-            std::thread::spawn(move || {
-                let result = rex::stat(&rp);
-                to_hub(ToHub::RemoteRevealed { orig, in_parent: true, result });
-            });
+    /// Shows each of `paths` as [`Hub::reveal`] does, the files of one
+    /// folder together: its window opens once with every one of them
+    /// selected, the first of them in the folder's order scrolled into
+    /// view. (Each revealed alone replaced the selection, so "show these
+    /// three files" left the last one selected.) Files of different
+    /// folders get a window and a selection each. The paths are read on a
+    /// worker, this computer's first and shown at once, then those on Rex
+    /// hosts, whose answers can take long. A request read after a newer
+    /// one leaves the folders the newer one selected in as they are
+    /// ([`Reveals`]).
+    fn reveal_all(&mut self, paths: Vec<PathBuf>, in_parent: bool) {
+        if paths.is_empty() {
             return;
         }
-        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else { return };
-        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
-        let id = self.open_folder(&dir);
-        if let Some(f) = self.folder(id) {
-            f.messenger().send(FolderMsg::Select(vec![dir.join(name)]));
-        }
+        let asked = self.reveals.ask();
+        std::thread::spawn(move || {
+            let (hosts, here): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| on_host(path));
+            if !here.is_empty() {
+                let shows = Shows::of(here.iter().map(|path| found(path, in_parent)));
+                to_hub(ToHub::Show(asked, shows, hosts.is_empty()));
+            }
+            if !hosts.is_empty() {
+                let shows = Shows::of(hosts.iter().map(|path| found(path, in_parent)));
+                to_hub(ToHub::Show(asked, shows, true));
+            }
+        });
     }
 
-    fn remote_revealed(&mut self, orig: PathBuf, in_parent: bool, result: Result<rex::StatResult, String>) {
-        match result {
-            Ok(st) if st.exists => {
-                let canon = fs::RexPath::new(&st.host, &st.resolved);
-                let is_dir = st.entry.as_ref().is_some_and(|e| e.is_dir);
-                if is_dir && !in_parent {
-                    self.open_folder(&canon.to_path_buf());
-                } else if let Some(parent) = canon.parent() {
-                    let id = self.open_folder(&parent.to_path_buf());
-                    if let Some(f) = self.folder(id) {
-                        f.messenger().send(FolderMsg::Select(vec![canon.to_path_buf()]));
-                    }
-                } else {
-                    self.open_folder(&canon.to_path_buf());
-                }
+    /// Shows a part of request `asked` (its last, `done`), but not in a
+    /// folder a newer request has selected in.
+    fn show(&mut self, asked: u64, shows: Shows, done: bool) {
+        let shows = self.reveals.take(asked, shows, done);
+        for shown in shows.nothing {
+            error(olo_kit::tr!("There’s nothing at {}.", shown));
+        }
+        for path in shows.unreachable {
+            self.open_folder(&path);
+        }
+        let visited: Vec<PathBuf> = shows.folders.iter().map(|(folder, _)| folder.clone()).filter(|folder| !fs::is_remote(folder)).collect();
+        for (folder, files) in shows.folders {
+            let id = self.open_resolved_folder(folder);
+            if !files.is_empty()
+                && let Some(f) = self.folder(id)
+            {
+                f.messenger().send(FolderMsg::Select(files));
             }
-            Ok(st) => {
-                let shown = fs::RexPath::new(&st.host, &st.resolved).to_uri();
-                error(olo_kit::tr!("There’s nothing at {}.", shown));
-            }
-            // Rex isn't running or the host is disconnected: open the folder
-            // window so the window itself shows the live status and error.
-            Err(_) => {
-                self.open_folder(&orig);
-            }
+        }
+        // Recent folders now, for the Go menu and the file panels: once
+        // shown and off the looper, so a slow disk under the settings
+        // never holds a window back.
+        if !visited.is_empty() {
+            std::thread::spawn(move || visited.iter().for_each(|folder| places::visited(folder)));
         }
     }
 
@@ -564,6 +701,8 @@ impl Hub {
             return;
         }
         let mut opened = false;
+        // What one request asks to show, shown together once it is read.
+        let mut reveals: Vec<PathBuf> = Vec::new();
         let mut left = args.iter();
         while let Some(a) = left.next() {
             match a.as_str() {
@@ -574,7 +713,7 @@ impl Hub {
                 // Any app's Open in Tracker (`olo_kit_base::tracker`).
                 "--reveal" => {
                     if let Some(p) = left.next() {
-                        self.reveal(Path::new(p));
+                        reveals.push(PathBuf::from(p));
                     }
                     opened = true;
                 }
@@ -590,7 +729,7 @@ impl Hub {
                 p => {
                     let path = PathBuf::from(p);
                     if fs::is_remote(&path) {
-                        self.reveal(&path);
+                        reveals.push(path);
                     } else if path.is_dir() {
                         self.open_folder(&path);
                     } else if let Some(e) = fs::entry(&path) {
@@ -600,6 +739,7 @@ impl Hub {
                 }
             }
         }
+        self.reveal_all(reveals, false);
         if !opened && !args.iter().any(|a| a == "--desktop" || a == FILE_MANAGER_ARG) {
             self.open_folder(&fs::home());
         }
@@ -1101,9 +1241,8 @@ impl Hub {
             ToHub::Asked(FolderAsk::NewWindow(path, view)) => {
                 self.new_folder_window(path, view.unwrap_or(self.default_view), (560, 380), |_| {});
             }
-            ToHub::Asked(FolderAsk::Reveal(path, true)) => self.show_in_parent(&path),
-            ToHub::Asked(FolderAsk::Reveal(path, false)) => self.reveal(&path),
-            ToHub::RemoteRevealed { orig, in_parent, result } => self.remote_revealed(orig, in_parent, result),
+            ToHub::Asked(FolderAsk::Reveal(path, in_parent)) => self.reveal(&path, in_parent),
+            ToHub::Show(asked, shows, done) => self.show(asked, shows, done),
             ToHub::RemoteRenamed { win, old, result } => {
                 self.reload_all();
                 match result {
@@ -1368,6 +1507,7 @@ fn main() {
             watched: BTreeSet::new(),
             look: None,
             preview_generation: 0,
+            reveals: Reveals::default(),
         };
         // DiskBackup, followed: its ticks (`backups`). Its state file is
         // written every 2 s while it backs up: looked at on the watch's
@@ -1475,4 +1615,85 @@ fn main() {
         }
         olo_kit::message_handler(app, move |message, _| hub.message(message));
     });
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::*;
+
+    /// One request's files are one selection in their folder's window, on
+    /// this computer and on a Rex host alike, and a folder asked for
+    /// itself opens once beside them.
+    #[test]
+    fn a_requests_files_are_one_selection_in_each_folder() {
+        let file = |folder: &str, name: &str| Found::File { folder: folder.into(), file: Path::new(folder).join(name) };
+        let shows = Shows::of([
+            file("/home/ada/Papers", "Untitled.txt"),
+            file("rex://dev-box/home/dev/src", "Cargo.toml"),
+            Found::Folder("/home/ada/Letters".into()),
+            file("/home/ada/Papers", "Budget.txt"),
+            file("rex://dev-box/home/dev/src", "README.md"),
+        ]);
+        let paths = |folder: &str, names: &[&str]| (PathBuf::from(folder), names.iter().map(|n| Path::new(folder).join(n)).collect::<Vec<_>>());
+        assert_eq!(
+            shows.folders,
+            [paths("/home/ada/Papers", &["Untitled.txt", "Budget.txt"]), paths("rex://dev-box/home/dev/src", &["Cargo.toml", "README.md"]), paths("/home/ada/Letters", &[])]
+        );
+    }
+
+    /// A file asked for twice, or once more through a link to its folder,
+    /// is asked of its window once. (Asked twice, the window selected one
+    /// row for two paths and kept waiting for the second: the next change
+    /// in the folder selected the file again, over what the person had
+    /// selected since.)
+    #[test]
+    fn a_file_asked_for_twice_is_selected_once() {
+        let scratch = crate::test_dir::new("reveal-");
+        let real = scratch.path().join("Papers");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::write(real.join("Budget.txt"), "words").unwrap();
+        let link = scratch.path().join("Papers link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let asked = [real.join("Budget.txt"), link.join("Budget.txt"), real.join("Budget.txt")];
+        let shows = Shows::of(asked.iter().map(|path| found(path, false)));
+        let real = real.canonicalize().unwrap();
+        assert_eq!(shows.folders, [(real.clone(), vec![real.join("Budget.txt")])]);
+    }
+
+    /// A request read after a newer one leaves the folders the newer one
+    /// selected in as they are, and still shows the rest of what it asked
+    /// for and what it couldn't show, its parts on Rex hosts too. A newer
+    /// request for a folder alone selects nothing, so it holds nothing
+    /// back.
+    #[test]
+    fn an_older_request_read_late_still_shows_what_no_newer_one_has() {
+        let (papers, letters, src) = (PathBuf::from("/home/ada/Papers"), PathBuf::from("/home/ada/Letters"), PathBuf::from("rex://dev-box/home/dev/src"));
+        let files = |folder: &Path, names: &[&str]| (folder.to_owned(), names.iter().map(|n| folder.join(n)).collect::<Vec<_>>());
+        let mut reveals = Reveals::default();
+        let older = reveals.ask();
+        let newer = reveals.ask();
+        let newest = reveals.ask();
+        // The newer request is read first: Budget.txt in Papers.
+        let shown = reveals.take(newer, Shows { folders: vec![files(&papers, &["Budget.txt"])], ..Shows::default() }, true);
+        assert_eq!(shown.folders, [files(&papers, &["Budget.txt"])]);
+        // The newest one found nothing: that takes nothing from the older.
+        let gone = Shows { nothing: vec!["rex://dev-box/home/dev/gone.txt".into()], ..Shows::default() };
+        assert_eq!(reveals.take(newest, gone, true).nothing, ["rex://dev-box/home/dev/gone.txt"]);
+        // The older one's files on this computer: Papers stays as the newer
+        // one left it, Letters is shown, and so is a path it couldn't show.
+        let here = Shows { folders: vec![files(&papers, &["Untitled.txt"]), files(&letters, &["Council.txt"])], nothing: vec!["/home/ada/Gone.txt".into()], ..Shows::default() };
+        let shown = reveals.take(older, here, false);
+        assert_eq!((shown.folders, shown.nothing), (vec![files(&letters, &["Council.txt"])], vec!["/home/ada/Gone.txt".to_owned()]));
+        // Then its files on a host, which no newer request has touched.
+        let hosts = Shows { folders: vec![files(&src, &["Cargo.toml"])], unreachable: vec!["rex://far-box/notes.txt".into()], ..Shows::default() };
+        let shown = reveals.take(older, hosts, true);
+        assert_eq!((shown.folders, shown.unreachable), (vec![files(&src, &["Cargo.toml"])], vec![PathBuf::from("rex://far-box/notes.txt")]));
+        // A newer request for Papers itself, read first, opens it and
+        // changes no selection, so the older request's Budget.txt is still
+        // selected there.
+        let file = reveals.ask();
+        let folder = reveals.ask();
+        assert_eq!(reveals.take(folder, Shows { folders: vec![files(&papers, &[])], ..Shows::default() }, true).folders, [files(&papers, &[])]);
+        assert_eq!(reveals.take(file, Shows { folders: vec![files(&papers, &["Budget.txt"])], ..Shows::default() }, true).folders, [files(&papers, &["Budget.txt"])]);
+    }
 }

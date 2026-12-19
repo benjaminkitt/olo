@@ -35839,3 +35839,150 @@ Its pictures couldn’t be stored. Free some space in your home folder, then ope
 
 Its pictures couldn’t be stored. {}
 इसके चित्र रखे नहीं जा सके। {}
+
+Save changes to “{}” before closing?
+बंद करने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before quitting?
+बाहर निकलने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before reverting?
+पिछले सहेजे रूप पर लौटने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before moving on?
+आगे बढ़ने से पहले “{}” में किए बदलाव सहेजें?
+
+Your changes will be lost if you don’t save them.
+यदि आप नहीं सहेजते हैं, तो आपके बदलाव खो जाएँगे।
+
+Save changes to {n} documents before quitting?
+one: बाहर निकलने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: बाहर निकलने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} documents before closing?
+one: बंद करने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: बंद करने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} files before quitting?
+one: बाहर निकलने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: बाहर निकलने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save changes to {n} files before closing?
+one: बंद करने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: बंद करने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save {n} messages as drafts before quitting?
+one: बाहर निकलने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: बाहर निकलने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Save {n} messages as drafts before closing?
+one: बंद करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: बंद करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Messages you don’t save will be lost.
+जो संदेश आप नहीं सहेजेंगे, वे खो जाएँगे।
+
+The {n} that were never saved go to {} under the names shown.
+one: जो दस्तावेज़ कभी सहेजा नहीं गया, वह दिखाए गए नाम से {} में सहेजा जाएगा।
+other: जो {n} दस्तावेज़ कभी सहेजे नहीं गए, वे दिखाए गए नामों से {} में सहेजे जाएँगे।
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: “{0}” नहीं मिला, इसलिए जो दस्तावेज़ कभी सहेजा नहीं गया, वह दिखाए गए नाम से {1} में सहेजा जाएगा।
+other: “{0}” नहीं मिला, इसलिए जो {n} दस्तावेज़ कभी सहेजे नहीं गए, वे दिखाए गए नामों से {1} में सहेजे जाएँगे।
+
+Saving {n} documents…
+one: {n} दस्तावेज़ सहेजा जा रहा है…
+other: {n} दस्तावेज़ सहेजे जा रहे हैं…
+
+Saving {n} files…
+one: {n} फ़ाइल सहेजी जा रही है…
+other: {n} फ़ाइलें सहेजी जा रही हैं…
+
+Saving {n} messages as drafts…
+one: {n} संदेश ड्राफ़्ट के रूप में सहेजा जा रहा है…
+other: {n} संदेश ड्राफ़्ट के रूप में सहेजे जा रहे हैं…
+
+{n} documents couldn’t be saved.
+one: {n} दस्तावेज़ सहेजा नहीं जा सका।
+other: {n} दस्तावेज़ सहेजे नहीं जा सके।
+
+{n} files couldn’t be saved.
+one: {n} फ़ाइल सहेजी नहीं जा सकी।
+other: {n} फ़ाइलें सहेजी नहीं जा सकीं।
+
+{n} messages couldn’t be saved as drafts.
+one: {n} संदेश ड्राफ़्ट के रूप में सहेजा नहीं जा सका।
+other: {n} संदेश ड्राफ़्ट के रूप में सहेजे नहीं जा सके।
+
+The other {n} documents were saved.
+one: दूसरा दस्तावेज़ सहेजा गया।
+other: बाकी {n} दस्तावेज़ सहेजे गए।
+
+The other {n} files were saved.
+one: दूसरी फ़ाइल सहेजी गई।
+other: बाकी {n} फ़ाइलें सहेजी गईं।
+
+The other {n} messages were saved as drafts.
+one: दूसरा संदेश ड्राफ़्ट के रूप में सहेजा गया।
+other: बाकी {n} संदेश ड्राफ़्ट के रूप में सहेजे गए।
+
+{} is still open, and nothing was closed.
+{} अब भी खुला है और कुछ भी बंद नहीं किया गया।
+
+Saved
+सहेजा गया
+
+{} · Not saved
+{} · सहेजा नहीं गया
+
+Not saved
+सहेजा नहीं गया
+
+There isn’t enough room on the disk for “{}”.
+डिस्क पर “{}” के लिए पर्याप्त जगह नहीं है।
+
+You don’t have permission to change “{}”.
+आपको “{}” को बदलने की अनुमति नहीं है।
+
+You don’t have permission to save in “{}”.
+आपको “{}” में सहेजने की अनुमति नहीं है।
+
+“{}” is on a read-only disk.
+“{}” केवल-पढ़ने वाली डिस्क पर है।
+
+The folder “{}” can’t be found.
+फ़ोल्डर “{}” नहीं मिला।
+
+“{0}” is on “{1}”, which isn’t connected.
+“{0}” “{1}” पर है, जो कनेक्ट नहीं है।
+
+“{}” changed outside this window.
+“{}” इस विंडो के बाहर बदल गया।
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+किसी दूसरी फ़ाइल के बदले जाने के जोखिम के बिना “{}” में नई फ़ाइलें नहीं सहेजी जा सकतीं।
+
+It couldn’t be written ({}).
+इसे लिखा नहीं जा सका ({})।
+
+Untitled
+शीर्षकहीन
+
+Untitled {}
+शीर्षकहीन {}
+
+Saved in {}
+{} में सहेजा गया
+
+Saved in {n} folders
+one: {n} फ़ोल्डर में सहेजा गया
+other: {n} फ़ोल्डरों में सहेजा गया
+
+Save new documents in:
+नए दस्तावेज़ यहाँ सहेजें:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+“{0}” नहीं मिला। जब तक वह फ़ोल्डर वापस नहीं मिलता, नए दस्तावेज़ {1} में सहेजे जाएँगे।
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+जब आप “सभी सहेजें” चुनते हैं, तो कभी न सहेजे गए दस्तावेज़ इस फ़ोल्डर में जाते हैं, और नए दस्तावेज़ों के लिए सहेजें पैनल यहीं खुलता है।

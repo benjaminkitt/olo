@@ -867,9 +867,14 @@ How Olo keeps it (do the same):
   window ends (`WindowCx::update_main_view`). Nothing is queued between,
   so a window whose worker is held sleeps. A test that needs a program
   of its own (one that ends, or whose output it reads) starts it with
-  `lint::own_program(test)`. Its hang guard is for each thing heard from
-  the program, never for the whole run: a line, its output and its
-  errors closing, its end. The test writes a line as it goes.
+  `lint::own_program(test)`, or `lint::own_program_with(test, setup)`
+  for one with its own `HOME` or settings. Its hang guard is for each
+  thing heard from the program, never for the whole run: a line, its
+  output and its errors closing, its end. The test writes a line as it
+  goes. A test that starts another program follows it with
+  `lint::follow(child, lint::HANG_GUARD, line)`, which hears its end
+  without reaping it, so a kill at the guard reaches that program and
+  nothing else, and reaps it there.
 * **What isn't to be seen isn't drawn.** The editor draws on whole
   device pixels, so a scroll step that leaves the text on the same ones
   (the end of a glide, a fraction of a pixel a frame) is kept, not
@@ -1832,7 +1837,21 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   any file manager that had it; Tracker's `filemanager.rs`): ShowItems,
   ShowFolders and ShowItemProperties are each a `--reveal`, so Chrome's
   Show in folder, Electron's `shell.showItemInFolder` and GTK's and Qt's
-  open their file in Tracker. While no Tracker has the name (as Olo
+  open their file in Tracker. The `--reveal`s of one request are shown
+  together (`Hub::reveal_all`): the files of one folder are all selected
+  in its one window, the first of them in the folder's order scrolled
+  into view, and files of several folders get a window each with its own
+  selection, on this computer and on a Rex host alike. Revealed one by
+  one, each replaced the selection the one before made. A file asked for
+  twice, or through a link to its folder, is selected once. Whether each
+  path is a folder or a file, and on a host what the host answers, is
+  read on a worker, never on Tracker's looper: this computer's paths
+  first, shown at once, then those on hosts. The folders shown become
+  recent ones afterwards, on another worker, so a slow disk under the
+  settings never holds a window back. Requests are numbered
+  (`Reveals`): one read after a newer one leaves the folders the newer
+  one selected in as they are, and still shows its other folders and
+  what it couldn't show. While no Tracker has the name (as Olo
   restarts after an upgrade), D-Bus starts the system's activation file's
   program for it (GNOME's Files on Fedora, which then keeps the name till
   Tracker waits it out): Olo Doctor offers "Always Use Tracker"
@@ -2956,12 +2975,129 @@ StyledEdit's documents, Token Manager, DriveSetup, Doctor, Agent Screens.
 
 Closing (or reverting, or moving on from) something with changes not
 saved asks the same question everywhere: `widgets::ask_to_save(cx, app,
-name, "closing", then)`, "Save changes to “name” before closing?" with
-Cancel, Don’t Save and Save (the default), as BeOS’s StyledEdit asked.
-The callback `then` hears `Some(Unsaved::Save)`, `Some(Unsaved::DontSave)`, or None
-(Cancel, Escape, the alert closed: carry on). StyledEdit and Viewer ask
-it; Passwords' item editor asks to discard instead (its Save is the
-item's own, in the editor).
+name, Leaving::Closing, then)`, "Save changes to “name” before closing?"
+with Cancel, Don’t Save and Save (the default), as BeOS’s StyledEdit
+asked. `Leaving` (`Closing`, `Quitting`, `Reverting`, `MovingOn`) picks
+the whole sentence from the catalog, because a verb put into "before
+…?" can't take German's or Japanese word order. The callback `then`
+hears `Some(Unsaved::Save)`, `Some(Unsaved::DontSave)`, or None (Cancel,
+Escape, the alert closed: carry on). StyledEdit, Viewer and Mail's
+composer ask it; Passwords' item editor asks to discard instead (its
+Save is the item's own, in the editor).
+
+**One act that leaves two or more unsaved documents asks about all of
+them at once** (`widgets::ask_to_save_all`, in
+`widgets/alert/save_all.rs`; the design is the Save All build sheet).
+BeOS asked about each window in turn as `QuitRequested` reached it.
+Olo asks once, with every document listed in a sunken well beside
+where it goes, and Cancel, Don’t Save and Save All (the default). The
+app gives a `SaveAll`:
+
+- `app`, its name: the alert's title.
+- `leaving`: `Leaving::Quitting` or `Leaving::Closing`.
+- `kind`: `Kind::Documents` (StyledEdit), `Kind::Files` (Viewer) or
+  `Kind::Messages` (Mail, saved as drafts), which picks the question's
+  catalogued sentences.
+- `docs`, two or more `UnsavedDoc { id, name, goes, bytes }`, in the
+  order of their tabs. `goes` is `Goes::InPlace(file)` (the row shows the
+  file's folder), `Goes::NewFile(file)` (the row shows `→ name` and the
+  folder sentence counts it), `Goes::Beside(file)` (`→ name`, a new file
+  beside its own, as Viewer's PNG for a HEIC picture) or `Goes::To(name)`
+  (not a file: Mail's Drafts). With every `bytes` known, the bar says
+  how much is written.
+- `folder`, from `save_folder::resolve` (below): the folder sentence
+  names it, and names the chosen folder that can't be found.
+- `note`, a sentence of the app's own, said whole between the folder
+  sentence and the one about losing changes (why some go beside their
+  files).
+
+The window is on a looper of its own and holds no document. The app
+gives `ask_to_save_all(ask, app)` a messenger to its own looper
+(`Messenger::new(app.looper().handle(), …)`), which outlives every
+window the question is about. Through it the app hears
+`SaveAllEvent::Save(report)` for each row in turn and then
+`SaveAllEvent::Done(answer)`. A save's work is done on a worker. A save
+ends with one of these `Report` calls, made on the writer's thread:
+
+- `saved(path)`, with the path it was written under, which can differ
+  from the row's when a free name had to be found.
+- `failed(at, &io::Error)`, which the kit words from the error kind
+  there and then, on the writer's thread: no room, no permission to
+  change the file or to save in its folder, a read-only disk, a missing
+  folder, a share that isn't connected (named from the mounts,
+  `olo_files::mounts`), else the system's own words. The words name the
+  usual folders as Tracker does, which reads the disk.
+- `failed_because(Reason::ChangedOutside | Reason::NoSafeNewFile)`.
+- `failed_as(sentence)`, an app's own reason said whole.
+- `left()`: not saved and not failed, left for the next question.
+
+A report dropped without any of these says `left`. `report.wrote(bytes)`
+moves the bar, and `report.stopped()` is true once the person pressed
+Stop, so a long save can give up between steps.
+
+Saves that all end within `SAVING_SHOWS_AFTER` (400 ms) close the window
+with nothing shown in between. A slower run turns the same window into
+its progress: the question becomes "Saving 5 documents…", each row
+says Saved, Saving… (with the turning mark) or Not saved, a bar counts
+"3 of 5", and Stop is the only button. A failure never stops the rest.
+If any failed, the window stays as a report: the failed rows first,
+each with its reason under its name, what was saved after them, OK as
+the button, and nothing closed. After Stop it reports only the rows it
+tried. `SaveAllAnswer` is `Cancelled`, `DontSave`, `Saved`, `Failed` or
+`Stopped`, the last three with `new_files()`, the files the run made,
+for the app's notice. A name too long for its column is cut in its
+middle with its extension whole (`StringView::name`). Agents read
+each row as a Row named by the document, its value where it goes or how
+its save went ("Not saved: There isn’t enough room on the disk for
+“Notes.txt”."). Wording the question looks up the usual folders'
+names, which reads the disk, so the app calls `ask_to_save_all` from
+the worker that settled the new names, never from a looper. The failure
+report opens scrolled to its top, where what failed is listed. The
+example `crates/kit/examples/saveall.rs` shows every state (`saveall
+SCENE`; its doc comment lists them).
+
+**Where new documents go** (`olo_kit::save_folder`). An app's folder for
+documents it saves without asking (Save All's never-saved ones), and
+where its Save panel opens for a new one, is a setting of the desktop:
+`Settings::save_folders`, a map from the app's desktop entry to a
+folder. No entry means the app's own folder, for StyledEdit Documents
+(`save_folder::documents()`: the folder `user-dirs.dirs` names, or Home
+where it names none or one that isn't there, so an old `~/Documents`
+the file turned off is never used).
+`save_folder::resolve(settings, entry, own)` gives a `SaveFolder { dir,
+missing }`: the folder to use, and the chosen one when it can't be found
+(that is said, and the app's own folder used meanwhile; a missing folder
+is never made). `save_folder::choose` sets or clears an app's entry; it
+refuses a folder whose path isn't UTF-8 (the settings are text, and
+the path with its bytes replaced would be another folder), leaves the
+setting as it was and answers false. `FolderMenu` is the menu
+Preferences shows for it: the chosen folder first when it isn't one of
+the usual three, then Documents, Desktop and Home, then Choose a
+Folder…, which opens a folder panel. It is made from the usual folders
+read once on a worker (`save_folder::Usual::read()`, which also names
+a folder as Tracker does with `Usual::name`), so no looper reads the
+disk for it. Until they are read, `FolderMenu::reading(chosen)` shows
+the folder in use turned off, as wide as the menu will be. app_server keeps
+`save_folders` when an older client leaves it out of a settings change
+(`keep_omitted_rex_settings`), and Preferences' Undo takes back one
+app's folder by its own entry. StyledEdit's pane has it as its Saving
+section, which reads the usual folders on a worker as Preferences
+opens, and whether the chosen folder is there on another, so a folder
+on a host that is slow to answer never holds the menu.
+
+New documents are "Untitled", then "Untitled 2", "Untitled 3" and so on
+(`save_folder::untitled(n)`, catalogued). The number a new window takes
+is the lowest one free (`save_folder::free_number`) of the numbers open
+windows show and the numbers already used by files in the folder
+(`untitled_taken`, any extension or none, the extension split off
+before the name is read as text), so a name in the list is
+never a file that is there. `free_name(path, promised)` is Tracker's rule
+for a name that is taken (`name 2.txt`), and also skips the names other
+rows of the same question promise. `save_folder::note(new_files)` words
+the notice of what a run saved: "Saved in Documents" or "Saved in 2
+folders", over the names (three at most, then "and 2 more"). Naming one
+folder reads the usual folders from the disk, so it is called from a
+worker.
 
 What a view has to do at some time goes through `due` (`olo_kit::due`), so
 nothing runs while nothing is due: `Due` is one timer for the next
@@ -28135,9 +28271,15 @@ shell's words, and **only what that app is started with for a note**
 (`RELAUNCHES`, `relaunch_allowed`: its option and how many words
 follow it, none of them another option: Terminal's `--show-shell ID`,
 Calendar's and To-Do's `--show`, Rex's `--focus-block`, `--session`,
-`--focus-host`, Screenshot's `--saved ACTION PATH RECEIPT`; anything
-else is dropped as the note comes and refused if it's asked, so that a
-note saying it's Screenshot's can't have a click start a recording).
+`--focus-host`, Screenshot's `--saved ACTION PATH RECEIPT`,
+StyledEdit's `--show-saved=RECEIPT`; anything else is dropped as the
+note comes and refused if it's asked, so that a note saying it's
+Screenshot's can't have a click start a recording).
+StyledEdit's is one word, the receipt 64 lowercase hex digits
+(`notifications::styled_edit_receipt`), so an older StyledEdit given it
+never reads it as a file to open, and it is kept only for a click and
+the Show button (`relaunch_for`): a note restored from the History with
+a path among its words keeps none of them.
 Screenshot's are bound tighter (`relaunch_for`): each action's own verb
 (its click `open`, `copy`, `show`, `delete`, `edit`: a click that says
 Open never runs `--saved delete`), on the note's own file (`x-olo-file`)

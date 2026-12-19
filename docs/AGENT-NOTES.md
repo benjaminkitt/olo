@@ -974,6 +974,21 @@ did is not known. Look that a tool's programs are built before it
 starts (`shot-card-check` does), and read a session's log before
 believing a timeout.
 
+### The first Tracker a test desktop starts doesn't end (2026-12-19)
+
+In a test desktop with no Tracker yet, `olo-tracker --reveal FILE`
+becomes the desktop's Tracker and keeps running after it has shown the
+file. A driver that waits for it to exit (`subprocess.run`) hangs until
+its guard ends the test, and the failure reads as a reveal that never
+happened. A second launch passes its request to the running Tracker
+and exits at once (`instance::forward`). `--trash` is different: it
+sends its request itself and exits, so `trash_from_others` could wait
+on its launches. `apps/tracker/tests/reveal_several.py` starts the
+first Tracker with `Popen` and ends it by its own handle. It waits only
+for the later, forwarded launch. Its Rust wrapper guards each line the
+driver prints (75 s) rather than the whole run, so a slow host doesn't
+fail a run that works.
+
 ### A headless app_server that locks starts a real `olo-lock` (2026-12-14)
 
 `lock_screen` starts the lock screen with `spawn_private("olo-lock")`,

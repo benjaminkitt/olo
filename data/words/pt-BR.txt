@@ -35841,3 +35841,150 @@ Não foi possível guardar as imagens dele. Libere espaço na sua pasta pessoal 
 
 Its pictures couldn’t be stored. {}
 Não foi possível guardar as imagens dele. {}
+
+Save changes to “{}” before closing?
+Salvar as alterações em “{}” antes de fechar?
+
+Save changes to “{}” before quitting?
+Salvar as alterações em “{}” antes de sair?
+
+Save changes to “{}” before reverting?
+Salvar as alterações em “{}” antes de reverter?
+
+Save changes to “{}” before moving on?
+Salvar as alterações em “{}” antes de continuar?
+
+Your changes will be lost if you don’t save them.
+Suas alterações serão perdidas se você não salvá-las.
+
+Save changes to {n} documents before quitting?
+one: Salvar as alterações em {n} documento antes de sair?
+other: Salvar as alterações em {n} documentos antes de sair?
+
+Save changes to {n} documents before closing?
+one: Salvar as alterações em {n} documento antes de fechar?
+other: Salvar as alterações em {n} documentos antes de fechar?
+
+Save changes to {n} files before quitting?
+one: Salvar as alterações em {n} arquivo antes de sair?
+other: Salvar as alterações em {n} arquivos antes de sair?
+
+Save changes to {n} files before closing?
+one: Salvar as alterações em {n} arquivo antes de fechar?
+other: Salvar as alterações em {n} arquivos antes de fechar?
+
+Save {n} messages as drafts before quitting?
+one: Salvar {n} mensagem como rascunho antes de sair?
+other: Salvar {n} mensagens como rascunhos antes de sair?
+
+Save {n} messages as drafts before closing?
+one: Salvar {n} mensagem como rascunho antes de fechar?
+other: Salvar {n} mensagens como rascunhos antes de fechar?
+
+Messages you don’t save will be lost.
+As mensagens que você não salvar serão perdidas.
+
+The {n} that were never saved go to {} under the names shown.
+one: O que nunca foi salvo vai para {} com o nome mostrado.
+other: Os {n} que nunca foram salvos vão para {} com os nomes mostrados.
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: A pasta “{0}” não foi encontrada, então o que nunca foi salvo vai para {1} com o nome mostrado.
+other: A pasta “{0}” não foi encontrada, então os {n} que nunca foram salvos vão para {1} com os nomes mostrados.
+
+Saving {n} documents…
+one: Salvando {n} documento…
+other: Salvando {n} documentos…
+
+Saving {n} files…
+one: Salvando {n} arquivo…
+other: Salvando {n} arquivos…
+
+Saving {n} messages as drafts…
+one: Salvando {n} mensagem como rascunho…
+other: Salvando {n} mensagens como rascunhos…
+
+{n} documents couldn’t be saved.
+one: Não foi possível salvar {n} documento.
+other: Não foi possível salvar {n} documentos.
+
+{n} files couldn’t be saved.
+one: Não foi possível salvar {n} arquivo.
+other: Não foi possível salvar {n} arquivos.
+
+{n} messages couldn’t be saved as drafts.
+one: Não foi possível salvar {n} mensagem como rascunho.
+other: Não foi possível salvar {n} mensagens como rascunhos.
+
+The other {n} documents were saved.
+one: O outro documento foi salvo.
+other: Os outros {n} documentos foram salvos.
+
+The other {n} files were saved.
+one: O outro arquivo foi salvo.
+other: Os outros {n} arquivos foram salvos.
+
+The other {n} messages were saved as drafts.
+one: A outra mensagem foi salva como rascunho.
+other: As outras {n} mensagens foram salvas como rascunhos.
+
+{} is still open, and nothing was closed.
+{} continua aberto e nada foi fechado.
+
+Saved
+Salvo
+
+{} · Not saved
+{} · Não salvo
+
+Not saved
+Não salvo
+
+There isn’t enough room on the disk for “{}”.
+Não há espaço suficiente no disco para “{}”.
+
+You don’t have permission to change “{}”.
+Você não tem permissão para alterar “{}”.
+
+You don’t have permission to save in “{}”.
+Você não tem permissão para salvar em “{}”.
+
+“{}” is on a read-only disk.
+“{}” está em um disco somente leitura.
+
+The folder “{}” can’t be found.
+A pasta “{}” não foi encontrada.
+
+“{0}” is on “{1}”, which isn’t connected.
+“{0}” está em “{1}”, que não está conectado.
+
+“{}” changed outside this window.
+“{}” mudou fora desta janela.
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+Não é possível salvar novos arquivos em “{}” sem o risco de substituir outro arquivo.
+
+It couldn’t be written ({}).
+Não foi possível gravar ({}).
+
+Untitled
+Sem título
+
+Untitled {}
+Sem título {}
+
+Saved in {}
+Salvo em {}
+
+Saved in {n} folders
+one: Salvo em {n} pasta
+other: Salvo em {n} pastas
+
+Save new documents in:
+Salvar novos documentos em:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+A pasta “{0}” não foi encontrada. Os novos documentos vão para {1} até que essa pasta volte a ficar disponível.
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+Quando você escolhe “Salvar tudo”, os documentos que nunca foram salvos vão para esta pasta, e o painel Salvar abre nela para novos documentos.

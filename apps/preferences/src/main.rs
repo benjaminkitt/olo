@@ -66,6 +66,7 @@ mod server;
 mod services;
 mod shortcuts;
 mod sound;
+mod styled_edit;
 mod telegram;
 mod term_look;
 mod terminal;
@@ -1322,6 +1323,10 @@ fn main() {
             windows: Vec::new(),
             history: Default::default(),
         }));
+        // (StyledEdit's Saving folders, read on a worker meanwhile. Its
+        // answer draws the page again through `prefs()`, so it starts
+        // once that is there.)
+        styled_edit::look_ahead();
         let restored = olo_kit::restored_state().and_then(|s| restored(&s)).filter(|(open, ..)| !open.is_empty());
         {
             let mut p = prefs();

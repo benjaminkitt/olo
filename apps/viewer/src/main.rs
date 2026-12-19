@@ -36,7 +36,7 @@ use olo_kit::{
     metrics as m, point, px, size,
     style::{self, Align},
     theme,
-    widgets::{Button, CheckBox, MenuField, Segment, SegmentedControl, TextControl, TextField, TextFieldEvent, Unsaved, ask_to_save, button_width, open_alert, segmented_width, text_field},
+    widgets::{Button, CheckBox, Leaving, MenuField, Segment, SegmentedControl, TextControl, TextField, TextFieldEvent, Unsaved, ask_to_save, button_width, open_alert, segmented_width, text_field},
 };
 use olo_preview::{
     Body, Item,
@@ -957,9 +957,9 @@ impl Doc {
         if !self.dirty(cx) {
             return self.finish(after, cx);
         }
-        let (name, doing) = (file_name(&self.path), if after == After::Close { "closing" } else { "moving on" });
+        let (name, leaving) = (file_name(&self.path), if after == After::Close { Leaving::Closing } else { Leaving::MovingOn });
         let doc = cx.view_ref();
-        let _ = ask_to_save(cx, "Viewer", &name, doing, move |choice, cx| {
+        let _ = ask_to_save(cx, "Viewer", &name, leaving, move |choice, cx| {
             let (choice, after) = (*choice, after.clone());
             doc.update(cx, move |d, cx| match choice {
                 // Don't Save: closing or loading another file drops the edits.

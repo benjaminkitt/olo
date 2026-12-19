@@ -475,6 +475,7 @@ pub const PREFERENCE_SETTINGS: &[Setting] = &[
     Setting { panel: "passwords", tab: "Passwords", group: "Passwords: Syncing with 1Password", name: "Only when I choose Sync Now", role: "RadioButton" },
     Setting { panel: "passwords", tab: "Passwords", group: "Passwords: Command line", name: "Answer 1Password’s op command", role: "CheckBox" },
     Setting { panel: "passwords", tab: "Passwords", group: "Passwords: Clipboard", name: "Clear copied secrets after", role: "ComboBox" },
+    Setting { panel: "styled-edit", tab: "Saving", group: "Saving", name: "Save new documents in", role: "ComboBox" },
     Setting { panel: "terminal", tab: "General", group: "Git Worktrees", name: "New ones go in", role: "TextInput" },
     Setting { panel: "terminal", tab: "General", group: "Git Worktrees", name: "Choose…", role: "Button" },
     Setting { panel: "terminal", tab: "General", group: "Administrator Commands", name: "Ask for sudo’s password in a window", role: "CheckBox" },

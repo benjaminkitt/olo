@@ -11843,3 +11843,46 @@ The header and footer weren’t saved
 This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Its pictures couldn’t be stored. {}
+Save changes to “{}” before closing?
+Save changes to “{}” before quitting?
+Save changes to “{}” before reverting?
+Save changes to “{}” before moving on?
+Your changes will be lost if you don’t save them.
+Save changes to {n} documents before quitting?
+Save changes to {n} documents before closing?
+Save changes to {n} files before quitting?
+Save changes to {n} files before closing?
+Save {n} messages as drafts before quitting?
+Save {n} messages as drafts before closing?
+Messages you don’t save will be lost.
+The {n} that were never saved go to {} under the names shown.
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+Saving {n} documents…
+Saving {n} files…
+Saving {n} messages as drafts…
+{n} documents couldn’t be saved.
+{n} files couldn’t be saved.
+{n} messages couldn’t be saved as drafts.
+The other {n} documents were saved.
+The other {n} files were saved.
+The other {n} messages were saved as drafts.
+{} is still open, and nothing was closed.
+Saved
+{} · Not saved
+Not saved
+There isn’t enough room on the disk for “{}”.
+You don’t have permission to change “{}”.
+You don’t have permission to save in “{}”.
+“{}” is on a read-only disk.
+The folder “{}” can’t be found.
+“{0}” is on “{1}”, which isn’t connected.
+“{}” changed outside this window.
+New files can’t be saved in “{}” without the risk of replacing another file.
+It couldn’t be written ({}).
+Untitled
+Untitled {}
+Saved in {}
+Saved in {n} folders
+Save new documents in:
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.

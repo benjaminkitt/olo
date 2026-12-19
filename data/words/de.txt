@@ -5446,7 +5446,7 @@ Don’t Make It
 Nicht erstellen
 
 Don’t Save
-Nicht speichern
+Nicht sichern
 
 Don’t Trust
 Nicht vertrauen
@@ -15441,7 +15441,7 @@ Save it first: it is opened from this computer.
 Sichern Sie es zuerst: Es wird von diesem Computer aus geöffnet.
 
 Save photos and videos as the preview shows them
-Fotos und Videos so speichern, wie die Vorschau sie zeigt
+Fotos und Videos so sichern, wie die Vorschau sie zeigt
 
 Save the {n} files of this list not saved yet.
 one: Die {n} noch nicht gesicherte Datei dieser Liste sichern.
@@ -15495,7 +15495,7 @@ Save…
 Sichern …
 
 Saving
-Speichern
+Sichern
 
 Saving Power
 Energiesparen
@@ -21115,7 +21115,7 @@ When pressed:
 Beim Drücken:
 
 When this is off, Camera saves what the camera sees, so text reads the right way round. When it is on, photos and videos are mirrored whenever the preview is.
-Ist dies aus, speichert „Kamera“, was die Kamera sieht, sodass Text richtig herum lesbar ist. Ist es an, werden Fotos und Videos gespiegelt, wann immer die Vorschau gespiegelt ist.
+Ist dies aus, sichert „Kamera“, was die Kamera sieht, sodass Text richtig herum lesbar ist. Ist es an, werden Fotos und Videos gespiegelt, wann immer die Vorschau gespiegelt ist.
 
 When to Back Up
 Wann gesichert wird
@@ -35836,3 +35836,150 @@ Seine Bilder konnten nicht gespeichert werden. Geben Sie Platz in Ihrem Benutzer
 
 Its pictures couldn’t be stored. {}
 Seine Bilder konnten nicht gespeichert werden. {}
+
+Save changes to “{}” before closing?
+Änderungen an „{}“ vor dem Schließen sichern?
+
+Save changes to “{}” before quitting?
+Änderungen an „{}“ vor dem Beenden sichern?
+
+Save changes to “{}” before reverting?
+Änderungen an „{}“ vor dem Zurücksetzen sichern?
+
+Save changes to “{}” before moving on?
+Änderungen an „{}“ sichern, bevor es weitergeht?
+
+Your changes will be lost if you don’t save them.
+Ohne Sichern gehen Ihre Änderungen verloren.
+
+Save changes to {n} documents before quitting?
+one: Änderungen an {n} Dokument vor dem Beenden sichern?
+other: Änderungen an {n} Dokumenten vor dem Beenden sichern?
+
+Save changes to {n} documents before closing?
+one: Änderungen an {n} Dokument vor dem Schließen sichern?
+other: Änderungen an {n} Dokumenten vor dem Schließen sichern?
+
+Save changes to {n} files before quitting?
+one: Änderungen an {n} Datei vor dem Beenden sichern?
+other: Änderungen an {n} Dateien vor dem Beenden sichern?
+
+Save changes to {n} files before closing?
+one: Änderungen an {n} Datei vor dem Schließen sichern?
+other: Änderungen an {n} Dateien vor dem Schließen sichern?
+
+Save {n} messages as drafts before quitting?
+one: {n} Nachricht vor dem Beenden als Entwurf sichern?
+other: {n} Nachrichten vor dem Beenden als Entwürfe sichern?
+
+Save {n} messages as drafts before closing?
+one: {n} Nachricht vor dem Schließen als Entwurf sichern?
+other: {n} Nachrichten vor dem Schließen als Entwürfe sichern?
+
+Messages you don’t save will be lost.
+Nicht gesicherte Nachrichten gehen verloren.
+
+The {n} that were never saved go to {} under the names shown.
+one: Das noch nie gesicherte Dokument kommt unter dem gezeigten Namen in den Ordner „{}“.
+other: Die {n} noch nie gesicherten Dokumente kommen unter den gezeigten Namen in den Ordner „{}“.
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: „{0}“ wurde nicht gefunden, daher kommt das noch nie gesicherte Dokument unter dem gezeigten Namen in den Ordner „{1}“.
+other: „{0}“ wurde nicht gefunden, daher kommen die {n} noch nie gesicherten Dokumente unter den gezeigten Namen in den Ordner „{1}“.
+
+Saving {n} documents…
+one: {n} Dokument wird gesichert …
+other: {n} Dokumente werden gesichert …
+
+Saving {n} files…
+one: {n} Datei wird gesichert …
+other: {n} Dateien werden gesichert …
+
+Saving {n} messages as drafts…
+one: {n} Nachricht wird als Entwurf gesichert …
+other: {n} Nachrichten werden als Entwürfe gesichert …
+
+{n} documents couldn’t be saved.
+one: {n} Dokument konnte nicht gesichert werden.
+other: {n} Dokumente konnten nicht gesichert werden.
+
+{n} files couldn’t be saved.
+one: {n} Datei konnte nicht gesichert werden.
+other: {n} Dateien konnten nicht gesichert werden.
+
+{n} messages couldn’t be saved as drafts.
+one: {n} Nachricht konnte nicht als Entwurf gesichert werden.
+other: {n} Nachrichten konnten nicht als Entwürfe gesichert werden.
+
+The other {n} documents were saved.
+one: Das andere Dokument wurde gesichert.
+other: Die anderen {n} Dokumente wurden gesichert.
+
+The other {n} files were saved.
+one: Die andere Datei wurde gesichert.
+other: Die anderen {n} Dateien wurden gesichert.
+
+The other {n} messages were saved as drafts.
+one: Die andere Nachricht wurde als Entwurf gesichert.
+other: Die anderen {n} Nachrichten wurden als Entwürfe gesichert.
+
+{} is still open, and nothing was closed.
+{} ist noch geöffnet, und nichts wurde geschlossen.
+
+Saved
+Gesichert
+
+{} · Not saved
+{} · Nicht gesichert
+
+Not saved
+Nicht gesichert
+
+There isn’t enough room on the disk for “{}”.
+Auf dem Laufwerk ist nicht genug Platz für „{}“.
+
+You don’t have permission to change “{}”.
+Sie dürfen „{}“ nicht ändern.
+
+You don’t have permission to save in “{}”.
+Sie dürfen in „{}“ nicht sichern.
+
+“{}” is on a read-only disk.
+„{}“ liegt auf einem schreibgeschützten Laufwerk.
+
+The folder “{}” can’t be found.
+Der Ordner „{}“ wurde nicht gefunden.
+
+“{0}” is on “{1}”, which isn’t connected.
+„{0}“ liegt auf „{1}“ (nicht verbunden).
+
+“{}” changed outside this window.
+„{}“ wurde außerhalb dieses Fensters geändert.
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+Neue Dateien können in „{}“ nicht ohne das Risiko gesichert werden, eine andere Datei zu ersetzen.
+
+It couldn’t be written ({}).
+Konnte nicht geschrieben werden ({}).
+
+Untitled
+Unbenannt
+
+Untitled {}
+Unbenannt {}
+
+Saved in {}
+In „{}“ gesichert
+
+Saved in {n} folders
+one: In {n} Ordner gesichert
+other: In {n} Ordnern gesichert
+
+Save new documents in:
+Neue Dokumente sichern in:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+Der Ordner „{0}“ wurde nicht gefunden. Solange er fehlt, werden neue Dokumente im Ordner „{1}“ gesichert.
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+„Alle sichern“ legt noch nie gesicherte Dokumente in diesem Ordner ab, und für neue Dokumente öffnet sich dort der Sichern-Dialog.

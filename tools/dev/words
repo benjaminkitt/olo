@@ -267,6 +267,10 @@ def self_test():
             "fn heading(text: &str) -> StringView {\n"
             "    StringView::new(text).bold(true)\n"
             "}\n"
+            '#[cfg(all(test, feature = "lint"))]\n'
+            "mod tests {\n"
+            '    fn lint() { Button::new("Lint Fixture"); }\n'
+            "}\n"
         )
         refusal = "Its provider refused the sign-in."
         running = "`{}` is running: stop it first (oa stop {} {})"
@@ -304,7 +308,7 @@ def self_test():
         finally:
             ROOT = kept
     want = {"Undo Move", "Try Again", "Disk space", "Mail Archive"} | marked
-    never = {"not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture"}
+    never = {"not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture", "Lint Fixture"}
     missed, wrong = want - found, never & found
     if missed or wrong:
         sys.exit(f"words self-test: FAIL: missed {sorted(missed)}, gathered {sorted(wrong)}")
@@ -321,17 +325,18 @@ def self_test():
 
 def without_test_blocks(src):
     """`src` less what only tests take: the item after each `#[cfg(test)]`
+    or `#[cfg(all(test, …))]`
     (a module of whatever name, a function; `mod lint;` to its `;`) and
     each `if cfg!(test)…` block (its fixtures' data)."""
     out, i = [], 0
     while True:
-        found = [a for a in (src.find("if cfg!(test)", i), src.find("#[cfg(test)]", i)) if a >= 0]
+        found = [a for a in (src.find("if cfg!(test)", i), src.find("#[cfg(test)]", i), src.find("#[cfg(all(test,", i)) if a >= 0]
         if not found:
             out.append(src[i:])
             return "".join(out)
         at = min(found)
         brace = src.find("{", at)
-        semi = src.find(";", at) if src.startswith("#[cfg(test)]", at) else -1
+        semi = src.find(";", at) if src.startswith(("#[cfg(test)]", "#[cfg(all(test,"), at) else -1
         if 0 <= semi and (brace < 0 or semi < brace):
             out.append(src[i:at])
             i = semi + 1

@@ -121,7 +121,7 @@ PANES = {
     "telegram": ["Account", "Notifications"],
     "weather": ["Assistant"],
     "viewer": ["Default Apps", "AirPlay"],
-    "styled-edit": ["Default Apps", "Appearance"],
+    "styled-edit": ["Saving", "Default Apps", "Appearance"],
     "doctor": ["Performance", "Power"],
     "updates": ["General"],
     "passwords": ["Passwords"],

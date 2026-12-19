@@ -2434,6 +2434,10 @@ pub struct Settings {
     /// them when it saves an unrelated setting.
     #[serde(default)]
     pub camera: CameraSettings,
+    /// Each app's desktop entry maps to its chosen save folder. An older
+    /// client omits this field. An empty map clears all choices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_folders: Option<BTreeMap<String, String>>,
     #[serde(default = "RexSettings::deserialized_omitted")]
     pub rex: RexSettings,
     /// Screen recordings (Screenshot ▸ Record).
@@ -4772,6 +4776,7 @@ impl Default for Settings {
             browser: browser::BrowserSettings::default(),
             check_for_system_updates: Some(true),
             camera: CameraSettings::default(),
+            save_folders: None,
             rex: RexSettings::default(),
             screen_recording: ScreenRecordingSettings::default(),
             video: VideoSettings::default(),

@@ -35535,3 +35535,132 @@ Its pictures couldn’t be stored. Free some space in your home folder, then ope
 
 Its pictures couldn’t be stored. {}
 无法存放它的图片。{}
+
+Save changes to “{}” before closing?
+关闭前要保存对“{}”的更改吗？
+
+Save changes to “{}” before quitting?
+退出前要保存对“{}”的更改吗？
+
+Save changes to “{}” before reverting?
+恢复前要保存对“{}”的更改吗？
+
+Save changes to “{}” before moving on?
+继续前要保存对“{}”的更改吗？
+
+Your changes will be lost if you don’t save them.
+如果不保存，你的更改将会丢失。
+
+Save changes to {n} documents before quitting?
+other: 退出前要保存对 {n} 份文档的更改吗？
+
+Save changes to {n} documents before closing?
+other: 关闭前要保存对 {n} 份文档的更改吗？
+
+Save changes to {n} files before quitting?
+other: 退出前要保存对 {n} 个文件的更改吗？
+
+Save changes to {n} files before closing?
+other: 关闭前要保存对 {n} 个文件的更改吗？
+
+Save {n} messages as drafts before quitting?
+other: 退出前要将 {n} 条消息存为草稿吗？
+
+Save {n} messages as drafts before closing?
+other: 关闭前要将 {n} 条消息存为草稿吗？
+
+Messages you don’t save will be lost.
+未保存的消息将会丢失。
+
+The {n} that were never saved go to {} under the names shown.
+other: 从未保存过的 {n} 份文档将以显示的名称保存到 {}。
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+other: 找不到“{0}”，因此从未保存过的 {n} 份文档将以显示的名称保存到 {1}。
+
+Saving {n} documents…
+other: 正在保存 {n} 份文档…
+
+Saving {n} files…
+other: 正在保存 {n} 个文件…
+
+Saving {n} messages as drafts…
+other: 正在将 {n} 条消息存为草稿…
+
+{n} documents couldn’t be saved.
+other: 有 {n} 份文档无法保存。
+
+{n} files couldn’t be saved.
+other: 有 {n} 个文件无法保存。
+
+{n} messages couldn’t be saved as drafts.
+other: 有 {n} 条消息无法存为草稿。
+
+The other {n} documents were saved.
+other: 其余 {n} 份文档已保存。
+
+The other {n} files were saved.
+other: 其余 {n} 个文件已保存。
+
+The other {n} messages were saved as drafts.
+other: 其余 {n} 条消息已存为草稿。
+
+{} is still open, and nothing was closed.
+{} 仍保持打开，未关闭任何窗口。
+
+Saved
+已保存
+
+{} · Not saved
+{} · 未保存
+
+Not saved
+未保存
+
+There isn’t enough room on the disk for “{}”.
+磁盘空间不足，无法保存“{}”。
+
+You don’t have permission to change “{}”.
+你没有权限更改“{}”。
+
+You don’t have permission to save in “{}”.
+你没有权限保存到“{}”。
+
+“{}” is on a read-only disk.
+“{}”位于只读磁盘上。
+
+The folder “{}” can’t be found.
+找不到文件夹“{}”。
+
+“{0}” is on “{1}”, which isn’t connected.
+“{0}”所在的“{1}”未连接。
+
+“{}” changed outside this window.
+“{}”已在此窗口外更改。
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+在“{}”中保存新文件可能会替换其他文件，因此无法保存在此文件夹中。
+
+It couldn’t be written ({}).
+无法写入（{}）。
+
+Untitled
+未命名
+
+Untitled {}
+未命名 {}
+
+Saved in {}
+已保存到 {}
+
+Saved in {n} folders
+other: 已保存到 {n} 个文件夹
+
+Save new documents in:
+新文档保存到：
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+找不到“{0}”。在该文件夹恢复之前，新文档将保存到 {1}。
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+选择“全部保存”时，从未保存过的文档会保存到此文件夹，新文档的保存面板也会默认在此打开。

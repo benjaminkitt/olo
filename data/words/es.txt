@@ -35841,3 +35841,150 @@ No se pudieron guardar sus imágenes. Libera espacio en tu carpeta personal y vu
 
 Its pictures couldn’t be stored. {}
 No se pudieron guardar sus imágenes. {}
+
+Save changes to “{}” before closing?
+¿Guardar los cambios de «{}» antes de cerrar?
+
+Save changes to “{}” before quitting?
+¿Guardar los cambios de «{}» antes de salir?
+
+Save changes to “{}” before reverting?
+¿Guardar los cambios de «{}» antes de revertir?
+
+Save changes to “{}” before moving on?
+¿Guardar los cambios de «{}» antes de continuar?
+
+Your changes will be lost if you don’t save them.
+Si no los guardas, perderás tus cambios.
+
+Save changes to {n} documents before quitting?
+one: ¿Guardar los cambios de {n} documento antes de salir?
+other: ¿Guardar los cambios de {n} documentos antes de salir?
+
+Save changes to {n} documents before closing?
+one: ¿Guardar los cambios de {n} documento antes de cerrar?
+other: ¿Guardar los cambios de {n} documentos antes de cerrar?
+
+Save changes to {n} files before quitting?
+one: ¿Guardar los cambios de {n} archivo antes de salir?
+other: ¿Guardar los cambios de {n} archivos antes de salir?
+
+Save changes to {n} files before closing?
+one: ¿Guardar los cambios de {n} archivo antes de cerrar?
+other: ¿Guardar los cambios de {n} archivos antes de cerrar?
+
+Save {n} messages as drafts before quitting?
+one: ¿Guardar {n} mensaje como borrador antes de salir?
+other: ¿Guardar {n} mensajes como borradores antes de salir?
+
+Save {n} messages as drafts before closing?
+one: ¿Guardar {n} mensaje como borrador antes de cerrar?
+other: ¿Guardar {n} mensajes como borradores antes de cerrar?
+
+Messages you don’t save will be lost.
+Los mensajes que no guardes se perderán.
+
+The {n} that were never saved go to {} under the names shown.
+one: El que nunca se ha guardado irá a {} con el nombre mostrado.
+other: Los {n} que nunca se han guardado irán a {} con los nombres mostrados.
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: No se encuentra la carpeta «{0}», así que el que nunca se ha guardado irá a {1} con el nombre mostrado.
+other: No se encuentra la carpeta «{0}», así que los {n} que nunca se han guardado irán a {1} con los nombres mostrados.
+
+Saving {n} documents…
+one: Guardando {n} documento…
+other: Guardando {n} documentos…
+
+Saving {n} files…
+one: Guardando {n} archivo…
+other: Guardando {n} archivos…
+
+Saving {n} messages as drafts…
+one: Guardando {n} mensaje como borrador…
+other: Guardando {n} mensajes como borradores…
+
+{n} documents couldn’t be saved.
+one: No se pudo guardar {n} documento.
+other: No se pudieron guardar {n} documentos.
+
+{n} files couldn’t be saved.
+one: No se pudo guardar {n} archivo.
+other: No se pudieron guardar {n} archivos.
+
+{n} messages couldn’t be saved as drafts.
+one: No se pudo guardar {n} mensaje como borrador.
+other: No se pudieron guardar {n} mensajes como borradores.
+
+The other {n} documents were saved.
+one: El otro documento se guardó.
+other: Los otros {n} documentos se guardaron.
+
+The other {n} files were saved.
+one: El otro archivo se guardó.
+other: Los otros {n} archivos se guardaron.
+
+The other {n} messages were saved as drafts.
+one: El otro mensaje se guardó como borrador.
+other: Los otros {n} mensajes se guardaron como borradores.
+
+{} is still open, and nothing was closed.
+{} sigue abierto y no se cerró nada.
+
+Saved
+Guardado
+
+{} · Not saved
+{} · Sin guardar
+
+Not saved
+Sin guardar
+
+There isn’t enough room on the disk for “{}”.
+No hay suficiente espacio en el disco para «{}».
+
+You don’t have permission to change “{}”.
+No tienes permiso para cambiar «{}».
+
+You don’t have permission to save in “{}”.
+No tienes permiso para guardar en «{}».
+
+“{}” is on a read-only disk.
+«{}» está en un disco de solo lectura.
+
+The folder “{}” can’t be found.
+No se encuentra la carpeta «{}».
+
+“{0}” is on “{1}”, which isn’t connected.
+«{0}» está en «{1}», que no está conectado.
+
+“{}” changed outside this window.
+«{}» cambió fuera de esta ventana.
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+No se pueden guardar archivos nuevos en «{}» sin el riesgo de reemplazar otro archivo.
+
+It couldn’t be written ({}).
+No se pudo escribir ({}).
+
+Untitled
+Sin título
+
+Untitled {}
+Sin título {}
+
+Saved in {}
+Guardado en {}
+
+Saved in {n} folders
+one: Guardado en {n} carpeta
+other: Guardado en {n} carpetas
+
+Save new documents in:
+Guardar documentos nuevos en:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+No se encuentra la carpeta «{0}». Los documentos nuevos irán a {1} hasta que esa carpeta vuelva a estar disponible.
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+Al elegir «Guardar todo», los documentos que nunca se han guardado van a esta carpeta, y el panel Guardar se abre en ella para los documentos nuevos.
