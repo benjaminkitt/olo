@@ -63,6 +63,7 @@ pub mod power;
 pub mod power_button;
 mod power_modes;
 pub mod private;
+pub mod raise_group;
 pub mod realtime;
 pub mod rescue;
 pub mod roster;

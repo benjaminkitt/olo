@@ -1557,7 +1557,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         olo_protocol::display_number(&self.output_infos(), output)
     }
 
-    fn park(&mut self, window: &WindowElement) {
+    pub(crate) fn park(&mut self, window: &WindowElement) {
         // (On its way somewhere: there, before where it is is kept.)
         self.glide_finish(window);
         if self.space.element_location(window).is_some() {
@@ -1815,11 +1815,13 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// leave the keyboard on its panel and the client behind it.
     pub(crate) fn restore_visible_tab(&mut self, window: &WindowElement) {
         self.overview_interrupted();
-        // On another of its display's workspaces: the display goes there.
+        // On another of its display's workspaces: the display goes there,
+        // the keyboard straight to it (below), not first to the front
+        // window there.
         if !self.shows(window)
             && let Some(o) = self.display_of(window)
         {
-            self.switch_workspace_on(&o, self.workspace_of(window));
+            self.switch_workspace_quietly(&o, self.workspace_of(window));
         }
         if self.parked.0.borrow().contains(window) {
             self.unpark(window);
@@ -1899,8 +1901,8 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     pub fn focus_topmost(&mut self) {
         // (Not picture in picture, over everything but never handed the
-        // keyboard.)
-        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get()).cloned();
+        // keyboard, nor a later window of an act not raised yet.)
+        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.held(w)).cloned();
         match front {
             Some(front) => self.focus_window(&front),
             None => {
@@ -1914,9 +1916,10 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Focuses the live mapped window owning `parent` when a child dialog or
     /// sheet closes (`SHEET-FOCUS`, 1a0564), falling back to [`Self::focus_topmost`]
-    /// if the parent is absent, parked, or no longer live.
+    /// if the parent is absent, parked, no longer live, or a later window
+    /// of an act not raised yet (raise_group.rs).
     pub fn focus_parent_or_topmost(&mut self, parent: Option<&crate::focus::WlSurface>) {
-        let owner = parent.and_then(|parent| self.space.elements().find(|w| crate::shell::live(w) && !w.meta().pip.get() && w.wl_surface().as_deref() == Some(parent)).cloned());
+        let owner = parent.and_then(|parent| self.space.elements().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.held(w) && w.wl_surface().as_deref() == Some(parent)).cloned());
         if let Some(owner) = owner {
             self.focus_window(&owner);
             return;
@@ -2526,6 +2529,16 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Show workspace `index` on `output`: its windows there go, that
     /// workspace's come; the other displays stay as they are.
     pub fn switch_workspace_on(&mut self, output: &Output, index: u32) {
+        self.switch_workspace_then(output, index, true);
+    }
+
+    /// As `switch_workspace_on`, for a window there about to take the
+    /// keyboard: it isn't handed to the front window there on the way.
+    fn switch_workspace_quietly(&mut self, output: &Output, index: u32) {
+        self.switch_workspace_then(output, index, false);
+    }
+
+    fn switch_workspace_then(&mut self, output: &Output, index: u32, focus_front: bool) {
         // Rescue keeps to its own (rescue.rs).
         if self.rescue.is_some() {
             info!(workspace = index, "not in Olo Rescue");
@@ -2562,7 +2575,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         // The keyboard goes to the front window there (none if it has
         // none), not to another display's.
-        if had_focus {
+        if had_focus && focus_front {
             self.focus_topmost_on(output);
         }
         self.tell_workspaces();
@@ -2592,7 +2605,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     fn focus_topmost_on(&mut self, output: &Output) {
-        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && self.window_output(w).as_ref() == Some(output)).cloned();
+        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.held(w) && self.window_output(w).as_ref() == Some(output)).cloned();
         match front {
             Some(front) => self.focus_window(&front),
             None => {

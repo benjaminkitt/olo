@@ -347,11 +347,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// right-click on the tab did).
     pub fn send_to_back(&mut self, window: &WindowElement) {
         self.space.lower_element(window);
-        // Focus follows the new front-most window.
-        let front = self.space.elements().next_back().cloned();
-        if let Some(front) = front
-            && &front != window
-        {
+        // Focus follows the new front-most window, as `focus_topmost`
+        // chooses it: never picture in picture, nor a later window of an
+        // act not raised yet (raise_group.rs). With none, it stays.
+        let front = self.space.elements().rev().find(|w| *w != window && crate::shell::live(w) && !w.meta().pip.get() && !self.held(w)).cloned();
+        if let Some(front) = front {
             self.focus_window(&front);
         }
     }

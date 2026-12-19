@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="olo_raise_group_v1">
+  <copyright>
+    Copyright (c) 2026 the authors of Olo. MIT License (the LICENSE file
+    at the root of Olo's repository).
+  </copyright>
+
+  <description summary="raising several windows as one act">
+    Olo's own protocol. Tracker, asked to show files in several folders,
+    brings up a window for each folder: the first folder's in front with
+    the keyboard, and each other folder's directly under the one before
+    it. Some of those windows are already open and some are being made as
+    the request goes, and their surfaces reach app_server in whatever
+    order the program makes them. A client names the windows of such an
+    act in a group, each at its place, and app_server raises them
+    together once the client says they are all there, in the order of
+    their places, whatever order they were named in.
+
+    A client that doesn't bind the global opens and activates its windows
+    one by one, as it would without the protocol.
+
+    The global is offered only to Olo's own programs (as app_server
+    knows them by their executable) connected straight to app_server:
+    never to a client that comes through olo-wlproxy, nor to one with a
+    security context.
+  </description>
+
+  <interface name="olo_raise_group_manager_v1" version="1">
+    <description summary="makes groups of windows to raise together">
+      Makes the groups the client raises its windows with.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Groups made with it stay as they are.
+      </description>
+    </request>
+
+    <request name="get_raise_group">
+      <description summary="a new group">
+        A new, empty group. `order` is its place among the client's
+        groups in the order the program asked for them: a group the
+        program asked for later has a larger order, whenever this
+        request comes. Once a group of the client has been raised, a
+        group whose order is no higher is superseded (see done) from
+        the start.
+
+        A client has at most 64 unfinished groups: groups waiting for
+        done, and groups done whose act waits for its windows to draw.
+        A group made past them does nothing. A group stops counting once
+        its act is raised or superseded, or every window of it is gone.
+      </description>
+      <arg name="id" type="new_id" interface="olo_raise_group_v1"/>
+      <arg name="order" type="uint" summary="later groups have larger orders"/>
+    </request>
+  </interface>
+
+  <interface name="olo_raise_group_v1" version="1">
+    <description summary="windows to raise together">
+      The windows of one act, each at its place: place 0 is the front
+      window, and each other window goes under the window at the place
+      before it. The group is raised once, after done (see done).
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the group">
+        A group destroyed before done is forgotten: its windows stay
+        where they are.
+      </description>
+    </request>
+
+    <request name="add">
+      <description summary="one window of the group">
+        The window of `surface` at `place`. The surface may already be an
+        xdg_toplevel's, or it may be one the client is about to make
+        into one: added before get_xdg_surface, it is a window being
+        made. Unless it is at place 0, such a window opens without the
+        keyboard, directly under the window that has the keyboard, or in
+        front when no window has it.
+
+        A window at any place but 0 takes no keyboard from app_server
+        until the act is raised: not when it is put back where it was
+        when it first draws (it stays behind the window that has the
+        keyboard), nor when the window over it goes.
+
+        A surface added again keeps its last place. A surface that is
+        destroyed, or given another role than xdg_toplevel, is left out
+        of the group, and so is one added at place 256 or later.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="place" type="uint" summary="its place: 0 is the front"/>
+    </request>
+
+    <request name="done">
+      <description summary="every window is named">
+        Every window of the group has been added, and each window being
+        made has been given its xdg_toplevel. A window being made is
+        placed when it first draws (put back where it was, or on its
+        app's workspace), so app_server raises the act once each of its
+        windows has drawn or been destroyed. It raises them in one act,
+        in the order of their places: the window at the lowest place
+        comes to the front with the keyboard, as an activation from this
+        program would bring it, its display going to its workspace, and
+        each other window goes directly under the one before it, without
+        the keyboard. A minimized window is shown again. Each window
+        keeps its place and size on the screen. A window after the first
+        that is on a workspace its display isn't showing stays there, and
+        the window after it goes under the last window raised. A surface
+        that has no xdg_toplevel yet is left out, and so is a picture in
+        picture window.
+
+        When the act is raised, every group of the client with a lower
+        order that has not been raised yet, done or not, is superseded.
+        A superseded group raises nothing, now or later, and its done
+        does nothing. Its windows stay where they are: one being made,
+        whenever it is added, opens without the keyboard, under the
+        window that has it, and takes none when it first draws. An act
+        with no window to raise (all of them gone, or picture in
+        picture) supersedes nothing.
+
+        The group is spent: its later requests do nothing.
+      </description>
+    </request>
+  </interface>
+</protocol>

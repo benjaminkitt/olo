@@ -3,6 +3,7 @@ mod clipboard;
 mod close_group;
 mod cursor;
 mod display;
+mod raise_group;
 mod serial;
 mod sight;
 mod window;

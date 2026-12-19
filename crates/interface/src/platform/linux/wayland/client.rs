@@ -15,7 +15,7 @@ use calloop::{
 };
 use calloop_wayland_source::WaylandSource;
 use filedescriptor::Pipe;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use wayland_backend::client::ObjectId;
 use wayland_backend::protocol::WEnum;
@@ -133,6 +133,9 @@ pub struct Globals {
     /// of it: its events are the whole of it.
     #[allow(dead_code)]
     pub close_group: Option<super::close_group::OloCloseGroupManagerV1>,
+    /// Olo: windows raised as one act (olo-raise-group-v1,
+    /// `crate::RaiseGroup`); only app_server's direct socket has it.
+    pub raise_group: Option<super::raise_group::OloRaiseGroupManagerV1>,
     pub executor: ForegroundExecutor,
 }
 
@@ -166,6 +169,7 @@ impl Globals {
             linux_dmabuf: globals.bind(&qh, 3..=3, ()).ok(),
             sight: globals.bind(&qh, 1..=1, ()).ok(),
             close_group: globals.bind(&qh, 1..=1, ()).ok(),
+            raise_group: globals.bind(&qh, 1..=1, ()).ok(),
             registry: Rc::new(globals),
             executor,
             qh,
@@ -396,6 +400,9 @@ pub(crate) struct WaylandClientState {
     /// Olo: the windows of a Close All heard so far, until its `close`
     /// (olo-close-group-v1).
     close_group: Vec<WindowId>,
+    /// Olo: the groups of windows being raised as one act, by the app's
+    /// number for each (`crate::RaiseGroup`), until each is done.
+    raise_groups: FxHashMap<u64, RaiseGroupMade>,
     // Output to scale mapping
     outputs: FxHashMap<ObjectId, Output>,
     /// Olo: the outputs themselves, for a layer surface to sit on one.
@@ -568,6 +575,94 @@ pub(crate) enum PendingActivation {
 /// window to the kit.
 #[derive(Clone)]
 pub struct WaylandClientStatePtr(Weak<RefCell<WaylandClientState>>);
+
+/// Olo: a window's place in a group raised as one act, settled as
+/// `open_window` returns: once its toplevel is made (the group's `done`
+/// must come after it), or once its making has failed.
+struct SettleOnReturn<'a>(&'a RefCell<WaylandClientState>, Option<crate::raise::RaiseAt>);
+
+impl Drop for SettleOnReturn<'_> {
+    fn drop(&mut self) {
+        if let Some(at) = self.1 {
+            let mut state = self.0.borrow_mut();
+            state.raise_group_settled(at);
+            let _ = state.connection.flush();
+        }
+    }
+}
+
+/// Olo: a group of windows being raised as one act (olo-raise-group-v1),
+/// until it is done.
+struct RaiseGroupMade {
+    group: super::raise_group::OloRaiseGroupV1,
+    /// The places taken by a window or given up.
+    settled: FxHashSet<u32>,
+    /// How many places it has, once the app has said.
+    count: Option<u32>,
+}
+
+impl WaylandClientState {
+    /// Olo: the group the app's `group` stands for, made at its first
+    /// window, told its order among the app's groups (the order they were
+    /// made in, whatever order they reach app_server); none without
+    /// app_server's protocol.
+    fn raise_group(&mut self, group: u64) -> Option<&mut RaiseGroupMade> {
+        let manager = self.globals.raise_group.clone()?;
+        let qh = self.globals.qh.clone();
+        let order = crate::raise::RaiseAt { group, place: 0 }.order();
+        Some(self.raise_groups.entry(group).or_insert_with(|| RaiseGroupMade { group: manager.get_raise_group(order, &qh, ()), settled: FxHashSet::default(), count: None }))
+    }
+
+    /// Olo: what the group of place `at` kept before any of its places
+    /// reached here: its places given up, and its count.
+    pub(crate) fn raise_group_told(&mut self, at: crate::raise::RaiseAt, told: crate::raise::Told) {
+        for place in told.skipped {
+            self.raise_group_settled(crate::raise::RaiseAt { group: at.group, place });
+        }
+        if let Some(count) = told.count {
+            self.raise_group_count(at.group, count);
+        }
+    }
+
+    /// Olo: place `at` taken by an open window, its surface added now.
+    /// False without the protocol: then nothing raises it together.
+    pub(super) fn raise_group_add(&mut self, at: crate::raise::RaiseAt, surface: &wl_surface::WlSurface) -> bool {
+        let Some(made) = self.raise_group(at.group) else { return false };
+        made.group.add(surface, at.place);
+        self.raise_group_settled(at);
+        true
+    }
+
+    /// Olo: place `at` settled: its window added (made, or open), or the
+    /// place given up (its window closed, failed to open or isn't shown,
+    /// or the place was dropped). Each place is settled once
+    /// (`RaisePlace::take`).
+    pub(crate) fn raise_group_settled(&mut self, at: crate::raise::RaiseAt) {
+        if let Some(made) = self.raise_group(at.group) {
+            made.settled.insert(at.place);
+            self.raise_group_settle(at.group);
+        }
+    }
+
+    /// Olo: the group has `count` places.
+    pub(crate) fn raise_group_count(&mut self, group: u64, count: u32) {
+        if let Some(made) = self.raise_group(group) {
+            made.count = Some(count);
+            self.raise_group_settle(group);
+        }
+    }
+
+    /// Olo: a group whose every place is taken or given up is done (each
+    /// new window's toplevel made by then: settled after it is) and let
+    /// go.
+    fn raise_group_settle(&mut self, group: u64) {
+        let done = self.raise_groups.get(&group).is_some_and(|m| m.count.is_some_and(|c| m.settled.len() >= c as usize));
+        if done && let Some(made) = self.raise_groups.remove(&group) {
+            made.group.done();
+            made.group.destroy();
+        }
+    }
+}
 
 impl WaylandClientStatePtr {
     /// Olo: the popups open over `parent` (a menu's submenus) taken down
@@ -1100,6 +1195,7 @@ impl WaylandClient {
             xdg_outputs,
             windows: FxHashMap::default(),
             close_group: Vec::new(),
+            raise_groups: FxHashMap::default(),
             common,
             keyboard_layout: LinuxKeyboardLayout::new(UNKNOWN_KEYBOARD_LAYOUT_NAME),
             keymap_state: None,
@@ -1165,6 +1261,22 @@ impl WaylandClient {
 }
 
 impl WaylandClient {
+    /// Olo: a place of a group raised as one act given up (`crate::RaiseGroup`).
+    pub(crate) fn raise_group_skip(&self, at: crate::raise::RaiseAt) {
+        self.0.borrow_mut().raise_group_settled(at);
+    }
+
+    /// Olo: a group raised as one act has `count` places.
+    pub(crate) fn raise_group_count(&self, group: u64, count: u32) {
+        self.0.borrow_mut().raise_group_count(group, count);
+    }
+
+    /// Olo: what a group kept before its first place reached the display
+    /// thread.
+    pub(crate) fn raise_group_told(&self, at: crate::raise::RaiseAt, told: crate::raise::Told) {
+        self.0.borrow_mut().raise_group_told(at, told);
+    }
+
     /// What other threads ask of the display thread is run as it comes
     /// (`crate::display`).
     pub(crate) fn take_commands<T: 'static>(&self, commands: calloop::channel::Channel<T>, mut run: impl FnMut(T) + 'static) {
@@ -1206,7 +1318,15 @@ impl LinuxClient for WaylandClient {
         sources_rx
     }
 
-    fn open_window(&self, handle: WindowId, params: WindowParams) -> anyhow::Result<Box<dyn PlatformWindow>> {
+    fn open_window(&self, handle: WindowId, mut params: WindowParams) -> anyhow::Result<Box<dyn PlatformWindow>> {
+        // Olo: its place in a group raised as one act, taken now and settled
+        // once, as this returns, whether the window opened or not (`state`,
+        // borrowed below, is let go first).
+        let raise_at = params.raise_group.take().and_then(|place| place.take()).map(|(at, told)| {
+            self.0.borrow_mut().raise_group_told(at, told);
+            at
+        });
+        let _settle = SettleOnReturn(&self.0, raise_at);
         // Olo: a menu opens only over the menus along its own chain.
         if let crate::WindowKind::Popup { parent, .. } = params.kind {
             let over = self.0.borrow().windows.values().find(|w| w.handle() == parent).and_then(|w| w.xdg_surface());
@@ -1287,13 +1407,17 @@ impl LinuxClient for WaylandClient {
                 None => BladeContext::new()?,
             });
         }
-        let gpu_context = state.gpu_context.as_ref().expect("made above");
         // Olo: a window nothing shows, drawn into a picture (no surface:
-        // the compositor never hears of it).
+        // the compositor never hears of it, nor raises it).
         if let crate::WindowKind::Offscreen { .. } = params.kind {
+            let gpu_context = state.gpu_context.as_ref().expect("made above");
             return Ok(Box::new(crate::platform::linux::HeadlessWindow::offscreen(params, gpu_context)));
         }
-        let (window, surface_id) = WaylandWindow::new(
+        // Olo: its place in a group raised as one act, added as its
+        // surface is made, before its xdg_surface (raise_group.rs).
+        let raise = raise_at.and_then(|at| state.raise_group(at.group).map(|made| (made.group.clone(), at.place)));
+        let gpu_context = state.gpu_context.as_ref().expect("made above");
+        let made = WaylandWindow::new(
             handle,
             state.globals.clone(),
             gpu_context,
@@ -1307,7 +1431,9 @@ impl LinuxClient for WaylandClient {
             layer_output,
             session_lock,
             opens_on,
-        )?;
+            raise,
+        );
+        let (window, surface_id) = made?;
         state.windows.insert(surface_id, window.0.clone());
         // Olo: ScaleProbe::answer() and Mesa's Vulkan swapchain setup run
         // roundtrips on separate Wayland queues, moving any early
@@ -1539,6 +1665,8 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
 }
 
 delegate_noop!(WaylandClientStatePtr: ignore xdg_activation_v1::XdgActivationV1);
+delegate_noop!(WaylandClientStatePtr: ignore super::raise_group::OloRaiseGroupManagerV1);
+delegate_noop!(WaylandClientStatePtr: ignore super::raise_group::OloRaiseGroupV1);
 delegate_noop!(WaylandClientStatePtr: ignore zwp_pointer_gestures_v1::ZwpPointerGesturesV1);
 
 /// Olo: a pinch, to the window the pointer is on ([`crate::PinchEvent`]).

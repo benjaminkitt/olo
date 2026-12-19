@@ -578,6 +578,58 @@ pub enum ImeInput {
     ReplaceSurrounding { before: usize, after: usize, text: String, context: std::sync::Weak<crate::ImeSurrounding> },
 }
 
+/// Olo: the protocol objects of a window being made, destroyed if its
+/// making fails, in the order `Drop for WaylandWindow` destroys them.
+#[derive(Default)]
+struct Unmade {
+    surface: Option<wl_surface::WlSurface>,
+    lock_surface: Option<ext_session_lock_surface_v1::ExtSessionLockSurfaceV1>,
+    layer: Option<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1>,
+    xdg_surface: Option<xdg_surface::XdgSurface>,
+    toplevel: Option<xdg_toplevel::XdgToplevel>,
+    popup: Option<xdg_popup::XdgPopup>,
+    dialog: Option<wayland_protocols::xdg::dialog::v1::client::xdg_dialog_v1::XdgDialogV1>,
+    imported: Option<wayland_protocols::xdg::foreign::zv2::client::zxdg_imported_v2::ZxdgImportedV2>,
+    decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
+    viewport: Option<wp_viewport::WpViewport>,
+}
+
+impl Unmade {
+    fn destroy(self) {
+        log::warn!("a window couldn't be made: its surface is destroyed");
+        if let Some(decoration) = self.decoration {
+            decoration.destroy();
+        }
+        if let Some(dialog) = self.dialog {
+            dialog.destroy();
+        }
+        if let Some(imported) = self.imported {
+            imported.destroy();
+        }
+        if let Some(toplevel) = self.toplevel {
+            toplevel.destroy();
+        }
+        if let Some(popup) = self.popup {
+            popup.destroy();
+        }
+        if let Some(viewport) = self.viewport {
+            viewport.destroy();
+        }
+        if let Some(xdg_surface) = self.xdg_surface {
+            xdg_surface.destroy();
+        }
+        if let Some(layer) = self.layer {
+            layer.destroy();
+        }
+        if let Some(lock_surface) = self.lock_surface {
+            lock_surface.destroy();
+        }
+        if let Some(surface) = self.surface {
+            surface.destroy();
+        }
+    }
+}
+
 impl Drop for WaylandWindow {
     fn drop(&mut self) {
         self.0.frames.closed.set(true);
@@ -697,14 +749,52 @@ impl WaylandWindow {
         popup_parent: Option<(PopupParent, u32)>,
         layer_output: Option<wl_output::WlOutput>,
         session_lock: Option<(ext_session_lock_v1::ExtSessionLockV1, wl_output::WlOutput)>,
+        opens_on: (Option<f32>, Vec<(ObjectId, Output)>),
+        raise: Option<(super::raise_group::OloRaiseGroupV1, u32)>,
+    ) -> anyhow::Result<(Self, ObjectId)> {
+        // Olo: a window whose making fails (its renderer, its layer) leaves
+        // nothing behind at the compositor: no surface nothing draws, and
+        // none a group raised as one act waits for.
+        let mut unmade = Unmade::default();
+        let made = Self::make(handle, globals, gpu_context, client, params, appearance, parent, loop_handle, signal, popup_parent, layer_output, session_lock, opens_on, raise, &mut unmade);
+        if made.is_err() {
+            unmade.destroy();
+        }
+        made
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make(
+        handle: WindowId,
+        globals: Globals,
+        gpu_context: &BladeContext,
+        client: WaylandClientStatePtr,
+        params: WindowParams,
+        appearance: WindowAppearance,
+        parent: Option<XdgToplevel>,
+        loop_handle: LoopHandle<'static, WaylandClientStatePtr>,
+        signal: calloop::LoopSignal,
+        popup_parent: Option<(PopupParent, u32)>,
+        layer_output: Option<wl_output::WlOutput>,
+        session_lock: Option<(ext_session_lock_v1::ExtSessionLockV1, wl_output::WlOutput)>,
         (scale, displays): (Option<f32>, Vec<(ObjectId, Output)>),
+        raise: Option<(super::raise_group::OloRaiseGroupV1, u32)>,
+        unmade: &mut Unmade,
     ) -> anyhow::Result<(Self, ObjectId)> {
         let surface = globals.compositor.create_surface(&globals.qh, ());
+        unmade.surface = Some(surface.clone());
+        // Olo: a window of a group raised as one act, added before it is
+        // given a role: unless it is the first, it opens behind, without
+        // the keyboard (raise_group.rs).
+        if let Some((group, place)) = raise {
+            group.add(&surface, place);
+        }
         // Olo: a lock surface covers its output while the session is
         // locked; the compositor sizes it.
         if let Some((lock, output)) = session_lock {
             let lock_surface = lock.get_lock_surface(&surface, &output, &globals.qh, surface.id());
-            let made = Self::finish(handle, globals, gpu_context, client, params, appearance, loop_handle, signal, surface, None, None, None, None, (scale, displays))?;
+            unmade.lock_surface = Some(lock_surface.clone());
+            let made = Self::finish(handle, globals, gpu_context, client, params, appearance, loop_handle, signal, surface, None, None, None, None, (scale, displays), unmade)?;
             let mut state = made.0.0.state.borrow_mut();
             state.lock_surface = Some(lock_surface);
             state.lock_output = Some(output.id());
@@ -729,11 +819,13 @@ impl WaylandWindow {
                 &globals.qh,
                 surface.id(),
             );
+            unmade.layer = Some(layer.clone());
             place_layer(&layer, &options, params.bounds.size);
             layer.set_keyboard_interactivity(layer_keyboard(&layer, options.keyboard));
-            return Self::finish(handle, globals, gpu_context, client, params, appearance, loop_handle, signal, surface, None, Some(layer), None, None, (scale, displays));
+            return Self::finish(handle, globals, gpu_context, client, params, appearance, loop_handle, signal, surface, None, Some(layer), None, None, (scale, displays), unmade);
         }
         let xdg_surface = globals.wm_base.get_xdg_surface(&surface, &globals.qh, surface.id());
+        unmade.xdg_surface = Some(xdg_surface.clone());
         let mut dialog_object = None;
         let mut imported = None;
         let popup_of = match &popup_parent {
@@ -816,9 +908,10 @@ impl WaylandWindow {
             }
         };
 
+        (unmade.toplevel, unmade.popup, unmade.dialog, unmade.imported) = (toplevel.clone(), popup.clone(), dialog_object.clone(), imported.clone());
         let grabbing = popup.is_some() && matches!(params.kind, WindowKind::Popup { .. });
         let popup_kind = popup.is_some().then_some(params.kind);
-        let made = Self::finish(handle, globals, gpu_context, client, params, appearance, loop_handle, signal, surface, Some(xdg_surface), None, toplevel, popup, (scale, displays))?;
+        let made = Self::finish(handle, globals, gpu_context, client, params, appearance, loop_handle, signal, surface, Some(xdg_surface), None, toplevel, popup, (scale, displays), unmade)?;
         let mut state = made.0.0.state.borrow_mut();
         state.dialog = dialog_object;
         state.imported = imported;
@@ -847,6 +940,7 @@ impl WaylandWindow {
         toplevel: Option<xdg_toplevel::XdgToplevel>,
         popup: Option<xdg_popup::XdgPopup>,
         (scale, displays): (Option<f32>, Vec<(ObjectId, Output)>),
+        unmade: &mut Unmade,
     ) -> anyhow::Result<(Self, ObjectId)> {
         let lock_surface = params.kind == WindowKind::SessionLock;
         // Olo: the scale it's drawn at (a popup's, its window's), asked
@@ -863,6 +957,7 @@ impl WaylandWindow {
             toplevel.as_ref().and_then(|toplevel| globals.decoration_manager.as_ref().map(|decoration_manager| decoration_manager.get_toplevel_decoration(toplevel, &globals.qh, surface.id())));
 
         let viewport = globals.viewporter.as_ref().map(|viewporter| viewporter.get_viewport(&surface, &globals.qh, ()));
+        (unmade.decoration, unmade.viewport) = (decoration.clone(), viewport.clone());
 
         // Kick things off, before the GPU work of the renderer, so the
         // compositor's first configure is on its way meanwhile (a lock
@@ -2206,6 +2301,18 @@ impl PlatformWindow for WaylandWindow {
                 self.activate();
             }
         }
+    }
+
+    fn raise_with(&self, at: crate::raise::RaiseAt) -> bool {
+        let state = self.borrow();
+        let (client, surface, toplevel) = (state.client.get_client(), state.surface.clone(), state.toplevel.is_some());
+        drop(state);
+        // (Only a toplevel is raised: never a menu or a layer surface.)
+        let added = toplevel && client.borrow_mut().raise_group_add(at, &surface);
+        if !added {
+            self.activate();
+        }
+        added
     }
 
     fn set_title(&mut self, title: &str) {

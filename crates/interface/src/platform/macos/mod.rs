@@ -402,6 +402,15 @@ impl MacClient {
             }
         });
     }
+
+    /// A group raised as one act is Olo's app_server's (olo-raise-group-v1):
+    /// on macOS a window added to one is activated by itself
+    /// (`PlatformWindow::raise_with`), and there is nothing to settle.
+    pub(crate) fn raise_group_skip(&self, _at: crate::raise::RaiseAt) {}
+
+    pub(crate) fn raise_group_count(&self, _group: u64, _count: u32) {}
+
+    pub(crate) fn raise_group_told(&self, _at: crate::raise::RaiseAt, _told: crate::raise::Told) {}
 }
 
 impl LinuxClient for MacClient {

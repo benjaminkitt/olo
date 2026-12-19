@@ -32,6 +32,8 @@ mod outline;
 mod painter;
 mod path_builder;
 mod platform;
+mod raise;
+pub use raise::{RaiseGroup, RaisePlace};
 mod scene;
 #[cfg(test)]
 mod scene_bench;

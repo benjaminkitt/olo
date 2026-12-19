@@ -126,6 +126,29 @@ impl OnDisplay {
         self.stages.get(&id).cloned()
     }
 
+    /// A place of a group raised as one act that no window will take
+    /// (its window closed, or failed to open, or its place was dropped).
+    pub(crate) fn raise_group_skip(&self, at: crate::raise::RaiseAt) {
+        if let Some(c) = self.client.wayland() {
+            c.raise_group_skip(at);
+        }
+    }
+
+    /// How many places the group has: every window is named.
+    pub(crate) fn raise_group_count(&self, group: u64, count: u32) {
+        if let Some(c) = self.client.wayland() {
+            c.raise_group_count(group, count);
+        }
+    }
+
+    /// What the group of place `at` kept before any of its places
+    /// reached the display thread (`RaisePlace::take`).
+    pub(crate) fn raise_group_told(&self, at: crate::raise::RaiseAt, told: crate::raise::Told) {
+        if let Some(c) = self.client.wayland() {
+            c.raise_group_told(at, told);
+        }
+    }
+
     /// Every window goes (the program is quitting).
     pub(crate) fn close_all(&mut self) {
         self.stages.clear();

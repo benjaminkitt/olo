@@ -803,7 +803,13 @@ impl<B: Backend + 'static> AnvilState<B> {
         // that is now, at its size, not where it was saved.
         let in_tile = self.in_auto_tile(&window);
         let at = self.space.element_location(&window).filter(|_| in_tile).unwrap_or_else(|| self.saved_location(&p));
-        self.space.map_element(window.clone(), at, p.focused);
+        // A later window of an act not raised yet, or a window of a group
+        // superseded: the act gives the keyboard (raise_group.rs), and
+        // this window takes none, nor is made the active one, nor kept as
+        // one coming back with the keyboard.
+        let quiet = self.quiet(&window);
+        let focused = p.focused && !quiet;
+        self.space.map_element(window.clone(), at, focused);
         info!(window = window.id(), app_id = window.app_id(), slot = p.slot, key = ?p.key, tab_order = p.tab_order, x = at.x, y = at.y, display = ?p.screen_key.as_ref().or(p.screen.as_ref().map(|s| &s.0)), "put back where it was");
         if p.bundle.is_some() {
             self.bundles.claim(window.id(), &window.app_id(), restore_key(&window).as_deref(), &p);
@@ -878,7 +884,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if let Some(left) = p.left.as_ref().filter(|_| p.away.is_some()) {
             Self::restore_trip(&window, left);
         }
-        meta.restored_focus.set(p.focused.then(std::time::Instant::now));
+        meta.restored_focus.set(focused.then(std::time::Instant::now));
         // Its app came back on its own (the same process on a new
         // connection: it lost its GPU, or only it was upgraded) while the
         // other windows stayed.
@@ -886,8 +892,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         let alone = p.id != 0 && p.pid > 0 && meta.owner.borrow().as_ref().is_some_and(|(pid, _)| *pid == p.pid);
         // It (or one opened after it, not shown yet) still has the
         // keyboard it took as it opened: not given since to one put back
-        // focused.
-        let took = self.focused_window().is_some_and(|f| f == window || !f.meta().placed.get());
+        // focused. (A quiet window took none.)
+        let took = !quiet && self.focused_window().is_some_and(|f| f == window || !f.meta().placed.get());
         if p.minimized {
             // Minimized, on its own workspace (showing or not).
             self.minimize(&window);
@@ -896,6 +902,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
         } else if p.workspace != self.workspace_of(&window) {
             self.move_to_workspace(&window, p.workspace);
+        } else if quiet {
+            // (Above.)
         } else if let Some(child) = self.modal_child_focused(&window) {
             // An alert it opened as its app started, shown before it, has
             // the keyboard: it keeps it, over it.
@@ -909,14 +917,19 @@ impl<B: Backend + 'static> AnvilState<B> {
             // back after a restart, the one that had focus keeps it. (Not
             // later: a dialog opened again a minute on must come up in
             // front, not under that window.)
-            let coming_back = |w: &&WindowElement| w.meta().restored_focus.get().is_some_and(|t| t.elapsed() < KEEP);
+            // (Not a later window of an act not raised yet: the act gives
+            // the keyboard, raise_group.rs.)
+            let coming_back = |w: &&WindowElement| !self.held(w) && w.meta().restored_focus.get().is_some_and(|t| t.elapsed() < KEEP);
             let front = self.space.elements().rev().find(coming_back).cloned().unwrap_or_else(|| window.clone());
             self.focus_window(&front);
         }
         // It took the keyboard as it opened, as new windows do, and became
         // the active window (and putting it away may have handed them on):
-        // back to what had them.
-        if alone && !p.focused && took {
+        // back to what had them. Not to a later window of an act not
+        // raised yet, which the act gives them (raise_group.rs): it keeps
+        // them till then.
+        let to_held = before.as_ref().and_then(|b| b.wl_surface()).is_some_and(|s| self.raise_groups.held(&s)) || active.as_ref().is_some_and(|w| self.held(w));
+        if alone && !p.focused && took && !to_held {
             if let Some(keyboard) = self.seat.get_keyboard()
                 && let Some(before) = before.filter(smithay::utils::IsAlive::alive)
                 && keyboard.current_focus().as_ref() != Some(&before)
@@ -940,6 +953,15 @@ impl<B: Backend + 'static> AnvilState<B> {
             && self.space.element_location(&window).is_some()
         {
             self.restack_alone(&window, under, over);
+        }
+        // A quiet window stays behind the window with the keyboard, as it
+        // opened: mapping it here put it on top, and its act, or none if
+        // its group was superseded, places it from there (raise_group.rs).
+        if quiet
+            && let Some(front) = self.focused_window().or_else(|| self.focused_bundle()).filter(|f| *f != window)
+            && self.space.elements().position(|w| *w == window) > self.space.elements().position(|w| *w == front)
+        {
+            self.stack_under(&window, &front);
         }
         false
     }
@@ -1238,6 +1260,11 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         // Windows of a display unplugged, back on it if it's here again.
         self.windows_back_home();
+        // A window of an act that waited for its display is placed now:
+        // the act raised if it was the last (raise_group.rs). After the
+        // whole pass, with every window still waiting put back on the list.
+        self.raise_placed();
+        self.raise_due();
         // Moving windows can also move focus. Give the lock surface on
         // the surviving desktop the keyboard after all the moves.
         if self.lock.locked() {

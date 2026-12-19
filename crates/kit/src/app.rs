@@ -80,6 +80,9 @@ pub struct WindowOptions {
     /// taller than the screen has room for, where it scrolls: see
     /// [`Self::fits_content`].
     pub fit_content: bool,
+    /// Its place in a group of windows raised as one act
+    /// ([`Self::raised_with`]).
+    pub raise_group: Option<olo_interface::RaisePlace>,
 }
 
 impl WindowOptions {
@@ -103,6 +106,7 @@ impl WindowOptions {
             keep_size: None,
             content_height: None,
             fit_content: false,
+            raise_group: None,
         }
     }
 
@@ -230,6 +234,27 @@ impl WindowOptions {
         self.foreign_parent = Some(handle.strip_prefix("wayland:").map(str::to_owned).unwrap_or(handle)).filter(|h| !h.is_empty());
         self
     }
+
+    /// Opens at the next place of `group`, a group of windows raised as
+    /// one act once each of them is there: the first in front with the
+    /// keyboard, each other directly under the one before it (Tracker
+    /// showing files in several folders). At any place but the first it
+    /// opens behind, without the keyboard, so the keyboard never passes
+    /// through it. An open window takes its place with
+    /// [`RaiseGroup::add`](crate::RaiseGroup::add). A group has at most
+    /// 256 places, and a program at most 64 groups unfinished at once
+    /// (not done yet, or done and waiting for their windows to draw): a
+    /// window named past them opens as it would without the group. Once
+    /// a later group of the program is raised, an earlier one not raised
+    /// yet raises nothing, and its windows open behind. Its place is
+    /// given up if these options are dropped unopened, or named again
+    /// for another group; copies of them are one place, taken by the
+    /// first window opened with it. Options made before the program
+    /// runs keep their place till they are opened.
+    pub fn raised_with(mut self, group: &mut crate::RaiseGroup) -> Self {
+        self.raise_group = Some(group.place());
+        self
+    }
 }
 
 impl WindowOptions {
@@ -278,6 +303,7 @@ impl WindowOptions {
             fullscreen: self.fullscreen,
             resizable: !self.fixed,
             focus: self.layer.as_ref().is_none_or(|l| l.keyboard != olo_interface::LayerKeyboard::None),
+            raise_group: self.raise_group.clone(),
         }
     }
 }

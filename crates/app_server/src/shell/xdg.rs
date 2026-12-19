@@ -53,8 +53,11 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             *window.meta().owner.borrow_mut() = Some((pid, c.id()));
         }
         // New windows come up focused, as on BeOS (and active as they're
-        // put in their place). One that has them only for having just
-        // opened (not shown yet) passes on what it had.
+        // put in their place), but a later window of a raise group, or one
+        // of a group superseded, opens under the window that has the
+        // keyboard, without it (raise_group.rs). One that has them only
+        // for having just opened (not shown yet) passes on what it had.
+        let behind = self.raise_groups.quiet(surface.wl_surface());
         let before = match self.focused_window().filter(|w| !w.meta().placed.get()) {
             Some(new) => new.meta().focus_before.borrow().clone(),
             None => (self.seat.get_keyboard().and_then(|k| k.current_focus()), self.space.elements().find(|w| w.decoration().focused).cloned()),
@@ -62,7 +65,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         let opener = before.1.clone();
         *window.meta().focus_before.borrow_mut() = before;
         let near = self.new_window_near(client.as_ref().map(|c| c.id()));
-        place_new_window(&mut self.space, near, &window, true);
+        place_new_window(&mut self.space, near, &window, !behind);
         // Opened from one of its app's floating windows (Preferences ▸
         // Sound's Try It, from the Sound panel), it floats too, over it:
         // zoomed by Focus or tiled, it would be under the window it was
@@ -75,7 +78,17 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             tracing::info!(window = window.id(), opener = opener.id(), "opened from its app's floating window: it floats too");
             Self::restore_float_override(&window, Some(true));
         }
-        self.focus_window(&window);
+        if behind {
+            // (Under the stack of tabs whose panel has the keyboard, if one
+            // has it. When nothing has the keyboard, it opens in front,
+            // still without it.)
+            if let Some(focused) = self.focused_window().or_else(|| self.focused_bundle()).filter(|f| *f != window) {
+                self.stack_under(&window, &focused);
+            }
+            tracing::info!(window = window.id(), "a new window of a raise group: behind, without the keyboard");
+        } else {
+            self.focus_window(&window);
+        }
 
         compositor::add_post_commit_hook(surface.wl_surface(), |state: &mut Self, _, surface| {
             if state.clipboard_helper(surface) {
@@ -102,6 +115,10 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.screen_fill_surface_gone(surface.wl_surface());
+        // An act waiting for it is raised without it, once it has gone.
+        if self.raise_groups.any_due() {
+            self.handle.insert_idle(|state| state.raise_due());
+        }
         // A clipboard tool's window, done: the keyboard back where it was.
         if let Some(i) = self.clipboard_helpers.iter().position(|(w, _)| w.0.toplevel().is_some_and(|t| t == &surface)) {
             let (helper, before) = self.clipboard_helpers.remove(i);
@@ -1098,7 +1115,7 @@ fn popup_parent_origin(popup: &PopupSurface) -> Option<(WlSurface, Point<i32, Lo
 
 /// Whether the surface has a buffer (has been mapped with content), so its
 /// app id and title have been set.
-fn surface_initial_mapped(surface: &WlSurface) -> bool {
+pub(crate) fn surface_initial_mapped(surface: &WlSurface) -> bool {
     smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| s.buffer().is_some()).unwrap_or(false)
 }
 
@@ -1332,11 +1349,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // restore key. Check once its first content has been placed.
             self.check_window_names();
             self.recentre_children(surface);
+            // A window of a group superseded takes the keyboard as any
+            // other from now on; placing the last window of an act raises
+            // the act.
+            self.raise_placed();
+            self.raise_due();
         }
     }
 
     /// [`Self::place_on_content`]'s placing.
-    fn place_first_content(&mut self, surface: &WlSurface, window: &WindowElement) {
+    pub(crate) fn place_first_content(&mut self, surface: &WlSurface, window: &WindowElement) {
         if surface_initial_mapped(surface) && !self.place_pip(surface) && self.restore_placement(surface) {
             self.place_over_parent(surface);
             self.place_alert(surface);

@@ -110,6 +110,29 @@ pub struct ClientState {
     pub proxied: bool,
     pub(crate) connected: Connected,
     pub(crate) launched: OnceLock<DesktopChild>,
+    /// One of Olo's own programs (`is_olo_program`) connected straight to
+    /// app_server, as found when it connected: offered
+    /// olo_raise_group_v1 (raise_group.rs).
+    pub(crate) ours: std::sync::atomic::AtomicBool,
+    /// The order of the client's last raise group raised: one of an
+    /// order no higher is superseded (raise_group.rs).
+    pub(crate) raised: std::sync::Mutex<Option<u32>>,
+}
+
+/// Whether process `pid` is one of Olo's own programs: its executable
+/// named olo-… or tabula-….
+pub(crate) fn is_olo_program(pid: i32) -> bool {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|p| p.file_name()?.to_str().map(|n| n.starts_with("olo-") || n.starts_with("tabula-"))).unwrap_or(false)
+}
+
+/// A client accepted on app_server's direct socket: whether it is one of
+/// Olo's own programs is worked out now, once.
+fn accept_direct(dh: &mut DisplayHandle, stream: std::os::unix::net::UnixStream) -> std::io::Result<()> {
+    let state = Arc::new(ClientState::default());
+    let client = dh.insert_client(stream, state.clone())?;
+    let ours = client.get_credentials(dh).is_ok_and(|c| is_olo_program(c.pid));
+    state.ours.store(ours, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
 }
 
 /// The process behind a client: the program itself, also when it comes
@@ -402,6 +425,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// several of their windows as one request (`olo_close_group_v1`,
     /// close_group.rs).
     pub close_groups: crate::close_group::CloseGroups,
+    /// The groups of windows Olo's own programs have waiting to be raised
+    /// as one act (`olo_raise_group_v1`, raise_group.rs).
+    pub raise_groups: crate::raise_group::RaiseGroups,
     /// The workspace each display shows, by its `display_key` (so a
     /// display unplugged and back shows the one it did): every display
     /// has workspaces of its own. One not here shows its first.
@@ -863,10 +889,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// Whether `surface` belongs to one of Olo's own programs.
     fn is_our_program(&self, surface: &WlSurface) -> bool {
-        let Some(pid) = surface.client().and_then(|c| client_pid(&c, &self.display_handle)) else {
-            return false;
-        };
-        std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|p| p.file_name()?.to_str().map(|n| n.starts_with("olo-") || n.starts_with("tabula-"))).unwrap_or(false)
+        surface.client().and_then(|c| client_pid(&c, &self.display_handle)).is_some_and(is_olo_program)
     }
 }
 
@@ -1664,7 +1687,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     loop {
                         match listener.accept() {
                             Ok((stream, _)) => {
-                                if let Err(err) = data.display_handle.insert_client(stream, Arc::new(ClientState::default())) {
+                                if let Err(err) = accept_direct(&mut data.display_handle, stream) {
                                     warn!("Error adding wayland client: {}", err);
                                 }
                             }
@@ -1698,7 +1721,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     loop {
                         match listener.accept() {
                             Ok((stream, _)) => {
-                                if let Err(err) = data.display_handle.insert_client(stream, Arc::new(ClientState::default())) {
+                                if let Err(err) = accept_direct(&mut data.display_handle, stream) {
                                     warn!("Error adding wayland client: {}", err);
                                 }
                             }
@@ -1787,6 +1810,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         crate::surface_sight::init::<BackendData>(&dh);
         // Deskbar's Close All passed to Olo's own programs as one act.
         crate::close_group::init::<BackendData>(&dh);
+        // Several windows of one of Olo's own programs raised as one act
+        // (Tracker's reveal of files in several folders).
+        crate::raise_group::init::<BackendData>(&dh);
         let foreign_toplevel_list_state = ForeignToplevelListState::new::<Self>(&dh);
 
         // init input
@@ -1941,6 +1967,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             sight_changed: false,
             sight_watches: Default::default(),
             close_groups: Default::default(),
+            raise_groups: Default::default(),
             showing: HashMap::new(),
             zoom_timer: false,
             power_held: Default::default(),

@@ -1977,6 +1977,72 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   so Close All still closes during an upgrade. Agents send
   `{"type":"close_all","ids":[…]}` over app_server's socket as Deskbar
   does.
+* **Windows raised as one act** (`olo_kit::RaiseGroup`, from
+  `olo_interface`; Olo's own Wayland protocol `olo-raise-group-v1`, in
+  `crates/interface/protocols`): Tracker, asked to show files in several
+  folders, brings up a window for each folder. The first file's folder
+  must end in front with the keyboard every time, and each other folder
+  directly under the one before it. A `RaiseGroup` names those windows
+  by place. A window about to open takes the next place with
+  `WindowOptions::raised_with(&mut group)`, an open one with
+  `group.add(&handle)`, and dropping the group says every window is
+  named. Nothing waits: the app's looper calls these in a row. The
+  display thread adds each new window's surface to the group before its
+  xdg_surface is made, and an open window's surface when `add` reaches
+  it on the window's own looper, after the window's opening. Each place
+  is settled once: by the window that takes it, opened or not (its
+  surface destroyed if its making fails), or, given up, when the place
+  is dropped unused or its window closed or shows nothing. Once every
+  place is settled the display thread sends `done`. That comes after
+  each new window's toplevel on the same connection, so app_server sees
+  the whole act at once, whatever order the windows' loopers reached the
+  display thread in. app_server (raise_group.rs) opens a new window at
+  any place but the first without the keyboard, directly under the
+  window or stack of tabs that has it, or in front when none has it, and
+  gives it no keyboard of its own accord until the act is raised, so the
+  keyboard never passes through it. Put back where it was at its first
+  content, it stays behind the window with the keyboard. `done` comes
+  before the new windows draw, and each is placed at its first content
+  (put back where it was, or on its app's workspace), so app_server
+  raises the act once every window of it has been placed or has gone. It
+  restores the first window as an activation does: shown again, its tab
+  in front, its display on its workspace, with the keyboard. Each other
+  window goes directly under the one before it without the keyboard,
+  shown again from minimized or from a hidden stack of tabs, keeping its
+  place and size, and a stack of tabs keeps the first of the act shown
+  in it as its own. One of those others on a workspace its display isn't
+  showing stays there. Windows kept on top, alerts and a window's
+  children go back over them once all are in place, as when a window is
+  focused. A window of the act that was minimized, hidden or left on
+  another workspace before it drew is placed when it draws all the same
+  (it is put on screen for that and put away again where it belongs),
+  and one waiting for its display after a restart keeps the act waiting
+  till it is placed (`displays_changed` raises what is due). While the
+  act waits, nothing hands the keyboard to its later windows: not a
+  window closing over one (`focus_parent_or_topmost`, `focus_topmost`),
+  and not Send to Back. A program's later request wins: each group
+  carries its order (`get_raise_group(order)`, from the kit's group id),
+  and when an act is raised, every earlier group of the same client not
+  raised yet is superseded. Its windows stay where they are and take no
+  keyboard, one made later included, and a group that reaches app_server
+  after a later one was raised is superseded from the start. An act with
+  no window left to raise supersedes nothing. The kit keeps a group's
+  count and its dropped places until one of its places reaches the
+  display thread, so a group can be made and given out before `run`. The
+  global is offered only to Olo's own programs (an executable named
+  `olo-…` or `tabula-…`, `is_olo_program`) on app_server's direct
+  socket, and never to a client through olo-wlproxy or with a security
+  context. Outside programs normally come through olo-wlproxy; in a
+  session without it (`OLO_NO_WAYLAND_PROXY`, or after it fails) they
+  connect directly and still aren't offered it, so an act asks for
+  nothing more than activating a window does. A program without the
+  global, or one talking to an app_server from before it, opens each
+  window as usual, and each open window asks for an ordinary activation,
+  so not every one of them may come forward. A client may have 64
+  unfinished groups (waiting for `done`, or done and waiting for their
+  windows to draw; one past them does nothing), and a group 256 places.
+  When the person clicks into another window while an act waits, the act
+  still takes the keyboard when it is raised.
 * **Menus for the command palette** (`olo_kit::commands`, automatic):
   every kit app answers on `$XDG_RUNTIME_DIR/olo-menus-<pid>.sock`
   with the menu bar of its last active window, flattened

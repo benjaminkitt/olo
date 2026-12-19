@@ -314,6 +314,14 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn activate_with_token(&self, _token: &str) {
         self.activate()
     }
+    /// Olo: the window, open already, at its place in a group raised as
+    /// one act ([`crate::RaiseGroup::add`]): whether it is in the group
+    /// now. One that can't be (no compositor protocol for it, a window
+    /// nothing shows) asks for an ordinary activation instead.
+    fn raise_with(&self, _at: crate::raise::RaiseAt) -> bool {
+        self.activate();
+        false
+    }
     fn set_title(&mut self, title: &str);
     /// Olo: keeps the screen from dimming, locking or sleeping while the
     /// window shows (a playing video), until called with `false`.
@@ -1125,6 +1133,9 @@ pub(crate) struct WindowParams {
 
     pub window_min_size: Option<Size<Pixels>>,
     pub window_max_size: Option<Size<Pixels>>,
+
+    /// Olo: its place in a group raised as one act (`WindowSpec::raise_group`).
+    pub raise_group: Option<crate::RaisePlace>,
 }
 
 /// Represents the status of how a window should be opened.

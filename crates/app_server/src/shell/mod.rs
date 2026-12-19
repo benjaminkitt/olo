@@ -59,6 +59,7 @@ mod wm;
 pub use wm::live;
 mod xdg;
 pub use xdg::MenuBook;
+pub(crate) use xdg::surface_initial_mapped;
 
 pub(crate) use self::deco::fill;
 pub use self::element::*;
@@ -393,13 +394,24 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                         tracing::debug!(target: "olo::rounds", window = window.id(), geometry = ?self.space.element_geometry(&window), "drag window committed");
                     }
                 }
-            } else if &root == surface && let Some(window) = parked {
-                let (_, unmapped) = shown_transition(surface);
-                if unmapped && window.meta().fullscreen.replace(false) {
-                    if let Some(before) = window.meta().before_fullscreen.take() {
-                        window.meta().saved_location.set(before.loc);
+            } else if let Some(window) = parked {
+                // Its size follows its content while it is put away too: a
+                // window that first draws away is placed by it, and shows
+                // at it, with no other commit to come.
+                window.0.on_commit();
+                if &root == surface {
+                    let (_, unmapped) = shown_transition(surface);
+                    if unmapped && window.meta().fullscreen.replace(false) {
+                        if let Some(before) = window.meta().before_fullscreen.take() {
+                            window.meta().saved_location.set(before.loc);
+                        }
+                        self.clear_fullscreen_surface(surface, None);
                     }
-                    self.clear_fullscreen_surface(surface, None);
+                    // A window of an act put away before it was placed:
+                    // placed now that its content has come (raise_group.rs).
+                    if !window.meta().placed.get() && self.raise_groups.any_due() {
+                        self.raise_due();
+                    }
                 }
             }
         }

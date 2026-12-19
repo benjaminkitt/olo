@@ -547,6 +547,10 @@ pub struct WindowSpec {
     pub resizable: bool,
     /// It takes the keyboard as it opens.
     pub focus: bool,
+    /// Its place in a group of windows raised as one act
+    /// ([`crate::RaiseGroup`]): at any place but the first, it opens
+    /// behind, without the keyboard.
+    pub raise_group: Option<crate::RaisePlace>,
 }
 
 impl WindowSpec {
@@ -566,6 +570,7 @@ impl WindowSpec {
             fullscreen: false,
             resizable: true,
             focus: true,
+            raise_group: None,
         }
     }
 
@@ -598,6 +603,7 @@ impl WindowSpec {
             decorations: WindowDecorations::Server,
             window_min_size: self.min_size.map(to_size),
             window_max_size: self.max_size.map(to_size),
+            raise_group: self.raise_group.clone(),
         }
     }
 }

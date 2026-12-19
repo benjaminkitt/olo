@@ -1172,5 +1172,8 @@ mod roster_tests;
 #[path = "close_group_tests.rs"]
 mod close_group_tests;
 
+#[path = "raise_group_tests.rs"]
+mod raise_group_tests;
+
 #[path = "icon_tests.rs"]
 mod icon_tests;
