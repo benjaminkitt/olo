@@ -86,7 +86,9 @@ other work (`MAIL-M2`).
 1. **A new builder says `HELLO`.** Answer what it asks before the first item.
 2. **`ITEM CODE`:** size it to one commit you can review in one sitting
    (split a large `docs/TODO.md` entry first). Move it to "Working on
-   now" in `docs/TODO.md` and commit that file alone. Write
+   now" in `docs/TODO.md` and commit that file alone. Where it has a
+   Work board card, move the card to In flight and its GitHub issue to
+   `olo: in progress` (`.claude/skills/github-issues/`, section 8). Write
    `/var/tmp/olo-pair/items/CODE.md` from `item.md`; send it with
    `tools/dev/pair tell builder /var/tmp/olo-pair/items/CODE.md`.
 3. **`PLAN CODE` → `GO CODE`:** the builder reads the code, changing
@@ -192,7 +194,10 @@ worth is what you put into it:
      GIT_CONFIG_KEY_1='credential.helper' GIT_CONFIG_VALUE_1='!gh auth git-credential' tools/dev/push
    ```
    (the pre-push hook builds the release workspace: run it in the
-   background and hand over the next item meanwhile).
+   background and hand over the next item meanwhile). Where the item
+   has a GitHub issue, move it on: `olo: on main` and a comment naming
+   the commit once its `Fixes #N` has closed it, or a comment on the
+   stage that landed (`Ref #N`) while more stages are to come.
 2. **QA, right after the push (Armada workflow):** Send `LANDED: HASH`
    with what changed and what to try via `oa tell` to both `qa-opus` and
    `qa-neon` (`.claude/skills/olo-pair/qa.md`). Each checks out `HASH`,
@@ -230,7 +235,8 @@ worth is what you put into it:
      commit made between the push and its first step). The host's agents
      service is replaced only by `tools/dev/host-upgrade` after the
      timed note (`CLAUDE.md`, "Leave the host's agents alone too"). Read
-     its last line when it ends.
+     its last line when it ends. Once it is published, move every issue
+     the release ships to `olo: released` with a comment naming the tag.
 4. A release that fails, or a push the hook refuses: that is the
    builder's next item.
 

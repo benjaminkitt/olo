@@ -10847,6 +10847,16 @@ LFS with every entry, which is what used up the repository's LFS budget
 Small, focused commits with a descriptive message ending in the
 `Co-Authored-By` trailer the session uses.
 
+Each of the project's own items on its Work board has a public GitHub
+issue, kept current as the item moves from design to release. A card
+for an outside pull request keeps that pull request instead. A commit
+for one stage of an item with an issue says `Ref #N`, and the commit
+that finishes it says `Fixes #N`, which closes the issue when `main` is
+pushed. Only the project's lead lands commits on `main` in
+`benmyles/olo`. An outside contributor may merge to `main` in their own
+fork, and sends work back as a pull request (CLAUDE.md, "GitHub issues"
+and "Outside contributors' pull requests").
+
 ## Preferences (apps/preferences)
 
 One process, one small fixed-size window per panel, as BeOS had a

@@ -3,6 +3,10 @@
 From the lead. <A paragraph of context, if it helps: how this follows
 the last items, what QA saw, what was tried before.>
 
+Issue: #<N>. <Only for an item on the Work board, which has a public
+GitHub issue. A commit for one stage says `Ref #N`; the commit that
+finishes the item says `Fixes #N`.>
+
 ## Why
 
 <Why it matters to the person or to the work: Ben's words, the QA

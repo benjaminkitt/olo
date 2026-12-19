@@ -197,6 +197,8 @@ Write `READY CODE` in this order:
   (`rex: Copy Reference on every row in Activity`).
 - The body says what changed and why, the item's code, the numbers
   measured, and what the lead's review found and what was done.
+- Where the item has a GitHub issue, name it in the body: `Ref #N` for
+  one stage of the item, `Fixes #N` in the commit that finishes it.
 - End it with:
   `Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>`
 - Commit only after `COMMIT CODE`, with only the paths approved. If

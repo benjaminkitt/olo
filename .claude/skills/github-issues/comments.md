@@ -2,13 +2,13 @@
 
 Every public comment goes out through `gh` on Ben's account (`benmyles`). Follow the privacy rules and disclosure line in `../external-pr/comments.md`:
 
-- **Shared privacy rules (`../external-pr/comments.md`):** never include hostnames, IP addresses, Linux account names, home or scratch paths, agent/builder/model names, internal request numbers, screenshots of Ben's desktop, or Ben's private reports or pins.
+- **Shared privacy rules (`../external-pr/comments.md`):** never include hostnames, IP addresses, Linux account names, home or scratch paths (`$TMPDIR` among them), agent/builder/model names, internal request numbers or item codes, screenshots of Ben's desktop, or Ben's private reports or pins. Look at every picture before linking it.
 - **In the repository tree:** never write the reporter's real name or GitHub handle anywhere in commits, `docs/TODO.md`, `docs/journal/`, tests, fixtures, comments, or docs; write "the reporter" instead.
 - **Disclosure line:** every comment written by an agent ends with `_Posted for Ben by an AI agent working on Olo._` on its own line, naming no agent, builder, or model.
 
 ## Labels
 
-Keep at most one `olo:` status label active on an issue at a time, plus one `priority: ...` label once accepted, alongside the repository's kind labels (`bug`, `enhancement`, `documentation`, `accessibility`) or closing labels (`duplicate`, `wontfix`, `invalid`). Remove any active `olo:` status label when closing as duplicate or declined.
+Keep at most one `olo:` status label active on an issue at a time, plus one `priority: ...` label once `olo-lead` sets the priority, alongside the repository's kind labels (`bug`, `enhancement`, `documentation`, `accessibility`) or closing labels (`duplicate`, `wontfix`, `invalid`). Remove any active `olo:` status label when closing as duplicate or declined.
 
 `olo: on main` and `olo: released` are shared with `../external-pr/comments.md`. Create the issue-specific status and priority labels once (check `gh label list` first; `--force` updates colors/descriptions if they already exist):
 
@@ -19,7 +19,11 @@ gh label create "olo: needs info" --color FBCA04 --description "Waiting on more 
 gh label create "olo: accepted"   --color 0E8A16 --description "Accepted into Olo's queue"
 gh label create "olo: in progress" --color 5319E7 --description "Actively being worked on"
 
-# Priority labels (applied only to accepted issues, once olo-lead confirms priority)
+# Further status labels for our own Work board items (SKILL.md, section 8)
+gh label create "olo: designing"      --color D4C5F9 --description "Being designed before it is built"
+gh label create "olo: long-term idea" --color C5DEF5 --description "Kept open as an idea; nothing is planned or being built"
+
+# Priority labels (applied once olo-lead sets the priority)
 gh label create "priority: urgent" --color B60205 --description "Data loss or exposure, broken session, or broken build/release"
 gh label create "priority: high"   --color D93F0B --description "Major bug or widely met fault"
 gh label create "priority: normal" --color 0075CA --description "Standard bug or high-fit feature"
@@ -30,6 +34,8 @@ gh label create "rfb" --color C2E0C6 --description "Request for builder: we'd li
 ```
 
 `rfb` means "request for builder" (Ben, 2026-12-13, on issue #56). We want the change, and we would like a contributor to point their own agent at the issue and build it. Only `olo-lead` adds it, on Ben's word. The issue keeps `olo: accepted`, and a comment on it holds everything a builder needs: the design, its pictures, the stages and what is out of scope. A pull request for it goes through the `external-pr` skill like any other.
+
+Each template's `--remove-label` names the status label an issue usually has at that step. Remove the one it has now (`gh issue view N --json labels`), and leave the label alone when the new one is the same.
 
 Transitioning labels and posting comments from `$TMPDIR`:
 
@@ -158,6 +164,42 @@ Label: `--remove-label "olo: on main" --add-label "olo: released"`.
 
 ```markdown
 This is now out in [vYYYY.MM.DD](https://github.com/benmyles/olo/releases/tag/vYYYY.MM.DD). Thanks again for [reporting / suggesting] it.
+
+_Posted for Ben by an AI agent working on Olo._
+```
+
+For our own Work board items, post templates 8, 9 and 10 as they are, leaving out the thanks in template 10, and use templates 11 and 12 below for the rest.
+
+### 11. A Work board item of ours (the issue's body)
+
+Labels: the kind (`--label enhancement` or `--label bug`) and the status label of the card's column (`SKILL.md`, section 8).
+
+```markdown
+[Two or three plain sentences: what a person can do once this is done, or what goes wrong today and what will happen instead.]
+
+**Why:** [The need it meets or the fault it fixes, in a sentence.]
+
+**In scope:**
+- [What this item changes.]
+
+**Not in scope:**
+- [What it leaves out, and the issue that has it, if any.]
+
+**Stages:** [Only for an item that lands in parts: one line for each stage.]
+
+**Where it stands:** [Planned, not started / Being designed / Queued behind the current bug fixes / Being built.] We will update this issue as it moves and link each commit here.
+
+_Posted for Ben by an AI agent working on Olo._
+```
+
+### 12. A Work board item moves or a stage lands
+
+Label: when the card changes column, remove the status label the issue has now and add the new one in the same call (`gh issue edit N --remove-label "olo: designing" --add-label "olo: accepted"`). When the label stays the same, as when a planned Backlog card is queued, or when a stage lands under `olo: in progress`, post the comment and leave the label alone.
+
+```markdown
+[Where it stands now, in a sentence. For example: Design has started on [what it decides]. / The design is settled, and this is queued behind the current bug fixes. / [The stage, in plain words] is on `main` in `<commit-sha>`: [what it does now].] [What comes next, in a sentence.]
+
+[A picture, if it shows the change, hosted as SKILL.md section 8 step 7 says: ![What it shows](https://gist.githubusercontent.com/benmyles/<gist-id>/raw/<sha>/NAME.png)]
 
 _Posted for Ben by an AI agent working on Olo._
 ```
