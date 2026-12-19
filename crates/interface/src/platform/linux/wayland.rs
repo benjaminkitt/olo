@@ -1,5 +1,6 @@
 mod client;
 mod clipboard;
+mod close_group;
 mod cursor;
 mod display;
 mod serial;

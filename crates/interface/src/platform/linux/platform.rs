@@ -68,6 +68,9 @@ pub(crate) struct PlatformHandlers {
     pub(crate) compositor_lost: Option<Box<dyn FnMut()>>,
     /// what's on the clipboard changed.
     pub(crate) clipboard_changed: Option<Box<dyn FnMut()>>,
+    /// Olo: Deskbar's Close All named these windows of ours as one act
+    /// (olo-close-group-v1, `on_close_all_requested`).
+    pub(crate) close_group: Option<Box<dyn FnMut(Vec<WindowId>)>>,
 }
 
 pub(crate) struct LinuxCommon {

@@ -311,7 +311,13 @@ olo_kit::run("olo.myapp", |app| {            // the main thread: the app's loope
   with their workspace. `on_quit_requested(app, f)` handles Deskbar’s
   Quit on the app’s looper. An app that refuses to close stays listed.
   Once the looper ends, the entry disappears even if the process stays
-  alive to hold the clipboard.
+  alive to hold the clipboard. `on_close_all_requested(app, f)` handles
+  Deskbar’s Close All (on the app’s row, or on a workspace) on the
+  app’s looper: `f` is given every window of the act at once, so the
+  app can ask one question about unsaved work and keep all of them when
+  the person cancels. Without it, each window is asked as its close box
+  asks it (`request_close_windows`). A close of one window never comes
+  there.
 - `open_window(options, build)` opens a window on **a looper of its
   own**: `build` runs there and makes its view. It returns a
   `WindowHandle<V>`, which any thread can use: `update(|v, cx| ..)`,

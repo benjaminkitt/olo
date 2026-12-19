@@ -833,6 +833,14 @@ old time between showing the submitted text and reading the stored copy.
   seven): tests that read data read the *installed* copy instead, so
   the veil's passed on files that had gone from the tree. A test that
   must read the tree's data regardless: `OLO_DATA=$PWD/data`.
+- **A test that runs its own binary again as a child program**
+  (`Command::new(current_exe())` with `--exact NAME --nocapture`, as
+  `crates/app_server/tests/close_all.rs` does) reads the child's test
+  harness on the same pipe as the child's own words, and the harness's
+  `test NAME ... ` has no line end. The child's first line then starts with
+  that text, so a reader that matches a prefix (`strip_prefix`) misses it
+  and waits for the hang guard. Find the marker anywhere in the line
+  (`split_once`), as that test does (2026-12-19).
 - **The system Python has PIL and nothing else** (no numpy, fontTools
   or torch). A venv for a one-off: `uv venv /var/tmp/NAME` and `uv pip
   install --python /var/tmp/NAME/bin/python …`; the GPU's is
@@ -8165,6 +8173,11 @@ above is of the days before). What met:
   claim measured that way counted the new `crates/xdg/src/file.rs` as −42
   lines instead of +81 (Codex caught it in review). `git add -N PATH` first,
   or count the file itself.
+- `tools/dev/test-changed` picks packages and live tests from `git diff
+  --name-only`, which leaves untracked files out: a new test file's live
+  tests are not run (nor its package's tests, when nothing else in the
+  package changed) until `git add -N PATH` (2026-12-19, Close All's new
+  `crates/app_server/tests/close_all.rs`).
 - `words merge LANG` refuses unless the catalog then has every word of
   `en.txt`. From 2026-11-25 to 2026-12-08 every catalog lacked 161 (the
   account move's), so builders appended their blocks by hand; since then

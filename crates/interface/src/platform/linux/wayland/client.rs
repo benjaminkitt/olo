@@ -127,6 +127,12 @@ pub struct Globals {
     /// Olo: whether a person sees a window (olo-surface-sight-v1,
     /// `WindowCx::watch_sight`): app_server's direct socket alone has it.
     pub sight: Option<super::sight::OloSurfaceSightManagerV1>,
+    /// Olo: Deskbar's Close All as one request (olo-close-group-v1,
+    /// `on_close_all_requested`). Bound, it tells app_server this program
+    /// takes one; only app_server's direct socket has it. Nothing is asked
+    /// of it: its events are the whole of it.
+    #[allow(dead_code)]
+    pub close_group: Option<super::close_group::OloCloseGroupManagerV1>,
     pub executor: ForegroundExecutor,
 }
 
@@ -159,6 +165,7 @@ impl Globals {
             // modifiers.)
             linux_dmabuf: globals.bind(&qh, 3..=3, ()).ok(),
             sight: globals.bind(&qh, 1..=1, ()).ok(),
+            close_group: globals.bind(&qh, 1..=1, ()).ok(),
             registry: Rc::new(globals),
             executor,
             qh,
@@ -386,6 +393,9 @@ pub(crate) struct WaylandClientState {
     composing: bool,
     // Surface to Window mapping
     windows: FxHashMap<ObjectId, WaylandWindowStatePtr>,
+    /// Olo: the windows of a Close All heard so far, until its `close`
+    /// (olo-close-group-v1).
+    close_group: Vec<WindowId>,
     // Output to scale mapping
     outputs: FxHashMap<ObjectId, Output>,
     /// Olo: the outputs themselves, for a layer surface to sit on one.
@@ -619,6 +629,35 @@ impl WaylandClientStatePtr {
 
     pub fn get_client(&self) -> Rc<RefCell<WaylandClientState>> {
         self.0.upgrade().expect("The pointer should always be valid when dispatching in wayland")
+    }
+
+    /// Olo: one window of the Close All being heard (olo-close-group-v1's
+    /// `window`). A surface that is no window of ours now (destroyed as
+    /// the request came) is left out.
+    pub(super) fn close_group_window(&self, surface: &wl_surface::WlSurface) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        if let Some(window) = get_window(&mut state, &surface.id()) {
+            let id = window.handle();
+            if !state.close_group.contains(&id) {
+                state.close_group.push(id);
+            }
+        }
+    }
+
+    /// Olo: the Close All is whole (`close`): its windows go to the app's
+    /// looper together.
+    pub(super) fn close_group_close(&self) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        let ids = std::mem::take(&mut state.close_group);
+        if ids.is_empty() {
+            return;
+        }
+        let Some(mut callback) = state.common.callbacks.close_group.take() else { return };
+        drop(state);
+        callback(ids);
+        client.borrow_mut().common.callbacks.close_group = Some(callback);
     }
 
     /// Olo: drags `drag` out of `origin` (see `PlatformWindow::start_drag`).
@@ -1060,6 +1099,7 @@ impl WaylandClient {
             output_globals,
             xdg_outputs,
             windows: FxHashMap::default(),
+            close_group: Vec::new(),
             common,
             keyboard_layout: LinuxKeyboardLayout::new(UNKNOWN_KEYBOARD_LAYOUT_NAME),
             keymap_state: None,

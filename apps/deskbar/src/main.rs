@@ -919,6 +919,25 @@ fn request(req: Request) {
     requests(vec![req]);
 }
 
+/// Close All (an application's row, a workspace's heading): `ids` closed
+/// as one act, off the UI thread. app_server gives each app its own
+/// windows of the act together, so an app can ask once about unsaved work
+/// and its Cancel keeps all of them. Each other app in the act answers for
+/// its own windows. `Client::close_all` closes them one by one on an
+/// app_server from before the request.
+fn close_all(ids: Vec<u64>) {
+    if ids.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Ok(mut c) = Client::connect()
+            && let Err(e) = c.close_all(&ids)
+        {
+            tracing::warn!("Close All: {e}");
+        }
+    });
+}
+
 /// Fold Deskbar away to the right, or unfold it: kept in the settings
 /// (`deskbar.folded`), so every display's does, it stays so, and an
 /// agent can do it too.
@@ -1527,7 +1546,7 @@ impl Deskbar {
         match what {
             "ws-show" if !ids.is_empty() => request(Request::ActivateAll { ids }),
             "ws-hide" => hide(hiding_order(self.windows.iter().filter(|w| ids.contains(&w.id)))),
-            "ws-close" => ids.into_iter().for_each(|id| request(Request::Close { id })),
+            "ws-close" => close_all(ids),
             "ws-screen" => {
                 let rest = parts.next().unwrap_or_default();
                 let ids: Vec<u64> = self.windows.iter().filter(|w| ids.contains(&w.id) && w.kept).map(|w| w.id).collect();
@@ -2269,6 +2288,9 @@ impl Deskbar {
         }
         match cmd {
             "hide-all" => hide(hiding_order(self.windows.iter().filter(|w| ids.contains(&w.id)))),
+            // (The menu of a row with one window said Close: a close of
+            // that window alone.)
+            "close-all" if drawn.len() > 1 => close_all(ids),
             "close-all" => ids.into_iter().for_each(|id| request(Request::Close { id })),
             _ => {}
         }

@@ -225,6 +225,19 @@ pub enum Request {
     Close {
         id: WindowId,
     },
+    /// Close these windows as one act, as Deskbar's Close All does (on an
+    /// application's row, or on a workspace). app_server sorts them by the
+    /// program that shows them. A program that takes such a request
+    /// (Olo's own, through `olo_close_group_v1`) gets its windows of the
+    /// act as one request, and can ask the person once about all of them.
+    /// Any other program gets a close for each window, as [`Request::Close`]
+    /// gives it. Windows no longer open are left out, and an error comes
+    /// only when none is open. [`Client::close_all`] sends it, and falls
+    /// back to one `Close` for each window on an app_server from before
+    /// this request.
+    CloseAll {
+        ids: Vec<WindowId>,
+    },
     /// Replace both parts of a window's label for this login. The name
     /// takes up to 200 Unicode scalar values on one line. An empty name
     /// follows the app's title. Omit the emoji to clear it.
@@ -5150,6 +5163,35 @@ impl Client {
         }
     }
 
+    /// Close `ids` as one act ([`Request::CloseAll`]). An app_server from
+    /// before that request refuses it as a bad request, and then each
+    /// window is closed by itself with [`Request::Close`], as before, so
+    /// Close All still closes during an upgrade that has not reached
+    /// app_server yet.
+    pub fn close_all(&mut self, ids: &[WindowId]) -> Result<(), ClientError> {
+        match self.request(&Request::CloseAll { ids: ids.to_vec() }) {
+            Ok(_) => Ok(()),
+            Err(ClientError::Server(message)) if message.starts_with("bad request:") => {
+                // (Each window once, as the new app_server takes them: a
+                // window asked twice could ask its question twice.)
+                let mut asked = Vec::with_capacity(ids.len());
+                for &id in ids {
+                    if asked.contains(&id) {
+                        continue;
+                    }
+                    asked.push(id);
+                    // (A window that closed meanwhile is no reason to stop.)
+                    match self.request(&Request::Close { id }) {
+                        Ok(_) | Err(ClientError::Server(_)) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     fn events(mut self) -> impl Iterator<Item = Result<Event, ClientError>> {
         std::iter::from_fn(move || match self.read() {
             Ok(Reply::Event { event }) => Some(Ok(event)),
@@ -5162,6 +5204,51 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+
+    /// Close All reaches an app_server from before `CloseAll` (an upgrade
+    /// that hasn't restarted it yet) as a close for each window, and one
+    /// that closed meanwhile doesn't stop the rest; a current app_server
+    /// gets the one request alone. A stand-in app_server answers as each
+    /// would.
+    #[test]
+    fn close_all_falls_back_to_a_close_for_each_window_on_an_older_app_server() {
+        use std::io::Write as _;
+        let guard = Some(std::time::Duration::from_secs(75));
+        for older in [true, false] {
+            let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+            ours.set_read_timeout(guard).unwrap();
+            theirs.set_read_timeout(guard).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut heard = Vec::new();
+                let mut reader = BufReader::new(theirs.try_clone().unwrap());
+                let mut writer = theirs;
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 0 {
+                    let request: Request = serde_json::from_str(&line).unwrap();
+                    line.clear();
+                    let reply = match request {
+                        // (What an older app_server's parse says of a type it lacks.)
+                        Request::CloseAll { .. } if older => Reply::Error { message: "bad request: unknown variant `close_all`".into() },
+                        Request::Close { id: 9 } => Reply::Error { message: "no such window".into() },
+                        _ => Reply::Ok,
+                    };
+                    heard.push(request);
+                    writeln!(writer, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                }
+                heard
+            });
+            let mut client = Client { reader: BufReader::new(ours.try_clone().unwrap()), writer: ours };
+            // (Deskbar's lists name each window once; a repeat is still
+            // closed once, as the new app_server closes it.)
+            client.close_all(&[7, 9, 7, 11]).unwrap();
+            drop(client);
+            let mut expected = vec![Request::CloseAll { ids: vec![7, 9, 7, 11] }];
+            if older {
+                expected.extend([7, 9, 11].map(|id| Request::Close { id }));
+            }
+            assert_eq!(server.join().unwrap(), expected, "older app_server: {older}");
+        }
+    }
 
     #[test]
     fn an_old_keyboard_list_cannot_offer_the_display_key() {

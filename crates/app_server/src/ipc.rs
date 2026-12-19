@@ -878,6 +878,20 @@ impl<B: Backend + 'static> AnvilState<B> {
                 }
                 None => not_found(),
             },
+            Request::CloseAll { ids } => {
+                // Each window named that is still open, once, in the act's
+                // order. A minimized window whose toplevel is gone stays
+                // parked until the next tick, so `alive` leaves it out.
+                let mut open: std::collections::HashMap<u64, crate::shell::WindowElement> =
+                    self.all_windows().into_iter().filter(|w| w.alive()).map(|w| (w.id(), w)).collect();
+                let windows: Vec<crate::shell::WindowElement> = ids.into_iter().filter_map(|id| open.remove(&id)).collect();
+                if windows.is_empty() {
+                    not_found()
+                } else {
+                    self.close_together(&windows, &conn.peer());
+                    Reply::Ok
+                }
+            }
             Request::RenameWindow { id, name, emoji } => match self.window_by_id(id).filter(|w| w.alive()) {
                 Some(w) => match w.rename(name, emoji) {
                     Ok(()) => {

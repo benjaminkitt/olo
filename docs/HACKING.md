@@ -1929,6 +1929,35 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   only ask about its own windows. Headless, nested (winit) and test
   seat (vkms) displays are never one of the computer's own screens.
   Camera uses it for other programs' captures.
+* **Deskbar's Close All, as one act** (`olo_interface::on_close_all_requested`,
+  Olo's own Wayland protocol `olo-close-group-v1`, in
+  `crates/interface/protocols`): Deskbar's two Close All commands, on an
+  app's row and on a workspace's heading, send `Request::CloseAll` with
+  the windows the menu listed (`Client::close_all`). app_server sorts
+  them by the Wayland client that shows them (close_group.rs). Every kit
+  program binds the protocol's global and gets its own windows of the
+  act as one request: a `window` event for each, in the act's order,
+  then `close`. The display thread passes them to the app's looper
+  together, and the handler that `on_close_all_requested(app, f)`
+  registers is given all of them in one call. An app with unsaved
+  documents can ask once about them ("before closing?") and keep every
+  one open when the person cancels. With no handler, each window is
+  asked as its close box asks it (`request_close_windows`, then
+  `View::close_requested`), so an app that registers nothing behaves as
+  before. A workspace's Close All can hold several apps' windows. Each
+  app gets a request of its own and answers for its own windows, so one
+  app's Cancel never keeps another app's windows open. A program that
+  doesn't bind the global (one built before it, or one from outside
+  Olo, since wlproxy passes on only the globals it knows) gets
+  `xdg_toplevel.close` for each window, as `Request::Close` gives it. A
+  close of one window (its close box, its Close, the Close of a row
+  whose app has one window) stays a single `xdg_toplevel.close`, and
+  app_server never groups separate closes by how near in time they
+  come. An app_server from before `CloseAll` refuses it as a bad
+  request, and `Client::close_all` then sends a `Close` for each window,
+  so Close All still closes during an upgrade. Agents send
+  `{"type":"close_all","ids":[…]}` over app_server's socket as Deskbar
+  does.
 * **Menus for the command palette** (`olo_kit::commands`, automatic):
   every kit app answers on `$XDG_RUNTIME_DIR/olo-menus-<pid>.sock`
   with the menu bar of its last active window, flattened
@@ -11652,7 +11681,9 @@ Clicking a heading goes to that workspace on its display
 Workspaces menu (that display's workspaces, and Move Window To). The
 right button opens the heading's menu (`heading_menu`,
 `heading_command`): Show All, Hide All and Close All for its windows
-(`ActivateAll`, `Minimize`, `Close`), Move to the same workspace of each
+(`ActivateAll`, `Minimize`, and `CloseAll`, which gives each app its
+windows as one request: see "Deskbar's Close All, as one act"),
+Move to the same workspace of each
 other display, and Move All Windows To any workspace of any display
 (`Request::MoveWorkspace`). At its right end is that workspace's
 windowing mode (`status::draw_mode`: two windows one over the other for
@@ -11965,7 +11996,9 @@ given those ids (`drawn`) and take the ones still open (`still_open`).
 They never work the list out again at the choice, since a window that
 joined the row while the menu was open was closed by a Close that named
 one window (2026-12-17). A heading's Move All and Show on AirPlay name
-the workspace itself, whatever is on it.
+the workspace itself, whatever is on it. The row's Close All and the
+heading's send their windows as one act (`CloseAll`), and the Close of
+a row whose app has one window stays a `Close` of that window.
 
 **A window activated is told so** (`WindowElement::set_activate`;
 Ben, 2026-11-24: switched to "by clicking on the app on the deskbar or
@@ -28764,9 +28797,9 @@ put it away.
     that tab alone. Whatever the app asks first, it still asks (Terminal's
     "still running", StyledEdit's "Save changes").
   - Another program's Close closes the window (`Request::Close`). Its
-    Quit closes each of its windows, as Deskbar's Close All does. Both
-    show the profile's keys for every app's Close and Quit
-    (`app_keys::app_key`: ⌘W and ⌘Q on a Mac, Ctrl+W and Ctrl+Q on
+    Quit closes each of its windows, as Deskbar's Close All does for a
+    program that doesn't bind `olo-close-group-v1`. Both show the
+    profile's keys for every app's Close and Quit (`app_keys::app_key`: ⌘W and ⌘Q on a Mac, Ctrl+W and Ctrl+Q on
     Windows, Alt+W and Alt+Q on BeOS).
   - A window in a group has Hide ▸ and Close ▸ where Hide and Close
     are (Ben, 2026-11-16: "we need a Close All option when right
