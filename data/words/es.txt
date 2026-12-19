@@ -35466,12 +35466,6 @@ Las carpetas de ajustes y de estado de Olo se superponen ({} está dentro de {})
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Dos rutas llegan al mismo archivo o carpeta protegido ({} es lo mismo que {}), así que Copia de seguridad no puede distinguirlos. No se escribió nada.
 
-“{}” can’t be saved here with its styles.
-No se puede guardar «{}» aquí con sus estilos.
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-Este disco no puede almacenar las fuentes, los colores ni las imágenes del documento, así que no se guardó nada. Para conservarlos, elige Archivo ▸ Exportar para usar un formato como OpenDocument, o guarda el documento en otro disco.
-
 The styles of “{}” couldn’t be read.
 No se pudieron leer los estilos de «{}».
 
@@ -36009,3 +36003,153 @@ El color de acento de «{}» no se cambió: {}
 
 {} removed the accent colour of the project “{}”
 {} quitó el color de acento del proyecto «{}»
+
+Rich Text (RTF)
+Texto enriquecido (RTF)
+
+fonts
+tipos de letra
+
+text sizes
+tamaños de texto
+
+colours
+colores
+
+underline
+subrayado
+
+alignment
+alineación
+
+indents
+sangrías
+
+tab stops
+tabulaciones
+
+table column widths
+anchos de columna de las tablas
+
+picture sizes
+tamaños de las imágenes
+
+header and footer
+encabezado y pie
+
+spaces or tabs at the start of a line
+espacios o tabulaciones al principio de una línea
+
+unreadable pictures
+imágenes que no se pueden leer
+
+List join: {}, {}
+{}, {}
+
+Markdown can’t keep: {}.
+Markdown no puede conservar: {}.
+
+Plain Text keeps only the text of this document.
+Texto sin formato conserva solo el texto de este documento.
+
+Markdown keeps everything in this document.
+Markdown conserva todo el contenido de este documento.
+
+Rich Text keeps everything in this document.
+Texto enriquecido conserva todo el contenido de este documento.
+
+Plain Text keeps everything in this document.
+Texto sin formato conserva todo el contenido de este documento.
+
+Checking what each format keeps…
+Comprobando qué conserva cada formato…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+«{}» es un archivo de texto sin formato y no puede conservar los estilos de este documento. Elige un formato para guardarlo.
+
+“{}” changed outside this window. Save it under another name, or replace it.
+«{}» cambió fuera de esta ventana. Guárdalo con otro nombre o reemplázalo.
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+StyledEdit no puede guardar un archivo nuevo en «{}» sin el riesgo de reemplazar otro archivo. Elige otra carpeta.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+«{}» no se reemplazó. El archivo cambió fuera de esta ventana. El archivo original se conservó como «{}». Guárdalo con otro nombre.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+«{}» no se reemplazó. El archivo cambió fuera de esta ventana. El archivo original se conservó en «{}» como «{}». Guárdalo con otro nombre.
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+«{}» no se reemplazó. El archivo cambió fuera de esta ventana. Guárdalo con otro nombre.
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+«{}» no se reemplazó. El archivo no se puede leer. Guárdalo con otro nombre.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+«{}» no se reemplazó. El archivo original no se puede conservar junto al nuevo en esta carpeta. Guárdalo con otro nombre.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+«{}» no se reemplazó. El archivo original no se puede conservar junto al nuevo en «{}». Guárdalo con otro nombre.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+«{}» cambió mientras se guardaba y StyledEdit no pudo devolver el archivo a ese nombre. Lo que había allí ahora se llama «{}» en la misma carpeta.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+«{}» cambió mientras se guardaba y StyledEdit no pudo devolver el archivo a ese nombre. Lo que había allí ahora se llama «{}» en «{}».
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+«{}» cambió mientras se guardaba, así que el documento no se guardó. Lo que había allí vuelve a tener ese nombre. Un archivo que quedó del guardado, que puede contener cambios de otro programa, ahora se llama «{}» en la misma carpeta.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+«{}» cambió mientras se guardaba, así que el documento no se guardó. Lo que había allí vuelve a tener ese nombre. Un archivo que quedó del guardado, que puede contener cambios de otro programa, ahora se llama «{}» en «{}».
+
+The original file was kept as “{}”.
+El archivo original se conservó como «{}».
+
+Couldn’t finish saving “{}”.
+No se pudo terminar de guardar «{}».
+
+The original file was kept in this folder as “{}”.
+El archivo original se conservó en esta carpeta como «{}».
+
+The original file was kept in “{}” as “{}”.
+El archivo original se conservó en «{}» como «{}».
+
+Replace “{}”?
+¿Reemplazar «{}»?
+
+The original file will be kept in this folder as “{}”.
+El archivo original se conservará en esta carpeta como «{}».
+
+The original file will be kept in “{}” as “{}”.
+El archivo original se conservará en «{}» como «{}».
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+«{}» es un enlace a un archivo que no existe, así que no se guardó nada. Elige otro nombre.
+
+{} (original)
+{} (original)
+
+{} (original {})
+{} (original {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+Una parte supera los 120 caracteres, así que no pueden conservarse con «{}». Se guardó el texto, y el encabezado y el pie siguen en esta ventana. Para conservarlos, acorta esa parte en Encabezado y pie o guarda el documento como texto enriquecido.
+
+styles and links in code
+estilos y enlaces en el código
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+«{}» aún tiene los estilos que tenía este documento al abrirlo. Elige un formato para guardar el documento.
+
+“{}” already exists. Replace it?
+«{}» ya existe. ¿Reemplazarlo?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+«{}» es una carpeta. Elige otro nombre o abre la carpeta para guardar en ella.
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+«{}» no es un archivo, así que no se puede reemplazar. Elige otro nombre.
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+No se pudo comprobar si «{}» ya existe en esta carpeta, así que no se guardó nada. Elige otro nombre u otra carpeta.

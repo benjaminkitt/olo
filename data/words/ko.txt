@@ -35161,12 +35161,6 @@ Olo의 설정 폴더와 상태 폴더가 겹칩니다({1} 안에 {0}). 백업이
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 두 경로가 같은 보호 대상 파일이나 폴더로 이어져({} 및 {}) 백업이 이를 구분할 수 없습니다. 아무것도 쓰지 않았습니다.
 
-“{}” can’t be saved here with its styles.
-‘{}’을(를) 스타일과 함께 여기에 저장할 수 없습니다.
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-이 디스크에는 문서의 글꼴, 색상, 이미지를 저장할 수 없어 아무것도 저장되지 않았습니다. 이를 유지하려면 파일 ▸ 내보내기에서 OpenDocument 같은 형식을 선택하거나 다른 디스크에 문서를 저장하세요.
-
 The styles of “{}” couldn’t be read.
 ‘{}’의 스타일을 읽을 수 없습니다.
 
@@ -35685,3 +35679,153 @@ The accent colour of “{}” wasn’t changed: {}
 
 {} removed the accent colour of the project “{}”
 {} 님이 “{}” 프로젝트의 강조색을 제거했습니다
+
+Rich Text (RTF)
+서식 있는 텍스트(RTF)
+
+fonts
+글꼴
+
+text sizes
+텍스트 크기
+
+colours
+색상
+
+underline
+밑줄
+
+alignment
+정렬
+
+indents
+들여쓰기
+
+tab stops
+탭 정지
+
+table column widths
+표 열 너비
+
+picture sizes
+그림 크기
+
+header and footer
+머리글 및 바닥글
+
+spaces or tabs at the start of a line
+줄 앞의 공백이나 탭
+
+unreadable pictures
+읽을 수 없는 그림
+
+List join: {}, {}
+{}, {}
+
+Markdown can’t keep: {}.
+Markdown에서 유지할 수 없는 항목: {}.
+
+Plain Text keeps only the text of this document.
+일반 텍스트는 이 문서의 텍스트만 유지합니다.
+
+Markdown keeps everything in this document.
+Markdown은 이 문서의 모든 내용을 유지합니다.
+
+Rich Text keeps everything in this document.
+서식 있는 텍스트는 이 문서의 모든 내용을 유지합니다.
+
+Plain Text keeps everything in this document.
+일반 텍스트는 이 문서의 모든 내용을 유지합니다.
+
+Checking what each format keeps…
+각 형식이 유지하는 항목을 확인하는 중…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+‘{}’은(는) 일반 텍스트 파일이므로 이 문서의 스타일을 유지할 수 없습니다. 저장할 형식을 선택하세요.
+
+“{}” changed outside this window. Save it under another name, or replace it.
+‘{}’이(가) 이 창 밖에서 변경되었습니다. 다른 이름으로 저장하거나 대체하세요.
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+다른 파일을 덮어쓸 위험이 있어 StyledEdit는 ‘{}’에 새 파일을 저장할 수 없습니다. 다른 폴더를 선택하세요.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 파일이 이 창 밖에서 변경되었습니다. 원본 파일은 ‘{}’ 이름으로 보관되었습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 파일이 이 창 밖에서 변경되었습니다. 원본 파일은 ‘{}’에 ‘{}’ 이름으로 보관되었습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 파일이 이 창 밖에서 변경되었습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 파일을 읽을 수 없습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 이 폴더에서는 원본 파일을 새 파일 옆에 보관할 수 없습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. ‘{}’에서는 원본 파일을 새 파일 옆에 보관할 수 없습니다. 다른 이름으로 저장하세요.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+‘{}’이(가) 저장되는 동안 변경되어 StyledEdit가 파일을 그 이름으로 되돌리지 못했습니다. 그 자리에 있던 파일은 이제 같은 폴더에서 ‘{}’ 이름으로 되어 있습니다.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+‘{0}’이(가) 저장되는 동안 변경되어 StyledEdit가 파일을 그 이름으로 되돌리지 못했습니다. 그 자리에 있던 파일은 이제 ‘{2}’에서 ‘{1}’ 이름으로 되어 있습니다.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+‘{}’이(가) 저장되는 동안 변경되어 문서가 저장되지 않았습니다. 그 자리에 있던 파일은 다시 그 이름으로 돌아왔습니다. 저장 후 남은 파일에는 다른 프로그램의 변경 내용이 있을 수 있으며, 이제 같은 폴더에서 ‘{}’ 이름으로 되어 있습니다.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+‘{0}’이(가) 저장되는 동안 변경되어 문서가 저장되지 않았습니다. 그 자리에 있던 파일은 다시 그 이름으로 돌아왔습니다. 저장 후 남은 파일에는 다른 프로그램의 변경 내용이 있을 수 있으며, 이제 ‘{2}’에서 ‘{1}’ 이름으로 되어 있습니다.
+
+The original file was kept as “{}”.
+원본 파일은 ‘{}’ 이름으로 보관되었습니다.
+
+Couldn’t finish saving “{}”.
+‘{}’ 저장을 마치지 못했습니다.
+
+The original file was kept in this folder as “{}”.
+원본 파일은 이 폴더에 ‘{}’ 이름으로 보관되었습니다.
+
+The original file was kept in “{}” as “{}”.
+원본 파일은 ‘{}’에 ‘{}’ 이름으로 보관되었습니다.
+
+Replace “{}”?
+‘{}’을(를) 대체하시겠습니까?
+
+The original file will be kept in this folder as “{}”.
+원본 파일은 이 폴더에 ‘{}’ 이름으로 보관됩니다.
+
+The original file will be kept in “{}” as “{}”.
+원본 파일은 ‘{}’에 ‘{}’ 이름으로 보관됩니다.
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+‘{}’은(는) 없는 파일에 대한 링크이므로 아무것도 저장되지 않았습니다. 다른 이름을 선택하세요.
+
+{} (original)
+{} (원본)
+
+{} (original {})
+{} (원본 {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+일부가 120자를 넘어 ‘{}’와(과) 함께 보관할 수 없습니다. 텍스트는 저장되었으며, 머리글 및 바닥글은 이 창에 남아 있습니다. 보관하려면 머리글 및 바닥글에서 그 부분을 줄이거나 문서를 서식 있는 텍스트로 저장하세요.
+
+styles and links in code
+코드 안의 스타일과 링크
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+‘{}’에는 이 문서를 열었을 때의 스타일이 아직 남아 있습니다. 문서를 저장할 형식을 선택하세요.
+
+“{}” already exists. Replace it?
+‘{}’이(가) 이미 있습니다. 대체하시겠습니까?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+‘{}’은(는) 폴더입니다. 다른 이름을 선택하거나, 폴더를 열어 그 안에 저장하세요.
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+‘{}’은(는) 파일이 아니므로 대체할 수 없습니다. 다른 이름을 선택하세요.
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+‘{}’이(가) 이 폴더에 이미 있는지 확인할 수 없어 아무것도 저장되지 않았습니다. 다른 이름이나 다른 폴더를 선택하세요.

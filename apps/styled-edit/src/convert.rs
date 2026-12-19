@@ -7,7 +7,7 @@ use std::ops::Range;
 use crate::doc::{Align, DEFAULT_SIZE, Kind, List, MONOSPACE, Para, Row, Run, Style, Tab, TabAlign};
 
 /// Links' colour, as Import sets it.
-const LINK: [u8; 3] = [0x1f, 0x5f, 0xc4];
+pub(crate) const LINK: [u8; 3] = [0x1f, 0x5f, 0xc4];
 
 /// A Markdown document as text, runs and paragraphs.
 #[cfg(test)]
@@ -169,15 +169,9 @@ pub fn from_markdown_in(source: &str, dir: Option<&std::path::Path>) -> (String,
             }
             Event::End(TagEnd::Image) => {
                 let Some((url, alt)) = image.take() else { continue };
-                // A file here (not a web address), as big as it is.
-                let url = url.strip_prefix("file://").unwrap_or(&url).replace("%20", " ");
-                if url.contains("://") {
-                    continue;
-                }
-                let path = match dir {
-                    Some(d) if std::path::Path::new(&url).is_relative() => d.join(&url),
-                    _ => std::path::PathBuf::from(&url),
-                };
+                // A file here (not a web address), as big as it is, its
+                // name's %XX read back (as the Markdown window reads it).
+                let Some(path) = crate::markdown_picture(&url, dir) else { continue };
                 if let Some(px) = crate::pictures::pixels(&path) {
                     let (width, height) = crate::pictures::fit(px, 468.0, 600.0);
                     let picture = crate::doc::Picture { path: path.to_string_lossy().into_owned(), width, height, alt };
@@ -211,8 +205,18 @@ pub fn from_markdown_in(source: &str, dir: Option<&std::path::Path>) -> (String,
                 b.text(&t, &s);
             }
             Event::Code(t) => {
+                // (With the marks in force, as any text: code in bold or
+                // in a link is bold or linked.)
                 let mut s = b.base();
                 s.family = MONOSPACE.into();
+                s.bold |= bold > 0 || (in_head && b.para.row.is_some());
+                s.italic |= italic > 0;
+                s.strikeout |= strike > 0;
+                if let Some(url) = links.last() {
+                    s.underline = true;
+                    s.color = Some(LINK);
+                    s.link = Some(url.clone());
+                }
                 b.text(&t, &s);
             }
             Event::TaskListMarker(done) => b.text(if done { "☑ " } else { "☐ " }, &b.base()),
@@ -637,30 +641,72 @@ fn spans<'a>(runs: &'a [Run], range: Range<usize>) -> impl Iterator<Item = (Rang
 }
 
 /// The document as Markdown: headings, lists, quotes and code blocks;
-/// bold, italic, struck-out and code text. (Sizes, colours and fonts have
-/// no Markdown, and are left out.)
+/// bold, italic, struck-out and code text; pictures as links to their
+/// files (their paths as `runs` give them, a picture with none left out).
+/// (Sizes, colours and fonts have no Markdown, and are left out.)
+/// Numbered items keep the numbers the editor shows (`doc::list_number`).
+/// With a Title in the document it is the one "#" heading and the
+/// headings are a level down ("##" to "####"); with none, Heading 1 to 3
+/// are "#" to "###". A Code paragraph holding a picture is written as an
+/// ordinary one, its text in code spans and its pictures linked, as a
+/// code block holds only text.
 pub fn to_markdown(text: &str, runs: &[Run], paras: &[Para]) -> String {
+    let titled = paras.iter().any(|p| p.kind == Kind::Title);
     let mut out = String::new();
-    // Whether the last block written was a list item, or code (open fence).
+    // Whether the last block written was a list item, and the fence of
+    // the code block open.
     let mut last_item = false;
-    let mut fence = false;
+    let mut fence: Option<String> = None;
     let mut any = false;
     let mut in_table = false;
-    for (r, p) in paragraphs(text, paras) {
-        if fence && p.kind != Kind::Code {
-            out.push_str("```\n");
-            fence = false;
+    // (The cells of the table being written: its widest row's.)
+    let mut width = 0;
+    // Each level's last number, while its list goes on (as
+    // `doc::list_number` counts, in one pass).
+    let mut numbers: Vec<Option<usize>> = Vec::new();
+    let all: Vec<(Range<usize>, Para)> = paragraphs(text, paras).collect();
+    // (A Code paragraph is a code block's line unless it holds a picture
+    // or is a table's row.)
+    let lines: Vec<Range<usize>> = all.iter().map(|(r, _)| r.clone()).collect();
+    let pictured = pictured(text, &lines, runs);
+    let code_line = |i: usize| all[i].1.kind == Kind::Code && all[i].1.row.is_none() && !pictured[i];
+    for (i, (r, p)) in all.iter().cloned().enumerate() {
+        let level = p.level as usize;
+        let number = match p.list {
+            List::None => {
+                numbers.clear();
+                0
+            }
+            list => {
+                numbers.resize(level + 1, None);
+                let n = (list == List::Number).then(|| numbers[level].map_or(1, |n| n + 1));
+                numbers[level] = n;
+                n.unwrap_or(0)
+            }
+        };
+        let code = code_line(i);
+        if !code && let Some(f) = fence.take() {
+            out.push_str(&f);
+            out.push('\n');
         }
-        // A table: GitHub's, its first row the head.
+        // A table: GitHub's, its first row the head. (The head as wide as
+        // its widest row, filled out with empty cells: a reader drops a
+        // cell past the head's, and fills a shorter row itself.)
         if p.row.is_some() {
-            let cells = cells(text, r);
-            let line = |c: &Range<usize>| inline_markdown(text, runs, c.clone(), false, false, false).replace('|', "\\|");
+            if !in_table {
+                width = all[i..].iter().take_while(|(_, p)| p.row.is_some()).map(|(r, _)| cells(text, r.clone()).len()).max().unwrap_or(0);
+            }
+            let line = |c: &Range<usize>| inline_markdown(text, runs, c.clone(), Inline::default()).replace('|', "\\|");
+            let mut row: Vec<String> = cells(text, r).iter().map(line).collect();
+            if !in_table {
+                row.resize(width.max(row.len()), String::new());
+            }
             if !in_table && any {
                 out.push('\n');
             }
-            out.push_str(&format!("| {} |\n", cells.iter().map(line).collect::<Vec<_>>().join(" | ")));
+            out.push_str(&format!("| {} |\n", row.join(" | ")));
             if !in_table {
-                out.push_str(&format!("|{}\n", " --- |".repeat(cells.len())));
+                out.push_str(&format!("|{}\n", " --- |".repeat(width)));
             }
             in_table = true;
             any = true;
@@ -668,13 +714,18 @@ pub fn to_markdown(text: &str, runs: &[Run], paras: &[Para]) -> String {
             continue;
         }
         in_table = false;
-        if p.kind == Kind::Code {
-            if !fence {
+        if code {
+            if fence.is_none() {
                 if any {
                     out.push('\n');
                 }
-                out.push_str("```\n");
-                fence = true;
+                // Longer than any run of backticks that starts one of
+                // its lines, which would close it there.
+                let lines = (i..all.len()).take_while(|&j| code_line(j)).map(|j| &text[all[j].0.clone()]);
+                let f = "`".repeat(lines.map(fence_run).max().unwrap_or(0).max(2) + 1);
+                out.push_str(&f);
+                out.push('\n');
+                fence = Some(f);
                 any = true;
             }
             out.push_str(&text[r]);
@@ -686,58 +737,156 @@ pub fn to_markdown(text: &str, runs: &[Run], paras: &[Para]) -> String {
             continue;
         }
         let item = p.list != List::None;
+        let lead = match (p.kind, titled) {
+            (Kind::Title, _) | (Kind::Heading1, false) => "# ",
+            (Kind::Heading1, true) | (Kind::Heading2, false) => "## ",
+            (Kind::Heading2, true) | (Kind::Heading3, false) => "### ",
+            (Kind::Heading3, true) => "#### ",
+            (Kind::Quote, _) => "> ",
+            _ => "",
+        };
+        let heading = matches!(p.kind, Kind::Title | Kind::Heading1 | Kind::Heading2 | Kind::Heading3);
+        let how = Inline { heading, quote: p.kind == Kind::Quote, line_start: lead.is_empty() && !item, code: p.kind == Kind::Code };
+        let words = inline_markdown(text, runs, r, how);
+        // (A paragraph that held only a picture left out is an empty one.)
+        if words.is_empty() && !item {
+            continue;
+        }
         if any && !(item && last_item) {
             out.push('\n');
         }
         any = true;
         last_item = item;
-        let indent = "    ".repeat(p.level as usize);
-        let lead = match p.kind {
-            Kind::Title | Kind::Heading1 => "# ",
-            Kind::Heading2 => "## ",
-            Kind::Heading3 => "### ",
-            Kind::Quote => "> ",
-            _ => "",
-        };
-        out.push_str(&indent);
+        out.push_str(&"    ".repeat(p.level as usize));
         out.push_str(lead);
         match p.list {
             List::Bullet => out.push_str("- "),
-            List::Number => out.push_str("1. "),
+            List::Number => out.push_str(&format!("{number}. ")),
             List::None => {}
         }
-        let heading = matches!(p.kind, Kind::Title | Kind::Heading1 | Kind::Heading2 | Kind::Heading3);
-        out.push_str(&inline_markdown(text, runs, r, heading, p.kind == Kind::Quote, lead.is_empty() && !item));
+        out.push_str(&words);
         out.push('\n');
     }
-    if fence {
-        out.push_str("```\n");
+    if let Some(f) = fence {
+        out.push_str(&f);
+        out.push('\n');
     }
     out
 }
 
-/// One paragraph's text with Markdown's marks for its styles. A heading's
-/// bold and a quote's italics are the paragraph's, not marked.
-fn inline_markdown(text: &str, runs: &[Run], range: Range<usize>, heading: bool, quote: bool, line_start: bool) -> String {
+/// Which of the paragraphs `lines` (their bytes, in order) hold a
+/// picture's character, in one pass over `runs`: a newline or text in a
+/// picture's run is no picture. The note (`keeps`) and the writer go by
+/// the same answer.
+pub fn pictured(text: &str, lines: &[Range<usize>], runs: &[Run]) -> Vec<bool> {
+    let mut out = vec![false; lines.len()];
+    let (mut at, mut p) = (0, 0);
+    for r in runs {
+        let end = (at + r.len).min(text.len());
+        if r.style.picture.is_some() {
+            for (i, _) in text.get(at..end).unwrap_or_default().char_indices().filter(|&(_, c)| c == olo_kit::editor::PICTURE) {
+                while p < lines.len() && lines[p].end <= at + i {
+                    p += 1;
+                }
+                if let Some(holds) = out.get_mut(p) {
+                    *holds = true;
+                }
+            }
+        }
+        at = end;
+    }
+    out
+}
+
+/// Whether `rest`, what follows an `&`, would make it a character
+/// reference, which a reader turns into another character: `#` and
+/// digits, `#x` and hex digits, or a name, then `;`.
+fn starts_reference(rest: &str) -> bool {
+    let b = rest.as_bytes();
+    let (of, from): (fn(&u8) -> bool, usize) = match (b.first(), b.get(1)) {
+        (Some(b'#'), Some(b'x' | b'X')) => (u8::is_ascii_hexdigit, 2),
+        (Some(b'#'), _) => (u8::is_ascii_digit, 1),
+        (Some(c), _) if c.is_ascii_alphabetic() => (u8::is_ascii_alphanumeric, 0),
+        _ => return false,
+    };
+    // (The longest reference is 32 letters.)
+    let n = b[from..].iter().take(33).take_while(|c| of(c)).count();
+    n > 0 && b.get(from + n) == Some(&b';')
+}
+
+/// The run of backticks a code block's line starts with, after up to
+/// three spaces: as long a fence there would close the block.
+fn fence_run(line: &str) -> usize {
+    let spaces = line.bytes().take_while(|&b| b == b' ').count();
+    if spaces > 3 {
+        return 0;
+    }
+    line[spaces..].bytes().take_while(|&b| b == b'`').count()
+}
+
+/// The longest run of backticks in `s`.
+fn longest_ticks(s: &str) -> usize {
+    s.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
+/// How a paragraph's text is written.
+#[derive(Default, Clone, Copy)]
+struct Inline {
+    /// A heading's: its bold is the paragraph's, not marked.
+    heading: bool,
+    /// A quote's: its italics are the paragraph's.
+    quote: bool,
+    /// At a line's start, where a mark there would start a block.
+    line_start: bool,
+    /// A Code paragraph's, written as an ordinary one: all in code spans.
+    code: bool,
+}
+
+/// One paragraph's text with Markdown's marks for its styles.
+fn inline_markdown(text: &str, runs: &[Run], range: Range<usize>, how: Inline) -> String {
+    let Inline { heading, quote, line_start, code: all_code } = how;
     // Spans with the same marks run together.
     type Marks<'a> = (bool, bool, bool, bool, Option<&'a str>);
     let mut parts: Vec<(String, Marks)> = Vec::new();
     // Pictures, as Markdown has them, written as they are.
     let mut raw: Vec<usize> = Vec::new();
     for (r, s) in spans(runs, range) {
-        if let Some(pic) = &s.picture {
-            for _ in text[r].chars().filter(|&c| c == olo_kit::editor::PICTURE) {
-                raw.push(parts.len());
-                let alt = pic.alt.replace(['[', ']'], "");
-                parts.push((format!("![{alt}]({})", pic.path.replace(' ', "%20").replace(')', "%29")), (false, false, false, false, None)));
+        let marks = (all_code || s.family == MONOSPACE, s.bold && !heading, s.italic && !quote, s.strikeout, s.link.as_deref());
+        // (A picture's run holds its pictures' characters. Anything else
+        // in it, as an older build could leave it, is text with the
+        // run's marks.)
+        let mut pieces = Vec::new();
+        match &s.picture {
+            None => pieces.push((r.clone(), None)),
+            Some(pic) => {
+                let mut from = r.start;
+                for (i, c) in text[r.clone()].char_indices().filter(|&(_, c)| c == olo_kit::editor::PICTURE) {
+                    let at = r.start + i;
+                    pieces.push((from..at, None));
+                    pieces.push((at..at + c.len_utf8(), Some(pic)));
+                    from = at + c.len_utf8();
+                }
+                pieces.push((from..r.end, None));
             }
-            continue;
         }
-        let marks = (s.family == MONOSPACE, s.bold && !heading, s.italic && !quote, s.strikeout, s.link.as_deref());
-        let last_raw = parts.len().checked_sub(1).is_some_and(|k| raw.contains(&k));
-        match parts.last_mut() {
-            Some((t, m)) if *m == marks && !last_raw => t.push_str(&text[r]),
-            _ => parts.push((text[r].to_owned(), marks)),
+        for (piece, pic) in pieces.into_iter().filter(|(piece, _)| !piece.is_empty()) {
+            if let Some(pic) = pic {
+                // (A picture with no file to link to is left out.)
+                if pic.path.is_empty() {
+                    continue;
+                }
+                raw.push(parts.len());
+                // (Its description as text: a mark in it read as a mark
+                // would be lost from it.)
+                let alt = escape_markdown(&pic.alt, false);
+                parts.push((format!("![{alt}]({})", link_path(&pic.path)), (false, false, false, false, None)));
+                continue;
+            }
+            let last_raw = parts.len().checked_sub(1).is_some_and(|k| raw.contains(&k));
+            match parts.last_mut() {
+                Some((t, m)) if *m == marks && !last_raw => t.push_str(&text[piece]),
+                _ => parts.push((text[piece].to_owned(), marks)),
+            }
         }
     }
     let mut out = String::new();
@@ -750,27 +899,38 @@ fn inline_markdown(text: &str, runs: &[Run], range: Range<usize>, heading: bool,
         let body = t.trim();
         let (lead, tail) = (&t[..t.len() - t.trim_start().len()], &t[t.trim_end().len()..]);
         out.push_str(lead);
+        // (Spaces alone are all lead.)
         if body.is_empty() {
-            out.push_str(tail);
             continue;
         }
         if link.is_some() {
+            // (A "!" just before it would make the link a picture.)
+            if out.strip_suffix('!').is_some_and(|before| (before.len() - before.trim_end_matches('\\').len()) % 2 == 0) {
+                out.insert(out.len() - 1, '\\');
+            }
             out.push('[');
         }
+        // (Code text's bold, italics and strikeout go around its span.)
+        let marks = format!("{}{}{}", if strike { "~~" } else { "" }, if bold { "**" } else { "" }, if italic { "*" } else { "" });
+        out.push_str(&marks);
         if code {
-            let ticks = if body.contains('`') { "``" } else { "`" };
-            out.push_str(ticks);
+            // Longer than any run of backticks inside, and a space
+            // inside each end where the text starts or ends with one
+            // (the reader takes those spaces off again).
+            let ticks = "`".repeat(longest_ticks(body) + 1);
+            let pad = if body.starts_with('`') || body.ends_with('`') { " " } else { "" };
+            out.push_str(&ticks);
+            out.push_str(pad);
             out.push_str(body);
-            out.push_str(ticks);
+            out.push_str(pad);
+            out.push_str(&ticks);
         } else {
-            let marks = format!("{}{}{}", if strike { "~~" } else { "" }, if bold { "**" } else { "" }, if italic { "*" } else { "" });
-            out.push_str(&marks);
             out.push_str(&escape_markdown(body, line_start && k == 0 && lead.is_empty()));
-            out.extend(marks.chars().rev());
         }
+        out.extend(marks.chars().rev());
         if let Some(url) = link {
             out.push_str("](");
-            out.push_str(&url.replace(' ', "%20").replace(')', "%29"));
+            out.push_str(&link_url(url));
             out.push(')');
         }
         out.push_str(tail);
@@ -778,8 +938,52 @@ fn inline_markdown(text: &str, runs: &[Run], range: Range<usize>, heading: bool,
     out
 }
 
-/// Characters Markdown would take as marks, escaped; at a line's start
-/// also those that would make it a heading, quote or list.
+/// A web address as a Markdown link's destination: the characters that
+/// would end it, open it in angle brackets or be read as an escape
+/// written as %XX (the address means the same), its own %XX kept, and an
+/// `&` that would start a character reference escaped (the reader takes
+/// the backslash off).
+fn link_url(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for (i, c) in url.char_indices() {
+        match c {
+            '&' if starts_reference(&url[i + 1..]) => out.push_str("\\&"),
+            ' ' | '(' | ')' | '<' | '>' | '\\' => out.push_str(&format!("%{:02X}", c as u32)),
+            c if c.is_control() => {
+                let mut b = [0; 4];
+                for byte in c.encode_utf8(&mut b).bytes() {
+                    out.push_str(&format!("%{byte:02X}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A file's path as a Markdown link's destination: the characters that
+/// would end it or be read as an escape written as %XX (the reader turns
+/// them back: `markdown_picture`).
+fn link_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            '%' | '&' | ' ' | '(' | ')' | '<' | '>' | '\\' => out.push_str(&format!("%{:02X}", c as u32)),
+            c if c.is_control() => {
+                let mut b = [0; 4];
+                for byte in c.encode_utf8(&mut b).bytes() {
+                    out.push_str(&format!("%{byte:02X}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Characters Markdown would take as marks, escaped, and an `&` that
+/// would start a character reference; at a line's start also those that
+/// would make it a heading, quote or list.
 fn escape_markdown(s: &str, line_start: bool) -> String {
     // "1." at a line's start would number a list: its dot escaped.
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
@@ -787,7 +991,7 @@ fn escape_markdown(s: &str, line_start: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for (i, c) in s.char_indices() {
         let starts = line_start && i == 0;
-        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || (starts && matches!(c, '#' | '>' | '-' | '+')) || Some(i) == number {
+        if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '~') || (c == '&' && starts_reference(&s[i + 1..])) || (starts && matches!(c, '#' | '>' | '-' | '+')) || Some(i) == number {
             out.push('\\');
         }
         out.push(c);
@@ -1041,6 +1245,151 @@ mod tests {
         assert_eq!(to_markdown(&text, &runs, &paras), "1\\. not a list and a \\*star\\*\n");
     }
 
+    /// Text that Markdown would read as its marks comes back from the
+    /// reader as it was written: a fence in a code block, backticks in
+    /// code, a link whose address has a parenthesis, and a space between
+    /// two bold words (written once).
+    #[test]
+    fn markdown_written_reads_back_as_it_was() {
+        let text = "```\n  ````x\nUse `a`` here\nA B\nsee it";
+        let mono = Style { family: MONOSPACE.into(), ..Style::default() };
+        let bold = Style { bold: true, ..Style::default() };
+        let link = Style { link: Some("https://e.com/a(b c".into()), ..Style::default() };
+        let run = |len, style: &Style| Run { len, style: style.clone() };
+        let plain = Style::default();
+        let runs = [run(12, &plain), run(4, &plain), run(4, &mono), run(6, &plain), run(1, &bold), run(1, &plain), run(1, &bold), run(1, &plain), run(6, &link)];
+        let code = Para { kind: Kind::Code, ..Para::default() };
+        let paras = [code.clone(), code, Para::default(), Para::default(), Para::default()];
+        let md = to_markdown(text, &runs, &paras);
+        let (back, back_runs, back_paras) = from_markdown(&md);
+        assert_eq!(back, text, "{md}");
+        assert_eq!(back_paras.iter().map(|p| p.kind).collect::<Vec<_>>(), [Kind::Code, Kind::Code, Kind::Body, Kind::Body, Kind::Body], "{md}");
+        let d = Doc::with_paras(back, Some(back_runs), Some(back_paras));
+        let at = |s: &str| d.text().find(s).unwrap();
+        assert_eq!(d.style_at(at("`a``") + 1).family, MONOSPACE, "{md}");
+        assert!(d.style_at(at("A B") + 1).bold && d.style_at(at("A B") + 3).bold, "{md}");
+        assert_eq!(d.style_at(at("see it") + 1).link.as_deref(), Some("https://e.com/a%28b%20c"), "{md}");
+    }
+
+    /// What would read back as other text comes back as it was written:
+    /// an `&` that starts a character reference, in text, in a picture's
+    /// description and in a link's address, and in a picture's file name,
+    /// which leads to that file and not to one named as the reference
+    /// reads. A table's row set to Code is a row, after a code block, and
+    /// code in bold in a link, in a Code paragraph with a picture, reads
+    /// back bold and linked. Before, each read back as another character,
+    /// the second picture was read, the row went inside the code block,
+    /// and the code lost its bold and link.
+    #[test]
+    fn markdown_reads_back_references_rows_and_marked_code_as_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let printer = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png");
+        let (named, plain) = (dir.path().join("a&amp;b.png"), dir.path().join("a&b.png"));
+        std::fs::copy(printer, &named).unwrap();
+        let mut other = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(2, 2)).write_to(&mut other, image::ImageFormat::Png).unwrap();
+        std::fs::write(&plain, other.into_inner()).unwrap();
+        let picture = crate::doc::Picture { path: named.to_string_lossy().into_owned(), width: 48.0, height: 48.0, alt: "Figure &copy;".into() };
+        let run = |len, style: Style| Run { len, style };
+        let link = Style { link: Some("https://example.org/?q=&amp;".into()), ..Style::default() };
+        let text = "&amp; \u{FFFC} see";
+        let runs = [run(6, Style::default()), run(3, Style { picture: Some(picture), ..Style::default() }), run(1, Style::default()), run(3, link)];
+        let md = to_markdown(text, &runs, &[Para::default()]);
+        let (back, back_runs, _) = from_markdown_in(&md, Some(dir.path()));
+        assert_eq!(back, text, "{md}");
+        let d = Doc::with_paras(back, Some(back_runs), None);
+        let pic = d.style_at(7).picture.clone().expect("no picture read back");
+        assert_eq!((std::path::Path::new(&pic.path), pic.alt.as_str()), (named.as_path(), "Figure &copy;"), "{md}");
+        assert_eq!(d.style_at(d.text().find("see").unwrap() + 1).link.as_deref(), Some("https://example.org/?q=&amp;"), "{md}");
+        // A Code row after a code line.
+        let code = Para { kind: Kind::Code, ..Para::default() };
+        let row = Para { row: Some(Row::default()), ..code.clone() };
+        let md = to_markdown("x = 1\na\tb", &[run(9, Style::default())], &[code.clone(), row]);
+        let (_, _, paras) = from_markdown(&md);
+        assert!(paras.len() == 2 && paras[0].kind == Kind::Code && paras[1].row.is_some(), "{md}");
+        // Code in bold in a link, in a Code paragraph with a picture.
+        let marked = Style { bold: true, link: Some("https://e.com/".into()), ..Style::default() };
+        let picture = crate::doc::Picture { path: "/nowhere.png".into(), width: 48.0, height: 48.0, alt: String::new() };
+        let md = to_markdown("word \u{FFFC}", &[run(4, marked), run(1, Style::default()), run(3, Style { picture: Some(picture), ..Style::default() })], &[code]);
+        let (back, back_runs, _) = from_markdown(&md);
+        let s = Doc::with_paras(back, Some(back_runs), None).style_at(1);
+        assert_eq!((s.family.as_str(), s.bold, s.link.as_deref()), (MONOSPACE, true, Some("https://e.com/")), "{md}");
+    }
+
+    /// Markdown writes what it was given and reads it back so (code
+    /// review's findings 7, 9, 10 and 11 on FIX 3, the first three as
+    /// Export had them before): a "!" just before a link, a letter typed
+    /// in bold beside a picture, a run an older build left holding a
+    /// picture and text, every cell of a table whose rows differ in
+    /// length, and a link after a picture in the second of two Code
+    /// paragraphs that one picture run spans, which the note says nothing
+    /// about. Before, the link was written as a picture and lost with the
+    /// "!", the letters were left out, the third cell was dropped, and
+    /// the note said the link would be lost though it was written.
+    #[test]
+    fn markdown_writes_text_beside_pictures_links_and_cells_as_they_are() {
+        let run = |len, style: Style| Run { len, style };
+        let link = Style { link: Some("https://example.org".into()), ..Style::default() };
+        let md = to_markdown("Go!site", &[run(3, Style::default()), run(4, link.clone())], &[Para::default()]);
+        assert_eq!(md, "Go\\![site](https://example.org)\n");
+        let (back, back_runs, _) = from_markdown(&md);
+        let d = Doc::with_paras(back, Some(back_runs), None);
+        assert_eq!((d.text(), d.style_at(4).link.as_deref()), ("Go!site", Some("https://example.org")), "{md}");
+        // Bold typed after a picture, nothing selected.
+        let picture = crate::doc::Picture { path: "/nowhere.png".into(), width: 48.0, height: 48.0, alt: "Chart".into() };
+        let mut d = Doc::with_paras(String::new(), None, None);
+        d.insert_picture(0..0, picture.clone(), 0..0);
+        let at = d.text().len();
+        d.restyle(at..at, at..at, |s| s.bold = true);
+        d.edit(at..at, "X", at..at);
+        // (The letter isn't part of the picture: a picture's run holds
+        // only its picture.)
+        assert!(d.style_at(at + 1).picture.is_none());
+        let bold_after = |text: &str, runs: &[Run]| {
+            let md = to_markdown(text, runs, &[Para::default()]);
+            let (back, back_runs, _) = from_markdown(&md);
+            let d = Doc::with_paras(back, Some(back_runs), None);
+            let x = d.text().find('X').unwrap_or_else(|| panic!("X lost: {md}"));
+            assert!(md.starts_with("![Chart](/nowhere.png)") && d.style_at(x + 1).bold, "{md}");
+        };
+        bold_after(d.text(), d.runs());
+        // (One run, picture and letter, as an older build kept them.)
+        let mixed = Style { bold: true, picture: Some(picture.clone()), ..Style::default() };
+        bold_after("\u{FFFC}X", &[run(4, mixed)]);
+        // A table's rows of two cells, three and one: the head as wide as
+        // the widest, the others as they are.
+        let row = Para { row: Some(Row::default()), ..Para::default() };
+        let md = to_markdown("A\tB\n1\t2\t3\nx", &[run(11, Style::default())], &[row.clone(), row.clone(), row]);
+        assert_eq!(md, "| A | B |  |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| x |\n");
+        let (back, _, _) = from_markdown(&md);
+        assert_eq!(back.lines().nth(1), Some("1\t2\t3"), "{md}");
+        // One picture run over two Code paragraphs, a link after.
+        let code = Para { kind: Kind::Code, ..Para::default() };
+        let text = "\u{FFFC}\n\u{FFFC} see";
+        let runs = [run(7, Style { picture: Some(picture), ..Style::default() }), run(4, link)];
+        let lost = crate::keeps::keeps(1, text, &runs, &[code.clone(), code.clone()], Align::Left, None).markdown;
+        assert!(!lost.contains(&crate::keeps::Lost::CodeStyles), "{lost:?}");
+        let md = to_markdown(text, &runs, &[code.clone(), code]);
+        let (back, back_runs, _) = from_markdown(&md);
+        let d = Doc::with_paras(back, Some(back_runs), None);
+        let see = d.text().find("see").unwrap_or_else(|| panic!("{md}"));
+        assert_eq!(d.style_at(see + 1).link.as_deref(), Some("https://example.org"), "{md}");
+    }
+
+    /// Saved as Markdown, numbered items keep the numbers the window
+    /// shows (each written "1." before), and under a Title the headings
+    /// go a level down, the Title the one "#" (Heading 1 was written as
+    /// another "#").
+    #[test]
+    fn markdown_keeps_numbers_and_puts_headings_under_a_title() {
+        let mut d = Doc::new("Trip\nDay one\na\nb\nsub\nc\nAfter".into(), None);
+        d.set_kind(0..0, 0..0, Kind::Title);
+        d.set_kind(5..5, 0..0, Kind::Heading1);
+        d.set_paras(13..22, 0..0, |p| p.list = List::Number);
+        d.set_paras(17..18, 0..0, |p| p.level = 1);
+        assert_eq!(to_markdown(d.text(), d.runs(), d.paras()), "# Trip\n\n## Day one\n\n1. a\n2. b\n    1. sub\n3. c\n\nAfter\n");
+    }
+
     #[test]
     fn word_and_opendocument_round_trip() {
         let (text, runs, paras) = from_markdown("# Plan\n\nSome **bold**, *italic*, `code` and [a link](https://e.com).\n\n- one\n    1. sub\n\n> quoted\n");
@@ -1142,5 +1491,12 @@ mod tests {
         let (t3, r3, _) = from_markdown_in(&md, None);
         assert!(t3.contains('\u{FFFC}'));
         assert!(r3.iter().any(|r| r.style.picture.as_ref().is_some_and(|p| p.path == file && p.width == 12.0)));
+        // Its description whole, marks and all.
+        let alt = "A [big] *printer* `x` \\ _y_";
+        let mut runs = runs;
+        runs[1].style.picture.as_mut().unwrap().alt = alt.into();
+        let md = to_markdown(&text, &runs, &paras);
+        let (_, r4, _) = from_markdown_in(&md, None);
+        assert_eq!(r4.iter().find_map(|r| r.style.picture.as_ref()).map(|p| p.alt.as_str()), Some(alt), "{md}");
     }
 }

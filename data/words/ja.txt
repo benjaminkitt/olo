@@ -35161,12 +35161,6 @@ Olo の設定フォルダーと状態フォルダーが重なっているため�
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 2 つのパスが同じ保護対象のファイルまたはフォルダーを指しているため（{} は {} と同じです）、バックアップはそれらを区別できません。何も書き込まれていません。
 
-“{}” can’t be saved here with its styles.
-「{}」はスタイルを保ったままここへ保存できません。
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-このディスクはドキュメントのフォント、色、画像を保持できないため、何も保存されませんでした。これらを保つには、ファイル ▸ エクスポート で OpenDocument などの形式を選ぶか、別のディスクに保存してください。
-
 The styles of “{}” couldn’t be read.
 「{}」のスタイルを読み込めませんでした。
 
@@ -35685,3 +35679,153 @@ The accent colour of “{}” wasn’t changed: {}
 
 {} removed the accent colour of the project “{}”
 {} がプロジェクト「{}」のアクセントカラーを解除しました
+
+Rich Text (RTF)
+リッチテキスト (RTF)
+
+fonts
+フォント
+
+text sizes
+文字サイズ
+
+colours
+色
+
+underline
+下線
+
+alignment
+配置
+
+indents
+インデント
+
+tab stops
+タブ位置
+
+table column widths
+表の列幅
+
+picture sizes
+画像のサイズ
+
+header and footer
+ヘッダーとフッター
+
+spaces or tabs at the start of a line
+行頭のスペースやタブ
+
+unreadable pictures
+読み込めない画像
+
+List join: {}, {}
+{}、{}
+
+Markdown can’t keep: {}.
+Markdown では保持できないもの: {}。
+
+Plain Text keeps only the text of this document.
+プレーンテキストでは、このドキュメントのテキストだけが保持されます。
+
+Markdown keeps everything in this document.
+Markdown では、このドキュメントのすべてが保持されます。
+
+Rich Text keeps everything in this document.
+リッチテキストでは、このドキュメントのすべてが保持されます。
+
+Plain Text keeps everything in this document.
+プレーンテキストでは、このドキュメントのすべてが保持されます。
+
+Checking what each format keeps…
+各フォーマットで保持される内容を確認しています…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+「{}」はプレーンテキストファイルのため、このドキュメントのスタイルを保持できません。保存するフォーマットを選択してください。
+
+“{}” changed outside this window. Save it under another name, or replace it.
+「{}」はこのウィンドウの外で変更されました。別の名前で保存するか、置き換えてください。
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+他のファイルを置き換える恐れがあるため、StyledEditは「{}」に新しいファイルを保存できません。別のフォルダーを選択してください。
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+「{}」は置き換えられませんでした。ファイルはこのウィンドウの外で変更されました。元のファイルは「{}」として残っています。別の名前で保存してください。
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+「{}」は置き換えられませんでした。ファイルはこのウィンドウの外で変更されました。元のファイルは「{}」に「{}」として残っています。別の名前で保存してください。
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+「{}」は置き換えられませんでした。ファイルはこのウィンドウの外で変更されました。別の名前で保存してください。
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+「{}」は置き換えられませんでした。ファイルを読み込めません。別の名前で保存してください。
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+「{}」は置き換えられませんでした。このフォルダーでは、元のファイルを新しいファイルと並べて残すことができません。別の名前で保存してください。
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+「{}」は置き換えられませんでした。「{}」では、元のファイルを新しいファイルと並べて残すことができません。別の名前で保存してください。
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+「{}」は保存中に変更されたため、StyledEditはファイルをその名前に戻せませんでした。そこにあったファイルは、同じフォルダー内で「{}」という名前になっています。
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+「{0}」は保存中に変更されたため、StyledEditはファイルをその名前に戻せませんでした。そこにあったファイルは、「{2}」内で「{1}」という名前になっています。
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+「{}」は保存中に変更されたため、ドキュメントは保存されませんでした。そこにあったファイルは元の名前に戻っています。保存で残ったファイルには、ほかのプログラムによる変更が含まれている可能性があり、同じフォルダー内で「{}」という名前になっています。
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+「{0}」は保存中に変更されたため、ドキュメントは保存されませんでした。そこにあったファイルは元の名前に戻っています。保存で残ったファイルには、ほかのプログラムによる変更が含まれている可能性があり、「{2}」内で「{1}」という名前になっています。
+
+The original file was kept as “{}”.
+元のファイルは「{}」として残っています。
+
+Couldn’t finish saving “{}”.
+「{}」の保存を完了できませんでした。
+
+The original file was kept in this folder as “{}”.
+元のファイルはこのフォルダーに「{}」として残っています。
+
+The original file was kept in “{}” as “{}”.
+元のファイルは「{}」に「{}」として残っています。
+
+Replace “{}”?
+「{}」を置き換えますか?
+
+The original file will be kept in this folder as “{}”.
+元のファイルはこのフォルダーに「{}」として残ります。
+
+The original file will be kept in “{}” as “{}”.
+元のファイルは「{}」に「{}」として残ります。
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+「{}」は存在しないファイルへのリンクのため、何も保存されませんでした。別の名前を選択してください。
+
+{} (original)
+{} (オリジナル)
+
+{} (original {})
+{} (オリジナル {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+一部が120文字を超えているため、「{}」と一緒に保持できません。テキストは保存され、ヘッダーとフッターはこのウィンドウに残ります。保持するには、「ヘッダーとフッター」でその部分を短くするか、ドキュメントをリッチテキストとして保存してください。
+
+styles and links in code
+コード内のスタイルとリンク
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+「{}」には、このドキュメントを開いたときのスタイルが残っています。ドキュメントを保存するフォーマットを選択してください。
+
+“{}” already exists. Replace it?
+「{}」はすでに存在します。置き換えますか?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+「{}」はフォルダーです。別の名前を選択するか、フォルダーを開いてその中に保存してください。
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+「{}」はファイルではないため、置き換えられません。別の名前を選択してください。
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+「{}」がこのフォルダーにすでに存在するかどうかを確認できなかったため、何も保存されませんでした。別の名前か別のフォルダーを選択してください。

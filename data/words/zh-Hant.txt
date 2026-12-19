@@ -35161,12 +35161,6 @@ Olo 的設定資料夾和狀態資料夾重疊（{} 位於 {} 內），備份無
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 兩個路徑指向同一個受保護的檔案或資料夾（{} 與 {} 相同），備份無法區分它們。未寫入任何內容。
 
-“{}” can’t be saved here with its styles.
-無法在此處保留「{}」的樣式並儲存。
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-此磁碟無法儲存文件的字型、顏色和圖片，因此未儲存任何內容。若要保留它們，請選擇 檔案 ▸ 匯出 以使用 OpenDocument 等格式，或將文件儲存到另一顆磁碟。
-
 The styles of “{}” couldn’t be read.
 無法讀取「{}」的樣式。
 
@@ -35685,3 +35679,153 @@ The accent colour of “{}” wasn’t changed: {}
 
 {} removed the accent colour of the project “{}”
 {} 移除了專案「{}」的強調色
+
+Rich Text (RTF)
+富文字 (RTF)
+
+fonts
+字型
+
+text sizes
+文字大小
+
+colours
+顏色
+
+underline
+底線
+
+alignment
+對齊方式
+
+indents
+縮排
+
+tab stops
+定位點
+
+table column widths
+表格欄寬
+
+picture sizes
+圖片大小
+
+header and footer
+頁首與頁尾
+
+spaces or tabs at the start of a line
+行首的空格或定位字元
+
+unreadable pictures
+無法讀取的圖片
+
+List join: {}, {}
+{}、{}
+
+Markdown can’t keep: {}.
+Markdown 無法保留：{}。
+
+Plain Text keeps only the text of this document.
+純文字只保留此文件的文字。
+
+Markdown keeps everything in this document.
+Markdown 可保留此文件中的所有內容。
+
+Rich Text keeps everything in this document.
+富文字可保留此文件中的所有內容。
+
+Plain Text keeps everything in this document.
+純文字可保留此文件中的所有內容。
+
+Checking what each format keeps…
+正在檢查每種格式可保留的內容…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+「{}」是純文字檔案，無法保留此文件的樣式。請選擇儲存格式。
+
+“{}” changed outside this window. Save it under another name, or replace it.
+「{}」已在此視窗外變更。請改用其他名稱儲存，或將其取代。
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+在「{}」中儲存新檔案可能會取代其他檔案，因此 StyledEdit 無法儲存在此資料夾中。請選擇其他資料夾。
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+未取代「{}」。檔案已在此視窗外變更。原檔案已保留為「{}」。請改用其他名稱儲存。
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+未取代「{}」。檔案已在此視窗外變更。原檔案已在「{}」中保留為「{}」。請改用其他名稱儲存。
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+未取代「{}」。檔案已在此視窗外變更。請改用其他名稱儲存。
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+未取代「{}」。無法讀取該檔案。請改用其他名稱儲存。
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+未取代「{}」。此資料夾無法在新檔案旁保留原檔案。請改用其他名稱儲存。
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+未取代「{}」。無法在「{}」中的新檔案旁保留原檔案。請改用其他名稱儲存。
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+「{}」在儲存時被變更，StyledEdit 無法將檔案恢復到該名稱。原本在那裡的檔案現在於同一資料夾中名為「{}」。
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+「{0}」在儲存時被變更，StyledEdit 無法將檔案恢復到該名稱。原本在那裡的檔案現在於「{2}」中名為「{1}」。
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+「{}」在儲存時被變更，因此文件未儲存。原本在那裡的檔案已恢復為該名稱。儲存後留下的一個檔案可能包含其他程式的變更，現在於同一資料夾中名為「{}」。
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+「{0}」在儲存時被變更，因此文件未儲存。原本在那裡的檔案已恢復為該名稱。儲存後留下的一個檔案可能包含其他程式的變更，現在於「{2}」中名為「{1}」。
+
+The original file was kept as “{}”.
+原檔案已保留為「{}」。
+
+Couldn’t finish saving “{}”.
+無法完成儲存「{}」。
+
+The original file was kept in this folder as “{}”.
+原檔案已在此資料夾中保留為「{}」。
+
+The original file was kept in “{}” as “{}”.
+原檔案已在「{}」中保留為「{}」。
+
+Replace “{}”?
+要取代「{}」嗎？
+
+The original file will be kept in this folder as “{}”.
+原檔案將在此資料夾中保留為「{}」。
+
+The original file will be kept in “{}” as “{}”.
+原檔案將在「{}」中保留為「{}」。
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+「{}」是指向不存在檔案的連結，因此未儲存任何內容。請選擇其他名稱。
+
+{} (original)
+{} (原始檔案)
+
+{} (original {})
+{} (原始檔案 {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+其中一部分超過 120 個字元，因此無法隨「{}」保留。文字已儲存，頁首與頁尾仍保留在此視窗中。若要保留它們，請在「頁首與頁尾」中縮短該部分，或將文件儲存為富文字。
+
+styles and links in code
+程式碼中的樣式和連結
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+「{}」仍保留著此文件開啟時的樣式。請選擇儲存此文件的格式。
+
+“{}” already exists. Replace it?
+「{}」已存在。要取代嗎？
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+「{}」是一個資料夾。請選擇其他名稱，或開啟該資料夾以儲存在其中。
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+「{}」不是檔案，因此無法取代。請選擇其他名稱。
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+無法確定此資料夾中是否已有「{}」，因此未儲存任何內容。請選擇其他名稱或其他資料夾。

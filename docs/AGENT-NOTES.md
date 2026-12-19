@@ -2087,6 +2087,55 @@ and ends with the post unread. In the app, never decide by `is_open()` what a me
 from the window itself can tell you: StyledEdit's document says `Closed` before anything
 else it sends as it goes.
 
+### StyledEdit's Save panel waits for its note, and a command can be refused (2026-12-19, P2)
+
+- The Save panel of a styled document holds its Save while the note says
+  "Checking what each format keeps…". The answer comes from a worker,
+  which looks at the pictures' files. A window test that pauses the
+  document window (`held`) right after it opens the panel must first
+  wait for that answer with `settled(&window, …)`. Otherwise the panel's
+  Save does nothing and the test stops at its hang guard.
+- The panel closes when Save or Replace is accepted. A test that then
+  asks the panel with `panel.update(…)` gets a closed channel
+  (`RecvTimeoutError::Disconnected`): the panel has closed, and nothing
+  hangs.
+- In a test desktop, the menus socket answers `{"invoke":"save"}` with
+  `{"ok":false}` while the command is disabled, for example while the
+  document is still being read. A script sends it again until it gets
+  `ok`, with a hang guard, and doesn't assume the command ran.
+- The Save panel of a new window starts in the home folder, not in
+  Documents. A script that changes the saved file from outside must use
+  the folder the panel saved into.
+- In StyledEdit's own tests the Save panel's check runs on a worker
+  thread. A panel opened again after a refused save waits for its notes,
+  then looks at the name, and shows its question only after that check
+  answers. A test waits for the panel to come to rest before it reads
+  the question (`reopened(&window)` in StyledEdit's tests).
+- In the kit's own tests the panel's check runs at once, inside the
+  message that asked for it (`#[cfg(test)]` in `PanelView::spawn`), so
+  a kit test reads the answer right after it sends Save. StyledEdit's
+  tests build the kit without `cfg(test)` and get the worker.
+- In a test desktop, a script waits for a document's first read (its
+  status line counts its words) before it edits the document. Select
+  All sent during the read selects the empty document, so the Bold sent
+  after it changes nothing, and Save stays disabled.
+- In a test binary the language is English until the first test that
+  makes a `Lint` starts it from `$OLO_LANGUAGE` (`words::start("")`),
+  and the tests run in parallel. A test that opens no window and asks
+  for the same words twice (names it made at its start, then names the
+  code makes as it saves) can get English, then German, in the German
+  run. Such a test makes its words once and passes them on.
+- `Lint::tree_after` closes its window by posting to the window's
+  looper, and a file panel answers Cancelled as its window closes. An
+  answer read after `tree_after` returns is that Cancelled or nothing,
+  by how fast the close ran, so the kit's `driven` leaves Cancelled
+  out. A test that checks a panel gave no answer reads it that way.
+- A lock guard taken in an `if let … && let …` condition lives until the
+  end of the `if` body. A call in that body that locks the same `Mutex`
+  again waits forever: std's `Mutex` can't be locked twice by one
+  thread. StyledEdit's suite once stalled for 20 minutes with no test
+  output this way. Copy the value out with a `let` before the `if`.
+
 ### A test of a band, a light under the pointer or a colour reads what the window drew (2026-12-17, K3)
 
 `review::drawn_parts(cx)` (the kit's own tests; `pub(crate)`) answers what a window drew, in

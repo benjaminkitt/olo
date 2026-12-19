@@ -2854,6 +2854,12 @@ a round trip to app_server on every draw.
 Keep the time itself so a change also reaches earlier events.
 
 Use `files::format_time` for file dates. It leaves a missing date blank.
+`files::Identity::at(path)` tells one plain file from another: its
+device, inode, size and time of last writing, None for a name that
+isn't a plain file. A save that replaces a file it read checks the file
+is still that one. `files::entry(path)` follows the links at a name to
+where a file there is or would be, and says when a link leads nowhere
+(`Entry::Dangling`).
 Include `files::time_format()` in a row key when the row has a file date.
 Only a change of language or clock style requires new text for the same file.
 Terminal reads these two choices from the settings file on its client
@@ -3001,9 +3007,10 @@ lose anything important that cannot be regenerated, keep it inside the
 file instead. An optional attribute write must be best-effort and must
 never make the file save fail when the filesystem lacks xattr support.
 (StyledEdit's legacy attribute-styled format documented under StyledEdit
-below predates this rule; StyledEdit still reads and writes that legacy
-format while the move to Markdown/RTF is queued, so do not drop styles
-from existing attribute-styled files.)
+below predates this rule. StyledEdit still reads it, so do not drop
+styles from existing attribute-styled files, and never writes it: such a
+file is saved through the Save panel as Markdown, Rich Text or Plain
+Text, its original kept beside it.)
 
 A window an app keeps one of (its main window, History, a review) is
 shown with `open_or_raise(kept, cx, options, build, keep)`: brought
@@ -3318,7 +3325,10 @@ window it's asked in, on a looper of its own): a path typed or pasted
 listed under it, each folder read once off the looper, Tab completing
 and ↑↓ choosing. Whose names they are is the opener's (`go_to::Names`:
 how a folder is listed and a row drawn): `go_to::Plain` for the panels
-(a folder's icon or the kind's), Tracker's its own. Go hands the path
+(a folder's icon or the kind's), Tracker's its own. `go_to::shown(path)`
+is a path as Olo shows one to a person, the home folder written `~`:
+what the window reads back, and how an app names a folder that isn't
+the one a panel shows. Go hands the path
 back (`PanelMsg::GoTo`, by the panel's messenger): a folder's is where
 the panel goes; a file's, its folder with the file selected and in
 view once listed (`select_gone_to`; one the panel doesn't list, of
@@ -4022,7 +4032,11 @@ it.
   names read as ending there), and the whole text is in a tip on hover
   (`cut::note`; never a password's). A label that is cut ends by the
   letter (`style::fit`): most are names, where each letter kept tells
-  one from another.
+  one from another. While an input method composes, Undo and Redo do
+  nothing (`can_undo` and `can_redo` are false); what it commits is an
+  undo step of its own. In a one-line field each line break pasted or
+  committed (CR LF, CR or LF) becomes one space, before `no_controls`
+  drops other control characters.
   `TextFieldEvent::Changed` and `Typed`. No frame: callers draw the
   well (`TextControl` does). `set_colors` colours parts of its text from
   the text (a search's filters), `selection`/`set_selection`,
@@ -4602,6 +4616,9 @@ it.
   `select_all_text`: the field's Copy, Paste and Select All for an
   app's own Edit menu whose commands are its own (a terminal app's:
   Olo Agent Armada gives them to the field that has the keyboard).
+- `widgets::inline_warning(text)`: a warning said the same way, the
+  amber triangle (`warning_mark`) beside the words in panel ink, one
+  "Warning" to agents (the Save panel's note of what a format loses).
 - `widgets::inline_error(text)`: an error said on its own row under
   the control it's of (`error_mark`: a disc in the red the field is
   ringed in, a white "!" on it, its foot on the words' baseline, and
@@ -5439,7 +5456,69 @@ it.
   filtered files and paths outside `dir`. Without `multiple()` it selects
   the first match in the list. The user can change the selection or
   cancel. Use `FilePanel::message(text)` for a short note above the buttons.
-  It wraps to the panel width. Browser shows the receiving site here
+  It wraps to the panel width.
+  A Save panel can offer formats: `FilePanel::format(choice, extensions)`
+  puts a Format pop-up under the name, and the name's extension and the
+  format follow each other (`Extensions`: each option's extensions, the
+  first the one given; `added` gives a name without one the first on
+  Save). `notes` sets a note under it for each format (`Note::Checking`,
+  which holds Save until it is replaced, `Keeps`, or `Loses` in the
+  warning look), and the app sends new ones with `PanelMsg::Notes`,
+  naming the folder they were worked out for. In another folder, Save
+  and a question's Replace wait for the notes for that one, and the
+  answer carries the note it showed (`Answer::note`), so the app can
+  check it against the document as it is when the answer comes.
+  A name given by a click in the list, a double-click or Go to File or
+  Folder chooses its format as a typed one does, and the labels beside
+  the fields line up on a divider measured from their words in the
+  person's language. `reason(Reason::Says | Refused)` is a line above
+  the fields: why the panel opened, or why the save it answered was
+  refused, in the error look; the app says a new one with
+  `PanelMsg::Reason`. `check(f)` sees the path before the panel answers,
+  on a worker with the look at which file is there (its answer comes as
+  `PanelMsg::Checked`, dropped when the name, folder, choices or document
+  changed meanwhile, or the note of the format chosen changed;
+  `PanelView::at_rest` runs a closure once the folder is listed (a
+  folder gone to is waited for from the moment it is chosen) and no
+  check is under way, waiting to run or still out on a worker, for a
+  test or an agent that waits for it). A panel runs
+  one check at a time: Save pressed again while its check runs waits
+  for it, and a check for another name waits for the worker to end,
+  only the latest kept. A name the app lets through is refused, its
+  reason said as the refused line, when it holds a folder (links
+  followed), something that isn't a file, or can't be looked at. The
+  check says
+  `Verdict::Go`, `Ask(Card)` (a question that
+  stands in for the kit's question about replacing, so it shows only when
+  a file is at the name: anything else there is as for any name; Cancel
+  and its action, the action's `tag` given back in `Answer::card`) or
+  `Refuse(words)`. A refusal shows in place of the panel's reason while
+  it holds, and goes when the name, the folder, the format or the row
+  chosen changes, the reason back. `on_change(f)` hears
+  the folder and choices each time either changes. Save gives a name
+  the format's extension in the name field, and Save pressed again with
+  nothing typed is the same check. A save that is
+  refused opens the panel again as it was: `size` (from `Answer::size`),
+  `asking_replace` (the ordinary question about the file at the name),
+  `checking_again` (the check Save makes: the app's question, or the
+  kit's). Either waits for the notes of its folder and then looks at the
+  name; a name found free waits for a new Save, and a change of name,
+  folder or choices, or a folder row or no row chosen, meanwhile drops
+  it. One whose folder has gone opens in the home folder and asks
+  nothing there. A note changed while its check is out asks once the
+  notes are ready again. `Answer::again` says the answer
+  is the yes to the question the panel opened again with, before a
+  Cancel, another name, folder or row ended it. A question up goes when
+  the name becomes another, the format changes or its note does (the
+  name field then has the keyboard), a folder row is selected or the
+  selection cleared, a double-click on a file is a
+  new Save, never the yes to the question up, and the question's Cancel
+  gives the name field the keyboard back. The ordinary Replace question
+  (“… already exists. Replace it?”) is read by agents as an Alert. An
+  answer after the ordinary Replace
+  question carries the identity of the file it asked about
+  (`Answer::replacing`, `file_panel::replacing(path)`), so the save can
+  check it replaces that file and no other. Browser shows the receiving site here
   when you choose files or drop them from Tracker.
 - `open_with`: Open With, the same in every app that shows files
   (Tracker's windows and desktop, Quick Look, the file panels).
@@ -5933,7 +6012,10 @@ it.
   shows; beside a line of text, in a box `style::SPINNER_SIZE` square
   with half that for its radius),
   `widgets::check_box_look` (a check box's look alone, for one drawn in
-  a canvas: a task list's), `TextField::font(font)` and `max_len(n)`.
+  a canvas: a task list's), `TextField::font(font)` and `max_len(n)`,
+  and `no_controls()`, which keeps a field to one line of text: a line
+  break is one space, a tab typed or pasted becomes a space and any
+  other control character is dropped before `max_len` counts.
 - `WindowCx::set_input_region(Some(rectangles))` lets a click outside the
   rectangles reach the window underneath. The camera bubble sets rows
   across its circle when it opens. Use surface points from the top left.
@@ -20273,31 +20355,244 @@ field's keys pass through); typed characters flash their keys.
 
 ## StyledEdit (apps/styled-edit)
 
-Plain text files with styles, as on BeOS: the text is the file; fonts,
-sizes, colours, bold/italic/underline/strikeout (runs of byte lengths,
-JSON) go in the `user.olo.styles` attribute, alignment and wrapping in
-`user.olo.alignment` / `user.olo.wrap`, so other programs see plain
-text. Styles that no longer fit the text (edited elsewhere) are dropped.
-Non-UTF-8 files open as Latin-1 and save as UTF-8 (the status line says
-so); unwritable files are read-only (selectable, not editable).
+Markdown, Rich Text and plain text files. A styled document is saved as
+Markdown, Rich Text or Plain Text, the format chosen in the Save panel,
+and nothing of its styles goes beside the file. Older builds kept a
+plain text file's styles in attributes beside it (runs of byte lengths
+as JSON in `user.olo.styles`, alignment in `user.olo.alignment`,
+paragraphs in `user.olo.paragraphs`, falling back to `user.tabula.*`).
+StyledEdit still reads those files as styled documents
+(`doc/attributes.rs`; its writer, `doc::legacy`, is kept only for
+tests). Styles that no longer fit the text (edited elsewhere) are
+dropped. Non-UTF-8 files open as Latin-1 and save as UTF-8 (the status
+line says so); unwritable files are read-only (selectable, not
+editable).
 
-StyledEdit writes to a fresh hidden sibling (`.olo-<random>.saving`)
-before renaming over the original. Its attribute writer
-(`apps/styled-edit/src/doc/attributes.rs`) tries the complete plain JSON
-set first (`user.olo.styles`, `user.olo.alignment`,
-`user.olo.paragraphs`). Reading falls back to `user.tabula.*` when
-`user.olo.*` is absent. If a size or space limit stops that attempt,
-StyledEdit removes the attributes written on the draft so far and
-compresses each of them.
+Every save writes the whole file as a draft beside the name, under a
+hidden name of its own (`.olo-<random>.saving`), and puts it under the
+name by one of the roads in `entry.rs`. An `entry::Entry` opens the real
+folder once and works through it and the name: links in the folder and
+at the name are followed, a link is never replaced, and a link to a file
+that isn't there is refused (“… is a link to a file that isn’t there, so
+nothing was saved.”). The roads:
+
+- A new name (`Entry::put_new`): a move that refuses a taken name
+  (`RENAME_NOREPLACE`), else a hard link. With neither, the save is
+  refused (“StyledEdit can’t save a new file in “…” without the risk of
+  replacing another file.”). A name taken meanwhile is asked about.
+- A name the Save panel asked about replacing (`Entry::replace`): the
+  names are exchanged (`RENAME_EXCHANGE`) and the file that came out is
+  checked to be the one asked about, by its device, inode, size and time
+  of last writing (`files::Identity`). Another file is put back by the
+  exchange undone, and the panel asks again. An undo that fails keeps
+  that file under the hidden name, and an alert names it. An undo made
+  that finds a file other than the draft under the hidden name (a third
+  program wrote at the name meanwhile) keeps that file there, and the
+  alert says the other program's file is back under the name and names
+  the file left over (`entry::Refused::Unfinished`, `back`).
+- The document's own name, for a document its file can't keep
+  (`Entry::replace_keeping`): the original is kept beside it under a
+  second name, “NAME (original).EXT”, pinned by a hidden spare name
+  while the save runs, and checked to be the file the window read.
+- A Markdown, plain text or code file's own name (`Entry::put_in_place`):
+  moved over it with no check, as before.
+
+Every road looks at the draft's hidden name once more just before it
+moves the draft under a name, and again before a fallback when the file
+system can't make the first move. When the draft isn't there as it was
+sealed (another program wrote into it, or put another file at its
+hidden name), nothing goes under the name, that file is left where it
+is, and the save fails with the error `EAGAIN`, so the window keeps its
+changes. After an exchange, the two roads that exchange names check
+both files: the one that came out must be the one expected, and the one
+that went in the draft as it was sealed. When either isn't, they undo
+the exchange: what came out goes back under the name, and what went in,
+with any bytes written into it there, goes back under the hidden name,
+which is removed only when it holds the draft as it was sealed. An undo
+that fails leaves what came out under the hidden name. A file kept
+under the hidden name is named in the alert. A change made between a
+look and the move after it isn't seen.
+
+StyledEdit removes only the hidden names it made itself. The tests drive
+each road through `entry::Calls`, which refuses a call as a file system
+without it would, or lets another program act before a step.
+
+Save writes a window's own file when the file can keep the document: a
+Rich Text file the window read or last wrote, replaced by the exchange
+road with that file's identity (`DocView::identity`, kept in the
+window's snapshot; a snapshot from an older build has none, and an
+unknown file is never taken for the one read), and a Markdown, plain
+text or code document as text. Otherwise Save opens the Save panel
+(`DocView::save_panel`) with the reason above its fields: an old
+document or a plain file given styles (“… is a plain text file and
+can’t keep this document’s styles.”), a Rich Text file changed outside
+the window (“… changed outside this window.”), and no reason for a
+document without a file. A document is old as it was read
+(`DocView::legacy`, kept in the window's snapshot), whatever is done to
+its styles after. A file whose only old attribute is a paragraph
+alignment is old too, and opens styled whatever its name, and so is a
+file whose stored styles can't be read. A file is old by what it holds,
+not by its name: an old document at a Rich Text name keeps its original
+as any other does. A window
+restored from a build that kept no answer counts its file as old until
+its look at the file (`DocView::check_styles`) says otherwise, at any
+name: until then its own name asks with the question that keeps the
+original, whose Replace writes nothing (no file is known to check the
+original against). Meanwhile the panel starts on Rich Text at a Rich
+Text name, and at any other name as it does for an old document
+(Markdown when Markdown keeps everything). A question that keeps the original, answered once the window
+knows its file needs nothing kept, writes nothing, and the panel asks
+the ordinary question. The look
+counts only for the window's own file: the folder entry it found must be
+the one the window knows, and the identity too where the window knows
+it. A window that knows neither takes both from the look (a Rich Text
+file that isn't old only its entry). A look never makes an old document
+an ordinary one: only the window's own save does. When the look fails,
+nothing says what the file holds: the window can't be changed, and a
+save to its own file is refused (“… wasn’t replaced. The file can’t be
+read.”), whatever kind of file it is, at the panel's check and again at
+the write, so a question already up when the look fails writes nothing
+either. A save that makes the window's own file (its name freed) or
+puts the new file under its own name lets the window be changed again.
+A window that an older build kept showing its source (Markdown
+or code) over an old file comes back as it was: its Save opens the
+panel with no reason, and its file's own name asks with the question
+that keeps the original. An old
+document shown styled offers no other language under Document ▸
+Language until it is saved. An old document left holding only words (no styles,
+paragraph settings or alignment) says so (“… still has the styles this
+document had when it was opened.”), and its panel starts on the
+file's own format under its own name (Markdown for a Markdown name, else
+Plain Text); the reason follows the document as the notes do
+(`PanelMsg::Reason`). The window's own file is known by where its name
+led when it was read or last saved (`DocView::own_entry`, also kept), so
+a link that leads elsewhere later doesn't change which file is kept
+beside the save; the save itself refuses to replace that file by any
+other road (`saving::Outcome::Own`), and the panel asks again with the
+question that keeps it. Whether the window's own file needs its
+original kept is worked out again each time the panel opens, and at the
+write. The question is asked only when a file is at the name. Its tag
+carries the folder entry it is about and the second name it shows
+(`keep:ENTRY:SECOND`, each the hex of its bytes), and its answer keeps
+the original there. A name that leads to another entry by the time of
+the save writes nothing (`saving::Outcome::Moved`), and the panel asks
+again about what is there then; a tag that can't be read asks again
+too. When that entry is in another folder than the one the panel shows
+(the name is a link), the question and the notice after the save name
+that folder (“The original file will be kept in “~/…” as “…”.”, by
+`go_to::shown`). A Replace of the window's own file that the panel
+asked about as another than the one the window read is refused, and
+the panel asks again about the file there now. A Replace of that
+question goes through, once: for that file only (its identity), and
+only while that question is up (`Answer::again`: a Cancel, another
+name, folder or row ends it). While a window's
+save is in hand, from its panel's first opening (for a Save with no
+panel, from the start of its write) until the file is written or the
+panel is put away, every Document ▸ Language item and
+Revert to Saved are greyed, an agent's choice of one is refused, and a
+change another program makes to the file waits (it is read when the
+save ends with nothing written, however often the panel opens again
+before then: one worker at a time takes the file's stamp for it, and
+only the stamp asked for last, after the last save or read, counts). Save As, and Save while it is enabled,
+bring the open panel forward (a named document with nothing unsaved has
+only Save As). A Revert confirmed before a save began, or for a text that
+changed since, is dropped. A styled document's panel has a Format pop-up
+(Markdown, Rich Text (RTF), Plain Text: `keeps::Saved`), and a note
+under it says what the chosen format can't keep of the document.
+`keeps::keeps` works that out on a worker, once a revision
+(`DocView::note_keeps`), and Save waits while it is worked out. The save
+works it out again for the text it writes (`saving::run`): one that
+would lose more than the note said writes nothing, and the panel opens
+again with the new note. Saved over the window's own file, the panel
+first asks whether to replace it, naming the second name the original
+will have. A refused save opens the panel again at the same size, folder,
+format and name, with the reason or the question that comes next
+(`DocView::refused`); a refused save over the window's own file proposes
+a free name beside it (“NAME 2.EXT”). After a save as Markdown or Plain
+Text the window shows what the file holds, and its undo starts again.
+A save is done only once its folder is synced: a sync broken in on by a
+signal is made again, a file system that can't sync a folder (EINVAL,
+ENOTSUP) counts as synced, and a sync that fails once the file is under
+its name leaves the window unsaved, its alert naming the file and where
+the original was kept (`Calls::fsync`). Under the window's own name,
+the window takes the new file as its own (`Refused::Failed`'s `put`)
+and stays unsaved, even after a Save As from a window with nothing
+unsaved, so Save again replaces it there; under another name, the
+window keeps its own file.
+
+A file is read through one open of its name (`doc::load`): links
+followed, never one at the name itself, which is looked up once more
+only if it became one meanwhile, and nothing that isn't a plain file
+(`Entry::read_file`, which opens without waiting, so a pipe put there
+is refused). The text, the identity, the attributes, whether the file
+can be written and the folder its pictures are found in all come from
+that open file and its folder. The folder is opened only to be searched
+(`Entry::open_to_read`, `O_PATH`), so a folder that can't be listed is
+enough. Whether the file can be written is asked of the open file
+(`Entry::may_write`: `faccessat2` with `AT_EMPTY_PATH`); where the
+kernel lacks that call, the name's answer counts only while the name
+still holds the file opened.
+
+A document saved as Markdown has its pictures added to the folder beside
+it, “NAME pictures” (`pictures::into_folder`), and linked there by
+relative links, each name's characters that would end a link written as
+`%XX` (`convert::link_path`; the reader turns them back). A picture
+already in that folder, its name valid UTF-8, is linked where it is,
+once its own name's bytes are found usable (a held picture's name says
+the hash of its bytes, whatever a link there leads to).
+The note and the save read a picture's file the same way
+(`pictures::usable`). One with a file of its own
+keeps that file's name; one held for the document (`pictures::held`)
+becomes “Picture N” with its kind's extension. The names are tried in
+turn: the first that holds the same bytes is used, and the first free
+one is taken. Nothing in the folder is replaced or removed. A picture
+that can't be read is left out with its description; one that can't be
+read when it is to go in the folder, though it could be when the note
+was worked out, stops the save and opens the panel again, its note
+naming it. A refused save leaves what it added there. Numbered items keep
+the numbers the window shows, and in a document with a Title the Title
+is the one `#` heading and Heading 1 to 3 are `##` to `####`. A Code
+paragraph is a fenced block of its text alone: its bold, italic,
+strikeout and links are named in the note (“styles and links in code”),
+their words kept. A Code paragraph holding a picture is written as an
+ordinary paragraph, its text in code spans and its picture linked, and
+nothing is named. A table's row is a row whatever its kind, never a
+code block's line. Bold, italic and strikeout on a monospace span wrap
+its code span, and the reader gives inline code the bold, italic,
+strikeout and link around it. A fence is at least three backticks and
+longer than any run of backticks that starts one of its lines (after up
+to three spaces): a longer run inside a line leaves it at three. A code
+span's backticks outnumber its text's, a picture's description is
+escaped, an `&` that would start a character reference (`&amp;`,
+`&#38;`) is escaped (in a link's address too, and written `%26` in a
+picture's path), and a link destination's spaces, parentheses and angle
+brackets are written as `%XX`, so the file reads back as written. A
+file is Markdown by its extension, one of `markdown::EXTENSIONS` in
+any case, and an old document's panel keeps its name as spelled.
 
 Wrap Lines (`user.olo.wrap`, written only when it is off) and the header
-and footer (`user.olo.page`) are small settings, written apart after the
-others (`doc::small`). A file system that keeps no attributes (FAT32,
-exFAT, NFSv3) doesn't stop the save for them. `doc::save` says in
-`Written::page_kept` whether the header and footer were kept. When they
-weren't, the window saves the text, keeps the header and footer, and
-opens the alert “The header and footer weren’t saved” once in that
-window (`page_not_kept_said`; `DocView::page_not_kept_said` remembers
+and footer (`user.olo.page`) of a Markdown or plain text file are small
+settings kept beside it (`doc::small`). Each of the header's and
+footer's six parts holds at most `doc::PAGE_PART` characters, a tab
+typed in one becomes a space and other control characters are dropped
+(`TextField::no_controls`), so the attribute stays under 3 KiB. One
+read from a Rich Text or Word file can hold longer parts: the window
+keeps them whole, and the attribute is written only when its JSON fits
+`doc::PAGE_BYTES` (six parts of 120 characters at their longest), so a
+longer one is kept beside no file, and the note names the header and
+footer for every folder. A file system that keeps no attributes (FAT32,
+exFAT, NFSv3) doesn't stop the save for them. `doc::save` and
+`doc::write_draft` say in `Written::page` whether the header and footer
+were kept (`PageKept::Yes`, `NotHere` or `TooLong`). A save through the
+Save panel whose note didn't name them puts nothing under the name when
+they can't be kept: the panel opens again, its note naming them for the
+folder shown and the folder saved in (`PanelState::page_fails`), and
+the next Save there goes through (the folders kept as the panel showed
+them, and as the save found them, links followed). A save without the panel saves the
+text, keeps the header and footer, and opens the alert “The header and
+footer weren’t saved” once in that window, saying why: the disk keeps
+no attributes, or a part is longer than 120 characters
+(`page_not_kept_said`; `DocView::page_not_kept_said` remembers
 it was said). A Close, Revert or Quit whose save shows that alert stops
 there: the window stays open with the alert, and the next Close closes.
 The window marks that its header and footer are in it only
@@ -20310,10 +20605,8 @@ no number) are written as an empty `\header` and `\footer`, and read
 back as set (`olo_richtext::Document::page_set`): the other readers set
 it for a header or footer part, empty or not.
 
-A styled document saved under a `.rtf` name, in any case, is written as
-Rich Text (`save_rich_text`, through the same draft and rename:
-`doc::save_rich`), with its header and footer in the file and no style
-attributes beside it. `convert::to_rich_whole` reads every picture for
+A styled document saved as Rich Text is written with its header and
+footer in the file and no style attributes beside it (`saving::run`). `convert::to_rich_whole` reads every picture for
 the save, those in a table's cells too, each a paragraph of its own
 there, and checks each is whole (`pictures::whole`: a PNG's chunks to
 IEND or a JPEG's segments to its end, and a full decode). When one
@@ -20407,12 +20700,12 @@ UTF-8 isn't used (`doc::real_place`): a picture's path is a string, so
 its pictures are read from the document's own folder, as before links
 were followed.
 
-Each compressed value (up to 16 MiB of JSON) starts with a 44-byte
-header (`"OSZ"`, version byte `1`, the JSON length and compressed
-payload length as little-endian `u32` values, and the 32-byte SHA-256 of
-the JSON) followed by a Zstandard frame, split into at most 256 chunks
-of 8,192 bytes across the base attribute and `.1`, `.2`, and so on.
-StyledEdit writes the continuation parts before the base attribute.
+An older build compressed each value that didn't fit. A compressed
+value (up to 16 MiB of JSON) starts with a 44-byte header (`"OSZ"`,
+version byte `1`, the JSON length and compressed payload length as
+little-endian `u32` values, and the 32-byte SHA-256 of the JSON)
+followed by a Zstandard frame, split into at most 256 chunks of 8,192
+bytes across the base attribute and `.1`, `.2`, and so on.
 Older StyledEdit builds read and save a compressed-attribute file as
 plain text (showing `U+FFFC` where pictures sat) and can lose its styles
 if they save it.
@@ -20421,14 +20714,9 @@ On load, an old JSON value of the wrong type is ignored by itself.
 Invalid JSON, damaged or incomplete compressed attributes, out-of-range
 sizes, a SHA-256 mismatch, or a numbered part without its head or beside
 a plain JSON head set `Loaded.styles_unreadable` so StyledEdit can mark
-the window read-only. On write, any failure to store a required
-attribute returns an error that `doc::style_error` recognises before
-publication and leaves the existing file untouched.
+the window read-only.
 
-The window (`DocView`) shows both to the person. When a save returns a
-`doc::style_error`, it opens the alert “… can’t be saved here with its
-styles.” and the document stays unsaved, so closing it still asks. When
-`Loaded.styles_unreadable` is set, the window shows the text read-only,
+When `Loaded.styles_unreadable` is set, the window shows the text read-only,
 opens the alert “The styles of … couldn’t be read.” once, and adds
 “Styles unreadable” to its status line. That holds for a file opened, a
 file read again after another program wrote it, and a window restored
@@ -20494,8 +20782,8 @@ alert of the app's own (`app_error`), which stays open if the window
 closes. The Export commands are greyed while the file is being read or
 the window waits to be closed (`can_export`), and a name chosen then in
 an Export panel that was already open is not written and gets an alert
-of the same kind. The Save As panel carries what follows it
-(`Purpose::SaveAs`). The two alerts, Save changes and Revert to Saved,
+of the same kind. The Save panel carries what follows it
+(`Saving::after`), until it is answered or cancelled. The two alerts, Save changes and Revert to Saved,
 carry the path they were asked about, and the window drops an answer for
 any other path. The tests hold the next worker before it touches the
 file (`hold_next`), driving these orders with real readers and writers.
@@ -20596,7 +20884,8 @@ new paragraphs' settings). Removing text across paragraphs gives the
 paragraphs whose newlines are put back their own settings again
 (`Doc::splice`), so rows stay rows. Markdown's tables come in as rows
 (the head a bold header row), and Word, OpenDocument and RTF tables
-too; Export writes them as GitHub tables, `<table>`s, or tables in the
+too; Export writes them as GitHub tables (the head row as wide as the
+widest row, the others as they are), `<table>`s, or tables in the
 other formats; printing sets each row's cells in their columns, ruled
 and kept whole on a page. Columns dragged wider or narrower (a rule,
 in the editor) keep their widths in StyledEdit's own files and in Word,

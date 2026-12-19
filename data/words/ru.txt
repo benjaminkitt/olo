@@ -36064,12 +36064,6 @@ Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Два пути ведут к одному и тому же защищённому файлу или папке ({} совпадает с {}), поэтому Резервное копирование не может их отличить. Ничего не было записано.
 
-“{}” can’t be saved here with its styles.
-Не удалось сохранить «{}» здесь вместе со стилями.
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-Этот диск не может хранить шрифты, цвета и изображения документа, поэтому ничего не было сохранено. Чтобы сохранить их, выберите Файл ▸ Экспортировать в формат вроде OpenDocument или сохраните документ на другой диск.
-
 The styles of “{}” couldn’t be read.
 Не удалось прочитать стили «{}».
 
@@ -36645,3 +36639,153 @@ The accent colour of “{}” wasn’t changed: {}
 
 {} removed the accent colour of the project “{}”
 {}: акцентный цвет проекта «{}» удалён
+
+Rich Text (RTF)
+Форматированный текст (RTF)
+
+fonts
+шрифты
+
+text sizes
+размеры текста
+
+colours
+цвета
+
+underline
+подчёркивание
+
+alignment
+выравнивание
+
+indents
+отступы
+
+tab stops
+позиции табуляции
+
+table column widths
+ширина столбцов таблиц
+
+picture sizes
+размеры изображений
+
+header and footer
+колонтитулы
+
+spaces or tabs at the start of a line
+пробелы и табуляции в начале строки
+
+unreadable pictures
+нечитаемые изображения
+
+List join: {}, {}
+{}, {}
+
+Markdown can’t keep: {}.
+Markdown не может сохранить: {}.
+
+Plain Text keeps only the text of this document.
+Простой текст сохраняет только текст этого документа.
+
+Markdown keeps everything in this document.
+Markdown сохраняет всё содержимое этого документа.
+
+Rich Text keeps everything in this document.
+Форматированный текст сохраняет всё содержимое этого документа.
+
+Plain Text keeps everything in this document.
+Простой текст сохраняет всё содержимое этого документа.
+
+Checking what each format keeps…
+Проверка того, что сохраняет каждый формат…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+«{}» является файлом простого текста и не может сохранить стили этого документа. Выберите формат для сохранения.
+
+“{}” changed outside this window. Save it under another name, or replace it.
+«{}» изменён вне этого окна. Сохраните документ под другим именем или замените файл.
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+StyledEdit не может сохранить новый файл в «{}» без риска заменить другой файл. Выберите другую папку.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+«{}» не был заменён. Файл изменился вне этого окна. Исходный файл сохранён под именем «{}». Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+«{}» не был заменён. Файл изменился вне этого окна. Исходный файл сохранён в «{}» под именем «{}». Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+«{}» не был заменён. Файл изменился вне этого окна. Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+«{}» не был заменён. Файл не удаётся прочитать. Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+«{}» не был заменён. В этой папке нельзя сохранить исходный файл рядом с новым. Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+«{}» не был заменён. В «{}» нельзя сохранить исходный файл рядом с новым. Сохраните документ под другим именем.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+«{}» изменился во время сохранения, и StyledEdit не смог вернуть файлу это имя. То, что там было, теперь называется «{}» в той же папке.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+«{}» изменился во время сохранения, и StyledEdit не смог вернуть файлу это имя. То, что там было, теперь называется «{}» в папке «{}».
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+«{}» изменился во время сохранения, поэтому документ не был сохранён. То, что там было, снова называется так же. Файл, оставшийся после сохранения, в котором могут быть изменения другой программы, теперь называется «{}» в той же папке.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+«{}» изменился во время сохранения, поэтому документ не был сохранён. То, что там было, снова называется так же. Файл, оставшийся после сохранения, в котором могут быть изменения другой программы, теперь называется «{}» в папке «{}».
+
+The original file was kept as “{}”.
+Исходный файл сохранён под именем «{}».
+
+Couldn’t finish saving “{}”.
+Не удалось завершить сохранение «{}».
+
+The original file was kept in this folder as “{}”.
+Исходный файл сохранён в этой папке под именем «{}».
+
+The original file was kept in “{}” as “{}”.
+Исходный файл сохранён в «{}» под именем «{}».
+
+Replace “{}”?
+Заменить «{}»?
+
+The original file will be kept in this folder as “{}”.
+Исходный файл будет сохранён в этой папке под именем «{}».
+
+The original file will be kept in “{}” as “{}”.
+Исходный файл будет сохранён в «{}» под именем «{}».
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+«{}» является ссылкой на несуществующий файл, поэтому ничего не сохранено. Выберите другое имя.
+
+{} (original)
+{} (оригинал)
+
+{} (original {})
+{} (оригинал {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+Одна из частей длиннее 120 символов, поэтому их нельзя хранить вместе с «{}». Текст сохранён, а колонтитулы остаются в этом окне. Чтобы сохранить их, сократите эту часть в окне «Колонтитулы» или сохраните документ как форматированный текст.
+
+styles and links in code
+стили и ссылки в коде
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+«{}» всё ещё содержит стили, которые были у этого документа при открытии. Выберите формат для сохранения документа.
+
+“{}” already exists. Replace it?
+«{}» уже существует. Заменить?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+«{}» является папкой. Выберите другое имя или откройте папку, чтобы сохранить в ней.
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+«{}» не является файлом, поэтому его нельзя заменить. Выберите другое имя.
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+Не удалось выяснить, существует ли «{}» в этой папке, поэтому ничего не сохранено. Выберите другое имя или другую папку.

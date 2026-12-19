@@ -35464,12 +35464,6 @@ Olo के सेटिंग और स्टेट फ़ोल्डर आ�
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 दो रास्ते एक ही सुरक्षित फ़ाइल या फ़ोल्डर तक जाते हैं ({} और {} एक ही हैं), इसलिए बैकअप उनमें अंतर नहीं कर सकता। कुछ भी लिखा नहीं गया।
 
-“{}” can’t be saved here with its styles.
-“{}” को उसकी शैलियों के साथ यहाँ सहेजा नहीं जा सकता।
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-यह डिस्क दस्तावेज़ के फ़ॉन्ट, रंग और चित्र नहीं रख सकती, इसलिए कुछ भी सहेजा नहीं गया। इन्हें बनाए रखने के लिए OpenDocument जैसे फ़ॉर्मैट के लिए फ़ाइल ▸ निर्यात करें चुनें, या दस्तावेज़ को किसी दूसरी डिस्क पर सहेजें।
-
 The styles of “{}” couldn’t be read.
 “{}” की शैलियाँ पढ़ी नहीं जा सकीं।
 
@@ -36007,3 +36001,153 @@ The accent colour of “{}” wasn’t changed: {}
 
 {} removed the accent colour of the project “{}”
 {} ने “{}” प्रोजेक्ट का प्रमुख रंग हटा दिया
+
+Rich Text (RTF)
+रिच टेक्स्ट (RTF)
+
+fonts
+फ़ॉन्ट
+
+text sizes
+टेक्स्ट के आकार
+
+colours
+रंग
+
+underline
+रेखांकन
+
+alignment
+संरेखण
+
+indents
+इंडेंट
+
+tab stops
+टैब स्टॉप
+
+table column widths
+तालिका के स्तंभों की चौड़ाई
+
+picture sizes
+चित्रों के आकार
+
+header and footer
+शीर्षलेख और पादलेख
+
+spaces or tabs at the start of a line
+पंक्ति की शुरुआत में स्पेस या टैब
+
+unreadable pictures
+न पढ़े जा सकने वाले चित्र
+
+List join: {}, {}
+{}, {}
+
+Markdown can’t keep: {}.
+Markdown ये नहीं रख सकता: {}।
+
+Plain Text keeps only the text of this document.
+सादा टेक्स्ट इस दस्तावेज़ का केवल टेक्स्ट रखता है।
+
+Markdown keeps everything in this document.
+Markdown इस दस्तावेज़ की हर चीज़ रखता है।
+
+Rich Text keeps everything in this document.
+रिच टेक्स्ट इस दस्तावेज़ की हर चीज़ रखता है।
+
+Plain Text keeps everything in this document.
+सादा टेक्स्ट इस दस्तावेज़ की हर चीज़ रखता है।
+
+Checking what each format keeps…
+जाँचा जा रहा है कि हर प्रारूप क्या रखता है…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+“{}” एक सादा टेक्स्ट फ़ाइल है और इस दस्तावेज़ की शैलियाँ नहीं रख सकती। इसे सहेजने के लिए कोई प्रारूप चुनें।
+
+“{}” changed outside this window. Save it under another name, or replace it.
+“{}” इस विंडो के बाहर बदल गई। इसे किसी दूसरे नाम से सहेजें या बदलें।
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+StyledEdit किसी दूसरी फ़ाइल के बदले जाने के जोखिम के बिना “{}” में नई फ़ाइल नहीं सहेज सकता। कोई दूसरा फ़ोल्डर चुनें।
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+“{}” को बदला नहीं गया। फ़ाइल इस विंडो के बाहर बदल गई। मूल फ़ाइल “{}” के रूप में रखी गई है। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+“{}” को बदला नहीं गया। फ़ाइल इस विंडो के बाहर बदल गई। मूल फ़ाइल “{}” में “{}” के रूप में रखी गई है। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+“{}” को बदला नहीं गया। फ़ाइल इस विंडो के बाहर बदल गई। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+“{}” को बदला नहीं गया। फ़ाइल पढ़ी नहीं जा सकती। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+“{}” को बदला नहीं गया। इस फ़ोल्डर में मूल फ़ाइल को नई फ़ाइल के साथ नहीं रखा जा सकता। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+“{}” को बदला नहीं गया। “{}” में मूल फ़ाइल को नई फ़ाइल के साथ नहीं रखा जा सकता। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+“{}” सहेजे जाते समय बदल गई, और StyledEdit फ़ाइल को उस नाम पर वापस नहीं ला सका। जो वहाँ था, उसका नाम अब उसी फ़ोल्डर में “{}” है।
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+“{0}” सहेजे जाते समय बदल गई, और StyledEdit फ़ाइल को उस नाम पर वापस नहीं ला सका। जो वहाँ था, उसका नाम अब “{2}” में “{1}” है।
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+“{}” सहेजे जाते समय बदल गई, इसलिए दस्तावेज़ सहेजा नहीं गया। जो वहाँ था, वह फिर से उसी नाम पर है। सहेजने के बाद बची एक फ़ाइल, जिसमें किसी दूसरे प्रोग्राम के बदलाव हो सकते हैं, अब उसी फ़ोल्डर में “{}” नाम से है।
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+“{0}” सहेजे जाते समय बदल गई, इसलिए दस्तावेज़ सहेजा नहीं गया। जो वहाँ था, वह फिर से उसी नाम पर है। सहेजने के बाद बची एक फ़ाइल, जिसमें किसी दूसरे प्रोग्राम के बदलाव हो सकते हैं, अब “{2}” में “{1}” नाम से है।
+
+The original file was kept as “{}”.
+मूल फ़ाइल “{}” के रूप में रखी गई है।
+
+Couldn’t finish saving “{}”.
+“{}” को सहेजना पूरा नहीं हो सका।
+
+The original file was kept in this folder as “{}”.
+मूल फ़ाइल इस फ़ोल्डर में “{}” के रूप में रखी गई है।
+
+The original file was kept in “{}” as “{}”.
+मूल फ़ाइल “{}” में “{}” के रूप में रखी गई है।
+
+Replace “{}”?
+“{}” बदलें?
+
+The original file will be kept in this folder as “{}”.
+मूल फ़ाइल इस फ़ोल्डर में “{}” के रूप में रखी जाएगी।
+
+The original file will be kept in “{}” as “{}”.
+मूल फ़ाइल “{}” में “{}” के रूप में रखी जाएगी।
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+“{}” ऐसी फ़ाइल का लिंक है जो मौजूद नहीं है, इसलिए कुछ भी नहीं सहेजा गया। कोई दूसरा नाम चुनें।
+
+{} (original)
+{} (मूल)
+
+{} (original {})
+{} (मूल {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+इनका एक भाग 120 वर्णों से लंबा है, इसलिए इन्हें “{}” के साथ नहीं रखा जा सकता। टेक्स्ट सहेज लिया गया है, और शीर्षलेख और पादलेख इस विंडो में बने रहेंगे। इन्हें रखने के लिए शीर्षलेख और पादलेख में वह भाग छोटा करें या दस्तावेज़ को रिच टेक्स्ट के रूप में सहेजें।
+
+styles and links in code
+कोड में शैलियाँ और लिंक
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+“{}” में अब भी वे शैलियाँ हैं जो खोलते समय इस दस्तावेज़ में थीं। दस्तावेज़ को सहेजने के लिए कोई प्रारूप चुनें।
+
+“{}” already exists. Replace it?
+“{}” पहले से मौजूद है। इसे बदलें?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+“{}” एक फ़ोल्डर है। कोई दूसरा नाम चुनें, या उसमें सहेजने के लिए फ़ोल्डर खोलें।
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+“{}” फ़ाइल नहीं है, इसलिए इसे बदला नहीं जा सकता। कोई दूसरा नाम चुनें।
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+सहेजते समय यह पता नहीं चल सका कि “{}” इस फ़ोल्डर में पहले से मौजूद है या नहीं, इसलिए कुछ भी नहीं सहेजा गया। कोई दूसरा नाम या दूसरा फ़ोल्डर चुनें।

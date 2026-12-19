@@ -179,6 +179,81 @@ pub struct Choice {
     pub value: String,
 }
 
+/// A Save panel's format: an option of its Format pop-up ([`FilePanel::format`])
+/// with the file name extensions that say it (lowercase, without the dot),
+/// the first the one a name is given. `added`: Save gives a name without
+/// one of them the first (a format whose files are told by their names);
+/// else a name is saved as typed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Extensions {
+    pub option: String,
+    pub extensions: Vec<String>,
+    pub added: bool,
+}
+
+/// The note under a Save panel's Format pop-up, for one of its formats
+/// ([`FilePanel::notes`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Note {
+    /// Being worked out, in secondary ink: Save waits for it.
+    Checking(SharedString),
+    /// Nothing is lost, in secondary ink.
+    Keeps(SharedString),
+    /// Something is: the warning look ([`inline_warning`](crate::widgets::inline_warning)).
+    Loses(SharedString),
+}
+
+/// The line at the top of a Save panel's fields: why it opened, in the
+/// panel's ink, or why the save it answered was refused, in the inline
+/// error's look ([`FilePanel::reason`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reason {
+    Says(SharedString),
+    Refused(SharedString),
+}
+
+/// A question that stands in for a Save panel's fields when its app's
+/// check asks one ([`Verdict::Ask`]): an alert card (a warning's, or a
+/// note's), with Cancel and `action`, the default. Its `tag` is the app's,
+/// given back in the answer when `action` answers it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub title: SharedString,
+    /// Its paragraphs, an empty line apart.
+    pub detail: SharedString,
+    pub warning: bool,
+    pub action: SharedString,
+    pub tag: String,
+}
+
+/// What an app's check makes of the path a Save panel is about to answer
+/// with ([`FilePanel::check`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Verdict {
+    /// As any name: asked about if a file is there, else the answer.
+    Go,
+    /// This question in place of the panel's own about replacing the file
+    /// at the name. It is shown only when a file is there: for anything
+    /// else at the name the panel goes on as for [`Verdict::Go`]. (No
+    /// verdict asks about a new name.)
+    Ask(Card),
+    /// Not saved there: the panel stays, this reason in the error look.
+    Refuse(SharedString),
+}
+
+/// How a Save panel opened again asks about its name: the question about
+/// replacing the file there, or the app's check run first, as Save
+/// runs it. Either waits for the notes of its folder, and answers
+/// nothing when the name is free.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Again {
+    Question,
+    Check,
+}
+
+type Check = Arc<dyn Fn(&Path, &[Choice]) -> Verdict + Send + Sync>;
+type OnChange = Arc<dyn Fn(&Path, &[Choice]) + Send + Sync>;
+
 /// A panel to show: what it's for and what it offers.
 #[derive(Clone)]
 pub struct FilePanel {
@@ -195,6 +270,23 @@ pub struct FilePanel {
     pick_folders: bool,
     action_label: Option<SharedString>,
     choices: Vec<Choice>,
+    /// Which of `choices` is the format, and its options' extensions.
+    format: Option<(usize, Arc<Vec<Extensions>>)>,
+    /// Each format's note, by its option's id, and the folder they were
+    /// worked out for (a note can depend on the folder: the panel waits
+    /// for the notes of the folder it shows).
+    notes: Vec<(String, Note)>,
+    notes_dir: Option<PathBuf>,
+    /// The folder the app asked for (the panel shows the home folder
+    /// when that one isn't there).
+    asked_dir: PathBuf,
+    reason: Option<Reason>,
+    check: Option<Check>,
+    on_change: Option<OnChange>,
+    /// Opened again for the same save: how it asks about its name.
+    again: Option<Again>,
+    /// Its window's size, for one opened again.
+    size: Option<(f32, f32)>,
     /// The app it's shown for (its id): whose panels' sorting it opens
     /// with and keeps. This app's own, unless told ([`FilePanel::app`]).
     app: String,
@@ -219,11 +311,12 @@ impl FilePanel {
         Self::new(Mode::Folder, dir.into(), String::new())
     }
 
-    fn new(mode: Mode, dir: PathBuf, name: String) -> Self {
-        let dir = if dir.is_dir() { dir } else { home() };
+    fn new(mode: Mode, asked_dir: PathBuf, name: String) -> Self {
+        let dir = if asked_dir.is_dir() { asked_dir.clone() } else { home() };
         FilePanel {
             mode,
             dir,
+            asked_dir,
             name,
             types: Vec::new(),
             filters: Arc::default(),
@@ -234,6 +327,14 @@ impl FilePanel {
             pick_folders: false,
             action_label: None,
             choices: Vec::new(),
+            format: None,
+            notes: Vec::new(),
+            notes_dir: None,
+            reason: None,
+            check: None,
+            on_change: None,
+            again: None,
+            size: None,
             app: crate::app_id().to_owned(),
         }
     }
@@ -300,6 +401,92 @@ impl FilePanel {
         self.choices = choices;
         self
     }
+
+    /// A Save panel's Format pop-up, `choice` (a pop-up: its options the
+    /// formats, by id), under the name and before the other choices. The
+    /// name and the format agree: choosing a format gives the name the
+    /// format's first extension in place of the one it has (or after it,
+    /// when it has none of the formats'), and a name typed with one of a
+    /// format's extensions (matched without regard to case) chooses that
+    /// format. On Save a format whose extensions are `added` gives the name
+    /// its first when it has none of them. Its note ([`Self::notes`]) is
+    /// shown under it, and a note being worked out holds Save.
+    pub fn format(mut self, choice: Choice, extensions: Vec<Extensions>) -> Self {
+        if self.mode == Mode::Save {
+            self.choices.insert(0, choice);
+            self.format = Some((0, Arc::new(extensions)));
+        }
+        self
+    }
+
+    /// The Format pop-up's notes, by its options' ids, for the folder the
+    /// panel was asked to open in (an app changes them as they change,
+    /// with [`PanelMsg::Notes`]). Save waits while the notes it has are
+    /// another folder's: one the panel opened in place of a folder that
+    /// isn't there, or one it went to since.
+    pub fn notes(mut self, notes: Vec<(String, Note)>) -> Self {
+        self.notes = notes;
+        self.notes_dir = Some(self.asked_dir.clone());
+        self
+    }
+
+    /// The line at the top of a Save panel's fields.
+    pub fn reason(mut self, reason: Reason) -> Self {
+        self.reason = Some(reason);
+        self
+    }
+
+    /// Before a Save panel answers with a path (its name given the format's
+    /// extension), `check` says what of it, on a worker: as any name, a
+    /// question first, or refused ([`Verdict`]). One check runs at a time
+    /// for a panel; Save pressed again on the same name, folder and
+    /// choices waits for the one under way.
+    pub fn check(mut self, check: impl Fn(&Path, &[Choice]) -> Verdict + Send + Sync + 'static) -> Self {
+        self.check = Some(Arc::new(check));
+        self
+    }
+
+    /// `on_change` hears, on the panel's looper, the folder a Save panel
+    /// went to and its choices as they are, each time either changes: an
+    /// app whose notes depend on them sends new ones.
+    pub fn on_change(mut self, on_change: impl Fn(&Path, &[Choice]) + Send + Sync + 'static) -> Self {
+        self.on_change = Some(Arc::new(on_change));
+        self
+    }
+
+    /// Opens asking whether to replace the file at the name it proposes
+    /// (one that came there since the panel before answered). An answer
+    /// to that question says so ([`Answer::again`]).
+    pub fn asking_replace(mut self) -> Self {
+        self.again = (self.mode == Mode::Save).then_some(Again::Question);
+        self
+    }
+
+    /// Opens running the app's check on the name it proposes, as Save
+    /// does: its question when it has one, or the panel's own when a file
+    /// is there (a save asked again once what it would have done there
+    /// changed). With nothing there, it waits for Save to be pressed.
+    pub fn checking_again(mut self) -> Self {
+        self.again = (self.mode == Mode::Save).then_some(Again::Check);
+        self
+    }
+
+    /// Opens at this size (that of a panel before it, for the same save).
+    pub fn size(mut self, width: f32, height: f32) -> Self {
+        self.size = Some((width, height));
+        self
+    }
+}
+
+/// Where a name's extension starts (its dot), when it has one: not a
+/// name's first character, which makes a hidden file of one with none.
+fn extension_at(name: &str) -> Option<usize> {
+    name.rfind('.').filter(|&at| at > 0)
+}
+
+/// The extension of `name`, lowercase, when it has one.
+fn extension_of(name: &str) -> Option<String> {
+    extension_at(name).map(|at| name[at + 1..].to_lowercase())
 }
 
 /// What a panel came to: the result, the filter chosen (if any were
@@ -310,6 +497,24 @@ pub struct Answer {
     pub filter: Option<usize>,
     pub choices: Vec<Choice>,
     pub dir: PathBuf,
+    /// A Save panel that asked whether to replace the file at the name it
+    /// chose: which file that was, by the time it asked (its links
+    /// followed), for a save to check it is the one it replaces. None when
+    /// the file wasn't a plain one, or wasn't there.
+    pub replacing: Option<files::Identity>,
+    /// The tag of the app's question ([`Card`]) its action answered.
+    pub card: Option<String>,
+    /// The question answered was the one the panel opened again with
+    /// ([`FilePanel::asking_replace`], [`FilePanel::checking_again`]),
+    /// still up as it was asked: no Cancel, other name, folder or row
+    /// ended it.
+    pub again: bool,
+    /// The note shown under the Format pop-up for the format chosen, as
+    /// it was when the panel answered: an app checks the save against
+    /// what the person was told.
+    pub note: Option<Note>,
+    /// The size its window was, for another opened for the same save.
+    pub size: (f32, f32),
 }
 
 type OnDone = Box<dyn FnOnce(Answer) + Send>;
@@ -318,7 +523,11 @@ type OnDone = Box<dyn FnOnce(Answer) + Send>;
 /// once (Cancelled if the window is closed), on the panel's looper, and
 /// the window closes.
 pub fn show(title: impl Into<SharedString>, panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> WindowHandle<PanelView> {
-    show_in(window_options(title), panel, on_done)
+    let mut options = window_options(title);
+    if let Some(size) = panel.size {
+        options.size = size;
+    }
+    show_in(options, panel, on_done)
 }
 
 /// A panel's window, titled `title`, for [`show_in`] (to open it over
@@ -385,12 +594,70 @@ pub enum PanelMsg {
     Filter(usize),
     /// Return in Save's name.
     Save,
+    /// Save's name changed.
+    Named,
+    /// The Format pop-up's notes, by its options' ids, from the app, and
+    /// the folder they were worked out for.
+    Notes(Vec<(String, Note)>, PathBuf),
+    /// Why the panel opened, said anew by the app as what it saves
+    /// changes ([`FilePanel::reason`]).
+    Reason(Reason),
+    /// What the check of a name found, on a worker: the check it
+    /// answers (an answer for a name, folder, choice or document that has
+    /// changed since is dropped), and the path.
+    Checked(u64, PathBuf, Checked),
     /// Replace the file that's there, or don't.
     Replace(bool),
     Cancel,
     Ok,
     /// Go to File or Folder went to this path.
     GoTo(PathBuf),
+}
+
+/// What the check of a name Save was pressed on found, on a worker: the
+/// app's verdict, then what is at the name ([`PanelMsg::Checked`]).
+#[derive(Debug, Clone)]
+pub enum Checked {
+    /// Nothing there: the name is the answer. (Asked again on a panel
+    /// opened again: no question, and no answer.)
+    Free,
+    /// A plain file there (a link to one followed), asked about
+    /// replacing: which one it is.
+    Exists(Option<files::Identity>),
+    /// The app asks this question first.
+    Asked(Card),
+    /// The app refuses the name, or what is there isn't a file that can
+    /// be replaced (a folder, a pipe or a device, or what couldn't be
+    /// looked at), saying why.
+    Refused(SharedString),
+}
+
+/// What is at `path` for a Save panel's check, its links followed: the
+/// reason for what isn't a name to save at, or a plain file's identity.
+fn at_name(path: &Path) -> Checked {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let unknown =
+        || Checked::Refused(olo_kit_base::tr!("Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.", name).into());
+    // (What is at the name itself, sorted by that one answer; only a
+    // link is followed. Nothing there, or a link to nothing, is free: an
+    // app that writes through links refuses that itself, in its check.)
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Checked::Free,
+            Err(_) => return unknown(),
+        },
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Checked::Free,
+        Err(_) => return unknown(),
+    };
+    if meta.is_file() {
+        Checked::Exists(Some(files::Identity::of(&meta)))
+    } else if meta.is_dir() {
+        Checked::Refused(olo_kit_base::tr!("“{}” is a folder. Choose another name, or open the folder to save in it.", name).into())
+    } else {
+        Checked::Refused(olo_kit_base::tr!("“{}” isn’t a file, so it can’t be replaced. Choose another name.", name).into())
+    }
 }
 
 pub struct PanelView {
@@ -404,8 +671,20 @@ pub struct PanelView {
     list: ListModel,
     /// Save's name.
     name: Option<Child<TextField>>,
-    /// Asking whether to replace this existing file.
-    confirm: Option<PathBuf>,
+    /// Asking whether to replace this existing file (which one it is,
+    /// its links followed, when it's a plain one), and whether it is the
+    /// question the panel opened again with.
+    confirm: Option<(PathBuf, Option<files::Identity>, bool)>,
+    /// The app's question up, about this path, and whether it is the one
+    /// the panel opened again with.
+    card: Option<(Card, PathBuf, bool)>,
+    /// Why the name last checked can't be saved at: shown in place of
+    /// the reason the panel opened with, until the name, the folder, the
+    /// choices or the row chosen change, or a question is asked.
+    refused: Option<SharedString>,
+    /// The panel opened again, its question waiting for the notes of its
+    /// folder (dropped when the name, the folder or the choices change).
+    reopening: Option<(PathBuf, Again)>,
     /// The folder shown, followed as it changes.
     watch: Option<olo_kit_base::watch::Watch>,
     /// The Viewer showing a file for Space, while it is up, and what to
@@ -422,6 +701,22 @@ pub struct PanelView {
     /// Go to File or Folder, while it's up.
     go_to: Option<olo_interface::WindowHandle<crate::go_to::GoTo<crate::go_to::Plain>>>,
     on_done: Option<OnDone>,
+    /// The check of a name: each new one, and each change it could be
+    /// answering about, counts one on.
+    checks: u64,
+    /// The check whose answer is waited for, if one is, and what it is
+    /// about: its path, whether it runs the app's check, and whether it
+    /// is a panel opened again asking (whose free name answers nothing).
+    checking_name: Option<u64>,
+    checking_what: Option<(PathBuf, bool, bool)>,
+    /// The check running on a worker (one at a time), answering or not,
+    /// and the latest one waiting for it to end.
+    worker: Option<u64>,
+    pending: Option<(u64, PathBuf, Option<Check>, bool)>,
+    /// Save's name as the panel last took it (`named`).
+    last_name: Option<String>,
+    /// Told once no check is under way ([`PanelView::at_rest`]).
+    at_rest: Vec<Box<dyn FnOnce() + Send>>,
 }
 
 fn home() -> PathBuf {
@@ -479,12 +774,15 @@ impl PanelView {
         }
         let name = (panel.mode == Mode::Save).then(|| {
             let field = text_field(cx, |f| f.name("Save as").with_text(panel.name.clone()));
-            field.update(cx, |f, cx| f.caret_to_end(cx));
+            // The name without its extension selected, to type over: a
+            // new name keeps the extension that says how it is written.
+            let stem = extension_at(&panel.name).unwrap_or(panel.name.len());
+            field.update(cx, |f, cx| f.set_selection(0..stem, cx));
             // Return saves.
-            cx.subscribe(&field, |_: &mut PanelView, e: &TextFieldEvent, cx| {
-                if matches!(e, TextFieldEvent::Entered) {
-                    cx.send(PanelMsg::Save);
-                }
+            cx.subscribe(&field, |_: &mut PanelView, e: &TextFieldEvent, cx| match e {
+                TextFieldEvent::Entered => cx.send(PanelMsg::Save),
+                TextFieldEvent::Changed => cx.send(PanelMsg::Named),
+                _ => {}
             });
             field
         });
@@ -494,6 +792,8 @@ impl PanelView {
             None => list.focus(cx),
         }
         let dir = panel.dir.clone();
+        // (A panel opened again for the same save, its question asked.)
+        let again = panel.again.map(|a| (panel.dir.join(&panel.name), a));
         let exported = cx.messenger();
         cx.export_handle(move |handle| {
             exported.send(PanelMsg::Exported(handle));
@@ -508,6 +808,9 @@ impl PanelView {
             list,
             name,
             confirm: None,
+            card: None,
+            refused: None,
+            reopening: None,
             watch: None,
             look: None,
             look_in: None,
@@ -516,9 +819,167 @@ impl PanelView {
             menu_for: None,
             go_to: None,
             on_done: Some(on_done),
+            checks: 0,
+            checking_name: None,
+            checking_what: None,
+            worker: None,
+            pending: None,
+            last_name: None,
+            at_rest: Vec::new(),
         };
         v.go(dir, false, cx);
+        // (Opened in the home folder in place of one that isn't there:
+        // the app is told, for its notes, and the question about a file
+        // in that folder isn't asked of another there, as when the folder
+        // is changed.)
+        if v.panel.dir != v.panel.asked_dir {
+            v.changed();
+        }
+        // (Looked at on a worker once the notes are in: the question
+        // shows when it is known.)
+        v.reopening = again.filter(|_| v.panel.dir == v.panel.asked_dir);
+        v.reopen(cx);
         v
+    }
+
+    /// The question of a panel opened again, asked once the notes of its
+    /// folder are in (a card says what the note says).
+    fn reopen(&mut self, cx: &mut Cx<Self>) {
+        if self.reopening.is_none() || self.checking() {
+            return;
+        }
+        let Some((path, again)) = self.reopening.take() else { return };
+        let check = match again {
+            Again::Question => None,
+            Again::Check => Some(self.panel.check.clone().unwrap_or_else(|| Arc::new(|_: &Path, _: &[Choice]| Verdict::Go))),
+        };
+        self.check(path, check, true, cx);
+    }
+
+    /// Runs `done` once the folder is listed and no check of a name is
+    /// under way or waiting to run (a panel opened again asks once its
+    /// notes are in), at once when that is so: for a test, or an agent,
+    /// that waits for what the panel shows, its answer to Save or the
+    /// question it opened again with.
+    pub fn at_rest(&mut self, done: Box<dyn FnOnce() + Send>) {
+        match self.resting() {
+            true => done(),
+            false => self.at_rest.push(done),
+        }
+    }
+
+    /// (A worker still out with a check that no longer answers counts:
+    /// its answer is about to come.)
+    fn resting(&self) -> bool {
+        self.checking_name.is_none() && self.worker.is_none() && self.reopening.is_none() && !self.loading
+    }
+
+    /// A check under way no longer answers: the name, folder, choices or
+    /// document changed.
+    fn stale(&mut self) {
+        self.checks += 1;
+        self.checking_what = None;
+        self.checking_name = None;
+        self.rested();
+    }
+
+    fn rested(&mut self) {
+        if !self.resting() {
+            return;
+        }
+        for done in self.at_rest.drain(..) {
+            done();
+        }
+    }
+
+    /// `path` looked at on a worker: the app's check (`check`: the one
+    /// Save runs; None: only which file is there, for a question asked
+    /// again), then whether a file is there and which. Its answer comes
+    /// as `PanelMsg::Checked`.
+    ///
+    /// The same check asked for again while it is under way (Save
+    /// pressed again) waits for it. Another, while a worker still runs
+    /// one that no longer answers, waits for that worker to end; only
+    /// the latest waits.
+    fn check(&mut self, path: PathBuf, check: Option<Check>, again: bool, cx: &mut Cx<Self>) {
+        let what = (path.clone(), check.is_some(), again);
+        if self.checking_name.is_some() && self.checking_what.as_ref() == Some(&what) {
+            return;
+        }
+        self.checks += 1;
+        let asked = self.checks;
+        self.checking_name = Some(asked);
+        self.checking_what = Some(what);
+        match self.worker {
+            Some(_) => self.pending = Some((asked, path, check, again)),
+            None => self.spawn(asked, path, check, cx),
+        }
+    }
+
+    /// The check `asked` of `path`, on a worker.
+    fn spawn(&mut self, asked: u64, path: PathBuf, check: Option<Check>, cx: &mut Cx<Self>) {
+        self.worker = Some(asked);
+        let choices = self.panel.choices.clone();
+        // (An app's question only over a file: anything else at the name
+        // is as for any name.)
+        let look = move |path: &Path| match check.map_or(Verdict::Go, |check| check(path, &choices)) {
+            Verdict::Refuse(why) => Checked::Refused(why),
+            Verdict::Ask(card) => match at_name(path) {
+                Checked::Exists(_) => Checked::Asked(card),
+                other => other,
+            },
+            Verdict::Go => at_name(path),
+        };
+        // (In the kit's own tests the check is made at once, so a test
+        // drives Save and reads its answer in one step.)
+        #[cfg(test)]
+        {
+            let checked = look(&path);
+            self.checked(asked, path, checked, cx);
+        }
+        #[cfg(not(test))]
+        {
+            let to = cx.messenger();
+            std::thread::spawn(move || {
+                let checked = look(&path);
+                to.send(PanelMsg::Checked(asked, path, checked));
+            });
+        }
+    }
+
+    /// What the check `asked` found about `path`, if it still answers.
+    /// The worker is free again: the check waiting for it goes.
+    fn checked(&mut self, asked: u64, path: PathBuf, checked: Checked, cx: &mut Cx<Self>) {
+        if self.worker == Some(asked) {
+            self.worker = None;
+            if let Some((next, path, check, _)) = self.pending.take()
+                && self.checking_name == Some(next)
+            {
+                self.spawn(next, path, check, cx);
+            }
+        }
+        if self.checking_name != Some(asked) {
+            return self.rested();
+        }
+        self.checking_name = None;
+        let again = self.checking_what.take().is_some_and(|(_, _, again)| again);
+        match checked {
+            Checked::Refused(why) => self.refused = Some(why),
+            Checked::Asked(card) => {
+                self.refused = None;
+                self.card = Some((card, path, again));
+            }
+            Checked::Exists(replacing) => {
+                self.refused = None;
+                self.confirm = Some((path, replacing, again));
+            }
+            // (A question asked again whose file has gone: nothing to
+            // ask, and Save to be pressed.)
+            Checked::Free if again => {}
+            Checked::Free => self.finish(PanelResult::Chosen(path), cx),
+        }
+        cx.invalidate();
+        self.rested();
     }
 
     fn filter(&self) -> Option<usize> {
@@ -577,16 +1038,28 @@ impl PanelView {
             let d = dir.clone();
             std::thread::spawn(move || places::visited(&d));
         }
-        if self.panel.dir != dir {
+        let moved = self.panel.dir != dir;
+        // (Listing from here: nothing waiting for the panel to rest is
+        // told before the new folder is listed.)
+        self.loading = true;
+        if moved {
             self.panel.initial_files.clear();
+            // (A question is about the folder it was asked in.)
+            self.card = None;
+            self.confirm = None;
+            self.refused = None;
+            self.reopening = None;
+            self.stale();
         }
         self.panel.dir = dir.clone();
+        if moved {
+            self.changed();
+        }
         {
             let mut state = self.list.state_mut();
             let (multiple, sort) = (state.multiple, state.sort);
             *state = olo_kit_base::list::ListState { multiple, sort, ..Default::default() };
         }
-        self.loading = true;
         match &self.watch {
             Some(w) => w.set([dir.clone()]),
             None => {
@@ -623,11 +1096,8 @@ impl PanelView {
         }
         let (Some(dir), Some(name)) = (path.parent().map(Path::to_owned), path.file_name().map(|n| n.to_string_lossy().into_owned())) else { return };
         self.go(dir, true, cx);
-        match (&self.name, self.panel.mode) {
-            (Some(field), Mode::Save) => field.update(cx, |f, cx| {
-                f.set_text(name, cx);
-                f.caret_to_end(cx);
-            }),
+        match self.panel.mode {
+            Mode::Save if self.name.is_some() => self.name_set(name, cx),
             _ => self.panel.initial_files = BTreeSet::from([name]),
         }
     }
@@ -807,30 +1277,192 @@ impl PanelView {
         }
     }
 
-    /// Save: the path, or ask first if it exists.
+    /// Save: the path, or ask first if it exists (or the app's question).
+    /// While a question is up, its answer (Return answers it).
     fn save(&mut self, cx: &mut Cx<Self>) {
+        if self.card.is_some() || self.confirm.is_some() {
+            return self.replace(true, cx);
+        }
+        // (The format the name says, however the name got there.)
+        self.named(cx);
+        if self.checking() {
+            return;
+        }
         let Some(field) = &self.name else { return };
-        let name = field.read(cx).text().trim().to_owned();
+        let mut name = field.read(cx).text().trim().to_owned();
         if name.is_empty() || name.contains('/') {
             return;
         }
+        // A format whose files are told by their names: a name without
+        // one of its extensions gets the first, in the field first.
+        if let Some(ext) = self.format_extensions().filter(|e| e.added && !extension_of(&name).is_some_and(|x| e.extensions.contains(&x))).and_then(|e| e.extensions.first().cloned()) {
+            name = format!("{name}.{ext}");
+            field.update(cx, |f, cx| f.set_text(name.clone(), cx));
+            // (The name as the panel took it: Save pressed again with
+            // nothing typed is the same check.)
+            self.last_name = Some(name.clone());
+        }
+        // (The app's check and the file there are looked at on a worker:
+        // a folder on a slow disk doesn't hold the panel.)
         let path = self.panel.dir.join(&name);
-        if path.exists() {
-            self.confirm = Some(path);
+        let check = self.panel.check.clone().unwrap_or_else(|| Arc::new(|_: &Path, _: &[Choice]| Verdict::Go));
+        self.check(path, Some(check), false, cx);
+    }
+
+    /// A question's answer: the path, or the fields back as they were.
+    fn replace(&mut self, yes: bool, cx: &mut Cx<Self>) {
+        // (Not while what the note says is being worked out: the answer
+        // is checked against the note.)
+        if yes && self.checking() {
+            return;
+        }
+        let (card, confirm) = (self.card.take(), self.confirm.take());
+        match (yes, card, confirm) {
+            (true, Some((card, path, again)), _) => self.answer(PanelResult::Chosen(path), None, Some(card.tag), again, cx),
+            (true, None, Some((path, replacing, again))) => self.answer(PanelResult::Chosen(path), replacing, None, again, cx),
+            // (Its Cancel, clicked, had the keyboard and is gone: the name
+            // takes it back, for typing and Escape.)
+            (false, card, confirm) => {
+                if (card.is_some() || confirm.is_some())
+                    && let Some(f) = &self.name
+                {
+                    f.focus(cx);
+                }
+                cx.invalidate();
+            }
+            _ => cx.invalidate(),
+        }
+    }
+
+    /// Whether Save waits for the note of the format chosen: it is being
+    /// worked out, or the notes the panel has are another folder's.
+    fn checking(&self) -> bool {
+        if self.panel.notes.is_empty() {
+            return false;
+        }
+        self.panel.notes_dir.as_ref() != Some(&self.panel.dir) || self.chosen_format().is_some_and(|id| self.panel.notes.iter().any(|(o, n)| *o == id && matches!(n, Note::Checking(_))))
+    }
+
+    /// The note shown for the format chosen.
+    fn note_shown(&self) -> Option<Note> {
+        let id = self.chosen_format()?;
+        self.panel.notes.iter().find(|(o, _)| *o == id).map(|(_, n)| n.clone())
+    }
+
+    /// The id of the format chosen.
+    fn chosen_format(&self) -> Option<String> {
+        let (i, _) = self.panel.format.as_ref()?;
+        self.panel.choices.get(*i).map(|ch| ch.value.clone())
+    }
+
+    /// The extensions of the format chosen.
+    fn format_extensions(&self) -> Option<Extensions> {
+        let id = self.chosen_format()?;
+        let (_, all) = self.panel.format.as_ref()?;
+        all.iter().find(|e| e.option == id).cloned()
+    }
+
+    /// The format chosen in the pop-up: the name given its extension in
+    /// place of another format's (or after its own, when it has none of
+    /// theirs). A caret or a selection in the name before it stays; one
+    /// that reached into the extension ends at the name's end.
+    fn format_chosen(&mut self, cx: &mut Cx<Self>) {
+        let (Some(field), Some(ext), Some((_, all))) = (&self.name, self.format_extensions(), self.panel.format.clone()) else { return };
+        let Some(new) = ext.extensions.first() else { return };
+        let (name, selected) = {
+            let f = field.read(cx);
+            (f.text().to_owned(), f.selection())
+        };
+        let known = extension_of(&name).is_some_and(|x| all.iter().any(|e| e.extensions.contains(&x)));
+        if extension_of(&name).is_some_and(|x| ext.extensions.contains(&x)) {
+            return;
+        }
+        let stem = if known { extension_at(&name).unwrap_or(name.len()) } else { name.len() };
+        let renamed = format!("{}.{new}", &name[..stem]);
+        let end = renamed.len();
+        let keep = |at: usize| if at <= stem { at } else { end };
+        field.update(cx, |f, cx| {
+            f.set_text(renamed, cx);
+            f.set_selection(keep(selected.start)..keep(selected.end), cx);
+        });
+    }
+
+    /// Save's name changed, typed or set from the list or Go to File or
+    /// Folder: a question about another name goes, and a name with a
+    /// format's extension chooses that format.
+    fn named(&mut self, cx: &mut Cx<Self>) {
+        let Some(field) = &self.name else { return };
+        let name = field.read(cx).text().trim().to_owned();
+        // (Save presses it again: only a new name makes a check under
+        // way stale.)
+        if self.last_name.as_ref() != Some(&name) {
+            self.last_name = Some(name.clone());
+            self.refused = None;
+            self.reopening = None;
+            self.stale();
             cx.invalidate();
-        } else {
-            self.finish(PanelResult::Chosen(path), cx);
+        }
+        let path = self.panel.dir.join(&name);
+        if self.card.as_ref().is_some_and(|(_, asked, _)| *asked != path) || self.confirm.as_ref().is_some_and(|(asked, _, _)| *asked != path) {
+            self.card = None;
+            self.confirm = None;
+            cx.invalidate();
+        }
+        let Some((i, all)) = self.panel.format.clone() else { return };
+        let Some(x) = extension_of(&name) else { return };
+        let Some(e) = all.iter().find(|e| e.extensions.contains(&x)) else { return };
+        if let Some(ch) = self.panel.choices.get_mut(i)
+            && ch.value != e.option
+        {
+            ch.value = e.option.clone();
+            self.changed();
+            cx.invalidate();
+        }
+    }
+
+    /// Save's name set from the list or Go to File or Folder, as if typed
+    /// (a field's text set by the panel says nothing of itself).
+    fn name_set(&mut self, name: String, cx: &mut Cx<Self>) {
+        if let Some(field) = &self.name {
+            field.update(cx, |f, cx| {
+                f.set_text(name, cx);
+                f.caret_to_end(cx);
+            });
+        }
+        self.named(cx);
+    }
+
+    /// The app told of the folder and the choices, when it asked to be.
+    fn changed(&self) {
+        if let Some(on_change) = &self.panel.on_change {
+            on_change(&self.panel.dir, &self.panel.choices);
         }
     }
 
     /// Answers, then closes the window it's in.
     fn finish(&mut self, result: PanelResult, cx: &mut Cx<Self>) {
+        self.answer(result, None, None, false, cx);
+    }
+
+    fn answer(&mut self, result: PanelResult, replacing: Option<files::Identity>, card: Option<String>, again: bool, cx: &mut Cx<Self>) {
         let Some(f) = self.on_done.take() else { return };
         self.put_look_away();
         if let Some(w) = self.go_to.take() {
             w.close();
         }
-        f(Answer { result, filter: self.filter(), choices: self.panel.choices.clone(), dir: self.panel.dir.clone() });
+        let size = cx.viewport_size();
+        let note = self.note_shown();
+        f(Answer {
+            result,
+            filter: self.filter(),
+            choices: self.panel.choices.clone(),
+            dir: self.panel.dir.clone(),
+            replacing,
+            card,
+            again,
+            note,
+            size: (f32::from(size.width), f32::from(size.height)),
+        });
         cx.close_window();
     }
 
@@ -850,9 +1482,11 @@ impl PanelView {
                 self.finish(r, cx);
             }
         } else if self.panel.mode == Mode::Save {
-            if let Some(field) = &self.name {
-                field.update(cx, |f, cx| f.set_text(it.name.clone(), cx));
-            }
+            // (A file opened is a new answer: never the yes to a question
+            // up about another.)
+            self.card = None;
+            self.confirm = None;
+            self.name_set(it.name.clone(), cx);
             self.save(cx);
         }
     }
@@ -966,6 +1600,7 @@ impl View for PanelView {
                     }
                 }
                 cx.invalidate();
+                self.rested();
             }
             PanelMsg::GoTo(path) => self.went_to(path, cx),
             PanelMsg::LookStep(by) => self.look_step(by, cx),
@@ -985,11 +1620,22 @@ impl View for PanelView {
                 self.look_follows();
                 // Save: a file chosen gives its name.
                 let picked = self.list.state().single().and_then(|i| self.items.get(i)).filter(|it| !it.is_dir).cloned();
-                if self.panel.mode == Mode::Save
-                    && let Some(it) = picked
-                    && let Some(field) = &self.name
-                {
-                    field.update(cx, |f, cx| f.set_text(it.name, cx));
+                if self.panel.mode == Mode::Save && self.name.is_some() {
+                    match picked {
+                        Some(it) => self.name_set(it.name, cx),
+                        // (A folder chosen, or none: the question about a
+                        // file goes, asked or waiting to be, and a check
+                        // under way no longer answers. The name and the
+                        // format stay.)
+                        None if self.card.is_some() || self.confirm.is_some() || self.checking_name.is_some() || self.refused.is_some() || self.reopening.is_some() => {
+                            self.card = None;
+                            self.confirm = None;
+                            self.refused = None;
+                            self.reopening = None;
+                            self.stale();
+                        }
+                        None => {}
+                    }
                 }
                 cx.invalidate();
             }
@@ -1006,6 +1652,46 @@ impl View for PanelView {
                 if let Some(ch) = self.panel.choices.get_mut(i) {
                     ch.value = value;
                 }
+                // (A question was asked with the choices as they were.)
+                self.card = None;
+                self.confirm = None;
+                self.refused = None;
+                self.reopening = None;
+                self.stale();
+                if self.panel.format.as_ref().is_some_and(|(f, _)| *f == i) {
+                    self.format_chosen(cx);
+                }
+                self.changed();
+                cx.invalidate();
+            }
+            PanelMsg::Named => self.named(cx),
+            PanelMsg::Reason(reason) => {
+                self.panel.reason = Some(reason);
+                cx.invalidate();
+            }
+            PanelMsg::Checked(asked, path, checked) => self.checked(asked, path, checked, cx),
+            PanelMsg::Notes(notes, dir) => {
+                // (A question is answered with the note shown: it goes,
+                // back to the fields, when the note for the format chosen
+                // changes, and is asked again when Save is.)
+                let shown = self.note_shown();
+                self.panel.notes = notes;
+                self.panel.notes_dir = Some(dir);
+                // (A check under way answers for the note it began with
+                // too: it no longer answers, and a panel opened again
+                // asks once the notes are ready again.)
+                if (self.card.is_some() || self.confirm.is_some() || self.checking_name.is_some()) && self.note_shown() != shown {
+                    if let (Some(_), Some((path, check, true))) = (self.checking_name, self.checking_what.clone()) {
+                        self.reopening = Some((path, if check { Again::Check } else { Again::Question }));
+                    }
+                    self.card = None;
+                    self.confirm = None;
+                    self.stale();
+                    if let Some(f) = &self.name {
+                        f.focus(cx);
+                    }
+                }
+                self.reopen(cx);
                 cx.invalidate();
             }
             PanelMsg::Filter(k) => {
@@ -1013,10 +1699,7 @@ impl View for PanelView {
                 self.refilter(cx);
             }
             PanelMsg::Save => self.save(cx),
-            PanelMsg::Replace(yes) => match (yes, self.confirm.take()) {
-                (true, Some(path)) => self.finish(PanelResult::Chosen(path), cx),
-                _ => cx.invalidate(),
-            },
+            PanelMsg::Replace(yes) => self.replace(yes, cx),
             PanelMsg::Cancel => self.finish(PanelResult::Cancelled, cx),
             PanelMsg::Ok => self.ok(cx),
         }
@@ -1029,7 +1712,17 @@ impl View for PanelView {
             w.close();
         }
         if let Some(f) = self.on_done.take() {
-            f(Answer { result: PanelResult::Cancelled, filter: self.filter(), choices: self.panel.choices.clone(), dir: self.panel.dir.clone() });
+            f(Answer {
+                result: PanelResult::Cancelled,
+                filter: self.filter(),
+                choices: self.panel.choices.clone(),
+                dir: self.panel.dir.clone(),
+                replacing: None,
+                card: None,
+                again: false,
+                note: None,
+                size: self.panel.size.unwrap_or(PANEL_SIZE),
+            });
         }
     }
 
@@ -1129,18 +1822,52 @@ impl View for PanelView {
 
         let mut panel = div().size_full().flex().flex_col().gap(px(m::SPACING)).p(px(m::WINDOW_INSET)).child(top).child(div().flex_1().min_h_0().child(list));
 
-        // Bottom: the name (Save), the app's choices and the buttons (with
-        // the Show pop-up).
+        // The app's question, when one is up: it stands in for the whole
+        // of the bottom (the reason, the fields, the note and the buttons).
+        if let Some((card, _, _)) = &self.card {
+            let tone = if card.warning { crate::widgets::Tone::Warning } else { crate::widgets::Tone::Note };
+            let actions = crate::widgets::button_row()
+                .child(Button::new("Cancel").on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(false))))
+                .child(Button::new(card.action.clone()).default(true).enabled(!self.checking()).on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(true))));
+            panel = panel.child(crate::widgets::alert_card(tone, card.title.clone(), card.detail.clone(), actions));
+            return self.keys(panel, cx);
+        }
+
+        // Bottom: why it opened, the name (Save), the format and its note,
+        // the app's choices and the buttons (with the Show pop-up).
+        let refused = self.refused.clone().map(Reason::Refused);
+        match refused.as_ref().or(self.panel.reason.as_ref()) {
+            Some(Reason::Says(why)) => panel = panel.child(StringView::new(why.clone()).wrap(true)),
+            Some(Reason::Refused(why)) => panel = panel.child(crate::widgets::inline_error(why.clone())),
+            None => {}
+        }
+        let show = self.panel.filters.len() > 1 && self.panel.mode != Mode::Folder;
+        let font = style::ui_font(FontWeight::NORMAL);
+        // (With a format, its label and the name's share one divider: both
+        // controls start at the same x.)
+        let formats = self.panel.format.is_some();
+        // (Measured as shown: the kit's own labels in the person's
+        // language, an app's choices' as it gave them.)
+        let labels: Vec<SharedString> = self
+            .panel
+            .choices
+            .iter()
+            .filter(|ch| !ch.options.is_empty())
+            .map(|ch| crate::words::of(ch.label.clone()))
+            .chain(show.then(|| crate::words::of("Show:")))
+            .chain((formats && self.name.is_some()).then(|| crate::words::of("Save as:")))
+            .collect();
+        let divider = labels.iter().map(|l| f32::from(style::text_width(l.clone(), style::PLAIN_SIZE, font.clone())).ceil()).fold(0.0, f32::max) + m::LABEL_GAP;
         if let Some(field) = &self.name {
-            panel = panel.child(div().w(px(width * 0.7)).child(TextControl::new(cx, field).label("Save as:").width(width * 0.7)));
+            let mut control = TextControl::new(cx, field).label("Save as:").width(width * 0.7);
+            if formats {
+                control = control.divider(divider);
+            }
+            panel = panel.child(div().w(px(width * 0.7)).child(control));
         }
         if let Some(message) = &self.panel.message {
             panel = panel.child(StringView::new(message.clone()).wrap(true));
         }
-        let show = self.panel.filters.len() > 1 && self.panel.mode != Mode::Folder;
-        let font = style::ui_font(FontWeight::NORMAL);
-        let labels: Vec<String> = self.panel.choices.iter().filter(|ch| !ch.options.is_empty()).map(|ch| ch.label.clone()).chain(show.then(|| "Show:".to_string())).collect();
-        let divider = labels.iter().map(|l| f32::from(style::text_width(l.clone(), style::PLAIN_SIZE, font.clone())).ceil()).fold(0.0, f32::max) + m::LABEL_GAP;
         for (i, ch) in self.panel.choices.iter().enumerate() {
             if ch.options.is_empty() {
                 panel = panel.child(CheckBox::new(ch.label.clone(), ch.value == "true").id(format!("panel-choice-{i}")).on_toggle(cx.msg_with(move |on: &bool| PanelMsg::Choice(i, on.to_string()))));
@@ -1157,22 +1884,36 @@ impl View for PanelView {
                     ),
                 );
             }
+            // The format's note: under its pop-up, from the pop-up's left
+            // edge to the name field's right one, a tight step below it.
+            if self.panel.format.as_ref().is_some_and(|(f, _)| *f == i)
+                && let Some((_, note)) = self.panel.notes.iter().find(|(o, _)| *o == ch.value)
+            {
+                let quiet = |text: &SharedString| div().child(StringView::new(text.clone()).wrap(true).color(style::secondary_text(&theme::palette())));
+                let note = match note {
+                    Note::Checking(text) | Note::Keeps(text) => quiet(text),
+                    Note::Loses(text) => crate::widgets::inline_warning(text.clone()),
+                };
+                panel = panel.child(div().w(px(width * 0.7)).pl(px(divider)).mt(px(m::TIGHT - m::SPACING)).child(note));
+            }
         }
         let mut row = div().flex().items_center().gap(px(m::SPACING + 2.0)).h(px(m::CONTROL_HEIGHT));
-        if let Some(existing) = &self.confirm {
-            let msg = format!("“{}” already exists. Replace it?", existing.file_name().unwrap_or_default().to_string_lossy());
+        if let Some((existing, _, _)) = &self.confirm {
+            let msg = olo_kit_base::tr!("“{}” already exists. Replace it?", existing.file_name().unwrap_or_default().to_string_lossy());
             let look = style::key(&msg);
+            let said = msg.clone();
             let ask = canvas(move |g, b| {
                 let p = theme::palette();
                 style::label_fit(g, b.left(), b.center().y, style::Align::Left, msg.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), style::c(p.panel_text), b.size.width);
             })
             .paint_key(look)
             .flex_1()
-            .h_full();
+            .h_full()
+            .agent("Alert", said);
             row = row
                 .child(ask)
                 .child(Button::new("Cancel").on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(false))))
-                .child(Button::new("Replace").default(true).on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(true))));
+                .child(Button::new("Replace").default(true).enabled(!self.checking()).on_click(cx.msg::<ClickEvent>(PanelMsg::Replace(true))));
         } else {
             let mut left = div().flex_1();
             if show {
@@ -1190,7 +1931,7 @@ impl View for PanelView {
             });
             let single = self.list.state().single().is_some();
             let enabled = match self.panel.mode {
-                Mode::Save => self.name.as_ref().is_some_and(|f| !f.read(cx).text().trim().is_empty()),
+                Mode::Save => !self.checking() && self.name.as_ref().is_some_and(|f| !f.read(cx).text().trim().is_empty()),
                 Mode::Open => {
                     if self.panel.pick_folders {
                         !self.list.state().selected.is_empty()
@@ -1206,8 +1947,14 @@ impl View for PanelView {
                 .child(Button::new(label).default(true).enabled(enabled).on_click(cx.msg::<ClickEvent>(PanelMsg::Ok)));
         }
         panel = panel.child(row);
+        self.keys(panel, cx)
+    }
+}
 
-        // Keys: Escape cancels (or the question), Space looks.
+impl PanelView {
+    /// The panel with its keys: Escape cancels (or puts the question
+    /// away), Space looks.
+    fn keys(&mut self, panel: Element, cx: &mut Cx<Self>) -> Element {
         div()
             .size_full()
             .child(panel)
@@ -1216,7 +1963,7 @@ impl View for PanelView {
             // the middle of a name typed to select it; in Save's field a
             // `/`, which no name has).
             .capture_key_down(cx.listener(|v: &mut Self, e: &KeyDownEvent, cx| {
-                if v.confirm.is_some() {
+                if v.confirm.is_some() || v.card.is_some() {
                     return;
                 }
                 let k = &e.keystroke;
@@ -1234,7 +1981,7 @@ impl View for PanelView {
             }))
             .on_key_down(cx.listener(|v: &mut Self, e: &KeyDownEvent, cx| match e.keystroke.key.as_str() {
                 "escape" if !e.keystroke.modifiers.modified() => {
-                    if v.confirm.take().is_some() {
+                    if v.card.take().is_some() || v.confirm.take().is_some() {
                         cx.invalidate();
                     } else {
                         v.finish(PanelResult::Cancelled, cx);
@@ -1251,6 +1998,15 @@ impl View for PanelView {
                 }
                 _ => {}
             }))
+    }
+}
+
+/// Which file a Save panel asks about replacing at `path`: the plain
+/// file there, a link there followed.
+pub fn replacing(path: &Path) -> Option<files::Identity> {
+    match files::entry(path).ok()? {
+        files::Entry::At(real) => files::Identity::at(&real).ok().flatten(),
+        files::Entry::Dangling => None,
     }
 }
 
@@ -1332,6 +2088,634 @@ mod tests {
             for (row, kind) in rows.iter().zip(["Archiv", "Bild", "Dokument"]) {
                 assert!(row.contains(kind), "expected {kind} in {row}");
             }
+        });
+    }
+
+    /// A Save panel with Markdown, Rich Text and Plain Text, on Plain
+    /// Text, with a note for each (Markdown's being worked out).
+    fn formats(dir: &Path, name: &str) -> FilePanel {
+        let extensions = [("md", &["md", "markdown"][..], true), ("rtf", &["rtf"][..], true), ("txt", &["txt"][..], false)]
+            .map(|(option, ext, added)| Extensions { option: option.into(), extensions: ext.iter().map(|e| (*e).to_owned()).collect(), added })
+            .to_vec();
+        let options = [("md", "Markdown"), ("rtf", "Rich Text (RTF)"), ("txt", "Plain Text")].map(|(id, label)| (id.to_owned(), label.to_owned())).to_vec();
+        let choice = Choice { id: "format".into(), label: "Format:".into(), options, value: "txt".into() };
+        let notes = vec![
+            ("md".to_owned(), Note::Checking("Checking what each format keeps…".into())),
+            ("rtf".to_owned(), Note::Keeps("Rich Text keeps everything in this document.".into())),
+            ("txt".to_owned(), Note::Loses("Plain Text keeps only the text of this document.".into())),
+        ];
+        FilePanel::save(dir, name).format(choice, extensions).notes(notes)
+    }
+
+    /// The name, as the field has it, and its selection.
+    fn named(v: &PanelView, cx: &mut Cx<PanelView>) -> (String, std::ops::Range<usize>) {
+        let field = v.name.as_ref().expect("a name field").read(cx);
+        (field.text().to_owned(), field.selection())
+    }
+
+    fn typed(v: &mut PanelView, name: &str, cx: &mut Cx<PanelView>) {
+        let name = name.to_owned();
+        v.name.as_ref().expect("a name field").update(cx, move |f, cx| f.set_text(name, cx));
+        v.message(PanelMsg::Named, cx);
+    }
+
+    /// A Save panel's name and Format pop-up agree: it opens with the
+    /// name's stem selected, to type over; a format chosen gives the name
+    /// its extension, a selection in the stem kept; a name typed with one
+    /// of a format's extensions, in any case, chooses that format. Save
+    /// waits while the chosen format's note is being worked out, so a
+    /// note for older text never lets a save through. Plain Text saves a
+    /// name as typed, and the question about the file there names which
+    /// file it is, for the save to check it replaces only that one. The
+    /// note that warns is read by agents as a Warning.
+    #[test]
+    fn a_save_panels_name_and_format_agree() {
+        crate::test_language::in_language("en", || {
+            let mut lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-format-");
+            let readme = dir.path().join("README");
+            std::fs::write(&readme, "there").unwrap();
+            let panel = formats(dir.path(), "Trip plan.txt");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let nodes = lint.tree_after(
+                &window_options("Save As"),
+                move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx),
+                move |v, cx| {
+                    let opened = named(v, cx);
+                    v.message(PanelMsg::Choice(0, "md".into()), cx);
+                    let markdown = named(v, cx);
+                    typed(v, "Notes.RTF", cx);
+                    let rich = v.chosen_format();
+                    v.message(PanelMsg::Choice(0, "md".into()), cx);
+                    v.message(PanelMsg::Save, cx);
+                    let held = (v.on_done.is_some(), v.confirm.is_none(), named(v, cx).0);
+                    v.message(PanelMsg::Choice(0, "txt".into()), cx);
+                    typed(v, "README", cx);
+                    v.message(PanelMsg::Save, cx);
+                    let _ = tx.send((opened, markdown, rich, held, v.confirm.clone()));
+                },
+            );
+            let (opened, markdown, rich, held, confirm) = rx.try_recv().expect("the panel wasn't driven");
+            assert_eq!(opened, ("Trip plan.txt".to_owned(), 0..9));
+            assert_eq!(markdown, ("Trip plan.md".to_owned(), 0..9));
+            assert_eq!(rich.as_deref(), Some("rtf"));
+            assert_eq!(held, (true, true, "Notes.md".to_owned()), "Save went ahead while the note was being worked out");
+            assert_eq!(confirm, Some((readme.clone(), files::Identity::at(&readme).unwrap(), false)));
+            assert!(nodes.iter().any(|n| n.role == "Warning" && n.name.as_deref() == Some("Plain Text keeps only the text of this document.")), "{nodes:?}");
+            // On a format whose note is being worked out, the note says so
+            // and Save is off.
+            let panel = formats(dir.path(), "Trip plan.txt");
+            let checking = lint.tree_after(&window_options("Save As"), move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx), |v, cx| v.message(PanelMsg::Choice(0, "md".into()), cx));
+            assert!(checking.iter().any(|n| n.name.as_deref() == Some("Checking what each format keeps…")), "{checking:?}");
+            assert!(checking.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Save") && !n.enabled), "{checking:?}");
+        });
+    }
+
+    /// An app's question before a save (`Verdict::Ask`) stands in for the
+    /// panel's fields as an alert card, read by agents as an Alert; a
+    /// change to the note shown (the document changed under it) puts it
+    /// away, and the fields come back. A refused name is said as an Error.
+    #[test]
+    fn a_save_panels_question_goes_when_its_document_changes() {
+        crate::test_language::in_language("en", || {
+            let mut lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-card-");
+            std::fs::write(dir.path().join("Minutes.txt"), "there").unwrap();
+            let panel = formats(dir.path(), "Minutes.txt").check(|path, _| match path.file_name().and_then(|n| n.to_str()) {
+                Some("Minutes.txt") => Verdict::Ask(Card {
+                    title: "Replace “Minutes.txt”?".into(),
+                    detail: "Plain Text keeps only the text of this document.\n\nThe original file will be kept in this folder as “Minutes (original).txt”.".into(),
+                    warning: true,
+                    action: "Replace".into(),
+                    tag: "keep".into(),
+                }),
+                _ => Verdict::Refuse("“Elsewhere.txt” is a link to a file that isn’t there, so nothing was saved. Choose another name.".into()),
+            });
+            let (tx, rx) = std::sync::mpsc::channel();
+            let asked = lint.tree_after(
+                &window_options("Save As"),
+                {
+                    let panel = panel.clone();
+                    move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx)
+                },
+                move |v, cx| {
+                    v.message(PanelMsg::Save, cx);
+                    let _ = tx.send(v.card.is_some());
+                },
+            );
+            assert!(rx.try_recv().expect("the panel wasn't driven"), "no question asked");
+            assert!(asked.iter().any(|n| n.role == "Alert" && n.name.as_deref().is_some_and(|n| n.contains("Replace “Minutes.txt”?"))), "{asked:?}");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let changed = lint.tree_after(
+                &window_options("Save As"),
+                move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx),
+                move |v, cx| {
+                    v.message(PanelMsg::Save, cx);
+                    let notes = ["md", "rtf", "txt"].map(|id| (id.to_owned(), Note::Checking("Checking what each format keeps…".into()))).to_vec();
+                    v.message(PanelMsg::Notes(notes, v.panel.dir.clone()), cx);
+                    let gone = v.card.is_none();
+                    typed(v, "Elsewhere.txt", cx);
+                    v.message(PanelMsg::Notes(vec![("txt".to_owned(), Note::Keeps("Plain Text keeps everything in this document.".into()))], v.panel.dir.clone()), cx);
+                    v.message(PanelMsg::Save, cx);
+                    let _ = tx.send(gone);
+                },
+            );
+            assert!(rx.try_recv().expect("the panel wasn't driven"), "the question stayed over a document that changed");
+            assert!(!changed.iter().any(|n| n.role == "Alert"), "{changed:?}");
+            assert!(changed.iter().any(|n| n.role == "Error" && n.name.as_deref().is_some_and(|n| n.contains("Elsewhere.txt"))), "{changed:?}");
+        });
+    }
+
+    /// The Format pop-up's notes are for the folder they were worked out
+    /// for. In another folder, Save and a question's Replace wait for the
+    /// app's notes for that one, and the answer carries the note shown.
+    /// Before, Save answered at once under the last folder's notes, which
+    /// could say the header and footer would be kept where they couldn't.
+    #[test]
+    fn a_save_panel_waits_for_the_notes_of_its_folder() {
+        crate::test_language::in_language("en", || {
+            let mut lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-notes-");
+            let other = dir.path().join("Other");
+            std::fs::create_dir(&other).unwrap();
+            std::fs::write(other.join("Minutes.txt"), "there").unwrap();
+            let answer = Arc::new(std::sync::Mutex::new(None));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let given = answer.clone();
+            let notes = |said: &str| ["md", "rtf", "txt"].map(|id| (id.to_owned(), Note::Loses(said.to_owned().into()))).to_vec();
+            let (here, there) = (notes("Here."), notes("There."));
+            let panel = formats(dir.path(), "Minutes.txt").notes(here);
+            let _ = lint.tree_after(
+                &window_options("Save As"),
+                move |cx| {
+                    let given = given.clone();
+                    PanelView::new(panel.clone(), Box::new(move |a| *given.lock().unwrap() = Some(a)), cx)
+                },
+                move |v, cx| {
+                    v.message(PanelMsg::GoTo(other.join("Minutes.txt")), cx);
+                    v.message(PanelMsg::Save, cx);
+                    let waited = v.confirm.is_none() && v.on_done.is_some();
+                    v.message(PanelMsg::Notes(there, other.clone()), cx);
+                    v.message(PanelMsg::Save, cx);
+                    let asked = v.confirm.is_some();
+                    v.message(PanelMsg::Replace(true), cx);
+                    let _ = tx.send((waited, asked));
+                },
+            );
+            assert_eq!(rx.try_recv().expect("the panel wasn't driven"), (true, true), "Save went on under another folder's notes");
+            let answer = answer.lock().unwrap().take().expect("no answer");
+            assert_eq!(answer.note, Some(Note::Loses("There.".into())));
+        });
+    }
+
+    /// The name a click in the list or Go to File or Folder gives chooses
+    /// its format, as a typed one does, before Save decides. A question
+    /// goes when the format changes or the name becomes another, and a
+    /// double-click on another file is a new answer, never the yes to the
+    /// question up. A check's answer that comes after the name changed
+    /// changes nothing, and the question's Cancel gives the name the
+    /// keyboard back. Before, Plain Text stayed chosen over Report.rtf, the
+    /// question about A.rtf answered for A.md, and a double-click said
+    /// yes to a question about another file.
+    #[test]
+    fn a_save_panels_question_and_format_follow_the_name_chosen() {
+        crate::test_language::in_language("en", || {
+            let mut lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-chosen-");
+            for name in ["A.rtf", "Report.rtf", "Notes.txt"] {
+                std::fs::write(dir.path().join(name), "there").unwrap();
+            }
+            let keeps = ["md", "rtf", "txt"].map(|id| (id.to_owned(), Note::Keeps("Keeps everything.".into()))).to_vec();
+            let panel = formats(dir.path(), "A.txt").notes(keeps);
+            let listing = read(dir.path(), &[]).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let answered = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let answer = answered.clone();
+            lint.tree_after(
+                &window_options("Save As"),
+                move |cx| {
+                    let answer = answer.clone();
+                    PanelView::new(panel.clone(), Box::new(move |a| *answer.lock().unwrap() = Some(a)), cx)
+                },
+                move |v, cx| {
+                    v.all = listing;
+                    v.refilter(cx);
+                    let row = |v: &PanelView, name: &str| v.items.iter().position(|it| it.name == name).expect(name);
+                    // A click on Report.rtf, from Plain Text.
+                    let report = row(v, "Report.rtf");
+                    v.list.state_mut().select(report);
+                    v.message(PanelMsg::Selected, cx);
+                    let clicked = v.chosen_format();
+                    // A question about A.rtf, then Markdown chosen.
+                    typed(v, "A.rtf", cx);
+                    v.message(PanelMsg::Save, cx);
+                    let asked = v.confirm.as_ref().map(|(p, _, _)| p.clone());
+                    v.message(PanelMsg::Choice(0, "md".into()), cx);
+                    let after_format = (v.confirm.is_none(), named(v, cx).0, v.on_done.is_some());
+                    // Asked again about A.rtf; a double-click on Notes.txt.
+                    typed(v, "A.rtf", cx);
+                    v.message(PanelMsg::Save, cx);
+                    let again = v.confirm.is_some();
+                    let notes = row(v, "Notes.txt");
+                    v.message(PanelMsg::Open(notes), cx);
+                    let confirm = v.confirm.as_ref().map(|(p, _, _)| p.clone());
+                    // An answer from a check that no longer answers (a
+                    // name since changed) changes nothing.
+                    let other = v.panel.dir.join("A.rtf");
+                    v.message(PanelMsg::Checked(u64::MAX, other, Checked::Free), cx);
+                    let kept = v.confirm.as_ref().map(|(p, _, _)| p.clone()) == confirm && v.on_done.is_some();
+                    // Its Cancel clicked (the button had the keyboard).
+                    v.list.focus(cx);
+                    v.message(PanelMsg::Replace(false), cx);
+                    let typing = kept && v.confirm.is_none() && v.name.as_ref().is_some_and(|f| f.is_focused(cx));
+                    let _ = tx.send((clicked, asked, after_format, again, v.chosen_format(), confirm, typing));
+                },
+            );
+            let (clicked, asked, after_format, again, opened, confirm, typing) = rx.try_recv().expect("the panel wasn't driven");
+            assert_eq!(clicked.as_deref(), Some("rtf"), "a name clicked in the list didn't choose its format");
+            assert_eq!(asked, Some(dir.path().join("A.rtf")));
+            assert_eq!(after_format, (true, "A.md".to_owned(), true), "the question about A.rtf outlived the format");
+            assert!(again);
+            assert_eq!(opened.as_deref(), Some("txt"));
+            assert_eq!(confirm, Some(dir.path().join("Notes.txt")), "the double-click didn't ask about the file it opened");
+            // (The window's close answers Cancelled, after the test.)
+            assert!(!answered.lock().unwrap().as_ref().is_some_and(|a| matches!(a.result, PanelResult::Chosen(_))), "a double-click, or a stale check, answered the question about another file");
+            assert!(typing, "the name didn't take the keyboard back from the question's Cancel, or a stale check changed the question");
+        });
+    }
+
+    /// Save on the name of what isn't a file asks nothing and answers
+    /// nothing: a folder (a link to one too), and a pipe, each say why in
+    /// the refused look, read by agents as an Error, and the name keeps
+    /// the keyboard. A folder chosen in the list while the question about
+    /// a file is up puts the question away, the name kept, and the answer
+    /// of the check it came from changes nothing. A question asked again
+    /// on a panel opened again, whose file has gone, isn't asked. Before,
+    /// a folder's name was asked about and then looped, and a folder
+    /// chosen left the question up.
+    #[test]
+    fn a_save_panel_refuses_a_name_that_isnt_a_files() {
+        use std::os::unix::ffi::OsStrExt as _;
+        crate::test_language::in_language("en", || {
+            let mut lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-not-files-");
+            std::fs::create_dir(dir.path().join("Notes")).unwrap();
+            std::os::unix::fs::symlink(dir.path().join("Notes"), dir.path().join("Linked")).unwrap();
+            std::fs::write(dir.path().join("A.txt"), "there").unwrap();
+            let pipe = std::ffi::CString::new(dir.path().join("pipe").as_os_str().as_bytes()).unwrap();
+            // SAFETY: a C string, alive for the call.
+            assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+            let listing = read(dir.path(), &[]).unwrap();
+            let answered = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let answer = answered.clone();
+            let panel = FilePanel::save(dir.path(), "Untitled");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let refused = lint.tree_after(
+                &window_options("Save As"),
+                move |cx| {
+                    let answer = answer.clone();
+                    PanelView::new(panel.clone(), Box::new(move |a| *answer.lock().unwrap() = Some(a)), cx)
+                },
+                move |v, cx| {
+                    v.all = listing;
+                    v.refilter(cx);
+                    let mut said = Vec::new();
+                    for name in ["Notes", "Linked", "pipe"] {
+                        typed(v, name, cx);
+                        v.message(PanelMsg::Save, cx);
+                        let reason = v.refused.as_ref().map(|why| why.to_string()).unwrap_or_default();
+                        said.push((reason, v.confirm.is_none(), v.name.as_ref().is_some_and(|f| f.is_focused(cx))));
+                    }
+                    // The question about A.txt, then the folder chosen.
+                    typed(v, "A.txt", cx);
+                    v.message(PanelMsg::Save, cx);
+                    let (asked, check) = (v.confirm.is_some(), v.checks);
+                    let folder = v.items.iter().position(|it| it.name == "Notes").unwrap();
+                    v.list.state_mut().select(folder);
+                    v.message(PanelMsg::Selected, cx);
+                    v.message(PanelMsg::Checked(check, v.panel.dir.join("A.txt"), Checked::Exists(None)), cx);
+                    let after = (asked, v.confirm.is_none(), named(v, cx).0);
+                    // (The pipe's refusal again, for the tree to show.)
+                    typed(v, "pipe", cx);
+                    v.message(PanelMsg::Save, cx);
+                    let _ = tx.send((said, after));
+                },
+            );
+            let (said, after) = rx.try_recv().expect("the panel wasn't driven");
+            assert_eq!(
+                said,
+                [
+                    ("“Notes” is a folder. Choose another name, or open the folder to save in it.".to_owned(), true, true),
+                    ("“Linked” is a folder. Choose another name, or open the folder to save in it.".to_owned(), true, true),
+                    ("“pipe” isn’t a file, so it can’t be replaced. Choose another name.".to_owned(), true, true),
+                ]
+            );
+            assert!(refused.iter().any(|n| n.role == "Error" && n.name.as_deref().is_some_and(|n| n.contains("“pipe” isn’t a file"))), "{refused:?}");
+            assert_eq!(after, (true, true, "A.txt".to_owned()), "the question outlived the folder chosen, or the check before it asked again");
+            assert!(answered.lock().unwrap().as_ref().is_none_or(|a| !matches!(a.result, PanelResult::Chosen(_))), "a name that isn't a file's was answered");
+            // Opened again asking about a file that has gone since.
+            let panel = FilePanel::save(dir.path(), "Gone.txt").asking_replace();
+            let (tx, rx) = std::sync::mpsc::channel();
+            lint.tree_after(
+                &window_options("Save As"),
+                move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx),
+                move |v, _| {
+                    let _ = tx.send((v.confirm.is_none(), v.on_done.is_some()));
+                },
+            );
+            assert_eq!(rx.try_recv().expect("the panel wasn't driven"), (true, true), "a question about a file that has gone was asked, or answered");
+            // A refusal stands in for the reason the panel opened with,
+            // until the name or the folder changes.
+            let panel = FilePanel::save(dir.path(), "Notes").reason(Reason::Says("Opened with this reason.".into()));
+            let inside = dir.path().join("Notes");
+            let (tx, rx) = std::sync::mpsc::channel();
+            let back = lint.tree_after(
+                &window_options("Save As"),
+                move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx),
+                move |v, cx| {
+                    v.message(PanelMsg::Save, cx);
+                    let refused = v.refused.is_some();
+                    typed(v, "Fresh.txt", cx);
+                    let renamed = v.refused.is_none();
+                    typed(v, "Notes", cx);
+                    v.message(PanelMsg::Save, cx);
+                    let again = v.refused.is_some();
+                    v.go(inside, false, cx);
+                    let _ = tx.send((refused, renamed, again, v.refused.is_none()));
+                },
+            );
+            assert_eq!(rx.try_recv().expect("the panel wasn't driven"), (true, true, true, true), "a refusal outlived the name or the folder it was about");
+            assert!(back.iter().any(|n| n.name.as_deref() == Some("Opened with this reason.")) && !back.iter().any(|n| n.role == "Error"), "{back:?}");
+        });
+    }
+
+    /// `panel`'s view built and `drive` run on it: what `drive` read, and
+    /// the panel's answer, if it gave one before its window closed.
+    fn driven(lint: &mut crate::lint::Lint, panel: FilePanel, drive: impl FnOnce(&mut PanelView, &mut Cx<PanelView>) -> Vec<bool> + Send + 'static) -> (Vec<bool>, Option<Answer>) {
+        let answer = Arc::new(std::sync::Mutex::new(None));
+        let given = answer.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        lint.tree_after(
+            &window_options("Save As"),
+            move |cx| {
+                let given = given.clone();
+                // (The close `tree_after` makes at the end answers Cancelled,
+                // on the window's looper, before or after the answer is
+                // read here. No case cancels, so that answer is left out.)
+                let given = move |a: Answer| {
+                    if a.result != PanelResult::Cancelled {
+                        *given.lock().unwrap() = Some(a);
+                    }
+                };
+                PanelView::new(panel.clone(), Box::new(given), cx)
+            },
+            move |v, cx| {
+                let _ = tx.send(drive(v, cx));
+            },
+        );
+        let read = rx.try_recv().expect("the panel wasn't driven");
+        (read, answer.lock().unwrap().take())
+    }
+
+    /// Runs `run` in English in a process of the test's own whose HOME is
+    /// `home` (the folder a panel falls back to): `run` reads it from
+    /// HOME there.
+    fn in_home(home: &Path, run: impl FnOnce()) {
+        const CHILD: &str = "OLO_TEST_HOME_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            return crate::test_language::in_language("en", run);
+        }
+        let name = std::thread::current().name().unwrap().to_owned();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
+            .env(CHILD, "1")
+            .env("HOME", home)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut out = String::new();
+            let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
+            out
+        });
+        const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+        let started = std::time::Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap()
+                && reader.is_finished()
+            {
+                break status;
+            }
+            if started.elapsed() >= HANG_GUARD {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{name} did not finish within {HANG_GUARD:?}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let report = reader.join().unwrap();
+        assert!(status.success() && report.contains("1 passed"), "{name} ({status})\n{report}");
+    }
+
+    /// A Save panel opened again with a question about a name in a folder
+    /// that has gone opens in the home folder, and asks nothing there
+    /// until Save is pressed, its notes in or not (code review's finding
+    /// 12 on FIX 3). Before, it asked about the home folder's file of that
+    /// name, which the person never chose.
+    #[test]
+    fn a_save_panel_opened_again_in_a_folder_that_has_gone_asks_nothing() {
+        let home = crate::test_dir::new("panel-home-");
+        std::fs::write(home.path().join("Notes.txt"), "theirs").unwrap();
+        in_home(home.path(), || {
+            let mut lint = crate::lint::Lint::new();
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+            let notes = ["md", "rtf", "txt"].map(|id| (id.to_owned(), Note::Loses("Plain Text keeps only the text of this document.".into()))).to_vec();
+            let card = Card { title: "Replace “Notes.txt”?".into(), detail: "The original file will be kept.".into(), warning: true, action: "Replace".into(), tag: "keep".into() };
+            for check in [false, true] {
+                let panel = formats(&home.join("work"), "Notes.txt").notes(notes.clone());
+                let panel = match check {
+                    true => panel
+                        .check({
+                            let card = card.clone();
+                            move |_, _| Verdict::Ask(card.clone())
+                        })
+                        .checking_again(),
+                    false => panel.asking_replace(),
+                };
+                let (notes, home) = (notes.clone(), home.clone());
+                let (read, answer) = driven(&mut lint, panel, move |v, cx| {
+                    let there = v.panel.dir.clone();
+                    v.message(PanelMsg::Notes(notes, there.clone()), cx);
+                    vec![there == home, v.card.is_none() && v.confirm.is_none() && v.checking_name.is_none()]
+                });
+                assert_eq!(read, [true, true], "check: {check}: a question was asked about the home folder’s file");
+                assert!(answer.is_none());
+            }
+            assert_eq!(std::fs::read_to_string(home.join("Notes.txt")).unwrap(), "theirs");
+        });
+    }
+
+    /// A Save panel opened again for the same save (`checking_again`)
+    /// asks about its name as it is then, once the notes of its folder are
+    /// in. Over the file there it shows the app's question, and Replace
+    /// says it answered the question the panel opened with
+    /// (`Answer::again`); after a Cancel, Save asks again and that Replace
+    /// doesn't say so. Over a name whose file has gone it asks and answers
+    /// nothing until Save is pressed; over a folder it gives the folder's
+    /// reason; and a name typed while it waits for the notes drops it. An
+    /// app's question is never shown over a name with no file. No row
+    /// chosen while it waits drops it too. A note changed while a check is
+    /// out on a worker leaves that check unanswered, even when its answer
+    /// comes late, and a panel opened again asks once the notes are ready
+    /// again. A folder chosen while it waits leaves the panel at rest only
+    /// once that folder is listed. Before, a panel opened again put up a card made before it
+    /// opened, whatever was at the name then, an answer didn't say which
+    /// question it answered, a late answer put up a question made for the
+    /// note before, and a folder chosen told the panel at rest with the
+    /// old folder's listing.
+    #[test]
+    fn a_save_panel_opened_again_asks_about_what_is_there_now() {
+        crate::test_language::in_language("en", || {
+            let mut lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-again-");
+            let minutes = dir.path().join("Minutes.txt");
+            std::fs::write(&minutes, "there").unwrap();
+            let card = Card {
+                title: "Replace “Minutes.txt”?".into(),
+                detail: "The original file will be kept in this folder as “Minutes (original).txt”.".into(),
+                warning: true,
+                action: "Replace".into(),
+                tag: "keep".into(),
+            };
+            let notes = |note: fn(SharedString) -> Note| ["md", "rtf", "txt"].map(|id| (id.to_owned(), note("Plain Text keeps only the text of this document.".into()))).to_vec();
+            let again = |notes: Vec<(String, Note)>| {
+                let card = card.clone();
+                formats(dir.path(), "Minutes.txt").notes(notes).check(move |_, _| Verdict::Ask(card.clone())).checking_again()
+            };
+            let up = |v: &PanelView, asked: bool| v.card.as_ref().is_some_and(|(_, _, again)| *again == asked);
+            // Replace on the question it opened with, and on one Save asked.
+            let (read, answer) = driven(&mut lint, again(notes(Note::Loses)), move |v, cx| {
+                let read = vec![up(v, true)];
+                v.message(PanelMsg::Replace(true), cx);
+                read
+            });
+            let answer = answer.expect("no answer");
+            assert_eq!((read, answer.card.as_deref(), answer.again), (vec![true], Some("keep"), true));
+            let (read, answer) = driven(&mut lint, again(notes(Note::Loses)), move |v, cx| {
+                v.message(PanelMsg::Replace(false), cx);
+                v.message(PanelMsg::Save, cx);
+                let read = vec![up(v, false)];
+                v.message(PanelMsg::Replace(true), cx);
+                read
+            });
+            let answer = answer.expect("no answer");
+            assert_eq!((read, answer.card.as_deref(), answer.again), (vec![true], Some("keep"), false), "a question Save asked was answered as the one the panel opened with");
+            // The question waits for the notes, and a name typed meanwhile
+            // drops it.
+            let (read, _) = driven(&mut lint, again(notes(Note::Checking)), move |v, cx| {
+                let waited = v.card.is_none();
+                v.message(PanelMsg::Notes(notes(Note::Loses), v.panel.dir.clone()), cx);
+                vec![waited, up(v, true)]
+            });
+            assert_eq!(read, [true, true], "the question was asked before the notes were in");
+            let (read, _) = driven(&mut lint, again(notes(Note::Checking)), move |v, cx| {
+                typed(v, "Other.txt", cx);
+                typed(v, "Minutes.txt", cx);
+                v.message(PanelMsg::Notes(notes(Note::Loses), v.panel.dir.clone()), cx);
+                vec![v.card.is_none(), v.checking_name.is_none()]
+            });
+            assert_eq!(read, [true, true], "a question outlived the name typed while it waited");
+            // No row chosen while it waits: dropped too.
+            let (read, _) = driven(&mut lint, again(notes(Note::Checking)), move |v, cx| {
+                let none = v.list.state().single().is_none();
+                v.message(PanelMsg::Selected, cx);
+                v.message(PanelMsg::Notes(notes(Note::Loses), v.panel.dir.clone()), cx);
+                vec![none, v.card.is_none(), v.checking_name.is_none()]
+            });
+            assert_eq!(read, [true, true, true], "a question outlived the row chosen while it waited");
+            // The note changed while its check is still out on a worker:
+            // that check no longer answers, even late, and the panel is at
+            // rest only once the worker is back. (A worker still out with
+            // an older check makes Save's wait for it.)
+            let held = card.clone();
+            let (read, _) = driven(&mut lint, formats(dir.path(), "Minutes.txt").notes(notes(Note::Loses)).check(move |_, _| Verdict::Ask(held.clone())), {
+                let (card, minutes) = (card.clone(), minutes.clone());
+                move |v, cx| {
+                    // (The folder's listing isn't waited for here.)
+                    v.loading = false;
+                    v.worker = Some(0);
+                    v.message(PanelMsg::Save, cx);
+                    let asked = v.checking_name;
+                    v.message(PanelMsg::Notes(notes(Note::Checking), v.panel.dir.clone()), cx);
+                    let rested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let told = rested.clone();
+                    v.at_rest(Box::new(move || told.store(true, std::sync::atomic::Ordering::Relaxed)));
+                    let early = rested.load(std::sync::atomic::Ordering::Relaxed);
+                    v.message(PanelMsg::Checked(0, minutes.clone(), Checked::Exists(None)), cx);
+                    let back = rested.load(std::sync::atomic::Ordering::Relaxed);
+                    if let Some(asked) = asked {
+                        v.message(PanelMsg::Checked(asked, minutes, Checked::Asked(card)), cx);
+                    }
+                    vec![asked.is_some(), !early, back, v.card.is_none() && v.confirm.is_none()]
+                }
+            });
+            assert_eq!(read, [true, true, true, true], "a check under way answered after its note changed, or the panel rested before its worker was back");
+            // So in a panel opened again: it asks once the notes are ready
+            // again, and the question is still the one it opened with.
+            let (read, _) = driven(&mut lint, again(notes(Note::Checking)), {
+                let (card, minutes) = (card.clone(), minutes.clone());
+                move |v, cx| {
+                    v.worker = Some(0);
+                    v.message(PanelMsg::Notes(notes(Note::Loses), v.panel.dir.clone()), cx);
+                    let asked = v.checking_name;
+                    v.message(PanelMsg::Notes(notes(Note::Checking), v.panel.dir.clone()), cx);
+                    v.message(PanelMsg::Checked(0, minutes.clone(), Checked::Exists(None)), cx);
+                    if let Some(asked) = asked {
+                        v.message(PanelMsg::Checked(asked, minutes, Checked::Asked(card)), cx);
+                    }
+                    let none = v.card.is_none();
+                    v.message(PanelMsg::Notes(notes(Note::Loses), v.panel.dir.clone()), cx);
+                    vec![asked.is_some(), none, up(v, true)]
+                }
+            });
+            assert_eq!(read, [true, true, true], "a panel opened again lost its question to a note changed under its check");
+            // Another folder chosen while it waits for its notes: the
+            // panel is at rest only once that folder is listed.
+            let sub = dir.path().join("Archive");
+            std::fs::create_dir_all(&sub).unwrap();
+            let (read, _) = driven(&mut lint, again(notes(Note::Checking)), move |v, cx| {
+                v.message(PanelMsg::Listed(v.panel.dir.clone(), Ok(Vec::new())), cx);
+                let rested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let told = rested.clone();
+                v.at_rest(Box::new(move || told.store(true, std::sync::atomic::Ordering::Relaxed)));
+                let waited = !rested.load(std::sync::atomic::Ordering::Relaxed);
+                let left = v.panel.dir.clone();
+                v.go(sub.clone(), false, cx);
+                let moved = !rested.load(std::sync::atomic::Ordering::Relaxed);
+                v.message(PanelMsg::Listed(left, Ok(Vec::new())), cx);
+                let old = !rested.load(std::sync::atomic::Ordering::Relaxed);
+                v.message(PanelMsg::Listed(sub, Ok(Vec::new())), cx);
+                vec![waited, moved, old, rested.load(std::sync::atomic::Ordering::Relaxed)]
+            });
+            assert_eq!(read, [true, true, true, true], "the panel was at rest before the folder it went to was listed");
+            // The file gone: nothing asked or answered until Save.
+            std::fs::remove_file(&minutes).unwrap();
+            let (read, answer) = driven(&mut lint, again(notes(Note::Loses)), move |v, cx| {
+                let read = vec![v.card.is_none(), v.on_done.is_some()];
+                v.message(PanelMsg::Save, cx);
+                read
+            });
+            let answer = answer.expect("Save didn't answer");
+            assert_eq!(read, [true, true], "a question about a file that has gone was asked, or answered");
+            assert_eq!((answer.result, answer.card, answer.again), (PanelResult::Chosen(minutes.clone()), None, false));
+            // A folder there: its reason, never the app's question.
+            std::fs::create_dir(&minutes).unwrap();
+            let (read, answer) = driven(&mut lint, again(notes(Note::Loses)), move |v, _| {
+                vec![v.card.is_none(), v.refused.as_ref().is_some_and(|why| why.as_ref() == "“Minutes.txt” is a folder. Choose another name, or open the folder to save in it.")]
+            });
+            assert_eq!(read, [true, true], "the app's question was shown over a folder");
+            assert!(answer.is_none());
         });
     }
 }

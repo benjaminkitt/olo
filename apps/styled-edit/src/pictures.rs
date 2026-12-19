@@ -219,9 +219,46 @@ pub fn fit(px: (u32, u32), room: f32, tall: f32) -> (f32, f32) {
 }
 
 /// A picture file's size in pixels (from its header when the image crate
-/// knows the format, else decoded). On a worker.
+/// knows the format, else decoded), when it is a plain file: opened
+/// without waiting, so a pipe or a device put there in a picture's place
+/// holds up no worker (the Save panel's note, a save's, a read's). On a
+/// worker.
 pub fn pixels(path: &Path) -> Option<(u32, u32)> {
-    image::image_dimensions(path).ok().or_else(|| olo_images::open(path).ok().map(|(i, _)| (i.width(), i.height())))
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let header = image::ImageReader::new(std::io::BufReader::new(file)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    header.or_else(|| {
+        let data = plain_bytes(path)?;
+        olo_images::open_bytes(&data, path).ok().map(|(i, _)| (i.width(), i.height()))
+    })
+}
+
+/// The bytes of a picture a Markdown save can put in its folder: a plain
+/// file, whole (a held one still holds the bytes its name says), of a
+/// kind StyledEdit knows by its first bytes. The Save panel's note and
+/// the save itself ask the same. None: it can't be read. On a worker.
+pub fn readable(path: &Path) -> Option<Vec<u8>> {
+    plain_bytes(path).filter(|data| held_whole(path, data) && kind(data).is_some())
+}
+
+/// A picture a Markdown save can put in its folder, with its size in
+/// pixels: its bytes as `readable` gives them, of a size StyledEdit can
+/// read. The Save panel's note and the save ask this one question of
+/// each picture, in the folder or not. On a worker.
+pub fn usable(path: &Path) -> Option<(Vec<u8>, (u32, u32))> {
+    let data = readable(path)?;
+    let px = size_of(&data, path)?;
+    Some((data, px))
+}
+
+/// The size in pixels of the picture `data`, read from `path`: from its
+/// header when the image crate knows the format, else decoded.
+pub fn size_of(data: &[u8], path: &Path) -> Option<(u32, u32)> {
+    let header = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    header.or_else(|| olo_images::open_bytes(data, path).ok().map(|(i, _)| (i.width(), i.height())))
 }
 
 /// The bytes `path` goes into a Word, OpenDocument or RTF file or a web
@@ -458,10 +495,132 @@ pub fn folder_for(doc: &Path) -> PathBuf {
     doc.with_file_name(format!("{stem} pictures"))
 }
 
-/// `runs` as saved with the document at `doc`: each picture's path from
-/// the document's folder when it's in it (absolute, else); one with no
-/// file of its own (`holding`) copied into the folder beside it
-/// (`folder_for`) first. On a worker.
+/// Whether a picture's file is one StyledEdit holds for a document,
+/// with no file of its own: in `holding`, or named as a held picture is
+/// (`held-` and 64 hex digits, or 16 hex digits as older builds named
+/// them, which a picture folder of theirs may hold).
+pub fn held(path: &Path) -> bool {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    path.starts_with(holding()) || stem.strip_prefix(HELD).is_some_and(|sum| hex(sum, 64)) || hex(stem, 16)
+}
+
+/// The pictures of `runs` whose characters are in `text`.
+fn in_text<'a>(text: &'a str, runs: &'a [crate::doc::Run]) -> impl Iterator<Item = &'a crate::doc::Picture> {
+    let mut at = 0;
+    runs.iter().filter_map(move |r| {
+        let part = text.get(at..(at + r.len).min(text.len())).unwrap_or_default();
+        at += r.len;
+        r.style.picture.as_ref().filter(|_| part.contains(olo_kit::editor::PICTURE))
+    })
+}
+
+/// A Markdown file's pictures, put in the folder beside it (“NAME
+/// pictures”, `folder`) as files a person can see: each picture's link,
+/// by its path in the document, relative to the document's folder, or
+/// None for one whose file can't be read (lost, as the Save panel's note
+/// said). In the order they are in `runs`, the top of the document down:
+///
+/// - One whose file is in the folder already is linked where it is.
+/// - Else the name it wants is its file's, or for one with no file of
+///   its own (`held`) “Picture 1” with its kind's extension. The names
+///   are tried in turn (“beach.jpg”, “beach 2.jpg” and on): the first
+///   that holds these bytes is used, the first that is free is taken.
+/// - A file is only ever added there, by a move that refuses a taken
+///   name: none is removed, renamed or written over, and one added stays
+///   if the save goes no further.
+///
+/// The folder is made when a picture needs it; one that is a link is
+/// followed. On a worker.
+///
+/// Only the pictures whose characters are in `text` go there: a run an
+/// older build left with a picture's style and text alone holds none.
+pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::io::Result<std::collections::HashMap<String, Option<String>>> {
+    let mut links = std::collections::HashMap::new();
+    let real = std::fs::canonicalize(folder).ok();
+    let shown = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    for pic in in_text(text, runs) {
+        if links.contains_key(&pic.path) {
+            continue;
+        }
+        let path = Path::new(&pic.path);
+        // (Already there: linked where it is, by the name it has there,
+        // a link to it from elsewhere followed. A name that isn't UTF-8
+        // can't be written in the link, so such a picture is copied in
+        // under a name that can.)
+        if let (Some(real), Ok(there)) = (&real, std::fs::canonicalize(path))
+            && there.parent() == Some(real.as_path())
+            && let Some(name) = there.file_name().and_then(|n| n.to_str())
+        {
+            // (The bytes read by its own name: a held picture's are those
+            // its name holds the hash of, not another picture's a link
+            // there leads to.)
+            let link = usable(path).map(|_| format!("{shown}/{name}"));
+            links.insert(pic.path.clone(), link);
+            continue;
+        }
+        let Some((data, _)) = usable(path) else {
+            links.insert(pic.path.clone(), None);
+            continue;
+        };
+        let (stem, ext) = match (held(path), path.file_stem(), path.extension()) {
+            (false, Some(stem), ext) => (stem.to_string_lossy().into_owned(), ext.map(|e| e.to_string_lossy().into_owned())),
+            _ => ("Picture".to_owned(), Some(kind(&data).map_or("png", |k| if k == "jpeg" { "jpg" } else { k }).to_owned())),
+        };
+        let held = held(path);
+        let name = |n: u32| {
+            let stem = if held {
+                format!("{stem} {n}")
+            } else if n == 1 {
+                stem.clone()
+            } else {
+                format!("{stem} {n}")
+            };
+            match &ext {
+                Some(ext) => format!("{stem}.{ext}"),
+                None => stem,
+            }
+        };
+        std::fs::create_dir_all(folder)?;
+        let mut put = None;
+        for n in 1..10_000 {
+            let candidate = folder.join(name(n));
+            // (Another save may add the same bytes there at the same time:
+            // a name taken meanwhile is looked at again.)
+            if holds(&candidate, &data) || add(&candidate, &data)? || holds(&candidate, &data) {
+                put = Some(name(n));
+                break;
+            }
+        }
+        let Some(put) = put else { return Err(std::io::ErrorKind::AlreadyExists.into()) };
+        links.insert(pic.path.clone(), Some(format!("{shown}/{put}")));
+    }
+    Ok(links)
+}
+
+/// `data` added as a new file at `path`, by a move that never replaces:
+/// whether it was (not: the name is taken).
+fn add(path: &Path, data: &[u8]) -> std::io::Result<bool> {
+    let Some(entry) = crate::entry::Entry::open(path)? else { return Ok(false) };
+    if entry.look()? != crate::entry::Held::Nothing {
+        return Ok(false);
+    }
+    let mut draft = entry.draft(0o666)?;
+    draft.write(data)?;
+    draft.seal(None)?;
+    match entry.put_new(draft, &crate::entry::System) {
+        Ok(_) => Ok(true),
+        Err(crate::entry::Refused::Taken) => Ok(false),
+        Err(e) => Err(crate::doc::refused(e)),
+    }
+}
+
+/// `runs` as older builds saved them with the document at `doc`, in its
+/// attributes: each picture's path from the document's folder when it's
+/// in it (absolute, else); one with no file of its own (`holding`) copied
+/// into the folder beside it (`folder_for`) first. For the tests, which
+/// make the files older builds left.
+#[cfg(test)]
 pub fn settle(runs: &[crate::doc::Run], doc: &Path) -> Vec<crate::doc::Run> {
     let dir = doc.parent();
     let held = holding();
