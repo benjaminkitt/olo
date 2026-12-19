@@ -20353,17 +20353,44 @@ spaces when another filter changes. Four tests, each failing on main
   fixes outside the accepted `save-all-build.md` (which keeps ordinary
   Markdown, plain text, and code Save unchanged) and `fa-builder-note.md`
   (which applies the picture rule only to Rich Text).
-- **StyledEdit defaults to Markdown (P1, from Ben).** On 2026-12-18
-  at 01:53 UTC Ben asked to stop saving styles in file attributes.
-  Make Markdown the default format. Keep existing documents readable,
-  including styles saved by earlier versions. A copy of a new file
-  must carry its formatting with it even when the destination drops
-  every extended attribute. Check plain text, existing Markdown and
-  rich text that Markdown cannot express. Tell the person before a
-  save would lose anything. The design goes to design-saveall.
-  Check every other app for content kept in attributes. Show Ben
-  what would be lost and what each app could use instead on an
-  Agent Pin. Wait for his choice on those other apps.
+- **StyledEdit defaults to Markdown (P1, from Ben).** Following the
+  2026-12-18 cross-app file-attributes audit on pin `attribute-usage`,
+  Ben settled all choices: stop writing potentially large style
+  attributes (`user.olo.styles`, `user.olo.paragraphs`,
+  `user.olo.alignment`, and chunked/compressed parts), make Markdown the
+  default format with Rich Text (`.rtf`) alongside it (FA2, preserving
+  RTF picture descriptions), ensure a copy of a new file retains its
+  formatting even when the destination drops every extended attribute,
+  keep legacy `user.olo.*` and `user.tabula.*` readable forever, keep
+  small bounded attributes best-effort (`user.olo.wrap`, and
+  `user.olo.page` where the format has no place for headers/footers;
+  `.rtf`, Word, and OpenDocument keep them in the file) so saves on
+  filesystems without xattr support never fail (with a one-time alert
+  when an ordinary Save drops `user.olo.page` and a conditional
+  Save-panel warning when a draft write fails), keep the three Linux
+  kernel interfaces unchanged, and keep `user.olo.expected_size` on
+  downloads while cleaning it up in Chrome's helper on finish (FA1).
+  All designs are frozen; staged packages P1 to P6 remain to land.
+- **`agent-context` live tests symlink real home sign-in tokens (P1,
+  pre-existing, review of `a15099d8f`).**
+  `crates/agent-context/tests/live.rs:12-16,65-95,162,215,254-271`
+  (`live_claude`, `live_codex`, `live_agy`) symlinks the real home's
+  active sign-in token into the test sandbox. In-place token renewal
+  (such as `agy` truncating and rewriting, noted in
+  `tools/dev/armada-live:362-365`) writes straight through the symlink
+  to the real `$HOME`. Remove real-home symlinks across all three live
+  tests (using isolated test credentials/homes and following `agy 1.6`'s
+  unified slot once safe).
+- **StyledEdit: `fetched_dir()` shares `holding()`'s cache folder and
+  sweeps reused pasted pictures after 30 days (P1, pre-existing, review
+  of `7e0d311bc`).** `apps/styled-edit/src/pictures.rs:45-46`
+  (`fetched_dir`) and `:198-203` (`holding`, `crates/xdg/src/lib.rs:725-
+  727`) resolve to the same directory under the normal cache root, so
+  `fetch()`'s 30-day age sweep (`:145-149`) deletes 31+-day-old pasted
+  image cache files that `hold()` reused without updating mtime, causing
+  Save (`doc.rs:1295`) and Export (`convert.rs:522-526`) to omit or fail
+  on missing image files. Give web downloads a distinct cache directory
+  and keep their age sweep separate from held pasted images.
 - **Armada can upload a picture that was never pasted (P1).**
   When the clipboard offers a picture alone, `paste_item` reads it
   and finds no text. Then `read_clipboard` reads the clipboard again.
@@ -20406,21 +20433,129 @@ spaces when another filter changes. Four tests, each failing on main
   open until this work lands.
 - **StyledEdit: late picture worker replies and dropped pictures can
   insert a styled picture into Markdown or source mode (P2,
-  pre-existing).** `apps/styled-edit/src/main.rs:647-653,903-916,
-  1706-1722,2855-2861,3443-3448` checks only `editable` on
+  pre-existing).** `apps/styled-edit/src/main.rs:654-665,915-929,
+  1718-1743,2876-2885,3464-3468` checks only `editable` on
   `DocMsg::Picture`, so switching to Markdown or source before a paste
   worker replies (or dropping a picture onto a source document) inserts
   a styled picture whose save writes bare `U+FFFC`
   (`apps/styled-edit/src/doc.rs:1037-1046`). Recheck receiving mode and
   document before committing a late picture, and settle drops and stale
   replies in design before building.
-- **StyledEdit: picture cache write failure or concurrent `.saving`
-  rename silently drops pasted pictures (P2, pre-existing).**
-  `apps/styled-edit/src/main.rs:647-654` and `pictures.rs:207-220` drop
-  a pasted picture silently when `pictures::hold` returns `None`, and
-  concurrent pastes of the same uncached image share one `.saving`
-  temporary name where a losing rename can drop one (and note the large
-  image copy on the looper at `main.rs:579,583`).
+- **StyledEdit: picture cache write failure silently drops pasted
+  pictures and text, and large image copies happen on the looper (P2,
+  pre-existing).** `apps/styled-edit/src/main.rs:658-665` and
+  `pictures.rs:277-295` silently lose both the picture and fallback text
+  when `pictures::hold` returns `None`, and `main.rs:592` copies large
+  image bytes on the looper. (The concurrent `.saving` rename race was
+  fixed in PR #133 `72a7d160e`.)
+- **StyledEdit: menu Cut, Clear, or Insert Picture across two table
+  cells splices through the tab separator (P2, pre-existing, review of
+  `7e0d311bc`).** `apps/styled-edit/src/main.rs:1099-1112,1719`,
+  `doc.rs:1037-1046`, and `table.rs:1-3,28` lose a column boundary on
+  cross-cell selections where kit `editor/mod.rs:1404-1422` retains
+  separators. Settle picture insertion and cross-cell selections in
+  design before building.
+- **StyledEdit: web image fetch shares one `.part` temp file, and
+  `holding()` resolves relative `XDG_CACHE_HOME` against cwd (P2,
+  pre-existing, review of `7e0d311bc`).** Two windows fetching the same
+  uncached web picture share one `.part` file
+  (`apps/styled-edit/src/pictures.rs:84-99,141-144`) so one writer can
+  truncate the other; use unique per-writer temp names. `holding()`
+  (`:198-203`) also resolves an empty or relative `XDG_CACHE_HOME` under
+  the working directory; follow `olo_xdg::cache_dir`'s absolute-root
+  rule.
+- **StyledEdit: formatting and insert toolbar buttons drop editor
+  keyboard focus (P2, pre-existing, live QA on `626daa2cc`).** Clicking
+  Bold, Align Center, Bulleted List, or Insert Table clears `focused`
+  from the document `TextInput`, so subsequent typing enters zero
+  characters until clicking back inside the document. Keep or restore
+  editor focus when toolbar buttons fire.
+- **Interface: a repaint recorded during `hold_commit` can be lost (P2,
+  pre-existing, review of `a15099d8f`).**
+  `crates/interface/src/window.rs:2062-2078,2115-2135,2669-2672` runs
+  `record` during a held flush (clearing `paint_dirty` at
+  `tree.rs:822,841`) and returns before `patch_items`, dropping local
+  recorded node IDs while `items_stale` stays false; `release_commit`
+  then sets only `needs_commit`, resending the stale fill until another
+  repaint or layout change. Retain recorded IDs or mark `items_stale`
+  whenever a held flush records drawings, with a headless scene test.
+- **`tsession`: bus orphan on missing executable, late `pidfd_open`
+  capture, and unexpected compositor exit leaving private bus (P2,
+  pre-existing, review of PR #136).** In `tools/dev/tsession`: (1)
+  `:399,412-420` launches the private bus before checking that the
+  compositor or session binary exists, leaving an orphaned bus on
+  `sys.exit`; (2) `:466-467,883-890` opens the owner's `pidfd` only
+  after startup finishes (when an owner exits mid-start without PID
+  reuse, `ProcessLookupError` already sets `theirs=None` and tears down
+  immediately, leaving PID reuse before the late open and spawning an
+  unnecessary desktop for a nonexistent explicit `--owner PID` that
+  vanishes ~1 s later); (3) `:1003-1009` returns from the watcher if the
+  compositor exits early, leaving the private bus unguarded.
+- **`app_server`: three pre-existing layer focus edge cases (P2,
+  pre-existing, review of PR #142).** (1) `input_handler.rs:935-946,
+  998-1002` and `shell/mod.rs:529-535`: an unmapped Top/Overlay layer
+  that committed `Exclusive` before its first buffer is already in the
+  output map, letting an ordinary key focus an invisible layer; check
+  for a buffer first. (2) `shell/xdg.rs:399-415,523-530`: if a focused
+  `OnDemand` layer opens a grabbed xdg popup, sets `None`, and closes
+  the popup while mapped, `unset_grab` leaves focus on the departed
+  popup instead of falling back to the front window. (3)
+  `lock.rs:181-182,439-441` and `shell/mod.rs:444-446`: if a focused
+  layer switches to `None` or hides while locked, unlock checks only
+  `alive` and restores focus to it; recheck visibility and keyboard
+  interactivity on unlock.
+- **Chrome extension: `windowTrees()` omits the incognito filter (P2,
+  pre-existing, Issue #141 spike).**
+  `apps/chrome/extension/background.js:1166` returns Chrome tab titles,
+  URLs, and page trees to agents without filtering incognito windows
+  when allowed in incognito, whereas `:53` filters them for the Open
+  Link picker. Filter incognito windows in `windowTrees()` too.
+- **`app_server`: `SetWindowUnread` trusts caller-supplied PID, surface,
+  or `app_id` without checking socket peer ownership (P2, pre-existing,
+  Issue #141 spike).** `crates/app_server/src/desktop.rs:1264` lets any
+  client on the control socket set or clear another window's red unread
+  dot. Verify the sender owns the target window.
+- **Armada Add Account: duplicate stacked dialog, fast key bursts can
+  abort sign-in, and crash/reload locks out sign-in for the rest of the
+  600 s deadline (P2, pre-existing, live QA on `626daa2cc`).** (1)
+  Clicking `Add Account…` while its dialog is open
+  (`apps/armada/src/private_login.rs`, `provider_accounts.rs`) spawns a
+  second stacked dialog instead of focusing the open one. (2) Fast key
+  bursts (reproduced in QA with 6 keys) can overflow the daemon's 4-slot
+  `sync_channel` (`crates/armada-core/src/account_login.rs:216,290-296,
+  356`), killing sign-in with `NoAccount`, and heavier bursts
+  (reproduced with 24 keys) can overflow the app's 16-slot queue
+  (`private_login.rs:80,91-95,113-120`) and leave Reconnect looping on
+  `"The sign-in terminal disconnected."` even after the daemon ended
+  sign-in. (3) If Armada crashes or reloads mid sign-in (dropping the
+  in-memory reconnect key), reopening shows `"Signing in"` with `Add
+  Account…` disabled and no UI or `oa` cancel command for the remainder
+  of the 600 s deadline. (One-click Cancel and Edit-menu keys are queued
+  separately with the Account Pool sign-in work.)
+- **Notifications sharing quiet: first-frame banner leak, startup
+  restore and held-note bypass, mid-share toggle, and startup watch race
+  (P2, pre-existing across portal, recordings, and AirPlay, review of
+  PR #139).** (1) Publishing share/recording/AirPlay state only wakes
+  `olo_watch` asynchronously (and `olo-airplay` `show.rs:361` ignores
+  `p.write()` errors), so an on-screen banner can appear in the first
+  captured/cast frame; add a bounded synchronous quiet-before-first-frame
+  handshake across `olo-portal`, `olo-recordings`, and `olo-airplay`,
+  and log `p.write()` failures. (2) `apps/notifications/src/main.rs:
+  370-380,611-630,1125-1129,1596-1599,2378-2390` and `store.rs:612`
+  restore sticky/pinned unread banners on startup and release `PutAway`
+  held notes without applying `sharing_quiet`. (3) `:322-327,370-375,
+  1596-1597` leaves already-shown sticky banners up when `while_sharing`
+  is enabled mid-share; dismiss whenever effective `sharing_quiet`
+  transitions false to true. (4) `:2265,2284,2326-2332` runs initial
+  `ScreenNow::read()` before registering watches and evaluates
+  `ScreenNow::read()` outside the lock so an older read can overwrite a
+  newer quiet transition.
+- **`protocol`: `SharingState::load` blocks on a stray FIFO (P2,
+  pre-existing, PR #139 review).** `crates/protocol/src/sharing.rs:43`
+  uses blocking `read_to_string` on its fixed state path, hanging
+  `olo-notifications` on every incoming note if a FIFO sits there. Use a
+  nonblocking bounded regular-file open (`O_RDONLY | O_NOFOLLOW |
+  O_NONBLOCK`, `is_file()`, size cap) matching `airplay::all()`.
 - **Clipboard bridge (`kit-base` and `screen-pane`): `receive_all`
   truncates >64 MiB representations silently and can stall on an open
   pipe (P2, pre-existing).**
@@ -20462,19 +20597,6 @@ spaces when another filter changes. Four tests, each failing on main
   waits indefinitely without checking Stop and blocks other imports
   (`:1957`). Open the input non-blocking and require a regular file on
   the opened handle while preserving the intended policy for links.
-- **Armada: `Back` (`Cmd+[`) drops sidebar keyboard focus when returning
-  to a sidebar page that had focus in the pages list (P2, pre-existing,
-  live QA on `bd15f4cb4`).**
-  `apps/armada/src/navigation.rs:276-288` records `Focus::Agents` only
-  when `self.agent_list.is_focused(cx)` and omits the sidebar pages list
-  (`shell::PAGES`), even though restore at `:725-731` already calls
-  `olo_kit::widgets::sidebar::focus(cx, shell::PAGES)`. Leaving a
-  focused sidebar page row via `Up`/`Down` therefore records
-  `Focus::Page`, so `Cmd+[` leaves the sidebar unfocused and stops
-  `Up`/`Down` arrow navigation. Record sidebar focus for the pages list
-  too, restore it when `self.side_pages` is true (falling back to the
-  page when pages are folded into the menu), and add a test covering
-  `Focus Agent Tree`, `Up`, `Down`, `Back`, then `Up`/`Down`.
 - **Armada and `oa`: direct sign-in paste form stops polling after the
   URL arrives, `submit_code` rejects a code sent to an already-ended
   sign-in, and `"New Sign-In Link"` starts over without checking the
@@ -20769,6 +20891,168 @@ spaces when another filter changes. Four tests, each failing on main
   (`crates/kit/src/widgets/views.rs:42-44`, `words.rs:32-40`) with the
   key in all 13 catalogs; update the wording and catalog keys across all
   13 languages.
+- **Animated GIF playback across Olo image surfaces (P3 feature request,
+  from Ben 2026-12-18).** Decode multi-frame GIFs off the UI thread with
+  frame delays, disposal modes, loop counts, and bounded memory across
+  Tracker preview, Quick Look, Viewer, and other image surfaces, pausing
+  at zero idle cost when hidden or off-screen.
+- **Armada and `oa`: direct sign-in and Antigravity edge cases (P3,
+  pre-existing and `a15099d8f`, live QA on `a15099d8f`).** (1)
+  `extract_oauth_url_from_screen` (`crates/armada-core/src/agy_auth.rs:
+  1079-1110`) appends trailing inline prose on the URL's first line;
+  stop at whitespace and strip trailing sentence punctuation. (2) The
+  daemon leaves `detail` stale as `"Exchanging authorization code with
+  Antigravity..."` after a rejected legacy re-prompt
+  (`agy_auth.rs:414,1017-1023`, rendered at
+  `provider_login_dialog.rs:541`). (3) Daemon-sent sentences in
+  `ProviderLoginDialog` (new `agy 1.6` errors, extending the existing
+  translation item below) and partial-install warnings routed via
+  `provider_login_dialog.rs:141` to Armada's main window alert
+  (`apps/armada/src/main.rs:6174-6185`) render in English under
+  `OLO_LANGUAGE=de` and lack `data/words/*.txt` keys. (4) Conditional
+  line-mode case: `agy_auth.rs:1010,1050-1053,1542-1548` handles
+  `invalid_grant` on exit, so only a line-mode binary that prints
+  `invalid_grant` and stays up re-prompting would wait until the
+  deadline. (5) `install_agy` writes the legacy token before failing to
+  remove `~/.gemini/antigravity-unified-session` on read-only `~/.gemini`
+  without rolling back or naming the file. (6) `oa agy login`
+  (`apps/armadad/src/cli.rs:3845-3848` cancels on blank/unreadable
+  lines) exits without sending `AgyLoginCancel` on Ctrl-C, an embedded
+  control character in a nonempty code, or legacy refusal. (7)
+  `submit_code` sends the trimmed input (`agy_auth.rs:405-407`), which
+  Linux's canonical PTY can silently truncate past 4,095 bytes (the
+  N_TTY 4,096-byte canonical buffer including the terminator). (8) `oa session use` (`account_pool.rs:752,756`,
+  `follow.rs:861`) prints `"/dev/null/projects/..."` when Claude Code is
+  on Account Pool with no active account. (9) Verify real `agy 1.6` exit
+  status when pressing `q` at the plan list.
+- **Armada Add Account dialog: Try Again missing initial `Size` and
+  specific `NoAccount` causes (P3, pre-existing and follow-up).**
+  `apps/armada/src/private_login.rs:63-68,106-110,140-144,165` and
+  `terminal_view.rs:660-668,769-775,794-814,1541-1559` do not send the
+  measured grid `Size` on a second `Key` at the same window size,
+  leaving the PTY at the daemon's 160x48 default (`agy_auth.rs:783-784`)
+  until resize; send measured grid on `Key`. Also carry a distinct cause
+  with `NoAccount` (10-minute deadline, scheduler stop, could not start)
+  for one-line UX wording from the designer.
+- **Armada UI, dialogs, localization, and navigation polish (P3,
+  pre-existing, live QA on `a15099d8f` and `12d8946d6`).** (1)
+  `apps/armada/src/main.rs` lacks `olo_kit_base::instance::forward` and
+  `listen`, so launching `olo-armada` twice spawns a second stacked
+  instance with duplicate daemon/rex-link connections. (2) Opening a
+  screen from Agent Screens (`navigation.rs`, `screens_tab.rs`) replaces
+  the Agent Screens page history entry so Back skips it and Forward
+  reopens the page instead of the screen. (3) `screens_tab.rs` footer
+  crushes status/error notices (`"Stopped."`) into an 8 px red `"…"`
+  7.7 pt from the right edge at 1060x680 (`window-edge`); in narrow
+  layout the picked row can sit outside the 3-row list; and footer
+  `"Delete Screen…"` stays dimmed while the pane offers `"Delete 2
+  Screens…"`. (4) `crates/armada-proto/src/project.rs` `checked_name`
+  returns 3 raw English strings untranslated in German `Rename/New
+  Project…`; audit any remaining untranslated validation strings in
+  short Armada dialogs too. (5) `CustomShare` (`vault_tab.rs:800-832`)
+  keeps invalid-date errors until submit instead of clearing on edit.
+  (6) Sidebar project switcher sits 2 px off page headings (`near-level`
+  across Activity, Vault, Agent Screens, Providers in EN/DE; ruled so
+  the heading shares the picker text's centre line). (7)
+  `projects.rs:58-59` hand-splits `"1 needs you"` / `"{} need you"`,
+  breaking Slavic plurals; use `olo_kit::words::count`. (8)
+  `pins.rs:2556` hardcodes `4.0` pt picture-to-caption gap, tripping
+  crowded-pair lint on wrapped captions. (9) Helm sidebar tooltip
+  repeats `"Neues Projekt …"`, and German dates show 12-hour times
+  (`"11:42 PM"`). (10) Terminal selection shifts across rewrap (keep
+  same characters or clear), and wheel scroll can stop mid-row
+  (`terminal_view.rs:1501`; snap to row grid when scroll ends).
+- **Armada test harnesses and lint hooks (P3, pre-existing).** (1)
+  `tools/dev/armada-lint:88` budgets 37 bytes for sockets (needs 59 for
+  Agent Screens), and add `--open` hooks for End Vault Share, Edit Vault
+  Item, Review Signing, and elevation sign-in. (2)
+  `apps/armada/src/term_sync/window_tests.rs:138-161,376-397` saw 1
+  attach within `WAIT` under load and `answered_all` returns normally on
+  expiry; fail explicitly when an answer is required. (3) Older inline
+  `Command::output()` tests (`apps/armada/src/main.rs:11165,11216,11419,
+  11589`, `screens_tab.rs:3631-3635`) lack <= 75 s hang guards; move to
+  `projects::test_host::alone_in`. (4) Add Ctrl-double-click to
+  `screens_tab.rs:3964` covering `picked.contains(&row)`.
+- **StyledEdit clipboard paste, table pictures, and Undo polish (P3,
+  PR #133 and pre-existing, live QA on `626daa2cc`).** (1) Unreadable
+  picture paste writes unverified bytes to cache before decode fails,
+  leaves the corrupt file cached, and names the 16-hex cache hash in the
+  alert instead of the copied filename or clipboard source. (2)
+  Clipboard `read_item` (`crates/interface/src/clipboard.rs`) treats
+  0-byte `text/plain` beside a valid picture as text (pasting nothing;
+  adopted design rules empty text is no text, fall through to picture)
+  and lets a broken `image/png` override a readable copied file in
+  `text/uri-list`. (3) Pictures pasted/inserted into a StyledEdit table
+  cell size against full page width (`pictures::fit`) and overflow the
+  column divider. (4) Plain-text paste labels Undo/Redo `"Undo Typing"`
+  instead of `"Undo Paste"`, and undoing an Untitled document back to
+  empty still prompts to save.
+- **Kit, Interface, and test utilities (P3, pre-existing).** (1)
+  Drag-and-drop `text/uri-list` (`crates/interface/src/platform.rs:675`,
+  `wayland/client.rs:3138`) applies `from_utf8_lossy` before
+  `file_uri_path`; reject invalid UTF-8 before percent-decoding. (2) Kit
+  tooltips stay visible over a new view/terminal after keyboard
+  navigation and clip at the right edge after a scale change. (3)
+  `crates/kit-base/src/commands.rs:535` `Ask::Focus` returns `{"ok":
+  true}` even when a protected window refuses focus. (4) After a `1x ->
+  2x -> 1x` scale round-trip, windows shrunk to fit 2x stay shrunk. (5)
+  `crates/agent-context/tests/live.rs:98-132` hard timeout covers only
+  the direct child while a descendant holding stdout/stderr blocks
+  `read_to_end`. (6) `opus-decoder` 0.1.1 emits full-scale samples on
+  PLC; any future live Opus caller (including Voice Assist) must not use
+  its PLC. (7) Clean up ~130 pre-existing clippy warnings in
+  `olo-interface` and `olo-kit`.
+- **Notifications, AirPlay, `app_server`, and `tsession` follow-ups (P3,
+  pre-existing and PR #136/#139).** (1) `apps/notifications/src/waiting.rs:
+  339-389` sleeps 300 ms and drops `TempDir` before background save
+  completes, leaking `waiting-*` folders in `$TMPDIR`. (2) Notifications
+  inline reply field is ~58 pt beside an 80 pt Send button (shows ~6
+  chars). (3) If `olo-airplay`, portal, or recorder dies via SIGKILL,
+  cached `ScreenNow` keeps quiet stuck (dropping due snooze banners)
+  until the next note or folder change; watch sender exit off UI thread.
+  (4) Add a source kind field to AirPlay `Playing` so showing an Agent
+  Screen on a TV does not quiet desktop Notifications, and fix the path
+  in `crates/protocol/src/airplay.rs:1-9` module docs. (5)
+  `app_server/src/shell/mod.rs` (`focus_shown_layer` at `:469` and
+  `layer_destroyed` at `:544,569-575`) should prefer any remaining
+  Exclusive Top/Overlay layer before `focus_topmost`, and fix 62 `cargo
+  fmt -p app_server` diffs. (6) `tools/dev/tsession`: nonblocking
+  regular-file opens on explicit `stop` (`:750-768`),
+  raw-bytes/surrogateescape `display_pids` environ parsing (`:478-489`),
+  check 107-byte `sun_path` limit up front plus shorter scratch in
+  `test-tsession-stop`, and disable Mesa shader cache inside removed
+  scratch homes.
+- **Quick Look, Viewer, and Preview polish (P3, pre-existing).** (1)
+  Quick Look CSV bar (`crates/preview/src/kit/table.rs:165` using
+  `g.paint_quad(olo_kit::fill(...))`,
+  `crates/kit-base/src/layout_review.rs:862-895`) trips two false
+  `window-edge` review errors at 6.0 pt (a test experiment switching
+  the bar ground to `style::fill_rect` still tripped both; Viewer is
+  clean). (2) CSV bar `"30 rows"` count is 0.5 pt off `"All
+  Columns"` baseline (`table.rs:170-178`); align baselines to device
+  pixels and hide count below a 12 pt gap (adopted design). (3)
+  `crates/preview/src/kit/mod.rs:989-992` (`ideal_size` for tables)
+  omits the 38 pt search bar height, opening 15-row CSVs two rows short.
+  (4) `TableView::reset` (`table.rs:55-62,76-77`) keeps search text and
+  column sort across file changes. (5) Verify and fix any single stale
+  intermediate frame after `Home`/`End` in long text previews. (6)
+  Listing preview (`kit/mod.rs:1795`) fixes Name at 360 pt, clipping
+  Size in Viewer's vertical third; let Name flex. (7)
+  `apps/viewer/src/main.rs:845` formats edited titles with an em dash
+  and untranslated `"Edited"` not in `data/words/*.txt`. (8) Viewer
+  `list_siblings` (`main.rs:362-373,462-473,961-962`) drops a directly
+  opened folder, and bare relative filenames pass an empty parent to
+  `read_dir` on first launch (`:2487,462-472`; a forwarded launch with
+  cwd joins them). (9) Viewer `main.rs:352-354,578-583,1681-1682` runs
+  synchronous `metadata()` and following-panel stdout writes on the
+  window thread.
+- **Terminal and contributor docs (P3, pre-existing, PR #145 review).**
+  (1) `apps/terminal/src/git.rs:432,491` allows `OLO_GITHUB_API` to
+  redirect Terminal's GitHub calls (including sign-in tokens) to any
+  HTTPS URL in release builds; restrict to test/dev or harden
+  validation. (2) Add a short public `CONTRIBUTING.md` once PR #145
+  (`Contribute`) lands so external agent briefs do not point to internal
+  `CLAUDE.md` rules.
 - **Browser: `memory.rs` watch-exhaustion handoff fallback (P3, from
   review of `d1772417c`).** When `inotify` refuses a second copy's watch
   (`apps/browser/src/memory.rs:157-175`), quitting the first copy cannot
@@ -20987,36 +21271,6 @@ spaces when another filter changes. Four tests, each failing on main
   `"Places"` beside `"1 file, 120 bytes"` at 1.5× and 2× (`Contents`
   1 px low, `Protection` `"sealed"` 1 px high). Align smaller-text
   columns cleanly to the row baseline with `.beside(...)`.
-- **Armada: Vault's Remove Item question leaves its explanation in
-  English in every language (P3, pre-existing, live QA on
-  `bd15f4cb4`).** `apps/armada/src/main.rs:7673` passes `removal_said`
-  as `(*said).to_owned()` without `olo_kit::words::tr`, even though
-  translations already exist in the catalogs. Wrap `removal_said`
-  through `words::tr` and add a German lookup test.
-- **Armada: double-pressing a screen in Agent Screens' regular list
-  leaves the `Agent Screens` page row selected instead of the screen's
-  tree row (P3, `bd15f4cb4`, live QA on `bd15f4cb4`).** In the compact
-  list (`apps/armada/src/screens_tab.rs:2151,2242-2254`), opening a row
-  routes to `ScreensMsg::OpenRow` (`:1638-1641`), which calls
-  `open_screen_live` and sets `screen_opened` (`:1074`). In the regular
-  list, double-pressing routes through `ScreensMsg::Selected`
-  (`:1649-1673`), which changes the picked screen without setting
-  `screen_opened`, so `apps/armada/src/main.rs:2536-2540` leaves the
-  `Agent Screens` page row selected unless a screen row was already
-  banded. Set `screen_opened` (and sync the sidebar tree selection to
-  `RowKey::Screen`) when opening by name from the regular list too, with
-  a test exercising the regular list from the page row and the compact
-  path as a control.
-- **Armada: leaving Helm for a project via `Open Project` or `⌘P` turns
-  `Show Stopped Agents` on and clears the filter (P3, pre-existing since
-  `e23298f7c`, live QA on `bd15f4cb4`).**
-  `apps/armada/src/helm_navigation.rs:123-134,162-167` constructs
-  `Place { search: String::new(), stopped: true, … }` for Helm jumps
-  that create a `Place` (`Link::Signing` routes to `review_from_helm`
-  and returns at `:102-105`), turning `Edit ▸ Show Stopped Agents` on
-  permanently (whereas `⌘9` `⌘9` preserves it). Preserve
-  `self.sidebar_show_stopped` unless jumping directly to a stopped agent
-  or request, and add a regression test.
 - **Armada and Token Manager: `"{} running"` lacks plural `{n}` forms
   (German `"1 laufen"`), and empty Agent Screens row cuts project name
   mid-word (P3, pre-existing, live QA on `bd15f4cb4`).**
@@ -21056,13 +21310,6 @@ spaces when another filter changes. Four tests, each failing on main
   `Manage Hosts…` width to `Set Up Host…` inset by `DEFAULT_RING`, put
   `10 pt` (`m::STACK`) between rows in 2-row and 3-row states, and put
   `12 pt` (`m::SPACING`) above wrapped rows.
-- **Armada: `New Project…` dialog grows for `"Make the folder?"` and
-  never shrinks back after answering (P3, pre-existing, live QA on
-  `7e0d311bc`).** `apps/armada/src/project_dialog.rs:90` uses
-  `.fits_content()` without `fixed`, so growing from 185 pt to 303 pt
-  leaves 118 pt of empty space below Cancel / Create Project after the
-  question dismisses. Set `fixed` (and audit other short Armada form
-  dialogs) so they shrink back cleanly.
 - **Armada: opening an inline page question leaves focus on the disabled
   trigger button instead of the question's default button (P3,
   pre-existing, proposed design).** `confirmation_row`
@@ -38040,6 +38287,47 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Layers hand keyboard focus back (PR #142 + follow-up).**~~ Merged
+  PR #142 (`fc99b747b`) and follow-up (`12d8946d6`) so both `Exclusive`
+  and clicked `OnDemand` layers (such as Notifications inline-reply
+  banners) return keyboard focus to the front window when switching to
+  `None` or hiding, without stealing focus from an active menu; verified
+  in dual live QA.
+- ~~**Armada: Back to sidebar pages, open from Agent Screens regular
+  list, fixed short dialogs, and German Vault strings (A1 QA FIX 2).**~~
+  Restored sidebar pages focus on `Back`, enabled single-row open from
+  Agent Screens' regular list cancelling a pending double press on
+  refresh when its row changed screen or disappeared
+  (`ListModel::pending_open_row` / `cancel_pending_open`), kept `Show
+  Stopped Agents` across Helm jumps and preserved search when jumping
+  back to the same host and project, made New Project / Rename Project /
+  Add to the Vault fixed dialogs that grow and shrink cleanly on errors,
+  translated Vault Remove Item and Add missing-credentials strings, and
+  verified cleanly in dual live QA (`bbb7906f3`).
+- ~~**`tsession`: stop owner desktops cleanly when folders move or go
+  (PR #136 + follow-up).**~~ Merged PR #136 (`82f23330e`) and follow-up
+  (`cd786d0d8`) handing the watcher its record over memfd before `start`
+  returns, keeping passed descriptors above stdio, reading regular files
+  nonblockingly, locking desktop folder teardown safely, and refusing
+  empty/malformed `--owner` values before startup; verified in dual live
+  QA.
+- ~~**Armada: let the app on this computer add accounts again (LocalPeer
+  P1).**~~ Local connections send real `uid` and daemon accepts legacy
+  `uid 0` on local tickets (`626daa2cc`); verified in dual live QA
+  across Claude Code, Codex, and Antigravity.
+- ~~**File Attributes: permanent Olo extended-attribute guideline and
+  backup litmus test.**~~ Documented across `CLAUDE.md`,
+  `docs/OLO-BOOK.md`, and `docs/HACKING.md` (`1715b4e9e`, `CODE OK`).
+- ~~**Interface: clear stale hover state on pointer leave (PR #138).**~~
+  Merged PR #138 (`746091fb8`) repainting nodes with an old drawing when
+  hover clears (`crates/interface/src/tree.rs:195-200`), verified in
+  dual live QA across Armada, Deskbar, and StyledEdit.
+- ~~**StyledEdit: paste copied screenshots and picture files safely
+  (PR #133 + follow-up).**~~ Merged PR #133 (`ef3340bb1`) and follow-up
+  (`72a7d160e`) ordering copied picture files cleanly with text fallback,
+  off-thread decode reuse, unique `.saving` temp files, safe nonblocking
+  file opens, and host/escape validation in `file_uri_path`; verified in
+  dual live QA.
 - ~~**Antigravity sign-in: follow `agy` 1.6's token files and line mode
   (P1, Commit 1).**~~ Reads and installs Antigravity's unified token
   (`antigravity-oauth-token-unified` with `.gemini/antigravity-unified-session`)
