@@ -365,7 +365,7 @@ fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
     eng.db.update_agent("site","api", |a| { a.manifest.env.insert("ANTHROPIC_API_KEY".into(),"fictional".into()); }).unwrap();
     assert!(apply(&preview(), true).is_err());
     eng.db.update_agent("site","api", |a| a.manifest.env.clear()).unwrap();
-    eng.with_busy_login(cli, person("ana").user.unwrap(), |_| assert!(apply(&preview(), true).is_err()));
+    eng.with_busy_login(cli, person("ana").user.unwrap(), |_, _| assert!(apply(&preview(), true).is_err()));
     let plan = preview();
     assert!(eng.apply_mode(&plan, true, &stop, &|| {
         change(false);

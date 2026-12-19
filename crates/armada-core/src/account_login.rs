@@ -648,10 +648,13 @@ impl Sessions {
 
 #[cfg(test)]
 impl ArmadaEngine {
-    // Hold the terminal worker at a full command queue. The peer sees
-    // shutdown even when the worker cannot take another command.
-    pub(super) fn with_busy_login(self: &Arc<Self>, program: CliKind, user: UserIdentity, run: impl FnOnce(UnixStream)) {
+    // Holds the terminal worker at a full command queue, and gives `run`
+    // the pool's end of the socket and a second handle on the daemon's.
+    // A hard stop ends the daemon's wait on the pool even when the worker
+    // can't take another command, and the pool hears nothing yet.
+    pub(super) fn with_busy_login(self: &Arc<Self>, program: CliKind, user: UserIdentity, run: impl FnOnce(UnixStream, UnixStream)) {
         let (pool, peer) = UnixStream::pair().unwrap();
+        let daemon = pool.try_clone().unwrap();
         let (events, _rx) = mpsc::sync_channel(1);
         events.send(Event::Disconnect).unwrap();
         let session = Arc::new(Session {
@@ -660,6 +663,6 @@ impl ArmadaEngine {
         });
         assert!(self.sign_ins.0.lock().unwrap().live.insert(program, session).is_none());
         let _lease = Lease { engine: self.clone(), program, released: None };
-        run(peer);
+        run(peer, daemon);
     }
 }

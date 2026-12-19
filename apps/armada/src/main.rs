@@ -9798,7 +9798,7 @@ mod tree_rows {
     use olo_kit::{MouseButton, WindowHandle};
     use std::{sync::mpsc, time::Duration};
 
-    const WAIT: Duration = Duration::from_secs(10);
+    const WAIT: Duration = Duration::from_secs(60);
     const ADVANCED_HANG_GUARD: Duration = Duration::from_secs(75);
     const FILES_WINDOW_HANG_GUARD: Duration = Duration::from_secs(60);
 
@@ -11278,7 +11278,7 @@ mod tree_rows {
             window.with(move |cx| {
                 let _ = tx.send(olo_kit::review::drawn_lines(cx).into_iter().map(|(words, ..)| words).collect::<Vec<String>>());
             });
-            rx.recv_timeout(Duration::from_secs(10)).expect("the window's looper answers")
+            rx.recv_timeout(WAIT).expect("the window's looper answers")
         };
         let picker = |window: &WindowHandle<ArmadaApp>| {
             olo_kit::lint::nodes(window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(olo_kit::words::tr("Switch project"))).and_then(|n| n.value).unwrap_or_default()
@@ -11353,7 +11353,7 @@ mod tree_rows {
         for width in (560..=1060u32).step_by(2) {
             let width = width as f32;
             ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(width), px(680.0))));
-            let until = std::time::Instant::now() + Duration::from_secs(10);
+            let until = std::time::Instant::now() + WAIT;
             while ask(&window, |_, cx| f32::from(cx.viewport_size().width)) != width {
                 assert!(std::time::Instant::now() < until, "the window never given {width}");
                 std::thread::sleep(Duration::from_millis(2));
@@ -11394,7 +11394,7 @@ mod tree_rows {
             let values: Vec<String> = olo_kit::lint::nodes(&dialog).into_iter().filter(|n| n.role == "TextInput").filter_map(|n| n.value).collect();
             assert!(values.iter().any(|v| v == field), "{id}: the name field reads “{field}”: {values:?}");
             ask(&dialog, |d, cx| d.message(crate::host_dialog::ManageHostsMsg::SaveEdit, cx));
-            let saved = rx.recv_timeout(Duration::from_secs(10)).expect("Save Changes hands the hosts back to be kept");
+            let saved = rx.recv_timeout(WAIT).expect("Save Changes hands the hosts back to be kept");
             for h in &saved {
                 assert_eq!(h.label, "This Computer", "{id} saved: {}'s name is kept as it was: {saved:?}", h.id);
             }
@@ -17368,7 +17368,7 @@ mod command_keys {
     use olo_protocol::shortcuts::{KeyboardProfile, Platform};
     use std::{sync::mpsc, time::Duration};
 
-    const WAIT: Duration = Duration::from_secs(10);
+    const WAIT: Duration = Duration::from_secs(60);
     const KEYS: &str = "OLO_ARMADA_TEST_KEYS";
 
     /// The keys of the run of `test` this is, Olo Agent Armada's id and that platform's

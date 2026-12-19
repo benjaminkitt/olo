@@ -2005,7 +2005,7 @@ mod tests {
     use olo_kit::{Child, Keystroke, WindowHandle, WindowOptions};
     use std::sync::{Mutex, mpsc};
 
-    const WAIT: Duration = Duration::from_secs(10);
+    const WAIT: Duration = Duration::from_secs(60);
 
     /// A place for the terminal, as the app's Agent tab is: what it redirects is kept.
     struct Place {

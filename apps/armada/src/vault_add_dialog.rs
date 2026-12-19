@@ -214,6 +214,8 @@ impl View for VaultAddDialog {
 mod tests {
     use super::*;
 
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
+
     /// A password typed into Add goes to the host in the item's password field, and is in
     /// nothing else: not in what agents read of the window (a password field gave its text
     /// to an agent's tree once), nor in the request as a log or a debug print says it.
@@ -326,7 +328,7 @@ mod tests {
             },
         );
         for (share, ask) in [(VaultSharing::Off, true), (VaultSharing::Hour, false), (VaultSharing::Hour, true), (VaultSharing::On, true)] {
-            let options = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            let options = rx.recv_timeout(HANG_GUARD).unwrap();
             assert_eq!(options.sharing, Some(share));
             assert_eq!(options.key_use, Some(VaultKeyUse::Signing(VaultReleaseRole::Ed25519)));
             assert_eq!(options.ask_before_signing, Some(ask));

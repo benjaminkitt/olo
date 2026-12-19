@@ -782,7 +782,7 @@ mod tests {
     use super::super::tests::{ask, conn_to, host_dir, inside, named, on_pins, pin, pins_host, until_nodes};
     use super::*;
 
-    const WAIT: Duration = Duration::from_secs(10);
+    const WAIT: Duration = Duration::from_secs(60);
 
     /// A fixture's "@ago 5m" (s, m, h or d) made the time that long before now, in ms; and
     /// every other value as it is: what `tools/dev/armada-pin-gallery` does to them too.

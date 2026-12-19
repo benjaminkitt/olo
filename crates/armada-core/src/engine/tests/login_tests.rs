@@ -627,7 +627,7 @@ fn signing_in_defers_recovery_but_keeps_the_original_child_deadline() {
     assert_eq!(change.stop_due(), Some(deadline));
     drop(change);
     let saved = || Change::resume_saved(db, cli).unwrap().unwrap();
-    eng.with_busy_login(cli, person("ana").user.unwrap(), |_| {
+    eng.with_busy_login(cli, person("ana").user.unwrap(), |_, _| {
         // Start a new worker from the saved journal with one millisecond left.
         eng.turn_clock(599_999);
         // SAFETY: this cold start passes no descriptors or update plan.

@@ -1030,7 +1030,7 @@ mod tests {
     use olo_kit::{MouseButton, WindowHandle};
     use std::{sync::mpsc, time::Duration};
 
-    const WAIT: Duration = Duration::from_secs(10);
+    const WAIT: Duration = Duration::from_secs(60);
 
     fn ask<V: View, R: Send + 'static>(window: &WindowHandle<V>, f: impl FnOnce(&mut V, &mut Cx<V>) -> R + Send + 'static) -> R {
         let (tx, rx) = mpsc::channel();

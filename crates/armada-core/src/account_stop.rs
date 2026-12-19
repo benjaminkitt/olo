@@ -553,13 +553,22 @@ fn a_verified_stop_interrupts_a_full_sign_in_queue() {
     let owner = Account { program: cli, id: "000000000000000a", generation: 4, sign_in: 2 };
     let starts = Launches::new(&engine.db, owner, &engine.endpoints);
     let user = crate::engine::tests::person("ana").user.unwrap();
-    engine.with_busy_login(cli, user, |mut peer| {
+    engine.with_busy_login(cli, user, |mut peer, mut daemon| {
         let mut drain = Drain::default();
         let state = RosterState::Active(Box::new(starts));
         peer.set_nonblocking(true).unwrap();
+        daemon.set_nonblocking(true).unwrap();
+        let waiting = std::io::ErrorKind::WouldBlock;
+        // A pause leaves the sign-in as it is.
         let state = drain.advance(&engine, &owner.into(), state, Action::Pause, 1, "terminal");
-        assert_eq!(peer.read(&mut [0]).unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(peer.read(&mut [0]).unwrap_err().kind(), waiting);
+        assert_eq!(daemon.read(&mut [0]).unwrap_err().kind(), waiting);
+        // The stop ends the daemon's wait on the pool at once, with the
+        // worker's queue still full.
         drain.advance(&engine, &owner.into(), state, Action::Stop, 1, "terminal");
-        assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+        assert_eq!(daemon.read(&mut [0]).unwrap(), 0, "the daemon's wait on the pool after the stop");
+        // The pool hears the sign-in end only once the worker has ended the
+        // program and let go of the stage.
+        assert_eq!(peer.read(&mut [0]).unwrap_err().kind(), waiting, "what the pool heard at the stop");
     });
 }

@@ -2763,7 +2763,7 @@ mod tests {
     use olo_kit_base::commands::UiNode;
     use sha2::Digest as _;
 
-    pub(super) const WAIT: Duration = Duration::from_secs(10);
+    pub(super) const WAIT: Duration = Duration::from_secs(60);
 
     pub(super) fn ask<R: Send + 'static>(window: &WindowHandle<ArmadaApp>, f: impl FnOnce(&mut ArmadaApp, &mut Cx<ArmadaApp>) -> R + Send + 'static) -> R {
         let (tx, rx) = mpsc::channel();

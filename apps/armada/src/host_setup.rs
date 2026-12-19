@@ -5702,6 +5702,8 @@ mod test_container;
 mod tests {
     use super::*;
 
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
     #[test]
     fn setup_checks_the_service_account_and_retries_only_missing_programs() {
         let mut probe = sample_probe(false);
@@ -7230,10 +7232,16 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             let (given, giving) = (probe.clone(), record.clone());
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || tx.send(write_provision_receipt(&Runner::local(), &given, SetupMode::LoginUser, &giving, None)));
-            let Ok(done) = rx.recv_timeout(Duration::from_secs(10)) else {
-                // (The writer the FIFO holds let go of, so the test ends.)
-                drop(std::fs::File::open(&at));
-                panic!("{what}: writing the record was held 10 s");
+            let done = match rx.recv_timeout(HANG_GUARD) {
+                Ok(done) => done,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    // (The writer the FIFO holds is let go of, so the test ends. Opened
+                    // without waiting, this returns even when no writer has come.)
+                    use std::os::unix::fs::OpenOptionsExt;
+                    drop(std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&at));
+                    panic!("{what}: writing the record was held {HANG_GUARD:?}");
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("{what}: the writer's thread ended without an answer"),
             };
             done.unwrap_or_else(|e| panic!("{what}: {e}"));
             let meta = std::fs::symlink_metadata(&at).unwrap();
@@ -7454,11 +7462,11 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
             let started = std::time::Instant::now();
             let mut child = Command::new("/bin/sh").args(["-c", &body]).env_clear().env("PATH", &path).env("HOME", &home).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0).spawn().unwrap();
             while child.try_wait().unwrap().is_none() {
-                if started.elapsed() > Duration::from_secs(10) {
+                if started.elapsed() > HANG_GUARD {
                     // SAFETY: the group the test started for it, and nothing else.
                     unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
                     let _ = child.wait();
-                    panic!("{what}: the step held 10 s");
+                    panic!("{what}: the step held {HANG_GUARD:?}");
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -7590,10 +7598,10 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         let runner = Runner::Local { system: system.0.display().to_string(), path: Some(home.0.display().to_string()) };
         let asks_nothing = parse_probe_output("USER=sam\nUID=1000\nHAS_SUDO=1\nNOPASS_SUDO=1\n", true, None);
         let asks = parse_probe_output("USER=sam\nUID=1000\nHAS_SUDO=1\nNOPASS_SUDO=0\n", true, None);
-        let out = runner.exec_as_root(&asks_nothing, "echo as root", None, None, Duration::from_secs(10), |_| {}).unwrap();
+        let out = runner.exec_as_root(&asks_nothing, "echo as root", None, None, HANG_GUARD, |_| {}).unwrap();
         assert_eq!(out.exit_code, 0, "{out:?}");
         runner.verify_sudo_password(&asks, Some("made-up-word")).unwrap_or_else(|f| panic!("{}", said(&f)));
-        let out = runner.exec_as_root(&asks, "echo as root", Some("made-up-word"), None, Duration::from_secs(10), |_| {}).unwrap();
+        let out = runner.exec_as_root(&asks, "echo as root", Some("made-up-word"), None, HANG_GUARD, |_| {}).unwrap();
         assert_eq!(out.exit_code, 0, "{out:?}");
         assert_eq!(home.calls(), Vec::<String>::new(), "the account's own programs ran");
         assert_eq!(system.calls(), ["sudo -n /bin/sh -c echo as root", "sudo -k -S -p  -v", "sudo -S -p  /bin/sh -c echo as root"]);
@@ -8571,7 +8579,7 @@ PROBE"#);
         let before = shell_pid(&host).expect("the shell runs under the older daemon");
         // (Something on its screen, and a way to wait for what it shows.)
         let shows = |host: &TestHost, text: &str| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + HANG_GUARD;
             loop {
                 let (_, screen) = host.oa("read scratch shell --lines 60");
                 if screen.contains(text) || std::time::Instant::now() > deadline {

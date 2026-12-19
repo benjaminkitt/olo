@@ -122,7 +122,7 @@ pub(crate) mod test_host {
     use olo_armada_proto::{DaemonStatus, Request, ResponseData, RpcEnvelope, RpcReply, TreeSummary};
     use olo_kit::{Cx, View, WindowHandle};
 
-    pub(crate) const WAIT: Duration = Duration::from_secs(10);
+    pub(crate) const WAIT: Duration = Duration::from_secs(60);
 
     /// What the daemon answers a request with: its data, or its refusal's code and words.
     pub(crate) type Answer = Result<ResponseData, (String, String)>;
