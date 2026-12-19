@@ -86,27 +86,35 @@ pub fn known_host_keys_path<P: AsRef<Path>>(
         {
             if buffer.as_bytes().first() == Some(&b'#') {
                 buffer.clear();
+                // Olo: a comment is a line of the file too, so a changed key names its own.
                 line += 1;
                 continue;
             }
             debug!("line = {buffer:?}");
             let mut s = buffer.split(' ');
             let hosts = s.next();
-            let _ = s.next();
+            let kind = s.next();
             let key = s.next();
-            if let (Some(h), Some(k)) = (hosts, key) {
+            if let (Some(h), Some(kind), Some(k)) = (hosts, kind, key) {
                 debug!("{h:?} {k:?}");
                 if match_hostname(&host_port, h) {
                     match parse_public_key_base64(k) {
                         Ok(key) => matches.push((line, key)),
-                        // `ssh-keyscan` writes every key a host has, including types this
+                        // Olo: `ssh-keyscan` writes every key a host has, including types this
                         // library can't read (`ssh-mldsa44-ed25519`). Such a key can't be
-                        // the one the host answered with here, so it is skipped. A damaged
-                        // key of a type this library reads is still an error.
-                        Err(Error::SshKey(
-                            ssh_key::Error::AlgorithmUnknown
-                            | ssh_key::Error::Encoding(ssh_encoding::Error::Label(_)),
-                        )) => debug!("known_hosts line {line}: key type not supported, skipped"),
+                        // the one the host answered with here, so it is skipped. A key is
+                        // skipped only when its line and its own bytes name the same type,
+                        // one this library doesn't know, and that type is what couldn't be
+                        // read. A damaged key of a type this library reads is still an
+                        // error, whichever of its fields is damaged, and so is a key that
+                        // can't be read whose line names another type than its bytes do.
+                        Err(Error::SshKey(ssh_key::Error::Encoding(ssh_encoding::Error::Label(e))))
+                            if e.label() == kind
+                                && blob_type(k).as_deref() == Some(kind)
+                                && kind.parse::<ssh_key::Algorithm>().is_err() =>
+                        {
+                            debug!("known_hosts line {line}: key type {kind:?} not supported, skipped")
+                        }
                         Err(e) => return Err(e),
                     }
                 }
@@ -116,6 +124,15 @@ pub fn known_host_keys_path<P: AsRef<Path>>(
         line += 1;
     }
     Ok(matches)
+}
+
+/// Olo: the key type a `known_hosts` key names first in its own bytes (an SSH string, after
+/// base64), where it can be read.
+fn blob_type(key: &str) -> Option<String> {
+    let blob = BASE64_MIME.decode(key.as_bytes()).ok()?;
+    let (len, rest) = blob.split_first_chunk::<4>()?;
+    let name = rest.get(..u32::from_be_bytes(*len) as usize)?;
+    String::from_utf8(name.to_vec()).ok()
 }
 
 fn match_hostname(host: &str, pattern: &str) -> bool {

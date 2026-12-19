@@ -3242,12 +3242,21 @@ mod tests {
     }
 
     /// `ssh-keyscan` writes a host's `ssh-mldsa44-ed25519` key beside its others. The host must
-    /// still be recognised by a key we can read, and refused when that key changed.
+    /// still be recognised by a key we can read, and refused when that key changed. A damaged
+    /// key of a type we read is still an error, whichever field is damaged, and so is a
+    /// damaged key whose line names another type than its bytes do.
     #[test]
     fn a_key_type_we_cannot_read_does_not_hide_the_hosts_other_keys() {
         use russh::keys::{Error, known_hosts::check_known_hosts_path, parse_public_key_base64};
         const KNOWN: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
         const OTHER: &str = "AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
+        // An ECDSA P-256 key with its curve's name damaged: `nistp257`, `nistp384`, the key's
+        // own type `ecdsa-sha2-nistp256`, and `ssh-mldsa44-ed25519`, the last on a line that
+        // names that type.
+        const CURVE_NAME: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTcAAABBBMZa/NKqmBUWAkaxju2ZOHQ/J1gMSzY0o92l5BAVWK87vP9NY5dwf/ETJskOXYFXySYshQ9OzXpp2t9c/ufzL1c=";
+        const OTHER_CURVE: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAzODQAAABBBMZa/NKqmBUWAkaxju2ZOHQ/J1gMSzY0o92l5BAVWK87vP9NY5dwf/ETJskOXYFXySYshQ9OzXpp2t9c/ufzL1c=";
+        const ITS_TYPE: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAEEExlr80qqYFRYCRrGO7Zk4dD8nWAxLNjSj3aXkEBVYrzu8/01jl3B/8RMmyQ5dgVfJJiyFD07Nemna31z+5/MvVw==";
+        const A_TYPE_WE_CANNOT_READ: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAATc3NoLW1sZHNhNDQtZWQyNTUxOQAAAEEExlr80qqYFRYCRrGO7Zk4dD8nWAxLNjSj3aXkEBVYrzu8/01jl3B/8RMmyQ5dgVfJJiyFD07Nemna31z+5/MvVw==";
         let dir = crate::test_dir::TestDir::new("known-hosts");
         let path = dir.join("known_hosts");
         std::fs::write(
@@ -3256,7 +3265,11 @@ mod tests {
                 "# a comment\n\
                  example.com ssh-mldsa44-ed25519 AAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAQAAAAAAAAAAAAAAAAAAAAAA==\n\
                  example.com ssh-ed25519 {KNOWN}\n\
-                 damaged.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD\n"
+                 damaged.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD\n\
+                 curve.example ecdsa-sha2-nistp256 {CURVE_NAME}\n\
+                 other-curve.example ecdsa-sha2-nistp256 {OTHER_CURVE}\n\
+                 repeated.example ecdsa-sha2-nistp256 {ITS_TYPE}\n\
+                 column.example ssh-mldsa44-ed25519 {A_TYPE_WE_CANNOT_READ}\n"
             ),
         )
         .unwrap();
@@ -3265,7 +3278,9 @@ mod tests {
 
         assert!(check_known_hosts_path("example.com", 22, &known, &path).unwrap());
         assert!(matches!(check_known_hosts_path("example.com", 22, &other, &path), Err(Error::KeyChanged { line: 3 })));
-        assert!(check_known_hosts_path("damaged.example", 22, &known, &path).is_err());
+        for damaged in ["damaged.example", "curve.example", "other-curve.example", "repeated.example", "column.example"] {
+            assert!(check_known_hosts_path(damaged, 22, &known, &path).is_err(), "{damaged}'s damaged key was skipped");
+        }
     }
 }
 

@@ -76,6 +76,21 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
     `Reply::ChannelOpenFailure` onto `Handle::receiver`.
   - Adds `Handle::open_channel_count` and hidden test helpers so tests
     verify zero leaked channels, replies, and wraparound collisions.
+  A third patch (`src/keys/known_hosts.rs`, three places marked "Olo:",
+  2026-12-19): a `known_hosts` line of a key type russh can't read (the
+  `ssh-mldsa44-ed25519` key a newer `ssh-keyscan` writes beside a host's
+  other keys) failed the check of every key of that host, so Armada and
+  Rex refused a host that `ssh` reached. Such a line is now skipped when
+  its type and its key's own bytes name the same type, one russh doesn't
+  know, and that type is what couldn't be read. The host's other keys
+  are then compared, as OpenSSH skips a line it can't parse. A damaged
+  key of a type russh reads is still an error, whichever of its fields
+  is damaged, and so is a key that can't be read whose type column and
+  bytes name different types. Comment lines are counted, so a changed
+  key is reported by its own line. Its test is Armada's
+  `a_key_type_we_cannot_read_does_not_hide_the_hosts_other_keys`
+  (`apps/armada/src/transport.rs`). Drop it once upstream skips such a
+  line.
 - **hayro 0.8.0** (Apache-2.0 OR MIT), the PDF renderer (Viewer, Quick
   Look, thumbnails): a picture drawn smaller than it is came out with a
   column and a row of it missing somewhere across, and softer than other

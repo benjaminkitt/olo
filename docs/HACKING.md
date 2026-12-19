@@ -43636,13 +43636,7 @@ over.
   with 2 MiB).
 - *russh had to be patched for it* (`vendor/russh`, two lines): its
   client asked the handler for the next window and didn't use the
-  answer. A second patch, in `keys/known_hosts.rs`, skips a host's
-  key of a type russh can't read, such as the `ssh-mldsa44-ed25519`
-  that OpenSSH 10.6's `ssh-keyscan` writes. One such line used to fail
-  the check of all the host's keys, so Rex and Armada refused a host
-  that `ssh` reached. A damaged key of a type russh reads is still an
-  error. Comment lines are counted, so a changed key is reported by
-  its line in the file.
+  answer.
 - *What this doesn't do*: the Rex server sends a terminal's stream
   everything the terminal wrote, however far behind the reader is (a
   million lines written in a second and read at 300 kB a second: all
@@ -51217,7 +51211,16 @@ in it is a fixture, a demo or a painted stand-in):
   the next one. Where Set Up can't be root (login mode, no sudo) there is
   no step, and Confirm and the last page say what isn't raised.
   Host keys are checked against `known_hosts`; an unknown
-  one is shown to trust, a changed one refused. A key file is typed or
+  one is shown to trust, a changed one refused. A line whose key type
+  russh can't read, such as the `ssh-mldsa44-ed25519` key a newer
+  `ssh-keyscan` writes beside a host's other keys, is skipped, and the
+  host's other keys are compared (`vendor/russh`, a patch to
+  `keys/known_hosts.rs`; Rex reads the file the same way). A host
+  whose only line is of such a type is shown to trust as a new one, as
+  OpenSSH does with a line it can't parse. A damaged key of a type
+  russh reads is still an error, and so is an ECDSA key whose curve
+  can't be read. A changed key is reported by its line in the file,
+  and comment lines count toward that line. A key file is typed or
   chosen in the kit's file panel (`host_setup::choose_key_file`).
   **Root does nothing in an account's home** (ARMADA-HOST-9 S,
   2026-12-09: root followed the links its agents can put there; one at
