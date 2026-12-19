@@ -356,6 +356,6 @@ Build from source on Fedora 44/45 (Workstation or Silverblue), Arch Linux, or Ca
 git clone https://github.com/benmyles/olo && cd olo && tools/setup.sh
 ```
 
-What is known, planned and being worked on is in [GitHub issues](https://github.com/benmyles/olo/issues). Each issue we track carries an `olo:` label that says where it stands, such as `olo: designing`, `olo: in progress` or `olo: released`. To contribute, work in your own fork and open a pull request against `benmyles/olo`.
+What is known, planned and being worked on is in [GitHub issues](https://github.com/benmyles/olo/issues). Each issue we track carries an `olo:` label that says where it stands, such as `olo: designing`, `olo: in progress` or `olo: released`. What the next release brings is in the open `Next release` [milestone](https://github.com/benmyles/olo/milestones). When a release ships, its `Next release` milestone is renamed to the release's tag and closed. To contribute, work in your own fork and open a pull request against `benmyles/olo`.
 
 Read [docs/HACKING.md](docs/HACKING.md) for layout rules, headless testing (`tools/dev/tsession`), and release publishing, [The Olo Book](docs/OLO-BOOK.md) for the Rust kits, [docs/journal](docs/journal) for visual change history, and [docs/BRAND.md](docs/BRAND.md) for brand assets. Olo is released under the MIT License ([LICENSE](LICENSE)).

@@ -642,6 +642,20 @@ are universal and non-negotiable:
     or model names, host or account names, scratch paths, internal
     request numbers, or pictures of Ben's own desktop. The lead checks
     each one under the humanizer skill before it is posted.
+  **What the next release brings is in the `Next release` milestone.**
+  Ben, 2026-12-19 at 21:04 UTC: "can we also tag issues that are
+  already slated for the next release with a release tag or milestone
+  or whatever is the right way to do it in github so that we can
+  easily see/filter that". `benmyles/olo` keeps one open milestone
+  named `Next release`. Every issue and pull request slated for the
+  coming release goes in it, at the latest when it lands on `main`.
+  When a release is published, the lead rolls the milestone over once
+  for that tag: it takes the tag's name, the tag decides what shipped,
+  and the rest moves to a new `Next release`. An issue that stays open
+  across several releases, such as an umbrella issue for a large
+  feature, may be in `Next release` while one of its stages is slated,
+  and stays in a closed release milestone only for the release that
+  closes it. The `github-issues` skill has the rollover's rules.
 - **The Armada lead and its lanes (since 2026-12-08).** This section
   applies when Olo Agent Armada is available and active (`oa` installed
   and running in an Armada session, such as on the Armada host where the

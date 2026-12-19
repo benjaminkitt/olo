@@ -10855,7 +10855,9 @@ that finishes it says `Fixes #N`, which closes the issue when `main` is
 pushed. Only the project's lead lands commits on `main` in
 `benmyles/olo`. An outside contributor may merge to `main` in their own
 fork, and sends work back as a pull request (CLAUDE.md, "GitHub issues"
-and "Outside contributors' pull requests").
+and "Outside contributors' pull requests"). Issues and pull requests
+slated for the coming release are in the `Next release` milestone,
+which takes the release's tag as its name once the release is out.
 
 ## Preferences (apps/preferences)
 

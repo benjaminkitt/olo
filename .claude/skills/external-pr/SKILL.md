@@ -146,9 +146,9 @@ We own the merge. Resolve conflicts on our integration branch and check the resu
    - For a full merge, keep the reviewed head as an ancestor of `main`. For a partial integration, verify each selected change against its source commit and the agreed scope.
    - If the base moved, compare both complete trees with `git diff --stat`. Outside the paths changed on the newer base, the new result must match the reviewed tree. Check every overlap, including files Git merged cleanly. Rerun affected checks.
    - Record the landing in `docs/TODO.md` and push with `tools/dev/push`.
-3. **Update status for `main`:** Switch the label from `olo: integrating` to `olo: on main` and post the "on main, in the next release" comment summarizing what was checked and naming anything not tested on our hardware (`comments.md`).
+3. **Update status for `main`:** Switch the label from `olo: integrating` to `olo: on main`, check the pull request is in the `Next release` milestone (`gh pr edit N --milestone "Next release"`; `../github-issues/SKILL.md`, section 7), and post the "on main, in the next release" comment summarizing what was checked and naming anything not tested on our hardware (`comments.md`).
 4. **Release:** Pull requests ride in the next scheduled release (`CLAUDE.md`, "One release when the work in hand is done"); do not cut a separate release for one pull request. Credit the change in the release notes with `(contributed in pull request #N)`.
-5. **Final status update:** Once `tools/publish-release.sh` finishes and prints `published URL`, switch the label from `olo: on main` to `olo: released` and post the final comment naming the release tag (`vYYYY.MM.DD[.N]`).
+5. **Final status update:** Once `tools/publish-release.sh` finishes and prints `published URL`, `olo-lead` rolls the `Next release` milestone over for the tag (`../github-issues/comments.md`), which decides what shipped. The rollover's last step moves each pull request that shipped in that tag from `olo: on main` to `olo: released` and posts the final comment naming the release tag (`vYYYY.MM.DD[.N]`, template 8 in `comments.md`), adding only what is missing.
 
 ## 6. Keeping status, labels, and comments current
 

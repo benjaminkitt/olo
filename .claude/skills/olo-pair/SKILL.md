@@ -197,7 +197,9 @@ worth is what you put into it:
    background and hand over the next item meanwhile). Where the item
    has a GitHub issue, move it on: `olo: on main` and a comment naming
    the commit once its `Fixes #N` has closed it, or a comment on the
-   stage that landed (`Ref #N`) while more stages are to come.
+   stage that landed (`Ref #N`) while more stages are to come. An issue
+   or pull request that lands for the coming release goes in the
+   `Next release` milestone.
 2. **QA, right after the push (Armada workflow):** Send `LANDED: HASH`
    with what changed and what to try via `oa tell` to both `qa-opus` and
    `qa-neon` (`.claude/skills/olo-pair/qa.md`). Each checks out `HASH`,
@@ -235,8 +237,11 @@ worth is what you put into it:
      commit made between the push and its first step). The host's agents
      service is replaced only by `tools/dev/host-upgrade` after the
      timed note (`CLAUDE.md`, "Leave the host's agents alone too"). Read
-     its last line when it ends. Once it is published, move every issue
-     the release ships to `olo: released` with a comment naming the tag.
+     its last line when it ends. Once it is published, roll the
+     `Next release` milestone over for the tag
+     (`.claude/skills/github-issues/comments.md`). It decides what
+     shipped, and its last step moves each issue and pull request that
+     shipped to `olo: released` with a comment naming the tag.
 4. A release that fails, or a push the hook refuses: that is the
    builder's next item.
 

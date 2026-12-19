@@ -44,6 +44,34 @@ gh issue edit N --remove-label "olo: triaging" --add-label "olo: accepted" --add
 gh issue comment N --body-file "$TMPDIR/issue-N-comment.md"
 ```
 
+## The `Next release` milestone
+
+Every issue and pull request slated for the coming release is in the open `Next release` milestone (`SKILL.md`, section 7):
+
+```bash
+gh issue edit N --milestone "Next release"     # or: gh pr edit N --milestone "Next release"
+gh issue edit N --remove-milestone             # slated, then taken out of the release
+```
+
+### The rollover, once for each published tag
+
+When `tools/publish-release.sh` has published a release, `olo-lead` rolls the milestone over once for that tag, using the exact tag it published (`vYYYY.MM.DD`, or `vYYYY.MM.DD.N` for a second release that day). The script that does it is the lead's own. These are its rules:
+
+1. **Resolve the tag first.** `gh release create` makes the tag on GitHub, and the local checkout does not have it yet. Fetch it (`git fetch --no-tags origin "refs/tags/TAG:refs/tags/TAG"`) and resolve it to its commit (`git rev-parse --verify "TAG^{commit}"`). If either fails, stop. Every ancestry check below uses that commit.
+2. **Find both milestones** in every page of `gh api --paginate "repos/benmyles/olo/milestones?state=all"`:
+   - Only an open `Next release`: rename it to the tag, then create a new `Next release`.
+   - The tag's milestone, still open, and no `Next release`: an earlier run stopped after the rename. Create `Next release` and go on.
+   - The tag's milestone, still open, and a new `Next release`: an earlier run stopped later. Reuse both and go on.
+   - The tag's milestone, closed: what belongs in it is settled. Go to step 7.
+   - Anything else, such as two milestones of one name: stop and ask.
+3. **Read every item before changing any.** List every issue and pull request in the tag's milestone, open and closed, across all pages (`gh api --paginate "repos/benmyles/olo/issues?milestone=NUMBER&state=all"`). Check that each command succeeded, and stop at the first failure.
+4. **The tag decides what shipped.** Check the commit that landed each item with `git merge-base --is-ancestor COMMIT TAG_COMMIT`. Exit 0 means it shipped, exit 1 means it landed later or not at all, and any other exit stops the run.
+   - An issue: the commit that fixed it, from its latest closure (the last `closed` event's `commit_id` in its timeline). For an issue closed by hand, use the commit its "on `main`" comment names.
+   - A pull request: its head commit, kept as an ancestor of `main` by a full merge. For a partial integration, the commits on `main` that its "on `main`" comment names, not the contributor's own.
+5. **Move what did not ship to the new `Next release`.** That covers open work and work that landed on `main` while the release was being built, which keeps `olo: on main`. An issue that stays open across several releases moves there if its next stage is slated, and otherwise leaves the milestone until one is (`gh issue edit N --remove-milestone`). Work that was cancelled or declined leaves the milestone too.
+6. **Close the tag's milestone** only when a fresh read of every page succeeds and shows nothing in it that did not ship.
+7. **Update what shipped, adding only what is missing.** For each item in the tag's milestone, check two things on their own: whether it has `olo: released`, and whether a released comment naming this exact tag is already posted. Add only what is missing, so a run that stopped partway can run again without posting twice. Issues get template 10 above (with the note for our own items). Pull requests get template 8 in `../external-pr/comments.md`.
+
 ## Waiting on the reporter (`olo: needs info`)
 
 When an issue waits on more information from the reporter:
@@ -147,7 +175,7 @@ _Posted for Ben by an AI agent working on Olo._
 ### 9. Fixed on `main`, in the next release
 
 After `tools/dev/push` lands a commit with `Fixes #N`, GitHub closes the issue automatically.
-Label: `--remove-label "olo: in progress" --add-label "olo: on main"`.
+Label: `--remove-label "olo: in progress" --add-label "olo: on main" --milestone "Next release"`.
 
 ```markdown
 [Fixed / Implemented] on `main` in `<commit-sha>`: [plain one- or two-sentence summary of what changed and what was checked]. [If hardware could not be tested on our side, say so plainly.]
