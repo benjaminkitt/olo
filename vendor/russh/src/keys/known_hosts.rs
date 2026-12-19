@@ -86,6 +86,7 @@ pub fn known_host_keys_path<P: AsRef<Path>>(
         {
             if buffer.as_bytes().first() == Some(&b'#') {
                 buffer.clear();
+                line += 1;
                 continue;
             }
             debug!("line = {buffer:?}");
@@ -96,7 +97,18 @@ pub fn known_host_keys_path<P: AsRef<Path>>(
             if let (Some(h), Some(k)) = (hosts, key) {
                 debug!("{h:?} {k:?}");
                 if match_hostname(&host_port, h) {
-                    matches.push((line, parse_public_key_base64(k)?));
+                    match parse_public_key_base64(k) {
+                        Ok(key) => matches.push((line, key)),
+                        // `ssh-keyscan` writes every key a host has, including types this
+                        // library can't read (`ssh-mldsa44-ed25519`). Such a key can't be
+                        // the one the host answered with here, so it is skipped. A damaged
+                        // key of a type this library reads is still an error.
+                        Err(Error::SshKey(
+                            ssh_key::Error::AlgorithmUnknown
+                            | ssh_key::Error::Encoding(ssh_encoding::Error::Label(_)),
+                        )) => debug!("known_hosts line {line}: key type not supported, skipped"),
+                        Err(e) => return Err(e),
+                    }
                 }
             }
         }

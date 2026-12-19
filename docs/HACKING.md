@@ -42788,7 +42788,13 @@ over.
   with 2 MiB).
 - *russh had to be patched for it* (`vendor/russh`, two lines): its
   client asked the handler for the next window and didn't use the
-  answer.
+  answer. A second patch, in `keys/known_hosts.rs`, skips a host's
+  key of a type russh can't read, such as the `ssh-mldsa44-ed25519`
+  that OpenSSH 10.6's `ssh-keyscan` writes. One such line used to fail
+  the check of all the host's keys, so Rex and Armada refused a host
+  that `ssh` reached. A damaged key of a type russh reads is still an
+  error. Comment lines are counted, so a changed key is reported by
+  its line in the file.
 - *What this doesn't do*: the Rex server sends a terminal's stream
   everything the terminal wrote, however far behind the reader is (a
   million lines written in a second and read at 300 kB a second: all
