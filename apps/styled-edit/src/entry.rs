@@ -66,6 +66,9 @@ pub enum Step {
     /// Before the road's last look at the draft and its move under the
     /// name.
     Put,
+    /// Before a new document's last look at its folder for its number
+    /// under another ending, its draft written.
+    Look,
     /// Before an exchange that put another file out is undone.
     Undo,
     /// Road c: before the original gets its second name.
@@ -229,6 +232,24 @@ impl Entry {
     /// too (`files::entry`). None for a link to a file that isn't there.
     pub fn open(path: &Path) -> io::Result<Option<Entry>> {
         Self::open_with(path, libc::O_RDONLY)
+    }
+
+    /// `name` in `folder`, for a new file: links in the folder's path
+    /// followed, and none at the name. A link put at the name, even one
+    /// that leads nowhere, takes the name as anything else there does:
+    /// road a refuses it, so the new file never goes where a link put
+    /// there late leads.
+    pub fn leaf(folder: &Path, name: &OsStr) -> io::Result<Entry> {
+        let real = std::fs::canonicalize(folder)?;
+        let c = c_name(real.as_os_str())?;
+        // SAFETY: a C string, alive for the call.
+        let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a descriptor just opened, owned from here.
+        let dir = unsafe { OwnedFd::from_raw_fd(fd) };
+        Ok(Entry { dir, folder: real, name: name.to_os_string() })
     }
 
     /// `open`, for a read: the folder opened only to find names in

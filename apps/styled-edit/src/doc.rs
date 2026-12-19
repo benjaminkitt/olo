@@ -1259,7 +1259,7 @@ pub struct Loaded {
     pub styles_unreadable: bool,
     /// The file's own place, its links followed: its pictures' paths are
     /// taken from its folder (a link to a document in another folder).
-    /// None when there is none, or its name isn't UTF-8 (`real_place`).
+    /// None when there is none, or its name isn't UTF-8 (`real_folder`).
     pub real: Option<PathBuf>,
     /// Which file was read (`Identity`), as it was when read.
     pub identity: Option<Identity>,
@@ -1394,7 +1394,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
 }
 
 /// Where a file read is: its entry, the same with its folder's name
-/// UTF-8 (`real_place`), and whether it may be written.
+/// UTF-8 (`real_folder`), and whether it may be written.
 struct Place {
     entry: PathBuf,
     real: Option<PathBuf>,
@@ -1417,6 +1417,18 @@ fn open_entry(path: &Path) -> io::Result<(File, crate::entry::Entry)> {
             Err(e) => return Err(e),
         }
     }
+}
+
+/// The bytes of the file `path` leads to, read whole as `load` reads
+/// them, and the entry they were read from: the file a copy made of them
+/// came from, whatever `path` leads to by the time the copy is saved.
+pub fn read_through(path: &Path) -> io::Result<(Vec<u8>, PathBuf)> {
+    let (mut file, entry) = open_entry(path)?;
+    #[cfg(test)]
+    testing::opened(path);
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok((bytes, entry.path()))
 }
 
 /// A Rich Text file (`bytes`, read from `file`) as the document it holds:
@@ -1446,17 +1458,11 @@ fn load_rich_text(file: &File, bytes: &[u8], identity: Option<Identity>, place: 
     })
 }
 
-/// The file at `path`, its links followed, when its folder's name is
-/// UTF-8: its pictures' paths are taken from that folder. (A picture's
-/// path is a string, so one in a folder named otherwise would be read from
-/// a name changed in the reading; the document's own folder, as before
-/// links were followed, is used then.)
-pub fn real_place(path: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(path).ok().filter(|real| real_folder(real).is_some())
-}
-
 /// The folder of `real` (a file's path, its links followed) when that
-/// folder's name is UTF-8, as `real_place` asks of it.
+/// folder's name is UTF-8: its pictures' paths are taken from that
+/// folder. (A picture's path is a string, so one in a folder named
+/// otherwise would be read from a name changed in the reading; the
+/// document's own folder, as before links were followed, is used then.)
 pub fn real_folder(real: &Path) -> Option<&Path> {
     real.parent().filter(|folder| folder.to_str().is_some())
 }
@@ -1470,13 +1476,6 @@ pub fn is_rich_text(path: &Path) -> bool {
 /// Wrap Lines as kept beside `file`: on when it isn't, or can't be read.
 fn wrap_of(file: &File) -> bool {
     attributes::names(file).and_then(|names| attributes::get::<bool>(file, &names, ATTR_WRAP)).ok().flatten().unwrap_or(true)
-}
-
-/// Wrap Lines as kept beside the file at `path` (a Rich Text file read
-/// in as a copy). On a worker.
-pub fn wrap_at(path: &Path) -> bool {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok().is_none_or(|file| wrap_of(&file))
 }
 
 /// The styles, paragraph settings and alignment older builds kept beside
@@ -1554,6 +1553,34 @@ pub fn write_draft(draft: &mut crate::entry::Draft<'_>, bytes: &[u8], wrap: bool
     draft.write(bytes)?;
     let kept = small(draft.file(), wrap, page);
     Ok((kept, draft.seal(mode)?))
+}
+
+/// How much a draft that can be stopped writes at a time.
+pub const PIECE: usize = 1 << 20;
+
+/// [`write_draft`] for a save that can be stopped (Save All's Stop):
+/// written a piece of [`PIECE`] at a time, `stopped` asked between
+/// pieces and once more before the sync. None once it says so: nothing
+/// is sealed, and the draft, dropped, removes its hidden name.
+pub fn write_draft_unless(
+    draft: &mut crate::entry::Draft<'_>,
+    bytes: &[u8],
+    wrap: bool,
+    page: Option<&Page>,
+    mode: Option<u32>,
+    stopped: &dyn Fn() -> bool,
+) -> io::Result<Option<(PageKept, Identity)>> {
+    for piece in bytes.chunks(PIECE) {
+        if stopped() {
+            return Ok(None);
+        }
+        draft.write(piece)?;
+    }
+    let kept = small(draft.file(), wrap, page);
+    if stopped() {
+        return Ok(None);
+    }
+    Ok(Some((kept, draft.seal(mode)?)))
 }
 
 /// A road refused as an error (a road that checks nothing refuses only

@@ -487,10 +487,16 @@ pub fn format_of(path: &Path) -> Option<&'static str> {
 /// Read a Word, OpenDocument text or RTF file.
 pub fn read(path: &Path) -> Result<Document, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    read_bytes(path, &bytes)
+}
+
+/// The document in `bytes`, read from a file named `path`: Word,
+/// OpenDocument text or RTF, by the name's extension.
+pub fn read_bytes(path: &Path, bytes: &[u8]) -> Result<Document, String> {
     match format_of(path) {
-        Some("docx") => docx::read(&bytes),
-        Some("odt") => odt::read(&bytes),
-        Some("rtf") => rtf::read(&bytes),
+        Some("docx") => docx::read(bytes),
+        Some("odt") => odt::read(bytes),
+        Some("rtf") => rtf::read(bytes),
         _ => Err("This kind of document can't be read.".into()),
     }
 }

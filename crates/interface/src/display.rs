@@ -74,7 +74,13 @@ impl Client {
     pub(crate) fn open_window(&self, id: WindowId, params: WindowParams) -> Result<Box<dyn PlatformWindow>> {
         match self {
             Client::Wayland(c) => c.open_window(id, params),
-            Client::Headless(c) => c.open_window(id, params),
+            Client::Headless(c) => {
+                let title: Option<&str> = params.titlebar.as_ref().and_then(|t| t.title.as_ref()).map(|t| t.as_ref());
+                if let Some(title) = title.filter(|title| refused(title)) {
+                    anyhow::bail!("the headless display refused the window “{title}”, as a test asked");
+                }
+                c.open_window(id, params)
+            }
         }
     }
 
@@ -309,6 +315,26 @@ static DISPLAY: OnceLock<Display> = OnceLock::new();
 static ENDED: AtomicBool = AtomicBool::new(false);
 /// Who waits for that (`wait_until_ended`), woken as it ends.
 static WAITING: Mutex<Option<std::thread::Thread>> = Mutex::new(None);
+/// The titles of windows the headless display refuses, one window each
+/// ([`refuse_headless_window`]).
+static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// For a test of what a program does when a window can't be made: the
+/// next window titled `title` that the headless display is asked for is
+/// refused, as a compositor that couldn't make it would refuse it, and
+/// its view is never built. Each call refuses one window. A program with
+/// a compositor is never refused one.
+pub fn refuse_headless_window(title: impl Into<String>) {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).push(title.into());
+}
+
+/// Whether a window titled `title` is one a test asked to refuse, taking
+/// that one refusal if so.
+fn refused(title: &str) -> bool {
+    let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
+    let found = refused.iter().position(|t| t == title);
+    found.map(|i| refused.remove(i)).is_some()
+}
 
 /// Whether this program runs an app (`run`, which says so as it
 /// begins): only such a one has a compositor. Anything else that asks

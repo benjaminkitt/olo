@@ -35832,3 +35832,21 @@ styles and links in code
 
 Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
 ‘{}’이(가) 이 폴더에 이미 있는지 확인할 수 없어 아무것도 저장되지 않았습니다. 다른 이름이나 다른 폴더를 선택하세요.
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+other: StyledEdit는 문서 {n}개를 원래 파일에 저장할 수 없어 원본 옆에 표시된 이름으로 저장합니다.
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit는 ‘{}’이(가) 이 창 밖에서 변경되었는지 알 수 없습니다.
+
+The picture “{}” can’t be read.
+그림 ‘{}’을(를) 읽을 수 없습니다.
+
+{n} pictures in this document can’t be read.
+other: 이 문서의 그림 {n}개를 읽을 수 없습니다.
+
+“{}” is a link to a file that isn’t there.
+‘{}’은(는) 없는 파일에 대한 링크입니다.
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit는 ‘{}’이(가) 이 창 밖에서 변경되었는지 알 수 없습니다. 다른 이름으로 저장하거나 대체하세요.

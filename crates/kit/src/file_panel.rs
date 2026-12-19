@@ -540,11 +540,45 @@ pub fn window_options(title: impl Into<SharedString>) -> WindowOptions {
 }
 
 /// [`show`] in a window opened with `options`; it takes the keyboard.
+/// A window that can't be opened answers Cancelled, as one closed before
+/// an answer does.
 pub fn show_in(options: WindowOptions, panel: FilePanel, on_done: impl FnOnce(Answer) + Send + 'static) -> WindowHandle<PanelView> {
+    let mut unanswered = Unanswered { on_done: Some(Box::new(on_done)), cancelled: Some(cancelled(&panel)) };
     crate::open_window(options, move |cx| {
         cx.activate_window();
-        PanelView::new(panel, Box::new(on_done), cx)
+        let on_done = unanswered.on_done.take().expect("a panel's view is built once");
+        PanelView::new(panel, on_done, cx)
     })
+}
+
+/// A panel's answer while its window is being opened: Cancelled, if it
+/// is dropped before the panel's view takes it.
+struct Unanswered {
+    on_done: Option<OnDone>,
+    cancelled: Option<Answer>,
+}
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        if let (Some(on_done), Some(cancelled)) = (self.on_done.take(), self.cancelled.take()) {
+            on_done(cancelled);
+        }
+    }
+}
+
+/// `panel` cancelled as it was asked, before its window opened.
+fn cancelled(panel: &FilePanel) -> Answer {
+    Answer {
+        result: PanelResult::Cancelled,
+        filter: (!panel.filters.is_empty()).then_some(panel.filter),
+        choices: panel.choices.clone(),
+        dir: panel.dir.clone(),
+        replacing: None,
+        card: None,
+        again: false,
+        note: None,
+        size: panel.size.unwrap_or(PANEL_SIZE),
+    }
 }
 
 /// Open a file panel over the window that asked for it.

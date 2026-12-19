@@ -5,9 +5,11 @@
 //! nothing that loses more than the panel's note said.
 
 use std::{
-    ffi::OsString,
+    collections::BTreeSet,
+    ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use olo_kit::files::Identity;
@@ -15,7 +17,7 @@ use olo_kit::files::Identity;
 use crate::{
     convert,
     doc::{self, Align, Para, Run},
-    entry::{self, Calls, Entry, Refused},
+    entry::{self, Calls, Entry, Refused, Step},
     keeps::{self, Keeps, Loss, Saved},
 };
 
@@ -358,6 +360,271 @@ fn refused(entry: &Entry, job: &Job, r: Refused) -> Outcome {
     };
     let elsewhere = (matches!(road, Road::Keep { .. }) || matches!(r, Refused::Unfinished { .. })).then(|| elsewhere(entry, &job.dir)).flatten();
     Outcome::Refused(r, next, Found { there, own_put, elsewhere })
+}
+
+/// Where one row of Save All writes its document.
+#[derive(Debug, Clone)]
+pub enum RowTo {
+    /// The window's own file (the in-place rule): a file there is
+    /// replaced only while it is the one this window read or last wrote,
+    /// at the same entry (`known`). A name that holds nothing gets a new
+    /// file; one that holds something not known writes nothing.
+    InPlace { path: PathBuf, known: Option<(Identity, PathBuf)> },
+    /// A new file at `to`, the name the question showed, or the next
+    /// free one (`next`) when another program takes it first.
+    New { to: PathBuf, next: NextName },
+}
+
+/// How a new file's row finds the next free name.
+#[derive(Debug, Clone)]
+pub enum NextName {
+    /// Tracker's numbers on `base`'s stem: “Report 2.rtf”, “Report
+    /// 3.rtf”, the original stem each time, never “Report 2 2.rtf”.
+    Numbered { base: OsString },
+    /// An untitled document's, given `number` in the question:
+    /// “Untitled 4.md”, the lowest number no other open window has
+    /// (`open`) and nothing in the folder has under any ending, named in
+    /// `words`, the language its window opened in.
+    Untitled { number: usize, ending: String, open: BTreeSet<usize>, words: olo_kit::save_folder::UntitledWords },
+}
+
+/// One row's save.
+#[derive(Debug, Clone)]
+pub struct RowJob {
+    pub to: RowTo,
+    /// Rich Text, or the text as it is (a styled window holding only
+    /// words writes its words).
+    pub rich: bool,
+    /// The names the question gave its other rows and the originals it
+    /// keeps, by real folder and name in lower case: never taken here.
+    pub promised: Arc<Vec<(PathBuf, String)>>,
+}
+
+/// Why a row wasn't saved, for the kit to word where it can.
+#[derive(Debug)]
+pub enum RowWhy {
+    /// What the system said, and what it said it of.
+    Io(PathBuf, io::Error),
+    Reason(olo_kit::widgets::Reason),
+    /// Worded here (StyledEdit's own reasons).
+    Said(String),
+}
+
+/// How a row's save went.
+#[derive(Debug)]
+pub enum RowOutcome {
+    /// Written at `at` (`written.entry`, its links followed), whose stamp
+    /// is `stamp`.
+    Saved { at: PathBuf, written: doc::Written, stamp: crate::Stamp },
+    /// Not saved. `put`: the new file is under the window's own name, its
+    /// folder not synced, with its identity and stamp.
+    Failed { why: RowWhy, put: Option<(PathBuf, Identity, crate::Stamp)> },
+    /// Stop was pressed before anything went under a name.
+    Stopped,
+}
+
+fn failed(why: RowWhy) -> RowOutcome {
+    RowOutcome::Failed { why, put: None }
+}
+
+/// Saves one row of Save All, on its worker. `stopped` says whether the
+/// person pressed Stop: asked before the costly work, between the pieces
+/// written, before the sync, before each new name tried and before the
+/// file goes under its name, never after that has begun.
+pub fn row(d: &Document, job: &RowJob, calls: &dyn Calls, stopped: &dyn Fn() -> bool) -> RowOutcome {
+    if stopped() {
+        return RowOutcome::Stopped;
+    }
+    let (bytes, page) = match job.rich {
+        true => match convert::to_rich_whole(&d.text, &d.runs, &d.paras, d.align) {
+            Ok(rich) => match olo_richtext::write_rtf(&convert::with_page(rich, d.page.as_ref())) {
+                Ok(bytes) => (bytes, None),
+                Err(e) => return failed(RowWhy::Io(row_path(job), io::Error::other(e))),
+            },
+            Err(unread) => return failed(RowWhy::Said(pictures_unread(&unread))),
+        },
+        false => (plain(&d.text, &d.runs).into_bytes(), d.page.as_ref()),
+    };
+    let body = Body { bytes: &bytes, wrap: d.wrap, page };
+    match &job.to {
+        RowTo::InPlace { path, known } => in_place(&body, path, known.as_ref(), calls, stopped),
+        RowTo::New { to, next } => new_file(&body, to, next, &job.promised, calls, stopped),
+    }
+}
+
+/// What a row writes.
+struct Body<'a> {
+    bytes: &'a [u8],
+    wrap: bool,
+    page: Option<&'a doc::Page>,
+}
+
+fn row_path(job: &RowJob) -> PathBuf {
+    match &job.to {
+        RowTo::InPlace { path, .. } => path.clone(),
+        RowTo::New { to, .. } => to.clone(),
+    }
+}
+
+/// Why pictures kept a row from being saved: their files can't be read.
+fn pictures_unread(unread: &[String]) -> String {
+    match unread {
+        [one] => olo_kit::tr!("The picture “{}” can’t be read.", one),
+        many => olo_kit::words::count(many.len() as u64, "1 picture in this document can’t be read.", "{n} pictures in this document can’t be read."),
+    }
+}
+
+/// The draft written and sealed, unless Stop was pressed meanwhile; or
+/// the row's outcome without it.
+fn drafted<'e>(entry: &'e Entry, body: &Body<'_>, at: &Path, stopped: &dyn Fn() -> bool) -> Result<(entry::Draft<'e>, doc::PageKept, Identity), Box<RowOutcome>> {
+    let mode = entry.mode();
+    let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 }).map_err(|e| Box::new(failed(RowWhy::Io(entry.folder().to_path_buf(), e))))?;
+    match doc::write_draft_unless(&mut draft, body.bytes, body.wrap, body.page, mode, stopped) {
+        Ok(Some((kept, identity))) if !stopped() => Ok((draft, kept, identity)),
+        Ok(_) => Err(Box::new(RowOutcome::Stopped)),
+        Err(e) => Err(Box::new(failed(RowWhy::Io(at.to_path_buf(), e)))),
+    }
+}
+
+/// A refusal at publication, as a row's reason.
+fn row_refused(r: Refused, entry: &Entry, at: &Path) -> RowOutcome {
+    match r {
+        Refused::Taken | Refused::Changed { .. } => failed(RowWhy::Reason(olo_kit::widgets::Reason::ChangedOutside)),
+        Refused::NoSafeNew => failed(RowWhy::Reason(olo_kit::widgets::Reason::NoSafeNewFile)),
+        Refused::Unfinished { displaced, back, .. } => {
+            let shown = at.parent().unwrap_or(at);
+            failed(RowWhy::Said(crate::unfinished_said(&crate::file_name(at), &displaced.to_string_lossy(), back, elsewhere(entry, shown).as_deref())))
+        }
+        Refused::Failed { error, put, .. } => RowOutcome::Failed { why: RowWhy::Io(at.to_path_buf(), error), put: put.map(|(written, id)| (written.clone(), id, crate::stamp(&written))) },
+        Refused::CantKeep | Refused::SecondTaken => failed(RowWhy::Io(at.to_path_buf(), io::Error::other("refused"))),
+    }
+}
+
+/// The in-place rule. Nothing at the name: a new file there, refused if
+/// one comes meanwhile. The file this window read or last wrote, at the
+/// entry it had: replaced (road b, which checks it again as it goes).
+/// Anything else is not written over: “changed outside”, or, where the
+/// window knows no file, that it can't tell.
+fn in_place(body: &Body<'_>, path: &Path, known: Option<&(Identity, PathBuf)>, calls: &dyn Calls, stopped: &dyn Fn() -> bool) -> RowOutcome {
+    use olo_kit::widgets::Reason;
+    let name = crate::file_name(path);
+    let entry = match Entry::open(path) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return failed(RowWhy::Said(olo_kit::tr!("“{}” is a link to a file that isn’t there.", name))),
+        Err(e) => return failed(RowWhy::Io(path.to_path_buf(), e)),
+    };
+    let replacing = match (entry.look(), known) {
+        (Ok(entry::Held::Nothing), _) => None,
+        (Ok(entry::Held::File(there)), Some((read, at))) if there == *read && entry.path() == *at => Some(there),
+        (Ok(_), Some(_)) => return failed(RowWhy::Reason(Reason::ChangedOutside)),
+        (Ok(_), None) => return failed(RowWhy::Said(olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window.", name))),
+        (Err(e), _) => return failed(RowWhy::Io(path.to_path_buf(), e)),
+    };
+    // (The system's answer, not the mode bits: a file the person may not
+    // change is never replaced by an exchange the folder allows.)
+    if replacing.is_some() && !entry.writable() {
+        return failed(RowWhy::Io(path.to_path_buf(), io::Error::from(io::ErrorKind::PermissionDenied)));
+    }
+    let (draft, page, identity) = match drafted(&entry, body, path, stopped) {
+        Ok(drafted) => drafted,
+        Err(outcome) => return *outcome,
+    };
+    let done = match &replacing {
+        None => entry.put_new(draft, calls),
+        Some(there) => entry.replace(draft, there, calls),
+    };
+    match done {
+        Ok(_) => RowOutcome::Saved { at: path.to_path_buf(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::stamp(path) },
+        Err(r) => row_refused(r, &entry, path),
+    }
+}
+
+/// `to`, or the next free name when it is taken: nothing on the disk at
+/// it (a link that leads nowhere counts), none of the names promised to
+/// other rows, and for an untitled document no file in the folder with
+/// its number under any ending.
+fn new_file(body: &Body<'_>, to: &Path, next: &NextName, promised: &[(PathBuf, String)], calls: &dyn Calls, stopped: &dyn Fn() -> bool) -> RowOutcome {
+    let (Some(folder), Some(first)) = (to.parent(), to.file_name()) else { return failed(RowWhy::Io(to.to_path_buf(), io::ErrorKind::InvalidInput.into())) };
+    // Each name to try, with its untitled number.
+    let names: Box<dyn Iterator<Item = (OsString, Option<usize>)>> = match next {
+        NextName::Numbered { base } => Box::new(std::iter::once(base.clone()).chain(numbered(base)).map(|name| (name, None))),
+        NextName::Untitled { ending, open, words, .. } => {
+            let (open, ending, words) = (open.clone(), ending.clone(), words.clone());
+            Box::new((1..).filter(move |n| !open.contains(n)).map(move |n| (untitled_name(&words, n, &ending), Some(n))))
+        }
+    };
+    let first = (first.to_os_string(), if let NextName::Untitled { number, .. } = next { Some(*number) } else { None });
+    let mut tried = 0;
+    for (name, number) in std::iter::once(first.clone()).chain(names.filter(|(n, _)| *n != first.0)) {
+        tried += 1;
+        if tried > entry::NAMES_TRIED {
+            break;
+        }
+        if stopped() {
+            return RowOutcome::Stopped;
+        }
+        let entry = match Entry::leaf(folder, &name) {
+            Ok(entry) => entry,
+            Err(e) => return failed(RowWhy::Io(folder.to_path_buf(), e)),
+        };
+        let lower = name.to_string_lossy().to_lowercase();
+        if promised.iter().any(|(f, n)| f == entry.folder() && *n == lower) {
+            continue;
+        }
+        match entry.look() {
+            Ok(entry::Held::Nothing) => {}
+            Ok(_) => continue,
+            Err(e) => return failed(RowWhy::Io(folder.join(&name), e)),
+        }
+        // (An untitled number taken under another ending meanwhile, or
+        // promised to another row of another type: the next.)
+        let number_taken = |n: usize| {
+            let NextName::Untitled { words, .. } = next else { return false };
+            let stem = words.name(n).to_lowercase();
+            words.taken(folder).contains(&n) || promised.iter().any(|(f, p)| f == entry.folder() && Path::new(p).file_stem().is_some_and(|s| s.to_string_lossy() == stem))
+        };
+        if number.is_some_and(number_taken) {
+            continue;
+        }
+        let at = folder.join(&name);
+        let (draft, page, identity) = match drafted(&entry, body, &at, stopped) {
+            Ok(drafted) => drafted,
+            Err(outcome) => return *outcome,
+        };
+        // Looked at once more just before it goes in: a file with its
+        // number that came under another ending while it was written.
+        if number.is_some() {
+            calls.before(Step::Look);
+        }
+        if number.is_some_and(number_taken) {
+            continue;
+        }
+        // (Stop pressed while the folder was looked at: the draft goes.)
+        if stopped() {
+            return RowOutcome::Stopped;
+        }
+        match entry.put_new(draft, calls) {
+            Ok(_) => return RowOutcome::Saved { at: at.clone(), written: doc::Written { page, identity, entry: entry.path() }, stamp: crate::stamp(&at) },
+            Err(Refused::Taken) => continue,
+            Err(Refused::Failed { error, .. }) => return failed(RowWhy::Io(at, error)),
+            Err(r) => return row_refused(r, &entry, &at),
+        }
+    }
+    failed(RowWhy::Io(to.to_path_buf(), io::ErrorKind::AlreadyExists.into()))
+}
+
+/// `base`'s next names by Tracker's rule (`save_folder::free_name`):
+/// “NAME 2.rtf”, “NAME 3.rtf”…
+pub(crate) fn numbered(base: &OsStr) -> impl Iterator<Item = OsString> + use<> {
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    let name = base.as_bytes().to_vec();
+    let dot = name.iter().rposition(|&b| b == b'.').filter(|&dot| dot > 0).unwrap_or(name.len());
+    (2..).map(move |n| OsString::from_vec([&name[..dot], format!(" {n}").as_bytes(), &name[dot..]].concat()))
+}
+
+/// An untitled document's file name in `words` with `ending`.
+fn untitled_name(words: &olo_kit::save_folder::UntitledWords, number: usize, ending: &str) -> OsString {
+    OsString::from(format!("{}.{ending}", words.name(number)))
 }
 
 #[cfg(test)]

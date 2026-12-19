@@ -36156,3 +36156,23 @@ stili e link nel codice
 
 Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
 Non è stato possibile verificare se “{}” esiste già in questa cartella, quindi non è stato salvato nulla. Scegli un altro nome o un’altra cartella.
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+one: StyledEdit non può salvare {n} documento nel proprio file, quindi viene salvato accanto all’originale con il nome mostrato.
+other: StyledEdit non può salvare {n} documenti nei propri file, quindi vengono salvati accanto agli originali con i nomi mostrati.
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit non può sapere se “{}” è cambiato fuori da questa finestra.
+
+The picture “{}” can’t be read.
+Impossibile leggere l’immagine “{}”.
+
+{n} pictures in this document can’t be read.
+one: Impossibile leggere {n} immagine di questo documento.
+other: Impossibile leggere {n} immagini di questo documento.
+
+“{}” is a link to a file that isn’t there.
+“{}” è un collegamento a un file che non esiste.
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit non può sapere se “{}” è cambiato fuori da questa finestra. Salvalo con un altro nome o sostituiscilo.

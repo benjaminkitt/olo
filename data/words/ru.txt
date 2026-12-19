@@ -36792,3 +36792,27 @@ styles and links in code
 
 Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
 Не удалось выяснить, существует ли «{}» в этой папке, поэтому ничего не сохранено. Выберите другое имя или другую папку.
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+one: StyledEdit не может сохранить {n} документ в его собственном файле, поэтому сохраняет его рядом с оригиналом под указанным именем.
+few: StyledEdit не может сохранить {n} документа в их собственных файлах, поэтому сохраняет их рядом с оригиналами под указанными именами.
+many: StyledEdit не может сохранить {n} документов в их собственных файлах, поэтому сохраняет их рядом с оригиналами под указанными именами.
+other: StyledEdit не может сохранить {n} документа в их собственных файлах, поэтому сохраняет их рядом с оригиналами под указанными именами.
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit не может определить, изменился ли «{}» вне этого окна.
+
+The picture “{}” can’t be read.
+Не удаётся прочитать изображение «{}».
+
+{n} pictures in this document can’t be read.
+one: Не удаётся прочитать {n} изображение в этом документе.
+few: Не удаётся прочитать {n} изображения в этом документе.
+many: Не удаётся прочитать {n} изображений в этом документе.
+other: Не удаётся прочитать изображения в этом документе: {n}.
+
+“{}” is a link to a file that isn’t there.
+«{}» является ссылкой на несуществующий файл.
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit не может определить, изменился ли «{}» вне этого окна. Сохраните документ под другим именем или замените файл.

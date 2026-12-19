@@ -630,6 +630,32 @@ pub fn tr_keyed(key: &'static str, english: &'static str) -> &'static str {
     out
 }
 
+/// `texts`, each as [`tr`] gives it, all from one catalog, and that
+/// catalog's language: words compared together (“Untitled” and
+/// “Untitled {}” against the names in a folder) are never in two
+/// languages when the language changes while they are read, as calls to
+/// [`current`] and [`tr`] one after another could be. Nothing is held
+/// once it returns.
+pub fn tr_together<const N: usize>(texts: [&'static str; N]) -> (&'static Language, [&'static str; N]) {
+    let now = if TRANSLATING.load(Ordering::Acquire) { NOW.read().unwrap_or_else(|e| e.into_inner()).clone() } else { None };
+    let language = now.as_ref().map_or(&LANGUAGES[0], |c| c.language);
+    let words = texts.map(|text| {
+        let translated = now.as_ref().and_then(|c| c.words.get(text)).map(|e| e.text).filter(|t| !t.is_empty());
+        let out = translated.unwrap_or(text);
+        if watched() {
+            seen(text);
+            said(out);
+            if translated.is_some() {
+                remember_resolved(out);
+            } else if auditing() && now.is_some() {
+                remember(&MISSING, out);
+            }
+        }
+        out
+    });
+    (language, words)
+}
+
 /// The translation of words given by what they say, not as a literal
 /// (an alert's message, handed on as `&str`): None in English, and
 /// where the language has none.

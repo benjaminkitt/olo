@@ -1837,6 +1837,11 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   menu, the terminal's, Terminal ▸), StyledEdit (File ▸, the saved
   document), the Viewer, DiskUsage, DriveSetup (a mounted volume), the
   backup panel in Preferences and the palette (⌘↩ on a file) use it.
+  An app that wrote several files shows them with one request,
+  `tracker::reveal(paths)`: the files of one folder selected together in
+  its window, and a folder shown as itself (StyledEdit's Save All
+  notice). It leaves out a path that isn't UTF-8, since the request is
+  text, and the caller passes only paths it has just found there.
   Other programs reach it through `org.freedesktop.FileManager1`, which
   the desktop's Tracker serves on the session bus (taking the name from
   any file manager that had it; Tracker's `filemanager.rs`): ShowItems,
@@ -3290,9 +3295,20 @@ The window is on a looper of its own and holds no document. The app
 gives `ask_to_save_all(ask, app)` a messenger to its own looper
 (`Messenger::new(app.looper().handle(), …)`), which outlives every
 window the question is about. Through it the app hears
-`SaveAllEvent::Save(report)` for each row in turn and then
-`SaveAllEvent::Done(answer)`. A save's work is done on a worker. A save
-ends with one of these `Report` calls, made on the writer's thread:
+`SaveAllEvent::Save(report)` for each row in turn, then
+`SaveAllEvent::Done(answer)`, and `SaveAllEvent::Closed` once the
+window has gone: at once after most answers, after a failure report's
+OK, Escape or close box, and without a `Done` when the window couldn't
+be opened. `Closed` comes once, after everything else the question
+told the app, also when the question's looper ends without closing its
+window. An app that answers one question at a time keeps its act until
+`Closed`. A save's work is done on a worker. A save
+ends with one of these `Report` calls, made on the writer's thread. An
+app whose window must take the outcome before the row says it (as
+StyledEdit's does) words a failure on the writer's thread with
+`report.reason(at, &error)` or `report.reason_because(reason)`, which
+read the disk as `failed` does, and ends the report on the window's
+looper with `failed_as`:
 
 - `saved(path)`, with the path it was written under, which can differ
   from the row's when a free name had to be found.
@@ -3366,7 +3382,17 @@ is the lowest one free (`save_folder::free_number`) of the numbers open
 windows show and the numbers already used by files in the folder
 (`untitled_taken`, any extension or none, the extension split off
 before the name is read as text), so a name in the list is
-never a file that is there. `free_name(path, promised)` is Tracker's rule
+never a file that is there. `untitled_taken` reads the names in the
+language chosen and says which (`words::tr_together`), so an app that
+keeps the numbers counts them only while that language is still
+chosen: an English “Untitled.rtf” takes no German number. A window
+that keeps its name when the language changes keeps its words too
+(`save_folder::UntitledWords::now()`, then `name(n)` and `taken(dir)`
+in those words), so its file is named, and its folder's numbers are
+read, in the language it opened in. Words read back from a window's
+snapshot that don't each make one file name (a `/`, a NUL, `.` or
+`..`, or a numbered name without its one `{}`) are read as the words of
+the language chosen now. `free_name(path, promised)` is Tracker's rule
 for a name that is taken (`name 2.txt`), and also skips the names other
 rows of the same question promise. `save_folder::note(new_files)` words
 the notice of what a run saved: "Saved in Documents" or "Saved in 2
@@ -5645,13 +5671,14 @@ it.
 - `file_panel::show(cx, title, FilePanel::open(dir) / save(dir, name) /
   folder(dir), on_done)`: the shared Open, Save and folder panels (see
   "What every app does the same way"), in a dialog window of their own; `on_done` gets an
-  `Answer` (the `PanelResult`, the filter and choices made, the folder)
-  once, Cancelled if the window is closed. `types`, `filters` (a Show
-  pop-up), `multiple`, and the app's `choices` (check boxes or
-  pop-ups). Listing on a worker, following the folder as it changes;
-  the folder pop-up goes up, to the standard folders, favourites and
-  recent ones; Save asks before replacing; Space looks in the Viewer;
-  an item's menu has Quick Look, Open With ▸ and Show in Tracker.
+  `Answer` (the `PanelResult`, the filter and choices made, the
+  folder) once, Cancelled if the window is closed or can't be opened.
+  `types`, `filters` (a Show pop-up), `multiple`, and the app's
+  `choices` (check boxes or pop-ups). Listing on a worker, following
+  the folder as it changes; the folder pop-up goes up, to the standard
+  folders, favourites and recent ones; Save asks before replacing;
+  Space looks in the Viewer; an item's menu has Quick Look, Open With
+  ▸ and Show in Tracker.
   Use `FilePanel::open(dir).multiple().preselect(paths)` to highlight
   matching files when the first listing arrives. The panel skips folders,
   filtered files and paths outside `dir`. Without `multiple()` it selects
@@ -9330,6 +9357,14 @@ it was found when NVIDIA's, its card not answering, crashed the kit's
 tests as they exited. A program that asks for the display before its
 `run` panics saying so (it would have had no windows).
 
+A test of what a program does when a window can't be made asks the
+display with no compositor to refuse one:
+`olo_interface::refuse_headless_window(title)` refuses the next window
+of that title, once, as a compositor that couldn't make it would, and
+the window's view is never built. A program with a compositor is never
+refused one. StyledEdit's act tests refuse a new document's window, the
+Save panel and the Save All question this way.
+
 The fuzzers are one program, `olo-fuzz` (crates/fuzz, built with the
 workspace: `target/release/olo-fuzz`), in Rust like the rest. Every run
 is in a sandbox of its own (`sandbox.rs`), and starts the session its
@@ -10077,7 +10112,9 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
   itself), `near-edge` (left edges almost lined up down a column, in
   one box: what a box holds lines up with its own label and inset, not
   with what's outside it; not a column set from its right, whose left
-  edges are its lengths'),
+  edges are its lengths', nor a piece of a line set in pieces, which
+  starts where the piece before it on its line ends: “· Not saved”
+  after each name in Save All's report),
   `off-centre` (text or an icon off-centre in the band it sits in; only
   bands no clip cuts, since a card at the foot of a scroll view is
   centred in the whole of it, not in what shows, and only icons no clip
@@ -21003,7 +21040,7 @@ a styled document's pictures are made absolute from it, and the window
 keeps its folder (`DocView::real_folder`, `DocView::folder`) for a
 Markdown document's pictures and relative links. Import reads a Markdown
 file's pictures from its real folder too. A real folder whose name isn't
-UTF-8 isn't used (`doc::real_place`): a picture's path is a string, so
+UTF-8 isn't used (`doc::real_folder`): a picture's path is a string, so
 its pictures are read from the document's own folder, as before links
 were followed.
 
@@ -21082,17 +21119,22 @@ no second writer. Requests made while the window is busy are handled
 immediately; none are queued to run later. Save does nothing while the
 file is being read. While a writer is running, what was to follow a Save
 (closing or reverting) attaches to that writer (`writer_takes`). Closing
-with the close box, Close, or Quit attaches to that writer too, so the
-window and an upgrade wait until the file is written. A name chosen in
+with the close box or Close attaches to that writer too, and Quit and
+Close All count the window only once it is idle, so the window and an
+upgrade wait until the file is written. A name chosen in
 Save As while the window is busy is not written, and StyledEdit shows an
 alert of the app's own (`app_error`), which stays open if the window
 closes. The Export commands are greyed while the file is being read or
 the window waits to be closed (`can_export`), and a name chosen then in
 an Export panel that was already open is not written and gets an alert
 of the same kind. The Save panel carries what follows it
-(`Saving::after`), until it is answered or cancelled. The two alerts, Save changes and Revert to Saved,
-carry the path they were asked about, and the window drops an answer for
-any other path. The tests hold the next worker before it touches the
+(`Saving::after`), until it is answered or cancelled. The Save changes
+question carries its number and the revision it was asked at
+(`DocView::asked`, `Token`): the window drops an answer to a question
+put away or asked again since, and a Don't Save given after the document
+changed asks again rather than throw the change away. Revert to Saved
+carries what it was asked about (`revert_token`) and drops an answer
+for anything else. The tests hold the next worker before it touches the
 file (`hold_next`), driving these orders with real readers and writers.
 
 A document's file panels and its Print panel are windows on loopers of
@@ -21115,15 +21157,161 @@ expects that window from the moment it starts the read (`Hub::import`,
 `olo_kit::expect_window`), and gives it up once the document or the
 alert is asked for. StyledEdit ends with its last window, so without
 this an import chosen as the last document closed ended it with nothing
-opened. Quit while an import is still being read asks the open
-documents to close, and the imported document opens afterwards.
+opened. Quit while an import is still being read closes the open
+documents as Quit does (below), and the imported document opens
+afterwards.
+
+**Quit and Close All are one act each** (`save_all.rs`, `HubSaveAll`).
+File ▸ Quit, ⌘Q from any window (Find and an alert too, through
+`menu::on_quit_shortcut`), and Deskbar's Quit or an agent's `QuitApp`
+(`on_quit_requested`) start it, and so does Deskbar's Close All for
+the windows it names. One act runs at a time: a second Quit brings
+forward the question, the failure report or the Save panel that is up,
+and is dropped, also when the question has just gone and the app has
+yet to hear how it ended. A document window that can't be opened is
+told to the hub as closed (`Opening`), so no count waits for it. The
+hub counts the windows (`DocMsg::Count`), and each answers once it is
+idle (`ToHub::Counted`) with its revision (`Token`) and where it would
+be saved (`DocView::dest`). With nothing unsaved the windows close,
+then the app quits, or Close All closes the rest it named (Find,
+panels). With one unsaved, that window asks its own question with the
+act's words. With two or more, an unsaved window's own question or
+Save panel is put away, as cancelled, and the window is listed. A
+clean window's Save As panel stays until that window closes, so Cancel
+leaves it as it was. The names are settled on a worker (`Settle`),
+which looks at the folder for new documents only for a new document's
+row. The rows go to the hub (`ToHub::Plans`) before `ask_to_save_all`
+is called, and the question asks about them all.
+
+Where a row goes:
+
+- In place, for a document's own file. The file there is replaced only
+  while it is the one the window read or last wrote, at the same entry
+  (`DocView::known`); anything else is said as changed outside, or,
+  where the window knows no file, that StyledEdit can’t tell whether it
+  changed. Nothing at the name gets a new file there, whether the
+  window knows a file or not.
+- Beside its own file, under the next free name (`→ Report 2.rtf`), with
+  the original kept byte for byte: an old document, styles that can't be
+  read or a look that failed (as Rich Text, or under the window's own
+  ending in Markdown or code); text at a name read as another kind of
+  document; and a Rich Text file that had no StyledEdit mark when the
+  window read it, its entry known. A window that knows no file goes
+  beside for the first two as well. A Rich Text file rewritten after the
+  window's last read is said as changed outside.
+- A copy (an import, another program's Rich Text) goes beside the file
+  it came from; a new document goes to the folder for new documents as
+  “Untitled.md” or “Untitled 2.rtf”, in the words of the language its
+  window opened in (`UntitledWords`), and numbered past the names in
+  those words already there.
+
+One sentence of the question says how many rows go beside an original,
+and why: a copy's row and a row beside a window's own file alike.
+
+A name is settled as the question opens: one no other row was given,
+no original or entry of the act keeps (by real folder, so a link to
+another name keeps that one too, and a copy keeps the file it was read
+from, `DocView::copied_entry`, the entry that read's bytes came from,
+`doc::read_through`) and nothing on the disk has. A row whose
+name was taken meanwhile moves on to the next free one
+(`saving::new_file`), never over a file; Stop pressed while a new
+document's folder is looked at a last time leaves no file. Each row is
+written on a worker; the window takes the outcome (`row_done`, which
+keeps its text, mode and Undo and makes the new file its own), then
+ends the row's `Report`, so the count that follows finds the window as
+the row said. A row whose place changed before its turn is not started.
+
+After the question the hub counts again. A header and footer a row's
+disk couldn't keep come first: the act ends there with nothing closed
+and nothing more asked, each such window says so once the question has
+gone, and the next Quit asks about the rest. The alert counts as said
+once it has opened (`DocView::page_alert` until then); one that can't
+be opened stays owed. A window that still owes it says it when asked
+to close, by its close box or File ▸ Close, and stays; the next Close
+closes it. A Save of the person's own made meanwhile says it in its
+place, once, or settles it when the file keeps them or the Save
+panel's note said so. The header and footer stay in the window, and
+the alert stays owed, when its file is read again: after a reload,
+which says it once the window is back, or when another program changes
+the file, unless the file has its own by now. A read that fails (a
+folder put at that name, a file that can't be read) keeps such a
+window open and says why (`DocView::cant_read`). After a read of a
+file another program changed, the window keeps its text and the header
+and footer; after a reload it comes back empty, with the header and
+footer only. Either way it has no right to write over what is at that
+name (`DocView::unread`, kept over a reload): its own Save asks in the
+Save panel, which says StyledEdit can't tell whether the file changed,
+and so does its Save All row, until it reads the file or a save of its
+own writes one. The window says one alert at a time
+(`DocView::next_alert`). The alert about the header and footer waits
+for a read still under way and for the read error's OK, and a read
+error waits while that alert is up. After a reload it is due at once;
+otherwise it comes due when the run ends or a Close comes. A window
+with nothing of the kind closes, as before. Otherwise a window changed
+since it was listed, or since its row was saved, is asked about again;
+Don't Save closes the windows only while every window of the act is at
+the revision the question showed, and Don't Save in a window's own
+question, given after that window changed, has the act count again.
+The windows close in one turn (`DocMsg::CloseIf`), each only at that
+revision and idle, clean or named by Don't Save; a window that stays
+is asked about with the act's words, and if the person cancels that,
+the windows already closed stay closed. A run with a failed row keeps
+the act until its failure report has gone (`SaveAllEvent::Closed`),
+and the alerts about headers and footers still owed come after that. A
+window the person closes or saves while the report is up says its
+alert then, as above.
+
+A run that made new files sends a notice naming them
+(`save_folder::note`) with Show in Tracker. Its receipt, 64 hex digits
+naming a file in `$XDG_STATE_HOME/olo/styled-edit/saved` (the newest
+200 kept, the folder and each receipt the account's alone), lists each
+folder with each file in it and what it is (`files::Identity`). A click
+on the notice reaches a running StyledEdit as a `NoteEvent`; the
+notice's Show in Tracker button, and a click once StyledEdit has quit,
+start `olo-styled-edit --show-saved=RECEIPT`, which a running
+StyledEdit takes over. Either reveals in Tracker the files that are
+still the ones written (no link, nothing put there since), each folder
+still there whose files have all gone, and nothing for a receipt that
+is malformed or unknown (`tracker::reveal`, one request). A receipt is
+read only as a plain file of a receipt's size, never through a link
+nor from a pipe, and only as StyledEdit writes one: each folder whole,
+with files named whole in it by names of their own (no `.`, `..` or
+NUL). One that would be too long to read back is not kept, and its
+notice has no Show in Tracker. A folder Tracker already shows comes
+forward as it was, with what it had selected. The app expects a window
+while the notice is sent, and while a StyledEdit started for Show in
+Tracker alone waits for Tracker (`expect_window`, 5 seconds at most),
+so the last document closing doesn't end StyledEdit before its notice
+is on its way.
+
+A window's snapshot keeps whether it knows the file it read
+(`SavedDoc::known`). A window restored from a build before that knows
+no file, so Save All writes nothing at a file there and its Save panel
+says StyledEdit can’t tell whether the file changed. Names given from a
+shell, and names an older build kept that way, are taken from the
+folder StyledEdit was started in. The app keeps the
+folder for new documents and the untitled numbers in it
+(`Shared::folder`), read on a worker at start, after each New, when
+Preferences changes the folder or the language changes, and as a Save
+panel for a new document opens. The panel opens on the folder as last
+read and never moves once open.
 
 The tests of what happens as the last document closes, and of what the
 app does with what its windows send it, each run in a program of their
-own that ends (`own_program`, `olo_kit::lint::program_that_ends`), with
-the real `Hub::message`. Two seams exist only in a test build: a hold on
-an import's worker (`Hub::held`) and a message that runs a closure on
-the hub (`ToHub::Test`).
+own that ends (`own_program`, `olo_kit::lint::program_that_ends`),
+with the real `Hub::message`. Some seams exist only in a test build: a
+hold on an import's worker (`Hub::held`), a message that runs a
+closure on the hub (`ToHub::Test`), and Save All's
+(`save_all::tests_seam`), which say when a question opens, an act ends
+and the folder is read, hold the notice, and keep what a notice showed
+and what Tracker was asked to reveal. One of them (`HEARD`) hears acts
+end and documents ask in the order they came, so a test that waits for
+one fails at once when the other comes first. Another holds the worker
+that opens a question before it tells the app (`ASK_HELD`), and says
+when it has (`ASK_TOLD`), so what a test sends next reaches the app
+after it. Each such test keeps its receipts under a state folder of
+its own (`XDG_STATE_HOME`) and its new documents in a folder of its
+own.
 
 `doc.rs` is the model and is unit-tested. The app is on olo-kit, laid
 out as the Viewer: each document is its window's own view, `DocView`,
@@ -21977,6 +22165,11 @@ is a new line, `#` a comment.
   `words::tr("Archive")` for the command. The first argument is the
   catalog key that `tools/dev/words gather` collects. The second is
   what Olo shows in English or when the translation is missing.
+- **Words compared together** (“Untitled” and “Untitled {}” against
+  the names in a folder) come from one catalog:
+  `words::tr_together(["Untitled", "Untitled {}"])` gives them with that
+  catalog's language. Two calls to `tr` could each see a different
+  language when the person changes it between them.
 - **A sentence with parts**: `tr!("Updated {} ago", when)` (the
   catalog's translation may order them, `{1}` before `{0}`);
   **one that counts**: `words::count(n, "{n} window", "{n} windows")`.

@@ -35832,3 +35832,21 @@ styles and links in code
 
 Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
 无法确定此文件夹中是否已有“{}”，因此未保存任何内容。请选择其他名称或其他文件夹。
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+other: StyledEdit 无法将 {n} 份文档保存在原文件中，因此会以显示的名称保存在原文件旁边。
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit 无法判断“{}”是否已在此窗口外更改。
+
+The picture “{}” can’t be read.
+无法读取图片“{}”。
+
+{n} pictures in this document can’t be read.
+other: 此文档中有 {n} 张图片无法读取。
+
+“{}” is a link to a file that isn’t there.
+“{}”是指向不存在文件的链接。
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit 无法判断“{}”是否已在此窗口外更改。请换用其他名称保存，或将其替换。

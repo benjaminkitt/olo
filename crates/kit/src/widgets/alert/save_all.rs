@@ -140,6 +140,11 @@ pub enum SaveAllEvent {
     Save(Report),
     /// The question is over.
     Done(SaveAllAnswer),
+    /// Its window has gone: after `Done`, once a failure report has been
+    /// read (its OK, Escape or its close box), or without a `Done` when
+    /// the window couldn't be opened. An app that answers one question at
+    /// a time waits for this before it asks another.
+    Closed,
 }
 
 /// How the question ended.
@@ -231,19 +236,34 @@ impl Report {
     /// as Tracker does, and a network's disk that stopped answering by
     /// the mount it came from, both read from the system.
     pub fn failed(self, at: &Path, error: &io::Error) {
-        let words = Fault::of(at, error).said(&self.goes, at);
+        let words = self.reason(at, error);
         self.failed_as(words);
     }
 
     /// Not saved, for one of the reasons no `io::Error` says. Worded
     /// here, as [`Report::failed`] is: call it from the writer's thread.
     pub fn failed_because(self, reason: Reason) {
+        let words = self.reason_because(reason);
+        self.failed_as(words);
+    }
+
+    /// The line [`Report::failed`] would put under the row, without
+    /// ending the report: for an app whose writer words the failure on
+    /// its own thread and gives the report back to the document's window,
+    /// which takes the outcome first and then ends it with
+    /// [`Report::failed_as`]. Reads the disk as `failed` does.
+    pub fn reason(&self, at: &Path, error: &io::Error) -> String {
+        Fault::of(at, error).said(&self.goes, at)
+    }
+
+    /// The line [`Report::failed_because`] would put under the row,
+    /// without ending the report ([`Report::reason`]).
+    pub fn reason_because(&self, reason: Reason) -> String {
         let fault = match reason {
             Reason::ChangedOutside => Fault::Changed,
             Reason::NoSafeNewFile => Fault::NoSafeNewFile,
         };
-        let words = fault.said(&self.goes, &self.goes);
-        self.failed_as(words);
+        fault.said(&self.goes, &self.goes)
     }
 
     /// Not saved, for a reason only the app has: `reason` is the whole
@@ -425,7 +445,7 @@ pub struct SaveAllQuestion {
     goes: Vec<String>,
     rows: Vec<Row>,
     /// The app, on its looper.
-    tells: Messenger<SaveAllEvent>,
+    tells: Tells,
     /// How long the saves may take before it says so: [`SAVING_SHOWS_AFTER`].
     shows_after: Duration,
     stage: Stage,
@@ -450,7 +470,8 @@ pub struct SaveAllQuestion {
 /// end within [`SAVING_SHOWS_AFTER`] close it with nothing more shown;
 /// slower ones turn it into a progress report with Stop. A failure never
 /// stops the rest. If any failed it stays open as a failure report with
-/// OK, after `Done(Failed)`.
+/// OK, after `Done(Failed)`. [`SaveAllEvent::Closed`] says when its window
+/// has gone, the report read or the window never opened.
 ///
 /// Wording it looks up the usual folders' names, which reads the disk:
 /// call it from the worker that settled the documents' new names, never
@@ -496,9 +517,12 @@ impl Asked {
 
     /// Opens the question (see [`ask_to_save_all`]), from any thread.
     pub(crate) fn open(self, app: Messenger<SaveAllEvent>) -> WindowHandle<SaveAllQuestion> {
+        // (A window that couldn't be opened never builds its view: the
+        // app hears it has gone all the same, as `Tells` drops.)
+        let tells = Tells { app, closed: false };
         crate::open_window(self.options(), move |cx| {
             cx.activate_window();
-            self.view(app, cx)
+            self.view(tells, cx)
         })
     }
 
@@ -511,7 +535,7 @@ impl Asked {
     }
 
     /// Its view, in its window.
-    pub(crate) fn view(self, app: Messenger<SaveAllEvent>, cx: &mut Cx<SaveAllQuestion>) -> SaveAllQuestion {
+    pub(crate) fn view(self, tells: Tells, cx: &mut Cx<SaveAllQuestion>) -> SaveAllQuestion {
         let focus = FocusHandle::new();
         focus.focus(cx);
         SaveAllQuestion {
@@ -521,7 +545,7 @@ impl Asked {
             asked: self.words,
             goes: self.goes,
             rows: self.docs.into_iter().map(|doc| Row { doc, fate: Fate::Waiting, wrote: 0 }).collect(),
-            tells: app,
+            tells,
             shows_after: self.shows_after,
             stage: Stage::Asking,
             current: 0,
@@ -531,6 +555,33 @@ impl Asked {
             focus,
             scroll: ScrollHandle::new(),
         }
+    }
+}
+
+/// The app's messenger, which tells it [`SaveAllEvent::Closed`] once: as
+/// the question's window closes, or as this is dropped before that (the
+/// window never opened, or its looper ended without closing it). Each
+/// goes after everything else the question told the app.
+pub(crate) struct Tells {
+    app: Messenger<SaveAllEvent>,
+    closed: bool,
+}
+
+impl Tells {
+    fn send(&self, event: SaveAllEvent) {
+        self.app.send(event);
+    }
+
+    fn closed(&mut self) {
+        if !std::mem::replace(&mut self.closed, true) {
+            self.app.send(SaveAllEvent::Closed);
+        }
+    }
+}
+
+impl Drop for Tells {
+    fn drop(&mut self) {
+        self.closed();
     }
 }
 
@@ -861,6 +912,10 @@ fn told(name: SharedString, value: SharedString) -> Element {
 impl View for SaveAllQuestion {
     type Message = SaveAllMessage;
 
+    fn window_closing(&mut self, _cx: &mut Cx<Self>) {
+        self.tells.closed();
+    }
+
     fn message(&mut self, message: SaveAllMessage, cx: &mut Cx<Self>) {
         match message {
             SaveAllMessage::Choose(choice) => self.choose(choice, cx),
@@ -1077,6 +1132,7 @@ mod tests {
         match next(events) {
             SaveAllEvent::Save(report) => report,
             SaveAllEvent::Done(answer) => panic!("the question ended as {answer:?} where it was to ask for a save"),
+            SaveAllEvent::Closed => panic!("the question's window went where it was to ask for a save"),
         }
     }
 
@@ -1085,6 +1141,7 @@ mod tests {
         match next(events) {
             SaveAllEvent::Done(answer) => answer,
             SaveAllEvent::Save(report) => panic!("the question asked to save document {} where it was to end", report.id()),
+            SaveAllEvent::Closed => panic!("the question's window went with no answer"),
         }
     }
 
@@ -1323,7 +1380,7 @@ mod tests {
                         held.lock().unwrap_or_else(|e| e.into_inner()).push(report);
                     }
                 });
-                let mut question = asked.clone().view(app, cx);
+                let mut question = asked.clone().view(Tells { app, closed: false }, cx);
                 for step in steps.clone() {
                     question.message(step, cx);
                 }

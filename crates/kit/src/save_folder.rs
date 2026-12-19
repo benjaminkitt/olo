@@ -138,45 +138,100 @@ pub fn name(dir: &Path) -> String {
 
 /// A new document's name: “Untitled”, then “Untitled 2”, “Untitled 3”,
 /// in the person's language. Read when its window opens: a window keeps
-/// its name if the language changes later.
+/// its name if the language changes later ([`UntitledWords`]).
 pub fn untitled(number: usize) -> String {
-    if number <= 1 { tr("Untitled").to_owned() } else { crate::tr!("Untitled {}", number) }
+    UntitledWords::now().1.name(number)
 }
 
-/// The number a file's stem says as [`untitled`] writes it: 1 for
-/// “Untitled”, 3 for “Untitled 3”, none for “Untitled 03” or anything
-/// else.
-fn untitled_number(stem: &str) -> Option<usize> {
-    if stem == tr("Untitled") {
-        return Some(1);
+/// The words a new document's name is made of, “Untitled” and
+/// “Untitled {}”, in one language. A window keeps them from when it
+/// opened, so its name, its file's name and the numbers checked against
+/// its folder stay in that language after the language changes. Words
+/// read back that don't each make one file name (a `/`, a NUL, `.` or
+/// `..`, a numbered name without its one `{}`) are read as the words of
+/// the language chosen now.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(from = "KeptWords")]
+pub struct UntitledWords {
+    one: String,
+    numbered: String,
+}
+
+/// [`UntitledWords`] as kept, before they are checked.
+#[derive(serde::Deserialize)]
+struct KeptWords {
+    one: String,
+    numbered: String,
+}
+
+impl From<KeptWords> for UntitledWords {
+    fn from(kept: KeptWords) -> UntitledWords {
+        let one_name = |name: &str| !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0']);
+        let makes_names = one_name(&kept.one) && kept.numbered.matches("{}").count() == 1 && one_name(&kept.numbered.replacen("{}", "2", 1));
+        match makes_names {
+            true => UntitledWords { one: kept.one, numbered: kept.numbered },
+            false => UntitledWords::now().1,
+        }
     }
-    let (before, after) = tr("Untitled {}").split_once("{}").unwrap_or(("Untitled ", ""));
-    let digits = stem.strip_prefix(before)?.strip_suffix(after)?;
-    digits.parse::<usize>().ok().filter(|n| *n >= 2 && n.to_string() == digits)
 }
 
-/// The numbers whose untitled name is taken in `dir`: a file or folder
-/// named “Untitled 3” with any ending or none (“Untitled 3.rtf”,
-/// “Untitled 3”), so a new “Untitled 3.md” never stands beside another
-/// “Untitled 3”. Reads the folder: call it from a worker.
-pub fn untitled_taken(dir: &Path) -> BTreeSet<usize> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return BTreeSet::new() };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let name = name.as_bytes();
-            // (Its last ending, as Tracker splits one: “Untitled 3.tar.gz”
-            // is no “Untitled 3”, “Untitled 3.md” is. Split before the
-            // name is read as text: an ending that isn't UTF-8 still
-            // takes the number.)
-            let stem = match name.iter().rposition(|&b| b == b'.') {
-                Some(dot) if dot > 0 => &name[..dot],
-                _ => name,
-            };
-            untitled_number(std::str::from_utf8(stem).ok()?)
-        })
-        .collect()
+impl UntitledWords {
+    /// In the language chosen now, with that language's tag (“de”).
+    pub fn now() -> (&'static str, UntitledWords) {
+        let (language, [one, numbered]) = crate::words::tr_together(["Untitled", "Untitled {}"]);
+        (language.code, UntitledWords { one: one.to_owned(), numbered: numbered.to_owned() })
+    }
+
+    /// The name for `number`: “Untitled” for 1, “Untitled 3” for 3.
+    pub fn name(&self, number: usize) -> String {
+        if number <= 1 { self.one.clone() } else { self.numbered.replacen("{}", &number.to_string(), 1) }
+    }
+
+    /// The number a file's stem says in these words: 1 for “Untitled”, 3
+    /// for “Untitled 3”, none for “Untitled 03” or anything else.
+    fn number(&self, stem: &str) -> Option<usize> {
+        if stem == self.one {
+            return Some(1);
+        }
+        let (before, after) = self.numbered.split_once("{}").unwrap_or(("Untitled ", ""));
+        let digits = stem.strip_prefix(before)?.strip_suffix(after)?;
+        digits.parse::<usize>().ok().filter(|n| *n >= 2 && n.to_string() == digits)
+    }
+
+    /// The numbers whose name in these words is taken in `dir`: a file
+    /// or folder named “Untitled 3” with any ending or none (“Untitled
+    /// 3.rtf”, “Untitled 3”), so a new “Untitled 3.md” never stands
+    /// beside another “Untitled 3”. Reads the folder: call it from a
+    /// worker.
+    pub fn taken(&self, dir: &Path) -> BTreeSet<usize> {
+        let Ok(entries) = std::fs::read_dir(dir) else { return BTreeSet::new() };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let name = name.as_bytes();
+                // (Its last ending, as Tracker splits one: “Untitled 3.tar.gz”
+                // is no “Untitled 3”, “Untitled 3.md” is. Split before the
+                // name is read as text: an ending that isn't UTF-8 still
+                // takes the number.)
+                let stem = match name.iter().rposition(|&b| b == b'.') {
+                    Some(dot) if dot > 0 => &name[..dot],
+                    _ => name,
+                };
+                self.number(std::str::from_utf8(stem).ok()?)
+            })
+            .collect()
+    }
+}
+
+/// The numbers whose untitled name is taken in `dir`
+/// ([`UntitledWords::taken`]) in the language chosen now, with that
+/// language's tag (“de”): all in that one language however long the
+/// folder takes to read, so numbers kept for later count only while it is
+/// still the language chosen. Reads the folder: call it from a worker.
+pub fn untitled_taken(dir: &Path) -> (&'static str, BTreeSet<usize>) {
+    let (language, words) = UntitledWords::now();
+    (language, words.taken(dir))
 }
 
 /// The lowest number free for a new document: no open document of the
@@ -341,28 +396,30 @@ mod tests {
     /// next number, so two rows never write one file.
     #[test]
     fn new_names_are_free_of_open_windows_files_and_promised_rows() {
-        let dir = crate::test_dir::new("save-folder-");
-        let d = dir.path();
-        for taken in ["Untitled.txt", "Untitled 3.rtf", "Untitled 4", "Untitled 05.md", "Untitled 6.tar.gz", "Report.rtf", "Report 2.rtf"] {
-            std::fs::write(d.join(taken), "").unwrap();
-        }
-        // An ending that isn't UTF-8 still takes its number.
-        std::fs::write(d.join(std::ffi::OsStr::from_bytes(b"Untitled 7.\xff")), "").unwrap();
-        std::os::unix::fs::symlink(d.join("gone"), d.join("Report 4.rtf")).unwrap();
-        let taken = untitled_taken(d);
-        assert_eq!(taken, BTreeSet::from([1, 3, 4, 7]));
-        assert_eq!(free_number(&BTreeSet::from([2]), &taken), 5, "2 is open, 1, 3 and 4 are on the disk");
-        assert_eq!(free_number(&BTreeSet::new(), &BTreeSet::new()), 1);
-        assert_eq!(untitled(1), "Untitled");
-        assert_eq!(untitled(5), "Untitled 5");
+        crate::test_language::in_language("en", || {
+            let dir = crate::test_dir::new("save-folder-");
+            let d = dir.path();
+            for taken in ["Untitled.txt", "Untitled 3.rtf", "Untitled 4", "Untitled 05.md", "Untitled 6.tar.gz", "Report.rtf", "Report 2.rtf"] {
+                std::fs::write(d.join(taken), "").unwrap();
+            }
+            // An ending that isn't UTF-8 still takes its number.
+            std::fs::write(d.join(std::ffi::OsStr::from_bytes(b"Untitled 7.\xff")), "").unwrap();
+            std::os::unix::fs::symlink(d.join("gone"), d.join("Report 4.rtf")).unwrap();
+            let (language, taken) = untitled_taken(d);
+            assert_eq!((language, &taken), ("en", &BTreeSet::from([1, 3, 4, 7])));
+            assert_eq!(free_number(&BTreeSet::from([2]), &taken), 5, "2 is open, 1, 3 and 4 are on the disk");
+            assert_eq!(free_number(&BTreeSet::new(), &BTreeSet::new()), 1);
+            assert_eq!(untitled(1), "Untitled");
+            assert_eq!(untitled(5), "Untitled 5");
 
-        let report = beside(&d.join("Report.docx"), "rtf");
-        assert_eq!(report, d.join("Report.rtf"));
-        assert_eq!(beside(&d.join("README"), ".rtf"), d.join("README.rtf"));
-        let first = free_name(&report, &[]);
-        assert_eq!(first, d.join("Report 3.rtf"));
-        assert_eq!(free_name(&beside(&d.join("Report.odt"), "rtf"), &[first]), d.join("Report 5.rtf"), "3 promised, 4 a link that leads nowhere");
-        assert_eq!(free_name(&d.join("Trip plan.rtf"), &[]), d.join("Trip plan.rtf"));
+            let report = beside(&d.join("Report.docx"), "rtf");
+            assert_eq!(report, d.join("Report.rtf"));
+            assert_eq!(beside(&d.join("README"), ".rtf"), d.join("README.rtf"));
+            let first = free_name(&report, &[]);
+            assert_eq!(first, d.join("Report 3.rtf"));
+            assert_eq!(free_name(&beside(&d.join("Report.odt"), "rtf"), &[first]), d.join("Report 5.rtf"), "3 promised, 4 a link that leads nowhere");
+            assert_eq!(free_name(&d.join("Trip plan.rtf"), &[]), d.join("Trip plan.rtf"));
+        });
     }
 
     /// A folder the settings can't hold as it is (its path isn't UTF-8) is

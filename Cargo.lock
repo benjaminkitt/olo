@@ -9642,6 +9642,7 @@ dependencies = [
  "olo-net",
  "olo-pqc",
  "olo-print",
+ "olo-protocol",
  "olo-richtext",
  "olo-theme",
  "olo-xdg",

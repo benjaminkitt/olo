@@ -6,6 +6,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-19
 
+### A notice names the files Save All made
+
+*17:15* — After Save All makes new files, StyledEdit sends a notice naming them before it quits. Show in Tracker opens each folder with its new files selected.
+
+![A notice names the files Save All made](2026-12-19/171533-a-notice-names-the-files-save-all-made.png)
+
+### StyledEdit asks once about every unsaved document on Quit
+
+*17:15* — Quit and Close All ask one question about all of StyledEdit's unsaved documents. Each row says where its document goes: new documents to Documents under the next free name, and a document its own file can't hold beside the original, which is kept as it was.
+
+![StyledEdit asks once about every unsaved document on Quit](2026-12-19/171532-stylededit-asks-once-about-every-unsaved-documen.png)
+
 ### Armada: accent colours on the Helm's tiles
 
 *06:55* — A lead's tile of a coloured project has the colour's strip along its top and the chip before its name. A tile with no colour keeps the chip's room and has plain ground above it.

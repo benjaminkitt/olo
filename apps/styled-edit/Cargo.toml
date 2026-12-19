@@ -13,6 +13,7 @@ getrandom = "0.4"
 olo-crash.workspace = true
 olo-net = { workspace = true, features = ["ureq"] }
 olo-kit.workspace = true
+olo-protocol.workspace = true
 olo-theme.workspace = true
 olo-xdg.workspace = true
 # Pictures on the web, fetched (`pictures::fetch`).

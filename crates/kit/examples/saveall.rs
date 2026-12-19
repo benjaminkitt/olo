@@ -11,7 +11,9 @@
 //! - saving: `saving` (the third row held, the bar with sizes),
 //!   `saving-failed` (the second row failed, the third held);
 //! - the report: `failed` (two of five), `failed-all`, `failed-one`,
-//!   `stopped` (Stop pressed after a failure, the rest never tried).
+//!   `stopped` (Stop pressed after a failure, the rest never tried),
+//!   `reasons` (each reason a StyledEdit row can fail with, its own
+//!   sentences among them).
 //!
 //! The rows' folders are under `$HOME` (Documents, Desktop and Plans):
 //! make them in the test desktop's home first, so Documents is named in
@@ -52,6 +54,27 @@ enum Then {
     Held,
     /// Stop is pressed while it saves, and then it is saved.
     StopThenSaved,
+    /// Failed: its folder can't take a new file without the risk of
+    /// replacing another.
+    NoSafeNew,
+    /// Failed for a reason StyledEdit words itself.
+    Worded(Own),
+}
+
+/// StyledEdit's own reasons for a row it couldn't save, worded as it
+/// words them (`failed_as`).
+#[derive(Clone, Copy)]
+enum Own {
+    /// The window read no file at the name.
+    CantTell,
+    /// One picture's file can't be read.
+    Picture,
+    /// Several pictures' files can't be read.
+    Pictures,
+    /// The name is a link to a file that isn't there.
+    Link,
+    /// A save that couldn't be undone: what is under each name.
+    Hidden,
 }
 
 struct Scene {
@@ -142,11 +165,11 @@ fn scene(name: &str) -> Option<Scene> {
                 doc(3, &format!("{minutes}.txt"), Goes::Beside(documents().join(format!("{minutes}.rtf"))), 40_000),
             ];
             // (StyledEdit's own sentence for a document its file can't
-            // hold, which it gives whole from stage 1b. Here its words
-            // are data.)
-            let note = n(
-                "StyledEdit can’t save 1 document in its own file, so it is saved beside the original as the Rich Text file shown.",
-                "StyledEdit kann 1 Dokument nicht in seiner eigenen Datei sichern, daher wird es neben dem Original unter dem gezeigten Namen als Rich Text gesichert.",
+            // hold, which it gives whole.)
+            let note = olo_kit::words::count(
+                1,
+                "StyledEdit can’t save 1 document in its own file, so it is saved beside the original under the name shown.",
+                "StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.",
             );
             Scene { note: Some(note.into()), ..styled_edit(docs, Vec::new()) }
         }
@@ -183,6 +206,22 @@ fn scene(name: &str) -> Option<Scene> {
         "failed-all" => styled_edit(vec![notes(), budget()], vec![Changed, Gone("Shared")]),
         "failed-one" => styled_edit(five(), vec![Saved, Saved, Saved, Saved, Fails(io::ErrorKind::PermissionDenied)]),
         "stopped" => styled_edit(five(), vec![Saved, Gone("Shared"), StopThenSaved]),
+        "reasons" => {
+            let report = plans().join(n("Report.rtf", "Bericht.rtf"));
+            let beside = plans().join(n("Report 2.rtf", "Bericht 2.rtf"));
+            let docs = vec![
+                notes(),
+                budget(),
+                doc(3, &report.file_name().unwrap().to_string_lossy(), Goes::Beside(beside), 60_000),
+                untitled(4, 3, "rtf", 300_000),
+                in_place(5, plans().join(n("Letter.md", "Brief.md")), 4_000),
+                in_place(6, plans().join(n("Minutes.md", "Protokoll.md")), 8_000),
+                untitled(7, 4, "md", 2_000),
+                in_place(8, home().join("Desktop").join("standup.txt"), 2_000),
+            ];
+            let answers = vec![Worded(Own::CantTell), Changed, Worded(Own::Picture), Worded(Own::Pictures), Worded(Own::Link), Worded(Own::Hidden), NoSafeNew, Fails(io::ErrorKind::StorageFull)];
+            styled_edit(docs, answers)
+        }
         _ => return None,
     })
 }
@@ -220,6 +259,21 @@ fn answer(report: Report, then: Then, goes: &Goes) {
             report.failed_as(olo_kit::tr!("“{0}” is on “{1}”, which isn’t connected.", folder, share));
         }
         Then::Changed => report.failed_because(olo_kit::widgets::Reason::ChangedOutside),
+        Then::NoSafeNew => report.failed_because(olo_kit::widgets::Reason::NoSafeNewFile),
+        Then::Worded(own) => {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            report.failed_as(match own {
+                Own::CantTell => olo_kit::tr!("StyledEdit can’t tell whether “{}” changed outside this window.", name),
+                Own::Picture => olo_kit::tr!("The picture “{}” can’t be read.", n("photo.png", "foto.png")),
+                Own::Pictures => olo_kit::words::count(3, "1 picture in this document can’t be read.", "{n} pictures in this document can’t be read."),
+                Own::Link => olo_kit::tr!("“{}” is a link to a file that isn’t there.", name),
+                Own::Hidden => olo_kit::tr!(
+                    "“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.",
+                    name,
+                    ".olo-5f0c2a9e41b7d3c8e6a1f4b2d9c07e35.md"
+                ),
+            })
+        }
         Then::Held => {
             report.wrote(200_000);
             HELD.lock().unwrap_or_else(|e| e.into_inner()).push(report);
@@ -254,6 +308,7 @@ fn main() {
                 }
             }
             SaveAllEvent::Done(answer) => eprintln!("saveall: {answer:?}"),
+            SaveAllEvent::Closed => {}
         });
         // (Worded on a worker: the words name the usual folders, read
         // from the disk.)

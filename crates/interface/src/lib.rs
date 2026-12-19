@@ -15,6 +15,7 @@ mod clock_tests;
 mod color;
 mod dispatch;
 mod display;
+pub use display::refuse_headless_window;
 pub mod dropped;
 mod elastic;
 mod element;

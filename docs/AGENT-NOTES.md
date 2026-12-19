@@ -2103,9 +2103,11 @@ else it sends as it goes.
   `{"ok":false}` while the command is disabled, for example while the
   document is still being read. A script sends it again until it gets
   `ok`, with a hang guard, and doesn't assume the command ran.
-- The Save panel of a new window starts in the home folder, not in
-  Documents. A script that changes the saved file from outside must use
-  the folder the panel saved into.
+- The Save panel of a new window starts in StyledEdit's folder for new
+  documents (Documents, or the folder chosen in Preferences), as last
+  read; since 2026-12-19 (P6), before that in the home folder. A script
+  that changes the saved file from outside uses the folder the panel
+  saved into.
 - In StyledEdit's own tests the Save panel's check runs on a worker
   thread. A panel opened again after a refused save waits for its notes,
   then looks at the name, and shows its question only after that check
@@ -2135,6 +2137,52 @@ else it sends as it goes.
   again waits forever: std's `Mutex` can't be locked twice by one
   thread. StyledEdit's suite once stalled for 20 minutes with no test
   output this way. Copy the value out with a `let` before the `if`.
+
+### StyledEdit's Save All in tests (2026-12-19, P6)
+
+- Another program's Rich Text file opened through the app comes in as a
+  copy: no path, `copied_from` set. Only a file StyledEdit marked opens
+  as itself. A test finds a copy's window by its order
+  (`opened_rich`), not by its path. A window over a Rich Text file that
+  another program rewrote is made the way a person makes one: save the
+  document as Rich Text first, write the other program's bytes over it,
+  then read it again (`d.load`).
+- The Save All question shows Stop only after `SAVING_SHOWS_AFTER`
+  (400 ms, a timer), and a test is never timed. A test stops a run
+  through the question's close box (`question.with(|cx|
+  cx.request_close())`), which chooses Stop while the question saves.
+- A row's destination (`→ Report 2.rtf`) and its reason are the row's
+  value in the agents' tree, not its name: read both.
+- A test that quits StyledEdit runs in a program of its own
+  (`own_program`) with its own `XDG_STATE_HOME`, where the receipts go,
+  and chooses its own folder for new documents (`ToHub::FolderChosen`).
+  A test build with no folder chosen uses an empty folder of the test
+  process's own, never the account's Documents, so the untitled numbers
+  in any test don't depend on what the account has saved.
+- Quit no longer sends each window `DocMsg::Leave` (the message is
+  gone): a test that closes one window uses the Close command
+  (`d.command("close", cx)`).
+
+Pictures of it in a `tsession --session --shell` desktop:
+
+- The desktop's disk carries this computer's name. Start the session
+  with `OLO_TRACKER_DEMO_VOLUME=Olo` in the environment of `tsession
+  start` (as `tools/dev/readme-shots` does), or a crop of a window near
+  the top right shows the name.
+- Notifications refuses to run in a test desktop ("not in a real Olo
+  session"). Start it with `tsession run NAME olo-notifications --bus
+  ADDRESS`, the session's bus from the desk's `env.json`
+  (`DBUS_SESSION_BUS_ADDRESS`). Without it, the notice after Save All
+  goes nowhere and StyledEdit quits at once.
+- A notice's banner is a layer surface, not a window: `list_windows`
+  leaves it out. Wait for it in Notifications' own tree (`{"tree":
+  true}` on its menus socket) and crop the screen by the tree's size,
+  10 points in from the bottom right. It goes after a few seconds, so
+  set the theme and scale before Save All, one run for each.
+- A window over an older build's state (no `known`: the “can’t tell”
+  sentence) comes from starting StyledEdit with `OLO_RESTORE=FILE`
+  (and `OLO_RESTARTED=1`), FILE a list of window states as
+  `SavedDoc` reads them; StyledEdit reads the file and removes it.
 
 ### A test of a band, a light under the pointer or a colour reads what the window drew (2026-12-17, K3)
 

@@ -332,6 +332,32 @@ pub fn open_uri(target: &str) -> io::Result<()> {
     crate::open::spawn(&argv)
 }
 
+/// Shows several local paths in Tracker with one request: each file
+/// selected in its folder's window (files in one folder together), and a
+/// folder as itself, in a window opened with nothing selected or the one
+/// that shows it brought forward as it was. For an app that wrote several
+/// files and shows them at once (StyledEdit's Save All). The caller
+/// passes only paths it has just checked are there: Tracker says “There’s
+/// nothing at …” for any that isn't. A path that isn't UTF-8 is left out
+/// (the request is text, and its lossy form would name another file), and
+/// with nothing left nothing is asked. Starts Tracker if it isn't
+/// running.
+pub fn reveal(paths: &[PathBuf]) -> io::Result<()> {
+    let args = reveal_args(paths);
+    if args.is_empty() || crate::instance::forward("olo.tracker", &args) {
+        return Ok(());
+    }
+    let tracker = crate::find_program("olo-tracker").ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Tracker isn’t installed"))?;
+    let mut argv = vec![tracker.into_os_string()];
+    argv.extend(args.iter().map(Into::into));
+    crate::open::spawn(&argv)
+}
+
+/// [`reveal`]'s arguments: `--reveal PATH` for each path that is UTF-8.
+fn reveal_args(paths: &[PathBuf]) -> Vec<String> {
+    paths.iter().filter_map(|p| p.to_str()).flat_map(|p| ["--reveal".to_owned(), p.to_owned()]).collect()
+}
+
 /// Where Tracker took a request. The job can still fail or be cancelled.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Delivery {

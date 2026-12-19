@@ -11942,3 +11942,9 @@ styles and links in code
 “{}” is a folder. Choose another name, or open the folder to save in it.
 “{}” isn’t a file, so it can’t be replaced. Choose another name.
 Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+StyledEdit can’t tell whether “{}” changed outside this window.
+The picture “{}” can’t be read.
+{n} pictures in this document can’t be read.
+“{}” is a link to a file that isn’t there.
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
