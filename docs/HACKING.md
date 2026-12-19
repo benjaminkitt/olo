@@ -47,7 +47,11 @@ like pixel alignment is.
    or the app's). Nor the clipboard: the
    program that copied writes it when it gets round to it (or never, if
    it's stuck), so Paste reads it with `cx.paste_item()` (or
-   `paste_as(types)` for one form) and puts it in when it comes, and a
+   `paste_as(types)` for one form, or `clipboard::paste_with_picture`
+   where a picture can go, so a screenshot or a picture file copied in
+   Tracker pastes as the picture and not as its path;
+   `tools/dev/paste-picture-check` tries it in StyledEdit) and puts it
+   in when it comes, and a
    Paste item is enabled by `cx.clipboard_has_text()`, not a read; never
    `read_from_clipboard`.
 2. **Show progress and keep it live.** Long work shows what it is doing:
@@ -857,6 +861,15 @@ How Olo keeps it (do the same):
   nothing before its first frame. A test asks for a flush on the
   window (`WindowHandle::with`, `LocalWindow::with`, `lint::drawn`),
   never in an `update` of its view.
+  A test that waits for what a worker sends a view (a file loaded)
+  uses `lint::until_drawn(window, what, ready)`. It asks `ready` of the
+  window's own view now, and again only as each later flush of the
+  window ends (`WindowCx::update_main_view`). Nothing is queued between,
+  so a window whose worker is held sleeps. A test that needs a program
+  of its own (one that ends, or whose output it reads) starts it with
+  `lint::own_program(test)`. Its hang guard is for each thing heard from
+  the program, never for the whole run: a line, its output and its
+  errors closing, its end. The test writes a line as it goes.
 * **What isn't to be seen isn't drawn.** The editor draws on whole
   device pixels, so a scroll step that leaves the text on the same ones
   (the end of a glide, a fraction of a pixel a frame) is kept, not
@@ -1500,7 +1513,7 @@ after a burst it says a change).
 | `crates/fakesound` | `olo-fakesound`: a sound server for tests (enough of the PulseAudio protocol for Olo's players, the sound panel and the AirPods service; it plays nothing and says what it hears: HACKING, "To test sound"). A package of its own with only what it uses (`pulseaudio`, `olo-crash`, `olo-sync`): as a binary of olo-preview it was built again, to the same bytes, for every change to anything olo-preview depends on. |
 | `crates/dnf-fake` | `olo-dnf-fake` (`dnf-fake`): a stand-in PackageKit for tests, OS Updates' updates and repositories on a bus of the test's own ("OS Updates", Testing). A package of its own for the same reason as olo-fakesound (it was olo-system's, which it doesn't use); its test drives olo-system's own client of it. |
 | `crates/pacman` | `olo-pacman`: Arch's packages read natively for OS Updates ("OS Updates on Arch"): pacman.conf and what it includes, the local database, a repository's list (tar, gzip's or zstd's), `vercmp` as pacman's, the updates as `pacman -Qu` finds them, the lists fetched into Olo's own copy (`refresh`), pacman's log as transactions (`history`), changes made through libalpm, opened with `dlopen` (`alpm`), Arch's security tracker read and matched (`security`), packaging histories from Arch's GitLab and CachyOS's GitHub (`changes`), and what follows an update (`care`: Arch's news, `.pacnew` files, orphans, the cache, services on replaced libraries). Nothing links libalpm: releases are built on Fedora. |
-| `crates/richtext` | `olo-richtext`: formatted text documents in and out, natively (zip and quick-xml): Word (`.docx`: styles, numbering, hyperlinks' relationships), OpenDocument text (`.odt`: automatic and named styles, nested lists, `text:s` for runs of spaces) and RTF (`rtf.rs`: a reader of groups and control words — font and colour tables, the style sheet's names for kinds or else `\outlinelevel`, lists from the list table or Word 95's `\pn`, links from `HYPERLINK` fields, tables from `\intbl` paragraphs, `\cell` and `\row` (`\trhdr` a header), any Windows code page by `\ansicpg` or a font's `\fcharset`, `\u` with its fallbacks skipped, surrogate pairs; pictures, headers, footers, notes, hidden text and unknown `\*` destinations left out — and a writer of plain ASCII with a style sheet, a list table per numbered list and every paragraph's look spelled out, as RTF readers take a paragraph's look from its own words, not its style; the reader takes each kind's look off again). A `Document` of `Paragraph`s (kind: body, title, heading 1–3, quote, code; a list, bulleted or numbered, and its level; an indent; alignment; or a `Table` in the flow: rows of cells of paragraphs, the first row maybe a header, and the columns' widths if they have their own (`widths`, shares of the table after `tidy`: Word's `w:gridCol`s, OpenDocument's column styles, RTF's first row's `\cellx` edges), written ruled across the page in each format) of `Span`s (bold, italic, underline, struck out, size, colour, font, monospace, link), indents beyond the levels in points (`left`, `first`, `right`; read as whole levels and the rest) and tab stops (`Tab`: left, centre, right, decimal), and the document's font. `read`/`write` go by the file's extension; `Document::tidy` runs same-styled spans together and makes a line break a new paragraph (in cells too), and gives every row a cell for each column and every cell a paragraph. Light on purpose (StyledEdit links it; `preview` is far heavier), and round-trip tested; its files open in LibreOffice as they look in StyledEdit (`OLO_RICHTEXT_OUT=dir cargo test -p olo-richtext writes_samples` writes a sample of each; `OLO_RICHTEXT_READ=file cargo test -p olo-richtext reads_named_file -- --nocapture` prints how another program's file reads). |
+| `crates/richtext` | `olo-richtext`: formatted text documents in and out, natively (zip and quick-xml): Word (`.docx`: styles, numbering, hyperlinks' relationships), OpenDocument text (`.odt`: automatic and named styles, nested lists, `text:s` for runs of spaces) and RTF (`rtf.rs`: a reader of groups and control words (font and colour tables, the style sheet's names for kinds or else `\outlinelevel`, lists from the list table or Word 95's `\pn`, links from `HYPERLINK` fields, tables from `\intbl` paragraphs, `\cell` and `\row` (`\trhdr` a header), any Windows code page by `\ansicpg` or a font's `\fcharset`, `\u` with its fallbacks skipped, surrogate pairs, PNG and JPEG pictures where they are in the text, the header and footer; notes, hidden text and unknown `\*` destinations left out), and a writer of plain ASCII with a style sheet, a list table per numbered list and every paragraph's look spelled out, as RTF readers take a paragraph's look from its own words, not its style; the reader takes each kind's look off again). A `Document` of `Paragraph`s (kind: body, title, heading 1–3, quote, code; a list, bulleted or numbered, and its level; an indent; alignment; a `Picture` alone, placed by the alignment; or a `Table` in the flow: rows of cells of paragraphs, the first row maybe a header, the columns' widths if they have their own (`widths`, shares of the table after `tidy`: Word's `w:gridCol`s, OpenDocument's column styles, RTF's first row's `\cellx` edges), and each cell's end (`ends`: the character formatting at the end of a cell, which a program that keeps a row as one line gives the tab between two cells; RTF writes one with formatting as a group that starts again from `\plain` around the cell's `\cell` (`{\plain\b \cell}`), and a plain one bare unless the cell's paragraph is code; Word writes it as the last paragraph's mark, `w:pPr`'s `w:rPr`, and the Word reader leaves out a tracked change's record of the formatting before it (`w:rPrChange`, `w:pPrChange`, a table's); OpenDocument has no place for it), written ruled across the page in each format) of `Span`s (bold, italic, underline, struck out, size, colour, font, monospace, link, or a picture in the line in place of text, in the span's style (a picture in a link takes no blue or underline from it): Word's inline `w:drawing` in its run, OpenDocument's `as-char` frame, RTF's `\pict` in its run's group, which starts again from `\plain` when the picture has formatting of its own or is in code, as a cell's end does; an OpenDocument frame outside any paragraph, anchored to the page, is read as a picture paragraph where it stands; a font family whose name says it is monospaced, such as Consolas or Fira Code, reads back as `monospace` with no family, in text and cells' ends alike, though the writers write it as named), indents beyond the levels in points (`left`, `first`, `right`; read as whole levels and the rest) and tab stops (`Tab`: left, centre, right, decimal), and the document's font. `read`/`write` go by the file's extension; `Document::tidy` runs same-styled spans together (never a picture span) and makes a line break a new paragraph (in cells too), gives every row a cell for each column and every cell a paragraph, keeps a cell's end for each cell (none when all are plain), and makes a paragraph that is one plain picture span, set only by its alignment, a picture paragraph, so a document has one form in the model whichever file it came from. Every RTF file the writer makes carries a mark right after its first line, `{\*\olomark1 <64 hex digits>}` and a line end: SHA-256 over the tag `olo-richtext rtf mark 1` and a zero byte, every byte before the mark and every byte after it. `check_mark` checks a file's mark against its bytes: the first line exactly as the writer writes it, the mark right after it and exactly as written, version 1, the mark's control word nowhere else (read as the reader reads, so `\\olomark` in the text is text), the digest equal, the file at most `MARK_LIMIT` (256 MiB), and the check not stopped (its `stop` is asked before each mebibyte read, inside a long control word or number too); otherwise `Unmarked` says why (`Absent`, `Version`, `Changed`, `Elsewhere`, `Twice`, `TooLarge`, `Stopped`). It says nothing of who wrote a file, since anyone can make the digest, and a file an older Olo wrote has no mark (`Absent`), as another program's has none. `testdata/rtf-mark-1.rtf` is a file this build wrote, kept: a build that changes the writer or the mark's version adds one of its own, and every one must still pass. Light on purpose (StyledEdit links it; `preview` is far heavier), and round-trip tested; its files open in LibreOffice as they look in StyledEdit (`OLO_RICHTEXT_OUT=dir cargo test -p olo-richtext writes_samples` writes a sample of each; `OLO_RICHTEXT_READ=file cargo test -p olo-richtext reads_named_file -- --nocapture` prints how another program's file reads). |
 | `crates/syntax` | `olo-syntax`: source code coloured by syntax, in process, for every place Olo shows code (StyledEdit, Quick Look and the Viewer, the palette's answers: one table, so a file is the same language and the same colours in each; Ben, 2026-12-02: "unify them to use the same probably tree sitter is best"). Tree-sitter's grammars for 79 languages and formats, each compiled in, with its highlight query (its crate's, or `queries/`: `queries/README.md` says whose each is) whose captures map to the palette's token classes (`class_of`: `function.method.call` a function, `variable` plain inside a string). Most grammars are crates; those with no crate Olo can use are kept in `grammars/` and compiled by `build.rs`: Olo's own (Alloy `.al`, EBNF `.ebnf`, `gitignore`, `gitattributes`, `dotenv`, `gherkin`, `udev`: a `grammar.js` each, its generated `src/parser.c` checked in, made again by `tools/dev/grammars` with tree-sitter's CLI of the crate's version) and casey's `just` as published. `LANGUAGES`; `detect(path, first_line)`: a whole name (`Makefile`, `.gitignore`), the extension, the longest the table has (`project.nuget.cache` is JSON by `nuget.cache`; a dot file's name is its extension), a name with more to it (`file_names` with a `*`: `Dockerfile.*`, `.env.*`, `requirements*.txt`), where it is (`.git/config`), then its first line (a `#!` line's interpreter, `env -S` and versions too; `<?xml`); an extension two languages share is told by the first line or the folder (`shared`: `.m` MATLAB or Objective-C, `.cls` LaTeX or Apex, `.pod` Perl's documentation or a Podman unit, `.rules` polkit's JavaScript or udev's). `by_name` (an id, alias or extension: what a Markdown fence says). A `Highlighter` keeps one text's tree: `edit(&Edit)` per change (`Edit::new` with the lines it's on, or `Edit::in_text` counting them), `job(text)` the parse to run on a worker (one out at a time; a language's query compiles in its first, up to half a second for Swift's; `run_unless(stop)` gives up when told), `done(parsed)` takes the tree (edits made meanwhile applied to it; what changed: `Changed`), `classes(text, range)` the query over just those bytes. `colour(lang, text, most, stop)` is all of that in one call, for a text shown whole and never edited (a preview, a snippet): each line's stretches. **Which rule wins**: what's inside paints over what it's in, and of two rules for the same node the later wins, as in tree-sitter's own highlighter and Neovim's (a query begins `(identifier) @variable` and goes on to the particular); a few grammars' queries were written when the first won (the rule for any name comes last in them), and the table marks those `first_wins` (Go, Nix, Pascal, Device Tree, JSON, Batch, Emacs Lisp); `queries/README.md` says how to tell. Until 2026-12-02 the first won for every language, so in Python, JavaScript, C, Java, Ruby, C# and Zig a function's name showed plain: read a new grammar's query for where its rule for any name sits, and give its sample a function's name to hold it (`samples_colour_in_each_language`). **A rule's own conditions**: `#eq?`, `#match?` and `#any-of?` are tree-sitter's; `#lua-match?` (a Lua pattern, made a regular expression), `#has-ancestor?` and `#has-parent?` are Neovim's, which many queries are written with, and are checked here (`Test`); a condition Olo doesn't know colours nothing rather than everything; `#set! priority` is kept. Joined queries go base first (C's, then C++'s; JavaScript's, then TypeScript's; HTML's, then Svelte's; CSS's, then SCSS's; C's, then what GLSL's file adds after its `; inherits: c`). The data formats (TOML, YAML, INI, properties, JSON, XML, `.env`) read alike: a key is an attribute, a section a heading (a few rules of Olo's after their own). **Adding a language**: its crate in `Cargo.toml` (it must build against the `tree-sitter` here: one that depends on an older `tree-sitter` can't be used, since two can't be linked; `tree-sitter-language` is fine), a line in `LANGUAGES` in its place by id, a sample with what must be coloured in the test, its names in `detect`'s test if they're unusual. With no crate: a grammar in `grammars/` (`grammars/README.md`). Each grammar is in every program that colours code (StyledEdit, the palette, Tracker, the Viewer): 79 come to some 80 MB of tables in each, read from disk only where used. 100,000 lines of Rust: parsed in a second, a keystroke's reparse 16 ms (both on the worker), a screenful coloured in 0.35 ms. The kit's `code` module puts it in the editor. |
 | `crates/print` | `olo-print`: printing, natively. `Page`s of `Item`s (text at a baseline with its font, size, colour, width and lines; rectangles; lines; pictures, a PNG, JPEG, GIF or WebP file's bytes in a box), in points from the top left, made into a PDF by `pdf` (krilla: fonts found by fontdb, Olo's own for text naming none, embedded and subset, text stays text; a character the font lacks drawn from a face that has it, `ttf-parser` telling; bold from a variable font's default instance stroked as well as filled, as browsers print it). `ipp`: CUPS spoken to over IPP on `/run/cups/cups.sock` (else `localhost:631`; `OLO_CUPS_SOCKET` for a test's stand-in, as `talks_to_cups` has): `printers()` (name, description, state, paper), `default_printer()`, `print(printer, pdf, &Job)` (copies, paper, pages, sides). `panel::PrintPanel`: the Print window (printer or PDF File, paper, copies, pages; the printers asked for on a worker); `Paper`, `PAPERS` and `local_paper()` (US Letter where it is used, else A4). |
 | `apps/<name>` | One crate per application, binary named `olo-<name>`. Picked up by the workspace glob. |
@@ -1916,6 +1929,35 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   only ask about its own windows. Headless, nested (winit) and test
   seat (vkms) displays are never one of the computer's own screens.
   Camera uses it for other programs' captures.
+* **Deskbar's Close All, as one act** (`olo_interface::on_close_all_requested`,
+  Olo's own Wayland protocol `olo-close-group-v1`, in
+  `crates/interface/protocols`): Deskbar's two Close All commands, on an
+  app's row and on a workspace's heading, send `Request::CloseAll` with
+  the windows the menu listed (`Client::close_all`). app_server sorts
+  them by the Wayland client that shows them (close_group.rs). Every kit
+  program binds the protocol's global and gets its own windows of the
+  act as one request: a `window` event for each, in the act's order,
+  then `close`. The display thread passes them to the app's looper
+  together, and the handler that `on_close_all_requested(app, f)`
+  registers is given all of them in one call. An app with unsaved
+  documents can ask once about them ("before closing?") and keep every
+  one open when the person cancels. With no handler, each window is
+  asked as its close box asks it (`request_close_windows`, then
+  `View::close_requested`), so an app that registers nothing behaves as
+  before. A workspace's Close All can hold several apps' windows. Each
+  app gets a request of its own and answers for its own windows, so one
+  app's Cancel never keeps another app's windows open. A program that
+  doesn't bind the global (one built before it, or one from outside
+  Olo, since wlproxy passes on only the globals it knows) gets
+  `xdg_toplevel.close` for each window, as `Request::Close` gives it. A
+  close of one window (its close box, its Close, the Close of a row
+  whose app has one window) stays a single `xdg_toplevel.close`, and
+  app_server never groups separate closes by how near in time they
+  come. An app_server from before `CloseAll` refuses it as a bad
+  request, and `Client::close_all` then sends a `Close` for each window,
+  so Close All still closes during an upgrade. Agents send
+  `{"type":"close_all","ids":[…]}` over app_server's socket as Deskbar
+  does.
 * **Menus for the command palette** (`olo_kit::commands`, automatic):
   every kit app answers on `$XDG_RUNTIME_DIR/olo-menus-<pid>.sock`
   with the menu bar of its last active window, flattened
@@ -2094,7 +2136,10 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   or read the clipboard at once). A layer already shown that is made
   `Exclusive` (`WindowCx::set_layer_keyboard`) has the keyboard from
   that commit too, as the login screen's window does when its panel
-  moves there. A click on a top or overlay layer that is `None`
+  moves there. A layer that has the keyboard and is made `None`, or
+  hides, gives it back to the window in front (Notifications' banners,
+  once no card has a reply field); made `OnDemand`, it keeps it. A
+  click on a top or overlay layer that is `None`
   (Deskbar) leaves the keyboard where it was, never going through to
   what is under it; a menu of its closing hands the keyboard back to
   what had it as the menu opened.
@@ -2850,6 +2895,29 @@ failure told to the person leaves the old file as it was.
 `store::write` gives the new file the mode of the one it replaces.
 `store::write_private` gives it 0600 before the rename, for a file
 that may have been copied from elsewhere with a wider mode.
+
+**Extended file attributes (`user.*` xattrs) hold small, optional
+settings only.** Unlike BeOS's BFS, Linux filesystems vary widely in
+xattr support and size limits (`ext4` caps all xattrs on a file at
+roughly one 4 KiB block unless `ea_inode` is enabled; `FAT32`, `exFAT`,
+`NFSv3/4.0/4.1`, and standard `SSHFS` return `EOPNOTSUPP`; and plain
+`cp`, `tar`, `rsync`, Git, and zip drop xattrs by default). Use `user.*`
+xattrs only for small, bounded, optional per-file settings or transient
+metadata (such as StyledEdit's `user.olo.wrap`, small explicitly bounded
+non-RTF page settings where the format has no place for them, or
+in-progress download `user.olo.expected_size`). Remove transient
+attributes such as `user.olo.expected_size` when the download finishes.
+Do not pack content that belongs inside the file or can grow unboundedly
+into xattrs (rich formats such as RTF, Word, and OpenDocument keep
+styles and headers/footers inside the document). Litmus test: if backing
+up and restoring through a tool or filesystem that strips xattrs would
+lose anything important that cannot be regenerated, keep it inside the
+file instead. An optional attribute write must be best-effort and must
+never make the file save fail when the filesystem lacks xattr support.
+(StyledEdit's legacy attribute-styled format documented under StyledEdit
+below predates this rule; StyledEdit still reads and writes that legacy
+format while the move to Markdown/RTF is queued, so do not drop styles
+from existing attribute-styled files.)
 
 A window an app keeps one of (its main window, History, a review) is
 shown with `open_or_raise(kept, cx, options, build, keep)`: brought
@@ -4031,7 +4099,10 @@ it.
   which answers false where the field isn't in the window as last
   built (its pane put away). The app then shows the pane and opens it
   once the window has drawn (`cx.flush_then`), as Agent Armada's Switch
-  Project… does. The kit's `fields` example shows each of these.
+  Project… does. A disabled field's opener also opens nothing and
+  answers false, as a press on the field does. An app that disabled
+  the field checks its own guard before showing a hidden pane. The
+  kit's `fields` example shows each of these.
   An open menu in a dark look is a step lighter than what it opens over,
   as what is above shows in the dark (`MenuPopup`'s paint); `MenuField::many(id,
   options, chosen, none)` for any number of choices (a `BMenu` out of
@@ -4569,7 +4640,13 @@ it.
   2026-11-17, "it always works if i drag by icon but only sometimes if
   i drag by the name". Anything that opens on a double click and can
   be dragged does it so: the press is kept, `opens`, and the release
-  opens); a right click keeps or
+  opens. A list whose rows can change while that press is held reads
+  its row with `pending_open_row` before they do, and where the row
+  shows another item after, forgets the press with
+  `cancel_pending_open`: let go, it opens, selects and drags nothing.
+  Armada's Agent Screens list does: a screen removed under the press
+  had the next one picked in its row, and the release opened that); a
+  right click keeps or
   makes the selection and calls `on_context` with where, and one past
   the rows (under the last, or anywhere in a list with none) calls
   `on_context_past_rows` with where, the selection left as it is (the
@@ -4627,6 +4704,23 @@ it.
   its well for a list on a sidebar's ground, and `on_past_end(f)` hands
   the keyboard on from its first and last rows: see `Sidebar` below, "A
   sidebar and a list under it as one list".
+  `border(false)` drops only its sunken frame and keeps the list's own
+  ground and colours: the header runs to its sides, and its rows and
+  scroll bar to its foot (a preview's folder listing and table, edge to
+  edge in their window). `keyboard(false)` makes a list that never has
+  the keyboard itself. A press chooses a row and the keyboard stays
+  where it was, or goes to a view round the list that takes it on a
+  press (a window's own view, coming from a search field beside the
+  list). Tab passes the list by, and its header never takes the
+  keyboard either. Every key goes to the view that holds the list.
+  Quick Look's arrows go through Tracker's files. Viewer's scroll the
+  list where it is taller or wider than the window in the arrow's
+  direction, and open the next file where it fits. The page keys
+  scroll it (`ListModel::scroll`). A chosen row is drawn in the colours
+  of a list without the keyboard. `ListModel::let_go` forgets what a
+  held button is doing to a list (a press waiting for its release, a
+  band, a column's divider), for a list whose rows or columns are
+  replaced under it.
   `crates/kit/examples/list.rs` shows one.
 - **A control that can't be used is dimmed once.** `Control`'s
   `.disabled(true)` has the element layer fade the whole of it
@@ -5565,7 +5659,12 @@ it.
   less) is drawn with nearest sampling so its pixels stay sharp.
   Transparency shows over a checkerboard. `picture_bounds` says where it
   is drawn (an overlay's place), `set_still` stops pan and zoom,
-  `on_drag_out` takes a drag where it doesn't pan; `resampled(src,
+  `on_drag_out` takes a drag where it doesn't pan. `overflows` says
+  whether it is wider than its view as zoomed, and whether it is
+  taller. `pan(by)` moves it by points within its edges, and
+  `pan_to_edge(foot)` shows its foot or its top (worked out from its
+  size and the zoom chosen, so a zoom not yet drawn counts: the page
+  keys of a viewer). `resampled(src,
   size)` is the resampling alone (Lanczos made smaller, Catmull-Rom made
   bigger: a 1024 × 640 screen magnified to 1421 × 888 in 3 ms against
   9, `resample_timing`).
@@ -6596,7 +6695,9 @@ it.
   `Editor` and its text behind the `Document` trait (`text`, `spans`
   each paragraph's styles, `paragraph` its format: indents, spacing,
   alignment, a list's marker, a table's row, pictures, a shade, bar or
-  rule; `replace`, `copied`/`paste` for styles on the clipboard, `key`
+  rule; `replace`, `copied`/`paste` for styles on the clipboard,
+  `takes_pictures` for a document whose Paste takes a picture, which
+  is then read with `clipboard::paste_with_picture`, `key`
   for Return, Tab and Backspace it has its own meaning for, as a list's
   or a table's, `types` for what Return and Tab type instead,
   `link_at` for a link under the pointer)
@@ -6606,7 +6707,24 @@ it.
   the command key held the pointer over a link is a hand, drawn again
   as the key goes down or up in the focused editor, which is the only
   place a modifier's change reaches, and as the pointer moves with it
-  held). `editor::view(host, key,
+  held). From another program's copy, a document that takes pictures
+  is given, in this order, the picture a copied file list names when it
+  names one picture file here (as it's offered beside the list, else
+  read from the file), else the text, else a picture copied as one, so
+  cells a spreadsheet offers with a picture of them paste as text. This
+  program's own copy comes whole, as it was copied. A picture is one of
+  `clipboard::PICTURE_TYPES` (not SVG); a file is one by its name's
+  ending, in any case (`png`, `jpg`, `jpeg`, `webp`, `gif`, `bmp`,
+  `tif`, `tiff`, `heic`, `heif`, `avif`, `jxl`), never by the MIME
+  database. None is empty, a picture offered is read up to 128 MiB and
+  a file up to 64 MiB, and the file list up to 64 KiB. The text comes
+  with the picture. StyledEdit decodes a pasted picture whole on a
+  worker before it goes in, once for each picture in a window
+  (`pictures::Pasted`), and pastes the text instead when it can't read
+  it, with `editor::paste_read`, which pastes an item already read
+  as Paste does (empty text changes nothing, a table's cells are kept).
+  `clipboard::paste_item` reads as it always did: a picture only where
+  there's no text, of any size. `editor::view(host, key,
   options, cx)` is the element: a `ScrollView` that
   scrolls itself (a scroll alone, the wheel's, the fingers', their
   glide's, a bar's, lays out what shows and draws the text again in
@@ -8391,7 +8509,15 @@ commands then see only your desktops. Without it, the tools use
 tool's without being told, and ends with it however it ends: stopped
 by its own tidying, killed at a time limit, crashed (`owner_of`: the
 caller's program is a file under `tools/`; a watcher holds both by
-pidfd). A tool that means to leave one up says `--owner none` (or
+pidfd). An owner may remove the desktop's folder before it ends (a
+failing Rust test drops its scratch folder as it unwinds), so `start`
+hands the watcher the desktop's record and returns only once the
+watcher holds it, and the watcher stops the desktop from that record.
+It removes the folder only while it is still that desktop's, since
+another desktop of the same name may have started there. If the
+watcher doesn't start, `start` stops the desktop and fails, and an
+`--owner` that is neither a PID nor `none` is refused before anything
+starts. A tool that means to leave one up says `--owner none` (or
 sets `TSESSION_OWNER=none`: `outside-check --keep`). One started from
 a shell, by a person or an agent, is nobody's and stays until it is
 stopped: stop yours. Everything of a test desktop carries
@@ -9486,8 +9612,32 @@ Studio Display beside a shorter laptop panel: the Frame scrolled it,
 asked once, and the next picture's size stayed, its picture laid out
 to nothing under a scroll bar (Ben, 2026-11-14: "i just get an empty
 window"; `ui_lint_a_fitted_window_past_the_screen_keeps_what_fills_it`).
+A window the person or the app sizes keeps any height its content fits,
+a smaller one too. Layout tells parents before children, so the Frame
+hears the window's new size (`Sized`) before its content says how tall
+it was laid out (`Measured`), and the content says nothing when its
+bounds stayed (made only wider, it still says so, at the same height).
+The Frame follows once, after both (`WindowCx::after_bounds`,
+`FrameMessage::Laid`), before anything is drawn. Followed at `Sized`, a
+window whose content's box fills it took the old height as its
+content's need and asked for it again: Quick Look grew with a tall
+picture and never shrank for a shorter one. Made shorter than its
+content needs, it grows back to that, from a taller size or from
+exactly that one
+(`ui_lint_a_fitted_window_its_app_makes_smaller_stays_smaller`).
 Layer surfaces, lock screens and full screen windows are the screen's
 or the app's to size.
+
+A dialog that holds fields and words only (a short form: New Project,
+Forward Port, Edit Vault Item, Add to the Vault, an alert) is `fixed`
+as well as fitted: it grows for a question or an error and is as short
+again once that goes. Fitted alone it only grows, so New Project kept
+the room Make the Folder? had taken, empty under its buttons, once the
+question was answered
+(`new_project_is_as_short_again_once_its_question_is_answered`). A
+dialog that holds a list, a tree or a picture the person may want
+larger (Choose a Folder, Import into the Vault, Review Request) stays
+resizable.
 
 A window the compositor holds (a side of it in a tile, maximized or
 full screen: Focus's zoom, auto-tiling) isn't the window's to size: it
@@ -10308,12 +10458,16 @@ lint at a time).
   thread follows `SettingsChanged` / `OutputsChanged`, a writer thread sends
   `SetSettings` (collapsed to the newest) and `ConfigureOutput`. A control's
   change goes to `Prefs::edit`, which sends the settings and draws every
-  panel again. The writer retries once if the connection closes. When
-  app_server refuses a change, the pane that asked gets the original
-  English reason and shows it in the current language. If the pane
-  closed in the meantime, Preferences shows the warning. A refusal
-  cancels the Display countdown only if the server refused every change
-  that shared it.
+  panel again. app_server tells every client of a display's change from
+  `ConfigureOutput` with `SettingsChanged`. Once Preferences has it, the
+  copy `Prefs::edit` sends back has the display's new scale. A change of
+  only brightness or SDR's white sends no `SettingsChanged`, since
+  `SetSettings` keeps those two from app_server's own copy. The writer
+  retries once if the connection closes. When app_server refuses a
+  change, the pane that asked gets the original English reason and shows
+  it in the current language. If the pane closed in the meantime,
+  Preferences shows the warning. A refusal cancels the Display countdown
+  only if the server refused every change that shared it.
 * **Undo and Redo** (undo.rs, `olo_kit::undo`): every change made with a
   panel's control is a step, kept as the settings it changed (each by its
   JSON path, what it was and what it became), named for the control
@@ -10848,11 +11002,35 @@ lint at a time).
   with a key kept in the login keyring, `Seal::Keyring`, secrets and
   all, so an import can be undone by importing that, here only). An
   import keeps its own backup and key even if the clock moved back, and
-  imports in the same second use numbered names. Pruning skips this
-  import's automatic backup and its input by device and inode (never
-  deleting a key either names), and deletes a keyring key only after
-  inspecting every regular file left in the backups folder regardless of
-  name (any file that cannot be inspected keeps every key). A copy of an
+  imports in the same second use numbered names. Pruning runs only once
+  an import has finished, and one that stops part-way prunes nothing, so
+  retries can't push out the undo backup holding what an earlier,
+  stopped import replaced. An import that is refused (nothing here
+  changed) takes away the automatic backup it made (`discard_undo`).
+  Backup reads that file's device, inode, length and SHA-256 in its
+  private folder before publishing it. Whatever has its name later is
+  left alone, with its key, unless it is a regular file with that
+  device, inode and length. Such a file Backup moves into a private
+  folder in the backups folder, checks again there, reading no more than
+  that length and one byte, and removes it only if it is still that
+  file. Anything else, such as the backup rewritten in place or a file
+  Backup couldn't read to the end, goes back under its name without
+  replacing anything there (`Files::rename_new`), and the log says which
+  it was. An automatic backup of Backup's own that can't be removed goes
+  back too, and only the log says so. Where something newer has taken that
+  name, the file goes beside it under a numbered name, and where it can't
+  be moved at all, it stays in the private folder, which is then never
+  removed. For a file it didn't delete, the refusal then says where it is:
+  its new name, or its whole path from `~` and the reason it couldn't be
+  moved. It doesn't say whose the file is, since one Backup couldn't read
+  may still be its own. The log says where it went too, since the next
+  import clears the message beside Import. Pruning skips this import's
+  automatic backup and its input by device and inode (never deleting a key
+  either names). Pruning and a refused import's cleanup delete a keyring
+  key only after inspecting every regular file left in the backups folder
+  regardless of name, each opened once without following a link or waiting
+  on a pipe (`forget_keys`: any file that cannot be inspected keeps every
+  key). A copy of an
   automatic backup kept outside the backups folder opens only while a
   backup that names its key remains in that folder. Before publishing
   the automatic backup, storing its key, pruning, updating keyring
@@ -10972,7 +11150,13 @@ lint at a time).
   panel's filter does not list those older endings. Import then replaces
   each file atomically, keeping its mode (names outside the two roots
   are refused; files the backup lacks are left alone), and puts its
-  secrets in the keyring. Made on another computer
+  secrets in the keyring. An ordinary file that is already the backup's is
+  left alone (`Files::same`): a regular file of this user's with no other
+  name (not a link, nor a hard link's), the same permission bits, no
+  setuid, setgid or sticky bit, and the same bytes. So a folder that can't
+  be written stops no import over a file it wouldn't change, the undo
+  backup of an import that folder stopped included. Token Manager's pair
+  is written as before, even where it matches. Made on another computer
   (`Manifest::from_elsewhere`), a backup is moved in: paths under the
   old home folder are moved to this one's (`rehome`: where it's a path's
   start and a whole name), displays known by their port instead of their
@@ -11497,7 +11681,9 @@ Clicking a heading goes to that workspace on its display
 Workspaces menu (that display's workspaces, and Move Window To). The
 right button opens the heading's menu (`heading_menu`,
 `heading_command`): Show All, Hide All and Close All for its windows
-(`ActivateAll`, `Minimize`, `Close`), Move to the same workspace of each
+(`ActivateAll`, `Minimize`, and `CloseAll`, which gives each app its
+windows as one request: see "Deskbar's Close All, as one act"),
+Move to the same workspace of each
 other display, and Move All Windows To any workspace of any display
 (`Request::MoveWorkspace`). At its right end is that workspace's
 windowing mode (`status::draw_mode`: two windows one over the other for
@@ -11810,7 +11996,9 @@ given those ids (`drawn`) and take the ones still open (`still_open`).
 They never work the list out again at the choice, since a window that
 joined the row while the menu was open was closed by a Close that named
 one window (2026-12-17). A heading's Move All and Show on AirPlay name
-the workspace itself, whatever is on it.
+the workspace itself, whatever is on it. The row's Close All and the
+heading's send their windows as one act (`CloseAll`), and the Close of
+a row whose app has one window stays a `Close` of that window.
 
 **A window activated is told so** (`WindowElement::set_activate`;
 Ben, 2026-11-24: switched to "by clicking on the app on the deskbar or
@@ -17865,10 +18053,22 @@ made that much smaller, `frame`). The buttons are a spacing below the
 form's last row and the window as tall as that (`Layout::height`,
 `fits_content`): a fixed 276-point height had let "Save in:" slip under
 New screenshot and Save once the kit's rows grew. After
-Save the window closes and the app holds the path on the clipboard
-(`olo_kit_base::clipboard::hold`) until something else is copied, then
-ends; the kit's clipboard offers images and data in their own MIME
-types (`ClipboardItem::from_entries`, `new_data`). The picture
+Save the window closes and the app holds the shot on the clipboard
+(`saved::just_saved`): the picture in its own type (`image/png`, or
+`image/jpeg` for a JPEG; left out past 128 MiB), the file as
+`x-special/gnome-copied-files` and `text/uri-list`, and its path as
+text under every text type (`text/plain;charset=utf-8`, `text/plain`,
+`UTF8_STRING`, `STRING`, `TEXT`). When the file can't be read back, the
+path alone is held. StyledEdit's rich text pastes the picture, a
+terminal the path. The shortcut's shot is held the same way. Both hold
+it with `olo_kit_base::clipboard::hold_then` until something else is
+copied, then end. The notification's Copy (`saved::copied`) puts the
+same picture and file, with the path under `text/plain;charset=utf-8`,
+`text/plain` and `UTF8_STRING` only, and fails with an error when the
+file can't be read back. Copy in Screenshot's own window puts the
+picture alone, as `image/png`. The kit's clipboard offers images and
+data in their own MIME types (`ClipboardItem::from_entries`,
+`new_data`). The picture
 app_server writes for it (`olo-screenshot-PID.png` in the runtime
 directory, memory) goes when it quits, and one left by a Screenshot
 that was killed is swept at the next start. `--silent [--window [ID]]`
@@ -19829,11 +20029,128 @@ so); unwritable files are read-only (selectable, not editable).
 StyledEdit writes to a fresh hidden sibling (`.olo-<random>.saving`)
 before renaming over the original. Its attribute writer
 (`apps/styled-edit/src/doc/attributes.rs`) tries the complete plain JSON
-set first (`user.olo.styles`, `user.olo.alignment`, `user.olo.wrap`,
-`user.olo.paragraphs`, `user.olo.page`). Reading falls back to
-`user.tabula.*` when `user.olo.*` is absent. If a size or space limit
-stops that attempt, StyledEdit removes the attributes written on the
-draft so far and compresses every present attribute, including `wrap`.
+set first (`user.olo.styles`, `user.olo.alignment`,
+`user.olo.paragraphs`). Reading falls back to `user.tabula.*` when
+`user.olo.*` is absent. If a size or space limit stops that attempt,
+StyledEdit removes the attributes written on the draft so far and
+compresses each of them.
+
+Wrap Lines (`user.olo.wrap`, written only when it is off) and the header
+and footer (`user.olo.page`) are small settings, written apart after the
+others (`doc::small`). A file system that keeps no attributes (FAT32,
+exFAT, NFSv3) doesn't stop the save for them. `doc::save` says in
+`Written::page_kept` whether the header and footer were kept. When they
+weren't, the window saves the text, keeps the header and footer, and
+opens the alert “The header and footer weren’t saved” once in that
+window (`page_not_kept_said`; `DocView::page_not_kept_said` remembers
+it was said). A Close, Revert or Quit whose save shows that alert stops
+there: the window stays open with the alert, and the next Close closes.
+The window marks that its header and footer are in it only
+(`DocView::page_only_here`). Its snapshot keeps that mark and that the
+alert was shown, so a window restored after an upgrade takes them back
+when its file has none of its own, and doesn't say it again. Wrap Lines
+fails without a word. A Rich Text file keeps its header and footer
+inside itself. A header and footer set with nothing in them (pages with
+no number) are written as an empty `\header` and `\footer`, and read
+back as set (`olo_richtext::Document::page_set`): the other readers set
+it for a header or footer part, empty or not.
+
+A styled document saved under a `.rtf` name, in any case, is written as
+Rich Text (`save_rich_text`, through the same draft and rename:
+`doc::save_rich`), with its header and footer in the file and no style
+attributes beside it. `convert::to_rich_whole` reads every picture for
+the save, those in a table's cells too, each a paragraph of its own
+there, and checks each is whole (`pictures::whole`: a PNG's chunks to
+IEND or a JPEG's segments to its end, and a full decode). When one
+can't be read whole, nothing is written, the document stays unsaved,
+and the window says “… couldn't be saved.” with the picture's name
+(“The picture “…” can’t be read. Put its file back or remove it from
+the document, then save again.”) or, for more than one, how many. A
+picture is read only from a plain file, opened without waiting and
+read and decoded through that one handle (`pictures::export_bytes`,
+`olo_images::open_bytes`): a pipe or a device put in its place is a
+picture that can't be read, never a save that waits for ever.
+Export still leaves out a picture it can't read. A picture that shares
+a line with text is written on a line of its own, the text before and
+after it as paragraphs, so the file read again has it there.
+
+The window reads a file with a `.rtf` name that starts `{\rtf` as the
+document in it (`doc::load`, `load_rich_text`): opened again, read again
+after another program wrote it, or reverted, it shows the document, its
+pictures and header and footer, never the RTF as text. Its Wrap Lines
+comes from beside it. A styled window whose file has a `.rtf` name is
+Rich Text and stays so: a save there never makes it Markdown or code by
+its first line, and Document ▸ Language greys every other language (an
+agent's `language:…` is refused the same way). That holds from the start
+of its first save under the name (`DocView::is_rich_text_file` reads the
+file being written as well as `path`), so a switch made while it is
+written can't make the next save write text over the Rich Text file. To
+make it another kind, save it under another name with Save As. A
+Markdown or code window saved under a `.rtf` name writes its source
+there, as under any other name. The kit names a `.rtf` file “Rich Text
+Document” and a `.odt` file “OpenDocument Text” in Tracker and the file
+panel's Kind column (`files::Kind::RichText`, `Kind::OpenDocumentText`,
+both with the Word document's icon); before, both were “Word Document”.
+
+File ▸ New, and Deskbar's and Tracker's new document, make a Markdown
+document (`Hub::new_doc`). File ▸ New Rich Text (`new-rich`, ⇧⌘N,
+`styled-edit.new-rich` in `olo_protocol::app_keys`) makes a styled one
+marked as Rich Text (`DocView::rich`). Save As in a window without a
+file of its own proposes a name that ends as the document will be
+written (`DocView::proposed`): `.md` for Markdown, a code language's
+first extension (or `.txt`), `.rtf` for a Rich Text document or one with
+styles, paragraph settings or alignment (`Doc::is_plain`), and `.txt`
+for words alone. A window with a file proposes that file's name.
+Document ▸ Language's first item, which shows the document as styled
+text, reads “Rich Text” for such a document and “Plain Text” otherwise.
+
+A Word, OpenDocument or Rich Text file opened or imported is a copy. The
+window keeps the file it came from in `DocView::copied_from`, never in
+`path`, so Save never writes over that file without asking. Its Save As
+starts in the source's folder and proposes the source's name, ending as
+the window would write it now: `.rtf` for Rich Text, `.md` for Markdown,
+a language's own for code. A copy of `Report.rtf` made Markdown proposes
+`Report.md`, so the Rich Text it came from isn't offered to be written
+over with Markdown. A copy is unsaved only from its first edit: the file
+it came from holds it until then, so an untouched copy closes without a
+question. A snapshot says whether the window had unsaved changes
+(`SavedDoc::unsaved`), so a copy stays untouched through a reload, and
+an emptied one, or an untitled one whose only change is its header,
+stays unsaved. A snapshot from an older build, which lacks it, comes
+back as before: untitled text is unsaved unless it is empty. A
+snapshot's paths (`path`, `copied_from`, `real_folder`) are kept whole
+(`snapshot_path`): a UTF-8 path as a string, as older builds wrote it,
+and any other as its bytes, so a window in a folder whose name isn't
+UTF-8 still has a snapshot and keeps its unsaved work through an
+upgrade. A Rich Text file read in keeps its Wrap Lines from beside it.
+
+A Word, OpenDocument or Rich Text document's pictures are kept as files
+in StyledEdit's cache (`pictures::hold`) while it is open. When one
+can't be kept there (a full disk, a folder that can't be written), the
+document isn't opened (`pictures::NotStored`): the alert says “Its
+pictures couldn’t be stored.”, and on a full disk how to make room.
+Opened without them, its next save would leave them out with nothing
+said. A held picture is named by its bytes' SHA-256 (`held-<sum>.<ext>`;
+a picture fetched from the web, in the same folder, is named by its
+address's). One already in the cache is compared with the document's
+bytes, its length first and then a piece at a time (`pictures::holds`),
+and written again when another program changed it or cut it short, so a
+document read in shows its own picture. A save as Rich Text checks each
+held picture's bytes against its name (`pictures::held_whole`), and one
+changed in the cache since is refused as a picture that can't be read:
+nothing is written over the file. One held by an older build, named by
+16 hex digits of a hash that may differ between builds, is saved as it
+is.
+
+A document opened through a link reads its pictures from its real
+folder. `doc::load` gives the file's canonical path (`Loaded::real`):
+a styled document's pictures are made absolute from it, and the window
+keeps its folder (`DocView::real_folder`, `DocView::folder`) for a
+Markdown document's pictures and relative links. Import reads a Markdown
+file's pictures from its real folder too. A real folder whose name isn't
+UTF-8 isn't used (`doc::real_place`): a picture's path is a string, so
+its pictures are read from the document's own folder, as before links
+were followed.
 
 Each compressed value (up to 16 MiB of JSON) starts with a 44-byte
 header (`"OSZ"`, version byte `1`, the JSON length and compressed
@@ -20078,8 +20395,10 @@ of its own (pasted, or from an imported document, held meanwhile in
 document ("Report pictures" for "Report.txt") as it's saved. Word,
 OpenDocument and RTF take each as a picture paragraph of its own
 (`olo_richtext::Picture`: a drawing in `word/media`, a frame in
-`Pictures/`, a `\pict`; GIF, WebP and the rest made PNGs), and give
-theirs back the same way, checked in LibreOffice; a web page holds its
+`Pictures/`, a `\pict`; GIF, WebP and the rest made PNGs), checked in
+LibreOffice. A picture in their text (`olo_richtext::Span::picture`)
+comes in where it is, without its link or its formatting; a web page
+holds its
 pictures (`data:` addresses), Markdown points at their files
 (`![what it shows](path)`, read back from beside the file), and printing
 and PDFs place each where its character is (`olo_print::Item::Image`).
@@ -20142,7 +20461,8 @@ reads `.docx`, `.odt` and `.rtf` too (and Open takes them there: they
 aren't plain text; their tables come in as tables), and Export writes
 any of them, each span's size,
 font and colour said, in Olo's font, so they look in Word or LibreOffice
-as they do here.
+as they do here. RTF keeps a picture's description as Word writes it (a
+`\*\picprop` shape property named `wzDescription`) and reads it back.
 
 `fonts.rs` owns a font database on a worker thread: it lists families for
 the Font menu (in submenus titled like a dictionary's guide words) and
@@ -23354,13 +23674,29 @@ line, before its last, says how long each part took. What is kept:
   programs for x86_64 and aarch64 Linux. If a nested Cargo command fails
   or leaves a missing or empty executable, the build stops with the
   package, target and Cargo's diagnostics (`tools/carried.rs`).
+  Each nested Cargo compiles its C with Zig into caches of its own, one
+  pair for each program and machine, in `olo/zig/ID` under the cache
+  root: `$XDG_CACHE_HOME` when it is absolute, else `~/.cache`. ID is a
+  hash of the checkout and its target folder, so each worktree has its
+  own. In Zig's shared `~/.cache/zig`, a script examined files that
+  another script's Zig, or another worktree's build, had changed, and
+  Jato didn't store the build: Armada's scripts ran again on each build.
+  Kept under the target folder, the caches still kept Jato from storing
+  it, so the cache root is taken to be outside the checkout and the
+  target folder. Make `olo/zig` under the cache root once, before its
+  first build (`mkdir -p ~/.cache/olo/zig` where `XDG_CACHE_HOME` is
+  unset). Jato checks the entries of each folder a build script made,
+  so where one worktree's script made it, each other worktree's first
+  build there keeps the first worktree's build from being put back
+  whole once.
   Pre-push runs `tools/dev/carried-build-check` when the push changes one
   of the four build scripts, `tools/carried.rs` or the check itself. It
   tries all three failures and removes the two generated files to check
-  that Cargo replaces them. Without Zig, Rex builds its Rust-only helper
-  and the other three omit their host programs. For a local check, set
-  `OLO_REX_LINK_SKIP`, `OLO_DISKBACKUP_HOST_SKIP`, `OLO_POOL_HOST_SKIP`
-  and `OLO_ARMADAD_SKIP` to skip the host builds.
+  that Cargo replaces them, and checks that each script gives its nested
+  Cargo Zig caches of its own. Without Zig, Rex builds its Rust-only
+  helper and the other three omit their host programs. For a local
+  check, set `OLO_REX_LINK_SKIP`, `OLO_DISKBACKUP_HOST_SKIP`,
+  `OLO_POOL_HOST_SKIP` and `OLO_ARMADAD_SKIP` to skip the host builds.
 - **The limits** (request 84): olo-crash's own, which the script writes
   as numbers, each named by its constant (`crates/release`'s test
   `the_release_machines_limits_are_olo_crashs` fails where they differ):
@@ -27573,6 +27909,9 @@ A program without windows (a helper app_server starts) uses
 `Notifier::with_events(app, entry, |e: NoteEvent| …)` instead; the
 callback runs on the listener thread. Tracker's "Finished copying…" (jobs
 of 10 s or more; `OLO_TRACKER_NOTIFY_AFTER_MS` in debug builds) uses it.
+A test of code that notifies gives it `Notifier::unconnected()`, which
+shows nothing and connects to no bus, so the test never reaches the
+account's session.
 A program about to end says `notes.sync(within)` first: it returns once
 what was asked before it has been sent (its last note would otherwise
 go unsent with it), and whether all of it was since it last asked
@@ -28234,10 +28573,14 @@ or fitted whole), kept, and the windows drawn again as each comes.
   file and reads it again as it changes (Preferences ▸ Notifications and
   Deskbar write it). While quiet nothing pops up or sounds but errors.
   It is quiet too while the screen is shared (`while_sharing`, on unless
-  turned off: "While sharing the screen" in Preferences' Do Not Disturb
-  box), from olo-portal's `SharingState`, the file watched: then errors
-  wait in the history as well, and the banners on screen when the share
-  starts go into it as if they had timed out.
+  turned off: "While sharing or recording the screen" in Preferences'
+  Do Not Disturb box), from olo-portal's `SharingState`, the file
+  watched: then errors wait in the history as well, and the banners on
+  screen when the share starts go into it as if they had timed out.
+  Anything shown live on an AirPlay receiver (`olo-airplay show`, a
+  live play in `olo_protocol::airplay::all`, its folder watched) counts
+  as a share too, as a display shown on a room's TV has the banners in
+  it; a film played there doesn't.
   It publishes `NotificationState` (`unread`, `quiet`, and `apps`: each
   app with notes unread and in sight, by desktop entry and name, a
   website's as its browser's, with its newest's `(time, id)`) to
@@ -28577,9 +28920,9 @@ put it away.
     that tab alone. Whatever the app asks first, it still asks (Terminal's
     "still running", StyledEdit's "Save changes").
   - Another program's Close closes the window (`Request::Close`). Its
-    Quit closes each of its windows, as Deskbar's Close All does. Both
-    show the profile's keys for every app's Close and Quit
-    (`app_keys::app_key`: ⌘W and ⌘Q on a Mac, Ctrl+W and Ctrl+Q on
+    Quit closes each of its windows, as Deskbar's Close All does for a
+    program that doesn't bind `olo-close-group-v1`. Both show the
+    profile's keys for every app's Close and Quit (`app_keys::app_key`: ⌘W and ⌘Q on a Mac, Ctrl+W and Ctrl+Q on
     Windows, Alt+W and Alt+Q on BeOS).
   - A window in a group has Hide ▸ and Close ▸ where Hide and Close
     are (Ben, 2026-11-16: "we need a Close All option when right
@@ -31495,7 +31838,19 @@ cancelled says why). Tracker shows a `NAME.crdownload` as `NAME`, of the
 kind it will be, with a bar under its icon (icon views, the column
 preview) and "3.1 of 10 MB" / "Downloading, 31%" in its Size and Kind
 (`Entry::downloading`, `label`, `size_text`, `kind_text`); Chrome renames
-it when done, and the bar goes. In olo-slack's Chrome, Chrome's own
+it when done, and the bar goes. The mark moves with the rename, so when
+Chrome says a download finished the host takes it off the file on a
+thread of its own (`Downloads::unmark`,
+`olo_kit::files::clear_expected_size`). `set_expected_size` says which
+file it marked (`files::Marked`, its device and inode), and the mark
+comes off only that file: never through a link at the download's name,
+nor off another file put there. Chrome can say a download finished after
+a list of those under way without it, so a mark is kept until two lists
+in a row leave it out; then the download is let go and its file unmarked
+as when Chrome says so (one taken off Chrome's own list first, which
+Chrome never says finished). The extension stops its half-second lists
+only after the second empty one in a row (`tellDownloads`), so the last
+download is let go too. In olo-slack's Chrome, Chrome's own
 download UI is off (`chrome.downloads.setUiOptions`, the `downloads.ui`
 permission, set as its host says it's Slack's, at each start): Slack's
 window is an app's, without Chrome's toolbar, and Chrome's bubble,
@@ -35945,11 +36300,18 @@ command's output (`<concealed by 1Password>`, `text::Masker`) unless
 `document get` with `-o` write a file in mode 0600, or in the mode
 `--file-mode` gives (octal, at most 0777; without `-o` it is ignored, as
 in 1Password's op). Before Passwords is asked, op checks the mode and the
-path. A file there is replaced only with `--force` or the person's yes
-on a terminal (Enter, `y` or `yes`; `n`, `no` or the end of input
-refuse, and another word asks again). `document get` without `--force`
-replaces only an empty file. `-o` or `-i` with no file name is refused.
-Then op
+path. It refuses a folder there ("… is a folder"), and a socket or a
+link to one ("… is a socket"), with or without `--force`. A link to a
+folder is replaced like any link, but `link/` is the folder. A name
+ending in `/` or `/.` is refused whether a folder is there or not. It
+refuses a path it may not write: a file's folder must exist and take
+new files, and a device or pipe must take writes (`faccessat` by op's
+effective ids, so a read-only mount says no too). These checks come
+before any question on a terminal. A file there is replaced only with
+`--force` or the person's yes on a terminal (Enter, `y` or `yes`; `n`,
+`no` or the end of input refuse, and another word asks again).
+`document get` without `--force` replaces only an empty file. `-o` or
+`-i` with no file name is refused. Then op
 writes a draft beside the file (`.op-PID-N`), sets its mode exactly
 before any value goes in, and moves it into place. So a wider file that
 was there loses its permissions, the umask takes no bits away, and a
@@ -35963,10 +36325,28 @@ keeps and names anything else. So a write made through the path before
 that check is kept, but op can't see a program that already holds the
 file open and writes to it after the check. `/dev/stdout` is
 op's own output, with no path printed after it. Another device or pipe
-is written directly, once op has checked that the handle it opened is
-still the one it found, so a file put in its place is left alone.
-Errors look like op's
-(`[ERROR] date time message`, exit 1).
+(`/dev/null`, a FIFO) is written directly, with or without `--force`,
+since nothing there is replaced, once op has checked that the handle it
+opened is still the one it found, so a file put in its place is left
+alone. Every error writing the output names its path. Errors look like
+op's (`[ERROR] date time message`, exit 1).
+Every answer op prints, whether a value, JSON, an item or a document,
+goes through `put`, which writes the whole answer and flushes it. So a
+short answer with no newline (`read -n`, a one-line `inject`) fails
+where a long one would. A table is written a row at a time once its
+widths are known, through a buffer over the locked stdout, and is
+checked the same way. A full disk gives `[ERROR] … /dev/stdout: No
+space left on device` and exit 1, with no crash report; `-o /dev/fd/1`
+is named as given. When the reader has gone, op ends with 141,
+SIGPIPE's status, and says nothing, as a program whose output was cut
+off does (`Fail::Closed`, returned to `main` so what op holds is
+dropped). `op run`'s masking pump stops at its first failed write and
+closes its end of the command's pipe, so the command meets a closed
+output as it would writing there itself. When the command succeeded,
+or died of the SIGPIPE that closing caused, op ends as its own write
+did: a quiet 141 when the reader has gone, `[ERROR]` and 1 on a full
+disk. A command that failed on its own keeps its status, and a full
+disk is still reported.
 
 *References and variables, as 1Password's pages give them*
 (`apps/op/src/text.rs`). A template's references are `{{ op://… }}`
@@ -35992,13 +36372,24 @@ asked. So does one whose name two variables have in different cases. An
 - variables come from the environment and earlier lines, and an unset
   one stays as written;
 - a `\` stands for the `$ " ' \ #` or backtick after it;
-- in single quotes, neither variables nor `\` are read.
+- in single quotes, neither variables nor `\` are read;
+- a value with no quotes loses the spaces written at its ends (a CRLF
+  file's `\r` too), but not those a variable puts in (`B=$A`);
+- `export` may be followed by spaces or tabs.
 
 Each value is then read as a template, except a value that can be one
-whole reference: `op://`, three or four parts and an optional query,
-any of them with variables, so names with spaces work. Every reference
-is read before Passwords is asked, and a value from Passwords is never
-read again for references or variables.
+whole reference: `op://`, three or four parts of any characters but
+`/`, `?`, `{{` and control characters, and an optional query, any of
+them with variables. Such a value goes to Passwords whole, as a variable
+of the environment does. A name with spaces resolves. Passwords refuses
+a part with `@`, `:`, `+`, brackets or other characters and asks for
+that part's ID: the vault's, the item's, the section's or the field's.
+(Read as a template, `op://dev/app/user+tag` was cut at the `+` and gave
+the field `user` with `+tag` after it.) Text after a reference follows
+a block: `{{ op://dev/app/user }}:443`, where `op://dev/app/user:443`
+asks for the field `user:443`. Every reference is read before Passwords
+is asked, and a value from Passwords is never read again for references
+or variables.
 
 Three things 1Password's pages describe are not done yet, and are in
 docs/TODO.md:
@@ -37423,6 +37814,39 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     write behind, the operation ID and the complete set must match.
     A missing file, link, wrong owner or unsafe mode blocks the swap.
     A downgrade holds this program because it carries `native`.
+  - Antigravity 1.6 reads its sign-in from
+    `.gemini/antigravity-cli/antigravity-oauth-token-unified` while
+    `.gemini/antigravity-unified-session` exists, and from
+    `antigravity-oauth-token` while it does not. A native record says
+    which with `unified: true`. A record without that field, as an
+    older build saved it, holds the older file. Add Account makes
+    `.gemini` and `.gemini/antigravity-cli` 0700 before agy starts,
+    since agy makes them 0755, and saves the file the marker selects.
+    agy only checks that the marker exists. The pool accepts one only
+    as an account-owned regular file with one link, no special bits,
+    no write bits for group or others and at most 4 KiB, opened
+    without following a link. A run's folder holds the record's file
+    and, for the unified file, an empty 0600 marker. A check pins the
+    run folder's marker and both files when it starts. When its agy
+    saves the sign-in in the other file, the check's final save writes
+    that file, syncs, moves the marker, syncs, then removes the old
+    file. Each step goes on only from what the step before it left, so
+    a crash between them leaves a folder the next final save
+    completes. The marker and both files are read again just before
+    the old file goes: a file changed during the syncs stays, and a
+    marker that no longer selects the new file holds with the old
+    file and the receipt untouched. Anything else holds. Where a
+    file differs, or can't be read, the copy beside it (`.before-check`)
+    lets the save go on once it is put in place: the original, or
+    during a move the renewal, also where a file came where none was.
+    A marker that agy in the folder moved, or a file where none was
+    while the check keeps its slot, holds with nothing touched. A
+    switch's verification pins the outgoing folder's marker and both
+    files in the slot it verified, and retiring it removes only those,
+    the marker last. Anything changed since holds the switch.
+    The Token Manager does not serve Antigravity. Its import, browser
+    sign-in and capture code still use the older filename, and need
+    the same rule if it ever does.
   - A private quota check sends `check` with the same `run` fields
     and peer checks as `manage`. Only `check` can borrow a standby.
     It takes the same program lock, excludes sign-in and leaves the
@@ -37433,24 +37857,34 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     and revision, in that order. The `.before` receipt in the check
     folder holds the previous revision and file hashes. Recovery accepts
     either the original bytes or the completed write for each file.
-    An independent edit blocks release. The host leaves the edit alone
-    and moves the private original beside it with `.before-check`
-    appended to its name. It never replaces another file at that name.
-    Activity, `oa status` and Agent Details identify the account and both
-    filenames. Move the original back into place and retry. The pool
-    checks the bytes before updating the folder with any renewal.
+    An independent edit, or a file it can no longer read (a link,
+    another owner, a mode open to others), blocks release. The host
+    leaves that file alone and moves the private copy that lets the
+    check finish beside it, with `.before-check` appended to its name:
+    the original, or for an Antigravity move the renewal. It never
+    replaces another file at that name. Activity, `oa status` and Agent
+    Details identify the account and both filenames. Move that copy
+    into place and retry. The pool checks the bytes before updating the
+    folder with any renewal.
     After a disconnect, `recover` means finish the old check with `F`
     and request a clean folder before starting a program. When an
     ordinary launch or another account finds the check, the host returns
     `conflict` with `recover: true`, the generation and the opaque ID.
     This socket accepts only `F`. A file conflict on that final save adds
-    `repair` (`auth`, `profile` or `revision`) to the ID and generation.
-    An older daemon sees a conflict and leaves the marker. An older host
-    refuses `check` and cannot take over its marker with `manage`.
+    `repair` (`auth`, `profile` or `revision`, and `auth_unified` for
+    agy's unified file) to the ID and generation. The daemon shows it as
+    the hold `check_repair`, or `unified_repair` for agy's unified file.
+    An older daemon reads `auth_unified` as a plain conflict, and an
+    older app or `oa` reads `unified_repair` as an unknown hold, so
+    neither names the older file. An older daemon sees a conflict and
+    leaves the marker. An older host refuses `check` and cannot take
+    over its marker with `manage`.
   - The daemon watches the parent directory, including close-write
-    and rename. It asks for a full reread after lost events and on
-    exit. A personal terminal using that root gets to close on its
-    own. The worker waits on its process descriptor, checks for other
+    and rename. For Antigravity it watches `.gemini/antigravity-cli`
+    for both sign-in files and `.gemini` for the marker. It asks for a
+    full reread after lost events and on exit. A personal terminal
+    using that root gets to close on its own. The worker waits on its
+    process descriptor, checks for other
     writers again and requests the final save. A conflict gets one
     recheck and a transient final write error gets one retry. A busy
     lock keeps the files for Retry without spending that retry.
@@ -37491,11 +37925,46 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   - The ten minutes for sign-in run from the first connection. A
     reconnect cannot extend them. Daemon replacement waits until
     sign-in ends. A hard stop cancels it. While the program runs,
-    Return goes to its terminal and the dialog offers only Cancel.
-    Once it exits, Save Account becomes the default. Try Again opens
-    a clean terminal after an incomplete sign-in or retries the same
-    save after a storage error. Adding or replacing an account never
-    moves a running conversation to another account or resumes one.
+    Return and Esc go to its terminal and the dialog offers only
+    Cancel. Once it exits, Save Account becomes the default. agy in
+    line mode can save a token before its plan list, so Add Account
+    takes its sign-in only when it exits with 0. Another exit, or a
+    sign-in that ends before the program does, shows “No account
+    added” above what the program printed, or as a card when it
+    printed nothing. Try Again then opens a clean terminal; it also
+    retries the same save after a storage error. Before the daemon
+    tells the app, it waits for the pool to let go of the staged
+    sign-in, until the deadline and for 20 s at most, so Try Again
+    normally starts at once. When the pool takes longer, or while a
+    daemon replacement waits to start, Try Again can still be refused,
+    and pressing it again later starts the sign-in. A daemon
+    replacement waits until the app has been told. Cancel closes the
+    dialog in every state, first telling the daemon to discard a
+    sign-in still open, ahead of any typing still queued. A dialog
+    that lost its connection closes without reaching the daemon. The
+    daemon then ends the sign-in's terminal at its deadline, and a
+    save the pool has a receipt for stays for a retry. Esc does the
+    same as Cancel wherever the terminal doesn't have the keyboard.
+    The dialog offers an Edit menu with the main window's keys: Copy
+    (⌘C, on with a selection), Paste (⌘V) and Select All (⌘A), which
+    act on the terminal's text. ⌘C with nothing selected goes to the
+    program as its interrupt. Paste follows the terminal's right-click
+    menu (`TerminalView::paste_enabled`), so it is off once the
+    program has ended. Over a card, all three are off and their keys
+    send the daemon nothing. Once the program has ended (“Sign-in
+    ended”, or “No account added” over what it printed), the terminal
+    is read only (`TerminalView::set_reads_only`): a click or a drag
+    selects, and its right-click menu opens, but it never takes the
+    keyboard, so Esc and Return stay the dialog's. Cancel and a hard
+    stop end the program, and the pool hears the
+    sign-in end only once the program has been reaped. After a hard
+    stop the daemon asks the pool to save nothing more. Cancel or a
+    hard stop while agy's help is asked ends the help, and agy's
+    sign-in never starts. The sign-in ends once the help has been
+    reaped, for which the daemon waits 20 s at most. What the app
+    sends meanwhile (keys, resizes and the rest, up to 16 messages)
+    waits for agy. Adding or replacing an account never moves a
+    running conversation to another account or resumes one.
     Choose “Add Account…” in Providers to open the sign-in terminal.
   - On pool socket v3, `account_pool` revision 1 also accepts a
     private `login` request from the verified daemon. It names the
@@ -45649,7 +46118,37 @@ from the Helm's summary. Each says how many of its agents run and
 what needs the person. A host with nothing listed has one row, No
 Project, which goes to that host. The field is a kit `MenuField` that
 opens below itself. Switch Project… opens the same menu through the
-field's `Opener` and brings a hidden sidebar back first. In a sidebar
+field's `Opener` and brings a hidden sidebar back first, in both the
+Helm and a project (`ArmadaApp::command` handles it before either
+view's own commands, and both Go menus list it). While a page asks a
+question (`navigation_blocked`), the field is disabled, Switch Project…
+opens nothing, Go dims the items that leave the project, and those
+commands do nothing: a choice from an already open location menu
+(`go_to`), another host from Choose Host, someone in another project
+from Who's Here (`question_open`), and the Helm. The host shown and
+someone in this project stay lit. Leaving the project clears its
+question (`set_active_tree`), so those actions used to discard the
+question unanswered. Three rules hold while the window asks
+(`question_open`, a Full Permissions or Unlock alert about the agent
+shown included). A page the person chooses comes forward through
+`Msg::SelectTab`, whether by its row, a number, Show Lead, the update
+notice's View Screens or Update, or a terminal asked for. The page
+left puts its question away as its Cancel does: nothing is sent and
+nothing is said. A terminal asked for, or a lead asked for by Launch
+in Launch Lead Agent, puts the page's question away at once (Make It
+the Lead's too), and the page stays until the answer comes. An alert
+stays open, and the answer is then held. Nothing takes the window out
+of its project: what would is dimmed or does nothing, the foot of a
+location menu opened before the question came included. What the host
+answers later never moves the window. A terminal or a lead that comes
+is added to the tree of the project shown, and a project made is
+listed and said. The page, its question, the agent or file manager
+chosen and the keyboard stay where they are. A choice is the person's
+latest wish, and an answer from the host is the answer to an earlier
+one. With no question open, a terminal that comes is brought forward
+as Show Agent brings it, and a project made through `Msg::SelectTab`,
+so the page left runs its leave action (Agent Screens lets go of a
+screen under control) and the new page has the keyboard. In a sidebar
 too narrow for "website on harbor" the field says the project alone.
 In a project its amber count is what the other projects listed need,
 on every host: from the Helm's summary where a host has one, else from
@@ -45681,24 +46180,46 @@ light stands where a page's icon does and its name where a page's
 name does, and a row with agents under it has its latch there with
 the light and the name a step further in.
 - *One selection* (`banded_side_key`). A row of the tree has the band
-  while the Agent page shows its agent or file manager, or Agent
-  Screens shows its screen. On every other page the page's row has it
-  and no row of the tree is selected. The agent last shown is kept
-  (`selected_agent`), and its place brings it back.
+  while the Agent page shows its agent or file manager, and while
+  Agent Screens shows a screen that was opened directly (from its row
+  in the tree, Take Control, or a double press or Return in the page's
+  list, regular or compact, `ScreensMsg::Opened`; `screen_opened`).
+  Only the one row picked opens: Return with none or several picked
+  opens nothing, as Open Screen is dimmed then, and neither does a
+  double press whose row news moved before it was let go. On every
+  other page the page's row has it and no row of the tree is selected.
+  Agent Screens' own row has it when the page itself was chosen (its
+  row, its number, the arrow keys), whatever screen the page still
+  shows. The agent or file manager last shown is kept
+  (`selected_agent`, `selected_files`), and its
+  place brings it back.
 - *One list to the keyboard.* ↓ on the last page goes to the first
   row of the tree and ↑ on that row goes back (`Msg::PastPages`,
   `Msg::PastAgents`). Each row the arrows come to is shown, and the
-  keyboard stays in the list. Tab stops once, at the one with the
-  selection. Home and End stay in the list the keyboard is in, and
-  typing a name finds an agent only (the pages have their numbers). A
-  press on a row gives the keyboard to what it shows
-  (`Msg::SidePagePressed`, `Msg::AgentRowChosen`): the first press on
-  an agent behind a file manager gave it to the file manager, which
-  the press then put away, and the next command key did nothing.
+  keyboard stays in the list. Pressing ↓ onto the first agent scrolls
+  its row into view (`reveal_side_selection`). The arrow keys step
+  through every page the same way: arriving on Agent Screens selects
+  its row, so the next ↓ moves on to the first agent. Tab stops once,
+  at the one with the selection. Home and End stay in the list the
+  keyboard is in, and typing a name finds an agent only (the pages
+  have their numbers). A press on a row gives the keyboard to what it
+  shows (`Msg::SidePagePressed`, `Msg::AgentRowChosen`): the first
+  press on an agent behind a file manager gave it to the file manager,
+  which the press then put away, and the next command key did nothing.
+  When the sidebar and page share the window one at a time, pressing
+  the already chosen page's row switches back to that page. Choosing
+  a sidebar row records the previous place for Back, including the
+  agents' filter (`ArmadaApp::message` notes the place for
+  `Msg::SidePage`, `Msg::PastPages(true)` and `Msg::PastAgents(false)`),
+  matching the number shortcuts. Back returns the sidebar's keyboard
+  to the list that holds the selection (`restore_visit`): a screen
+  opened from its row comes back as Agent Screens, whose own row is
+  selected, so the pages take the keyboard and ↑ goes to Providers.
 - *The numbers follow the list.* 1 to 7 are the pages from the top
-  and 8 is the agent last shown (`shortcuts::SECTIONS`). Focus Agent
-  Tree from another page shows that agent first, so the keyboard
-  lands on a row that is lit.
+  and 8 is the agents' list: it shows what that list showed last, an
+  agent or a file manager (`shortcuts::SECTIONS`). Focus Agent Tree
+  from another page restores that same view first, so the keyboard
+  lands on a row that is selected and in view.
 - *The foot* has New ▾ and the agents' filter on one row. A row over
   it, Waiting on you with its count, shows only while the filter hides
   an agent that waits for the person, and finds them.
@@ -45846,7 +46367,29 @@ fits. Losing access ends that watch instead.
   (`oa project rename`, `oa project folder`; Rename Project…, Project
   Folder…): its id never changes, and agents already running stay where
   they are. A person or the project's named lead can rename or move it.
-  Only a person can create one or choose a different lead.
+  A lead that is a fork cannot. Only a person can create one or choose a
+  different lead.
+- **A project's accent colour** (`TreeManifest.accent`,
+  `TreeSummary.accent`: teal, purple or pink, the names in
+  `project::ACCENTS`) can be set by a person when creating a project
+  (`oa project create … --accent COLOUR`) or later by a person or the
+  project's named lead (`ProjectEdit.accent`, `oa project accent TREE
+  COLOUR|none`), with the check a rename has: a lead that is a fork
+  cannot. A name is taken in any case and kept in lower case
+  (`project::accent_after`). `none` clears the colour. A colour given
+  again as it was is written nowhere and told to no app (`update_tree`
+  writes only what changed). A request or a
+  manifest that names no colour keeps it, so an older app's rename and
+  a manifest exported before the colour was set leave it as it is. A
+  name not in the list refuses the whole request, with any rename or
+  folder asked with it (`invalid_accent`). A project with no colour is
+  written and sent with no `accent` key, as an older host wrote it.
+  `DaemonStatus.project_accents` says the daemon keeps colours. An older
+  daemon ignores a colour in a request and answers as if it had kept it,
+  so `oa` reads the status first and sends a colour (`oa project
+  accent`, `--accent`, a manifest that names one) only to a host that
+  keeps it. An older daemon started on a newer daemon's store drops the
+  colour the next time it renames the project.
 - **Nothing outside a project.** A person's agent or terminal
   (`AgentUpsert`, `SessionImport`) for a project that isn't there is
   refused, `no_project`, saying how to make one (Olo on a computer with
@@ -47244,9 +47787,10 @@ and what each person did (People, ARMADA-HOST-7 part 2: below).
   person does to a project itself, of no agent
   (`person_acted_on_project`, by `project:TREE`, which no handle can
   be; pressed, it goes nowhere): made (`ProjectCreate`, or `TreeCreate`
-  from a manifest, made or changed), renamed and given another folder
-  (`ProjectEdit`, an item for each that changed: a name or folder given
-  again as it was is none). Only a person's request makes one: never an agent's on its
+  from a manifest, made or changed), renamed, given another folder, and
+  given or cleared an accent colour (`ProjectEdit`, an item for each
+  that changed: a name, folder or colour given again as it was is none).
+  Only a person's request makes one: never an agent's on its
   own socket, whatever handle its envelope names (`handle` drops an
   agent's user), and never the daemon's own acts (Auto Approve's
   answer, Keep It Going's nudge, a restart it schedules: `start_held`
@@ -49207,13 +49751,14 @@ tests' asserts: heard-left-test, in the release's third try.)
 ### Applying a project manifest as its lead
 
 The project's named lead can rename it, change its folder and apply its
-manifest with `oa tree create FILE`. Use `oa tree export TREE --toml` to
-start from the saved entries. The lead can edit every agent in that
-project, including itself. It can change the model, effort, flags, tags,
-Keep It Going and Auto Approve. It cannot grant a tool it lacks.
-A fork or another agent cannot apply the manifest. Ask a person to create
-a project, choose another lead, choose or import a conversation, turn on
-account connectors, change a sandbox or answer Yes to a reserved prompt.
+manifest with `oa tree create FILE`. A lead that is a fork cannot. Use
+`oa tree export TREE --toml` to start from the saved entries. The lead
+can edit every agent in that project, including itself. It can change
+the model, effort, flags, tags, Keep It Going and Auto Approve. It
+cannot grant a tool it lacks. A fork or another agent cannot apply the
+manifest. Ask a person to create a project, choose another lead, choose
+or import a conversation, turn on account connectors, change a sandbox
+or answer Yes to a reserved prompt.
 
 `oa agent add TREE HANDLE` replaces an existing entry and keeps its
 conversation. Repeat the options you want to keep. Without them the CLI
@@ -51615,7 +52160,8 @@ in it is a fixture, a demo or a painted stand-in):
   Command on Mac, Ctrl+Shift on Windows and Alt on BeOS. Hold that
   modifier and press 9 to switch between Project and Helm. In Project,
   1 through 8 follow the sidebar from its top, even in Files: 1 to 7 are
-  its pages and 8 is the agent last shown. In Helm, 1 through 5
+  its pages and 8 shows what the agents' list showed last, an agent or
+  a file manager. In Helm, 1 through 5
   show Overview, Needs You, Job History, Table and Tiles. In Files,
   Alt+Command+G (Ctrl+Alt+G on Windows) then 1 through 4 changes
   folder views. Remapping Icon View leaves Section 1 alone.
@@ -52113,10 +52659,20 @@ in it is a fixture, a demo or a painted stand-in):
   keys walking the tree leave it in the tree (the terminal takes it
   only where nothing has it: `TerminalView::take_keyboard_if_none`).
   Another tab gives it to its own list (the Board's in List view, the
-  Vault's items, the Screens list; Pins and Providers have none). A
+  Vault's items, the Screens list; Pins and Providers have none). Back
+  gives it to what had it when the page was left: the sidebar's rows
+  (`Focus::Agents`, the pages' as well as the tree's, as `here` reads
+  `pages_keys`), the page's list or its terminal; with the pages folded
+  into their menu since, the page's own. (Left from the pages, Back gave
+  the page's list the keyboard, and the next arrow moved in the list.) A
   sheet or a confirmation that closes gives it back to the tab's
-  (`keyboard_after`), and the window's first connection, or one the
-  person asked for (a host chosen, Retry), gives it to the terminal; a
+  (`keyboard_after`). Activity's Remove Files question gives it back to
+  Activity's list when it is answered, and when it is cancelled the
+  rows stay chosen. A question put away because another page was
+  chosen leaves the keyboard where the choosing put it, so the arrow
+  keys walking the sidebar's pages go on down them. The window's first
+  connection, or one the person asked for (a host chosen, Retry),
+  gives it to the terminal; a
   connection made again by itself after a drop leaves it where it is (a
   person walking the tree had the next arrow sent to the agent), a push
   from the daemon never moves it, and nothing takes it from a field

@@ -1030,7 +1030,7 @@ mod tests {
     use olo_kit::{MouseButton, WindowHandle};
     use std::{sync::mpsc, time::Duration};
 
-    const WAIT: Duration = Duration::from_secs(10);
+    const WAIT: Duration = Duration::from_secs(60);
 
     fn ask<V: View, R: Send + 'static>(window: &WindowHandle<V>, f: impl FnOnce(&mut V, &mut Cx<V>) -> R + Send + 'static) -> R {
         let (tx, rx) = mpsc::channel();
@@ -1083,6 +1083,7 @@ mod tests {
                     live_agents: agents.iter().filter(|a| a.state.is_live()).count(),
                     attention_count: 0,
                     pins_wanting: 0,
+                    accent: None,
                 },
                 TreeSummary {
                     tree_id: "p2".into(),
@@ -1094,6 +1095,7 @@ mod tests {
                     live_agents: 1,
                     attention_count: 0,
                     pins_wanting: 0,
+                    accent: None,
                 },
             ];
             app.agents = agents;

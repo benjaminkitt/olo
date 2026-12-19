@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="olo_close_group_v1">
+  <copyright>
+    Copyright (c) 2026 the authors of Olo. MIT License (the LICENSE file
+    at the root of Olo's repository).
+  </copyright>
+
+  <description summary="closing several windows as one act">
+    Olo's own protocol. Deskbar's two Close All commands (on an
+    application's row, and on a workspace) close several windows in one
+    act. A client that binds this global gets its own windows of such an
+    act as one request, so it can ask the person about them in one
+    question and keep every one of them open when the person cancels. A
+    client that doesn't bind it gets xdg_toplevel.close for each of its
+    windows, as it would if each had been closed by itself.
+
+    A close of one window (its close box, its Close) is always
+    xdg_toplevel.close. app_server never puts separate closes together,
+    however near in time they come.
+
+    The global is offered only on app_server's direct socket, to Olo's
+    own programs.
+  </description>
+
+  <interface name="olo_close_group_manager_v1" version="1">
+    <description summary="hears a close of several windows">
+      Binding it tells app_server that the client takes a close of
+      several of its windows as one request. Each request comes on one
+      manager of the client, the first it bound and still holds: a window
+      event for each window, in the order the act named them, then close.
+      Nothing else on this manager comes between them.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        From then on each of the client's windows is closed with
+        xdg_toplevel.close, unless the client holds another manager.
+      </description>
+    </request>
+
+    <event name="window">
+      <description summary="one window of the next close">
+        The surface of one of the client's toplevel windows (an
+        xdg_toplevel's) that the next close event asks to close.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </event>
+
+    <event name="close">
+      <description summary="close these windows as one act">
+        Asks to close every window sent with a window event since the
+        last close event. The client may ask the person once about all of
+        them, and may keep all of them open. A surface the client has
+        already destroyed is left out.
+      </description>
+    </event>
+  </interface>
+</protocol>

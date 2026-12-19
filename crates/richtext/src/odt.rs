@@ -341,24 +341,7 @@ fn paragraph(body: &mut String, p: &Paragraph, auto: &mut Auto) {
     body.push('>');
     // A picture: as a character, the paragraph's alignment placing it.
     if let Some(pic) = &p.picture {
-        if let Some((ext, mime)) = pic.kind() {
-            let n = auto.pictures.len() + 1;
-            let path = format!("Pictures/{n}.{ext}");
-            let _ = write!(
-                body,
-                "<draw:frame draw:name=\"Picture {n}\" text:anchor-type=\"as-char\" svg:width=\"{:.2}pt\" svg:height=\"{:.2}pt\" draw:z-index=\"0\">\
-                 <draw:image xlink:href=\"{path}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>",
-                pic.width.max(1.0),
-                pic.height.max(1.0)
-            );
-            if !pic.alt.is_empty() {
-                let _ = write!(body, "<svg:desc>{}</svg:desc>", esc(&pic.alt));
-            }
-            body.push_str("</draw:frame>");
-            auto.pictures.push((path, mime, pic.data.clone()));
-        }
-        let _ = write!(body, "</{tag}>");
-        return;
+        frame(body, pic, auto);
     }
     let mut i = 0;
     while i < p.spans.len() {
@@ -374,14 +357,20 @@ fn paragraph(body: &mut String, p: &Paragraph, auto: &mut Auto) {
                 auto.fonts.push(f.to_owned());
             }
             let props = text_props(s);
-            if props.is_empty() {
-                body.push_str(&text(&s.text));
-            } else {
+            let styled = !props.is_empty();
+            if styled {
                 let n = auto.text.iter().position(|x| *x == props).unwrap_or_else(|| {
                     auto.text.push(props);
                     auto.text.len() - 1
                 });
-                let _ = write!(body, "<text:span text:style-name=\"T{}\">{}</text:span>", n + 1, text(&s.text));
+                let _ = write!(body, "<text:span text:style-name=\"T{}\">", n + 1);
+            }
+            match &s.picture {
+                Some(pic) => frame(body, pic, auto),
+                None => body.push_str(&text(&s.text)),
+            }
+            if styled {
+                body.push_str("</text:span>");
             }
             i += 1;
         }
@@ -390,6 +379,25 @@ fn paragraph(body: &mut String, p: &Paragraph, auto: &mut Auto) {
         }
     }
     let _ = write!(body, "</{tag}>");
+}
+
+/// A picture as a character in its line, its file in `Pictures`.
+fn frame(body: &mut String, pic: &Picture, auto: &mut Auto) {
+    let Some((ext, mime)) = pic.kind() else { return };
+    let n = auto.pictures.len() + 1;
+    let path = format!("Pictures/{n}.{ext}");
+    let _ = write!(
+        body,
+        "<draw:frame draw:name=\"Picture {n}\" text:anchor-type=\"as-char\" svg:width=\"{:.2}pt\" svg:height=\"{:.2}pt\" draw:z-index=\"0\">\
+         <draw:image xlink:href=\"{path}\" xlink:type=\"simple\" xlink:show=\"embed\" xlink:actuate=\"onLoad\"/>",
+        pic.width.max(1.0),
+        pic.height.max(1.0)
+    );
+    if !pic.alt.is_empty() {
+        let _ = write!(body, "<svg:desc>{}</svg:desc>", esc(&pic.alt));
+    }
+    body.push_str("</draw:frame>");
+    auto.pictures.push((path, mime, pic.data.clone()));
 }
 
 /// A table, ruled, across the page; its header row repeated on each.
@@ -656,12 +664,9 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     // The table being read (one in a cell comes in as its paragraphs).
     let mut table_depth = 0;
     let mut table = Table::default();
-    // The picture being read (its description being, too), and the
-    // paragraph's so far with how many of its spans came before each (a
-    // paragraph of their own each).
+    // The picture being read (its description being, too).
     let mut frame: Option<Picture> = None;
     let mut in_desc = false;
-    let mut pictures: Vec<(usize, Picture)> = Vec::new();
     let span_for = |name: &str, base: &Span| {
         let mut s = base.clone();
         if let Some(v) = find(&styles, name, &|p| p.bold) {
@@ -786,37 +791,30 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
                     lists.pop();
                 }
                 "desc" | "title" => in_desc = false,
+                // A picture: in the text where it is, in the formatting
+                // that holds there; outside any paragraph (anchored to
+                // the page, say), a paragraph of its own there.
                 "frame" => {
                     if let Some(pic) = frame.take().filter(|p| !p.data.is_empty()) {
-                        pictures.push((para.as_ref().map_or(0, |p| p.spans.len()), pic));
+                        match para.as_mut() {
+                            Some(p) => p.spans.push(Span { picture: Some(pic), ..spans.last().cloned().unwrap_or_default() }),
+                            None => {
+                                let p = Paragraph { picture: Some(pic), ..Paragraph::default() };
+                                match table.rows.last_mut().and_then(|r| r.last_mut()) {
+                                    Some(cell) if table_depth > 0 => cell.push(p),
+                                    _ => doc.paragraphs.push(p),
+                                }
+                            }
+                        }
                     }
                 }
                 "p" | "h" => {
                     if let Some(p) = para.take() {
-                        // Its pictures, each a paragraph between its text's.
-                        let mut paragraphs = Vec::new();
-                        let mut rest = p.spans.clone().into_iter();
-                        let mut taken = 0;
-                        for (at, pic) in pictures.drain(..) {
-                            let before: Vec<Span> = rest.by_ref().take(at - taken).collect();
-                            taken = at;
-                            if before.iter().any(|s| !s.text.trim().is_empty()) {
-                                paragraphs.push(Paragraph { spans: before, ..p.clone() });
-                            }
-                            paragraphs.push(Paragraph { picture: Some(pic), align: p.align, ..Paragraph::default() });
-                        }
-                        let rest: Vec<Span> = rest.collect();
-                        if paragraphs.is_empty() || rest.iter().any(|s| !s.text.trim().is_empty()) {
-                            paragraphs.push(Paragraph { spans: rest, ..p });
-                        }
-                        for p in paragraphs {
-                            match table.rows.last_mut().and_then(|r| r.last_mut()) {
-                                Some(cell) if table_depth > 0 => cell.push(p),
-                                _ => doc.paragraphs.push(p),
-                            }
+                        match table.rows.last_mut().and_then(|r| r.last_mut()) {
+                            Some(cell) if table_depth > 0 => cell.push(p),
+                            _ => doc.paragraphs.push(p),
                         }
                     }
-                    pictures.clear();
                     spans.clear();
                 }
                 "span" => {
@@ -863,6 +861,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     // The page's header and footer: its (first) master page's.
     for (k, (text, style)) in master_text(&styles_xml).into_iter().enumerate() {
         let Some(text) = text else { continue };
+        doc.page_set = true;
         let parts = crate::parts(&text, find(&styles, &style, &|p| p.align).unwrap_or_default());
         if k == 0 {
             doc.header = parts;
@@ -880,12 +879,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
 fn master_text(xml: &str) -> [(Option<String>, String); 2] {
     let mut out: [(Option<String>, String); 2] = Default::default();
     let (mut in_master, mut done, mut which, mut field) = (false, false, None::<usize>, false);
+    // (A header or footer there, with a paragraph or without.)
+    let mut found = [false; 2];
     for e in events(xml) {
         match e {
             X::Start(n, a) => match n.as_str() {
                 "master-page" if !done => in_master = true,
-                "header" if in_master => which = Some(0),
-                "footer" if in_master => which = Some(1),
+                "header" if in_master => (which, found[0]) = (Some(0), true),
+                "footer" if in_master => (which, found[1]) = (Some(1), true),
                 "p" | "h" => {
                     if let Some(w) = which {
                         let (text, style) = &mut out[w];
@@ -924,6 +925,12 @@ fn master_text(xml: &str) -> [(Option<String>, String); 2] {
                 }
             }
             X::Text(_) => {}
+        }
+    }
+    // An empty one is one still: its pages print no number.
+    for (text, found) in out.iter_mut().map(|(text, _)| text).zip(found) {
+        if found && text.is_none() {
+            *text = Some(String::new());
         }
     }
     out

@@ -10,7 +10,8 @@
                                                --scale: the screens' scale, 2 by default;
                                                --owner: the session ends with process PID,
                                                its folder removed, however PID ends: a
-                                               tool's sessions don't outlive it, killed.
+                                               tool's sessions don't outlive it, killed
+                                               or failing (its folder may go first).
                                                Started by a tool of this repository
                                                (tools/…), it is that tool's without being
                                                told; `--owner none` (or TSESSION_OWNER=none)
@@ -64,8 +65,8 @@ Runs as the repo owner when invoked as root. Programs come from
 target/debug; TSESSION_PROFILE=release runs target/release's (measuring
 speed: tools/dev/bench).
 """
-import fcntl, glob, json, math, os, pwd, re, runpy, select, shlex, shutil, signal, socket, subprocess, sys, time
-from contextlib import ExitStack
+import fcntl, glob, json, math, os, pwd, re, runpy, select, shlex, shutil, signal, socket, stat, subprocess, sys, time
+from contextlib import ExitStack, contextmanager, suppress
 
 # Nothing a test session starts is the person's own session: a shell in
 # theirs carries OLO_REAL_SESSION, which would let a test Activity
@@ -227,10 +228,24 @@ def owner_of(args, parent=None):
     with it only if it got to its own stopping of them: one killed at a
     time limit, or one that crashed, left them drawing for days (three,
     one of two and a half days, 2026-11-20). One started from a shell,
-    by a person or an agent, is nobody's: it stays until stopped."""
-    named = next((args[i + 1] for i, a in enumerate(args[:-1]) if a == "--owner"), None) or os.environ.get("TSESSION_OWNER")
-    if named:
-        return None if named == "none" else named
+    by a person or an agent, is nobody's: it stays until stopped. An
+    owner named that is neither `none` nor a PID (1 to 2**31 - 1, what a
+    pidfd takes), and `--owner` with nothing after it, are refused, and
+    `start` asks first: nothing is started for an owner it can't watch."""
+    if args and args[-1] == "--owner":
+        sys.exit("tsession: --owner takes a PID, or none")
+    named = next((args[i + 1] for i, a in enumerate(args[:-1]) if a == "--owner"), None)
+    if named is None:
+        named = os.environ.get("TSESSION_OWNER") or None
+    if named is not None:
+        if named == "none":
+            return None
+        # (Leading zeros dropped and the length checked first: `int` refuses
+        # thousands of digits with an error of its own.)
+        digits = named.lstrip("0")
+        if not re.fullmatch(r"[0-9]+", named) or not digits or len(digits) > 10 or not 0 < int(digits) < 2**31:
+            sys.exit(f"tsession: --owner takes a PID, or none, not {named[:32]!r}")
+        return digits
     parent = os.getppid() if parent is None else parent
     try:
         argv = open(f"/proc/{parent}/cmdline", "rb").read().split(b"\0")
@@ -284,6 +299,7 @@ def scratch_home(path):
 
 def start(name, args):
     refuse_anothers(name)
+    owner = owner_of(args)
     # What it and everything started for it is known by, its bus too (Olo
     # Doctor lists test desktops left running, and its fix ends all of
     # one: `OLO_TEST_DESKTOP` in their environment).
@@ -294,7 +310,7 @@ def start(name, args):
     d = sdir(name)
     if os.path.exists(os.path.join(d, "env.json")):
         stop(name)
-    os.makedirs(os.path.join(d, "config", "olo"), exist_ok=True)
+    desks, made = make_folder(d)
     # (Every account's sessions share it: changed only where it isn't so already.
     # Another account's folder can't be changed by this one, and the chmod failed
     # every start of a second account's on the host.)
@@ -447,11 +463,8 @@ def start(name, args):
                 e["OLO_SESSION_PID"] = open(pidfile).read().strip()
             e["sockets"] = [ident(os.path.join(RUNTIME, e["WAYLAND_DISPLAY"])), ident(e["OLO_SOCKET"])]
             json.dump(e, open(os.path.join(d, "env.json"), "w"))
-            owner = owner_of(args)
             if owner:
-                subprocess.Popen([sys.executable, os.path.abspath(__file__), "_watch", name, owner], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-                                 env={k: v for k, v in os.environ.items() if k != DESKTOP_ID})
+                watched(name, owner, d, made, desks, e, p.pid)
             print(f"{name}: {e['WAYLAND_DISPLAY']} ({size}, {theme}, {scale:g}×)")
             return
         if p.poll() is not None or time.monotonic() >= guard:
@@ -780,26 +793,220 @@ def running_for(e):
     return f"running {int(up // 3600)}h{int(up % 3600 // 60):02d}m" if up >= 3600 else f"running {int(up // 60)}m{int(up % 60):02d}s"
 
 
-def watch(name, owner):
-    """`start --owner`: waits for the session or `owner` to end; if the
-    owner goes first, stops the session and removes its folder."""
+def above_stdio(fd):
+    """`fd`, moved above 0, 1 and 2 if it is one of them. A `start` run with
+    those closed gets them from `os.open`, and an fd sent to the watcher
+    by number would then be taken by its stdin, stdout or stderr."""
+    if fd > 2:
+        return fd
+    high = fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 3)
+    os.close(fd)
+    return high
+
+
+def regular(name, folder):
+    """The text of file `name` in `folder` (an fd), or None where it isn't
+    a regular file: a FIFO left at that name would block a read."""
     try:
-        e = json.load(open(os.path.join(sdir(name), "env.json")))
-        session = os.pidfd_open(e["pid"])
-    except (OSError, ValueError, KeyError):
-        return
-    try:
-        theirs = os.pidfd_open(owner)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
     except OSError:
-        theirs = None
+        return None
+    with open(fd) as f:
+        return f.read() if stat.S_ISREG(os.fstat(fd).st_mode) else None
+
+
+@contextmanager
+def lock(fd, what):
+    """Folder `fd` locked (flock) for as long as a desktop's folder in it
+    is made, or checked and moved aside by `end_recorded`."""
+    guard = time.monotonic() + START_HANG_GUARD
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= guard:
+                sys.exit(f"tsession: {what} stayed locked (hang guard expired)")
+            time.sleep(0.01)
+    try:
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def make_folder(d):
+    """Make desktop folder `d` (its config/olo too) with the desktops'
+    folder locked. Returns an fd of that folder, kept open, and the
+    device and inode of `d`: the watcher works through them alone, so a
+    desktops' folder removed and made again (with another desktop of the
+    same name in it) is never touched."""
+    parent, base = os.path.split(d)
+    guard = time.monotonic() + START_HANG_GUARD
+    while time.monotonic() < guard:
+        os.makedirs(parent, exist_ok=True)
+        try:
+            desks = above_stdio(os.open(parent, os.O_RDONLY | os.O_DIRECTORY))
+        except FileNotFoundError:
+            continue
+        with lock(desks, parent):
+            try:
+                live = os.path.samestat(os.fstat(desks), os.stat(parent))
+            except OSError:
+                live = False
+            # (Removed, and perhaps made again, since it was opened: again.)
+            if live:
+                try:
+                    os.mkdir(base, dir_fd=desks)
+                except FileExistsError:
+                    pass
+                st = os.stat(base, dir_fd=desks, follow_symlinks=False)
+                os.makedirs(os.path.join(d, "config", "olo"), exist_ok=True)
+                return desks, [st.st_dev, st.st_ino]
+        os.close(desks)
+    sys.exit(f"tsession: {parent} kept being removed (hang guard expired)")
+
+
+def watched(name, owner, d, made, desks, e, pid):
+    """Start the watcher of `start --owner` and wait until it holds what it
+    needs: the desktop's folder, its device and inode, and record, on its
+    stdin; an fd of the desktops' folder; pidfds of the compositor
+    (opened while it is this process's unreaped child, so its number
+    can't be another's) and of the owner. An owner may remove the folder
+    as soon as `start` returns; a watcher that read the record from the
+    folder found nothing then and left the desktop running. If the
+    watcher doesn't say it is watching, the desktop is stopped here by
+    its record."""
+    log = os.path.join(d, "watch.log")
+    w = None
+    try:
+        with ExitStack() as fds:
+            session = above_stdio(os.pidfd_open(pid))
+            fds.callback(os.close, session)
+            try:
+                theirs = above_stdio(os.pidfd_open(int(owner)))
+                fds.callback(os.close, theirs)
+            except ProcessLookupError:
+                # (Gone already: the watcher stops the desktop at once.)
+                theirs = None
+            # (Written whole before the watcher starts, so nothing here
+            # waits on it to read.)
+            given = os.memfd_create("tsession-watch")
+            fds.callback(os.close, given)
+            data = json.dumps({"folder": d, "made": made, "record": e, "desks": desks,
+                               "session": session, "owner": theirs}).encode()
+            while data:
+                data = data[os.write(given, data):]
+            os.lseek(given, 0, os.SEEK_SET)
+            with open(log, "w") as err:
+                w = subprocess.Popen([sys.executable, os.path.abspath(__file__), "_watch", name, owner],
+                                     stdin=given, stdout=subprocess.PIPE, stderr=err, start_new_session=True,
+                                     pass_fds=[fd for fd in (desks, session, theirs) if fd is not None],
+                                     env={k: v for k, v in os.environ.items() if k != DESKTOP_ID})
+        reply, guard = b"", time.monotonic() + START_HANG_GUARD
+        while not reply.endswith(b"\n") and (left := guard - time.monotonic()) > 0:
+            if not select.select([w.stdout], [], [], left)[0]:
+                break
+            if not (more := os.read(w.stdout.fileno(), 64)):
+                break
+            reply += more
+        if reply == b"watching\n":
+            w.stdout.close()
+            return
+    except (OSError, ValueError, OverflowError) as error:
+        print(f"tsession: {error}", file=sys.stderr)
+    if w is not None and w.poll() is None:
+        w.kill()
+        w.wait(timeout=KILL_HANG_GUARD)
+    end_recorded(name, d, made, e, desks, keep_logs=True)
+    sys.exit(f"tsession: the watcher for owner {owner} didn't start, so {name} is stopped; see {log}")
+
+
+def ours(desks, base, made, desktop_id):
+    """An fd of folder `base` in the desktops' folder `desks` while it is
+    still the one a desktop started in (`made`, its device and inode
+    then) with that desktop's record in it; else None."""
+    try:
+        fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=desks)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if [st.st_dev, st.st_ino] == made and (record := regular("env.json", fd)) is not None:
+            if json.loads(record).get(DESKTOP_ID) == desktop_id:
+                return fd
+    except (OSError, ValueError, AttributeError):
+        pass
+    os.close(fd)
+    return None
+
+
+def end_recorded(name, d, made, e, desks, keep_logs=False):
+    """End the desktop record `e` names, never by what its folder `d` holds
+    now: the owner may have removed it (a failing Rust test drops its
+    scratch folder as it unwinds), and another desktop of the same name
+    may have started there since. What is left of it goes only while
+    `d` is still its folder, checked and taken through `desks`, the fd
+    of the desktops' folder `start` made it in, under the lock `start`
+    made it under. The watcher removes the folder; a `start` whose
+    watcher didn't start keeps its logs and retires only its record and
+    pid files."""
+    desktop_id = e[DESKTOP_ID]
+    base = os.path.basename(d)
+    roots = {}
+    if (folder := ours(desks, base, made, desktop_id)) is not None:
+        try:
+            for n in os.listdir(folder):
+                if not n.endswith(".pid"):
+                    continue
+                try:
+                    pid = int(regular(n, folder) or "")
+                except (OSError, ValueError):
+                    continue
+                roots[pid] = os.path.join(d, n.removesuffix(f".{pid}.pid") + ".log")
+        finally:
+            os.close(folder)
+    roots[e["pid"]] = os.path.join(d, "app_server.log")
+    tree, detached = end(roots, desktop_id)
+    print(f"{name}: ended {tree} by recorded tree and {detached} by desktop ID")
+    forget_display(e["WAYLAND_DISPLAY"])
+    aside = f".{base}.gone-{os.getpid()}"
+    with lock(desks, os.path.dirname(d)):
+        if (folder := ours(desks, base, made, desktop_id)) is None:
+            return
+        try:
+            if keep_logs:
+                for n in os.listdir(folder):
+                    if n == "env.json" or n.endswith(".pid"):
+                        with suppress(FileNotFoundError):
+                            os.unlink(n, dir_fd=folder)
+                return
+        finally:
+            os.close(folder)
+        try:
+            os.rename(base, aside, src_dir_fd=desks, dst_dir_fd=desks)
+        except FileNotFoundError:
+            return
+    shutil.rmtree(aside, ignore_errors=True, dir_fd=desks)
+
+
+def watch(name):
+    """`start --owner`'s watcher: waits for the desktop or its owner to
+    end, and if the owner goes first, ends the desktop (`end_recorded`).
+    `start` gives it the folder and record on stdin, with fds of the
+    desktops' folder, the compositor and the owner, and returns once it
+    says "watching"."""
+    given = json.load(sys.stdin)
+    session, theirs = given["session"], given["owner"]
+    print("watching", flush=True)
+    # (`start` has stopped reading: what it says from here goes to its log.)
+    os.dup2(2, 1)
     if theirs is not None:
         p = select.poll()
         p.register(theirs, select.POLLIN)
         p.register(session, select.POLLIN)
         if theirs not in {fd for fd, _ in p.poll()}:
             return
-    stop(name)
-    shutil.rmtree(sdir(name), ignore_errors=True)
+    end_recorded(name, given["folder"], given["made"], given["record"], given["desks"])
 
 def client_env(name):
     e = load_env(name)
@@ -972,12 +1179,14 @@ def main():
         print(__doc__)
         return
     cmd = sys.argv[1]
+    if cmd == "_watch":
+        # (Before `prepare`, which would make again the folders an owner
+        # may have removed.)
+        watch(sys.argv[2])
+        return
     PATHS["prepare"]()
     if cmd == "tidy":
         tidy()
-        return
-    if cmd == "_watch":
-        watch(sys.argv[2], int(sys.argv[3]))
         return
     if cmd == "list":
         for d in sorted(glob.glob(os.path.join(glob.escape(BASE), "*", "env.json")) + [e for b in OLD_BASES for e in glob.glob(os.path.join(b, "*", "env.json"))]):

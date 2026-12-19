@@ -187,7 +187,7 @@ impl ScratchDaemon {
     }
 
     fn start_in(&self, tree: &str, handle: &str, role: Option<&str>) -> [String; 3] {
-        let _ = self.ask(Request::ProjectCreate { name: tree.into(), root_cwd: self.dir.to_string_lossy().into_owned(), make_folder: false });
+        let _ = self.ask(Request::ProjectCreate { name: tree.into(), root_cwd: self.dir.to_string_lossy().into_owned(), make_folder: false, accent: None });
         let env_file = self.dir.join(format!("{tree}-{handle}.env"));
         let mut m = AgentManifest::minimal(tree, handle, CliKind::Command, self.dir.to_str().unwrap());
         m.role = role.map(str::to_owned);

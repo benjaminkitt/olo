@@ -159,12 +159,18 @@ impl ArmadaApp {
             },
             _ => return,
         }
+        // (Show Stopped stays as the person set it: a stopped agent gone to is listed anyway,
+        // as the one chosen, where it matches the search. The search words stay when the jump
+        // returns to the project they were typed in; another project starts with none, as
+        // `set_active_tree` has it. Show Stopped was turned on, and the search words cleared
+        // even in the same project.)
+        let same = self.config.active_host_id.as_ref() == Some(&key.host) && self.active_tree.as_ref() == Some(&key.tree);
         visits.visit(Place {
+            search: if same { self.sidebar_query.clone() } else { String::new() },
             to: d,
             source: Some(key),
             helm: None,
-            search: String::new(),
-            stopped: true,
+            stopped: self.sidebar_show_stopped,
             folds: Vec::new(),
             entries,
             job_filter: String::new(),

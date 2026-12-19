@@ -5,10 +5,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use olo_armada_proto::{
-    AgentManifest, AgentState, AgyLoginState, AuthLevel, BoardSection, CallerContext, CliKind, DEFAULT_HOST_USER, ENV_AGENT, ENV_SESSION, ENV_TREE, Effort, MessageEnvelope, Request, ResponseData,
+    AgentManifest, AgentState, AgyLoginSession, AgyLoginState, AuthLevel, BoardSection, CallerContext, CliKind, DEFAULT_HOST_USER, ENV_AGENT, ENV_SESSION, ENV_TREE, Effort, MessageEnvelope, Request, ResponseData,
     RpcEnvelope, RpcReply, ScreenFillDestination, TargetSelector, TreeManifest, UserIdentity, VaultFieldPayload, WaitState, new_id, now_ms,
 };
 use olo_armada_proto::activity::{ActivityKind, ActivitySort, ActivitySortBy, ActivityState};
@@ -78,14 +78,16 @@ DAEMON & IDENTITY:
                                                  folder is cleaned after {RUNS_DAYS} days whatever N is)
 
 PROJECTS (every agent and terminal is in one; `oa` calls a project a tree, and TREE is its id):
-  oa project list                                The host's projects: name, id, agents running, lead, folder.
+  oa project list                                The host's projects: name, id, agents running, lead,
+                                                 accent colour (where one has one), folder.
                                                  To an agent its own; to a lead every one, with the lead
                                                  it may write to (oa tell TREE/LEAD), never another's folder
-  oa project create NAME --folder DIR [--make-folder]
+  oa project create NAME --folder DIR [--make-folder] [--accent COLOUR]
                                                  Make a project (a person's alone): its id is made from
                                                  its name; --make-folder makes a folder that isn't there
   oa project rename TREE NAME                    Rename a project
   oa project folder TREE DIR [--make-folder]     Give a project another folder (what runs stays where it is)
+  oa project accent TREE COLOUR|none             Set or clear a project's accent colour (teal, purple, pink or none)
 
 PERSISTENT AGENT TREE (a project by its manifest):
   The project's named lead can rename it, change its folder and apply its
@@ -894,19 +896,28 @@ fn codex_sandbox_said(a: &olo_armada_proto::AgentView) -> String {
 }
 
 /// `oa project …`'s answer: the project made or changed, then every project, a line each
-/// (its name, its id, its agents in words, its folder).
+/// (its name, its id, its agents in words, its accent colour where one has one, its folder).
 fn show_projects(data: Option<ResponseData>) {
+    for line in project_lines(data) {
+        println!("{line}");
+    }
+}
+
+/// The lines [`show_projects`] prints.
+fn project_lines(data: Option<ResponseData>) -> Vec<String> {
     let (made, trees) = match data {
         Some(ResponseData::Project { tree_id, trees }) => (Some(tree_id), trees),
         Some(ResponseData::Trees(trees)) => (None, trees),
-        _ => return,
+        _ => return Vec::new(),
     };
     if let Some(t) = made.as_ref().and_then(|id| trees.iter().find(|t| &t.tree_id == id)) {
-        println!("project “{}”: its id, for oa, is {}; its folder {}", t.name, t.tree_id, t.root_cwd);
-        return;
+        return vec![match &t.accent {
+            Some(colour) => format!("project “{}”: its id, for oa, is {}; its folder {}; its accent colour {colour}", t.name, t.tree_id, t.root_cwd),
+            None => format!("project “{}”: its id, for oa, is {}; its folder {}", t.name, t.tree_id, t.root_cwd),
+        }];
     }
     if trees.is_empty() {
-        println!("no projects yet: make one with oa project create NAME --folder DIR");
+        return vec!["no projects yet: make one with oa project create NAME --folder DIR".to_owned()];
     }
     let name_w = trees.iter().map(|t| t.name.chars().count()).max().unwrap_or(0).max(4);
     let id_w = trees.iter().map(|t| t.tree_id.chars().count()).max().unwrap_or(0).max(2);
@@ -928,10 +939,21 @@ fn show_projects(data: Option<ResponseData>) {
         }
     };
     let state_w = trees.iter().map(|t| state(t).chars().count()).max().unwrap_or(0);
-    for t in &trees {
-        let line = format!("{:<name_w$}  {:<id_w$}  {:<state_w$}  {:<lead_w$}  {}", t.name, t.tree_id, state(t), lead(t), t.root_cwd);
-        println!("{}", line.trim_end());
-    }
+    // (A column of accent colours only where one listed has one: a host without them lists
+    // as it did.)
+    let accent = |t: &olo_armada_proto::TreeSummary| t.accent.as_ref().map_or_else(String::new, |colour| format!("accent={colour}"));
+    let accent_w = trees.iter().map(|t| accent(t).chars().count()).max().unwrap_or(0);
+    trees
+        .iter()
+        .map(|t| {
+            let line = if accent_w == 0 {
+                format!("{:<name_w$}  {:<id_w$}  {:<state_w$}  {:<lead_w$}  {}", t.name, t.tree_id, state(t), lead(t), t.root_cwd)
+            } else {
+                format!("{:<name_w$}  {:<id_w$}  {:<state_w$}  {:<lead_w$}  {:<accent_w$}  {}", t.name, t.tree_id, state(t), lead(t), accent(t), t.root_cwd)
+            };
+            line.trim_end().to_owned()
+        })
+        .collect()
 }
 
 fn elevation_end(seconds: i64) -> String {
@@ -1143,7 +1165,14 @@ fn send_with_files(sock: &Path, env: &RpcEnvelope, put: Vec<String>) -> Result<o
         Request::TreeCreate { manifest } => manifest.agents.iter().any(|a| new_level(a.effort)) || manifest.templates.iter().any(|t| new_level(t.effort)),
         _ => false,
     };
-    if needs_update || matches!(env.request, Request::Port { .. } | Request::VerbGoal { .. }) {
+    // An older daemon ignores an accent colour and answers as if it had kept it. (A
+    // manifest's "none" names no colour: an older host has none to clear.)
+    let asks_accent = match &env.request {
+        Request::ProjectCreate { accent, .. } | Request::ProjectEdit { accent, .. } => accent.is_some(),
+        Request::TreeCreate { manifest } => manifest.accent.as_deref().is_some_and(|accent| !accent.eq_ignore_ascii_case(olo_armada_proto::project::NO_ACCENT)),
+        _ => false,
+    };
+    if needs_update || asks_accent || matches!(env.request, Request::Port { .. } | Request::VerbGoal { .. }) {
         let status = unix_rpc(sock, &RpcEnvelope { id: env.id, caller: env.caller.clone(), request: Request::DaemonStatus })?;
         if !status.ok {
             return Ok(status);
@@ -1157,7 +1186,10 @@ fn send_with_files(sock: &Path, env: &RpcEnvelope, put: Vec<String>) -> Result<o
             if host.ports != olo_armada_proto::ports::VERSION {
                 return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", olo_armada_proto::ports::UPDATE));
             }
-        } else if host.wire < olo_armada_proto::ASTRA_EFFORTS_WIRE {
+        } else if asks_accent && !host.project_accents {
+            return Ok(olo_armada_proto::RpcReply::err(env.id, "host_too_old", "This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again."));
+        }
+        if needs_update && host.wire < olo_armada_proto::ASTRA_EFFORTS_WIRE {
             return Ok(olo_armada_proto::RpcReply::err(
                 env.id,
                 "host_too_old",
@@ -1835,14 +1867,56 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             _ => Err("usage: oa daemon start|status|hold|unhold|setup-host".into()),
         },
         Some("project") => {
-            const USAGE: &str = "usage: oa project list | create NAME --folder DIR [--make-folder] | rename TREE NAME | folder TREE DIR [--make-folder]";
+            const USAGE: &str = "usage: oa project list | create NAME --folder DIR [--make-folder] [--accent COLOUR] | rename TREE NAME | folder TREE DIR [--make-folder] | accent TREE COLOUR|none";
             let named = |i: usize| a(i).filter(|w| !w.starts_with("--")).map(str::to_owned).ok_or(USAGE);
-            let make_folder = args.iter().any(|x| x == "--make-folder");
+            // (The words after a command's own, read in order: each option of `takes` once,
+            // with its value where it takes one. Anything else is refused here, before
+            // anything is sent or a folder made: an option the command doesn't take, one
+            // given twice, and one with no value or an option in its value's place. Read
+            // otherwise, `--folder ~/shop --folder --accent=teal` made the project and its
+            // folder with no colour, and `rename shop Web --accent teal` renamed it alone.)
+            let options = |from: usize, takes: &[&str]| -> Result<(Option<String>, bool, Option<String>), String> {
+                let (mut folder, mut make_folder, mut accents) = (None, false, Vec::new());
+                let mut words = args.iter().skip(from).map(String::as_str).peekable();
+                while let Some(word) = words.next() {
+                    match word {
+                        _ if !takes.contains(&word) => return Err(USAGE.into()),
+                        "--folder" if folder.is_none() => folder = Some(words.next_if(|v| !v.starts_with("--")).ok_or(USAGE)?.to_owned()),
+                        "--make-folder" if !make_folder => make_folder = true,
+                        "--accent" => accents.push(words.next_if(|v| !v.starts_with("--"))),
+                        _ => return Err(USAGE.into()),
+                    }
+                }
+                let accent = match accents.as_slice() {
+                    [] => None,
+                    _ if accents.contains(&None) => return Err("--accent takes a colour: teal, purple, pink or none".to_owned()),
+                    [Some(one)] => Some((*one).to_owned()),
+                    many => return Err(format!("--accent was given more than once ({}). Give one colour.", many.iter().flatten().map(|g| format!("`{g}`")).collect::<Vec<_>>().join(" and "))),
+                };
+                Ok((folder, make_folder, accent))
+            };
             match a(1) {
                 Some("list") | None => Ok(Request::TreeList),
-                Some("create") => Ok(Request::ProjectCreate { name: named(2)?, root_cwd: flag_val(args, "--folder").ok_or(USAGE)?, make_folder }),
-                Some("rename") => Ok(Request::ProjectEdit { tree_id: named(2)?, name: Some(named(3)?), root_cwd: None, make_folder: false }),
-                Some("folder") => Ok(Request::ProjectEdit { tree_id: named(2)?, name: None, root_cwd: Some(named(3)?), make_folder }),
+                Some("create") => {
+                    let name = named(2)?;
+                    let (folder, make_folder, accent) = options(3, &["--folder", "--make-folder", "--accent"])?;
+                    Ok(Request::ProjectCreate { name, root_cwd: folder.ok_or(USAGE)?, make_folder, accent })
+                }
+                Some("rename") => {
+                    let (tree_id, name) = (named(2)?, named(3)?);
+                    options(4, &[])?;
+                    Ok(Request::ProjectEdit { tree_id, name: Some(name), root_cwd: None, make_folder: false, accent: None })
+                }
+                Some("folder") => {
+                    let (tree_id, folder) = (named(2)?, named(3)?);
+                    let (_, make_folder, _) = options(4, &["--make-folder"])?;
+                    Ok(Request::ProjectEdit { tree_id, name: None, root_cwd: Some(folder), make_folder, accent: None })
+                }
+                Some("accent") => {
+                    let (tree_id, accent) = (named(2)?, named(3)?);
+                    options(4, &[])?;
+                    Ok(Request::ProjectEdit { tree_id, name: None, root_cwd: None, make_folder: false, accent: Some(accent) })
+                }
                 _ => Err(USAGE.into()),
             }
         }
@@ -3154,7 +3228,8 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
         },
         ResponseData::Trees(trees) => {
             for t in trees {
-                println!("{:<18} {:<22} live={}/{} attention={} pins_wanting={} root={}", t.tree_id, t.name, t.live_agents, t.total_agents, t.attention_count, t.pins_wanting, t.root_cwd);
+                let accent = t.accent.as_ref().map_or_else(String::new, |colour| format!(" accent={colour}"));
+                println!("{:<18} {:<22} live={}/{} attention={} pins_wanting={}{accent} root={}", t.tree_id, t.name, t.live_agents, t.total_agents, t.attention_count, t.pins_wanting, t.root_cwd);
             }
         }
         ResponseData::TreeManifest(m) => {
@@ -3576,6 +3651,9 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             if let Some(ref detail) = s.detail {
                 println!("  {detail}");
             }
+            if let Some(ref warning) = s.warning {
+                println!("  warning: {warning}");
+            }
             if let Some(ref err) = s.error {
                 println!("  error: {err}");
             }
@@ -3783,7 +3861,7 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
     };
     let rpc = |id: u64, request: Request| unix_rpc(&sock, &RpcEnvelope { id, caller: caller.clone(), request });
 
-    let mut sess = match rpc(1, Request::ProviderLoginStart { cli }) {
+    let sess = match rpc(1, Request::ProviderLoginStart { cli }) {
         Ok(r) if r.ok => match r.data {
             Some(ResponseData::AgyLoginSession(s)) => s,
             _ => {
@@ -3801,18 +3879,20 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
         }
     };
 
-    let mut seq = 2u64;
-    for _ in 0..40 {
-        if sess.auth_url.is_some() || matches!(sess.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) {
-            break;
+    let mut seq = 1u64;
+    // (On until the daemon has the link, and for Codex its device code too, or the sign-in
+    // has ended.)
+    let starting = |s: &AgyLoginSession| s.error.is_none() && (s.state == AgyLoginState::Starting || (cli == CliKind::Codex && s.state == AgyLoginState::AwaitingCode && s.device_code.is_none()));
+    let sess = match follow_login(&rpc, &mut seq, sess, starting, LOGIN_ASK_EVERY) {
+        Ok(sess) => sess,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return 1;
         }
-        std::thread::sleep(std::time::Duration::from_millis(250));
-        if let Ok(r) = rpc(seq, Request::AgyLoginPoll { login_id: sess.login_id.clone() })
-            && let Some(ResponseData::AgyLoginSession(s)) = r.data
-        {
-            sess = s;
-        }
-        seq += 1;
+    };
+    // (A sign-in that has already ended, or has an error, asks nothing more of the person.)
+    if matches!(sess.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) || sess.error.is_some() {
+        return signed_in(cli, sess);
     }
 
     let Some(ref url) = sess.auth_url else {
@@ -3823,56 +3903,57 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
     println!("\nOpen this URL in your browser to sign in to {}:\n\n  {url}\n", cli.as_str());
     if let Some(ref dc) = sess.device_code {
         println!("Enter this one-time code in your browser:  {dc}\nWaiting for approval…");
-        for _ in 0..240 {
-            if matches!(sess.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) {
-                break;
+        let approving = |s: &AgyLoginSession| !matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) && s.error.is_none();
+        return match follow_login(&rpc, &mut seq, sess, approving, Duration::from_secs(1)) {
+            Ok(s) => signed_in(cli, s),
+            Err(e) => {
+                eprintln!("error: {e}");
+                1
             }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            seq += 1;
-            if let Ok(pr) = rpc(seq, Request::AgyLoginPoll { login_id: sess.login_id.clone() })
-                && let Some(ResponseData::AgyLoginSession(next)) = pr.data
-            {
-                sess = next;
-            }
-        }
-        if sess.state == AgyLoginState::Completed {
-            println!("Signed in as {} (live {} agents restarting seamlessly with verified resume).", sess.email.as_deref().unwrap_or("authenticated"), cli.as_str());
-            return 0;
-        }
-        eprintln!("error: {}", sess.error.or(sess.detail).unwrap_or_else(|| "sign-in failed".into()));
-        return 1;
+        };
     }
 
     print!("Paste the authorization code and press Enter (empty to cancel): ");
     let _ = io::stdout().flush();
     let mut code = String::new();
+    seq += 1;
     if io::stdin().read_line(&mut code).is_err() || code.trim().is_empty() {
-        let _ = rpc(seq, Request::AgyLoginCancel { login_id: sess.login_id });
-        println!("Cancelled. Existing account unchanged.");
-        return 1;
+        // (The provider can finish while the prompt waits, so the cancel's answer says how the
+        // sign-in ended. Only a cancelled one left the account as it was.)
+        return match rpc(seq, Request::AgyLoginCancel { login_id: sess.login_id }) {
+            Ok(r) if r.ok => match r.data {
+                Some(ResponseData::AgyLoginSession(s)) if s.state == AgyLoginState::Cancelled => {
+                    println!("Cancelled. Existing account unchanged.");
+                    1
+                }
+                Some(ResponseData::AgyLoginSession(s)) => signed_in(cli, s),
+                _ => {
+                    eprintln!("error: unexpected response from olo-armadad");
+                    1
+                }
+            },
+            Ok(r) => {
+                eprintln!("error: {}", r.error.unwrap_or_else(|| "unexpected response from olo-armadad".into()));
+                1
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                1
+            }
+        };
     }
 
     match rpc(seq, Request::AgyLoginSubmitCode { login_id: sess.login_id.clone(), code: code.trim().to_owned() }) {
         Ok(r) if r.ok => {
-            if let Some(ResponseData::AgyLoginSession(mut s)) = r.data {
-                for _ in 0..60 {
-                    if matches!(s.state, AgyLoginState::Completed | AgyLoginState::Failed | AgyLoginState::Cancelled) {
-                        break;
+            if let Some(ResponseData::AgyLoginSession(s)) = r.data {
+                // (Exchanging: on until the daemon has installed the sign-in or it has ended.)
+                return match follow_login(&rpc, &mut seq, s, |s| s.state == AgyLoginState::Exchanging && s.error.is_none(), LOGIN_ASK_EVERY) {
+                    Ok(s) => signed_in(cli, s),
+                    Err(e) => {
+                        eprintln!("error: {e}");
+                        1
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(250));
-                    seq += 1;
-                    if let Ok(pr) = rpc(seq, Request::AgyLoginPoll { login_id: s.login_id.clone() })
-                        && let Some(ResponseData::AgyLoginSession(next)) = pr.data
-                    {
-                        s = next;
-                    }
-                }
-                if s.state == AgyLoginState::Completed {
-                    println!("Signed in as {} (live {} agents restarting seamlessly with verified resume).", s.email.as_deref().unwrap_or("authenticated"), cli.as_str());
-                    return 0;
-                }
-                eprintln!("error: {}", s.error.or(s.detail).unwrap_or_else(|| "sign-in failed".into()));
-                return 1;
+                };
             }
             1
         }
@@ -3885,6 +3966,47 @@ fn run_interactive_provider_login(cli: CliKind) -> i32 {
             1
         }
     }
+}
+
+/// How often `oa agy login` and `oa provider login` ask the daemon how a sign-in stands
+/// while they wait.
+const LOGIN_ASK_EVERY: Duration = Duration::from_millis(500);
+
+/// Asks the daemon how sign-in `sess` stands every `every` while `keep_on` holds, and gives
+/// its last answer. It keeps no count of its own: the daemon ends a sign-in it has waited on
+/// for ten minutes.
+fn follow_login(
+    rpc: &impl Fn(u64, Request) -> Result<RpcReply, String>,
+    seq: &mut u64,
+    mut sess: AgyLoginSession,
+    keep_on: impl Fn(&AgyLoginSession) -> bool,
+    every: Duration,
+) -> Result<AgyLoginSession, String> {
+    while keep_on(&sess) {
+        std::thread::sleep(every);
+        *seq += 1;
+        let reply = rpc(*seq, Request::AgyLoginPoll { login_id: sess.login_id.clone() })?;
+        match reply.data {
+            Some(ResponseData::AgyLoginSession(next)) if reply.ok => sess = next,
+            _ => return Err(reply.error.unwrap_or_else(|| "unexpected response from olo-armadad".into())),
+        }
+    }
+    Ok(sess)
+}
+
+/// What `oa agy login` and `oa provider login` say of a sign-in that has ended, and their
+/// exit code.
+fn signed_in(cli: CliKind, s: AgyLoginSession) -> i32 {
+    if s.state == AgyLoginState::Completed {
+        println!("Signed in as {} (live {} agents restarting with verified resume).", s.email.as_deref().unwrap_or("authenticated"), cli.as_str());
+        // (Signed in all the same: a later step failed, and the person has something to do.)
+        if let Some(warning) = s.warning {
+            eprintln!("warning: {warning}");
+        }
+        return 0;
+    }
+    eprintln!("error: {}", s.error.or(s.detail).unwrap_or_else(|| "sign-in failed".into()));
+    1
 }
 
 #[cfg(test)]
@@ -4272,6 +4394,135 @@ mod tests {
                 assert!(message.contains("Persistent") && message.contains("Ultra") && message.contains("Update"));
             }
         }
+    }
+
+    /// `oa project accent` (with "none" too), `oa project create --accent` and `oa tree
+    /// create` with a colour ask the daemon first whether it keeps accent colours: an older
+    /// one ignores the colour and answers as if it had kept it. There nothing is sent, so no
+    /// folder is made for a project refused, and `oa` says why. A request with no colour,
+    /// and a manifest's "none", which names none, are sent as before; a newer host is sent
+    /// the request.
+    #[test]
+    fn oa_sends_an_accent_colour_only_to_a_host_that_keeps_it() {
+        use std::io::{BufRead as _, Write as _};
+        let dir = crate::test_dir::TestDir::new("host-accent");
+        let sock = dir.join("d.sock");
+        let daemon = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        // (The daemon: every request it is sent, answered with its status, until a connection
+        // that sends nothing.)
+        let ask = |accents: bool, request: Request| {
+            let (listener, sock) = (daemon.try_clone().unwrap(), sock.clone());
+            // (oa and the fake host on a thread of their own, waited for with a hang guard:
+            // an `oa` or a host that never finishes ends the test here, not after the 130 s
+            // oa waits for an answer, and never in a join that waits for good.)
+            let (done, finished) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let server = std::thread::spawn(move || {
+                    let mut asked = Vec::new();
+                    loop {
+                        let (mut stream, _) = listener.accept().unwrap();
+                        let mut line = String::new();
+                        if std::io::BufReader::new(&stream).read_line(&mut line).unwrap() == 0 {
+                            return asked;
+                        }
+                        let rpc: RpcEnvelope = serde_json::from_str(&line).unwrap();
+                        let status = serde_json::from_value(serde_json::json!({
+                            "version":"test", "protocol_version":1, "pid":1, "user":"kim", "home":"/home/kim",
+                            "uptime_secs":1, "trees":1, "live_agents":1, "connected_users":1, "projects":true, "project_accents":accents
+                        }))
+                        .unwrap();
+                        let reply = olo_armada_proto::RpcReply::ok(rpc.id, ResponseData::DaemonStatus(status));
+                        writeln!(stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                        asked.push(rpc.request);
+                    }
+                });
+                let answer = send_with_files(&sock, &RpcEnvelope { id: 1, caller: CallerContext::default(), request }, Vec::new()).unwrap();
+                drop(std::os::unix::net::UnixStream::connect(&sock).unwrap());
+                let _ = done.send((answer, server.join().unwrap()));
+            });
+            finished.recv_timeout(std::time::Duration::from_secs(60)).expect("oa and the fake host still at it after 60 s, or one of them failed (above)")
+        };
+        let line = |line: &str| parse_request(&line.split_whitespace().map(String::from).collect::<Vec<_>>()).unwrap();
+        let manifest = |accent: Option<&str>| Request::TreeCreate { manifest: serde_json::from_value(serde_json::json!({ "tree_id": "shop", "name": "Shop", "root_cwd": "/srv/shop", "accent": accent })).unwrap() };
+        for request in [line("project accent shop teal"), line("project accent shop none"), line("project create Shop --folder /srv/shop --make-folder --accent pink"), manifest(Some("teal"))] {
+            let (answer, asked) = ask(false, request);
+            assert_eq!((answer.error_code.as_deref(), answer.error.as_deref()), (Some("host_too_old"), Some("This host’s Armada is older than accent colours. Update Olo Agent Armada on the host and try again.")));
+            assert!(matches!(asked[..], [Request::DaemonStatus]), "sent to an older host: {asked:?}");
+        }
+        let (_, asked) = ask(false, manifest(Some("None")));
+        assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.as_deref() == Some("None")), "a manifest's none, held back: {asked:?}");
+        let (_, asked) = ask(false, manifest(None));
+        assert!(matches!(&asked[..], [Request::TreeCreate { manifest }] if manifest.accent.is_none()), "a manifest with no colour, held back: {asked:?}");
+        let (_, asked) = ask(false, line("project create Shop --folder /srv/shop --make-folder"));
+        assert!(matches!(&asked[..], [Request::ProjectCreate { make_folder: true, accent: None, .. }]), "a project with no colour, held back: {asked:?}");
+        let (_, asked) = ask(true, line("project accent shop teal"));
+        assert!(matches!(&asked[..], [Request::DaemonStatus, Request::ProjectEdit { tree_id, name: None, root_cwd: None, accent: Some(accent), .. }] if tree_id == "shop" && accent == "teal"), "{asked:?}");
+    }
+
+    /// `oa project create`, `rename`, `folder` and `accent` take each of their options once,
+    /// with its value, and nothing else: an option a command doesn't take, one given twice,
+    /// one with no value or an option in its value's place, and a word after the end are
+    /// refused before anything is sent. (Faults: `--accent` at the end, `--accent=teal` and
+    /// `--folder ~/shop --make-folder --folder --accent=teal` made the project and its folder
+    /// with no colour; a second colour or folder was dropped for the first; `oa project
+    /// accent shop none pink` cleared the colour; and `rename` or `folder` with `--accent teal`
+    /// renamed or moved the project and left its colour.)
+    #[test]
+    fn oa_takes_one_accent_colour_and_nothing_after_it() {
+        let parse = |line: &str| parse_request(&line.split(' ').map(str::to_owned).collect::<Vec<_>>());
+        for line in [
+            "project create Shop --folder /srv/shop --make-folder --accent=teal",
+            "project create Shop --folder ~/shop --make-folder --folder --accent=teal",
+            "project create Shop --folder /srv/shop --folder /srv/store",
+            "project create Shop --folder --accent teal",
+            "project create Shop --make-folder --accent teal --folder",
+            "project accent shop none pink",
+            "project rename shop Web --accent teal",
+            "project folder shop /srv/web --make-folder --accent teal",
+        ] {
+            assert!(parse(line).is_err(), "{line} was taken");
+        }
+        for (line, said) in [
+            ("project create Shop --folder /srv/shop --make-folder --accent", "--accent takes a colour: teal, purple, pink or none"),
+            ("project create Shop --accent --folder /srv/shop", "--accent takes a colour: teal, purple, pink or none"),
+            ("project create Shop --folder /srv/shop --accent teal --accent mauve", "--accent was given more than once (`teal` and `mauve`). Give one colour."),
+        ] {
+            assert_eq!(parse(line).err().as_deref(), Some(said), "{line}");
+        }
+        assert!(matches!(parse("project create Shop --folder /srv/shop --make-folder"), Ok(Request::ProjectCreate { make_folder: true, accent: None, .. })));
+        assert!(matches!(parse("project create Shop --accent teal --folder /srv/shop"), Ok(Request::ProjectCreate { root_cwd, accent: Some(c), .. }) if c == "teal" && root_cwd == "/srv/shop"));
+        assert!(matches!(parse("project accent shop none"), Ok(Request::ProjectEdit { accent: Some(c), .. }) if c == "none"));
+        assert!(matches!(parse("project rename shop Web"), Ok(Request::ProjectEdit { name: Some(n), accent: None, .. }) if n == "Web"));
+        assert!(matches!(parse("project folder shop /srv/web --make-folder"), Ok(Request::ProjectEdit { root_cwd: Some(f), make_folder: true, accent: None, .. }) if f == "/srv/web"));
+    }
+
+    /// `oa project …` shows a project's accent colour where it has one: at the end of the
+    /// line for the project made or changed, and in a column before the folder in the list,
+    /// as wide as the longest. A list where no project has one, and the line of a project
+    /// with none, are printed as before.
+    #[test]
+    fn oa_project_shows_an_accent_colour_where_a_project_has_one() {
+        let project = |id: &str, name: &str, accent: Option<&str>| -> olo_armada_proto::TreeSummary {
+            serde_json::from_value(serde_json::json!({
+                "tree_id": id, "name": name, "root_cwd": format!("/srv/{id}"), "owner_role_handle": null, "lead": null,
+                "total_agents": 0, "live_agents": 0, "attention_count": 0, "pins_wanting": 0, "accent": accent
+            }))
+            .unwrap()
+        };
+        let plain = vec![project("docs-site", "Docs", None), project("shop", "Shop", None)];
+        assert_eq!(project_lines(Some(ResponseData::Trees(plain))), ["Docs  docs-site  no agents  no lead  /srv/docs-site", "Shop  shop       no agents  no lead  /srv/shop"]);
+        let coloured = vec![project("docs-site", "Docs", None), project("shop", "Shop", Some("teal")), project("web", "Web", Some("purple"))];
+        assert_eq!(
+            project_lines(Some(ResponseData::Trees(coloured.clone()))),
+            [
+                "Docs  docs-site  no agents  no lead                 /srv/docs-site",
+                "Shop  shop       no agents  no lead  accent=teal    /srv/shop",
+                "Web   web        no agents  no lead  accent=purple  /srv/web",
+            ]
+        );
+        let changed = |id: &str| project_lines(Some(ResponseData::Project { tree_id: id.into(), trees: coloured.clone() }));
+        assert_eq!(changed("shop"), ["project “Shop”: its id, for oa, is shop; its folder /srv/shop; its accent colour teal"]);
+        assert_eq!(changed("docs-site"), ["project “Docs”: its id, for oa, is docs-site; its folder /srv/docs-site"]);
     }
 
     /// `oa send … --attach` and `oa pin press … --attach`: the files put for a message or a

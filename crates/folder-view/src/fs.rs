@@ -1241,7 +1241,7 @@ pub(crate) mod tests {
         let e = entry(&p).unwrap();
         assert_eq!((e.label(), e.kind, e.downloading), ("Report.pdf", Kind::Pdf, Some(None)));
         assert_eq!(e.kind_text(), "Downloading");
-        if olo_kit_base::files::set_expected_size(&p, 10 * 1024 * 1024) {
+        if olo_kit_base::files::set_expected_size(&p, 10 * 1024 * 1024).is_some() {
             let e = entry(&p).unwrap();
             assert_eq!(e.kind_text(), "Downloading, 30%");
             assert_eq!(e.size_text(), "3.1 of 10 MB");
@@ -1252,7 +1252,7 @@ pub(crate) mod tests {
         let e = entry(&p).unwrap();
         assert_eq!((e.label(), e.kind, e.downloading), ("May.2026.pdf", Kind::Pdf, Some(None)));
         assert_eq!(e.progress(), None);
-        if olo_kit_base::files::set_expected_size(&p, 16) {
+        if olo_kit_base::files::set_expected_size(&p, 16).is_some() {
             let e = entry(&p).unwrap();
             assert_eq!(e.downloading, Some(Some(16)));
             assert_eq!(e.progress(), Some(0.25));

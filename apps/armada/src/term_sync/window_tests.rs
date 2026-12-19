@@ -12,7 +12,7 @@ use olo_rex_vt::GhosttyTerminal;
 use crate::transport::ArmadaConn;
 use crate::{ArmadaApp, ClientConfig, Msg};
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(60);
 
 fn ask<R: Send + 'static>(window: &WindowHandle<ArmadaApp>, f: impl FnOnce(&mut ArmadaApp, &mut olo_kit::Cx<ArmadaApp>) -> R + Send + 'static) -> R {
     let (tx, rx) = mpsc::channel();

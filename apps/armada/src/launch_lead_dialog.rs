@@ -14,7 +14,14 @@ use crate::remote_folder_dialog::RemoteFolderDialog;
 use crate::transport::ArmadaConn;
 use olo_kit::widgets::WARNING_AMBER;
 
-pub type OnLeadLaunched = Arc<dyn Fn(AgentView) + Send + Sync>;
+/// What the dialog tells the window that opened it: the launch asked of the host, as Launch
+/// is pressed, and then the lead the host launched.
+pub enum LeadLaunch {
+    Asked,
+    Launched(Box<AgentView>),
+}
+
+pub type OnLeadLaunched = Arc<dyn Fn(LeadLaunch) + Send + Sync>;
 
 const HARNESSES: [(CliKind, &str); 4] = [(CliKind::Claude, "Claude Code (claude)"), (CliKind::Codex, "Codex (codex)"), (CliKind::Antigravity, "Antigravity (agy)"), (CliKind::Pi, "Pi (pi)")];
 
@@ -272,6 +279,7 @@ impl LaunchLeadDialog {
         self.busy = true;
         self.error = None;
         cx.invalidate();
+        (self.on_launched)(LeadLaunch::Asked);
 
         let conn = self.conn.clone();
         {
@@ -360,7 +368,7 @@ impl View for LaunchLeadDialog {
             LaunchLeadMsg::Launch => self.submit(cx),
             LaunchLeadMsg::Launched(Ok(view)) => {
                 self.busy = false;
-                (self.on_launched)(*view);
+                (self.on_launched)(LeadLaunch::Launched(view));
                 cx.close_window();
             }
             LaunchLeadMsg::Launched(Err(e)) => {

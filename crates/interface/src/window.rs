@@ -306,6 +306,9 @@ pub(crate) struct WindowCore {
     /// What's done once the window has next drawn what changed
     /// (`WindowCx::after_flush`).
     pub(crate) after_flush: Vec<NextFrame>,
+    /// What's done once every element a layout moved has heard where it
+    /// went (`WindowCx::after_bounds`).
+    pub(crate) after_bounds: Vec<NextFrame>,
     /// Views invalidated for the next frame (`Cx::invalidate_at_frame`),
     /// kept while the stage waits to draw one, and since when.
     pub(crate) at_frame: Vec<ViewId>,
@@ -809,6 +812,7 @@ impl WindowCore {
             views_out: 0,
             next_frame: Vec::new(),
             after_flush: Vec::new(),
+            after_bounds: Vec::new(),
             at_frame: Vec::new(),
             sight_marks: Vec::new(),
             held_since: None,
@@ -1619,6 +1623,11 @@ impl<'a> WindowCx<'a> {
             }
             self.core.current = None;
         }
+        // (What they queued. What those queue waits until listeners are
+        // next told.)
+        for f in std::mem::take(&mut self.core.after_bounds) {
+            f(self);
+        }
     }
 
     /// The stage says where the scrollers are (the wheel or the
@@ -2266,6 +2275,17 @@ impl<'a> WindowCx<'a> {
     /// Reads the window's outermost view when it has type `V`.
     pub fn root_view<V: View>(&self) -> Option<&V> {
         self.read_view(self.core.root_view?)
+    }
+
+    /// Reaches into the window's own view (the one its handle reaches:
+    /// what `set_main_view` named, else the outermost) when it has type
+    /// `V`, at once: for what runs as a flush ends (`after_flush`), which
+    /// `LocalWindow::update` can't reach as it runs in the window.
+    pub fn update_main_view<V: View, R>(&mut self, f: impl FnOnce(&mut V, &mut Cx<V>) -> R) -> Option<R> {
+        let view = self.core.main_view.or(self.core.root_view)?;
+        // (Asked for another type: nothing, the view left in its place.)
+        self.read_view::<V>(view)?;
+        self.update_view(view, f)
     }
 
     /// The window's own view says what it shows again (something
@@ -2925,12 +2945,19 @@ impl<'a> WindowCx<'a> {
     /// or a Ctrl-click, as a list reads them off the press.
     #[doc(hidden)]
     pub fn headless_button_with(&self, at: Point<Pixels>, button: crate::MouseButton, down: bool, modifiers: Modifiers) -> std::sync::mpsc::Receiver<()> {
+        self.headless_clicks(at, button, down, modifiers, 1)
+    }
+
+    /// [`Self::headless_button_with`] as press `clicks` of a quick run, its release too: 2
+    /// for a double click's second press, which a list opens its row at the release of.
+    #[doc(hidden)]
+    pub fn headless_clicks(&self, at: Point<Pixels>, button: crate::MouseButton, down: bool, modifiers: Modifiers, clicks: usize) -> std::sync::mpsc::Receiver<()> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.on_display(move |window| {
             window.headless_input(if down {
-                crate::PlatformInput::MouseDown(crate::MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false })
+                crate::PlatformInput::MouseDown(crate::MouseDownEvent { button, position: at, modifiers, click_count: clicks, first_mouse: false })
             } else {
-                crate::PlatformInput::MouseUp(crate::MouseUpEvent { button, position: at, modifiers, click_count: 1 })
+                crate::PlatformInput::MouseUp(crate::MouseUpEvent { button, position: at, modifiers, click_count: clicks })
             });
             let _ = tx.send(());
         });
@@ -3117,7 +3144,13 @@ impl<'a> WindowCx<'a> {
     /// Asks for the window to be this size (app_server may give
     /// another: a window in a tile keeps its tile's).
     pub fn resize_window(&mut self, size: Size<Pixels>) {
-        self.core.size_asked = Some(size);
+        // (Exactly the size it has, with none asked on the way, comes back
+        // as no new size: the stage tells the looper of a change only, so
+        // nothing is pending. Waited for, it stayed pending till the next
+        // resize, and a test settling the window waited its whole 20
+        // seconds each time. Any other size is told, half a point more
+        // too, and so is the one it had after another asked on the way.)
+        self.core.size_asked = (self.core.size_asked.is_some() || size != self.core.size).then_some(size);
         self.on_display(move |window| window.resize(size));
     }
 
@@ -3619,6 +3652,19 @@ impl<'a> WindowCx<'a> {
     /// back at once keeps it from being so).
     pub fn after_flush(&mut self, f: impl FnOnce(&mut WindowCx) + 'static) {
         self.core.after_flush.push(Box::new(f));
+    }
+
+    /// Does `f` once the listeners of the elements this layout moved have
+    /// all heard where they went (`on_bounds_changed`), before anything
+    /// is drawn: for a listener that weighs its element's place against
+    /// another's. They are told parent first, so a window's root hears its
+    /// new size before its content says how tall it is, or says nothing
+    /// when its bounds stayed. Asked from a bounds listener, `f` runs
+    /// once that layout's listeners are done. Asked anywhere else, from
+    /// such an `f` too, it waits until a layout next tells a listener,
+    /// which may never come.
+    pub fn after_bounds(&mut self, f: impl FnOnce(&mut WindowCx) + 'static) {
+        self.core.after_bounds.push(Box::new(f));
     }
 
     /// Does `f` as the next frame starts: an animation's next step.

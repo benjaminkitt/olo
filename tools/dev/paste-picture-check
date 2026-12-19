@@ -1,0 +1,283 @@
+#!/usr/bin/python3
+"""A copied picture pastes as the picture in StyledEdit, not as its path.
+
+  paste-picture-check [--keep]
+
+Screenshot's shortcut and Tracker's Copy both put a file's path on the
+clipboard as text beside the picture. The kit read only the text when
+both were there, so StyledEdit got the path, and the shortcut offered
+only the path anyway (reported 2026-12-18: "when I copy an image or a
+screenshot and paste it, it pastes as the path to that image rather than
+the image itself").
+
+In a headless desktop of its own (scratch under $TMPDIR, removed after;
+--keep leaves it), StyledEdit's new document, emptied before each step,
+is given ⌃V:
+
+- text copied with pbcopy pastes as that text (three words);
+- text offered with a picture of it and no file, as a spreadsheet copies
+  cells, pastes as the text (the `offer` example, apps/pb/examples);
+- a shot by the shortcut's command (`olo-screenshot --silent`) pastes as
+  one picture: a character and no words. The saved shot is moved aside
+  first, so the picture must come from the clipboard itself;
+- a picture file selected in Tracker and copied with its Edit ▸ Copy,
+  which puts only the file and its path there, pastes as that picture,
+  its colour on the screen.
+
+The document's state is read from StyledEdit's status line, as its agent
+tree has it ("Line 1, Column 2 · 0 words"). A path pasted instead is one
+long word. Exits 1 when a step pastes the wrong thing. Each step waits
+for what it needs (the window focused, the clipboard holding the copy,
+the picture drawn) and gives up only at a hang guard of 75 s, which the
+calls made while it waits share. A call made once (Tracker's Copy) has a
+guard of its own and isn't repeated.
+
+Needs olo-app-server, olo-styled-edit, olo-screenshot, olo-tracker,
+olo-pb and olo-pb's `offer` example built in the dev profile (`jato
+build -p app_server -p olo-styled-edit -p olo-screenshot -p olo-tracker
+-p olo-pb`, then `jato build -p olo-pb --example offer`). Run it with
+`/usr/bin/python3 -I`.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+BUILT = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / os.environ.get("TSESSION_PROFILE", "debug")
+NAME = f"paste-picture-{os.getpid()}"
+# How long any one wait may take before the check calls it hung.
+HANG_GUARD = 75
+# When the wait under way gives up (time.monotonic()); None between waits.
+DEADLINE = None
+
+
+def scratch():
+    """A folder for this run under TMPDIR, which must be on disk (never /tmp)."""
+    tmp = Path(os.environ.get("TMPDIR") or "/nonexistent")
+    if not tmp.is_absolute() or not tmp.is_dir() or tmp.resolve().is_relative_to("/tmp"):
+        sys.exit("paste-picture-check: TMPDIR must name a folder of your own on disk, not in /tmp")
+    return tmp / f"olo-paste-picture-{os.getpid()}"
+
+
+SCRATCH = scratch()
+HOME = SCRATCH / "home"
+# The test desktop's environment for its clients (`tsession env`).
+DESKTOP = {}
+KEEP = "--keep" in sys.argv[1:]
+# The test picture's colour, found nowhere else on the screen.
+COLOUR = (23, 201, 117)
+# evdev's codes.
+CTRL, A, V, DELETE = 29, 30, 47, 111
+
+
+def left():
+    """How long a call may take: what is left of the wait under way, else
+    the whole hang guard."""
+    return HANG_GUARD if DEADLINE is None else max(0.1, DEADLINE - time.monotonic())
+
+
+def ts(*args, check=False):
+    r = subprocess.run(["/usr/bin/python3", "-I", str(HERE / "tsession"), *map(str, args)], capture_output=True, text=True, timeout=left())
+    if check and r.returncode != 0:
+        sys.exit(f"paste-picture-check: tsession {' '.join(map(str, args))}: {r.stderr.strip() or r.stdout.strip()}")
+    return r
+
+
+def desktop_env():
+    """What `tsession env` gives the desktop's clients, its values unquoted."""
+    env = {}
+    for line in ts("env", NAME, check=True).stdout.splitlines():
+        key, _, value = line.removeprefix("export ").partition("=")
+        if line.startswith("export ") and key:
+            env[key] = (shlex.split(value) or [""])[0]
+    return env
+
+
+def ipc(request):
+    try:
+        return json.loads(ts("ipc", NAME, json.dumps(request)).stdout or "{}")
+    except ValueError:
+        return {}
+
+
+def run(*cmd):
+    out = ts("run", NAME, *cmd, check=True).stdout
+    m = re.search(r"pid (\d+)", out)
+    if not m:
+        sys.exit(f"paste-picture-check: {cmd[0]} didn't start: {out}")
+    return int(m.group(1))
+
+
+def ask_app(pid, request):
+    path = Path(DESKTOP["XDG_RUNTIME_DIR"]) / f"olo-menus-{pid}.sock"
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(left())
+    try:
+        s.connect(str(path))
+        s.sendall((json.dumps(request) + "\n").encode())
+        return json.loads(s.makefile().readline() or "null")
+    except (OSError, ValueError):
+        return None
+    finally:
+        s.close()
+
+
+def until(what, is_it):
+    """What `is_it` gives once it gives something, asked again every 0.2 s
+    until the hang guard ends the check. The calls `is_it` makes have what
+    is left of the guard, not a guard each."""
+    global DEADLINE
+    DEADLINE = time.monotonic() + HANG_GUARD
+    try:
+        while True:
+            got = is_it()
+            if got:
+                return got
+            if time.monotonic() >= DEADLINE:
+                break
+            time.sleep(0.2)
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        DEADLINE = None
+    sys.exit(f"FAILED: no {what} within the {HANG_GUARD} s hang guard")
+
+
+def window_of(pid):
+    return next((w for w in ipc({"type": "list_windows"}).get("windows", []) if w.get("pid") == pid), None)
+
+
+def shows(pid, name):
+    """Whether `name` is in the app's agent tree."""
+    return any(name in (node.get("name") or "") for tree in ask_app(pid, {"tree": True}) or [] for node in tree.get("nodes", []))
+
+
+def clipboard_text():
+    """The text on the test desktop's clipboard, as olo-pbpaste reads it."""
+    r = subprocess.run([BUILT / "olo-pbpaste"], env=dict(os.environ, **DESKTOP), capture_output=True, timeout=left())
+    return r.stdout.decode(errors="replace").strip()
+
+
+def status(pid):
+    """(column, words) from StyledEdit's status line, as its agent tree has it."""
+    for tree in ask_app(pid, {"tree": True}) or []:
+        for node in tree.get("nodes", []):
+            m = re.match(r"Line \d+, Column (\d+)\D+?(\d+) words?", node.get("name") or "")
+            if m:
+                return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def keys(*codes):
+    ipc({"type": "synthetic", "events": [{"type": "key", "key": c, "pressed": True} for c in codes] + [{"type": "key", "key": c, "pressed": False} for c in reversed(codes)]})
+    # (A little room between one chord and the next.)
+    time.sleep(0.1)
+
+
+def pasted(editor, why):
+    """StyledEdit given the keyboard, emptied, then ⌃V: its (column, words) once the paste is in."""
+    ipc({"type": "activate", "id": window_of(editor)["id"]})
+    until(f"StyledEdit focused before {why}", lambda: (w := window_of(editor)) and w.get("focused"))
+    keys(CTRL, A)
+    keys(DELETE)
+    until(f"empty document before {why}", lambda: status(editor) == (1, 0))
+    keys(CTRL, V)
+    return until(f"paste of {why}", lambda: (s := status(editor)) and s != (1, 0) and s)
+
+
+def colour_in(pid):
+    """How many of the screen's pixels inside `pid`'s window are the test picture's colour."""
+    shot = SCRATCH / "screen.png"
+    ts("shot", NAME, shot, check=True)
+    c = window_of(pid)["content"]
+    box = tuple(int(v) for v in (c["x"], c["y"], c["x"] + c["width"], c["y"] + c["height"]))
+    return next((n for n, colour in Image.open(shot).convert("RGB").crop(box).getcolors(1 << 24) if colour == COLOUR), 0)
+
+
+def main():
+    missing = [p for p in ("olo-app-server", "olo-styled-edit", "olo-screenshot", "olo-tracker", "olo-pbcopy", "olo-pbpaste", "examples/offer") if not (BUILT / p).exists()]
+    if missing:
+        sys.exit(f"paste-picture-check: not built in {BUILT}: {', '.join(missing)}")
+    pictures = HOME / "pictures"
+    SCRATCH.mkdir(mode=0o700)
+    pictures.mkdir(parents=True)
+    Image.new("RGB", (160, 100), COLOUR).save(pictures / "green.png")
+    ts("start", NAME, "1280x800", "--light", "--scale", "1", "--home", HOME, check=True)
+    ok = False
+    offer = None
+    try:
+        DESKTOP.update(desktop_env())
+        editor = run("olo-styled-edit")
+        until("StyledEdit's status line", lambda: window_of(editor) and status(editor))
+
+        # 1. Text stays text.
+        subprocess.run([BUILT / "olo-pbcopy"], input=b"three plain words", env=dict(os.environ, **DESKTOP), check=True, timeout=HANG_GUARD)
+        until("the text on the clipboard", lambda: clipboard_text() == "three plain words")
+        got = pasted(editor, "copied text")
+        if got != (18, 3):
+            sys.exit(f"FAILED: copied text pasted as (column, words) {got}, not the text (18, 3)")
+        print("ok: text pastes as text")
+
+        # 2. Text offered with a picture of it, and no file, stays text.
+        cells = SCRATCH / "cells.txt"
+        cells.write_text("cells as text")
+        types = [a for t in ("text/plain;charset=utf-8", "text/plain") for a in (t, cells)] + ["image/png", pictures / "green.png"]
+        offer = subprocess.Popen([BUILT / "examples" / "offer", *map(str, types)], env=dict(os.environ, **DESKTOP), stdin=subprocess.DEVNULL)
+        until("the cells on the clipboard", lambda: clipboard_text() == "cells as text")
+        got = pasted(editor, "text offered with a picture")
+        if got != (14, 3):
+            sys.exit(f"FAILED: text offered with a picture pasted as (column, words) {got}, not the text (14, 3): the picture?")
+        print("ok: text offered with a picture pastes as the text")
+
+        # 3. The shortcut's shot pastes as the picture.
+        run("olo-screenshot", "--silent", "--no-notification")
+        until("the shot's path on the clipboard", lambda: list(HOME.glob("screenshot*.png")) and clipboard_text().endswith(".png"))
+        shot = Path(clipboard_text())
+        if shot not in HOME.glob("screenshot*.png"):
+            sys.exit(f"paste-picture-check: the clipboard names {shot}, not the shot saved")
+        # (Moved aside before ⌃V, so the picture can come only from what
+        # Screenshot put on the clipboard, never from the file it names.)
+        shot.rename(SCRATCH / "moved-shot.png")
+        got = pasted(editor, "the shortcut's shot")
+        if got != (2, 0):
+            sys.exit(f"FAILED: the shortcut's shot pasted as (column, words) {got}, not one picture (2, 0): its path?")
+        print("ok: the shortcut's shot pastes as the picture")
+
+        # 4. A picture file copied in Tracker pastes as that picture.
+        tracker = run("olo-tracker", pictures)
+        until("green.png in Tracker's window", lambda: window_of(tracker) and ask_app(tracker, {"menus": True}) and shows(tracker, "green.png"))
+        for command in ("select-all", "copy"):
+            if not (ask_app(tracker, {"invoke": command}) or {}).get("ok"):
+                sys.exit(f"paste-picture-check: Tracker didn't do {command}")
+        until("the file copied in Tracker on the clipboard", lambda: clipboard_text().endswith("green.png"))
+        got = pasted(editor, "a picture copied in Tracker")
+        if got != (2, 0):
+            sys.exit(f"FAILED: the file copied in Tracker pasted as (column, words) {got}, not one picture (2, 0): its path?")
+        until("the picture copied in Tracker shown in the document", lambda: colour_in(editor) >= 160 * 100 // 2)
+        print("ok: a picture copied in Tracker pastes as the picture")
+        ok = True
+    finally:
+        # (It ends once something else is copied, else here.)
+        if offer is not None and offer.poll() is None:
+            offer.terminate()
+            offer.wait(timeout=HANG_GUARD)
+        if not KEEP:
+            ts("stop", NAME)
+            if ok:
+                shutil.rmtree(SCRATCH, ignore_errors=True)
+        if not ok:
+            print(f"(kept: {SCRATCH})", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

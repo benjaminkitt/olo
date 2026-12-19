@@ -485,6 +485,46 @@ pub fn close_all_and_quit() {
     }
 }
 
+/// Who answers Deskbar's Close All, on the app's looper.
+struct CloseAllHandler(std::rc::Rc<std::cell::RefCell<dyn FnMut(&mut AppCx, Vec<WindowId>)>>);
+
+/// Has `f` run on the app's looper when Deskbar's Close All (on the app's
+/// row, or on a workspace) asks to close several of the app's windows as
+/// one act: `f` is given every window of the act that is still open, at
+/// once, in the order the act named them. The app decides what to do with
+/// them. It can ask the person once about the ones with unsaved changes
+/// and, when the person cancels, keep every one of them open. Without `f`,
+/// each window is asked to close as its close box asks it
+/// ([`request_close_windows`]).
+///
+/// A close of one window (its close box, its Close) never comes here, and
+/// separate closes are never put together however near in time they
+/// come. A workspace's Close All can hold several apps' windows: each app
+/// is given its own, and answers for them alone.
+pub fn on_close_all_requested(app: &mut AppCx, f: impl FnMut(&mut AppCx, Vec<WindowId>) + 'static) {
+    app.looper.set_state(CloseAllHandler(std::rc::Rc::new(std::cell::RefCell::new(f))));
+}
+
+/// Asks each of the program's windows in `ids` to close as its tab's
+/// close box does: its own view is asked first (`View::close_requested`),
+/// and one that says no stays open. Deskbar's Close All does this when the
+/// app has no handler of its own ([`on_close_all_requested`]). From any
+/// thread.
+pub fn request_close_windows(ids: &[WindowId]) {
+    let Some(shared) = shared() else { return };
+    let ids: std::sync::Arc<[WindowId]> = ids.into();
+    for looper in shared.loopers.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        let ids = ids.clone();
+        looper.post(move |looper| {
+            crate::window::each(looper, true, |cx| {
+                if ids.contains(&cx.window_id()) {
+                    cx.request_close();
+                }
+            })
+        });
+    }
+}
+
 /// How a new window should be, as the display thread takes it. (Olo's
 /// kit has its own options over this: `olo_kit::WindowOptions`.)
 #[derive(Clone, Debug)]
@@ -774,6 +814,13 @@ fn run_inner(app_id: &str, build: impl FnOnce(&mut AppCx)) {
             let handler = _looper.state::<LockHandler>().map(|h| h.0.clone());
             if let Some(handler) = handler {
                 (handler.borrow_mut())(event, &mut AppCx { looper: _looper });
+            }
+        }
+        DisplayEvent::CloseAll(ids) => {
+            let handler = _looper.state::<CloseAllHandler>().map(|h| h.0.clone());
+            match handler {
+                Some(handler) => (handler.borrow_mut())(&mut AppCx { looper: _looper }, ids),
+                None => request_close_windows(&ids),
             }
         }
     })));

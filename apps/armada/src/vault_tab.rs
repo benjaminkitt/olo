@@ -793,7 +793,8 @@ impl CustomShare {
     fn open(now: DateTime<Local>, apply: impl Fn(i64) + Send + Sync + 'static) {
         let text = (now + chrono::Duration::hours(1)).format("%Y-%m-%d %H:%M").to_string();
         let apply = Arc::new(apply);
-        open_window(WindowOptions::new("End Vault Share", 390.0, 1.0).dialog().child().fits_content(), move |cx| {
+        // (Fixed, as every short form is: HACKING, "Windows fit what they show".)
+        open_window(WindowOptions { fixed: true, ..WindowOptions::new("End Vault Share", 390.0, 1.0).dialog().child().fits_content() }, move |cx| {
             let date = cx.new_view(|_| TextField::new().name("End Date and Time").with_text(text.clone()));
             cx.subscribe(&date, |this: &mut Self, event: &TextFieldEvent, cx| {
                 if matches!(event, TextFieldEvent::Entered) {

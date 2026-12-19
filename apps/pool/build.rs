@@ -52,10 +52,11 @@ fn main() {
     if !zig && std::env::var_os("OLO_POOL_HOST_SKIP").is_none() {
         println!("cargo:warning=zig isn't installed (`dnf install zig`): Token Manager is built without its program for Rex hosts");
     }
+    let zig_home = if zig { carried::zig_home(&root, &out) } else { None };
     let mut id = 0xcbf29ce484222325u64;
     for (triple, zig_target, name) in HOSTS {
         let carried = out.join(format!("olo-pool-host-{name}"));
-        let bytes = if zig { build(&root, &target, &out, triple, zig_target) } else { Vec::new() };
+        let bytes = if zig { build(&root, &target, &out, triple, zig_target, zig_home.as_deref()) } else { Vec::new() };
         for byte in &bytes {
             id = (id ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
         }
@@ -80,7 +81,8 @@ fn wrappers(out: &Path, zig_target: &str) -> std::io::Result<(PathBuf, PathBuf)>
     Ok((cc, ar))
 }
 
-fn build(root: &Path, target: &Path, out: &Path, triple: &str, zig_target: &str) -> Vec<u8> {
+/// `zig_home`: where Zig keeps its caches (`carried::zig_home`).
+fn build(root: &Path, target: &Path, out: &Path, triple: &str, zig_target: &str, zig_home: Option<&Path>) -> Vec<u8> {
     let (cc, ar) = wrappers(out, zig_target).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-token-pool on {triple}: {e}"));
     let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cargo.current_dir(root).args(["build", "--release", "--locked", "-p", "olo-token-pool", "--no-default-features", "--bin", "olo-pool-host", "--target", triple, "--target-dir"]).arg(target);
@@ -107,6 +109,7 @@ fn build(root: &Path, target: &Path, out: &Path, triple: &str, zig_target: &str)
             flags.push(format!("--remap-path-prefix={}={named}", Path::new(&dir).display()));
         }
     }
+    carried::zig_caches(&mut cargo, zig_home, "olo-token-pool", zig_target).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-token-pool on {triple}: {e}"));
     let under = triple.replace('-', "_");
     cargo
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))

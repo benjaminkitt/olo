@@ -10,6 +10,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Failure {
+    /// A run's file changed while a check held it: which one, on the
+    /// socket. agy's unified file is `auth_unified`, which an older daemon
+    /// doesn't know, so it shows a plain conflict, never the older file.
     Repair(&'static str),
     Invalid,
     Stale,
@@ -46,6 +49,16 @@ pub(crate) struct Record {
     pub auth: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<Value>,
+    // Antigravity only: the sign-in belongs in agy's unified slot, which
+    // agy reads while its marker exists. A record an older build saved has
+    // no field and is in the legacy slot. A legacy record is written as
+    // before, so older builds read it; they refuse a unified one.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unified: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 // A watcher waits with only an operation ID and a revision. Clear the
@@ -107,8 +120,9 @@ fn claude_profile(oauth: &Value, profile: &Value) -> Result<Value> {
 }
 
 impl Record {
-    pub(super) fn files(p: Provider, auth: Value, metadata: Option<Value>) -> Result<Self> {
-        let mut record = Record { revision: 0, sign_in: 0, operation: String::new(), auth, metadata };
+    pub(super) fn files(p: Provider, auth: Value, metadata: Option<Value>, unified: bool) -> Result<Self> {
+        require(!unified || p == Provider::Antigravity)?;
+        let mut record = Record { revision: 0, sign_in: 0, operation: String::new(), auth, metadata, unified };
         if p == Provider::Claude {
             let profile = record.metadata.as_mut().ok_or(Invalid)?;
             let filtered = claude_profile(&record.auth["claudeAiOauth"], profile)?;
@@ -126,7 +140,14 @@ impl Record {
         self.operation == operation
     }
 
+    /// Whether `other` holds the same files: the sign-in, the profile and
+    /// the slot. (A revision or a receipt is not a file.)
+    pub(super) fn same_files(&self, other: &Record) -> bool {
+        self.auth == other.auth && self.metadata == other.metadata && self.unified == other.unified
+    }
+
     fn identity(&self, p: Provider) -> Result<Identity<'_>> {
+        require(!self.unified || p == Provider::Antigravity)?;
         let a = &self.auth;
         match p {
             Provider::Codex => {
@@ -373,7 +394,7 @@ impl Account<'_> {
 
     #[cfg(test)]
     pub fn save(&self, pool: &Shared, operation: &str, previous: Option<&Record>, auth: Value, metadata: Option<Value>) -> Result<u64> {
-        self.commit(pool, operation, previous.map_or(Save::First, Save::Renew), Record::files(self.provider, auth, metadata)?)
+        self.commit(pool, operation, previous.map_or(Save::First, Save::Renew), Record::files(self.provider, auth, metadata, false)?)
     }
 
     pub(super) fn commit(&self, pool: &Shared, operation: &str, save: Save<'_>, mut new: Record) -> Result<u64> {
@@ -470,7 +491,7 @@ impl Account<'_> {
             let identity = candidate.identity(self.provider)?;
             for (id, record) in saved.records {
                 if record.saved_by(self.id) {
-                    if candidate.auth != record.auth || candidate.metadata != record.metadata {
+                    if !candidate.same_files(&record) {
                         return Err(Stale);
                     }
                     std::fs::File::open(olo_xdg::config_dir()).and_then(|dir| dir.sync_all()).map_err(|_| Failure::Store)?;

@@ -160,7 +160,7 @@ impl ScratchHost {
     fn seed_project(&mut self) {
         self.start_daemon(false, None, None);
         let made = self
-            .ask(Request::ProjectCreate { name: "p".into(), root_cwd: self.dir.to_string_lossy().into_owned(), make_folder: false })
+            .ask(Request::ProjectCreate { name: "p".into(), root_cwd: self.dir.to_string_lossy().into_owned(), make_folder: false, accent: None })
             .expect("daemon answers ProjectCreate");
         assert!(made.ok, "ProjectCreate failed: {:?}", made.error);
         self.stop_daemon();

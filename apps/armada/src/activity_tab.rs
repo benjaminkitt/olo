@@ -529,6 +529,8 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
         W::MadeProject { name, folder } => tr!("{} made the project “{}”, in {}", who, name, folder),
         W::RenamedProject { from, to } => tr!("{} renamed the project “{}” to “{}”", who, from, to),
         W::MovedProject { name, folder } => tr!("{} changed the folder of the project “{}” to {}", who, name, folder),
+        // (The host's English line until the app shows accent colours.)
+        W::ChangedAccent { .. } | W::RemovedAccent { .. } => return None,
         W::AppliedManifest { name } => tr!("{} changed the project “{}” from a manifest", who, name),
         W::MadeLead { handle, fork: true } => tr!("{} made the fork {} the project’s lead", who, handle),
         W::MadeLead { handle, fork: false } => tr!("{} made {} the project’s lead", who, handle),

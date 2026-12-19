@@ -45,16 +45,18 @@ impl ArmadaApp {
 
     /// The tab's main control takes the keyboard back, unless a field has it: what had it
     /// (a sheet's field, a confirmation's button) is gone, or was the button that asked.
-    fn keyboard_back(&mut self, cx: &mut Cx<Self>) {
+    pub(crate) fn keyboard_back(&mut self, cx: &mut Cx<Self>) {
         if self.edit_field(cx).is_none() && !self.any_search_focused(cx) {
             self.give_tab_keyboard(cx);
         }
     }
 
-    /// Whether a sheet or a confirmation is open in the page, or the notice that the
-    /// settings didn't read asks whether to start fresh.
+    /// Whether a sheet or a confirmation is open in the page (Activity's Remove Files
+    /// among them), or the notice that the settings didn't read asks whether to start
+    /// fresh. (Activity's question wasn't counted: when it went, the keyboard stayed on the
+    /// button that asked or answered it, and Down chose nothing in the list.)
     pub(crate) fn asking_in_page(&self) -> bool {
-        self.sheet != InlineSheet::None || self.pending_confirm.is_some() || !self.page_default()
+        self.sheet != InlineSheet::None || self.pending_confirm.is_some() || self.activity.confirm.is_some() || !self.page_default()
     }
 
     /// Whether a page's own default button is the window's: not while the notice across
@@ -65,9 +67,12 @@ impl ArmadaApp {
     }
 
     /// After each message: one that put a sheet or a confirmation away (by any of the
-    /// many ways one goes) gives the keyboard back.
-    pub(crate) fn keyboard_after(&mut self, asked_before: bool, cx: &mut Cx<Self>) {
-        if asked_before && !self.asking_in_page() {
+    /// many ways one goes) on the page that asked gives the keyboard back. One that chose
+    /// another page leaves it where the choosing put it: the new page has it, or the
+    /// sidebar's rows keep it while the arrow keys walk them. (The page's list took it after
+    /// the first Down, and the second Down chose in that list instead of the next page.)
+    pub(crate) fn keyboard_after(&mut self, asked_before: bool, tab_before: MainTab, cx: &mut Cx<Self>) {
+        if asked_before && !self.asking_in_page() && self.tab == tab_before {
             self.keyboard_back(cx);
         }
     }

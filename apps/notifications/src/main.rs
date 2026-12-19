@@ -1951,7 +1951,7 @@ fn release(holds: &mut HashMap<String, Instant>, held: &mut Vec<Note>, now: Inst
 /// Whether the screen is shared, and whether a recording is going on
 /// this display, or asked for (its recorder's status there from its
 /// countdown on). Read off the UI's thread, by the bus's as a note comes
-/// and by a watcher's as either file changes, and kept for the UI
+/// and by a watcher's as one of the files changes, and kept for the UI
 /// (`SharedScreen`): files read on it held banners, History and PutAway
 /// up while a disk was slow.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1962,9 +1962,15 @@ pub struct ScreenNow {
 }
 
 impl ScreenNow {
+    /// The screen counts as shared while the portal shares any of it, and
+    /// while anything is shown live on an AirPlay receiver (Show on
+    /// AirPlay): a display shown on a room's TV has the banners in it. As
+    /// with the portal's shares, a window shown alone counts too. A film
+    /// played on a receiver doesn't.
     pub fn read() -> ScreenNow {
         let going = olo_protocol::recording::going_on(&olo_protocol::recording::this_display());
-        ScreenNow { shared: !olo_protocol::sharing::SharingState::load().shares.is_empty(), recording: going.as_ref().is_some_and(|g| g.recording), reserved: going.is_some() }
+        let shared = !olo_protocol::sharing::SharingState::load().shares.is_empty() || olo_protocol::airplay::all().iter().any(|p| p.live);
+        ScreenNow { shared, recording: going.as_ref().is_some_and(|g| g.recording), reserved: going.is_some() }
     }
 }
 
@@ -2314,9 +2320,10 @@ fn main() -> std::process::ExitCode {
         follow_deskbar(proxy.clone());
         let ticker = proxy.clone();
         watches.extend(olo_kit_base::watch::watch([NotificationSettings::path()], move |_| ticker.send(Msg::Tick)));
-        // (A share or a recording begun or ended: read on the watcher's
-        // thread, never the UI's, which is told to look.)
-        for path in [olo_protocol::sharing::SharingState::path(), olo_protocol::recording::path_for(&olo_protocol::recording::this_display())] {
+        // (A share, a recording or a show on AirPlay begun or ended: read
+        // on the watcher's thread, never the UI's, which is told to look.
+        // Each AirPlay play has a file of its own in its folder.)
+        for path in [olo_protocol::sharing::SharingState::path(), olo_protocol::recording::path_for(&olo_protocol::recording::this_display()), olo_protocol::airplay::dir()] {
             let (ticker, screen) = (proxy.clone(), screen.clone());
             watches.extend(olo_kit_base::watch::watch([path], move |_| {
                 *screen.lock().unwrap() = ScreenNow::read();
@@ -3038,5 +3045,103 @@ mod tests {
         // 5. CLI `--clear 20 999` (pinned + missing) clears 0 and exits non-zero (Astra 22).
         let fail_code = cli::run_on(&client, None, &["--clear".into(), "20".into(), "999".into()]);
         assert_eq!(fail_code, std::process::ExitCode::FAILURE);
+    }
+
+    /// Set in the copy of the test below that runs as `olo-airplay`.
+    const AS_A_PLAY: &str = "OLO_NOTIFICATIONS_TEST_AS_A_PLAY";
+
+    /// A screen shown live on an AirPlay receiver quiets the banners as a
+    /// share does, and a film played there doesn't. A play counts only
+    /// while the process it names is an `olo-airplay`, so the test runs
+    /// again as one: started through a link of that name (a process is
+    /// named after the path it was started by), in a runtime folder of
+    /// its own, it writes plays naming itself there and reads what the
+    /// centre reads.
+    #[test]
+    fn a_screen_shown_on_airplay_counts_as_shared() {
+        const NAME: &str = "tests::a_screen_shown_on_airplay_counts_as_shared";
+        if std::env::var_os(AS_A_PLAY).is_some() {
+            let play = |live: bool| olo_protocol::airplay::Playing {
+                pid: std::process::id(),
+                receiver: "Meeting Room".into(),
+                title: if live { "Built-in Display" } else { "Holiday.mp4" }.into(),
+                path: None,
+                state: if live { "showing" } else { "playing" }.into(),
+                position: None,
+                duration: None,
+                rate: 1.0,
+                as_of: 0,
+                started: 1,
+                live,
+            };
+            assert!(!ScreenNow::read().shared, "nothing is shared or shown yet");
+            play(false).write().expect("write the film's play");
+            assert!(!ScreenNow::read().shared, "a film playing on a receiver isn't a share");
+            play(true).write().expect("write the live show's play");
+            assert!(ScreenNow::read().shared, "a screen shown live on a receiver is");
+            // A FIFO left among the plays is skipped, not waited on: the
+            // centre reads the folder as each notification comes.
+            use std::os::unix::ffi::OsStrExt as _;
+            let fifo = std::ffi::CString::new(olo_protocol::airplay::dir().join("stray.json").as_os_str().as_bytes()).expect("the FIFO's path");
+            assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0, "make a FIFO among the plays");
+            assert!(ScreenNow::read().shared, "a screen shown live on a receiver is, a FIFO beside its play");
+            // A title as long as the command line allows, written as
+            // olo-airplay writes it: still a play, read in full.
+            let long = olo_protocol::airplay::Playing { title: "\"".repeat(33_000), ..play(true) };
+            long.write().expect("write the play with a long title");
+            assert!(ScreenNow::read().shared, "a screen shown live under a long title is");
+            assert!(olo_protocol::airplay::all().iter().any(|p| p.title == long.title), "the play with a long title is read");
+            // A file over the limit is skipped, though it says it plays.
+            let mut over = serde_json::to_vec(&play(true)).expect("the play, in JSON");
+            over.resize(8 * 1024 * 1024 + 1, b' ');
+            std::fs::write(olo_protocol::airplay::path_of(std::process::id()), over).expect("write a play over the limit");
+            assert!(!ScreenNow::read().shared, "a play's file over the limit is skipped");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a runtime folder");
+        let named = dir.path().join("olo-airplay");
+        std::os::unix::fs::symlink(std::env::current_exe().expect("this test's program"), &named).expect("link it as olo-airplay");
+        let mut child = std::process::Command::new(&named)
+            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .env(AS_A_PLAY, "1")
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env_remove("OLO_AIRPLAY_DIR")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("run the test as olo-airplay");
+        // Its output, read to the end on threads of their own, then its
+        // exit, both waited for no longer than the hang guard. The exit is
+        // waited for without reaping the copy (`WNOWAIT`), so that its
+        // number stays its own until `child.wait()` below.
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let (mut out, mut err) = (child.stdout.take().expect("its output"), child.stderr.take().expect("its errors"));
+        let pid = child.id();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::Read as _;
+            let errors = std::thread::spawn(move || {
+                let mut said = Vec::new();
+                let _ = err.read_to_end(&mut said);
+                said
+            });
+            let mut said = Vec::new();
+            let _ = out.read_to_end(&mut said);
+            said.extend(errors.join().unwrap_or_default());
+            // SAFETY: siginfo_t is plain data, all zeros a valid value.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            while unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } == -1
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+            {}
+            let _ = tx.send(said);
+        });
+        let said = rx.recv_timeout(HANG_GUARD);
+        if said.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait().expect("the test as olo-airplay, ended");
+        let said = String::from_utf8_lossy(&said.unwrap_or_else(|_| panic!("the test as olo-airplay didn't end within {HANG_GUARD:?}"))).into_owned();
+        assert!(status.success() && said.contains("1 passed"), "the test as olo-airplay:\n{said}");
     }
 }

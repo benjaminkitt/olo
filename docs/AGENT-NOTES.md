@@ -833,6 +833,14 @@ old time between showing the submitted text and reading the stored copy.
   seven): tests that read data read the *installed* copy instead, so
   the veil's passed on files that had gone from the tree. A test that
   must read the tree's data regardless: `OLO_DATA=$PWD/data`.
+- **A test that runs its own binary again as a child program**
+  (`Command::new(current_exe())` with `--exact NAME --nocapture`, as
+  `crates/app_server/tests/close_all.rs` does) reads the child's test
+  harness on the same pipe as the child's own words, and the harness's
+  `test NAME ... ` has no line end. The child's first line then starts with
+  that text, so a reader that matches a prefix (`strip_prefix`) misses it
+  and waits for the hang guard. Find the marker anywhere in the line
+  (`split_once`), as that test does (2026-12-19).
 - **The system Python has PIL and nothing else** (no numpy, fontTools
   or torch). A venv for a one-off: `uv venv /var/tmp/NAME` and `uv pip
   install --python /var/tmp/NAME/bin/python …`; the GPU's is
@@ -1165,6 +1173,23 @@ Learned making shortcuts of two parts (2026-11-20):
   item's place; it opens with the current item over the field, so the
   item wanted is at the field's centre plus its offset from the current
   one, in points (`tsession click` takes points).
+- **A character typed by a unit test's key needs its `key_char`.**
+  (2026-12-18, Quick Look's keys.) `cx.headless_key("7")` presses the
+  key and types nothing, so a search field stays empty and the test
+  fails far from the cause. `cx.headless_key("7->7")` gives the press
+  the character it types (what follows `->` is its `key_char`).
+- **Quick Look in a test desktop: Space on a file in Tracker, and tell
+  the two windows apart by id.** (2026-12-18.) Tracker opens a folder
+  in its column view, which titles the window after the folder
+  selected, so with a folder in Quick Look both windows carry its name.
+  Take Tracker's window id while it is still titled for its folder, and
+  treat every other window of its process as Quick Look. Quick Look
+  opens over Tracker: move Tracker aside first (`{"type":"place",
+  "id":ID,"frame":{…}}`), or a crop of Quick Look shows Tracker beside
+  it. Quick Look's ↓ steps in Tracker's order, which need not be by
+  name (a folder of a sound, a note and a PDF listed the PDF first and
+  the sound last): read the order from Tracker's tree (its `ListItem`
+  nodes) before saying a step went the wrong way.
 
 ### Geometry in a Wayland commit
 
@@ -1579,6 +1604,44 @@ test (`if [ "$n" -eq 30 ]; then rm -rf -- …; fi`), or end each step
 with `|| exit 1`. On 2026-12-18 a scratch cleanup continued past its
 failed count check this way. The two folders it removed were on the
 list anyway.
+
+### Zig's shared cache kept Jato from storing the carried builds (2026-12-18, zig-cache)
+
+The four carried scripts (`crates/armadad-carried`,
+`crates/rex-link-carried`, `crates/diskbackup-host`, `apps/pool`)
+compile C with Zig in their nested Cargo builds. Zig kept it all in
+`~/.cache/zig`, which every script, target and worktree on the account
+shared. Jato doesn't store a build in which a file one script's tool
+changed was also examined by another script or another build:
+`jato why` named `~/.cache/zig/h/timestamp`, written by
+rex-link-carried's script and read by armadad-carried's, and Armada's
+build was never stored. Each nested Cargo now gets caches of its own
+under `CACHE/olo/zig/ID/PACKAGE/ZIG-TARGET` (`tools/carried.rs`), where
+CACHE is `$XDG_CACHE_HOME` when it is absolute, else `~/.cache`, and ID
+is a hash of the checkout and its target folder. The layout was
+verified on Jato 0.22.274:
+- Kept under the target folder or `OUT_DIR`, the caches still missed.
+  CACHE is taken to be outside the checkout and the target folder: an
+  `XDG_CACHE_HOME` inside the target folder brings that back.
+- Shared by every worktree (no ID), one worktree's build of changed C
+  rewrote index files that another worktree's stored build had read,
+  and that build was no longer put back whole.
+- `CACHE/olo/zig` is made by hand once for each cache root
+  (`mkdir -p ~/.cache/olo/zig` on this host). Jato checks the entries
+  of a folder a build script made, so if one worktree's script made
+  it, each other worktree's first build there changes it.
+
+On this host the change was measured with Jato 0.22.275 and 0.22.277
+(`jato build -p olo-armada -p olo-rex -p olo-pool`, two runs before it
+and three after). All five Cargo runs succeeded, and Jato stored none
+of them, each for a reason in Armada's nested aarch64 build. The first
+was refused because the nested Cargo examined olo-armada-pty's saved
+diagnostics (`fingerprint/output-lib-olo_armada_pty`) before writing
+them. The other four were refused because
+`armadad/aarch64-unknown-linux-musl/aarch64-unknown-linux-musl/release/build/adler2/HASH/out`
+changed during the build. Both are being reproduced in Jato. No run
+named a Zig cache. Until Jato stores a whole build of Armada, the hit
+on a repeat and the restore into an empty target are not shown.
 
 ### A carried program missing from OUT_DIR (2026-12-12, release-cache)
 
@@ -2010,7 +2073,10 @@ rows are banded alike finds each row's fill by the row's place (what agents read
   Modifiers::default())`, `cx.headless_button(at, MouseButton::Left, down)` and
   `cx.headless_wheel(at, delta)`, each answering a receiver once what it sent is on the
   looper's queue. Wait on the receiver. What the test asks the window after that is taken
-  after the input and everything it caused.
+  after the input and everything it caused. `cx.headless_click(at)` answers nothing, so
+  what a test asks right after it can be taken before the click: Activity's row chosen by
+  the round before still read as chosen (2026-12-18). Click with a move, a press and a
+  release, each waited on (`click_at` in Armada's `projects_shown`).
 - Read the drawing as the window's flush ends: `lint::drawn(&window, review::drawn_parts)`,
   and `lint::drawn(&window, |cx| agent::tree(cx).nodes)` for what agents read. One answer,
   with no asking again. `drawn_parts` asked alone can meet a window that can't draw yet
@@ -5934,6 +6000,15 @@ what the window reports. To see it fail once, set `BUSY_FOR` long in
 that build alone and hold the looper inside the message until the
 thread's answer is queued.
 
+A wait that asks again from `after_flush` reaches the view at once
+(`WindowCx::update_main_view`), never through `ViewRef::update` or
+`send` (2026-12-19, `lint::until_drawn`). Those queue a task for the
+looper, and a looper with a task queued doesn't sleep: it runs the task,
+flushes, and runs the `after_flush` that queues the next. That keeps a
+core busy for as long as the worker the test waits on takes. The test that holds
+the wait open and counts its questions is
+`ui_lint_until_drawn_asks_once_for_each_flush`.
+
 ### What a review signed off is what gets built
 
 The background group's design was reviewed (2026-11-20) and the
@@ -7971,6 +8046,47 @@ above is of the days before). What met:
   hand cursor, not an arrow — do not misread it in screenshots as web
   `PointingHand` (`FollowLink`), which is only requested over actual links.
 
+**Antigravity (`agy` 1.6.0) sign-in files and line-mode sign-in** (2026-12-18):
+- `agy` 1.6.0 keeps a sign-in in one of two files in `~/.gemini/antigravity-cli/`.
+  It reads `antigravity-oauth-token-unified` while
+  `~/.gemini/antigravity-unified-session` exists, and `antigravity-oauth-token`
+  while it does not, never both. It tests the marker with a plain `stat`, which
+  follows a link. Both files hold the same `StoredToken` JSON, and the file
+  reader accepts only `auth_method` `"consumer"`. Any other value, or none,
+  gives "unrecognized saved credential format".
+- `agy login --no-browser` prints the link on one line, then "Paste the
+  authorization code (or full callback URL) and press Enter:". Under a PTY it
+  reads the code whole (216 characters tried) and exits 0 when signed in, or 1
+  with one `Error: …` line. Google out of reach gives `Error: token exchange
+  failed: Post "https://oauth2.googleapis.com/token": …` (and a log line with
+  "network error"); a refused code gives `oauth2: "invalid_grant"`. An
+  account with more than one plan gets "Select a plan:" and "Enter plan number
+  (1-N, or q to cancel): " first; agy may already have saved a token by then.
+  `agy login --status` exits 0 when signed in.
+- `agy login --help` prints to stderr. In a fresh home, `--help` and `login
+  --status` write nothing, and `login --no-browser` writes nothing while it
+  waits for the code. It saves the token once the code is accepted, which
+  can come before the plan list, as above. The full-screen `agy` writes its
+  settings, logs, caches and conversations into `$HOME/.gemini` (folders
+  0755, most files 0644).
+- Add Account runs `agy login --no-browser` in a home the Account Pool makes.
+  The pool refuses a `.gemini` folder of 0755, so it makes `.gemini` and
+  `.gemini/antigravity-cli` 0700 before agy starts. Traced with strace, `agy
+  login --no-browser` makes no folder and changes no mode up to the code's
+  exchange. Its save after a real code has not been traced. agy never opens
+  or reads the marker, so the pool writes an empty one. A full-screen `agy`
+  with no arguments asks for a browser, which the pool's home has none of,
+  and comes to "No account added". agy may have saved a token by its plan
+  list, and what it exits with after a q there has not been seen, so the
+  daemon takes Add Account's sign-in only after agy exits with 0. Any other
+  end has the pool discard the sign-in's folder, and the dialog shows "No
+  account added" above what agy printed.
+- To probe `agy` safely, give it a home of its own under your temporary
+  folder, `DBUS_SESSION_BUS_ADDRESS` at a socket that isn't there, made-up
+  codes and tokens, and `https_proxy` at a closed port such as
+  `http://127.0.0.1:9`, so nothing reaches Google. `strace -f -e
+  trace=openat,newfstatat` shows which token file it reads.
+
 **Antigravity (`agy` 1.5.18) keyring, sign-in isolation & `jato` target binaries** (2026-11-28):
 - `agy` 1.5.18 stores its OAuth sign-in in the login keyring (`service=gemini`,
   `username=antigravity`, the same `StoredToken` JSON as its file) and reads
@@ -8057,6 +8173,11 @@ above is of the days before). What met:
   claim measured that way counted the new `crates/xdg/src/file.rs` as −42
   lines instead of +81 (Codex caught it in review). `git add -N PATH` first,
   or count the file itself.
+- `tools/dev/test-changed` picks packages and live tests from `git diff
+  --name-only`, which leaves untracked files out: a new test file's live
+  tests are not run (nor its package's tests, when nothing else in the
+  package changed) until `git add -N PATH` (2026-12-19, Close All's new
+  `crates/app_server/tests/close_all.rs`).
 - `words merge LANG` refuses unless the catalog then has every word of
   `en.txt`. From 2026-11-25 to 2026-12-08 every catalog lacked 161 (the
   account move's), so builders appended their blocks by hand; since then
@@ -8649,6 +8770,40 @@ above is of the days before). What met:
   nothing changes. Use `olo_kit::lint::drawn(&window, move |cx|
   olo_kit::menu::choose_shown(cx, command))` (Armada's
   `test_host::choose`).
+- **Back needs a real connection in an Armada window test
+  (2026-12-17).** `connect_files` gives the window a `conn` and a
+  host id, but no `connected_host` and no route in `connections`.
+  `note_place` keeps no place without the first and `go` steps nowhere
+  without the second, so Back does nothing and the test fails because
+  of the fixture. Use a served host (`projects_shown::host` with
+  `window_on`, or `helm_tests::HostFixture`) and wait for the page
+  with a guard: Back arrives after the turn that asks for it.
+- **A list's rows out of sight are not nodes (2026-12-17).** A
+  `ColumnListView` draws, and agents read, only the rows near the
+  visible viewport. With 40 agents and the tree scrolled to the end,
+  `lint::nodes` has no node for the first agent, so a test checking
+  visibility should treat a missing node as out of view.
+- **An Armada page comes forward through `Msg::SelectTab`, never by
+  setting `tab` (2026-12-18).** Only `SelectTab` puts away what the
+  page left was asking (its confirmation, the fill sheet and Activity's
+  Remove Files question) and gives the page chosen the keyboard. Show
+  Lead and the update notice's View Screens and Update set `tab`
+  themselves, so Vault's question stayed open behind the new page and
+  Go stayed dimmed with nothing on screen to answer. A terminal's answer
+  and a project made set it too, so a screen under control on Agent
+  Screens stayed controlled out of sight and took the keys typed with
+  Agent in front. Where the page may change, write `if self.tab !=
+  MainTab::X { self.handle(Msg::SelectTab(MainTab::X.index()), cx) }`,
+  as the agent row, `show_file_manager`, `open_screen_live` and
+  `ProjectMade` do, or send `Msg::ShowAgent`, as a terminal's answer
+  does. A page already in front keeps its own question, and a screen
+  opened by name keeps the tree's band. Coming to Agent, `SelectTab`
+  shows the chosen agent's terminal itself (`show_terminal(false)`),
+  so choose the agent first and don't call `sync_terminal_for_selected`
+  after it. That call asks again while the first attach is still out,
+  and `TermSync` sends a second attach when the first is answered: a
+  whole second snapshot on a slow link. Only the page already in front
+  asks with `sync_terminal_for_selected`, as `Msg::ShowAgent` does.
 - **A test daemon takes up a new build in place with `kill -URG PID`
   (2026-12-05).** `tools/dev/armada-lint seed` leaves a daemon of its
   own running the carried static build

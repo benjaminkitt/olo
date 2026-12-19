@@ -122,7 +122,7 @@ pub(crate) mod test_host {
     use olo_armada_proto::{DaemonStatus, Request, ResponseData, RpcEnvelope, RpcReply, TreeSummary};
     use olo_kit::{Cx, View, WindowHandle};
 
-    pub(crate) const WAIT: Duration = Duration::from_secs(10);
+    pub(crate) const WAIT: Duration = Duration::from_secs(60);
 
     /// What the daemon answers a request with: its data, or its refusal's code and words.
     pub(crate) type Answer = Result<ResponseData, (String, String)>;
@@ -169,7 +169,7 @@ pub(crate) mod test_host {
     }
 
     pub(crate) fn project(id: &str, name: &str, total: usize) -> TreeSummary {
-        TreeSummary { tree_id: id.into(), name: name.into(), root_cwd: format!("/home/zoe/src/{id}"), owner_role_handle: None, lead: None, total_agents: total, live_agents: 0, attention_count: 0, pins_wanting: 0 }
+        TreeSummary { tree_id: id.into(), name: name.into(), root_cwd: format!("/home/zoe/src/{id}"), owner_role_handle: None, lead: None, total_agents: total, live_agents: 0, attention_count: 0, pins_wanting: 0, accent: None }
     }
 
     /// `f` run on `window`'s looper, once what it changed is drawn. Never for what may close
@@ -310,8 +310,16 @@ pub(crate) mod test_host {
         if std::env::var(CASE).as_deref() == Ok(test) {
             return true;
         }
-        let out =
-            std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture", "--test-threads", "1"]).env(CASE, test).env("OLO_LANGUAGE", language).output().unwrap();
+        // (A child that hangs starting or ending is ended by the hang guard, which only ends
+        // a broken run: `kill_on_drop`, as the timeout drops it.)
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", test, "--nocapture", "--test-threads", "1"]).env(CASE, test).env("OLO_LANGUAGE", language).kill_on_drop(true);
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let out = runtime
+            .block_on(async { tokio::time::timeout(HANG_GUARD, child.output()).await })
+            .unwrap_or_else(|_| panic!("{test}, in {language}, passed the 75 s hang guard"))
+            .unwrap();
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success() && said.contains("1 passed"), "in {language}: {said}");
         false

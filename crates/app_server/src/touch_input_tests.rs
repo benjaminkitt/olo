@@ -65,14 +65,20 @@ impl Rig {
     }
 
     pub(super) fn request_ok(&mut self, request: Request) -> BufReader<UnixStream> {
+        let (reply, listener) = self.ask(&request);
+        assert!(matches!(reply, Reply::Ok), "{request:?}: {reply:?}");
+        listener
+    }
+
+    /// app_server's reply to `request`, and the connection it came on.
+    pub(super) fn ask(&mut self, request: &Request) -> (Reply, BufReader<UnixStream>) {
         let stream = UnixStream::connect(olo_protocol::socket_path().unwrap()).unwrap();
         stream.set_nonblocking(true).unwrap();
         let mut listener = BufReader::new(stream);
-        serde_json::to_writer(listener.get_mut(), &request).unwrap();
+        serde_json::to_writer(listener.get_mut(), request).unwrap();
         listener.get_mut().write_all(b"\n").unwrap();
         let reply = self.read_reply(&mut listener);
-        assert!(matches!(reply, Reply::Ok), "{request:?}: {reply:?}");
-        listener
+        (reply, listener)
     }
 
     fn read_reply(&mut self, listener: &mut BufReader<UnixStream>) -> Reply {
@@ -1162,6 +1168,9 @@ mod lid_tests;
 
 #[path = "roster_tests.rs"]
 mod roster_tests;
+
+#[path = "close_group_tests.rs"]
+mod close_group_tests;
 
 #[path = "icon_tests.rs"]
 mod icon_tests;

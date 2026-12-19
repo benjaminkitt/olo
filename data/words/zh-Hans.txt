@@ -25795,6 +25795,12 @@ other: “{}”和另外 {n} 个程序仍在此窗口中运行。仍要关闭吗
 “{}” wasn’t closed: {}.
 “{}”未能关闭：{}。
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+“{}”未被删除，但无法放回原处：{}。它保存在 {}。
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+“{}”未被删除；它现在在同一文件夹中名为“{}”。
+
 “{}”, made {}{}. What's checked comes back:
 “{}”，创建于 {}{}。将恢复勾选的内容：
 
@@ -35496,3 +35502,36 @@ Backup couldn’t read your passwords and sign-ins. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}：无法保存。{} 请在登录密钥环准备就绪后再次导入该备份。
+
+New Rich Text
+新建富文本
+
+Plain Text
+纯文本
+
+Rich Text
+富文本
+
+Rich Text Document
+RTF 文档
+
+OpenDocument Text
+OpenDocument 文本
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+无法读取图片“{}”。请将它的文件放回原处或从文档中删除它，然后重新保存。
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+other: 此文档中有 {n} 张图片无法读取。请将它们的文件放回原处或从文档中删除它们，然后重新保存。
+
+The header and footer weren’t saved
+页眉与页脚未保存
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+此磁盘无法随“{}”保留页眉与页脚。文本已保存，页眉与页脚仍保留在此窗口中。若要保留它们，请将文档保存为富文本，或保存到其他磁盘。
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+无法存放它的图片。请释放主文件夹中的空间，然后重新打开。
+
+Its pictures couldn’t be stored. {}
+无法存放它的图片。{}

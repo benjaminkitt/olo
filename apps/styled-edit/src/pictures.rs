@@ -12,7 +12,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use olo_kit::RenderImage;
@@ -34,6 +34,40 @@ pub struct Pictures {
     send: Option<Arc<dyn Fn(Loaded) + Send + Sync>>,
     /// Pictures on the web: the file each is kept in, and its address.
     web: HashMap<PathBuf, String>,
+    /// Pictures pasted, decoded once (`Pictures::pasted`).
+    pasted: Pasted,
+}
+
+/// A pasted picture decoded whole, and its size in pixels as its file has
+/// it: None when it can't be read.
+pub type Decoded = Option<(Arc<RenderImage>, (u32, u32))>;
+
+/// The pictures pasted in a window, each decoded once, on the worker of
+/// the paste that first asks for it. A paste of the same picture while it
+/// decodes waits for that decode; one after it is given it. A held
+/// picture's name is its bytes' hash, so a path is one picture. One that
+/// couldn't be read isn't kept: the next paste reads its file again, which
+/// may be whole by then. What it keeps is what the window's slots keep to
+/// draw, for as long.
+#[derive(Clone, Default)]
+pub struct Pasted(Arc<Mutex<HashMap<PathBuf, Arc<OnceLock<Decoded>>>>>);
+
+impl Pasted {
+    /// The picture held at `path`, decoded (once, if it can be read). On a
+    /// worker.
+    pub fn decoded(&self, path: &Path) -> Decoded {
+        let once = self.0.lock().unwrap_or_else(|e| e.into_inner()).entry(path.to_owned()).or_default().clone();
+        let decoded = once.get_or_init(|| decode_sized(path).ok()).clone();
+        if decoded.is_none() {
+            // (Its decode, and no later one: a paste that waited on it
+            // takes out only what it waited on.)
+            let mut pasted = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if pasted.get(path).is_some_and(|now| Arc::ptr_eq(now, &once)) {
+                pasted.remove(path);
+            }
+        }
+        decoded
+    }
 }
 
 /// The largest picture fetched from the web.
@@ -60,9 +94,7 @@ impl Pictures {
     /// fetched: asked for as any other ([`Pictures::image`]), it's
     /// fetched first.
     pub fn web(&mut self, url: &str) -> PathBuf {
-        use sha2::Digest as _;
-        let digest = sha2::Sha256::digest(url.as_bytes());
-        let name: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        let name = sha256_hex(url.as_bytes());
         // (Its kind as its address says it, for the decoder.)
         let ext = url
             .split(['?', '#'])
@@ -101,6 +133,12 @@ impl Pictures {
                 None
             }
         }
+    }
+
+    /// The pictures pasted in this window, for a paste's worker to decode
+    /// each once.
+    pub fn pasted(&self) -> Pasted {
+        self.pasted.clone()
     }
 
     /// A worker's picture, kept.
@@ -152,14 +190,23 @@ fn fetch(url: &str, to: &Path) -> Result<(), String> {
 }
 
 fn decode(path: &Path) -> Result<Arc<RenderImage>, String> {
+    decode_sized(path).map(|(image, _)| image)
+}
+
+/// The picture at `path` decoded whole, as it's drawn, and its size in
+/// pixels as its file has it. On a worker.
+pub fn decode_sized(path: &Path) -> Result<(Arc<RenderImage>, (u32, u32)), String> {
+    #[cfg(test)]
+    tests::DECODED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (img, _) = olo_images::open(path)?;
+    let px = (img.width(), img.height());
     let img = if img.width().max(img.height()) > MOST { img.thumbnail(MOST, MOST) } else { img };
     // (The kit's pictures are BGRA, alpha straight.)
     let mut bgra = img.to_rgba8();
     for p in bgra.pixels_mut() {
         p.0.swap(0, 2);
     }
-    Ok(Arc::new(RenderImage::new([image::Frame::new(bgra)])))
+    Ok((Arc::new(RenderImage::new([image::Frame::new(bgra)])), px))
 }
 
 /// The points a picture `px` pixels big takes: its pixels at 96 to the
@@ -179,18 +226,155 @@ pub fn pixels(path: &Path) -> Option<(u32, u32)> {
 
 /// The bytes `path` goes into a Word, OpenDocument or RTF file or a web
 /// page as: its own if it's a PNG or JPEG (or, `any`, a GIF or WebP too),
-/// else made a PNG.
+/// else made a PNG from the bytes read (`plain_bytes`). None when it isn't
+/// a picture in a plain file. On a worker.
 pub fn export_bytes(path: &Path, any: bool) -> Option<Vec<u8>> {
-    let data = std::fs::read(path).ok()?;
+    let data = plain_bytes(path)?;
+    if !held_whole(path, &data) {
+        return None;
+    }
     match olo_richtext::kind_of_image(&data) {
         Some(("png" | "jpeg", _)) => return Some(data),
         Some(("gif" | "webp", _)) if any => return Some(data),
         _ => {}
     }
-    let (img, _) = olo_images::open(path).ok()?;
+    let (img, _) = olo_images::open_bytes(&data, path).ok()?;
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).ok()?;
     Some(out.into_inner())
+}
+
+/// The bytes of the file at `path`, when it is a plain file: read through
+/// the one handle, opened without waiting, so a pipe or a device put
+/// there in a picture's place holds up no worker (a save's, which Close
+/// and Quit wait for). On a worker.
+fn plain_bytes(path: &Path) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut data = Vec::new();
+    file.read_to_end(&mut data).ok()?;
+    Some(data)
+}
+
+/// `bytes`' SHA-256, in hex.
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A held picture's name before its extension: `held-` and its bytes'
+/// SHA-256. (A picture fetched from the web, in the same folder, is
+/// named by its address's.)
+const HELD: &str = "held-";
+
+/// Whether `data`, read from `path`, is the picture held there, when
+/// `path` is a held picture's (`hold`): its name is its bytes' SHA-256,
+/// so one another program changed since is no longer the document's.
+/// Any other file, and one an older build held (16 hex digits, by a
+/// hash that may differ from one build to the next), is taken as it is.
+fn held_whole(path: &Path, data: &[u8]) -> bool {
+    let named = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix(HELD));
+    match named {
+        Some(sum) if path.parent() == Some(holding().as_path()) => sum == sha256_hex(data),
+        _ => true,
+    }
+}
+
+/// Whether the file at `path` is a plain file holding exactly `data`:
+/// its length first, then read a piece at a time and never past
+/// `data`'s length, so a file swapped for a large one (or a sparse one)
+/// is never read whole to say it isn't. On a worker.
+fn holds(path: &Path, data: &[u8]) -> bool {
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let Ok(mut file) = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path) else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file() && m.len() == data.len() as u64) {
+        return false;
+    }
+    let mut piece = vec![0u8; (64 << 10).min(data.len()).max(1)];
+    let mut at = 0;
+    loop {
+        // (One byte more at the end: there must be none.)
+        let want = piece.len().min(data.len() - at).max(1);
+        match file.read(&mut piece[..want]) {
+            Ok(0) => return at == data.len(),
+            Ok(n) if at + n <= data.len() && piece[..n] == data[at..at + n] => at += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            _ => return false,
+        }
+    }
+}
+
+/// Whether `data` (a PNG or JPEG, from `export_bytes`) is a whole
+/// picture: its chunks or segments run to their end (PNG's IEND,
+/// JPEG's end of image) and it decodes. A file cut short can still
+/// decode, its last rows missing, so both are checked. On a worker.
+pub fn whole(data: &[u8]) -> bool {
+    let ends = match olo_richtext::kind_of_image(data) {
+        Some(("png", _)) => png_ends(data),
+        Some(("jpeg", _)) => jpeg_ends(data),
+        _ => true,
+    };
+    ends && image::load_from_memory(data).is_ok()
+}
+
+/// Whether a PNG's chunks, each its length, type, data and check, run
+/// whole to its IEND.
+fn png_ends(data: &[u8]) -> bool {
+    let mut at = 8;
+    while let Some(head) = data.get(at..at + 8) {
+        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let Some(next) = at.checked_add(12).and_then(|n| n.checked_add(len)).filter(|&n| n <= data.len()) else { return false };
+        if &head[4..8] == b"IEND" {
+            return true;
+        }
+        at = next;
+    }
+    false
+}
+
+/// Whether a JPEG's segments run whole to its end of image: each marker
+/// with a length is passed over by it (a thumbnail inside one too), and
+/// a scan's data, where a 0xFF byte is followed by 0 or a restart
+/// marker, runs to the next marker.
+fn jpeg_ends(data: &[u8]) -> bool {
+    let mut at = 2;
+    loop {
+        // (Fill bytes before a marker.)
+        while data.get(at) == Some(&0xFF) && data.get(at + 1) == Some(&0xFF) {
+            at += 1;
+        }
+        let (Some(0xFF), Some(&marker)) = (data.get(at), data.get(at + 1)) else { return false };
+        at += 2;
+        match marker {
+            0xD9 => return true,
+            0x01 | 0xD0..=0xD7 => continue,
+            _ => {}
+        }
+        let Some(len) = data.get(at..at + 2).map(|l| u16::from_be_bytes([l[0], l[1]]) as usize) else { return false };
+        if len < 2 || at + len > data.len() {
+            return false;
+        }
+        at += len;
+        if marker == 0xDA {
+            // The scan's data, to the next marker.
+            loop {
+                let Some(ff) = data[at..].iter().position(|&b| b == 0xFF) else { return false };
+                at += ff;
+                match data.get(at + 1) {
+                    Some(0x00 | 0xD0..=0xD7) => at += 2,
+                    Some(_) => break,
+                    None => return false,
+                }
+            }
+        }
+    }
 }
 
 /// Where pictures with no file of their own wait for their document to
@@ -203,21 +387,68 @@ pub fn holding() -> PathBuf {
         .join("olo/styled-edit/pictures")
 }
 
-/// Keep picture bytes `data` as a file (in `holding`): its path.
-pub fn hold(data: &[u8]) -> Option<PathBuf> {
-    use std::hash::{Hash, Hasher};
-    let ext = olo_richtext::kind_of_image(data).map_or("png", |k| k.0);
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    data.hash(&mut h);
-    let dir = holding();
-    std::fs::create_dir_all(&dir).ok()?;
-    let path = dir.join(format!("{:016x}.{ext}", h.finish()));
-    if !path.exists() {
-        let tmp = path.with_extension("saving");
-        std::fs::write(&tmp, data).ok()?;
-        std::fs::rename(&tmp, &path).ok()?;
+/// The kind of picture `data` is, as a file's extension, when it's one
+/// StyledEdit reads, by its first bytes. None for anything else: nothing,
+/// a drawing in SVG, text.
+pub fn kind(data: &[u8]) -> Option<&'static str> {
+    if let Some((ext, _)) = olo_richtext::kind_of_image(data) {
+        return Some(ext);
     }
-    Some(path)
+    if data.starts_with(b"II*\0") || data.starts_with(b"MM\0*") {
+        return Some("tiff");
+    }
+    if olo_images::is_jxl(data) {
+        return Some("jxl");
+    }
+    olo_images::heif_brand(data).map(|brand| match brand {
+        olo_images::Heif::Avif => "avif",
+        olo_images::Heif::Hevc => "heic",
+    })
+}
+
+/// Keep picture bytes `data` as a file (in `holding`), named by their
+/// SHA-256: its path. Each writer writes a file of its own and renames it
+/// into place, so the same picture held twice at once is whole for both.
+/// One there already is kept only when it holds these bytes (`holds`):
+/// another program may have changed it or cut it short since, and the
+/// document would show and save that.
+pub fn hold(data: &[u8]) -> std::io::Result<PathBuf> {
+    static WRITERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let ext = kind(data).unwrap_or("png");
+    let dir = holding();
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join(format!("{HELD}{}.{ext}", sha256_hex(data)));
+    if !holds(&path, data) {
+        let writer = WRITERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_extension(format!("{ext}.{}-{writer}.saving", std::process::id()));
+        if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, &path)) {
+            let _ = std::fs::remove_file(&tmp);
+            tracing::warn!("holding a picture: {e}");
+            return Err(e);
+        }
+    }
+    Ok(path)
+}
+
+/// A document read in whose pictures couldn't be kept in `holding`
+/// (a full disk, a folder that can't be written): it isn't opened,
+/// since a save would leave them out with nothing said.
+#[derive(Debug)]
+pub struct NotStored(pub std::io::Error);
+
+impl std::fmt::Display for NotStored {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "its pictures couldn't be stored: {}", self.0)
+    }
+}
+
+impl std::error::Error for NotStored {}
+
+/// A picture of a document read in, kept in `holding`, or the error
+/// that it couldn't be (`NotStored`; of no kind of its own, so a read
+/// never takes it for a file that isn't there).
+pub fn hold_read(data: &[u8]) -> std::io::Result<PathBuf> {
+    hold(data).map_err(|e| std::io::Error::other(NotStored(e)))
 }
 
 /// The folder a saved document's held pictures go in, beside it:
@@ -285,43 +516,155 @@ pub(crate) mod tests {
     /// The folder is removed when it is dropped.
     pub(crate) fn own_cache(test: &str) -> Option<tempfile::TempDir> {
         const CHILD: &str = "OLO_TEST_OWN_CACHE";
-        const CACHE_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
         if std::env::var(CHILD).as_deref() == Ok(test) {
             return None;
         }
         let dir = crate::test_dir::new("se-cache-");
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
             .args(["--exact", test, "--test-threads=1"])
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", dir.path())
             .env("XDG_CACHE_HOME", dir.path().join("cache"))
             .env("TMPDIR", dir.path())
-            .env(CHILD, test)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        // (The child's output ends when it exits; one that hangs is ended by its PID.)
-        let mut output = child.stdout.take().unwrap();
-        let (done, ended) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut log = String::new();
-            let _ = std::io::Read::read_to_string(&mut output, &mut log);
-            let _ = done.send(log);
-        });
-        let Ok(log) = ended.recv_timeout(CACHE_HANG_GUARD) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            panic!("the cache hang guard expired: {test} ran past {} s in its own cache", CACHE_HANG_GUARD.as_secs());
-        };
-        let ran = child.wait().unwrap();
+            .env(CHILD, test);
+        let (ran, log, _) = finish_child(command, test);
         assert!(ran.success() && log.contains("1 passed"), "{test} in its own cache: {log}");
         Some(dir)
+    }
+
+    /// Runs `command`, this program running test `test` again, to its
+    /// end: how it ended, and its output and errors. Its output, read to
+    /// the end on threads of their own, and then its exit are waited for
+    /// within the one hang guard; past it, the child is ended and reaped
+    /// by its own handle, and the test fails. (Its exit is waited for
+    /// without reaping it, `WNOWAIT`, so its PID stays its own until
+    /// `child.wait()`.)
+    pub(crate) fn finish_child(mut command: std::process::Command, test: &str) -> (std::process::ExitStatus, String, String) {
+        use std::io::Read as _;
+        const CHILD_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+        let mut child = command.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let pid = child.id();
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let errors = std::thread::spawn(move || {
+                let mut said = String::new();
+                let _ = err.read_to_string(&mut said);
+                said
+            });
+            let mut said = String::new();
+            let _ = out.read_to_string(&mut said);
+            let errors = errors.join().unwrap_or_default();
+            // SAFETY: siginfo_t is plain data, all zeros a valid value.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let exited = loop {
+                // SAFETY: the child's PID, not reaped yet, and a valid siginfo_t.
+                if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0 {
+                    break Ok(());
+                }
+                let e = std::io::Error::last_os_error();
+                if e.kind() != std::io::ErrorKind::Interrupted {
+                    break Err(e);
+                }
+            };
+            let _ = done.send((said, errors, exited));
+        });
+        let ended = ended.recv_timeout(CHILD_HANG_GUARD);
+        if !matches!(ended, Ok((_, _, Ok(())))) {
+            let _ = child.kill();
+        }
+        let ran = child.wait().unwrap();
+        match ended {
+            Ok((out, err, Ok(()))) => (ran, out, err),
+            Ok((_, _, Err(e))) => panic!("{test} as a child: its end couldn’t be waited for: {e}"),
+            Err(_) => panic!("the hang guard expired: {test} ran past {} s as a child", CHILD_HANG_GUARD.as_secs()),
+        }
+    }
+
+    /// A document's picture held already, changed in the cache since
+    /// (another picture put there, or the file cut short), is held again
+    /// from the document's own bytes when the document is read in again,
+    /// and a save as Rich Text writes those. Before, the document took
+    /// whatever the cache had under that name. One swapped for a large
+    /// sparse file is held again without reading it.
+    #[test]
+    fn a_held_picture_changed_since_is_held_again() {
+        if own_cache("pictures::tests::a_held_picture_changed_since_is_held_again").is_some() {
+            return;
+        }
+        let printer = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png")).unwrap();
+        let picture = olo_richtext::Picture { data: printer.clone(), width: 48.0, height: 48.0, alt: "A printer".into() };
+        let doc = olo_richtext::Document { paragraphs: vec![olo_richtext::Paragraph { picture: Some(picture), ..Default::default() }], ..Default::default() };
+        let docx = olo_richtext::write_docx(&doc).unwrap();
+        let read_in = || crate::convert::from_rich(olo_richtext::read_docx(&docx).unwrap()).unwrap();
+        let held = |runs: &[crate::doc::Run]| runs.iter().find_map(|r| r.style.picture.as_ref()).map(|p| PathBuf::from(&p.path)).expect("a picture");
+        let file = held(&read_in().1);
+        let mut other = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(2, 2)).write_to(&mut other, image::ImageFormat::Png).unwrap();
+        for (changed, how) in [(other.into_inner(), "another picture"), (printer[..40].to_vec(), "cut short")] {
+            std::fs::write(&file, &changed).unwrap();
+            let (text, runs, paras) = read_in();
+            assert_eq!(std::fs::read(held(&runs)).unwrap(), printer, "{how} in the cache was shown");
+            let saved = crate::convert::to_rich_whole(&text, &runs, &paras, crate::doc::Align::Left).expect("every picture read");
+            let written = saved.paragraphs.iter().find_map(|p| p.picture.as_ref()).expect("its picture written");
+            assert!(written.data == printer, "{how} in the cache was saved");
+        }
+        // (What this program has read so far, in bytes: the kernel's count.)
+        let read_so_far = || {
+            let io = std::fs::read_to_string("/proc/self/io").unwrap();
+            io.lines().find_map(|l| l.strip_prefix("rchar: ")).unwrap().parse::<u64>().unwrap()
+        };
+        std::fs::File::create(&file).and_then(|f| f.set_len(256 << 20)).unwrap();
+        let before = read_so_far();
+        assert_eq!(hold(&printer).unwrap(), file);
+        let read = read_so_far() - before;
+        assert!(read < 64 << 10, "{read} bytes read of a sparse file in the picture’s place");
+        assert_eq!(std::fs::read(&file).unwrap(), printer, "a sparse file in the cache wasn’t held again");
     }
 
     /// The pictures a test's child held in its own cache (`own_cache`).
     pub(crate) fn held_in(dir: &tempfile::TempDir) -> usize {
         std::fs::read_dir(dir.path().join("cache/olo/styled-edit/pictures")).map_or(0, |d| d.count())
+    }
+
+    /// How many times a picture has been decoded (`decode_sized`).
+    pub(crate) static DECODED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    /// The same picture pasted twice at once (two windows, or a paste
+    /// pressed again) is held whole for both. Before, both wrote the one
+    /// `.saving` file: one rename could land while the other was still
+    /// writing, its worker decoding half a picture, and the other's rename
+    /// failed, its paste lost with no word.
+    #[test]
+    fn a_picture_held_twice_at_once_is_whole_for_both() {
+        if let Some(dir) = own_cache("pictures::tests::a_picture_held_twice_at_once_is_whole_for_both") {
+            assert_eq!(held_in(&dir), 1, "one picture kept, and nothing half written left beside it");
+            return;
+        }
+        const AT_ONCE: usize = 8;
+        let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+        data.extend((0..8u32 << 20).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8));
+        let data = Arc::new(data);
+        let start = Arc::new(std::sync::Barrier::new(AT_ONCE));
+        let holders: Vec<_> = (0..AT_ONCE)
+            .map(|_| {
+                let (data, start) = (data.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    let path = hold(&data).ok()?;
+                    // (Read as soon as it's held, as the paste's worker does.)
+                    Some((std::fs::read(&path).ok()? == *data, path))
+                })
+            })
+            .collect();
+        let held: Vec<_> = holders.into_iter().map(|h| h.join().unwrap()).collect();
+        assert!(
+            held.iter().all(|h| h.as_ref().is_some_and(|(whole, _)| *whole)),
+            "a picture held at once with another was lost or read half written: {:?}",
+            held.iter().map(|h| h.as_ref().map(|(whole, _)| whole)).collect::<Vec<_>>()
+        );
     }
 
     #[test]

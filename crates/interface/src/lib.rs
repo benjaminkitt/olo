@@ -22,6 +22,8 @@ mod executor;
 #[cfg(test)]
 mod flush_tests;
 mod geometry;
+#[cfg(test)]
+mod hover_tests;
 mod interactive;
 mod layout;
 #[cfg(test)]

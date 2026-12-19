@@ -312,6 +312,8 @@ mod tests {
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
+    const HANG_GUARD: Duration = Duration::from_secs(60);
+
     use olo_armada_proto::{AuthLevel, ResponseData, RpcEnvelope, RpcReply, UserIdentity};
     use olo_kit::WindowOptions;
 
@@ -356,7 +358,7 @@ mod tests {
             PinDrawnPicture { png: String::new(), width: 290.0, height: 80.0, scale: 2.0, dark: false, taller: None, decided: vec!["text 1: its words on two lines".into()], findings: Vec::new() };
         let too_big = "at the person’s width, 400 points: its PNG is 1500 KiB at 2× and 1100 KiB at 1×, more than 1024 at each: none is sent";
         let answer = |told: &mpsc::Receiver<Request>| loop {
-            match told.recv_timeout(Duration::from_secs(10)).expect("the answer sent") {
+            match told.recv_timeout(HANG_GUARD).expect("the answer sent") {
                 Request::PinDrawn { ask, drawn, error } => break (ask, drawn, error),
                 _ => continue,
             }

@@ -420,13 +420,33 @@ impl Db {
     // ---- Trees ----
 
     pub fn upsert_tree(&self, manifest: &TreeManifest) -> Result<(), DbError> {
-        let now = now_ms();
-        let json = serde_json::to_string(manifest)?;
         let c = self.conn.lock().unwrap();
+        Self::write_tree(&c, manifest)
+    }
+
+    /// [`Self::upsert_tree`] for a manifest a person applied, its accent colour as the
+    /// manifest asked: `Some(None)` clears it, and where it named none, the project keeps the
+    /// colour it has as it is written, read under the same lock. (Read before the manifest
+    /// waited for its agents' runs, a colour set or cleared meanwhile from another connection
+    /// was written over.)
+    pub fn upsert_tree_as_asked(&self, manifest: &TreeManifest, accent: Option<Option<&str>>) -> Result<(), DbError> {
+        let c = self.conn.lock().unwrap();
+        let accent = match accent {
+            Some(asked) => asked.map(str::to_owned),
+            None => {
+                let stored: Option<String> = c.query_row("SELECT manifest_json FROM trees WHERE tree_id = ?1", params![manifest.tree_id], |r| r.get(0)).optional()?;
+                stored.map(|json| serde_json::from_str::<TreeManifest>(&json)).transpose()?.and_then(|tree| tree.accent)
+            }
+        };
+        Self::write_tree(&c, &TreeManifest { accent, ..manifest.clone() })
+    }
+
+    fn write_tree(c: &Connection, manifest: &TreeManifest) -> Result<(), DbError> {
+        let json = serde_json::to_string(manifest)?;
         c.execute(
             "INSERT INTO trees(tree_id, name, root_cwd, manifest_json, updated_at) VALUES(?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(tree_id) DO UPDATE SET name=excluded.name, root_cwd=excluded.root_cwd, manifest_json=excluded.manifest_json, updated_at=excluded.updated_at",
-            params![manifest.tree_id, manifest.name, manifest.root_cwd, json, now],
+            params![manifest.tree_id, manifest.name, manifest.root_cwd, json, now_ms()],
         )?;
         Ok(())
     }
@@ -434,8 +454,10 @@ impl Db {
     /// A project made, named `name` (as [`olo_armada_proto::project::checked_name`] kept
     /// it) in `root_cwd`, its id made from its name ([`olo_armada_proto::project::project_id`])
     /// among the ids there: looked at and written under one lock, so two made at once can't
-    /// take one name or one id. Its id; [`DbError::Exists`] where another has its name.
-    pub fn create_project(&self, name: &str, root_cwd: &str) -> Result<String, DbError> {
+    /// take one name or one id. Its accent colour `accent` (as
+    /// [`olo_armada_proto::project::accent_after`] kept it). Its id; [`DbError::Exists`] where
+    /// another has its name.
+    pub fn create_project(&self, name: &str, root_cwd: &str, accent: Option<&str>) -> Result<String, DbError> {
         let now = now_ms();
         let c = self.conn.lock().unwrap();
         let there: Vec<(String, String)> = c.prepare("SELECT tree_id, name FROM trees")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
@@ -451,7 +473,8 @@ impl Db {
         named.push_str(" UNION SELECT value FROM daemon_meta WHERE key GLOB 'vault_project:*'");
         let used: std::collections::HashSet<String> = c.prepare(&named)?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         let tree_id = olo_armada_proto::project::project_id(name, |id| used.contains(id));
-        let manifest: TreeManifest = serde_json::from_value(serde_json::json!({ "tree_id": tree_id, "name": name, "root_cwd": root_cwd }))?;
+        let mut manifest: TreeManifest = serde_json::from_value(serde_json::json!({ "tree_id": tree_id, "name": name, "root_cwd": root_cwd }))?;
+        manifest.accent = accent.map(str::to_owned);
         c.execute(
             "INSERT INTO trees(tree_id, name, root_cwd, manifest_json, updated_at) VALUES(?1, ?2, ?3, ?4, ?5)",
             params![tree_id, name, root_cwd, serde_json::to_string(&manifest)?, now],
@@ -490,16 +513,21 @@ impl Db {
     /// Tree `tree_id`'s record changed by `change` (its name, folder, owner), read and written
     /// under one lock: never a manifest read before and saved over what was changed meanwhile.
     /// A name it is given that another tree has is refused ([`DbError::Exists`]), as
-    /// [`Self::create_project`] refuses it. What it is now.
+    /// [`Self::create_project`] refuses it. Written only where `change` changed it (a colour
+    /// given again as it was writes nothing). What it is now.
     pub fn update_tree(&self, tree_id: &str, change: impl FnOnce(&mut TreeManifest)) -> Result<TreeManifest, DbError> {
         let now = now_ms();
         let c = self.conn.lock().unwrap();
         let json: Option<String> = c.query_row("SELECT manifest_json FROM trees WHERE tree_id = ?1", params![tree_id], |r| r.get(0)).optional()?;
         let mut tree: TreeManifest = serde_json::from_str(&json.ok_or_else(|| DbError::NotFound(format!("tree `{tree_id}`")))?)?;
-        let name_before = tree.name.clone();
+        let before = tree.clone();
         change(&mut tree);
         tree.tree_id = tree_id.to_owned();
-        if tree.name != name_before {
+        if tree == before {
+            tree.agents.clear();
+            return Ok(tree);
+        }
+        if tree.name != before.name {
             let key = olo_armada_proto::project::name_key(&tree.name);
             let others: Vec<String> = c.prepare("SELECT name FROM trees WHERE tree_id != ?1")?.query_map(params![tree_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
             if let Some(other) = others.into_iter().find(|n| olo_armada_proto::project::name_key(n) == key) {
@@ -683,7 +711,8 @@ impl Db {
             let attention_count = agents.iter().filter(|a| a.state.needs_attention()).count();
             let lead = manifest.as_ref().and_then(|t| crate::engine::access::lead_of(t, &agents)).map(|a| a.manifest.handle.clone());
             let pins_wanting = wanting.get(&tree_id).copied().unwrap_or(0);
-            out.push(TreeSummary { tree_id, name, root_cwd, owner_role_handle, lead, total_agents, live_agents, attention_count, pins_wanting });
+            let accent = manifest.as_ref().and_then(|t| t.accent.clone());
+            out.push(TreeSummary { tree_id, name, root_cwd, owner_role_handle, lead, total_agents, live_agents, attention_count, pins_wanting, accent });
         }
         Ok(out)
     }

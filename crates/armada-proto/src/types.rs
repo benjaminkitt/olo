@@ -830,6 +830,12 @@ pub struct TreeManifest {
     /// Whether `oa read` and event payloads redact PII/secrets by default.
     #[serde(default = "default_true")]
     pub redaction_enabled: bool,
+    /// The project's accent colour ([`crate::project::ACCENTS`]), not written when it has
+    /// none, so a project without one is kept and exported as before. In a manifest that is
+    /// applied, none leaves the colour as it is and "none" clears it
+    /// ([`crate::project::accent_after`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
     #[serde(default)]
     pub templates: Vec<KindTemplate>,
     #[serde(default)]

@@ -120,6 +120,12 @@ pub struct TreeSummary {
     /// ([`crate::PinInfo::wants_person`]). (0 from an older daemon.)
     #[serde(default)]
     pub pins_wanting: usize,
+    /// Its accent colour ([`crate::project::ACCENTS`]), not sent when it has none (none from
+    /// an older daemon). A later host may send a name this build doesn't know: a reader that
+    /// draws the colour draws nothing for it, and a reader that prints it (`oa`) prints the
+    /// name as sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
 }
 
 /// What a folder on the host holds ([`Request::FsList`]): for choosing an agent's or a
@@ -166,6 +172,9 @@ pub enum AccountReason {
     ClaudeStatus,
     AgyStatus,
     CheckRepair,
+    /// `CheckRepair` for agy's unified file. An older reader knows no such
+    /// file: it reads Unknown and names none.
+    UnifiedRepair,
     Unreachable,
     Incompatible,
     #[serde(other)]
@@ -201,10 +210,10 @@ impl AccountHold {
 
     pub fn template(&self) -> &'static str {
         match self.reason {
-            AccountReason::CheckRepair if self.repair.is_some() => "{} cannot start. The file {file} for account {account} changed during a quota check. Restore {file} from {file}.before-check in the same folder and try again.",
+            AccountReason::CheckRepair | AccountReason::UnifiedRepair if self.repair.is_some() => "{} cannot start. The file {file} for account {account} changed during a quota check. Restore {file} from {file}.before-check in the same folder and try again.",
             AccountReason::Missing => "{} cannot start because pool.accounts is missing. Restore the file from backup.",
             AccountReason::Unreadable => "{} cannot start because Token Manager cannot read the ownership record. Restore the record and its key from backup.",
-            AccountReason::CheckRepair | AccountReason::Unknown => "{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.",
+            AccountReason::CheckRepair | AccountReason::UnifiedRepair | AccountReason::Unknown => "{} cannot start because this Token Manager does not recognize the ownership record. Install the matching Olo version.",
             AccountReason::Unfinished => "{} cannot start because an account change is unfinished. Resume the change in Providers.",
             AccountReason::Managed => "{} cannot start because this daemon cannot launch Account Pool agents. Update Olo Agent Armada on the host.",
             AccountReason::CodexStatus => "{} cannot start. Armada’s settings in config.toml changed. Restore the previous tui.status_line list with five-hour-limit and weekly-limit first.",
@@ -228,6 +237,7 @@ impl AccountHold {
             CheckFile::Auth => match self.programs.first() {
                 Some(crate::CliKind::Codex) => "auth.json",
                 Some(crate::CliKind::Claude) => ".credentials.json",
+                _ if self.reason == AccountReason::UnifiedRepair => "antigravity-oauth-token-unified",
                 _ => "antigravity-oauth-token",
             },
         };
@@ -339,6 +349,11 @@ pub struct DaemonStatus {
     /// [`Request::TreeCreate`] there, in a folder that is there, and changes none.)
     #[serde(default)]
     pub projects: bool,
+    /// It keeps a project's accent colour ([`TreeSummary::accent`], [`Request::ProjectEdit`]).
+    /// False from an older daemon, which ignores the colour in a request and answers it as
+    /// done: `oa` and the app ask for a colour only where this is true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub project_accents: bool,
     /// The account's temporary folder, the `TMPDIR` of everything the daemon starts (an
     /// agent's a folder of its own in it): `~/tmp` (said so); else, a test's or a scratch
     /// daemon's, or where `~/tmp` couldn't be used, the folder used. (A daemon from before
@@ -1191,10 +1206,16 @@ pub enum Request {
         root_cwd: String,
         #[serde(default)]
         make_folder: bool,
+        /// Its accent colour ([`crate::project::ACCENTS`]). An older daemon ignores it:
+        /// [`DaemonStatus::project_accents`] says whether this one keeps it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
     },
     /// Project `tree_id` renamed (`name`) or given another folder (`root_cwd`, made as
-    /// [`Request::ProjectCreate`] makes one): what runs in it stays where it is. A person's
-    /// alone. Answered [`ResponseData::Project`]. (A daemon from before refuses it.)
+    /// [`Request::ProjectCreate`] makes one): what runs in it stays where it is. A person's,
+    /// or the project's named lead's where that lead is not a fork. Answered
+    /// [`ResponseData::Project`], and told to no app where nothing changed. (A daemon from
+    /// before refuses it.)
     ProjectEdit {
         tree_id: String,
         #[serde(default)]
@@ -1203,6 +1224,12 @@ pub enum Request {
         root_cwd: Option<String>,
         #[serde(default)]
         make_folder: bool,
+        /// Its accent colour set (one of [`crate::project::ACCENTS`]) or cleared
+        /// ([`crate::project::NO_ACCENT`]); none leaves it as it is. A name not in the list
+        /// refuses the whole edit (`invalid_accent`). An older daemon ignores it:
+        /// [`DaemonStatus::project_accents`] says whether this one keeps it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
     },
 
     // --- Trees & Manifests ---
@@ -2422,6 +2449,21 @@ fn agent_list_screen_opt_in_can_be_read_by_a_daemon_without_it() {
     assert_eq!(old, PreviousRequest::AgentList { tree_id: Some("website".into()), tag: Some("builder".into()) });
     let ask: Request = serde_json::from_value(serde_json::json!({"method":"agent_list", "params":{"tree_id":"website", "tag":"builder"}})).unwrap();
     assert!(matches!(ask, Request::AgentList { include_screens: false, .. }));
+}
+
+#[cfg(test)]
+#[test]
+fn an_older_build_names_no_file_for_agys_unified_repair() {
+    // An older daemon reads the pool's tag for the unified file as no file
+    // it knows, and shows a plain conflict.
+    assert!(serde_json::from_value::<CheckFile>(serde_json::json!("auth_unified")).is_err());
+    // An older app or `oa` reads the hold's reason as one it doesn't know.
+    let hold = AccountHold { programs: vec![crate::CliKind::Antigravity], reason: AccountReason::UnifiedRepair, repair: Some(CheckRepair { account: 6, file: CheckFile::Auth }) };
+    let mut wire = serde_json::to_value(&hold).unwrap();
+    assert_eq!(wire["reason"], "unified_repair");
+    wire["reason"] = "a_reason_from_a_newer_build".into();
+    let older: AccountHold = serde_json::from_value(wire).unwrap();
+    assert!(older.reason == AccountReason::Unknown && !older.line().contains("antigravity-oauth-token"), "{}", older.line());
 }
 
 impl Request {

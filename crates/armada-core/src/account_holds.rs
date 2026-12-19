@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 pub(super) struct Refresh {
     told: HashSet<String>,
     changed: HashSet<CliKind>,
-    repairs: HashMap<CliKind, olo_armada_proto::CheckRepair>,
+    repairs: HashMap<CliKind, (AccountReason, olo_armada_proto::CheckRepair)>,
 }
 
 #[derive(Default)]
@@ -133,7 +133,7 @@ impl ArmadaEngine {
         let mut state = self.ownership.refresh.lock().unwrap();
         if !current() { return }
         let changed = match outcome {
-            State::Repair(detail) => state.repairs.insert(cli, detail) != Some(detail),
+            State::Repair(reason, detail) => state.repairs.insert(cli, (reason, detail)) != Some((reason, detail)),
             State::Reconciled => state.repairs.remove(&cli).is_some(),
             _ => false,
         };
@@ -161,11 +161,11 @@ impl ArmadaEngine {
         changed.retain(|cli| now.iter().any(|h| h.programs.contains(cli) && h.reason != AccountReason::Unfinished));
         repairs.retain(|cli, _| now.iter().any(|h| h.programs.contains(cli) && h.reason != AccountReason::Unfinished));
         for cli in crate::pool::PROGRAMS {
-            let Some(&repair) = repairs.get(&cli) else { continue };
+            let Some(&(reason, repair)) = repairs.get(&cli) else { continue };
             if let Some(group) = now.iter_mut().find(|h| h.programs.contains(&cli) && matches!(h.reason,
                 AccountReason::Managed | AccountReason::ClaudeStatus | AccountReason::AgyStatus | AccountReason::CodexStatus)) {
                 group.programs.retain(|&p| p != cli);
-                now.push(AccountHold { programs: vec![cli], reason: AccountReason::CheckRepair, repair: Some(repair) });
+                now.push(AccountHold { programs: vec![cli], reason, repair: Some(repair) });
             }
         }
         now.retain(|h| !h.programs.is_empty());

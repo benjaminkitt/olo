@@ -26038,6 +26038,12 @@ Heure « {} » non reconnue. Essayez 14:30 ou 2:30 PM.
 “{}” wasn’t closed: {}.
 « {} » n’a pas été fermé : {}.
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+« {} » n’a pas été supprimé, mais il n’a pas pu être remis à sa place : {}. Il est conservé à l’emplacement {}.
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+« {} » n’a pas été supprimé ; il s’appelle maintenant « {} » dans le même dossier.
+
 “{}”, made {}{}. What's checked comes back:
 « {} », faite {}{}. Ce qui est coché revient :
 
@@ -35800,3 +35806,37 @@ Sauvegarde n’a pas pu lire vos mots de passe et identifiants. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {} : impossible d’enregistrer. {} Importez à nouveau la sauvegarde une fois le trousseau de session prêt.
+
+New Rich Text
+Nouveau texte enrichi
+
+Plain Text
+Texte brut
+
+Rich Text
+Texte enrichi
+
+Rich Text Document
+Document RTF
+
+OpenDocument Text
+Texte OpenDocument
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+L’image « {} » ne peut pas être lue. Remettez son fichier en place ou retirez-la du document, puis enregistrez à nouveau.
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+one: {n} image de ce document ne peut pas être lue. Remettez son fichier en place ou retirez-la du document, puis enregistrez à nouveau.
+other: {n} images de ce document ne peuvent pas être lues. Remettez leurs fichiers en place ou retirez-les du document, puis enregistrez à nouveau.
+
+The header and footer weren’t saved
+L’en-tête et le pied de page n’ont pas été enregistrés
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+Ce disque ne peut pas les conserver avec « {} ». Le texte a été enregistré, et l’en-tête et le pied de page restent dans cette fenêtre. Pour les conserver, enregistrez le document en texte enrichi ou sur un autre disque.
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+Ses images n’ont pas pu être stockées. Libérez de l’espace dans votre dossier personnel, puis ouvrez-le à nouveau.
+
+Its pictures couldn’t be stored. {}
+Ses images n’ont pas pu être stockées. {}

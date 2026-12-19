@@ -290,7 +290,8 @@ struct Review {
 
 impl Review {
     fn open(ticket: Arc<Ticket>, host: String, project: String, title: Option<String>, send: olo_kit::Messenger<Msg>) -> WindowHandle<Self> {
-        open_window(WindowOptions::new("Review Signing", 604.0, 1.0).dialog().child().fits_content(), move |cx: &mut Cx<Self>| {
+        // (Fixed, as every short form is: HACKING, "Windows fit what they show".)
+        open_window(WindowOptions { fixed: true, ..WindowOptions::new("Review Signing", 604.0, 1.0).dialog().child().fits_content() }, move |cx: &mut Cx<Self>| {
             let to = cx.messenger();
             cx.on_next_frame(move |cx| {
                 cx.on_next_frame(move |_| {

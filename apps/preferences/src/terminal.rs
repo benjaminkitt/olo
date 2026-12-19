@@ -276,7 +276,7 @@ fn coding_agents(ui: &mut Ui) {
 }
 
 /// `path` as the setting has it: under the home folder, from `~`.
-fn tilde(path: &std::path::Path, home: &std::path::Path) -> String {
+pub(crate) fn tilde(path: &std::path::Path, home: &std::path::Path) -> String {
     match path.strip_prefix(home) {
         Ok(rest) if !home.as_os_str().is_empty() && rest.as_os_str().is_empty() => "~".into(),
         Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),

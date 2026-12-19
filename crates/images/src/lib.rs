@@ -5,7 +5,10 @@
 //! all in Rust, the right way up and within a memory
 //! limit.
 
-use std::{io::Read, path::Path};
+use std::{
+    io::{BufRead, Read, Seek},
+    path::Path,
+};
 
 use image::{DynamicImage, ImageDecoder, ImageReader};
 
@@ -959,20 +962,38 @@ pub fn open(path: &Path) -> Result<(DynamicImage, String), String> {
     Ok((to_srgb(img, icc.as_deref()), format))
 }
 
+/// Decode a picture's bytes, read from a file already, as [`open`] does
+/// the file: `name` is the file's, for the kinds known by their names
+/// (a Telegram sticker) and the formats with no signature. Nothing is
+/// opened by that name.
+pub fn open_bytes(data: &[u8], name: &Path) -> Result<(DynamicImage, String), String> {
+    let (img, format, icc) = decode_from(&data[..data.len().min(12)], std::io::Cursor::new(data), name)?;
+    Ok((to_srgb(img, icc.as_deref()), format))
+}
+
 /// The picture as its file has it, its format's name, and the colour
-/// profile it embeds.
+/// profile it embeds. Its first bytes are read, then the file is opened
+/// again from its start. (app_server's wallpaper test holds the first
+/// read on a pipe at the name, then puts the picture there.)
 fn decode(path: &Path) -> Result<(DynamicImage, String, Option<Vec<u8>>), String> {
     let mut head = [0u8; 12];
     let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).map_err(|e| e.to_string())?;
-    if is_jxl(&head[..n]) {
-        let file = std::io::BufReader::new(std::fs::File::open(path).map_err(|e| e.to_string())?);
-        let mut decoder = jxl_oxide::integration::JxlDecoder::new(file).map_err(|e| e.to_string())?;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    decode_from(&head[..n], std::io::BufReader::new(file), path)
+}
+
+/// The picture `r` reads from its start, whose first bytes are `head`, as
+/// [`decode`] gives it: `name` is the file's.
+fn decode_from<R: BufRead + Seek>(head: &[u8], mut r: R, name: &Path) -> Result<(DynamicImage, String, Option<Vec<u8>>), String> {
+    if is_jxl(head) {
+        let mut decoder = jxl_oxide::integration::JxlDecoder::new(r).map_err(|e| e.to_string())?;
         let icc = image::ImageDecoder::icc_profile(&mut decoder).ok().flatten();
         let img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
         return Ok((img, "JPEG XL".into(), icc));
     }
-    if let Some(kind) = heif_brand(&head[..n]) {
-        let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    if let Some(kind) = heif_brand(head) {
+        let mut data = Vec::new();
+        r.read_to_end(&mut data).map_err(|e| e.to_string())?;
         // (An iPhone's photos: Display P3, its profile embedded.)
         let icc = heifer::read_metadata(&data).ok().and_then(|m| m.icc_profile);
         return match kind {
@@ -982,10 +1003,18 @@ fn decode(path: &Path) -> Result<(DynamicImage, String, Option<Vec<u8>>), String
         };
     }
     // A Telegram sticker (or a Lottie animation, gzipped): its first frame.
-    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tgs")) {
-        return lottie::first_frame(path).map(|i| (i, "Lottie".into(), None));
+    if name.extension().is_some_and(|e| e.eq_ignore_ascii_case("tgs")) {
+        let mut data = Vec::new();
+        r.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        return lottie::first_frame(&data).map(|i| (i, "Lottie".into(), None));
     }
-    let mut reader = ImageReader::open(path).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?;
+    // (By its name first, as `ImageReader::open` takes it, then by what
+    // it holds.)
+    let mut reader = ImageReader::new(r);
+    if let Ok(format) = image::ImageFormat::from_path(name) {
+        reader.set_format(format);
+    }
+    let mut reader = reader.with_guessed_format().map_err(|e| e.to_string())?;
     let format = reader.format().map(|f| format!("{f:?}").to_uppercase()).unwrap_or_else(|| "Image".into());
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(1 << 30);

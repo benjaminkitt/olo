@@ -86,7 +86,8 @@ impl Opener {
     /// Opens the menu where a press on the field opens it. False where
     /// the window doesn't show the field (a sidebar that holds it is
     /// hidden): show it first, then open it once the window has drawn
-    /// (`WindowCx::flush_then`).
+    /// (`WindowCx::flush_then`). Also returns false for a disabled field
+    /// without opening anything.
     pub fn open(&self, cx: &mut WindowCx) -> bool {
         let field = self.0.field.borrow().as_ref().filter(|(_, shown)| shown.strong_count() > 0).map(|(open, _)| open.clone());
         match (field, self.0.at.get()) {
@@ -654,8 +655,10 @@ impl IntoElement for MenuField {
                 menu::popup_over(cx, menu, field, over, on_choose);
             }
         });
+        // (A disabled field has nothing to open: a command opens no more
+        // than a press does.)
         if let Some(opener) = &opener {
-            *opener.0.field.borrow_mut() = Some((open.clone(), Rc::downgrade(&built)));
+            *opener.0.field.borrow_mut() = self.enabled.then(|| (open.clone(), Rc::downgrade(&built)));
         }
         let field = field.on_click(move |_, cx| open(cx.listener_bounds(), cx));
         let field = enable_field(field, self.enabled);

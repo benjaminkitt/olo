@@ -23,6 +23,9 @@ struct Destination {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 enum Focus {
+    /// The sidebar's rows: the pages' or the tree's. (Its name from before the pages were
+    /// counted, kept so a place saved then still reads. The pages weren't: Back to a page
+    /// left from them gave its list the keyboard, and the next arrow moved in the list.)
     Agents,
     Search,
     JobSearch,
@@ -148,7 +151,17 @@ impl Destination {
 
 impl ArmadaApp {
     pub(super) fn navigation_blocked(&self) -> bool {
-        self.settings_unread.is_some() || self.asking_in_page() || self.starting_project.is_some() || self.removing.is_some() || self.review.is_some() || self.activity.confirm.is_some()
+        self.settings_unread.is_some() || self.question_open()
+    }
+
+    /// Whether the window is asking a question: a sheet or a confirmation in the page
+    /// (Activity's too, `asking_in_page`), an alert about the agent shown (Full
+    /// Permissions, Unlock), a project being started or removed, a review. Leaving the
+    /// project would discard the question unanswered, so the commands that leave it do
+    /// nothing until it is answered. (The agent's alert wasn't counted: a terminal that came
+    /// chose itself, and the alert, about an agent no longer chosen, closed unanswered.)
+    pub(super) fn question_open(&self) -> bool {
+        self.asking_in_page() || self.asking.is_some() || self.starting_project.is_some() || self.removing.is_some() || self.review.is_some()
     }
 
     pub(super) fn capture_navigation(&mut self, event: &olo_kit::KeyDownEvent, cx: &mut Cx<Self>) {
@@ -263,7 +276,7 @@ impl ArmadaApp {
             job_filter: self.jobs_pane.query.clone(),
             activity_filter: self.activity.filter,
             screen_filter: self.screens_pane.query().to_owned(),
-            focus: if self.agent_list.is_focused(cx) {
+            focus: if self.agent_list.is_focused(cx) || self.pages_keys.contains_focused(cx) {
                 Focus::Agents
             } else if self.sidebar_search.read(cx).is_focused(cx) {
                 Focus::Search
@@ -708,7 +721,17 @@ impl ArmadaApp {
             self.screens_pane.search_view().update(cx, |s, cx| s.set_text(p.screen_filter, cx));
         }
         match p.focus {
-            Focus::Agents if self.side_pane.showing() => self.agent_list.focus(cx),
+            // (The sidebar's keyboard goes back to the list that has the selection. A
+            // screen opened from its row comes back as its page, whose own row is
+            // selected. With the keyboard in a tree that had no row selected, ↑ chose the
+            // tree's last row and showed another agent.)
+            Focus::Agents if self.side_pane.showing() => {
+                if self.tab == MainTab::Agent || self.banded_side_key().is_some() {
+                    self.agent_list.focus(cx);
+                } else if self.side_pages {
+                    olo_kit::widgets::sidebar::focus(cx, shell::PAGES);
+                }
+            }
             Focus::Search if self.side_pane.showing() => self.sidebar_search.update(cx, |s, cx| s.focus(cx)),
             Focus::JobSearch if d.status == Some(BoardView::Jobs.index()) => self.jobs_pane.focus_search(cx),
             Focus::JobOutput if d.status == Some(BoardView::Jobs.index()) => self.jobs_pane.output.focus(cx),

@@ -103,13 +103,14 @@ The people connected to the host now, each once, and what each of their apps has
 A **project** is what `oa` calls a tree: a project's id is the `TREE` (`<TREE_ID>`) its commands take, and the `$OLO_ARMADA_TREE` an agent of it is given. A person makes one from a name and a folder on the host (Olo Agent Armada's Project ▸ New Project…, or `oa project create`), and the daemon makes its id from the name ("Été 2026" is `été-2026`; `-2` where taken). An agent or a terminal for a project that isn't there is refused (`no_project`), never made with it; a project has one lead (a second refused, `one_lead`: one already there never is).
 
 The project's named lead can rename it, change its folder and apply its
-manifest with `oa tree create FILE`. Use `oa tree export TREE --toml` to
-start from the saved entries. The lead can edit every agent in that
-project, including itself. It can change the model, effort, flags, tags,
-Keep It Going and Auto Approve. It cannot grant a tool it lacks.
-A fork or another agent cannot apply the manifest. Ask a person to create
-a project, choose another lead, choose or import a conversation, turn on
-account connectors, change a sandbox or answer Yes to a reserved prompt.
+manifest with `oa tree create FILE`. A lead that is a fork cannot. Use
+`oa tree export TREE --toml` to start from the saved entries. The lead
+can edit every agent in that project, including itself. It can change
+the model, effort, flags, tags, Keep It Going and Auto Approve. It
+cannot grant a tool it lacks. A fork or another agent cannot apply the
+manifest. Ask a person to create a project, choose another lead, choose
+or import a conversation, turn on account connectors, change a sandbox
+or answer Yes to a reserved prompt.
 
 `oa agent add TREE HANDLE` replaces an existing entry and keeps its
 conversation. Repeat the options you want to keep. Without them the CLI
@@ -123,11 +124,13 @@ so the next run receives a handover. Kind defaults and the caller's
 limits still apply. Keep `--parent` for a child. Use `oa agent set` or
 `oa assist` for smaller edits.
 ```bash
-oa project list                                            # Name, id, how many run, lead, folder (an agent sees its own; a lead every one, another's without its folder)
-oa project create NAME --folder DIR [--make-folder]        # Its id said; --make-folder makes DIR
+oa project list                                            # Name, id, how many run, lead, accent colour (where one has one), folder (an agent sees its own; a lead every one, another's without its folder)
+oa project create NAME --folder DIR [--make-folder] [--accent COLOUR]   # Its id said; --make-folder makes DIR
 oa project rename <TREE_ID> NAME
 oa project folder <TREE_ID> DIR [--make-folder]            # Agents already running stay where they are
+oa project accent <TREE_ID> teal|purple|pink|none
 ```
+`oa project accent TREE teal|purple|pink|none` sets or clears a project's accent colour on the host. `oa project list` shows it as `accent=teal`, and `--json` as `"accent"`. A person or the project's named lead can change it, unless that lead is a fork.
 On a host updated from before projects, the tree the app made for terminals opened with no project (`terminals`) is the project "Terminals" while it holds terminals, and gone once it holds nothing (its events stay for retention). Updated from a release before v2026.12.07, whose runs the update ends, its terminals go with their shells, and the tree with the last.
 
 ### Persistent Agent Trees & Lifecycle
@@ -1171,7 +1174,7 @@ assign` is refused): start one for it instead.
 > An agent of another project gets none of this project's Vault. The daemon checks sharing on every read, fill and signature. **Never connect to the Vault service's socket yourself.** The daemon and agents run as one account. The service treats any program that connects as that account as the daemon. No request can read an SSH private key.
 > **Who you are:** the daemon knows you by the socket you reach it on (your run's own, which answers only your run's processes), never by what a request says (`OLO_ARMADA_AGENT`, a person's name): what you write on the board is put down to you.
 > **Secrets typed into a screen:** Focus the field first. Give `--window ID` from `olo-screen windows` and `--name`, `--role`, or `--match ROLE:TEXT` from the field's label or role. The check requires one visible, enabled, editable match with the keyboard. The compositor checks the same window before it dispatches each character. A refusal exits `3` and gives the confirmed count. A dialog drawn inside the same window can take focus after the field check. History keeps the fill's time, actor, kind and outcome. Screen recordings can still show what the screen drew. An agent fills its own screen from the project Vault. `paste-secret` opens a reference with the host account's `op` for a person. `olo-screen type --stdin` takes plain text.
-> **Safe Antigravity switching:** `oa agy login` and the desktop sign-in dialog run `agy` in a private `0700` staging home without Token Manager proxy env vars, and only replace `$HOME/.gemini/antigravity-cli/antigravity-oauth-token` (`0600`, atomic rename) after Google returns a valid token. Cancelling leaves any existing sign-in untouched.
+> **Safe Antigravity switching:** `oa agy login` and the desktop sign-in dialog run `agy` in a private `0700` staging home without Token Manager proxy env vars. An `agy` that has `login --no-browser` (1.6 and later) runs that way. Only after Google returns a valid token do they install it in the layout `agy` wrote it in, each file `0600` by atomic rename: `$HOME/.gemini/antigravity-cli/antigravity-oauth-token`, or, for agy's unified sign-in, `antigravity-oauth-token-unified` beside it and the marker `$HOME/.gemini/antigravity-unified-session`. The other layout's files are removed after that, so `agy` reads the new account. If a step after the install fails, such as removing an older file, the new account is still in use: `oa` prints the sign-in on stdout, then `warning:` and what to do on stderr, and exits 0, and the desktop shows the same in an alert. If the host reports Cancelled, the existing sign-in stays in place. If the sign-in finished first, the new account stays in use. At the code prompt, `oa` reports success and exits 0 in that case. `oa agy login cancel ID` prints the session as the host reports it, with its warning, on stdout. Starting another sign-in cancels one still in progress the same way. When `agy` asks which plan to use, the sign-in stops and says to run `agy login` in a terminal on the host.
 
 ### Host Provisioning & Safe Upgrades
 ```bash

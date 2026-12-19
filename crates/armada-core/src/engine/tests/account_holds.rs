@@ -1,4 +1,5 @@
 use super::*;
+use olo_armada_proto::AgyLoginState;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::os::unix::net::UnixListener;
@@ -14,7 +15,7 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
     std::fs::write(root.join("pool-clients.json"), r#"{"accounts_required":true}"#).unwrap();
     let eng = ArmadaEngine::open_with(state, root.join("daemon.sock"), home.clone(), "sam".into(), run.clone(), run.join("olo-armada"), temp, crate::pool::PoolAt::Named(socket.clone())).unwrap();
     let ana = person("ana");
-    let made = ask(&eng, &ana, Request::ProjectCreate { name: "Site".into(), root_cwd: home.to_string_lossy().into_owned(), make_folder: false });
+    let made = ask(&eng, &ana, Request::ProjectCreate { name: "Site".into(), root_cwd: home.to_string_lossy().into_owned(), make_folder: false, accent: None });
     assert!(made.ok, "{:?}", made.error);
     let activity = || {
         let list = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 };
@@ -61,7 +62,8 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
                     pending = !fixed.load(std::sync::atomic::Ordering::Acquire);
                 }
                 let result = if pending {
-                    json!({"managed":"conflict","repair":"auth","id":"0000000000000006","generation":3})
+                    // (A sign-in in agy's unified slot: the copy kept is of that file.)
+                    json!({"managed":"conflict","repair":"auth_unified","id":"0000000000000006","generation":3})
                 } else { json!({"managed":"ok"}) };
                 writeln!(stream, "{result}").unwrap();
                 continue;
@@ -175,7 +177,7 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
         let holds = status();
         let hold = holds.iter().find(|h| h.programs.contains(&agy)).unwrap();
         let line = hold.line();
-        assert!(line.contains("Antigravity") && line.contains("0000000000000006") && line.contains("antigravity-oauth-token.before-check"), "{line}");
+        assert!(line.contains("Antigravity") && line.contains("0000000000000006") && line.contains("antigravity-oauth-token-unified.before-check"), "{line}");
         assert_eq!(view(agy).account_hold.as_ref(), Some(hold));
         assert_eq!(activity().iter().filter(|i| i.line == line && i.wording.is_some()).count(), 1);
     }
@@ -189,7 +191,13 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
     eng.agy_auth.override_cli(agy, waiting);
     let original = home.join(".gemini/antigravity-cli/antigravity-oauth-token");
     std::fs::create_dir_all(original.parent().unwrap()).unwrap();
-    std::fs::write(&original, "sam").unwrap();
+    // (The host already holds the very sign-in the stand-in will write, so only the hold's
+    // refusal can keep the late sign-in from reading as installed. An install renames a new
+    // file into place, so the same bytes in another file would still show it.)
+    let signed_in = r#"{"token":{"access_token":"fake"},"auth_method":"consumer"}"#;
+    std::fs::write(&original, signed_in).unwrap();
+    let held = || std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&original).unwrap());
+    let first = held();
     for submit in [false, true] {
         *answer.lock().unwrap() = row(json!({"claude":"managed"}));
         let login = eng.agy_auth.start_login_for(agy).unwrap();
@@ -203,10 +211,10 @@ fn ownership_holds_reach_status_activity_and_each_agent() {
         } else {
             let staging = root.join(format!("state/provider-signin-agy-{id}")).join(".gemini/antigravity-cli");
             std::fs::create_dir_all(&staging).unwrap();
-            std::fs::write(staging.join("antigravity-oauth-token"), r#"{"token":{"access_token":"fake"}}"#).unwrap();
+            std::fs::write(staging.join("antigravity-oauth-token"), signed_in).unwrap();
         }
         until("the old sign-in ended", HANG_GUARD_SECS, &|| matches!(state(), AgyLoginState::Cancelled | AgyLoginState::Failed | AgyLoginState::Completed));
-        assert!(std::fs::read_to_string(&original).unwrap() == "sam", "a late sign-in replaced the host account");
+        assert!(std::fs::read_to_string(&original).unwrap() == signed_in && held() == first, "a late sign-in replaced the host account");
         assert_ne!(state(), AgyLoginState::Completed);
     }
     *answer.lock().unwrap() = json!({"version":3, "account_pool_revision":1});
@@ -357,7 +365,7 @@ fn mode_changes_verify_each_project_and_reopen_the_committed_generation() {
     eng.db.update_agent("site","api", |a| { a.manifest.env.insert("ANTHROPIC_API_KEY".into(),"fictional".into()); }).unwrap();
     assert!(apply(&preview(), true).is_err());
     eng.db.update_agent("site","api", |a| a.manifest.env.clear()).unwrap();
-    eng.with_busy_login(cli, person("ana").user.unwrap(), |_| assert!(apply(&preview(), true).is_err()));
+    eng.with_busy_login(cli, person("ana").user.unwrap(), |_, _| assert!(apply(&preview(), true).is_err()));
     let plan = preview();
     assert!(eng.apply_mode(&plan, true, &stop, &|| {
         change(false);

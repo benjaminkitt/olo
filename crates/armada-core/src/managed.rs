@@ -24,7 +24,9 @@ pub(crate) enum State {
     Retry,
     Incomplete,
     Conflict,
-    Repair(olo_armada_proto::CheckRepair),
+    /// The hold to show: `CheckRepair`, or `UnifiedRepair` for agy's
+    /// unified file.
+    Repair(olo_armada_proto::AccountReason, olo_armada_proto::CheckRepair),
     Reconciled,
     Released,
     SettingsChanged,
@@ -183,7 +185,7 @@ impl Selection<'_> {
         let result = self.acquire(pool, home, stop, candidates, false);
         match result {
             Ok(_) => report(State::Reconciled),
-            Err(why @ State::Repair(_)) => report(why),
+            Err(why @ State::Repair(..)) => report(why),
             _ => {}
         }
         result.map(|lease| lease.stream)
@@ -319,6 +321,17 @@ fn refusal(reply: &serde_json::Value) -> State {
     }
 }
 
+// The file a conflict asks the person to restore, and the hold that names
+// it. agy's unified file has a tag of its own, which an older daemon
+// doesn't know: it shows a plain conflict.
+fn repair(file: &serde_json::Value) -> Option<(olo_armada_proto::AccountReason, olo_armada_proto::CheckFile)> {
+    use olo_armada_proto::{AccountReason, CheckFile};
+    if file == "auth_unified" {
+        return Some((AccountReason::UnifiedRepair, CheckFile::Auth));
+    }
+    serde_json::from_value(file.clone()).ok().map(|file| (AccountReason::CheckRepair, file))
+}
+
 fn response(socket: &UnixStream) -> Result<()> {
     let reply = read_reply(socket)?;
     if reply["managed"] == "ok" { Ok(()) } else { Err(refusal(&reply)) }
@@ -343,10 +356,10 @@ impl CheckLease {
             if reply["managed"] == "ok" { return Ok(()) }
             if reply["managed"] == "conflict" && command == b'F'
                 && reply["generation"] == self.generation && reply["id"] == self.account
-                && let Ok(file) = serde_json::from_value(reply["repair"].clone())
+                && let Some((reason, file)) = repair(&reply["repair"])
             {
                 let account = u64::from_str_radix(&self.account, 16).map_err(|_| Conflict)?;
-                return Err(State::Repair(olo_armada_proto::CheckRepair { account, file }));
+                return Err(State::Repair(reason, olo_armada_proto::CheckRepair { account, file }));
             }
             let reason = refusal(&reply);
             if reason != Busy || attempt != 0 { return Err(reason) }
@@ -775,7 +788,9 @@ impl Session {
         candidates: impl Fn() -> Result<Vec<i32>> + Send + 'static,
     ) -> Result<Self> {
         let (host, _) = crate::endpoints::peer_cred(&stream).ok_or(Uncertain)?;
-        let dir = if cli == CliKind::Antigravity { root.join(".gemini/antigravity-cli") } else { root.clone() };
+        // agy keeps its sign-in in one of two files, and reads the unified
+        // one while its marker in `.gemini` exists.
+        let dirs = if cli == CliKind::Antigravity { vec![root.join(".gemini/antigravity-cli"), root.join(".gemini")] } else { vec![root.clone()] };
         use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
         // One queued read covers every change up to the start of that
         // read. Keep the other place free for the daemon's update.
@@ -783,7 +798,8 @@ impl Session {
         let events = tx.clone();
         let dirty = Arc::new(AtomicBool::new(true));
         let pending = dirty.clone();
-        let watch = olo_watch::watch_dir_entries([dir], &["auth.json", ".credentials.json", ".claude.json", "antigravity-oauth-token"], move |_| {
+        let names = &["auth.json", ".credentials.json", ".claude.json", "antigravity-oauth-token", "antigravity-oauth-token-unified", "antigravity-unified-session"];
+        let watch = olo_watch::watch_dir_entries(dirs, names, move |_| {
             if !pending.swap(true, SeqCst) {
                 let _ = tx.try_send(Event::Files);
             }

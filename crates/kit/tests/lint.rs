@@ -28,7 +28,9 @@
 //! table's header sorts where its app sorts it, its arrow turned by a
 //! second click, and takes no press where the app sorts nothing or the
 //! column sorts nothing; a column as wide as its title shows it whole
-//! when its list is sorted by it.
+//! when its list is sorted by it; a test waiting on a worker
+//! (`lint::until_drawn`) is asked once for each flush of its window, so a
+//! window whose worker is held sleeps.
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
@@ -391,6 +393,102 @@ fn ui_lint_due_wakes_once_at_its_time() {
     });
     assert!(left <= Duration::from_secs(3) && left > Duration::from_secs(2), "{left:?}");
     window.close();
+}
+
+/// `lint::until_drawn` asks its question as each flush of the window ends,
+/// and at no other time: while the worker it waits on is held, the window
+/// sleeps between the things it is sent. (It asked again from a task it
+/// queued, so the looper never slept: a core busy for as long as a test
+/// waited.)
+#[test]
+fn ui_lint_until_drawn_asks_once_for_each_flush() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    };
+    const SENT: usize = 20;
+    let _lint = Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Waits", 120.0, 60.0), |_| Waits::default());
+    let (asked, done, (first, heard)) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)), mpsc::channel());
+    let waiter = std::thread::spawn({
+        let (window, asked, done) = (window.clone(), asked.clone(), done.clone());
+        move || {
+            olo_kit::lint::until_drawn(&window, "the held worker", move |_, _| {
+                let _ = first.send(());
+                asked.fetch_add(1, Ordering::SeqCst);
+                done.load(Ordering::SeqCst)
+            })
+        }
+    });
+    heard.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("asked at the start");
+    for _ in 0..SENT {
+        ask(&window, |_, _| ());
+    }
+    let n = asked.load(Ordering::SeqCst);
+    assert!(n <= SENT + 2, "asked {n} times while it was sent {SENT} things");
+    // The worker answers: the next flush ends the wait.
+    done.store(true, Ordering::SeqCst);
+    ask(&window, |_, _| ());
+    waiter.join().expect("the wait ended");
+    window.close();
+}
+
+/// A window that asks for exactly the size it has, as one that fits what
+/// it shows does when the next thing shown is as big, waits for nothing.
+/// Any other size is waited for until it has come: half a point more at
+/// 1× too, and the size it had, asked again after another on the way.
+/// (The display tells of a change only, so the size asked again stayed
+/// pending till the next resize: `lint::settle` waited its whole 20
+/// seconds, three times in one test of Quick Look's.)
+#[test]
+fn ui_lint_a_window_asking_for_the_size_it_has_waits_for_nothing() {
+    use olo_kit::size;
+    let _lint = Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Waits", 120.0, 60.0), |_| Waits::default());
+    ask(&window, |_, _| ());
+    let state = || ask(&window, |_, cx| (cx.viewport_size(), cx.resize_pending()));
+    // (Asked, and whether it waits, at once: before the display answers.)
+    let asked = |to: &'static [(f32, f32)]| {
+        ask(&window, move |_, cx| {
+            for &(w, h) in to {
+                cx.resize_window(size(px(w), px(h)));
+            }
+            cx.resize_pending()
+        })
+    };
+    let (start, half, wider) = (size(px(120.0), px(60.0)), size(px(120.5), px(60.0)), size(px(180.0), px(60.0)));
+    assert!(!asked(&[(120.0, 60.0)]), "the size it has, asked again");
+    assert_eq!(state(), (start, false));
+    assert!(asked(&[(120.5, 60.0)]), "half a point wider at 1×, as it is asked");
+    olo_kit::lint::settle(&window);
+    assert_eq!(state(), (half, false), "half a point wider, once it has come");
+    assert!(asked(&[(180.0, 60.0), (120.5, 60.0)]), "wider, then the size it has, asked together");
+    olo_kit::lint::settle(&window);
+    assert_eq!(state(), (half, false), "back where it was, once both have come");
+    assert!(asked(&[(180.0, 60.0)]));
+    olo_kit::lint::settle(&window);
+    assert_eq!(state(), (wider, false), "another size, once it has come");
+    window.close();
+}
+
+/// A window's own view, asked for as another type, is not reached and is
+/// left in its place: asked for as its own after, it is. (The view was
+/// taken out of its place to be asked, and a debug build failed there
+/// before putting it back.)
+#[test]
+fn ui_lint_the_main_view_asked_for_as_another_type_is_left_in_place() {
+    let _lint = Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Waits", 120.0, 60.0), |_| Waits::default());
+    let (tx, rx) = std::sync::mpsc::channel();
+    window.with(move |cx| {
+        let other = cx.update_main_view(|_: &mut Draggable, _| ());
+        let own = cx.update_main_view(|_: &mut Waits, _| ());
+        let _ = tx.send((other, own));
+    });
+    let answers = rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("hit the hang guard asking the window");
+    window.close();
+    assert_eq!(answers, (None, Some(())));
 }
 
 /// Something pressed that may be dragged out (a banner's picture): a
@@ -892,6 +990,8 @@ fn ui_lint_sized_rows_are_made_where_they_show() {
 struct Fills {
     /// The body's height as last drawn.
     body: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The least height its content needs, all of it.
+    least: f32,
 }
 
 impl View for Fills {
@@ -899,7 +999,8 @@ impl View for Fills {
 
     fn body(&mut self, _: &mut Cx<Self>) -> Element {
         let body = self.body.clone();
-        div().size_full().flex().flex_col().child(olo_kit::canvas(move |_, b| body.set(f32::from(b.size.height))).w_full().flex_1().min_h(px(0.0))).child(div().w_full().h(px(40.0)).flex_shrink_0())
+        let picture = olo_kit::canvas(move |_, b| body.set(f32::from(b.size.height))).w_full().flex_1().min_h(px(0.0));
+        div().size_full().min_h(px(self.least)).flex().flex_col().child(picture).child(div().w_full().h(px(40.0)).flex_shrink_0())
     }
 }
 
@@ -942,6 +1043,52 @@ fn ui_lint_a_fitted_window_past_the_screen_keeps_what_fills_it() {
         assert!(height <= 300.5, "asked {tall} tall, the window is {height}, past the room (300)");
         assert!(body >= height - 40.5, "asked {tall} tall, its body is {body} of a window {height} tall: laid out to nothing");
     }
+    window.close();
+}
+
+/// A window that fits what it shows, sized by its app as Quick Look sizes
+/// itself to each picture, takes any height its content fits, a smaller
+/// one too, its body filling it. Its root hears its new size before its
+/// content says how tall it was laid out: the Frame asked for the old
+/// height again, and Quick Look grew with a tall picture and never shrank
+/// for a shorter one. Asked for less than its content needs, it grows
+/// back to that: straight from a taller size, from exactly that size
+/// (where the content's bounds stay and nothing more is said of them), and
+/// for a need that is half a point more than the window, one device pixel
+/// at 2×.
+#[test]
+fn ui_lint_a_fitted_window_its_app_makes_smaller_stays_smaller() {
+    struct Room;
+    impl Drop for Room {
+        fn drop(&mut self) {
+            olo_kit::lint::set_room_for_tests(None);
+        }
+    }
+    let _lint = Lint::new();
+    olo_kit::lint::set_room_for_tests(Some(600.0));
+    let _room = Room;
+    let window = olo_kit::open_window(WindowOptions::new("Fits", 400.0, 200.0).dialog(), |_| Fills { least: 300.0, ..Fills::default() });
+    ask(&window, |_, cx| cx.set_headless_scale(2.0));
+    olo_kit::lint::settle(&window);
+    assert_eq!(ask(&window, |_, cx| cx.scale_factor()), 2.0);
+    // A tall picture, a shorter one, one shorter than the content; then
+    // the content's own height, and shorter again.
+    for (asked, wanted) in [(420.0, 420.0), (320.0, 320.0), (220.0, 300.0), (420.0, 420.0), (300.0, 300.0), (220.0, 300.0)] {
+        ask(&window, move |_, cx| cx.resize_window(olo_kit::size(px(400.0), px(asked))));
+        olo_kit::lint::settle(&window);
+        let (height, body) = ask(&window, |v, cx| (f32::from(cx.viewport_size().height), v.body.get()));
+        assert!((height - wanted).abs() <= 0.5, "asked {asked} tall, the window is {height}, not {wanted}");
+        assert!((body - (height - 40.0)).abs() <= 0.5, "asked {asked} tall, its body is {body} of a window {height} tall");
+    }
+    // Content half a point taller than the window.
+    ask(&window, |v, cx| {
+        v.least = 300.5;
+        cx.invalidate();
+    });
+    olo_kit::lint::settle(&window);
+    let (height, body) = ask(&window, |v, cx| (f32::from(cx.viewport_size().height), v.body.get()));
+    assert!((height - 301.0).abs() <= 0.25, "its content needs 300.5, the window is {height}, not 301");
+    assert!((body - (height - 40.0)).abs() <= 0.5, "its body is {body} of a window {height} tall");
     window.close();
 }
 
@@ -2691,6 +2838,115 @@ fn ui_lint_a_header_sorts_only_where_its_list_does() {
         assert_eq!(shown(), [(size.to_owned(), "ascending".to_owned())]);
         window.close();
     }
+}
+
+/// A list whose app changes its columns and its rows (another file shown
+/// in it): three columns of three rows, or one of one. It keeps the rows
+/// it is asked to open and to drag out.
+struct Replaced {
+    list: olo_kit::widgets::ListModel,
+    small: bool,
+    asked: std::rc::Rc<std::cell::RefCell<Vec<(&'static str, usize)>>>,
+}
+
+impl View for Replaced {
+    type Message = ();
+
+    fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        use olo_kit::widgets::{Column, ColumnListView};
+        let (columns, rows) = if self.small { (vec![Column::new("Name", 120.0)], 1) } else { (vec![Column::new("Name", 120.0), Column::new("Size", 80.0), Column::new("Kind", 80.0)], 3) };
+        let (opened, dragged) = (self.asked.clone(), self.asked.clone());
+        let list = ColumnListView::new(cx, "replaced", &self.list, columns, rows, |_: &Replaced, cell, g| cell.text(g, "x"))
+            .on_open(move |r, _| opened.borrow_mut().push(("open", *r)))
+            .on_drag(move |r, _| dragged.borrow_mut().push(("drag", *r)));
+        div().size_full().child(list)
+    }
+}
+
+/// A list's columns and rows replaced while the button is held on it: the
+/// divider held past the second column, moved over one column, widens
+/// nothing (it took the column by its place, and there was none); a
+/// press held on the third row, chosen, let go over a list of one row,
+/// chooses nothing (it chose the third row of one); a double click's
+/// second press on the third row opens nothing there, nor does a press
+/// on its first column, dragged, drag a row out (each asked for the
+/// third row of one).
+#[test]
+fn ui_lint_a_list_replaced_under_a_held_button_takes_nothing_from_it() {
+    use olo_kit::{MouseButton, point};
+    let _lint = Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Replaced", 400.0, 200.0), |_| Replaced { list: olo_kit::widgets::ListModel::new(false), small: false, asked: Default::default() });
+    ask(&window, |_, _| ());
+    let queued = |rx: std::sync::mpsc::Receiver<()>| rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the display thread takes it");
+    let pointer = |at, held: bool, down: Option<bool>| {
+        let button = held.then_some(MouseButton::Left);
+        queued(ask(&window, move |_, cx| cx.headless_move(at, button, Default::default())));
+        if let Some(down) = down {
+            queued(ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, down)));
+        }
+    };
+    let replace = |small: bool| {
+        ask(&window, move |v, cx| {
+            v.small = small;
+            cx.invalidate();
+        })
+    };
+    // (Read once the window has drawn what it was last told.)
+    let nodes = || olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+    let size = nodes().into_iter().find(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some(olo_kit::words::tr("Size"))).expect("the Size column's title");
+    let (divider, moved) = (point(px(size.x + size.width), px(size.y + size.height / 2.0)), point(px(size.x + size.width + 30.0), px(size.y + size.height / 2.0)));
+    let name = || nodes().into_iter().find(|n| n.role == "ColumnHeader").map(|n| n.width);
+    pointer(divider, false, Some(true));
+    replace(true);
+    let before = name();
+    pointer(moved, true, None);
+    pointer(moved, true, Some(false));
+    assert_eq!(name(), before, "the one column, after the divider held past the second was moved");
+
+    // (Chosen first, so the press is one on a chosen row and not the
+    // second of a double click.)
+    ask(&window, |v, cx| {
+        v.list.state_mut().select(2);
+        v.small = false;
+        cx.invalidate();
+    });
+    let rows = nodes().into_iter().filter(|n| n.role == "Row").collect::<Vec<_>>();
+    let third = point(px(rows[2].x + rows[2].width / 2.0), px(rows[2].y + rows[2].height / 2.0));
+    pointer(third, false, Some(true));
+    ask(&window, |v, cx| {
+        v.list.state_mut().selected.clear();
+        v.small = true;
+        cx.invalidate();
+    });
+    pointer(third, true, Some(false));
+    assert!(ask(&window, |v, _| v.list.state().selected.is_empty()), "a press held on the third row, let go over one row");
+
+    // A double click's second press, and a press dragged from the first
+    // column, each on the third row as the list becomes one row.
+    let three = |v: &mut Replaced, cx: &mut Cx<Replaced>| {
+        v.list.state_mut().selected.clear();
+        v.small = false;
+        cx.invalidate();
+    };
+    let one = |v: &mut Replaced, cx: &mut Cx<Replaced>| {
+        v.small = true;
+        cx.invalidate();
+    };
+    ask(&window, three);
+    nodes();
+    queued(ask(&window, move |_, cx| cx.headless_clicks(third, MouseButton::Left, true, Default::default(), 2)));
+    ask(&window, one);
+    queued(ask(&window, move |_, cx| cx.headless_clicks(third, MouseButton::Left, false, Default::default(), 2)));
+    ask(&window, three);
+    let first_column = point(px(20.0), third.y);
+    nodes();
+    pointer(first_column, false, Some(true));
+    ask(&window, one);
+    pointer(point(px(60.0), third.y), true, None);
+    pointer(point(px(60.0), third.y), true, Some(false));
+    let asked = ask(&window, |v, _| v.asked.borrow().clone());
+    window.close();
+    assert_eq!(asked, [], "opened and dragged out of a list of one row");
 }
 
 /// A table whose two narrow columns are as wide as their titles (`Column::fits_title`),

@@ -787,6 +787,11 @@ impl RichView {
         }
     }
 
+    /// Where it's scrolled to (the keys that page through it).
+    pub fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
+    }
+
     // ---- selecting -----------------------------------------------------------
 
     pub fn has_selection(&self) -> bool {

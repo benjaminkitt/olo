@@ -757,26 +757,32 @@ mod right_control_tests {
     }
 }
 
-/// Olo: the path a `file://` URI names (its host, if any, left out; its
-/// %-escapes undone).
+/// Olo: the path on this computer a `file://` URI names, its %-escapes
+/// undone as bytes. None for a file on another computer (a host other
+/// than none or `localhost`), and for a URI that isn't a plain path: a
+/// `?` or `#` left unescaped, a broken escape, a NUL.
 pub fn file_uri_path(uri: &str) -> Option<std::path::PathBuf> {
     use std::os::unix::ffi::OsStringExt as _;
-    let rest = uri.strip_prefix("file://")?;
-    let path = &rest[rest.find('/')?..];
-    let (b, mut out, mut i) = (path.as_bytes(), Vec::with_capacity(path.len()), 0);
-    while i < b.len() {
-        let hex = |c: u8| (c as char).to_digit(16);
-        if b[i] == b'%'
-            && let (Some(h), Some(l)) = (b.get(i + 1).and_then(|&c| hex(c)), b.get(i + 2).and_then(|&c| hex(c)))
-        {
-            out.push((h * 16 + l) as u8);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
+    let (host, path) = uri.strip_prefix("file://")?.split_once('/')?;
+    if !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) || path.contains(['?', '#']) {
+        return None;
     }
-    Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(out)))
+    let mut out = Vec::with_capacity(path.len() + 1);
+    out.push(b'/');
+    let mut bytes = path.bytes();
+    while let Some(b) = bytes.next() {
+        let b = if b == b'%' {
+            let mut digit = || (bytes.next()? as char).to_digit(16);
+            (digit()? * 16 + digit()?) as u8
+        } else {
+            b
+        };
+        if b == 0 {
+            return None;
+        }
+        out.push(b);
+    }
+    Some(std::ffi::OsString::from_vec(out).into())
 }
 
 /// This type is public so that our test macro can generate and use it, but it should not

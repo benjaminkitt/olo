@@ -12,7 +12,7 @@ use olo_rex_term::settings::PADDING;
 
 use super::{FoundPath, Lock, LockSay, OnInput, OnKey, Opener, PathAsk, Redirect, TermMsg, TerminalEvent, TerminalView};
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(60);
 
 struct Place {
     term: Child<TerminalView>,

@@ -217,6 +217,71 @@ fn a_personal_writer_can_finish_before_the_last_save() {
 }
 
 #[test]
+#[ignore = "live: a private Antigravity writer and agy 1.6's two sign-in files"]
+fn an_agy_run_saves_a_sign_in_in_either_of_its_files() {
+    let Some(dir) = private("an_agy_run_saves_a_sign_in_in_either_of_its_files") else { return };
+    // (Each change in a session of its own, the only one after its first save.
+    // The unified file is there before, and agy writes it in place.)
+    for (case, expected) in [("unified", (true, false)), ("marker", (false, true))] {
+        let dir = dir.join(case);
+        let home = dir.join("home");
+        let selection = Selection { cli: CliKind::Antigravity, generation: 7, id: "0000000000000001", operation: "0000000000000002" };
+        let addr = dir.join("pool");
+        fs::create_dir_all(&dir).unwrap();
+        let listener = UnixListener::bind(&addr).unwrap();
+        let pool = PoolAt::Named(addr);
+        let root = selection.root(&pool, &home).unwrap();
+        let gemini = root.join(".gemini");
+        fs::create_dir_all(gemini.join("antigravity-cli")).unwrap();
+        let (unified, marker) = (gemini.join("antigravity-cli/antigravity-oauth-token-unified"), gemini.join("antigravity-unified-session"));
+        for file in ["antigravity-oauth-token", "antigravity-oauth-token-unified"] {
+            fs::write(gemini.join("antigravity-cli").join(file), "start").unwrap();
+        }
+        // (What the folder held at each save the pool is asked for.)
+        let (seen, observe) = mpsc::channel();
+        let watched = (unified.clone(), marker.clone());
+        let peer = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(HANG_GUARD)).unwrap();
+            let mut line = String::new();
+            BufReader::new(&socket).read_line(&mut line).unwrap();
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&line).unwrap()["do"], "manage");
+            loop {
+                writeln!(socket, r#"{{"managed":"ok"}}"#).unwrap();
+                let mut command = [0];
+                socket.read_exact(&mut command).unwrap();
+                if command[0] == b'F' {
+                    writeln!(socket, r#"{{"managed":"ok"}}"#).unwrap();
+                    return;
+                }
+                seen.send((fs::read(&watched.0).unwrap() == b"renewed", watched.1.exists())).unwrap();
+            }
+        });
+        let launch = Launch { selection, pool: &pool, home: &home, carried: &[], workspace: None, bucket: None };
+        let mut cfg = config(&dir);
+        cfg.init = Some(dir.join("oa"));
+        let mut store = Store::of(&home, "/studio", &cfg.env, &dir);
+        let (tx, rx) = mpsc::channel();
+        let install = |root: &Path, program: &Path| settings::edit(CliKind::Antigravity, root, Some(program));
+        let session = launch.prepare_with(&mut cfg, &mut store, Cancel::new().unwrap(), move |s| tx.send(s).unwrap(), install, || Ok(vec![])).unwrap();
+        let next = || rx.recv_timeout(HANG_GUARD).expect("no writer event");
+        assert_eq!(next(), State::Reconciled);
+        assert_eq!(next(), Saved);
+        assert_eq!(observe.recv_timeout(HANG_GUARD).unwrap(), (false, false));
+        if case == "unified" {
+            let mut file = fs::OpenOptions::new().write(true).truncate(true).open(&unified).unwrap();
+            file.write_all(b"renewed").unwrap();
+        } else {
+            fs::write(&marker, "").unwrap();
+        }
+        assert_eq!(next(), Saved, "no save after the {case} changed");
+        assert_eq!(observe.recv_timeout(HANG_GUARD).unwrap(), expected);
+        assert_eq!(session.finish(), Ok(()));
+        peer.join().unwrap();
+    }
+}
+
+#[test]
 #[ignore = "live: losing the daemon session leaves recovery to the next daemon"]
 fn disconnect_is_not_a_successful_final_save() {
     let Some(dir) = private("disconnect_is_not_a_successful_final_save") else { return };

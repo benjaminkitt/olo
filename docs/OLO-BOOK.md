@@ -311,7 +311,13 @@ olo_kit::run("olo.myapp", |app| {            // the main thread: the app's loope
   with their workspace. `on_quit_requested(app, f)` handles Deskbar’s
   Quit on the app’s looper. An app that refuses to close stays listed.
   Once the looper ends, the entry disappears even if the process stays
-  alive to hold the clipboard.
+  alive to hold the clipboard. `on_close_all_requested(app, f)` handles
+  Deskbar’s Close All (on the app’s row, or on a workspace) on the
+  app’s looper: `f` is given every window of the act at once, so the
+  app can ask one question about unsaved work and keep all of them when
+  the person cancels. Without it, each window is asked as its close box
+  asks it (`request_close_windows`). A close of one window never comes
+  there.
 - `open_window(options, build)` opens a window on **a looper of its
   own**: `build` runs there and makes its view. It returns a
   `WindowHandle<V>`, which any thread can use: `update(|v, cx| ..)`,
@@ -482,6 +488,16 @@ Elements take handlers (the `InteractiveElement` trait): `on_click`,
 Prefer `msg` and `msg_with`: everything that happens to the view then
 reads as one `match` in `message`. Use `listener` when the answer must
 be now (a press that starts a drag).
+
+`on_bounds_changed` is told only when the element's bounds changed,
+and parents are told before their children. A listener that weighs one
+element's place against another's, both from the same layout, waits
+for the rest with `cx.after_bounds(f)`, which runs once that layout's
+listeners are done and before anything is drawn. The kit's window
+frame does this: its root hears the window's new size before its
+content says how tall it is, or says nothing. Asked anywhere but in a
+bounds listener, `f` waits until a layout next tells one, which may
+never come.
 
 - `.hover(|s| ..)`, `.active(|s| ..)`, `.focus(|s| ..)` restyle an
   element under the pointer, pressed, or with the keyboard, with no
@@ -941,11 +957,12 @@ asked for it.
 In **Olo Agent Armada**, hold Command on Mac, Ctrl+Shift on Windows
 or Alt on BeOS. Press 9 to switch between Helm and Project. In Project,
 1 through 8 follow the sidebar from its top, even in Files: 1 to 7 are
-its pages and 8 is the agent last shown. In Helm, 1 through 5
+its pages and 8 shows what the agents' list showed last, an agent or a
+file manager. In Helm, 1 through 5
 select Overview, Needs You, Job History, Table and Tiles.
-Press P to open the location field's menu, which lists the Helm and
-each host's projects. The View and Go menus show the keys for
-the current window.
+In Project and in Helm, press P to open the location field's menu,
+which lists the Helm and each host's projects. The View and Go menus
+show the keys for the current window.
 
 In Files, press Alt+Command+G on Mac or BeOS, or Ctrl+Alt+G on
 Windows. Then press 1 for Icon View, 2 for Mini Icon View, 3 for
@@ -1308,6 +1325,15 @@ Each of these is here because breaking it cost a bug or a slow frame.
     ([the Be Book](../vendor/bebook/README.md), Tracker, the kits);
     keep what still makes sense, and use a better modern way where
     there is one.
+21. Extended file attributes (`user.*` xattrs) are only for small,
+    optional settings or transient metadata (removed when the transient
+    work finishes), never for content that belongs in the file or can
+    grow past filesystem limits (such as `ext4`'s ~4 KiB default total
+    per file). Litmus test: if backing up and restoring with a tool or
+    filesystem that drops xattrs would lose anything important that
+    cannot be regenerated, it belongs in the file, not an xattr. An
+    optional attribute write must be best-effort and must never make the
+    file save fail on filesystems without xattr support.
 
 ## Mistakes already made
 

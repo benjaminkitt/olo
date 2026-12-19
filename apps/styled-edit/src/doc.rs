@@ -1222,6 +1222,10 @@ pub struct Loaded {
     /// We may not write it.
     pub read_only: bool,
     pub styles_unreadable: bool,
+    /// The file's own place, its links followed: its pictures' paths are
+    /// taken from its folder (a link to a document in another folder).
+    /// None when there is none, or its name isn't UTF-8 (`real_place`).
+    pub real: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -1268,6 +1272,10 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let mut file = File::open(path)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
+    // A Rich Text file, as StyledEdit saves one: the document in it.
+    if is_rich_text(path) && bytes.starts_with(b"{\\rtf") {
+        return load_rich_text(path, &file, &bytes);
+    }
     let (text, latin1) = match String::from_utf8(bytes) {
         Ok(t) => (t, false),
         Err(e) => (e.into_bytes().iter().map(|&b| b as char).collect(), true),
@@ -1276,19 +1284,63 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let styles_unreadable = styles.is_err();
     let Formatting { mut runs, paras, align, wrap, page } = styles.unwrap_or_default();
     let wrap = wrap.unwrap_or(true);
+    let real = real_place(path);
     if let Some(runs) = &mut runs {
-        crate::pictures::absolute(runs, path);
+        crate::pictures::absolute(runs, real.as_deref().unwrap_or(path));
     }
-    let read_only = {
-        use std::os::unix::ffi::OsStrExt;
-        std::ffi::CString::new(path.as_os_str().as_bytes())
-            // SAFETY: a valid C string.
-            .is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) } != 0)
-    };
-    Ok(Loaded { text, runs: if latin1 { None } else { runs }, paras: if latin1 { None } else { paras }, align, wrap, page, latin1, read_only, styles_unreadable })
+    Ok(Loaded { text, runs: if latin1 { None } else { runs }, paras: if latin1 { None } else { paras }, align, wrap, page, latin1, read_only: read_only(path), styles_unreadable, real })
 }
 
-fn styles(file: &File, path: &Path, runs: &[Run], paras: &[Para], align: Align, wrap: bool, page: Option<&Page>) -> io::Result<()> {
+/// A Rich Text file (`bytes`, read from `file`) as the document it holds:
+/// its text, styles, paragraphs, pictures (kept as files till it is
+/// saved), header and footer, and Wrap Lines from beside it.
+fn load_rich_text(path: &Path, file: &File, bytes: &[u8]) -> io::Result<Loaded> {
+    let doc = olo_richtext::read_rtf(bytes).map_err(io::Error::other)?;
+    let page = crate::convert::page_of(&doc);
+    let (text, runs, paras) = crate::convert::from_rich(doc)?;
+    let real = real_place(path);
+    Ok(Loaded { text, runs: Some(runs), paras: Some(paras), align: Align::Left, wrap: wrap_of(file), page, latin1: false, read_only: read_only(path), styles_unreadable: false, real })
+}
+
+/// The file at `path`, its links followed, when its folder's name is
+/// UTF-8: its pictures' paths are taken from that folder. (A picture's
+/// path is a string, so one in a folder named otherwise would be read from
+/// a name changed in the reading; the document's own folder, as before
+/// links were followed, is used then.)
+pub fn real_place(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok().filter(|real| real.parent().and_then(Path::to_str).is_some())
+}
+
+/// Whether `path` has a Rich Text file's name: a document saved there is
+/// written as Rich Text, and read back as one.
+pub fn is_rich_text(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("rtf"))
+}
+
+/// Wrap Lines as kept beside `file`: on when it isn't, or can't be read.
+fn wrap_of(file: &File) -> bool {
+    attributes::names(file).and_then(|names| attributes::get::<bool>(file, &names, ATTR_WRAP)).ok().flatten().unwrap_or(true)
+}
+
+/// Wrap Lines as kept beside the file at `path` (a Rich Text file read
+/// in as a copy). On a worker.
+pub fn wrap_at(path: &Path) -> bool {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok().is_none_or(|file| wrap_of(&file))
+}
+
+/// Whether we may not write the file at `path`.
+fn read_only(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes())
+        // SAFETY: a valid C string.
+        .is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) } != 0)
+}
+
+/// The document's styles, paragraph settings and alignment, which the
+/// file needs to be the document: if they can't be kept, nothing is
+/// saved.
+fn styles(file: &File, path: &Path, runs: &[Run], paras: &[Para], align: Align) -> io::Result<()> {
     let mut values = Vec::new();
     let plain = runs.len() <= 1 && runs.first().is_none_or(|r| r.style == Style::default());
     if !plain {
@@ -1300,13 +1352,33 @@ fn styles(file: &File, path: &Path, runs: &[Run], paras: &[Para], align: Align, 
     if paras.iter().any(|p| *p != Para::default()) {
         values.push((ATTR_PARAS, serde_json::to_vec(paras)?));
     }
-    if !wrap {
-        values.push((ATTR_WRAP, b"false".to_vec()));
-    }
-    if let Some(page) = page {
-        values.push((ATTR_PAGE, serde_json::to_vec(page)?));
-    }
     attributes::set(file, &values)
+}
+
+/// Wrap Lines and the header and footer: small attributes, kept where
+/// the file system keeps them and never a reason the save fails (FAT32,
+/// exFAT and NFSv3 have none). Whether the header and footer were kept
+/// (true when there are none).
+fn small(file: &File, wrap: bool, page: Option<&Page>) -> bool {
+    if !wrap && let Err(error) = attributes::set_raw(file, ATTR_WRAP, b"false") {
+        tracing::debug!(%error, "StyledEdit couldn't keep Wrap Lines with the file");
+    }
+    let Some(page) = page else { return true };
+    match serde_json::to_vec(page).map_err(io::Error::from).and_then(|value| attributes::set_raw(file, ATTR_PAGE, &value)) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::debug!(%error, "StyledEdit couldn't keep the header and footer with the file");
+            false
+        }
+    }
+}
+
+/// What a save could keep of what it was given.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Written {
+    /// The header and footer are in the file's attributes (true when the
+    /// document has none).
+    pub page_kept: bool,
 }
 
 struct Draft {
@@ -1354,11 +1426,27 @@ impl Drop for Draft {
 
 /// Write a file whole (beside it, then renamed over it, keeping its
 /// permissions), styles in its attributes. On a worker thread.
-pub fn save(path: &Path, text: &str, runs: &[Run], paras: &[Para], align: Align, wrap: bool, page: Option<&Page>) -> io::Result<()> {
-    save_as(path, text, |file| styles(file, path, runs, paras, align, wrap, page))
+pub fn save(path: &Path, text: &str, runs: &[Run], paras: &[Para], align: Align, wrap: bool, page: Option<&Page>) -> io::Result<Written> {
+    let mut page_kept = true;
+    save_as(path, text.as_bytes(), |file| {
+        styles(file, path, runs, paras, align)?;
+        page_kept = small(file, wrap, page);
+        Ok(())
+    })?;
+    Ok(Written { page_kept })
 }
 
-fn save_as(path: &Path, text: &str, attributes: impl FnOnce(&File) -> io::Result<()>) -> io::Result<()> {
+/// Write a Rich Text file whole, as `save` writes any file: `bytes` are
+/// the document, its header and footer inside them. Only Wrap Lines goes
+/// beside it, as on every file. On a worker thread.
+pub fn save_rich(path: &Path, bytes: &[u8], wrap: bool) -> io::Result<()> {
+    save_as(path, bytes, |file| {
+        small(file, wrap, None);
+        Ok(())
+    })
+}
+
+fn save_as(path: &Path, bytes: &[u8], attributes: impl FnOnce(&File) -> io::Result<()>) -> io::Result<()> {
     if path.file_name().is_none() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -1368,7 +1456,7 @@ fn save_as(path: &Path, text: &str, attributes: impl FnOnce(&File) -> io::Result
         Err(e) => return Err(e),
     };
     let mut draft = Draft::sibling(path, if mode.is_some() { 0o600 } else { 0o666 })?;
-    draft.file.write_all(text.as_bytes())?;
+    draft.file.write_all(bytes)?;
     attributes(&draft.file)?;
     if let Some(mode) = mode
         && let Err(error) = draft.file.set_permissions(mode)
@@ -1705,7 +1793,7 @@ mod tests {
             for (i, run) in runs.iter_mut().enumerate() {
                 run.style.link = Some(format!("https://example.org/{:x}", i.wrapping_mul(2654435761)));
             }
-            let result = save_as(&path, &text, |file| styles(file, &path, &runs, &[], Align::Left, true, None));
+            let result = save_as(&path, text.as_bytes(), |file| styles(file, &path, &runs, &[], Align::Left));
             if let Err(error) = result {
                 assert!(style_error(&error));
                 assert!(load(&path).unwrap().styles_unreadable);
@@ -1728,7 +1816,7 @@ mod tests {
         let dir = scratch.path();
         let path = dir.join("page.txt");
         std::fs::write(&path, "original").unwrap();
-        let error = save_as(&path, "\u{fffc}", |file| attributes::set(file, &[("unsupported.olo.styles", b"picture".to_vec())])).unwrap_err();
+        let error = save_as(&path, "\u{fffc}".as_bytes(), |file| attributes::set(file, &[("unsupported.olo.styles", b"picture".to_vec())])).unwrap_err();
         assert!(style_error(&error));
         assert!(!style_error(&io::Error::from_raw_os_error(libc::ENOSPC)));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
@@ -1745,8 +1833,8 @@ mod tests {
         assert_eq!(attributes::raw(&file, "user.olo.styles.1").unwrap(), None);
         assert_eq!(load(&path).unwrap().text, "plain");
         assert_eq!(attributes::raw(&draft, "user.olo.styles.1").unwrap().unwrap(), b"left over");
-        save_as(&path, "outer", |_| {
-            let inner = save_as(&path, "inner", |_| Err(io::ErrorKind::Interrupted.into()));
+        save_as(&path, b"outer", |_| {
+            let inner = save_as(&path, b"inner", |_| Err(io::ErrorKind::Interrupted.into()));
             assert_eq!(inner.unwrap_err().kind(), io::ErrorKind::Interrupted);
             assert_eq!(load(&path).unwrap().text, "plain");
             Ok(())
@@ -1793,6 +1881,75 @@ mod tests {
         if file.metadata().unwrap().uid() != 0 {
             assert_eq!(styles_unreadable(&path).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
         }
+    }
+
+    /// A styled document opened through a link from another folder
+    /// finds its pictures beside the file itself, also when the file's own
+    /// name isn't UTF-8: before, it looked beside the link and showed empty
+    /// boxes, or another picture of that name there.
+    #[test]
+    fn a_document_reached_through_a_link_finds_its_pictures() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let scratch = styled_folder();
+        let (real, elsewhere) = (scratch.path().join("real"), scratch.path().join("elsewhere"));
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let picture = real.join("printer.png");
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png"), &picture).unwrap();
+        let style = Style { picture: Some(Picture { path: picture.to_string_lossy().into_owned(), width: 48.0, height: 48.0, alt: String::new() }), ..Style::default() };
+        let path = real.join("note.txt");
+        save(&path, "\u{FFFC}", &[Run { len: 3, style: style.clone() }], &[], Align::Left, true, None).unwrap();
+        let link = elsewhere.join("note.txt");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let shown = load(&link).unwrap().runs.unwrap()[0].style.picture.clone().unwrap().path;
+        assert_eq!(Path::new(&shown), picture.canonicalize().unwrap());
+        // A link to a file whose own name isn't UTF-8, in a folder whose
+        // name is, with another picture of that name beside the link.
+        let target = real.join(std::ffi::OsStr::from_bytes(b"Caf\xe9.txt"));
+        save(&target, "\u{FFFC}", &[Run { len: 3, style }], &[], Align::Left, true, None).unwrap();
+        let links = scratch.path().join("links");
+        std::fs::create_dir_all(&links).unwrap();
+        let mut other = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(2, 2)).write_to(&mut other, image::ImageFormat::Png).unwrap();
+        std::fs::write(links.join("printer.png"), other.into_inner()).unwrap();
+        let link = links.join("note.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let shown = load(&link).unwrap().runs.unwrap()[0].style.picture.clone().unwrap().path;
+        assert_eq!(Path::new(&shown), picture.canonicalize().unwrap(), "the picture beside the link taken for the document’s");
+    }
+
+    /// Through a link into a folder whose name isn't UTF-8, a styled
+    /// document's picture is read beside the link, as it was before links
+    /// were followed, and is still its picture once saved there. (Read from
+    /// the real folder, the picture's path, a string, lost that name's
+    /// bytes and led to another file.)
+    #[test]
+    fn a_document_through_a_link_into_a_folder_named_beyond_utf8_keeps_its_picture() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let scratch = styled_folder();
+        let folder = scratch.path().join(std::ffi::OsStr::from_bytes(b"Caf\xe9"));
+        // (Where that name leads read as UTF-8, with another picture there.)
+        let misread = scratch.path().join("Caf\u{FFFD}");
+        let printer = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png")).unwrap();
+        let mut other = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(2, 2)).write_to(&mut other, image::ImageFormat::Png).unwrap();
+        for (dir, picture) in [(&folder, printer.clone()), (&misread, other.into_inner())] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("printer.png"), picture).unwrap();
+        }
+        let style = Style { picture: Some(Picture { path: "printer.png".into(), width: 48.0, height: 48.0, alt: String::new() }), ..Style::default() };
+        save(&folder.join("note.txt"), "\u{FFFC}", &[Run { len: 3, style }], &[], Align::Left, true, None).unwrap();
+        let reports = scratch.path().join("Reports");
+        std::os::unix::fs::symlink(&folder, &reports).unwrap();
+        let link = reports.join("note.txt");
+        let runs = load(&link).unwrap().runs.unwrap();
+        let shown = PathBuf::from(&runs[0].style.picture.as_ref().unwrap().path);
+        assert_eq!(std::fs::read(&shown).unwrap(), printer, "another file taken for its picture: {shown:?}");
+        assert!(crate::pictures::decode_sized(&shown).is_ok(), "its picture doesn’t draw");
+        save(&link, "\u{FFFC}", &runs, &[], Align::Left, true, None).unwrap();
+        let again = load(&link).unwrap().runs.unwrap();
+        let kept = PathBuf::from(&again[0].style.picture.as_ref().unwrap().path);
+        assert_eq!(std::fs::read(&kept).unwrap(), printer, "saved with another file for its picture: {kept:?}");
     }
 
     #[test]

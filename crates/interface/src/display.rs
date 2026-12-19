@@ -53,6 +53,9 @@ pub(crate) enum DisplayEvent {
     KeyboardLayoutChanged,
     /// What happened to the session lock (`lock_session`).
     SessionLock(crate::SessionLockEvent),
+    /// Deskbar's Close All asked to close these windows of the program's
+    /// as one act (`on_close_all_requested`).
+    CloseAll(Vec<WindowId>),
 }
 
 pub(crate) enum Client {
@@ -267,6 +270,11 @@ impl Display {
                         });
                     }));
                     common.callbacks.keyboard_layout_change = Some(Box::new(|| display().tell(DisplayEvent::KeyboardLayoutChanged)));
+                    // (Wayland's: macOS has no such request.)
+                    #[cfg(target_os = "linux")]
+                    {
+                        common.callbacks.close_group = Some(Box::new(|ids| display().tell(DisplayEvent::CloseAll(ids))));
+                    }
                 });
                 // (The displays there are as it starts, with it: whoever asks
                 // first, a screen saver covering each, gets them all.)

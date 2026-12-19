@@ -107,7 +107,14 @@ impl Login {
         match self.provider {
             Provider::Claude => directory(&at(&self.home).join(".claude"), create),
             Provider::Codex => directory(&at(&self.home).join(".codex"), create),
-            Provider::Antigravity => self.home.try_clone().map_err(|_| Store),
+            // agy makes `.gemini` 0755, which the capture refuses. Made
+            // here first, both folders stay private.
+            Provider::Antigravity => {
+                if create {
+                    files(&self.home, Provider::Antigravity, true)?;
+                }
+                self.home.try_clone().map_err(|_| Store)
+            }
         }
     }
 

@@ -425,8 +425,50 @@ impl ImageView {
 
     /// Bigger than the view along either side (so it pans).
     fn bigger(&self) -> bool {
+        let (wide, tall) = self.overflows();
+        wide || tall
+    }
+
+    /// Whether the picture, as zoomed, is wider than the view, and
+    /// taller (where the keys pan it, a viewer's arrows: else they go
+    /// through the folder's pictures).
+    pub fn overflows(&self) -> (bool, bool) {
         let (k, view) = (self.scale(), self.view.get());
-        self.full.width * k > f32::from(view.size.width) + 0.5 || self.full.height * k > f32::from(view.size.height) + 0.5
+        if !self.zoomable || self.picture.is_none() {
+            return (false, false);
+        }
+        (self.full.width * k > f32::from(view.size.width) + 0.5, self.full.height * k > f32::from(view.size.height) + 0.5)
+    }
+
+    /// Moves what shows `by` points over the picture (positive: towards
+    /// its right and its foot), as the wheel does, kept over the view.
+    pub fn pan(&mut self, by: Point<f32>, cx: &mut Cx<Self>) {
+        if !self.bigger() {
+            return;
+        }
+        let (k, c) = (self.scale(), self.center.get());
+        self.center.set(point(c.x + by.x / k, c.y + by.y / k));
+        self.keep_in();
+        // (Held at an edge, nothing moves and nothing is drawn.)
+        if self.center.get() != c {
+            cx.invalidate();
+        }
+    }
+
+    /// Shows the picture's foot (`foot`) or its top, where it is taller
+    /// than the view as zoomed, keeping its place sideways. Worked out
+    /// from its size and the scale chosen, so a zoom not yet drawn counts.
+    pub fn pan_to_edge(&mut self, foot: bool, cx: &mut Cx<Self>) {
+        if !self.overflows().1 {
+            return;
+        }
+        let c = self.center.get();
+        // (Past the edge, and `keep_in` brings it back to it.)
+        self.center.set(point(c.x, if foot { self.full.height } else { 0.0 }));
+        self.keep_in();
+        if self.center.get() != c {
+            cx.invalidate();
+        }
     }
 
     /// Keeps the picture over the view: centred along a side where it

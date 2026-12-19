@@ -16,7 +16,11 @@
 //! before).
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc},
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -214,6 +218,147 @@ pub fn drawn<V: View, R: Send + 'static>(window: &WindowHandle<V>, read: impl Fn
 
 /// Ends a test whose window never draws; no test waits this long.
 pub const DRAWN_GUARD: Duration = Duration::from_secs(60);
+
+/// Waits until `ready` says so of the window's own view, asked now and
+/// again as each flush of the window ends: for a test waiting on what a
+/// worker sends the view (a file loaded), by what the window does, not
+/// by a sleep. `what` names it if the hang guard ends the test.
+pub fn until_drawn<V: View>(window: &WindowHandle<V>, what: &str, ready: impl Fn(&mut V, &mut Cx<V>) -> bool + Send + 'static) {
+    // (Asked where the flush ends, and again only where the next one
+    // ends: nothing is queued between, so a window waiting on a worker
+    // sleeps till something comes. Once the test stops waiting, it is
+    // asked no more.)
+    type Ready<V> = Box<dyn Fn(&mut V, &mut Cx<V>) -> bool>;
+    fn ask<V: View>(ready: Ready<V>, tx: mpsc::Sender<()>, waiting: Arc<AtomicBool>, cx: &mut WindowCx) {
+        if !waiting.load(Ordering::Relaxed) {
+            return;
+        }
+        if cx.update_main_view(|v, cx| ready(v, cx)) == Some(true) {
+            let _ = tx.send(());
+        } else {
+            cx.after_flush(move |cx| ask(ready, tx, waiting, cx));
+        }
+    }
+    let (tx, rx) = mpsc::channel();
+    let waiting = Arc::new(AtomicBool::new(true));
+    let asked = waiting.clone();
+    window.with(move |cx| ask(Box::new(ready), tx, asked, cx));
+    if let Err(e) = rx.recv_timeout(DRAWN_GUARD) {
+        waiting.store(false, Ordering::Relaxed);
+        match e {
+            mpsc::RecvTimeoutError::Timeout => panic!("hit the hang guard waiting for {what}"),
+            mpsc::RecvTimeoutError::Disconnected => panic!("the window closed while waiting for {what}"),
+        }
+    }
+}
+
+/// Runs the test `test` (its path in the test program, `module::tests::
+/// name`) in a program of its own, for a test that needs a whole one
+/// (`program_that_ends`). There it answers None and the test goes on; in
+/// the test's own program it answers what the other one wrote, once that
+/// test has passed. The hang guard is for each thing heard from the
+/// program, never for the whole run, so a busy machine fails nothing: the
+/// test writes a line as it goes (a file shown, a key taken). It runs on
+/// till the program has ended and its output and its errors have closed,
+/// so a program that closes its output and stays, or leaves its errors
+/// open to a process it started, meets the guard too.
+pub fn own_program(test: &str) -> Option<String> {
+    const CHILD: &str = "OLO_LINT_OWN_PROGRAM";
+    const LINE_GUARD: Duration = Duration::from_secs(75);
+    /// What is heard from the program: a line it wrote, the end of its
+    /// output, its errors once they close, its end (or why it can't be
+    /// heard).
+    enum Heard {
+        Line(String),
+        Said,
+        Errors(String),
+        Ended(std::io::Result<()>),
+    }
+    if std::env::var_os(CHILD).is_some() {
+        return None;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(CHILD, "1")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let (tx, heard) = mpsc::channel();
+    std::thread::spawn({
+        let tx = tx.clone();
+        move || {
+            for line in std::io::BufRead::lines(std::io::BufReader::new(out)).map_while(Result::ok) {
+                if tx.send(Heard::Line(line)).is_err() {
+                    return;
+                }
+            }
+            let _ = tx.send(Heard::Said);
+        }
+    });
+    std::thread::spawn({
+        let tx = tx.clone();
+        move || {
+            let mut said = String::new();
+            let _ = std::io::Read::read_to_string(&mut err, &mut said);
+            let _ = tx.send(Heard::Errors(said));
+        }
+    });
+    // Its end, heard without reaping it: its process number stays its
+    // own till `child.wait`, for the kill below.
+    let id = child.id();
+    std::thread::spawn(move || {
+        let ended = loop {
+            // SAFETY: an all-zero siginfo_t is valid, and waitid only
+            // writes into it.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: `info` is writable for the call.
+            if unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0 {
+                break Ok(());
+            }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                break Err(e);
+            }
+        };
+        let _ = tx.send(Heard::Ended(ended));
+    });
+    let (mut said, mut errors, mut closed, mut ended) = (String::new(), None, false, false);
+    while !(closed && ended && errors.is_some()) {
+        match heard.recv_timeout(LINE_GUARD) {
+            Ok(Heard::Line(line)) => {
+                said.push_str(&line);
+                said.push('\n');
+            }
+            Ok(Heard::Said) => closed = true,
+            Ok(Heard::Errors(e)) => errors = Some(e),
+            Ok(Heard::Ended(Ok(()))) => ended = true,
+            // (Its end can't be heard, so `child.wait` could wait past
+            // any guard.)
+            Ok(Heard::Ended(Err(e))) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{test}: its own program's end couldn't be waited for ({e}), after:\n{said}");
+            }
+            Err(_) => {
+                // (The program this test started, and nothing else.)
+                let _ = child.kill();
+                let _ = child.wait();
+                let waited = match (closed, ended) {
+                    (false, _) => "for a line",
+                    (true, false) => "for it to end, its output closed",
+                    (true, true) => "for its errors to close, after it ended (a process it started has them?)",
+                };
+                panic!("{test} hit the hang guard in its own program, waiting {waited}, after:\n{said}");
+            }
+        }
+    }
+    let status = child.wait().unwrap();
+    let errors = errors.unwrap_or_default();
+    assert!(status.success() && said.contains("1 passed"), "{test} failed in its own program:\n{said}\n{errors}");
+    Some(said)
+}
 
 /// Waits until `done` says so of the window (asked on its looper, a few
 /// milliseconds apart); whether it did in time.

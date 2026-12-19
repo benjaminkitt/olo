@@ -294,6 +294,11 @@ impl QuickLook {
         let editable = is_editable_entry(&entry);
         let focus = FocusHandle::new();
         focus.focus(cx);
+        // (A field in the preview gives the keyboard back here.)
+        preview.update(cx, {
+            let focus = focus.clone();
+            move |p, cx| p.keyboard_home(focus, cx)
+        });
         QuickLook {
             source,
             entry,
@@ -482,12 +487,16 @@ impl QuickLook {
             return;
         }
         let command = k.modifiers.control || k.modifiers.platform;
-        let arrows = self.preview.read(cx).arrows_free();
         let media = self.preview.read(cx).has_media_time();
+        // (Find's field or a table's search has the keyboard: ← → Home and
+        // End move in it, ↑ and ↓ do nothing, the page keys still scroll.)
+        let field = self.preview.read(cx).field_focused(cx);
         let plain = !command && !k.modifiers.alt && !k.modifiers.shift;
         match k.key.as_str() {
             "space" | "escape" if plain => cx.close_window(),
             "enter" if plain => self.open(cx),
+            "up" | "down" if plain && field => {}
+            "left" | "right" | "home" | "end" if field => return,
             // A video or a sound: ← and → move its time by 10 s, ↑ and ↓ go
             // to the next file.
             "left" if plain && media => {
@@ -496,8 +505,18 @@ impl QuickLook {
             "right" if plain && media => {
                 self.preview.update(cx, |p, cx| p.skip(PreviewView::SKIP_SECS, cx));
             }
-            "left" | "up" if plain && arrows => to_hub(ToHub::LookStep(-1)),
-            "right" | "down" if plain && arrows => to_hub(ToHub::LookStep(1)),
+            // The arrows are Tracker's, whatever is shown: the file before
+            // or after. The page keys, Home and End move in what's shown.
+            "left" | "up" if plain => to_hub(ToHub::LookStep(-1)),
+            "right" | "down" if plain => to_hub(ToHub::LookStep(1)),
+            "pageup" | "pagedown" if plain => {
+                let forward = k.key == "pagedown";
+                self.preview.update(cx, move |p, cx| p.scroll_page(forward, cx));
+            }
+            "home" | "end" if plain => {
+                let end = k.key == "end";
+                self.preview.update(cx, move |p, cx| p.scroll_end(end, cx));
+            }
             "f" if plain => cx.toggle_fullscreen(),
             "l" | "r" if command => self.rotate(k.key == "r", cx),
             _ => return,
@@ -902,6 +921,207 @@ mod tests {
             launcher: None,
             shown: Shown::default(),
         }
+    }
+
+    /// Ends a test that would wait for ever.
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+
+    /// Sent after a key, through the app as Quick Look's steps are: every
+    /// step the key asked for has reached the app before it.
+    struct Heard;
+
+    /// Quick Look's arrows go through Tracker's files whatever is shown (a
+    /// picture, a text, a formatted document, a folder's or an archive's
+    /// listing, a table). None of those takes the keyboard from Quick
+    /// Look, not even when a row or a line is clicked. Page Down, Home and
+    /// End move in what's shown. Find's field and a table's search keep
+    /// their own keys while they have the keyboard; a press on the rows,
+    /// Escape or a step gives it back, and the choice of columns beside
+    /// the search leaves the arrows to Quick Look. Another file starts at
+    /// its top with none of its rows chosen; a plain text or list shown
+    /// again keeps its scroll.
+    #[test]
+    fn quick_look_arrows_go_through_the_files_and_the_page_keys_move_in_what_is_shown() {
+        // (In a program of its own: what Quick Look sends the app reaches
+        // it only from a program the test starts, and one runs a process.)
+        if olo_kit::lint::own_program("quicklook::tests::quick_look_arrows_go_through_the_files_and_the_page_keys_move_in_what_is_shown").is_some() {
+            return;
+        }
+        let (tx, heard) = std::sync::mpsc::channel();
+        let ended = olo_kit::lint::program_that_ends(move |app| {
+            olo_kit::message_handler(app, move |message, _| {
+                if let Some(ToHub::LookStep(by)) = message.downcast_ref::<ToHub>() {
+                    let _ = tx.send(Some(*by));
+                } else if message.is::<Heard>() {
+                    let _ = tx.send(None);
+                }
+            });
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        std::fs::write(path("short.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(path("long.txt"), (1..=120).map(|i| format!("line {i}\n")).collect::<String>()).unwrap();
+        std::fs::write(path("longer.txt"), (1..=150).map(|i| format!("entry {i}\n")).collect::<String>()).unwrap();
+        std::fs::write(path("notes.md"), "# Notes\n\nA paragraph.\n").unwrap();
+        std::fs::write(path("table.csv"), std::iter::once("name,count\n".to_owned()).chain((1..=100).map(|i| format!("row {i},{i}\n"))).collect::<String>()).unwrap();
+        std::fs::create_dir(path("folder")).unwrap();
+        for i in 1..=4 {
+            std::fs::write(path("folder").join(format!("file {i}.txt")), "x").unwrap();
+        }
+        let mut picture = png::Encoder::new(std::fs::File::create(path("picture.png")).unwrap(), 4, 4);
+        picture.set_color(png::ColorType::Rgba);
+        picture.write_header().unwrap().write_image_data(&[128; 64]).unwrap();
+        let (cancel, mut progress) = (std::sync::atomic::AtomicBool::new(false), |_: &olo_archive::Progress| {});
+        olo_archive::compress(&[path("folder")], olo_archive::Format::Zip, &path("archive.zip"), None, &olo_archive::Control::new(&cancel, &mut progress)).unwrap();
+        let at = move |name: &str| {
+            let p = path(name);
+            let mut e = entry(p.to_str().unwrap(), name, p.is_dir(), 1);
+            e.kind = olo_preview::Item::stat(&p).unwrap().kind;
+            e
+        };
+        let first = at("short.txt");
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Quick Look", 480.0, 320.0), move |cx| QuickLook::new(1, first, 1, cx));
+        let generation = std::cell::Cell::new(1);
+        // Tracker's selection moving to `name`: shown once it's loaded.
+        let show = |name: &str| {
+            let (e, g) = (at(name), generation.get() + 1);
+            generation.set(g);
+            // (Its own body come, not the last file's, which stays shown
+            // till it does.)
+            window.update(move |q, cx| {
+                q.shown = false;
+                q.retarget(1, e, g, cx);
+            });
+            olo_kit::lint::until_drawn(&window, name, move |q, cx| {
+                let p = q.preview.read(cx);
+                q.shown && p.generation == g && p.body().is_some()
+            });
+            // (At the size it asked for it.)
+            olo_kit::lint::settle(&window);
+            println!("shown: {name}");
+        };
+        // What the app heard from Quick Look as a key was pressed: the
+        // steps it asked for.
+        type Pressed = Box<dyn FnOnce(&mut olo_kit::WindowCx) -> std::sync::mpsc::Receiver<()> + Send>;
+        let ask = |f: Pressed| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.with(move |cx| {
+                let _ = tx.send(f(cx));
+            });
+            rx.recv_timeout(HANG_GUARD).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        };
+        let steps = || {
+            olo_kit::lint::drawn(&window, |_| olo_kit::proxy().send(Heard));
+            let steps = std::iter::from_fn(|| heard.recv_timeout(HANG_GUARD).expect("the app heard nothing")).collect::<Vec<isize>>();
+            println!("steps: {steps:?}");
+            steps
+        };
+        let press = |key: &'static str| {
+            ask(Box::new(move |cx: &mut olo_kit::WindowCx| cx.headless_key(key)));
+            steps()
+        };
+        // (What's pressed is drawn first: a table's rows come a frame after
+        // its file.)
+        let middle = |name: &'static str| {
+            let named = move |n: &olo_kit_base::commands::UiNode| n.name.as_deref().is_some_and(|t| t.starts_with(name)) || n.role == name;
+            olo_kit::lint::until_drawn(&window, name, move |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(named));
+            let node = olo_kit::lint::nodes(&window).into_iter().find(|n| named(n)).unwrap_or_else(|| panic!("nothing drawn named {name}"));
+            olo_kit::point(olo_kit::px(node.x + node.width / 2.0), olo_kit::px(node.y + node.height / 2.0))
+        };
+        let button = |at, down: bool| ask(Box::new(move |cx: &mut olo_kit::WindowCx| cx.headless_button(at, olo_kit::MouseButton::Left, down)));
+        let click = |name: &'static str| {
+            let at = middle(name);
+            for down in [true, false] {
+                button(at, down);
+            }
+            steps()
+        };
+        // What the window drew, read once it has drawn all it owes.
+        let seen = || olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        let drawn = |text: &str| seen().iter().any(|n| n.name.as_deref() == Some(text));
+        let field = || seen().into_iter().find(|n| n.role == "TextInput").map(|n| n.value.unwrap_or_default());
+        let bar = || seen().into_iter().find(|n| n.role == "ScrollBar" && n.height > n.width).and_then(|n| n.value?.parse::<f32>().ok());
+
+        // Every kind: ↓ the next file, ↑ the one before.
+        for name in ["picture.png", "short.txt", "notes.md", "folder", "archive.zip", "table.csv", "long.txt"] {
+            show(name);
+            assert_eq!((press("down"), press("up")), (vec![1], vec![-1]), "↓ and ↑ on {name}");
+        }
+        // A text: a line clicked keeps no keyboard. Page Down scrolls,
+        // End goes to the foot, and ↓ still steps.
+        assert_eq!(click("line 3"), Vec::<isize>::new());
+        assert_eq!(press("down"), vec![1], "↓ after a line of the text was clicked");
+        assert_eq!((press("pagedown"), drawn("line 1")), (vec![], false), "Page Down on 120 lines");
+        assert_eq!((press("end"), drawn("line 120")), (vec![], true), "End on 120 lines");
+        assert_eq!(press("down"), vec![1], "↓ at the text's foot");
+        // Find has the keyboard: ↓ is nothing, Page Down still scrolls,
+        // Escape closes Find and gives the keyboard back.
+        assert_eq!((press("home"), drawn("line 1")), (vec![], true));
+        window.update(|q, cx| q.preview.update(cx, |p, cx| p.open_find(cx)));
+        olo_kit::lint::until_drawn(&window, "Find's field to have the keyboard", |q, cx| q.preview.read(cx).field_focused(cx));
+        assert_eq!((press("down"), field()), (vec![], Some(String::new())), "↓ in Find's field");
+        assert_eq!((press("pagedown"), drawn("line 1")), (vec![], false), "Page Down in Find's field");
+        assert_eq!((press("escape"), field()), (vec![], None), "Escape in Find's field");
+        assert_eq!(press("down"), vec![1], "↓ once Find has closed");
+        // The next text starts at its top, whatever the last was scrolled
+        // to; a plain text shown again keeps its scroll.
+        assert_eq!((press("end"), drawn("line 120")), (vec![], true), "End on 120 lines again");
+        show("longer.txt");
+        assert_eq!((drawn("entry 1"), bar()), (true, Some(0.0)), "the next text after End in the last");
+        assert_eq!((press("end"), drawn("entry 150")), (vec![], true), "End on 150 lines");
+        show("longer.txt");
+        assert!(drawn("entry 150"), "the same text shown again stays at its foot");
+
+        // A folder's listing: a row clicked is chosen and keeps no keyboard.
+        show("folder");
+        assert_eq!(click("file 2"), Vec::<isize>::new());
+        assert!(seen().iter().any(|n| n.role == "Row" && n.selected == Some(true)), "the row clicked is chosen");
+        assert_eq!(press("down"), vec![1], "↓ after a row of the listing was clicked");
+        let chosen = || seen().into_iter().filter(|n| n.role == "Row" && n.selected == Some(true)).map(|n| n.name).collect::<Vec<_>>();
+        // The chosen row pressed again and held while the next listing
+        // comes: let go there, it chooses nothing in it.
+        let held = middle("file 2");
+        button(held, true);
+        show("archive.zip");
+        button(held, false);
+        assert_eq!(chosen(), Vec::<Option<String>>::new(), "the next listing has none of the last one's rows chosen, a press held across");
+
+        // A table: a row clicked, then ↓ steps and Page Down scrolls.
+        show("table.csv");
+        assert_eq!(click("row 2"), Vec::<isize>::new());
+        assert_eq!(press("down"), vec![1], "↓ after a row of the table was clicked");
+        assert_eq!(press("pagedown"), Vec::<isize>::new());
+        assert!(bar().is_some_and(|at| at > 0.0), "Page Down moved the table's rows: {:?}", bar());
+        // Its search, typed in: ↓ is nothing there. A row pressed takes the
+        // keyboard back and leaves the rows found as they are.
+        assert_eq!(click("TextInput"), Vec::<isize>::new());
+        assert_eq!((press("7->7"), press("down"), field()), (vec![], vec![], Some("7".to_owned())), "7 then ↓ in the table's search");
+        let found = seen().iter().filter(|n| n.role == "Row").count();
+        assert!(found < 30, "the rows with a 7 in them, not all 100: {found}");
+        assert_eq!(click("row 7"), Vec::<isize>::new());
+        assert_eq!(field(), Some("7".to_owned()), "the search as it was typed");
+        assert_eq!(press("down"), vec![1], "↓ after a row was pressed while searching");
+        // Escape in the search clears it and lets it go; the next Escape
+        // is Quick Look's, and puts it away.
+        assert_eq!(click("TextInput"), Vec::<isize>::new());
+        assert_eq!((press("escape"), field()), (vec![], Some(String::new())), "Escape in the table's search");
+        assert!(seen().iter().filter(|n| n.role == "Row").count() > 30, "every row back");
+        assert_eq!(press("down"), vec![1], "↓ once Escape has left the search");
+        // Tab from the search to the choice of columns beside it: the
+        // arrows are Quick Look's again.
+        assert_eq!((click("TextInput"), press("tab")), (vec![], vec![]));
+        assert!(seen().iter().any(|n| n.role == "ComboBox" && n.focused), "Tab took the keyboard to the choice of columns");
+        assert_eq!(press("down"), vec![1], "↓ on the choice of columns");
+        // Shown after another file, the table has no row chosen and starts
+        // at its top.
+        assert_eq!((click("row 3"), chosen().len()), (vec![], 1), "a row of the table chosen");
+        assert_eq!(press("pagedown"), Vec::<isize>::new());
+        assert!(bar().is_some_and(|at| at > 0.0), "the table's rows scrolled: {:?}", bar());
+        show("long.txt");
+        show("table.csv");
+        assert_eq!((chosen(), bar()), (vec![], Some(0.0)), "the table shown after another file");
+        ask(Box::new(|cx: &mut olo_kit::WindowCx| cx.headless_key("escape")));
+        ended.recv_timeout(HANG_GUARD).expect("the second Escape put Quick Look away");
     }
 
     #[test]

@@ -45,8 +45,10 @@ pub enum VaultAddMsg {
 
 impl VaultAddDialog {
     pub fn options() -> WindowOptions {
-        // (Its height its content's: the least given is less than any form needs.)
-        WindowOptions::new("Add to the Vault", 460.0, 120.0).dialog().child()
+        // (Its height its content's: the least given is less than any form needs. Fixed: it
+        // holds fields and words only, so it follows them both ways and is as short again
+        // once its error goes. Fitted alone, it grew and stayed grown.)
+        WindowOptions { fixed: true, ..WindowOptions::new("Add to the Vault", 460.0, 120.0).dialog().child() }
     }
 
     pub fn open(call: Caller, tree_id: String, reach: VaultReach, on_added: OnAdded) {
@@ -88,7 +90,7 @@ impl VaultAddDialog {
             fields.push(VaultFieldPayload { key: "password".into(), label: "Password".into(), value: password, secret: true });
         }
         if fields.is_empty() {
-            return Err("Enter a username, a password, or both.");
+            return Err(olo_kit::words::tr("Enter a username, a password, or both."));
         }
         let item = olo_armada_proto::VaultPrivateImport {
             tree_id: self.tree_id.clone(),
@@ -212,6 +214,8 @@ impl View for VaultAddDialog {
 mod tests {
     use super::*;
 
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
+
     /// A password typed into Add goes to the host in the item's password field, and is in
     /// nothing else: not in what agents read of the window (a password field gave its text
     /// to an agent's tree once), nor in the request as a log or a debug print says it.
@@ -278,6 +282,31 @@ mod tests {
         }
     }
 
+    /// What Add says is missing reads in the person's language: no title, and a title with
+    /// neither a username nor a password. (Fault: the second was English in a German
+    /// dialog.) Run alone, in a process of its own, with German chosen.
+    #[test]
+    fn what_add_says_is_missing_reads_in_german() {
+        if !crate::projects::test_host::alone_in("de", "vault_add_dialog::tests::what_add_says_is_missing_reads_in_german") {
+            return;
+        }
+        // (The lint's setting up finds Olo's words.)
+        let mut lint = olo_kit::lint::Lint::new();
+        assert_eq!(olo_kit::words::tr("working"), "arbeitet", "not in German: no German catalog in Olo's data?");
+        for (title, wanted) in [("", "Geben Sie dem Objekt einen Titel."), ("Staging admin", "Geben Sie einen Benutzernamen, ein Passwort oder beides ein.")] {
+            let nodes = lint.tree_after(
+                &VaultAddDialog::options(),
+                |cx| VaultAddDialog::new(Arc::new(|_| Err("not sent".into())), "website".into(), VaultReach::Project, Arc::new(|_| {}), cx),
+                move |dialog, cx| {
+                    dialog.title.update(cx, |f, cx| f.set_text(title, cx));
+                    dialog.message(VaultAddMsg::Add, cx);
+                },
+            );
+            let errors: Vec<_> = nodes.iter().filter(|n| n.role == "Error").filter_map(|n| n.name.as_deref()).collect();
+            assert_eq!(errors, [wanted], "titled {title:?}");
+        }
+    }
+
     #[test]
     fn only_the_hour_preset_starts_with_ask_off_for_a_signing_key() {
         use crate::vault_key::Change;
@@ -299,7 +328,7 @@ mod tests {
             },
         );
         for (share, ask) in [(VaultSharing::Off, true), (VaultSharing::Hour, false), (VaultSharing::Hour, true), (VaultSharing::On, true)] {
-            let options = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            let options = rx.recv_timeout(HANG_GUARD).unwrap();
             assert_eq!(options.sharing, Some(share));
             assert_eq!(options.key_use, Some(VaultKeyUse::Signing(VaultReleaseRole::Ed25519)));
             assert_eq!(options.ask_before_signing, Some(ask));

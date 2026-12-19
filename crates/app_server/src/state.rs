@@ -398,6 +398,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Programs' watches of whether a person sees their windows
     /// (`olo_surface_sight_v1`, surface_sight.rs).
     pub sight_watches: crate::surface_sight::Watches,
+    /// The managers through which Olo's own programs take a close of
+    /// several of their windows as one request (`olo_close_group_v1`,
+    /// close_group.rs).
+    pub close_groups: crate::close_group::CloseGroups,
     /// The workspace each display shows, by its `display_key` (so a
     /// display unplugged and back shows the one it did): every display
     /// has workspaces of its own. One not here shows its first.
@@ -1781,6 +1785,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         // Whether a person sees a window of Olo's own programs (Camera's
         // countdown for another program's photo).
         crate::surface_sight::init::<BackendData>(&dh);
+        // Deskbar's Close All passed to Olo's own programs as one act.
+        crate::close_group::init::<BackendData>(&dh);
         let foreign_toplevel_list_state = ForeignToplevelListState::new::<Self>(&dh);
 
         // init input
@@ -1934,6 +1940,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             parked: Default::default(),
             sight_changed: false,
             sight_watches: Default::default(),
+            close_groups: Default::default(),
             showing: HashMap::new(),
             zoom_timer: false,
             power_held: Default::default(),

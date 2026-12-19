@@ -93,11 +93,34 @@ pub fn all() -> Vec<Playing> {
     let mut all: Vec<Playing> = entries
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| serde_json::from_slice::<Playing>(&std::fs::read(e.path()).ok()?).ok())
+        .filter_map(|e| read_play(&e.path()))
         .filter(|p| alive(p.pid))
         .collect();
     all.sort_by_key(|p| (p.started, p.pid));
     all
+}
+
+/// One play's file, if it is a regular file no larger than a play could
+/// be. Anything else in the folder (a FIFO, a link, a device) is skipped
+/// without waiting on it: Notifications reads the folder as each
+/// notification comes. A play is a few hundred bytes, but olo-airplay
+/// writes a title from its command line as given: one argument (128 KiB
+/// with 4 KiB pages, 512 KiB with 16 KiB pages), escaped in JSON, fits.
+fn read_play(path: &Path) -> Option<Playing> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > LIMIT {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Whether this process is a play (and not gone, nor another that has

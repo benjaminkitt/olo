@@ -305,6 +305,9 @@ pub struct Frame {
     /// It draws the window's menu bar itself, over what it scrolls
     /// (`menu::BarPinned`).
     bar_pinned: bool,
+    /// A layout moved its root or its content, and it follows once both
+    /// have been told (`FrameMessage::Laid`).
+    follow_due: bool,
 }
 
 /// A window that follows what it shows: its size as designed, what its
@@ -346,6 +349,8 @@ pub enum FrameMessage {
     Sized,
     /// A hold on its first showing was let go, or its wait is over.
     HoldLetGo,
+    /// What a layout moved has all been told (`Sized`, `Measured`).
+    Laid,
     /// A display came or went: the room there is may be another.
     Displays,
     /// The bar it pins over what it scrolls has other titles, or none
@@ -611,6 +616,23 @@ impl Frame {
         self.fit.as_ref().is_some_and(|fit| fit.asked.is_some())
     }
 
+    /// Follows once the layout that told it has told all it moved. The
+    /// root hears its new size (`Sized`) before its content says how tall
+    /// it was laid out (`Measured`), and the content says nothing when
+    /// its bounds stayed. Followed at `Sized`, a window its person or app
+    /// sizes, whose content's box fills it, had the old height as its
+    /// need, and asked for it again: Quick Look grew with a tall picture
+    /// and never shrank for a shorter one. And kept as no need when it
+    /// only fitted, a window made shorter than its content's least
+    /// height, which it had been exactly, heard nothing more, and cut
+    /// its content off (`ui_lint_a_fitted_window_its_app_makes_smaller_stays_smaller`).
+    fn follow_when_laid(&mut self, cx: &mut Cx<Self>) {
+        if self.fit.is_some() && !std::mem::replace(&mut self.follow_due, true) {
+            let laid = cx.msg_with(|_: &()| FrameMessage::Laid);
+            cx.after_bounds(move |cx| laid(&(), cx));
+        }
+    }
+
     /// A window that follows what it shows is brought in line with what
     /// its content needs now: asked to be that size (held back until it
     /// is, so it's never seen at the wrong one), or, past the screen's
@@ -718,7 +740,7 @@ impl View for Frame {
                 if let Some(fit) = self.fit.as_mut() {
                     fit.need = Some(need + bar);
                 }
-                self.follow(cx);
+                self.follow_when_laid(cx);
             }
             FrameMessage::Sized => {
                 // Its size noted as the person changes it (not one the
@@ -732,6 +754,10 @@ impl View for Frame {
                 if self.content_height.is_some() {
                     cx.invalidate();
                 }
+                self.follow_when_laid(cx);
+            }
+            FrameMessage::Laid => {
+                self.follow_due = false;
                 self.follow(cx);
             }
             FrameMessage::HoldLetGo => self.follow(cx),
@@ -1124,6 +1150,7 @@ fn framed<V: View, B: FnOnce(&mut Cx<V>) -> V>(mut options: WindowOptions, build
             fit: fit_content.then(|| Fit { design, narrowest, fixed, need: None, asked: None, resizing: None, scrolls: (false, false), first, held: false, room: (0.0, 0.0) }),
             lit: None,
             bar_pinned: false,
+            follow_due: false,
         }
     };
     (spec, frame)

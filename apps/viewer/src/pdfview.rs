@@ -16,7 +16,7 @@ use std::{
 
 use olo_kit::{
     Bounds, Child, CursorStyle, Cx, Element, Font, FontWeight, Hsla, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Painter,
-    ParentElement as _, PathBuilder, Pixels, Point, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString, Size, Styled as _, View, agent, canvas, div, point, px, size,
+    ParentElement as _, PathBuilder, Pixels, Point, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString, Size, Styled as _, View, WindowCx, agent, canvas, div, point, px, size,
     style::{self, Align},
     theme,
     widgets::{SCROLL_BAR, ScrollView, TextField, TextFieldEvent, text_field},
@@ -448,6 +448,33 @@ impl PdfView {
 
     pub fn finding(&self) -> bool {
         self.find.as_ref().is_some_and(|f| !f.matches.is_empty())
+    }
+
+    // ---- the window's keys -------------------------------------------------
+
+    /// Whether the pages are wider than the window, and taller (in a
+    /// window: there Viewer's arrows scroll them, else step to the next
+    /// file).
+    pub fn overflow(&self) -> (bool, bool) {
+        let max = self.scroll.max_offset();
+        (max.width > px(0.5), max.height > px(0.5))
+    }
+
+    /// An arrow's step, a wheel's notch: sideways (`across`) or down,
+    /// back or `forward`. It stops at the ends. (What it moves is drawn by
+    /// the scroll itself, and what hears of it, `on_scroll`: at an end,
+    /// nothing is drawn.)
+    pub fn scroll_step(&mut self, across: bool, forward: bool, cx: &mut Cx<Self>) {
+        let by = px(if forward { -40.0 } else { 40.0 });
+        self.scroll.scroll_by(cx, if across { point(by, px(0.0)) } else { point(px(0.0), by) });
+    }
+
+    /// A field has the keyboard (Find's, or a form's being filled in): ←
+    /// → Home and End are its own. ↑ and ↓ move the caret in a field of
+    /// several lines, which takes them first, and do nothing in a field of
+    /// one line.
+    pub fn field_focused(&self, cx: &WindowCx) -> bool {
+        self.find.as_ref().is_some_and(|f| f.field.is_focused(cx)) || self.editor.as_ref().is_some_and(|e| e.is_focused(cx))
     }
 
     fn set_query(&mut self, q: String, cx: &mut Cx<Self>) {
@@ -2174,6 +2201,38 @@ mod tests {
         // is all there is to have.
         assert!(!super::wants_exact(Some(1.5625), Some(4.0), 4.0, 1.5625));
         assert!(super::wants_exact(Some(1.2), Some(1.2), 4.0, 1.5625));
+    }
+
+    /// An arrow's step at a PDF's foot draws nothing, and one in its
+    /// middle moves it. (Each step drew the view again, at the foot too:
+    /// a frame's work for every press that moved nothing.) Its pages are
+    /// never rendered here, so no frame comes of a page arriving.
+    #[test]
+    fn a_step_at_the_foot_draws_nothing() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (tx, worker) = std::sync::mpsc::channel();
+        let page = PageGeom { size: (300.0, 400.0), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("PDF", 480.0, 320.0), move |cx| {
+            let mut v = PdfView::new(tx);
+            v.event(Event::Opened { geoms: vec![page; 3], model: Model::default(), editable: false }, cx);
+            v
+        });
+        olo_kit::lint::settle(&window);
+        // The frames drawn for a step down, after `steps` steps and what
+        // they drew.
+        let frames = |steps: usize| {
+            window.update(move |v, cx| (0..steps).for_each(|_| v.scroll_step(false, true, cx)));
+            olo_kit::lint::settle(&window);
+            let at = olo_kit::lint::drawn(&window, |cx| cx.commit_count());
+            window.update(|v, cx| v.scroll_step(false, true, cx));
+            olo_kit::lint::drawn(&window, |cx| cx.commit_count()) - at
+        };
+        let middle = frames(1);
+        let foot = frames(500);
+        window.close();
+        drop(worker);
+        assert!(middle > 0, "a step in the middle of three pages");
+        assert_eq!(foot, 0, "a step at the foot of three pages");
     }
 
     #[test]

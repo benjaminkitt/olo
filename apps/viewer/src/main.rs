@@ -115,7 +115,9 @@ enum ToHub {
 
 /// What a document's window is told: by its workers, and by the app.
 pub(crate) enum DocMsg {
-    Pdf(Event),
+    /// What the PDF worker of a load (`Doc::pdf_load`) sent, and the name
+    /// of the file it was loaded from.
+    Pdf(u64, Arc<str>, Event),
     Stat(PathBuf, Option<Item>),
     Siblings(PathBuf, Vec<PathBuf>),
     Edit(EditEvent),
@@ -268,6 +270,9 @@ struct Doc {
     /// The page a PDF opens on (the one it showed before an upgrade in
     /// place), for the first file this window loads.
     start_page: usize,
+    /// Which PDF load is the one shown: what a worker of an earlier one
+    /// sends late (another file has been opened since) is dropped.
+    pdf_load: u64,
     /// What the window draws in (asked for as what it shows needs).
     gamut: Gamut,
     edit: Option<ImageEdit>,
@@ -394,6 +399,22 @@ fn next_generation() -> u64 {
 
 fn to_hub(message: ToHub) {
     olo_kit::proxy().send(message);
+}
+
+/// What the PDF worker of load `load`, reading `path`, sends its document:
+/// each event with its load and the name of the file the worker reads.
+/// A Save As it adopts is that file from then on, as the document takes
+/// it (`Doc::pdf_event`). Named as the worker sends, in its order, so a
+/// write that fails after an adoption names the adopted file, however
+/// late the document hears of either.
+fn pdf_messages(doc: olo_kit::Messenger<DocMsg>, load: u64, path: &Path) -> impl Fn(Event) + Send + use<> {
+    let name = std::cell::RefCell::new(Arc::<str>::from(file_name(path)));
+    move |ev| {
+        if let Event::Saved { to: saved_as, adopted: Some(_) } = &ev {
+            *name.borrow_mut() = file_name(saved_as).into();
+        }
+        doc.send(DocMsg::Pdf(load, name.borrow().clone(), ev));
+    }
 }
 
 impl Hub {
@@ -558,6 +579,7 @@ impl Doc {
             presenting: shown.presenting,
             before_presenting: shown.before.map(|(w, h)| size(px(w), px(h))),
             start_page: shown.page,
+            pdf_load: 0,
             gamut: Gamut::Srgb,
             edit: None,
             trimming: false,
@@ -589,11 +611,11 @@ impl Doc {
         // (sRGB again till a wide photo shows.)
         self.draw_in(Gamut::Srgb, false, cx);
         let to = cx.messenger();
+        // (Each load its own: a late page, failure or opening from the
+        // last file's worker never reaches this one's view.)
+        self.pdf_load += 1;
         if is_pdf(&path) {
-            let sending = to.clone();
-            let tx = pdfwork::start(path.clone(), move |ev| {
-                sending.send(DocMsg::Pdf(ev));
-            });
+            let tx = pdfwork::start(path.clone(), pdf_messages(to.clone(), self.pdf_load, &path));
             // (The page it was on before an upgrade in place, once.)
             let page = std::mem::take(&mut self.start_page);
             let pdf = cx.new_view(|_| PdfView::new(tx).starting_at(page));
@@ -663,11 +685,14 @@ impl Doc {
                 // (A presentation: the slide it was at before an upgrade
                 // in place, once.)
                 let page = std::mem::take(&mut self.start_page);
+                let focus = self.focus.clone();
                 let preview = cx.new_view(|cx| {
                     let mut p = PreviewView::new(item, generation, true, cx);
                     p.start_at_page(page);
                     p.offer_reveal();
                     p.set_playback_rate(speed, cx);
+                    // (A field in it gives the keyboard back to the document.)
+                    p.keyboard_home(focus, cx);
                     p
                 });
                 cx.subscribe(&preview, |d: &mut Doc, e: &PreviewEvent, cx| d.preview_event(e, cx));
@@ -1676,6 +1701,16 @@ impl Doc {
         if matches!(key, "left" | "right") && matches!(&self.content, Content::Other(p) if p.read(cx).has_media_time()) {
             return;
         }
+        // (A field has the keyboard, Find's or a table's search: the
+        // arrows are its own, or nothing: `keys`.)
+        let field = match &self.content {
+            Content::Other(p) => p.read(cx).field_focused(cx),
+            Content::Pdf(v) => v.read(cx).field_focused(cx),
+            _ => false,
+        };
+        if field {
+            return;
+        }
         use std::io::Write as _;
         let by = if matches!(key, "up" | "left") { -1 } else { 1 };
         let mut out = std::io::stdout().lock();
@@ -1760,10 +1795,26 @@ impl Doc {
             }
         }
         match &self.content {
-            Content::Other(prev) if plain && prev.read(cx).arrows_free() => {
+            // An arrow scrolls what's shown where it's larger than the
+            // window that way (a picture zoomed in pans), and else opens
+            // the file before or after: by its size, never by where it's
+            // scrolled, so a key held at its end stays in it. A field in
+            // it keeps ← → Home and End, and ↑ and ↓ do nothing there.
+            Content::Other(prev) if plain && prev.read(cx).field_focused(cx) => match key {
+                "up" | "down" => cx.stop_propagation(),
+                "pageup" | "pagedown" => {
+                    let forward = key == "pagedown";
+                    prev.update(cx, move |p, cx| p.scroll_page(forward, cx));
+                    cx.stop_propagation();
+                }
+                _ => {}
+            },
+            Content::Other(prev) if plain && matches!(key, "up" | "down" | "left" | "right" | "space" | "p") => {
                 // A video or a sound: ← and → move its time by 10 s, ↑ and ↓
                 // go to the next file.
                 let media = prev.read(cx).has_media_time();
+                let (wide, tall) = prev.read(cx).overflow(cx);
+                let forward = matches!(key, "down" | "right");
                 match key {
                     "left" if media => {
                         prev.update(cx, |p, cx| p.skip(-PreviewView::SKIP_SECS, cx));
@@ -1771,9 +1822,11 @@ impl Doc {
                     "right" if media => {
                         prev.update(cx, |p, cx| p.skip(PreviewView::SKIP_SECS, cx));
                     }
+                    "up" | "down" if tall => prev.update(cx, move |p, cx| p.scroll_step(false, forward, cx)),
+                    "left" | "right" if wide => prev.update(cx, move |p, cx| p.scroll_step(true, forward, cx)),
                     "left" | "up" => self.step(-1, cx),
                     "right" | "down" => self.step(1, cx),
-                    "space" | "p" => {
+                    "space" | "p" if media => {
                         prev.update(cx, |p, cx| p.toggle_playback(cx));
                     }
                     _ => return,
@@ -1794,6 +1847,25 @@ impl Doc {
                 }
                 cx.stop_propagation();
             }
+            // A PDF in a window: the arrows as for any document. A form's
+            // field, or Find's, keeps ← → Home and End.
+            Content::Pdf(v) if plain && matches!(key, "up" | "down" | "left" | "right") => {
+                let forward = matches!(key, "down" | "right");
+                let (field, (wide, tall)) = {
+                    let v = v.read(cx);
+                    (v.field_focused(cx), v.overflow())
+                };
+                match key {
+                    "left" | "right" if field => return,
+                    "up" | "down" if field => {}
+                    "up" | "down" if tall => v.update(cx, move |v, cx| v.scroll_step(false, forward, cx)),
+                    "left" | "right" if wide => v.update(cx, move |v, cx| v.scroll_step(true, forward, cx)),
+                    "left" | "up" => self.step(-1, cx),
+                    _ => self.step(1, cx),
+                }
+                cx.stop_propagation();
+            }
+            Content::Pdf(v) if plain && matches!(key, "home" | "end") && v.read(cx).field_focused(cx) => {}
             Content::Pdf(_) if plain => {
                 match key {
                     "pageup" => self.run("prev-page", cx),
@@ -1813,6 +1885,17 @@ impl Doc {
                     "home" => self.run("first-page", cx),
                     "end" => self.run("last-page", cx),
                     _ => return,
+                }
+                cx.stop_propagation();
+            }
+            // Anything else taller than the window: a page, the top, the
+            // end. Nothing where it all shows.
+            Content::Other(p) if plain && matches!(key, "pageup" | "pagedown" | "home" | "end") && p.read(cx).overflow(cx).1 => {
+                let forward = matches!(key, "pagedown" | "end");
+                if matches!(key, "pageup" | "pagedown") {
+                    p.update(cx, move |p, cx| p.scroll_page(forward, cx));
+                } else {
+                    p.update(cx, move |p, cx| p.scroll_end(forward, cx));
                 }
                 cx.stop_propagation();
             }
@@ -2052,7 +2135,13 @@ impl View for Doc {
 
     fn message(&mut self, message: DocMsg, cx: &mut Cx<Self>) {
         match message {
-            DocMsg::Pdf(ev) => self.pdf_event(ev, cx),
+            DocMsg::Pdf(load, _, ev) if load == self.pdf_load => self.pdf_event(ev, cx),
+            // A file shown before couldn't be written as asked (Save As,
+            // Export Flattened PDF, another file shown meanwhile): said of
+            // it, and nothing of it reaches the file shown now. The rest
+            // of what its worker sends is for a view that's gone.
+            DocMsg::Pdf(_, name, Event::SaveFailed(e)) => self.error(olo_kit::tr!("“{}” couldn't be saved. {}", name, e), cx),
+            DocMsg::Pdf(..) => {}
             DocMsg::Stat(path, item) => self.stat(path, item, cx),
             DocMsg::Siblings(path, list) => {
                 if self.path == path {
@@ -2525,5 +2614,269 @@ mod size_tests {
         let pdf = least_size(Path::new("/f/sample.PDF"));
         assert_eq!(pdf, (pdfview::MIN_WIDTH, 220.0));
         assert_eq!(at_least((360.0, 400.0), pdf), (pdfview::MIN_WIDTH, 400.0));
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    /// Ends a test that would wait for ever.
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+
+    /// Viewer's arrows scroll a document taller than its window, by
+    /// three lines of text a press, and stop at its foot without opening
+    /// another file; where the document fits they open the next file, as
+    /// → does beside a document no wider than the window. A look that
+    /// follows a panel gives its panel every arrow, but those typed in
+    /// Find's field.
+    #[test]
+    fn viewer_arrows_scroll_a_tall_document_and_open_the_next_file_where_it_fits() {
+        const TEST: &str = "viewer_arrows_scroll_a_tall_document_and_open_the_next_file_where_it_fits";
+        // (In a program of its own, whose output is read: what a look that
+        // follows a panel tells the panel goes to its standard output.)
+        if let Some(stdout) = olo_kit::lint::own_program(&format!("key_tests::{TEST}")) {
+            let told: Vec<&str> = stdout.lines().filter(|l| l.starts_with("step ")).collect();
+            assert_eq!(told, ["step 1"], "what the look told its panel: ↓, and not ← or ↓ typed in Find");
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), (1..=120).map(|i| format!("line {i}\n")).collect::<String>()).unwrap();
+        std::fs::write(dir.path().join("b.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(dir.path().join("c.txt"), "one\ntwo\nthree\n").unwrap();
+        let open = |name: &str, follow: bool| {
+            let window = open(dir.path().join(name), follow);
+            loaded(&window, name);
+            window
+        };
+        // The file shown once a key has been taken, and where line 5 and
+        // the last line are drawn (None where they aren't).
+        let press = |window: &olo_kit::WindowHandle<Doc>, key: &'static str| {
+            let (file, nodes) = press(window, key);
+            let y = |line: &str| nodes.iter().find(|n| n.name.as_deref() == Some(line)).map(|n| n.y);
+            let shown = (file, y("line 5"), y("line 120"));
+            println!("{key}: {shown:?}");
+            shown
+        };
+
+        let a = open("a.txt", false);
+        let (_, top, _) = press(&a, "home");
+        let top = top.expect("line 5 drawn at the start");
+        assert_eq!(press(&a, "down"), ("a.txt".to_owned(), Some(top - 48.0), None), "↓ on 120 lines");
+        let (_, _, foot) = press(&a, "end");
+        assert!(foot.is_some(), "End shows the last line");
+        assert_eq!(press(&a, "down"), ("a.txt".to_owned(), None, foot), "↓ at the foot of 120 lines");
+        assert_eq!(press(&a, "right").0, "b.txt", "→ beside lines no wider than the window");
+        loaded(&a, "b.txt");
+        assert_eq!(press(&a, "down").0, "c.txt", "↓ on 3 lines");
+        a.close();
+
+        let look = open("a.txt", true);
+        assert_eq!(press(&look, "down"), ("a.txt".to_owned(), Some(top), None), "↓ in a look that follows a panel");
+        look.update(|d, cx| d.run("find", cx));
+        olo_kit::lint::until_drawn(&look, "Find's field to have the keyboard", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).field_focused(cx)));
+        // (Find's bar over the text moves it down.)
+        let (_, under_find, _) = press(&look, "right");
+        assert!(under_find.is_some_and(|y| y > top), "line 5 under Find's bar");
+        assert_eq!(press(&look, "left"), ("a.txt".to_owned(), under_find, None), "← in Find's field");
+        assert_eq!(press(&look, "down"), ("a.txt".to_owned(), under_find, None), "↓ in Find's field");
+        look.close();
+    }
+
+    /// A table taller than its window: ↓ scrolls it two rows and leaves
+    /// the row clicked chosen, and → opens the next file, the table being
+    /// no wider than the window. A table wider than its window: → scrolls
+    /// it sideways, and ↓ opens the next file, the table being no taller.
+    #[test]
+    fn viewer_arrows_scroll_a_table_the_way_it_overflows_and_leave_its_chosen_row() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("tall.csv"), std::iter::once("name,count\n".to_owned()).chain((1..=100).map(|i| format!("row {i},{i}\n"))).collect::<String>()).unwrap();
+        let line = |cell: &dyn Fn(usize) -> String| (1..=30).map(cell).collect::<Vec<_>>().join(",") + "\n";
+        std::fs::write(dir.path().join("wide.csv"), line(&|c| format!("column {c}")) + &line(&|c| format!("cell {c}")) + &line(&|c| format!("more {c}"))).unwrap();
+        std::fs::write(dir.path().join("z.txt"), "one\n").unwrap();
+        let window = open(dir.path().join("tall.csv"), false);
+        loaded(&window, "tall.csv");
+        let row = |nodes: &[olo_kit::commands::UiNode], name: &str| nodes.iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|t| t.starts_with(name))).map(|n| (n.x, n.y));
+        let chosen = |nodes: &[olo_kit::commands::UiNode]| nodes.iter().filter(|n| n.role == "Row" && n.selected == Some(true)).filter_map(|n| n.name.clone()).collect::<Vec<_>>();
+
+        click(&window, "row 3");
+        let (_, before) = press(&window, "home");
+        assert_eq!(chosen(&before).len(), 1, "the row clicked is chosen");
+        let (file, after) = press(&window, "down");
+        let ((_, y0), (_, y1)) = (row(&before, "row 6").expect("row 6 drawn"), row(&after, "row 6").expect("row 6 drawn after ↓"));
+        assert_eq!((file.as_str(), y0 - y1, chosen(&after)), ("tall.csv", 40.0, chosen(&before)), "↓ on a table of 100 rows");
+        assert_eq!(press(&window, "right").0, "wide.csv", "→ beside a table no wider than the window");
+        loaded(&window, "wide.csv");
+
+        // (The title of its third column, C, whole in the window: a row is
+        // read as much of it as shows, which starts at the list's edge
+        // however it scrolls. No line of it is all names over numbers, so
+        // its columns are titled by letter.)
+        let title = |nodes: &[olo_kit::commands::UiNode]| nodes.iter().find(|n| n.role == "ColumnHeader" && n.name.as_deref() == Some("C")).map(|n| n.x);
+        let (_, before) = press(&window, "home");
+        let (file, after) = press(&window, "right");
+        let (x0, x1) = (title(&before).expect("column C's title drawn"), title(&after).expect("column C's title drawn after →"));
+        assert_eq!((file.as_str(), x0 - x1), ("wide.csv", 40.0), "→ on a table of 30 columns");
+        assert_eq!(press(&window, "down").0, "z.txt", "↓ beside a table no taller than the window");
+        window.close();
+    }
+
+    /// A late answer from the worker of the PDF shown before (opened, a
+    /// page drawn, a failure) is not taken for the one shown now: it
+    /// keeps its own pages, name and save state. (It took the other's:
+    /// the arrows step from a PDF still opening to the next.) A write of
+    /// the one before that failed (an Export left for the next file) is
+    /// said once, of the file it was then: the one a Save As adopted.
+    /// (Dropped with the rest, it went unsaid; said, it named the file
+    /// first opened.)
+    #[test]
+    fn viewer_takes_no_late_answer_from_the_last_pdf_for_the_next() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        pdf_of(&dir.path().join("a.pdf"), 1);
+        pdf_of(&dir.path().join("b.pdf"), 1);
+        pdf_of(&dir.path().join("c.pdf"), 3);
+        let window = open(dir.path().join("a.pdf"), false);
+        let pages = |window: &olo_kit::WindowHandle<Doc>, name: &'static str| {
+            olo_kit::lint::until_drawn(window, name, move |d, cx| file_name(&d.path) == name && matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |d, cx| {
+                let pages = if let Content::Pdf(v) = &d.content { v.read(cx).geoms.len() } else { 0 };
+                let _ = tx.send(pages);
+            });
+            rx.recv_timeout(HANG_GUARD).unwrap()
+        };
+        assert_eq!(pages(&window, "a.pdf"), 1);
+        // What a.pdf's worker sends, as it sends it.
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            let _ = tx.send(pdf_messages(cx.messenger(), d.pdf_load, &d.path));
+        });
+        let worker = rx.recv_timeout(HANG_GUARD).unwrap();
+        // A Save As as b.pdf, adopted: the document is b.pdf now.
+        worker(Event::Saved { to: dir.path().join("b.pdf"), adopted: Some(pdfdoc::Model::default()) });
+        assert_eq!(pages(&window, "b.pdf"), 1, "a.pdf saved as b.pdf");
+        let c = dir.path().join("c.pdf");
+        window.update(move |d, cx| d.load(c, cx));
+        assert_eq!(pages(&window, "c.pdf"), 3);
+        // What the worker sends now, as one still opening, or still
+        // writing, would.
+        worker(Event::Opened { geoms: vec![pdfdoc::PageGeom { size: (300.0, 400.0), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] }], model: pdfdoc::Model::default(), editable: false });
+        worker(Event::Failed("late".to_owned()));
+        worker(Event::SaveFailed("the disk is full".to_owned()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, cx| {
+            let shown = match &d.content {
+                Content::Pdf(v) => format!("{}, {} pages, saving {}, edited {}", file_name(&d.path), v.read(cx).geoms.len(), v.read(cx).saving, d.dirty(cx)),
+                Content::Failed(e) => format!("failed: {e}"),
+                _ => "something else".to_owned(),
+            };
+            let _ = tx.send(shown);
+        });
+        assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), "c.pdf, 3 pages, saving false, edited false", "c.pdf after a late answer from the last PDF's worker");
+        // (In the catalog's words, in the language the test runs in; and
+        // its own, as the tests of this program run side by side.)
+        let said = |name: &str| olo_kit::tr!("“{}” couldn't be saved. {}", name, "the disk is full");
+        let (adopted, first) = (said("b.pdf"), said("a.pdf"));
+        let holding = olo_kit::ask_windows_with(HANG_GUARD, move |cx, reply| {
+            let (adopted, first) = (adopted.clone(), first.clone());
+            cx.flush_then(move |cx| {
+                let nodes = olo_kit::agent::tree(cx).nodes;
+                let count = |text: &str| nodes.iter().filter(|n| n.name.as_deref().is_some_and(|s| s.contains(text))).count();
+                let holds = (count(&adopted), count(&first));
+                if holds != (0, 0) {
+                    cx.close_window();
+                }
+                let _ = reply.send(holds);
+            });
+        });
+        window.close();
+        let holds = holding.iter().fold((0, 0), |(b, a), (nb, na)| (b + nb, a + na));
+        assert_eq!(holds, (1, 0), "b.pdf's failed write, then a.pdf's, said after c.pdf is shown");
+    }
+
+    /// A PDF of `pages` blank pages, 300 × 400 points each.
+    fn pdf_of(path: &Path, pages: usize) {
+        use lopdf::{Dictionary, Document, Object, Stream};
+        let mut doc = Document::with_version("1.7");
+        let tree = doc.new_object_id();
+        let kids: Vec<Object> = (0..pages)
+            .map(|_| {
+                let content = doc.add_object(Stream::new(Dictionary::new(), Vec::new()));
+                let mut page = Dictionary::new();
+                page.set("Type", "Page");
+                page.set("Parent", tree);
+                page.set("MediaBox", vec![0.into(), 0.into(), 300.into(), 400.into()]);
+                page.set("Contents", content);
+                Object::Reference(doc.add_object(page))
+            })
+            .collect();
+        let mut tree_dict = Dictionary::new();
+        tree_dict.set("Type", "Pages");
+        tree_dict.set("Kids", kids);
+        tree_dict.set("Count", pages as i64);
+        doc.objects.insert(tree, Object::Dictionary(tree_dict));
+        let mut catalog = Dictionary::new();
+        catalog.set("Type", "Catalog");
+        catalog.set("Pages", tree);
+        let catalog = doc.add_object(catalog);
+        doc.trailer.set("Root", catalog);
+        doc.save(path).unwrap();
+    }
+
+    /// A Viewer window on `path` (`follow`: a look that follows a file
+    /// panel).
+    fn open(path: PathBuf, follow: bool) -> olo_kit::WindowHandle<Doc> {
+        let (save_video, _) = std::sync::mpsc::channel();
+        let shared = Arc::new(Shared { look: follow, follow, copies: Arc::default(), signatures: Mutex::default(), video: Arc::default(), save_video, busy: Mutex::default() });
+        olo_kit::open_window(olo_kit::WindowOptions::new("Viewer", 480.0, 320.0), move |cx| Doc::new(1, shared, path, false, 1.0, Shown::default(), cx))
+    }
+
+    /// A key or a button handed to the window, which answers once it has
+    /// taken it.
+    type Pressed = Box<dyn FnOnce(&mut olo_kit::WindowCx) -> std::sync::mpsc::Receiver<()> + Send>;
+
+    fn ask(window: &olo_kit::WindowHandle<Doc>, f: Pressed) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.with(move |cx| {
+            let _ = tx.send(f(cx));
+        });
+        rx.recv_timeout(HANG_GUARD).unwrap().recv_timeout(HANG_GUARD).unwrap();
+    }
+
+    /// The file shown once `key` has been taken, and what the window drew
+    /// for it. (Read once the window has drawn what the key changed: what
+    /// it drew before can hold the rows of where it was.)
+    fn press(window: &olo_kit::WindowHandle<Doc>, key: &'static str) -> (String, Vec<olo_kit::commands::UiNode>) {
+        ask(window, Box::new(move |cx: &mut olo_kit::WindowCx| cx.headless_key(key)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |d, _| {
+            let _ = tx.send(file_name(&d.path));
+        });
+        let file = rx.recv_timeout(HANG_GUARD).unwrap();
+        (file, olo_kit::lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes))
+    }
+
+    /// The left button pressed and let go in the middle of the row whose
+    /// name starts `name`.
+    fn click(window: &olo_kit::WindowHandle<Doc>, name: &'static str) {
+        let named = move |n: &olo_kit::commands::UiNode| n.role == "Row" && n.name.as_deref().is_some_and(|t| t.starts_with(name));
+        olo_kit::lint::until_drawn(window, name, move |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(named));
+        let node = olo_kit::lint::nodes(window).into_iter().find(|n| named(n)).unwrap_or_else(|| panic!("nothing drawn named {name}"));
+        let middle = olo_kit::point(olo_kit::px(node.x + node.width / 2.0), olo_kit::px(node.y + node.height / 2.0));
+        for down in [true, false] {
+            ask(window, Box::new(move |cx: &mut olo_kit::WindowCx| cx.headless_button(middle, olo_kit::MouseButton::Left, down)));
+        }
+    }
+
+    /// The document's file read and shown, the others in its folder
+    /// listed (for the arrows to step to), and its window come to the size
+    /// it asked for it.
+    fn loaded(window: &olo_kit::WindowHandle<Doc>, name: &str) {
+        olo_kit::lint::until_drawn(window, name, |d, cx| !d.siblings.is_empty() && matches!(&d.content, Content::Other(p) if p.read(cx).item.path == d.path && p.read(cx).body().is_some()));
+        olo_kit::lint::settle(window);
+        println!("loaded: {name}");
     }
 }

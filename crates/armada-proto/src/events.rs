@@ -1686,6 +1686,11 @@ pub struct AgyLoginSession {
     pub detail: Option<String>,
     #[serde(default)]
     pub error: Option<String>,
+    /// A sign-in that completed, the new account in use, with a later step that failed, such
+    /// as removing an older sign-in file. An app from before ignores it; a daemon from before
+    /// sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 /// Only a reason and numeric version may leave the quota worker.

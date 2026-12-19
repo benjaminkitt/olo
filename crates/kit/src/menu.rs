@@ -3300,6 +3300,8 @@ mod tests {
         /// window is built without that field.
         opener: crate::widgets::menu_field::Opener,
         hid: bool,
+        /// The field "below" is disabled.
+        off: bool,
     }
 
     enum FieldsMessage {
@@ -3341,6 +3343,7 @@ mod tests {
                 .said("olo on alpha")
                 .opens_below()
                 .opener(&self.opener)
+                .enabled(!self.off)
                 .on_change(chose("below"))
                 .actions(Menu::new("").item("New Project…", "new"), cx.msg_with(|command: &str| FieldsMessage::Chose(command.to_owned())));
             let over = under(MenuField::new("over", places(), 1)).name("over").on_change(chose("over"));
@@ -3359,6 +3362,7 @@ mod tests {
             chose: Vec::new(),
             opener: Default::default(),
             hid: false,
+            off: false,
         })
     }
 
@@ -3632,6 +3636,22 @@ mod tests {
         let over_it = 2.0 * ITEM_HEIGHT + SEPARATOR_HEIGHT;
         assert!(offset.y <= px(-over_it) && offset.y > px(-(over_it + ITEM_HEIGHT)) && offset.x < px(0.0), "the choice isn't over the field: {offset:?}");
         assert_eq!(lit(&window).as_deref(), Some("olo"));
+        press(&window, &["escape"]);
+        assert!(gone(&window));
+
+        // A disabled field's opener opens nothing, as a press on it opens
+        // nothing. (A command opened the menu of a field the app had
+        // disabled, and what was chosen there went where the field was
+        // disabled to keep the window from going.)
+        for off in [true, false] {
+            window.update(move |fields, cx| {
+                fields.off = off;
+                cx.invalidate();
+            });
+            crate::lint::drawn(&window, |_| ());
+            assert_eq!(opened(&window), !off, "a field disabled ({off}) and its opener");
+            assert_eq!(asked(&window, shown).is_some(), !off, "a field disabled ({off}) and its menu");
+        }
         press(&window, &["escape"]);
         assert!(gone(&window));
 

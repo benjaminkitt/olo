@@ -26038,6 +26038,12 @@ Entre em “{}” para poder navegar. Clique para abrir a página de login da re
 “{}” wasn’t closed: {}.
 “{}” não foi fechado: {}.
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+“{}” não foi excluído, mas não pôde ser devolvido ao lugar: {}. Ele está guardado em {}.
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+“{}” não foi excluído; agora se chama “{}” na mesma pasta.
+
 “{}”, made {}{}. What's checked comes back:
 “{}”, criado em {}{}. Os itens marcados serão restaurados:
 
@@ -35801,3 +35807,37 @@ O Backup não conseguiu ler suas senhas e logins. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}: não pôde ser salvo. {} Importe o backup novamente quando o chaveiro de sessão estiver pronto.
+
+New Rich Text
+Novo texto formatado
+
+Plain Text
+Texto simples
+
+Rich Text
+Texto formatado
+
+Rich Text Document
+Documento RTF
+
+OpenDocument Text
+Texto OpenDocument
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+Não é possível ler a imagem “{}”. Devolva o arquivo dela ao lugar ou remova-a do documento e salve de novo.
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+one: Não é possível ler {n} imagem deste documento. Devolva o arquivo dela ao lugar ou remova-a do documento e salve de novo.
+other: Não é possível ler {n} imagens deste documento. Devolva os arquivos delas ao lugar ou remova-as do documento e salve de novo.
+
+The header and footer weren’t saved
+O cabeçalho e o rodapé não foram salvos
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+Este disco não consegue guardá-los com “{}”. O texto foi salvo, e o cabeçalho e o rodapé continuam nesta janela. Para mantê-los, salve o documento como texto formatado ou em outro disco.
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+Não foi possível guardar as imagens dele. Libere espaço na sua pasta pessoal e abra-o de novo.
+
+Its pictures couldn’t be stored. {}
+Não foi possível guardar as imagens dele. {}

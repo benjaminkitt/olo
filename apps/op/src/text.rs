@@ -282,17 +282,23 @@ fn bare(s: &str) -> usize {
 }
 
 /// Whether all of `value` can be one reference: `op://` and three or four
-/// parts of letters, digits, `- _ .`, spaces and variables, then a query
-/// of letters, digits, `- _ . = &` and variables if there is one. An env
-/// file's value of this shape is read whole, so names with spaces work
-/// (`op://dev/aws/Access Keys/access_key_id`). Any other value is read as
-/// a template.
+/// parts, then a query of letters, digits, `- _ . = &` and variables if
+/// there is one. A part is any characters but `/`, `?`, `{{` and control
+/// characters, with its variables; a `$` that isn't one is a character
+/// like the others. An env file's value of this shape goes to Passwords
+/// whole, as a variable of the environment's does. A name with spaces
+/// resolves (`op://dev/aws/Access Keys/access_key_id`). Passwords refuses
+/// a name with other characters, such as
+/// `op://Personal/user@example.com/password`, and asks for that part's
+/// ID. (Read as a template, a reference was cut short at such a
+/// character, and `op://dev/app/user+tag` gave the field `user` with
+/// `+tag` after it.) Text after a reference follows a block
+/// (`{{ op://dev/app/user }}:443`). Any other value is read as a template.
 pub fn is_one_reference(value: &str) -> bool {
     let Some(path) = value.strip_prefix("op://") else { return false };
     let (mut parts, mut empty, mut query, mut i) = (1, true, false, 0);
     while let Some(c) = path[i..].chars().next() {
-        if c == '$' {
-            let Some(tag) = tag(&path[i..]) else { return false };
+        if let Some(tag) = tag(&path[i..]) {
             (i, empty) = (i + tag.len, false);
             continue;
         }
@@ -304,8 +310,11 @@ pub fn is_one_reference(value: &str) -> bool {
             }
             '?' if !empty && (3..=4).contains(&parts) => query = true,
             '/' if !empty => (parts, empty) = (parts + 1, true),
-            c if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ') => empty = false,
-            _ => return false,
+            '/' | '?' => return false,
+            // (A template's block: `op://dev/app/user {{ "suffix" }}`.)
+            '{' if path[i..].starts_with("{{") => return false,
+            c if c.is_control() => return false,
+            _ => empty = false,
         }
         i += c.len_utf8();
     }
@@ -316,8 +325,8 @@ pub fn is_one_reference(value: &str) -> bool {
 const ESCAPED: [char; 6] = ['$', '"', '\'', '\\', '#', '`'];
 
 /// An env file's variables, in order, as 1Password reads them.
-/// - Each is a `KEY=value` line, with or without `export ` before it and
-///   spaces around `=`.
+/// - Each is a `KEY=value` line, with or without `export` and spaces or
+///   tabs before it, and spaces around `=`.
 /// - `#` starts a comment at the start of a line, or after a space in a
 ///   value with no quotes.
 /// - A value in single or double quotes keeps its spaces and `#`, and
@@ -341,7 +350,7 @@ pub fn env_file(text: &str, scope: &Vars) -> Result<Vec<(String, String)>, (Stri
         let end = text[start..].find('\n').map_or(text.len(), |n| start + n);
         let mut next = (end + 1).min(text.len());
         let line = text[start..end].trim_start();
-        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
+        let line = line.strip_prefix("export").filter(|rest| rest.starts_with([' ', '\t'])).map_or(line, str::trim_start);
         let Some((key, after)) = line.split_once('=').filter(|_| !line.starts_with('#')) else {
             start = next;
             continue;
@@ -416,32 +425,46 @@ fn quoted_value(s: &str, quote: char, vars: Option<&Vars>) -> Result<Option<(Str
 
 /// A value with no quotes, from just after its `=`: to the end of its
 /// line, or to a `#` after a space (so `KEY= # note` is empty), without
-/// the spaces at either end.
+/// the spaces written at either end (a CRLF file's `\r` too). What a
+/// variable puts in is kept whole, its spaces too, as the shell keeps
+/// `B=$A`.
 fn plain_value(s: &str, vars: &Vars) -> Result<String, VarError> {
     let mut out = String::new();
-    let mut i = s.len() - s.trim_start_matches([' ', '\t']).len();
+    // (How much of `out` stays: up to the last that isn't a space written
+    // here.)
+    let mut kept = 0;
+    let mut i = s.len() - s.trim_start().len();
     while let Some(c) = s[i..].chars().next() {
         match c {
             '#' if s[..i].ends_with([' ', '\t']) => break,
             '\\' if s[i + 1..].starts_with(ESCAPED) => {
                 let escaped = s[i + 1..].chars().next().unwrap_or_default();
                 out.push(escaped);
+                kept = out.len();
                 i += 1 + escaped.len_utf8();
                 continue;
             }
             '$' => {
                 if let Some(tag) = tag(&s[i..]) {
                     put(&mut out, &tag, &s[i..i + tag.len], vars, false)?;
+                    kept = out.len();
                     i += tag.len;
                     continue;
                 }
                 out.push('$');
+                kept = out.len();
             }
-            c => out.push(c),
+            c => {
+                out.push(c);
+                if !c.is_whitespace() {
+                    kept = out.len();
+                }
+            }
         }
         i += c.len_utf8();
     }
-    Ok(out.trim_end().to_string())
+    out.truncate(kept);
+    Ok(out)
 }
 
 pub const CONCEALED: &str = "<concealed by 1Password>";

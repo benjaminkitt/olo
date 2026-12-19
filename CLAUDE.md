@@ -21,6 +21,22 @@ are universal and non-negotiable:
   [vendor/bebook](vendor/bebook/README.md); Tracker; the kits) and keep
   whatever still makes sense in 2026 for what we're building; where there
   is a better modern way, use that instead.
+- **Extended file attributes (`user.*` xattrs): small, optional settings
+  only.** Use extended attributes only for small, bounded, optional
+  per-file settings or transient metadata (such as StyledEdit's line-wrap
+  setting, small explicitly bounded non-RTF page settings where the
+  format has no place for them, or transient download progress such as
+  `user.olo.expected_size`, which must be removed when the download
+  finishes). Never store content that belongs inside the file or can
+  grow past filesystem limits (for example, StyledEdit's full document
+  styles, paragraphs, and alignment; `ext4` caps all xattrs on a file to
+  roughly 4 KiB by default). **Litmus test:** if a person backed up and
+  restored their files with a tool or filesystem that drops xattrs
+  (`cp`, `tar`, `rsync`, Git, zip, FAT32, exFAT, NFSv3), would they lose
+  anything important that cannot be regenerated? If yes, put it in the
+  file, not in an xattr. An optional attribute write must be best-effort
+  and must never make the file save fail on filesystems without xattr
+  support.
 - **Agent-first, as much as people-first.** Everything should work
   directly for agents as well as for people: what a person can see and
   do, an agent can read (structured, not just pixels) and drive through a

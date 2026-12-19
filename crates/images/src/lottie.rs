@@ -153,10 +153,11 @@ pub fn to_straight_bgra(px: &mut [u8]) {
     }
 }
 
-/// Its first frame, at its own size (up to 1024 on its longer side), as
-/// a picture: for [`crate::open`].
-pub fn first_frame(path: &std::path::Path) -> Result<image::DynamicImage, String> {
-    let l = Lottie::open(path)?;
+/// The first frame of a sticker or animation (its file's bytes), at its
+/// own size (up to 1024 on its longer side), as a picture: for
+/// [`crate::open`] and [`crate::open_bytes`].
+pub fn first_frame(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    let l = Lottie::read(bytes)?;
     let (w, h) = l.size();
     let k = (1024.0 / f64::from(w.max(h))).min(1.0);
     let (w, h) = (((f64::from(w) * k).round() as u16).max(1), ((f64::from(h) * k).round() as u16).max(1));

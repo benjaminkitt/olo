@@ -73,12 +73,13 @@ fn main() {
     if !zig && !skip {
         println!("cargo:warning=zig isn't installed (`dnf install zig`): Olo's helper for hosts is built without its link over UDP");
     }
+    let zig_home = if zig { carried::zig_home(&root, &out) } else { None };
     let mut id = 0xcbf29ce484222325u64;
     for (triple, name) in HOSTS {
         let carried = out.join(format!("olo-rex-link-{name}"));
         // (`OLO_REX_LINK_SKIP`: built without the helpers, for a build
         // that only checks the app.)
-        let bytes = if skip { Vec::new() } else { build(&root, &target, triple, zig) };
+        let bytes = if skip { Vec::new() } else { build(&root, &target, triple, zig, zig_home.as_deref()) };
         for byte in &bytes {
             id = (id ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
         }
@@ -121,7 +122,8 @@ fn wrappers(dir: &Path, triple: &str) -> std::io::Result<(PathBuf, PathBuf)> {
     Ok((cc, ar))
 }
 
-fn build(root: &Path, target: &Path, triple: &str, quic: bool) -> Vec<u8> {
+/// `zig_home`: where Zig keeps its caches (`carried::zig_home`).
+fn build(root: &Path, target: &Path, triple: &str, quic: bool, zig_home: Option<&Path>) -> Vec<u8> {
     let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
     cargo.current_dir(root).args(["build", "--release", "--locked", "-p", "olo-rex-link", "--bin", "olo-rex-link", "--target", triple, "--target-dir"]).arg(target);
     // (And keeping files in step, `sync`: its engine's zstd is C too; and
@@ -163,6 +165,7 @@ fn build(root: &Path, target: &Path, triple: &str, quic: bool) -> Vec<u8> {
     }
     if quic {
         let (cc, ar) = wrappers(target, triple).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-rex-link on {triple}: {e}"));
+        carried::zig_caches(&mut cargo, zig_home, "olo-rex-link", &triple.replace("-unknown", "")).unwrap_or_else(|e| panic!("couldn't prepare Zig for olo-rex-link on {triple}: {e}"));
         let under = triple.replace('-', "_");
         // (And no path of this computer in what the C compiler writes.)
         cargo.env(format!("CC_{under}"), cc).env(format!("AR_{under}"), ar).env(format!("CFLAGS_{under}"), format!("-ffile-prefix-map={}=/olo", root.display()));

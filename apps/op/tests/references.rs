@@ -1,5 +1,6 @@
 //! `op inject`, `op read`, `op run` and `op document get` as 1Password's
-//! pages describe them, run as built against a stand-in Passwords on a
+//! pages describe them, and what every command does when its output
+//! can't be written, run as built against a stand-in Passwords on a
 //! socket of the test's own (never a live Passwords).
 
 use std::{
@@ -11,7 +12,7 @@ use std::{
         unix::{
             fs::PermissionsExt,
             net::{UnixListener, UnixStream},
-            process::CommandExt,
+            process::{CommandExt, ExitStatusExt},
         },
     },
     path::{Path, PathBuf},
@@ -67,8 +68,10 @@ fn exchanges(dir: &Path) -> bool {
 type Hold = Option<(Sender<()>, Receiver<()>)>;
 
 /// Passwords as op meets it. It answers each reference from `secrets`,
-/// else with the reference in brackets, and any document with
-/// `DOCUMENT`, and keeps what it was asked for. Its socket listens
+/// else with the reference in brackets, any document with `DOCUMENT`,
+/// and the lists and gets of one account, three vaults, one item, one
+/// document and a template, and keeps the references and documents it
+/// was asked for. Its socket listens
 /// before op starts, so op never starts a Passwords of its own. When it
 /// is dropped, its thread ends.
 struct Passwords {
@@ -106,7 +109,8 @@ impl Passwords {
                         log.lock().unwrap().push(format!("document {item}"));
                         Response::Cli { json: serde_json::json!({ "content": base64::engine::general_purpose::STANDARD.encode(DOCUMENT) }) }
                     }
-                    _ => Response::Error { message: "the stand-in answers references and documents only".into() },
+                    Ok(Request::Cli { ref query }) if listed(query).is_some() => Response::Cli { json: listed(query).unwrap() },
+                    _ => Response::Error { message: "the stand-in answers references, documents, lists and gets only".into() },
                 };
                 if let Some((asked, go)) = hold.lock().unwrap().take() {
                     let _ = asked.send(());
@@ -149,6 +153,35 @@ impl Drop for Passwords {
     }
 }
 
+/// The stand-in's answer to a list or a get, as Passwords gives it.
+fn listed(query: &CliQuery) -> Option<serde_json::Value> {
+    let vault = serde_json::json!({ "id": "v1", "name": "dev", "content_version": 3 });
+    let stamp = "2026-12-01T10:00:00Z";
+    let item = serde_json::json!({
+        "id": "i1", "title": "db", "vault": vault, "category": "LOGIN", "version": 2, "created_at": stamp, "updated_at": stamp,
+        "fields": [
+            { "id": "username", "label": "username", "type": "STRING", "value": "dana" },
+            { "id": "password", "label": "password", "type": "CONCEALED", "value": "s3cret" },
+            { "id": "otp", "label": "one-time password", "type": "OTP", "value": "otpauth://totp/db", "totp": "123456" },
+        ],
+        "sections": [], "urls": [{ "label": "website", "href": "https://db.example", "primary": true }],
+    });
+    Some(match query {
+        CliQuery::Accounts => serde_json::json!([{ "url": "my.example", "email": "dana@example.com", "user_uuid": "U1", "account_uuid": "A1" }]),
+        CliQuery::Vaults => serde_json::json!([vault, { "id": "vault-two", "name": "Private Docs" }, { "id": "v3", "name": "" }]),
+        CliQuery::Items { .. } => serde_json::json!([item]),
+        CliQuery::Item { .. } => item,
+        CliQuery::Documents { .. } => serde_json::json!([{ "id": "d1", "title": "notes", "vault": vault, "updated_at": stamp }]),
+        CliQuery::Template { .. } => serde_json::json!({ "title": "", "category": "LOGIN", "fields": [] }),
+        _ => return None,
+    })
+}
+
+/// How many crash reports were filed in the state folder op is given.
+fn reports(dir: &Path) -> usize {
+    std::fs::read_dir(dir.join("state/olo/crashes")).map_or(0, Iterator::count)
+}
+
 /// What op reads on its standard input.
 enum Stdin<'a> {
     Text(&'a str),
@@ -161,6 +194,10 @@ enum Stdin<'a> {
 enum Stdout {
     File,
     Pipe,
+    /// `/dev/full`, where every write fails.
+    Full,
+    /// A pipe whose reader has gone before op starts.
+    Closed,
 }
 
 /// `olo-op ARGS` in `dir`, with only `env` and the stand-in's socket in its
@@ -226,6 +263,16 @@ fn op_to(passwords: &Passwords, dir: &Path, env: &[(&str, &str)], args: &[&str],
             command.stdout(writer);
             (None, Some(reader))
         }
+        Stdout::Full => {
+            command.stdout(File::options().write(true).open("/dev/full").unwrap());
+            (None, None)
+        }
+        Stdout::Closed => {
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            command.stdout(writer);
+            (None, None)
+        }
     };
     // SAFETY: umask in the child before exec is async-signal-safe.
     unsafe {
@@ -254,7 +301,7 @@ fn op_to(passwords: &Passwords, dir: &Path, env: &[(&str, &str)], args: &[&str],
             }
             bytes
         }
-        _ => unreachable!(),
+        (None, None) => Vec::new(),
     };
     Output { status, stdout, stderr: read(stderr) }
 }
@@ -383,6 +430,12 @@ o: {{{{ "text
 /// - a file mode that is missing, not octal or above 0777;
 /// - `-o` or `-i` with no file name;
 /// - a file that is there already, without --force;
+/// - a folder or a socket at the output's path, or a link to a socket,
+///   with or without --force, and a folder's name (`missing/`) where
+///   none is;
+/// - a file in a folder that isn't there or that op can't make files
+///   in, said before the question on a terminal, and a pipe op can't
+///   write into;
 /// - `--strict`, which Olo's op doesn't support yet.
 ///
 /// A variable outside a reference is no error.
@@ -420,6 +473,69 @@ fn what_op_cant_do_as_asked_stops_it_before_passwords_is_asked() {
     fails(&[], &["inject", "--strict", "-i", "in.tpl", "-o", "kept.env"], "", "op inject: --strict is not supported yet.");
     assert_eq!(std::fs::read_to_string(dir.join("kept.env")).unwrap(), "keep");
 
+    // A folder, with or without --force, by every command that writes one.
+    std::fs::create_dir(dir.join("folder")).unwrap();
+    for args in [
+        &["read", "op://dev/app/user", "-o", "folder"][..],
+        &["inject", "-i", "in.tpl", "-f", "-o", "folder"],
+        &["inject", "-i", "in.tpl", "-o", "folder/"],
+        &["document", "get", "notes", "-o", "folder"],
+        &["item", "template", "get", "Login", "-f", "-o", "folder"],
+    ] {
+        fails(&[], args, "", &format!("{} is a folder", args[args.len() - 1]));
+    }
+    for args in [
+        &["read", "op://dev/app/user", "-o", "missing/"][..],
+        &["read", "op://dev/app/user", "-f", "-o", "missing/"],
+        &["inject", "-i", "in.tpl", "-o", "missing/."],
+        &["inject", "-i", "in.tpl", "-f", "-o", "missing/."],
+    ] {
+        fails(&[], args, "", &format!("{}: No such file or directory (os error 2)", args[args.len() - 1]));
+    }
+    // A socket, or a link to one, with or without --force.
+    let _socket = std::os::unix::net::UnixListener::bind(dir.join("socket")).unwrap();
+    std::os::unix::fs::symlink("socket", dir.join("to-socket")).unwrap();
+    for args in [
+        &["read", "op://dev/app/user", "-o", "socket"][..],
+        &["inject", "-i", "in.tpl", "-f", "-o", "socket"],
+        &["read", "op://dev/app/user", "-o", "to-socket"],
+        &["document", "get", "notes", "-f", "-o", "to-socket"],
+    ] {
+        fails(&[], args, "", &format!("{} is a socket", args[args.len() - 1]));
+    }
+    // A file in a folder that isn't there, or that op can't make files in
+    // (root can, so that case is left to others). On a terminal, the file
+    // there isn't offered for replacing first.
+    fails(&[], &["read", "op://dev/app/user", "-o", "missing/out.txt"], "", "missing/out.txt: No such file or directory (os error 2)");
+    /// A folder made writable again however the test ends, so that its
+    /// scratch can be removed after a failure too.
+    struct Unlock<'a>(&'a Path);
+    impl Drop for Unlock<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
+    let locked = dir.join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(locked.join("kept.env"), "keep").unwrap();
+    let unlock = Unlock(&locked);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // SAFETY: geteuid only reads the process's ids.
+    if unsafe { libc::geteuid() } != 0 {
+        fails(&[], &["document", "get", "notes", "-f", "-o", "locked/new.txt"], "", "locked/new.txt: Permission denied (os error 13)");
+        let output = typing(&passwords, dir, &["inject", "-i", "in.tpl", "-o", "locked/kept.env"], "y\n");
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr(&output).ends_with("locked/kept.env: Permission denied (os error 13)\n"), "{}", stderr(&output));
+        assert!(!stderr(&output).contains("overwrite it?"), "{}", stderr(&output));
+        // (Refused before it is opened, so no reader is needed.)
+        let pipe = std::ffi::CString::new(dir.join("pipe").into_os_string().into_encoded_bytes()).unwrap();
+        // SAFETY: a NUL-terminated path that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o400) }, 0);
+        fails(&[], &["read", "op://dev/app/user", "-o", "pipe"], "", "pipe: Permission denied (os error 13)");
+    }
+    drop(unlock);
+    assert_eq!(std::fs::read_to_string(locked.join("kept.env")).unwrap(), "keep");
+
     assert_eq!(passwords.asked(), Vec::<String>::new());
 }
 
@@ -428,6 +544,11 @@ fn what_op_cant_do_as_asked_stops_it_before_passwords_is_asked() {
 /// is, where its variable is used and where other lines use it, and is
 /// masked in each. A quote that isn't closed leaves its line as written
 /// and the lines after it as lines of their own, never read as its value.
+/// A name with `@`, brackets, `:`, `+` or a `$` that isn't a variable is
+/// asked whole, as it is from the environment, and so is
+/// `op://dev/app/user:443`; one followed by a `{{ }}` block is a template,
+/// and text after a block is kept. `export` may be followed by a tab, a
+/// variable's own trailing spaces stay, and a CRLF line loses its `\r`.
 #[test]
 fn op_run_reads_env_files_as_1password_does_and_masks_what_it_put_in() {
     let dir = scratch();
@@ -436,7 +557,8 @@ fn op_run_reads_env_files_as_1password_does_and_masks_what_it_put_in() {
     let passwords = Passwords::start(dir, &[("op://dev/db/password", secret)]);
     std::fs::write(
         dir.join(".env"),
-        r#"# A comment
+        concat!(
+            r#"# A comment
 export PLAIN=plain value # a comment
 QUOTED="kept # in quotes" # a comment
 TRAILING="quoted" text
@@ -455,10 +577,22 @@ URL=postgres://app:$DB_PASS@db/app
 PAIR=op://dev/app/user:op://dev/db/password
 TEMPLATE=key={{ op://${STAGE}/app/key }}
 SPACES = "op://dev/aws/Access Keys/access_key_id"
+EMAIL_Q="op://Personal/user@example.com/password"
+PAREN_Q="op://Personal/My App (Prod)/password"
+COLON_Q="op://Personal/App:Prod/password"
+PLUS_Q="op://Personal/user+tag/password"
+PRICE=op://Personal/Price $5/password
+SUFFIX=op://dev/app/user {{ "suffix" }}
+PADDED="x  "
+COPIED=$PADDED
+PORTED=op://dev/app/user:443
+EXPLICIT={{ op://dev/app/user }}:443
 LABEL="not closed
 # $Vault is a comment, never read
 OK=yes
 "#,
+            "export\tTABBED=tab\nCRLF=crlf \r\n",
+        ),
     )
     .unwrap();
     let env = [("STAGE", "prod"), ("FROM_SHELL", "op://dev/shell/token"), ("VAULT", "a"), ("vault", "b")];
@@ -487,6 +621,14 @@ OK=yes
         "op://dev/db/password",
         "op://prod/app/key",
         "op://dev/aws/Access Keys/access_key_id",
+        "op://Personal/user@example.com/password",
+        "op://Personal/My App (Prod)/password",
+        "op://Personal/App:Prod/password",
+        "op://Personal/user+tag/password",
+        "op://Personal/Price $5/password",
+        "op://dev/app/user",
+        "op://dev/app/user:443",
+        "op://dev/app/user",
     ];
     assert_eq!(passwords.asked(), asked);
     let url = format!("postgres://app:{secret}@db/app");
@@ -509,6 +651,18 @@ OK=yes
         ("PAIR", pair.as_str()),
         ("TEMPLATE", "key=[op://prod/app/key]"),
         ("SPACES", "[op://dev/aws/Access Keys/access_key_id]"),
+        ("EMAIL_Q", "[op://Personal/user@example.com/password]"),
+        ("PAREN_Q", "[op://Personal/My App (Prod)/password]"),
+        ("COLON_Q", "[op://Personal/App:Prod/password]"),
+        ("PLUS_Q", "[op://Personal/user+tag/password]"),
+        ("PRICE", "[op://Personal/Price $5/password]"),
+        ("SUFFIX", "[op://dev/app/user] suffix"),
+        ("PADDED", "x  "),
+        ("COPIED", "x  "),
+        ("PORTED", "[op://dev/app/user:443]"),
+        ("EXPLICIT", "[op://dev/app/user]:443"),
+        ("TABBED", "tab"),
+        ("CRLF", "crlf"),
         ("LABEL", "\"not closed"),
         ("OK", "yes"),
         ("FROM_SHELL", "[op://dev/shell/token]"),
@@ -534,7 +688,9 @@ OK=yes
 /// bytes meanwhile, and one put where a pipe was: op fails and leaves no
 /// draft. --force is the control. On a terminal, op replaces a file only
 /// when the person says yes (Enter, y): not on n, and not on an unknown
-/// word followed by the end of input.
+/// word followed by the end of input. `/dev/null` is written into with
+/// or without --force. A write `/dev/full` refuses, as the file or as
+/// op's standard output, fails with its path.
 #[test]
 fn op_writes_a_file_only_where_it_may() {
     let dir = scratch();
@@ -582,6 +738,17 @@ fn op_writes_a_file_only_where_it_may() {
         assert!(output.status.success(), "{args:?}: {}", stderr(&output));
         let wanted = if args[0] == "read" { "s3cret" } else { filled };
         assert_eq!(String::from_utf8(output.stdout).unwrap(), wanted, "{args:?}");
+    }
+    // Another device, with or without --force: written into, as nothing
+    // there is replaced.
+    for args in [&["read", "op://dev/db/password", "-o", "/dev/null"][..], &["inject", "-i", "in.tpl", "-o", "/dev/null"], &["inject", "-f", "-i", "in.tpl", "-o", "/dev/null"]] {
+        let output = op(&passwords, dir, &[], args, "");
+        assert!(output.status.success(), "{args:?}: {}", stderr(&output));
+    }
+    for (out, stdout) in [("/dev/full", Stdout::File), ("/dev/stdout", Stdout::Full)] {
+        let output = op_to(&passwords, dir, &[], &["read", "op://dev/db/password", "-o", out], Stdin::Text(""), stdout);
+        assert_eq!(output.status.code(), Some(1), "{out}");
+        assert!(stderr(&output).ends_with(&format!("{out}: No space left on device (os error 28)\n")), "{out}: {}", stderr(&output));
     }
     passwords.asked();
 
@@ -645,4 +812,111 @@ fn op_writes_a_file_only_where_it_may() {
 
     let documents = ["document notes"; 4];
     assert_eq!(passwords.asked(), [&["op://dev/db/password"; 4][..], &documents[..]].concat());
+}
+
+/// Every answer op prints reaches its reader whole, or op says why. On a
+/// full disk an answer of any length, a short one without a newline
+/// too, is an [ERROR] naming standard output as it was given, and 1:
+/// never 0 with nothing written, nor a crash report. When the reader has
+/// gone, op ends quietly with 141 (SIGPIPE's), as a program whose output
+/// was cut off does. To a file, each answer is there, and a table's
+/// columns line up with no spaces at a row's end.
+#[test]
+fn op_reports_a_failed_write_to_its_output_and_ends_quietly_on_a_closed_one() {
+    let dir = scratch();
+    let dir = dir.path();
+    let big = "x".repeat(1 << 20);
+    let passwords = Passwords::start(dir, &[("op://dev/db/password", "s3cret"), ("op://dev/big/password", &big)]);
+    std::fs::write(dir.join("in.tpl"), "pass={{ op://dev/db/password }}").unwrap();
+    let commands: [&[&str]; 20] = [
+        &["--version"],
+        &["--help"],
+        &["read", "op://dev/db/password"],
+        &["read", "-n", "op://dev/db/password"],
+        &["read", "op://dev/big/password"],
+        &["read", "op://dev/db/password", "-o", "/dev/stdout"],
+        &["read", "-n", "op://dev/db/password", "-o", "/dev/fd/1"],
+        &["inject", "-i", "in.tpl"],
+        &["document", "get", "notes"],
+        &["document", "list"],
+        &["item", "list"],
+        &["item", "list", "--format", "json"],
+        &["item", "get", "db"],
+        &["item", "get", "db", "--fields", "username"],
+        &["item", "get", "db", "--otp"],
+        &["item", "template", "get", "Login"],
+        &["vault", "list"],
+        &["vault", "get", "dev"],
+        &["whoami"],
+        &["account", "list"],
+    ];
+    let mut wrong = Vec::new();
+    for args in commands {
+        let named = args.iter().position(|a| *a == "-o").map_or("/dev/stdout", |o| args[o + 1]);
+        let whole = op(&passwords, dir, &[], args, "");
+        let full = op_to(&passwords, dir, &[], args, Stdin::Text(""), Stdout::Full);
+        let closed = op_to(&passwords, dir, &[], args, Stdin::Text(""), Stdout::Closed);
+        if !whole.status.success() || whole.stdout.is_empty() {
+            wrong.push(format!("{args:?} to a file: {}, {} bytes, {}", whole.status, whole.stdout.len(), stderr(&whole)));
+        }
+        if full.status.code() != Some(1) || !stderr(&full).ends_with(&format!(" {named}: No space left on device (os error 28)\n")) {
+            wrong.push(format!("{args:?} to /dev/full: {}, {:?}", full.status, stderr(&full)));
+        }
+        if closed.status.code() != Some(141) || !closed.stderr.is_empty() {
+            wrong.push(format!("{args:?} to a closed pipe: {}, {:?}", closed.status, stderr(&closed)));
+        }
+        if reports(dir) > 0 {
+            wrong.push(format!("{args:?}: {} crash reports", reports(dir)));
+            std::fs::remove_dir_all(dir.join("state/olo/crashes")).unwrap();
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let output = op(&passwords, dir, &[], &["read", "-n", "op://dev/db/password"], "");
+    assert_eq!(output.stdout, b"s3cret");
+    let output = op(&passwords, dir, &[], &["read", "op://dev/big/password"], "");
+    assert_eq!(output.stdout, format!("{big}\n").as_bytes());
+    let output = op(&passwords, dir, &[], &["vault", "list"], "");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "ID           NAME\nv1           dev\nvault-two    Private Docs\nv3\n");
+}
+
+/// `op run` writes the command's masked output itself. When the reader
+/// has gone, the command meets a closed output, as it would writing
+/// there itself, and ends: op doesn't read it on forever, and ends with
+/// a quiet 141. When the disk is full, op says the output was lost and
+/// ends with 1, never 0 or a quiet 141, though the closed pipe ended a
+/// command still writing. A command that fails on its own keeps its
+/// status, and a full disk is still said. None files a crash report. To
+/// a file, the output is there, masked.
+#[test]
+fn op_run_ends_when_its_masked_output_is_cut_off_and_says_when_it_was_lost() {
+    let dir = scratch();
+    let dir = dir.path();
+    let passwords = Passwords::start(dir, &[("op://dev/db/password", "s3cret")]);
+    let env = [("SECRET", "op://dev/db/password")];
+    let endless = ["run", "--", "/bin/sh", "-c", "while :; do echo \"$SECRET\"; done"];
+    let once = ["run", "--", "/bin/sh", "-c", "echo \"$SECRET\""];
+    let failing = ["run", "--", "/bin/sh", "-c", "echo \"$SECRET\"; exit 7"];
+    let full = " /dev/stdout: No space left on device (os error 28)\n";
+    for (args, stdout, code, said) in [
+        (&endless, Stdout::Closed, 141, ""),
+        (&endless, Stdout::Full, 1, full),
+        (&once, Stdout::Closed, 141, ""),
+        (&once, Stdout::Full, 1, full),
+        (&failing, Stdout::Closed, 7, ""),
+        (&failing, Stdout::Full, 7, full),
+    ] {
+        let output = op_to(&passwords, dir, &env, args, Stdin::Text(""), stdout);
+        let case = format!("{:?} to {}", args[4], if matches!(stdout, Stdout::Full) { "/dev/full" } else { "a closed pipe" });
+        let told = stderr(&output);
+        assert_eq!((output.status.code(), output.status.signal()), (Some(code), None), "{case}: {told}");
+        if said.is_empty() {
+            assert_eq!(told, "", "{case}");
+        } else {
+            assert!(told.ends_with(said), "{case}: {told}");
+        }
+    }
+    let output = op(&passwords, dir, &env, &once, "");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "<concealed by 1Password>\n");
+    assert_eq!(reports(dir), 0);
 }

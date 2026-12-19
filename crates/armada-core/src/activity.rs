@@ -1734,6 +1734,10 @@ fn action_words(p: &serde_json::Value, handle: String) -> Option<ActivityWording
         "made" => W::MadeProject { name: name()?, folder: part("shown_folder")? },
         "renamed" => W::RenamedProject { from: part("from")?, to: part("to")? },
         "folder" => W::MovedProject { name: name()?, folder: part("shown_folder")? },
+        "accent" => match part("to") {
+            Some(accent) => W::ChangedAccent { name: name()?, accent },
+            None => W::RemovedAccent { name: name()? },
+        },
         "changed" if p["from_manifest"] == true => W::AppliedManifest { name: name()? },
         "made_lead" => W::MadeLead { handle, fork: p["from_fork"].as_bool()? },
         "resumed" => W::Resumed { handle },
@@ -3637,9 +3641,9 @@ mod tests {
 
     /// What a person does to a project itself is an item of People in it, as what they do to
     /// its agents is: made (from a name, or a manifest), renamed, given another folder, given
-    /// another lead; going nowhere when pressed. A change that leaves it as it was is none,
-    /// and the daemon's own settle of the old tree of terminals, which names that tree, is no
-    /// one's.
+    /// or cleared an accent colour, given another lead; going nowhere when pressed. A change
+    /// that leaves it as it was is none, and the daemon's own settle of the old tree of
+    /// terminals, which names that tree, is no one's.
     #[test]
     fn what_people_do_to_a_project_is_listed_in_it() {
         let (eng, dir) = test_engine();
@@ -3649,13 +3653,16 @@ mod tests {
             std::fs::canonicalize(path).unwrap().to_string_lossy().into_owned()
         };
         let (shop, web) = (folder(&dir.join("shop")), folder(&eng.home_dir.join("web")));
-        let Ok(ResponseData::Project { tree_id, .. }) = ask(&eng, &sam, Request::ProjectCreate { name: "Shop".into(), root_cwd: shop.clone(), make_folder: false }) else { panic!("not made") };
-        let edit = |by: &CallerContext, name: Option<&str>, folder: Option<&str>| {
-            ask(&eng, by, Request::ProjectEdit { tree_id: tree_id.clone(), name: name.map(Into::into), root_cwd: folder.map(Into::into), make_folder: false }).unwrap();
+        let Ok(ResponseData::Project { tree_id, .. }) = ask(&eng, &sam, Request::ProjectCreate { name: "Shop".into(), root_cwd: shop.clone(), make_folder: false, accent: None }) else { panic!("not made") };
+        let edit = |by: &CallerContext, name: Option<&str>, folder: Option<&str>, accent: Option<&str>| {
+            ask(&eng, by, Request::ProjectEdit { tree_id: tree_id.clone(), name: name.map(Into::into), root_cwd: folder.map(Into::into), make_folder: false, accent: accent.map(Into::into) }).unwrap();
         };
-        edit(&sam, Some("Storefront"), None);
-        edit(&ana, Some("Storefront"), Some(&shop));
-        edit(&ana, None, Some(&web));
+        edit(&sam, Some("Storefront"), None, None);
+        edit(&ana, Some("Storefront"), Some(&shop), None);
+        edit(&ana, None, Some(&web), None);
+        edit(&sam, None, None, Some("Teal"));
+        edit(&ana, None, None, Some("teal"));
+        edit(&ana, None, None, Some("none"));
         for (handle, parent) in [("lead", None), ("b-1", Some("lead"))] {
             let mut m = AgentManifest::minimal(&tree_id, handle, CliKind::Claude, &web);
             m.parent_handle = parent.map(Into::into);
@@ -3687,11 +3694,26 @@ mod tests {
             people(&tree_id),
             vec![
                 did("sam", "made b-1 the project’s lead".into(), ActivityTarget::Agent { handle: "b-1".into() }),
+                did("ana", "removed the accent colour of the project “Storefront”".into(), ActivityTarget::Unknown),
+                did("sam", "changed the accent colour of the project “Storefront” to teal".into(), ActivityTarget::Unknown),
                 did("ana", "changed the folder of the project “Storefront” to ~/web".into(), ActivityTarget::Unknown),
                 did("sam", "renamed the project “Shop” to “Storefront”".into(), ActivityTarget::Unknown),
                 did("sam", format!("made the project “Shop”, in {shop}"), ActivityTarget::Unknown),
             ],
         );
+        // (A colour's items carry the project's name and the colour's name in the list, so the
+        // app can put them in its reader's language once it shows accent colours. Until then
+        // it shows the host's English line.)
+        let Ok(ResponseData::Activity(page)) = ask(
+            &eng,
+            &ana,
+            Request::ActivityList { tree_id: tree_id.clone(), kinds: vec![ActivityKind::People], archived: false, before_seq: None, limit: 0, news_after: None, sort: None, skip: 0 },
+        ) else {
+            panic!("no page")
+        };
+        use olo_armada_proto::activity::ActivityWording as W;
+        let colours: Vec<W> = page.items.iter().filter_map(|i| i.wording.as_deref()).filter(|w| matches!(w, W::ChangedAccent { .. } | W::RemovedAccent { .. })).cloned().collect();
+        assert_eq!(colours, [W::RemovedAccent { name: "Storefront".into() }, W::ChangedAccent { name: "Storefront".into(), accent: "teal".into() }]);
         assert_eq!(people("docs"), vec![did("ana", "made the project “Docs”, in ~/web".into(), ActivityTarget::Unknown)]);
         assert_eq!(people(OLD_TERMINALS), Vec::new(), "the daemon's own settle was said as a person's");
     }

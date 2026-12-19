@@ -1,11 +1,14 @@
 #!/usr/bin/python3
 """Run the four build scripts against a stand-in for the nested Cargo.
 Each must reject a stale executable after failure and a missing or empty
-one after success, before it tells rustc to embed the file.
+one after success, before it tells rustc to embed the file. Each must
+also give the nested Cargo Zig caches of its own for its program and
+machine, under the cache folder and outside the target folder.
 """
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -31,6 +34,7 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR", "/var/tmp")) as sc
     (work / "zig").write_text("#!/bin/sh\nexit 0\n")
     nested = work / "nested"
     nested.write_text(r'''#!/usr/bin/python3
+import json
 import os
 from pathlib import Path
 import sys
@@ -38,6 +42,9 @@ import sys
 def flag(name):
     return sys.argv[sys.argv.index(name) + 1]
 
+with open(os.environ["ZIG_SEEN"], "a") as seen:
+    caches = {name: os.environ.get(f"ZIG_{name.upper()}_CACHE_DIR") for name in ("global", "local")}
+    print(json.dumps(dict(caches, package=flag("-p"), target=flag("--target"))), file=seen)
 output = Path(flag("--target-dir")) / flag("--target") / "release" / flag("--bin")
 output.parent.mkdir(parents=True, exist_ok=True)
 print("diagnostic from the nested build", file=sys.stderr)
@@ -46,20 +53,61 @@ if os.environ["CASE"] == "failed":
     sys.exit(1)
 if os.environ["CASE"] == "empty":
     output.touch()
+if os.environ["CASE"] == "built":
+    output.write_bytes(b"new executable")
 ''')
     (work / "zig").chmod(0o700)
     nested.chmod(0o700)
+    # Zig's caches: one pair for each program and machine, in a folder for
+    # the checkout and its target folder, under the cache folder. Each
+    # case's target folder is another, and the failed case's is built
+    # again in another profile.
+    cache, seen = work / "cache", work / "zig-seen"
+    machines = sorted(["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"])
+    homes = {}
+
+    def run(package, prefix, case, root, profile):
+        out = work / package / root / profile / "build/check/out"
+        out.mkdir(parents=True)
+        seen.write_text("")
+        env = dict(os.environ, PATH=str(work), CARGO=str(nested), OUT_DIR=str(out), CASE=case, XDG_CACHE_HOME=str(cache), ZIG_SEEN=str(seen))
+        env.pop(prefix + "_SKIP", None)
+        result = subprocess.run([work / "target/debug" / package], env=env, cwd=work, capture_output=True, text=True)
+        builds = [json.loads(line) for line in seen.read_text().splitlines()]
+        found = set()
+        for build in builds:
+            home = Path(build["global"] or "").parent.parent.parent
+            for name in ("global", "local"):
+                got = Path(build[name] or "")
+                want = home / package / build["target"].replace("-unknown", "") / name
+                if build["package"] != package or got != want or not got.is_dir() or home.parent != cache / "olo/zig" or not re.fullmatch("[0-9a-f]{16}", home.name):
+                    raise SystemExit(f"{package} gave Zig the {name} cache {got} for {build['target']}, not its own under {cache / 'olo/zig'}")
+            found.add(home)
+        if len(found) != 1:
+            raise SystemExit(f"{package} put Zig's caches for one target folder in {len(found)} folders ({case}, {profile})")
+        if homes.setdefault((package, root), next(iter(found))) not in found:
+            raise SystemExit(f"{package} gave Zig other caches for the same target folder in the {profile} profile")
+        return result, sorted(build["target"] for build in builds)
+
     for _, package, prefix in scripts:
-        for case in ("failed", "empty", "missing"):
-            out = work / package / case / "debug/build/check/out"
-            out.mkdir(parents=True)
-            env = dict(os.environ, PATH=str(work), CARGO=str(nested), OUT_DIR=str(out), CASE=case)
-            env.pop(prefix + "_SKIP", None)
-            result = subprocess.run([work / "target/debug" / package], env=env, cwd=work, capture_output=True, text=True)
+        for case, profile in (("failed", "debug"), ("empty", "debug"), ("missing", "debug"), ("failed", "release")):
+            result, built = run(package, prefix, case, case, profile)
             details = (package, "x86_64-unknown-linux-musl", "diagnostic from the nested build")
             if result.returncode == 0 or f"cargo:rustc-env={prefix}_" in result.stdout or not all(s in result.stderr for s in details):
                 raise SystemExit(f"{package} mishandled a {case} build\n{result.stdout}{result.stderr}")
-        print(f"{package} rejected all three builds")
+            # (Armada's daemons are built for both machines at once, so both
+            # are tried before the failure stops the build.)
+            if package == "olo-armadad" and built != machines:
+                raise SystemExit(f"{package} built for {built} at once, not both machines")
+        # The others build one machine after the other: the second is tried
+        # only once the first has a program.
+        if package != "olo-armadad":
+            result, built = run(package, prefix, "built", "built", "debug")
+            if result.returncode or built != machines or not all(f"cargo:rustc-env={prefix}_{arch}=" in result.stdout for arch in ("X86_64", "AARCH64")):
+                raise SystemExit(f"{package} didn't build for both machines ({built})\n{result.stdout}{result.stderr}")
+        print(f"{package} rejected all three builds and gave Zig caches of its own for each machine")
+    if len(set(homes.values())) != len(homes):
+        raise SystemExit("two target folders were given the same Zig caches")
 
     # Run the DiskBackup script under plain Cargo, with the real include_bytes!
     # calls and the empty files used for a local check. Keep the target

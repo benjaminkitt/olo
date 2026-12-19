@@ -8512,6 +8512,7 @@ dependencies = [
  "smol",
  "strum 0.27.2",
  "taffy",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
@@ -9443,6 +9444,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "quick-xml 0.42.0",
+ "sha2 0.11.1",
  "zip",
 ]
 

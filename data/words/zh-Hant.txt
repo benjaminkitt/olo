@@ -25795,6 +25795,12 @@ other: 「{}」和另外 {n} 個程式仍在此視窗中執行。仍要關閉嗎
 “{}” wasn’t closed: {}.
 「{}」未能關閉：{}。
 
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+「{}」未被刪除，但無法放回原處：{}。它保存在 {}。
+
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
+「{}」未被刪除；它現在在同一資料夾中名為「{}」。
+
 “{}”, made {}{}. What's checked comes back:
 「{}」，建立於 {}{}。將恢復勾選的內容：
 
@@ -35496,3 +35502,36 @@ Backup couldn’t read your passwords and sign-ins. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}：無法儲存。{} 請在登入鑰匙圈準備就緒後再次匯入該備份。
+
+New Rich Text
+新增富文字
+
+Plain Text
+純文字
+
+Rich Text
+富文字
+
+Rich Text Document
+RTF 文件
+
+OpenDocument Text
+OpenDocument 文字
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+無法讀取圖片「{}」。請將它的檔案放回原處或從文件中刪除它，然後重新儲存。
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+other: 此文件中有 {n} 張圖片無法讀取。請將它們的檔案放回原處或從文件中刪除它們，然後重新儲存。
+
+The header and footer weren’t saved
+頁首與頁尾未儲存
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+此磁碟無法隨「{}」保留頁首與頁尾。文字已儲存，頁首與頁尾仍保留在此視窗中。若要保留它們，請將文件儲存為富文字，或儲存到其他磁碟。
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+無法存放它的圖片。請釋出個人資料夾中的空間，然後重新開啟。
+
+Its pictures couldn’t be stored. {}
+無法存放它的圖片。{}

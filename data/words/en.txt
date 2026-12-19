@@ -8596,6 +8596,8 @@ Olo couldn’t restore the previous settings for {}. Check the display settings.
 “{}” was not imported: {}
 “{}” wasn’t closed: the list changed since you opened the menu. Try again.
 “{}” wasn’t closed: {}.
+“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.
+“{}” wasn’t deleted; it is now named “{}” in the same folder.
 “{}”, made {}{}. What's checked comes back:
 “{}”’s folder is now {}. Agents already running stay where they are.
 … ({} earlier lines omitted)
@@ -11830,3 +11832,14 @@ There is no login keyring.
 The login keyring reported an error.
 Backup couldn’t read your passwords and sign-ins. {}
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
+New Rich Text
+Plain Text
+Rich Text
+Rich Text Document
+OpenDocument Text
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+The header and footer weren’t saved
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+Its pictures couldn’t be stored. {}

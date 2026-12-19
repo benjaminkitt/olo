@@ -331,6 +331,7 @@ pub const APP_KEYS: &[AppKey] = &[
     k("rex.mark-read", REX, "agent.mark_all_read", "Mark All as Read", &[], &[], &[]),
     // StyledEdit: TextEdit's on a Mac, WordPad's on Windows, StyledEdit's
     // on BeOS.
+    k("styled-edit.new-rich", STYLED_EDIT, "new-rich", "New Rich Text", &["Shift+Cmd+N"], &["Ctrl+Shift+N"], &["Alt+Shift+N"]),
     k("styled-edit.replace", STYLED_EDIT, "replace", "Replace", &["Alt+Cmd+F"], &["Ctrl+H"], &["Alt+R"]),
     k("styled-edit.replace-same", STYLED_EDIT, "replace-same", "Replace and find again", &["Alt+Cmd+G"], &["Ctrl+Shift+H"], &["Alt+T"]),
     k("styled-edit.bold", STYLED_EDIT, "bold", "Bold", &["Cmd+B"], &["Ctrl+B"], &["Alt+B"]),

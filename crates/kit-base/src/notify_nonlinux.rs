@@ -86,19 +86,26 @@ pub enum NoteEvent {
 #[derive(Clone)]
 pub struct Notifier {
     next: std::sync::Arc<AtomicU64>,
+    /// Whether a note is shown at all (none from `unconnected`).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    shows: bool,
 }
 
 impl Notifier {
     pub fn new(_proxy: Proxy, _app: impl Into<String>, _entry: impl Into<String>) -> Self {
-        Self { next: std::sync::Arc::new(AtomicU64::new(1)) }
+        Self { next: std::sync::Arc::new(AtomicU64::new(1)), shows: true }
     }
     pub fn with_events(_app: impl Into<String>, _entry: impl Into<String>, _on_event: impl Fn(NoteEvent) + Send + Sync + 'static) -> Self {
-        Self { next: std::sync::Arc::new(AtomicU64::new(1)) }
+        Self { next: std::sync::Arc::new(AtomicU64::new(1)), shows: true }
+    }
+    /// One whose notes go nowhere, for a test: none reaches the screen.
+    pub fn unconnected() -> Self {
+        Self { next: std::sync::Arc::new(AtomicU64::new(1)), shows: false }
     }
     pub fn show(&self, id: Option<NoteId>, note: Note) -> NoteId {
         let nid = id.unwrap_or_else(|| NoteId(self.next.fetch_add(1, Ordering::Relaxed)));
         #[cfg(target_os = "macos")]
-        {
+        if self.shows {
             let title = note.title.replace('"', "\\\"");
             let body = note.body.replace('"', "\\\"");
             let script = format!("display notification \"{body}\" with title \"{title}\"");

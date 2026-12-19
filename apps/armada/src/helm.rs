@@ -432,6 +432,9 @@ impl ArmadaApp {
             .enabled(tiles && deck.paused(cx).is_some());
         let go = olo_kit::history::go_items(Menu::new("Go"), self.can_go(-1), self.can_go(1))
             .separator()
+            // (Third in Go, matching a project window's Go menu.)
+            .item("Switch Project…", "project.switch")
+            .enabled(!self.navigation_blocked())
             .item(selected.as_ref().map_or("Open", |(_, label)| *label), "files:open")
             .enabled(selected.is_some())
             .item("Review…", "request.review")

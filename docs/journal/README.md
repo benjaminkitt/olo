@@ -4,7 +4,27 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-19
+
+### Quick Look and Viewer: arrows step, page keys scroll
+
+*00:45* — Quick Look on a made-up harvest table: the table runs edge to edge in its window, without the sunken frame. ↑ ↓ ← → go to the previous or next file in Tracker whatever is shown, and Page Up, Page Down, Home and End scroll the rows. In Viewer the arrows scroll a document larger than its window, and open the next file in its folder where it fits.
+
+![Quick Look and Viewer: arrows step, page keys scroll](2026-12-19/004551-quick-look-and-viewer-arrows-step-page-keys-scro.png)
+
 ## 2026-12-18
+
+### A screenshot pastes as the picture
+
+*14:49* — A screenshot taken with the shortcut now pastes into StyledEdit as the picture. Before, on the left, StyledEdit got the path of the saved file. A picture file copied in Tracker pastes as the picture too. The shortcut still copies the path as text, so a paste in a terminal types it.
+
+![A screenshot pastes as the picture](2026-12-18/144928-a-screenshot-pastes-as-the-picture.png)
+
+### Quick Look shrinks for a shorter picture
+
+*14:18* — Stepping from a 900 × 1800 picture to an 1800 × 420 one, Quick Look kept the tall window (left), the wide picture centred in empty space. It now takes the wide picture’s height (right).
+
+![Quick Look shrinks for a shorter picture](2026-12-18/141817-quick-look-shrinks-for-a-shorter-picture.png)
 
 ### Armada says when pasted files weren’t typed
 
@@ -37,6 +57,18 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 ![StyledEdit says when a copy wasn’t saved](2026-12-18/010624-stylededit-says-when-a-copy-wasn-t-saved.png)
 
 ## 2026-12-17
+
+### Switch Project… in the Helm's Go menu
+
+*22:50* — Before and after. In the Helm, ⌘P did nothing and Switch Project… was missing from Go. The command now opens the location field's menu there, as it does in a project. While a page asks a question, the field is disabled and Go dims the items that leave the project.
+
+![Switch Project… in the Helm's Go menu](2026-12-17/225034-switch-project-in-the-helm-s-go-menu.png)
+
+### The arrow keys pass Agent Screens in Armada
+
+*22:50* — Before and after. With a project's screen shown on Agent Screens, the screen's row in the agents' list kept the selection. Pressing Up from the first agent left Agent Screens unlit in the pages list, and the next Down jumped to Status. Choosing Agent Screens now selects its own row, and Down moves on to the first agent. Opening a screen from its row still selects that row.
+
+![The arrow keys pass Agent Screens in Armada](2026-12-17/225032-the-arrow-keys-pass-agent-screens-in-armada.png)
 
 ### Drag guide from the keyboard
 
