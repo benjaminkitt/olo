@@ -3240,6 +3240,33 @@ mod tests {
         assert_eq!(settled(10_000_000.0, Duration::from_millis(100)), WINDOW_MOST);
         assert_eq!(settled(20_000.0, Duration::from_millis(600)), 36_000);
     }
+
+    /// `ssh-keyscan` writes a host's `ssh-mldsa44-ed25519` key beside its others. The host must
+    /// still be recognised by a key we can read, and refused when that key changed.
+    #[test]
+    fn a_key_type_we_cannot_read_does_not_hide_the_hosts_other_keys() {
+        use russh::keys::{Error, known_hosts::check_known_hosts_path, parse_public_key_base64};
+        const KNOWN: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+        const OTHER: &str = "AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
+        let dir = crate::test_dir::TestDir::new("known-hosts");
+        let path = dir.join("known_hosts");
+        std::fs::write(
+            &path,
+            format!(
+                "# a comment\n\
+                 example.com ssh-mldsa44-ed25519 AAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAQAAAAAAAAAAAAAAAAAAAAAA==\n\
+                 example.com ssh-ed25519 {KNOWN}\n\
+                 damaged.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD\n"
+            ),
+        )
+        .unwrap();
+        let known = parse_public_key_base64(KNOWN).unwrap();
+        let other = parse_public_key_base64(OTHER).unwrap();
+
+        assert!(check_known_hosts_path("example.com", 22, &known, &path).unwrap());
+        assert!(matches!(check_known_hosts_path("example.com", 22, &other, &path), Err(Error::KeyChanged { line: 3 })));
+        assert!(check_known_hosts_path("damaged.example", 22, &known, &path).is_err());
+    }
 }
 
 /// In-process RPC test servers across all three transports (local Unix socket, in-process
