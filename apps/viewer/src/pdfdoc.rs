@@ -85,10 +85,24 @@ pub enum MarkKind {
 pub struct Mark {
     /// The annotation object, once it is in the file.
     pub id: Option<ObjectId>,
+    /// Identity of a mark created in this editor, kept through Undo and Save.
+    pub edit_id: Option<u64>,
     pub page: usize,
     pub rect: PdfRect,
     pub color: [f32; 3],
     pub kind: MarkKind,
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub enum MarkKey {
+    File(ObjectId),
+    Edit(u64),
+}
+
+impl Mark {
+    pub fn key(&self) -> Option<MarkKey> {
+        self.edit_id.map(MarkKey::Edit).or_else(|| self.id.map(MarkKey::File))
+    }
 }
 
 /// Size and placement of one page, for drawing over its rendering.
@@ -422,7 +436,7 @@ fn read_mark(doc: &Document, d: &Dictionary, page: usize) -> Option<Mark> {
         "FreeText" => {
             let text = get_text(doc, d, b"Contents").unwrap_or_default();
             let (size, color) = parse_da(&get_text(doc, d, b"DA").unwrap_or_default());
-            Some(Mark { id: None, page, rect, color, kind: MarkKind::Text { text, size: if size > 0.0 { size } else { 12.0 } } })
+            Some(Mark { id: None, edit_id: None, page, rect, color, kind: MarkKind::Text { text, size: if size > 0.0 { size } else { 12.0 } } })
         }
         "Ink" => {
             let width = get_dict(doc, d, b"BS").and_then(|bs| get_f32(doc, bs, b"W")).unwrap_or(1.0);
@@ -436,7 +450,7 @@ fn read_mark(doc: &Document, d: &Dictionary, page: usize) -> Option<Mark> {
                     v.as_chunks::<2>().0.iter().map(|p| [(p[0] - rect[0]) / w, (p[1] - rect[1]) / h]).collect()
                 })
                 .collect();
-            Some(Mark { id: None, page, rect, color, kind: MarkKind::Ink { strokes, width, signature: nm.starts_with("sig") } })
+            Some(Mark { id: None, edit_id: None, page, rect, color, kind: MarkKind::Ink { strokes, width, signature: nm.starts_with("sig") } })
         }
         _ => None,
     }
@@ -835,11 +849,12 @@ struct Edit<'a> {
     base: &'a Document,
     out: BTreeMap<ObjectId, Object>,
     max_id: u32,
+    mark_ids: Vec<Option<ObjectId>>,
 }
 
 impl<'a> Edit<'a> {
     fn new(base: &'a Document) -> Self {
-        Edit { base, out: BTreeMap::new(), max_id: base.max_id }
+        Edit { base, out: BTreeMap::new(), max_id: base.max_id, mark_ids: Vec::new() }
     }
 
     fn get(&self, id: ObjectId) -> Option<&Object> {
@@ -985,9 +1000,13 @@ fn apply<'a>(base: &'a Document, original: &Model, model: &Model) -> Edit<'a> {
     let (date, who) = (pdf_date(), author());
     for (n, m) in model.marks.iter().enumerate() {
         if m.id.is_some_and(|id| previous.get(&id).is_some_and(|p| *p == m)) {
+            e.mark_ids.push(m.id);
             continue;
         }
-        let Some(&pid) = pages.get(m.page) else { continue };
+        let Some(&pid) = pages.get(m.page) else {
+            e.mark_ids.push(None);
+            continue;
+        };
         let ap_id = e.add(mark_appearance(m));
         let mut d = Dictionary::new();
         d.set("Type", "Annot");
@@ -1023,17 +1042,20 @@ fn apply<'a>(base: &'a Document, original: &Model, model: &Model) -> Edit<'a> {
                 d.set("BS", bs);
             }
         }
-        match m.id {
+        let id = match m.id {
             Some(id) => {
                 e.out.insert(id, Object::Dictionary(d));
+                id
             }
             None => {
                 let id = e.add(d);
                 if let Some(a) = e.annots_mut(pid) {
                     a.push(Object::Reference(id));
                 }
+                id
             }
-        }
+        };
+        e.mark_ids.push(Some(id));
     }
     e
 }
@@ -1046,9 +1068,9 @@ fn incremental_ok(doc: &Document) -> bool {
 
 /// The file with `model`'s changes: appended as an incremental update
 /// when possible, otherwise rewritten.
-pub fn save(bytes: &[u8], base: &Document, original: &Model, model: &Model) -> Result<Vec<u8>, String> {
+pub fn save(bytes: &[u8], base: &Document, original: &Model, model: &Model) -> Result<(Vec<u8>, Vec<Option<ObjectId>>), String> {
     let e = apply(base, original, model);
-    write(bytes, base, e.out, e.max_id)
+    Ok((write(bytes, base, e.out, e.max_id)?, e.mark_ids))
 }
 
 fn write(bytes: &[u8], base: &Document, out: BTreeMap<ObjectId, Object>, max_id: u32) -> Result<Vec<u8>, String> {
@@ -1229,7 +1251,7 @@ fn flatten_page(doc: &mut Document, pid: ObjectId) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A one-page PDF with a text field, a check box and radio buttons.
@@ -1345,13 +1367,14 @@ mod tests {
         m.fields[2].value = Value::State(Some("opt1".into()));
         m.marks.push(Mark {
             id: None,
+            edit_id: None,
             page: 0,
             rect: [300.0, 100.0, 420.0, 140.0],
             color: [0.0, 0.0, 0.5],
             kind: MarkKind::Ink { strokes: vec![vec![[0.0, 0.0], [0.5, 1.0], [1.0, 0.2]]], width: 1.5, signature: true },
         });
-        m.marks.push(Mark { id: None, page: 0, rect: [72.0, 500.0, 272.0, 520.0], color: [0.0; 3], kind: MarkKind::Text { text: "Approved (see note)".into(), size: 12.0 } });
-        let saved = save(&bytes, &doc, &original, &m).unwrap();
+        m.marks.push(Mark { id: None, edit_id: None, page: 0, rect: [72.0, 500.0, 272.0, 520.0], color: [0.0; 3], kind: MarkKind::Text { text: "Approved (see note)".into(), size: 12.0 } });
+        let (saved, _) = save(&bytes, &doc, &original, &m).unwrap();
         // An incremental update: the original bytes are untouched.
         assert!(saved.starts_with(&bytes));
         let doc2 = load(&saved);
@@ -1376,7 +1399,7 @@ mod tests {
         m2.marks.remove(0);
         m2.marks[0].rect[1] -= 10.0;
         m2.marks[0].rect[3] -= 10.0;
-        let saved2 = save(&saved, &doc2, &back, &m2).unwrap();
+        let (saved2, _) = save(&saved, &doc2, &back, &m2).unwrap();
         let back2 = read_model(&load(&saved2));
         assert_eq!(back2.marks.len(), 1);
         assert_eq!(back2.marks[0].rect[1], 490.0);
@@ -1400,8 +1423,15 @@ mod tests {
         let doc = load(&bytes);
         let original = read_model(&doc);
         let mut m = original.clone();
-        m.marks.push(Mark { id: None, page: 0, rect: [300.0, 100.0, 420.0, 140.0], color: [0.0; 3], kind: MarkKind::Ink { strokes: vec![vec![[0.0, 0.0], [1.0, 1.0]]], width: 1.0, signature: true } });
-        let mut doc2 = load(&save(&bytes, &doc, &original, &m).unwrap());
+        m.marks.push(Mark {
+            id: None,
+            edit_id: None,
+            page: 0,
+            rect: [300.0, 100.0, 420.0, 140.0],
+            color: [0.0; 3],
+            kind: MarkKind::Ink { strokes: vec![vec![[0.0, 0.0], [1.0, 1.0]]], width: 1.0, signature: true },
+        });
+        let mut doc2 = load(&save(&bytes, &doc, &original, &m).unwrap().0);
         let id = read_model(&doc2).marks[0].id.unwrap();
         let d = doc2.get_dictionary_mut(id).unwrap();
         let nm = get_text(&Document::new(), d, b"NM").unwrap().replacen(OUR_NM, OLD_NM, 1);

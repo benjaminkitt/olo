@@ -19,17 +19,17 @@ use std::{
 };
 
 use olo_kit::{
-    Bounds, ClickEvent, Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, KeyDownEvent, Messenger, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Painter,
+    Bounds, ClickEvent, Cx, Element, FontWeight, InteractiveElement as _, IntoElement as _, KeyDownEvent, LocalWindow, Messenger, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Painter,
     ParentElement as _, Pixels, RenderImage, Styled as _, View, ViewRef, WindowOptions, agent, canvas, div, metrics as m, point, px, size,
     style::{self, Align},
     theme,
     widgets::{
-        Button, CheckBox, MenuField, StringView,
+        Alert, Button, CheckBox, MenuField, StringView,
         buttons::{SMALL_BUTTON_HEIGHT, button_width},
     },
 };
 
-use crate::{Content, Doc, DocMsg, crop::CropFrame};
+use crate::{After, Content, Doc, DocMsg, crop::CropFrame};
 
 /// The timeline's rows (points): the marks' flags, the pictures, the
 /// waveform.
@@ -118,6 +118,8 @@ enum Drag {
 }
 
 pub struct VideoEdit {
+    id: u64,
+    question: Option<LocalWindow<Alert>>,
     pub path: PathBuf,
     pub duration: f64,
     pub now: Edits,
@@ -148,9 +150,11 @@ pub struct VideoEdit {
 }
 
 impl VideoEdit {
-    fn new(path: PathBuf, duration: f64) -> VideoEdit {
+    fn new(id: u64, path: PathBuf, duration: f64) -> VideoEdit {
         let marks = olo_video::export::marks_of(&path);
         VideoEdit {
+            id,
+            question: None,
             path,
             duration,
             now: Edits { trim: (0.0, duration), cuts: Vec::new(), crop: None, mute: false, marks },
@@ -221,6 +225,7 @@ impl VideoEdit {
         self.pictures_scale = scale;
         self.pictures.iter_mut().for_each(|p| *p = None);
         let (path, stop, duration) = (self.path.clone(), self.work.clone(), self.duration);
+        let id = self.id;
         let pictures = to.clone();
         std::thread::spawn(move || {
             let Ok(video) = olo_video::read::Video::open(&path) else { return };
@@ -233,7 +238,7 @@ impl VideoEdit {
                     p.swap(0, 2);
                 }
                 if let Some(img) = image::RgbaImage::from_raw(w, h, bgra) {
-                    pictures.send(DocMsg::EditPicture(k, scale, Arc::new(RenderImage::new([image::Frame::new(img)]))));
+                    pictures.send(DocMsg::EditPicture(id, k, scale, Arc::new(RenderImage::new([image::Frame::new(img)]))));
                 }
                 Ok(())
             });
@@ -242,7 +247,7 @@ impl VideoEdit {
             let (path, stop) = (self.path.clone(), self.work.clone());
             std::thread::spawn(move || {
                 if let Ok(p) = olo_video::export::peaks(&path, PEAKS, &stop) {
-                    to.send(DocMsg::EditPeaks(p));
+                    to.send(DocMsg::EditPeaks(id, p));
                 }
             });
         }
@@ -313,7 +318,8 @@ impl Doc {
         // window's scale: `video_edit_area`.)
         // (While it plays, what's cut is skipped: the video tells the
         // window of each picture, `PreviewEvent::Played`, `skip_cuts`.)
-        self.video_edit = Some(VideoEdit::new(self.path.clone(), duration));
+        self.video_edit = Some(VideoEdit::new(self.next_video_edit, self.path.clone(), duration));
+        self.next_video_edit += 1;
         prev.update(cx, |p, cx| p.set_trimming(false, cx));
         // The window taller by the editor (within its screen), the video
         // as big as it was.
@@ -354,18 +360,18 @@ impl Doc {
         let Some(e) = self.video_edit.as_mut() else { return };
         match m {
             // (One made for another scale is let go.)
-            DocMsg::EditPicture(k, scale, img) if scale == e.pictures_scale => {
+            DocMsg::EditPicture(id, k, scale, img) if id == e.id && scale == e.pictures_scale => {
                 if let Some(slot) = e.pictures.get_mut(k) {
                     *slot = Some(img);
                 }
             }
-            DocMsg::EditPeaks(p) => e.peaks = Some(p.unwrap_or_default()),
-            DocMsg::ExportProgress(p) => {
+            DocMsg::EditPeaks(id, p) if id == e.id => e.peaks = Some(p.unwrap_or_default()),
+            DocMsg::ExportProgress(id, p) if id == e.id => {
                 if let Some(x) = e.exporting.as_mut() {
                     x.progress = p;
                 }
             }
-            DocMsg::Exported(r, edits) => {
+            DocMsg::Exported(id, r, edits) if id == e.id => {
                 e.exporting = None;
                 e.note = Some(match r {
                     Ok(path) => {
@@ -376,7 +382,7 @@ impl Doc {
                     Err(err) => olo_kit::tr!("The export failed: {}", err),
                 });
             }
-            _ => {}
+            _ => return,
         }
         cx.invalidate();
     }
@@ -389,7 +395,7 @@ impl Doc {
             return self.start_video_edit(cx);
         }
         if command == "edit-done" {
-            return self.finish_video_edit(false, cx);
+            return self.leave_video_edit(After::Nothing, cx);
         }
         let Content::Other(prev) = &self.content else { return };
         let Some(e) = self.video_edit.as_mut() else { return };
@@ -455,8 +461,8 @@ impl Doc {
             }
             "edit-export" => {
                 if e.exporting.is_none() {
-                    let doc = cx.view_ref();
-                    olo_kit::open_window_here(cx, WindowOptions::new("Export Video", 340.0, 200.0).dialog(), move |_| ExportPanel { doc, choices: Choices::default() });
+                    let (doc, id) = (cx.view_ref(), e.id);
+                    olo_kit::open_window_here(cx, WindowOptions::new("Export Video", 340.0, 200.0).dialog(), move |_| ExportPanel { doc, id, choices: Choices::default() });
                 }
             }
             "edit-export-cancel" => {
@@ -475,8 +481,8 @@ impl Doc {
     }
 
     /// The export asked for, on a worker.
-    fn export_video(&mut self, choices: Choices, cx: &mut Cx<Self>) {
-        let Some(e) = self.video_edit.as_mut() else { return };
+    fn export_video(&mut self, id: u64, choices: Choices, cx: &mut Cx<Self>) {
+        let Some(e) = self.video_edit.as_mut().filter(|e| e.id == id) else { return };
         if e.exporting.is_some() {
             return;
         }
@@ -505,45 +511,62 @@ impl Doc {
                 let pc = (p * 100.0) as i32;
                 if pc != last.get() {
                     last.set(pc);
-                    to.send(DocMsg::ExportProgress(p));
+                    to.send(DocMsg::ExportProgress(id, p));
                 }
             };
             let r = olo_video::export::export(&src, &dst, &edit, &opts, &cancel, &progress).map(|_| {
                 remember_export(&src, &dst);
                 dst
             });
-            to.send(DocMsg::Exported(r, edits));
+            to.send(DocMsg::Exported(id, r, edits));
         });
         cx.invalidate();
     }
 
-    /// Done: the editor put away (asked first if what was edited hasn't
-    /// been exported: `force` once answered).
-    pub(crate) fn finish_video_edit(&mut self, force: bool, cx: &mut Cx<Self>) {
-        let Some(e) = &self.video_edit else { return };
-        if !force && e.unsaved() {
-            let doc = cx.view_ref();
-            let _ = olo_kit::widgets::open_alert(
+    pub(crate) fn leave_video_edit(&mut self, after: After, cx: &mut Cx<Self>) {
+        let Some(e) = &mut self.video_edit else { return };
+        if let Some(question) = e.question
+            && question.with(cx, |cx| cx.activate_window()).is_some()
+        {
+            return;
+        }
+        if e.unsaved() {
+            let (doc, id) = (cx.view_ref(), e.id);
+            e.question = olo_kit::widgets::open_alert(
                 cx,
                 "Viewer",
                 "warning",
                 "Stop editing without exporting? Your edits to this video haven’t been exported; the video itself is as it was.",
                 &["Keep Editing", "Stop Editing"],
                 move |choice, cx| {
-                    if *choice == Some(1) {
-                        doc.update(cx, |d, cx| d.finish_video_edit(true, cx));
-                    }
+                    let (stop, after) = (*choice == Some(1), after.clone());
+                    doc.update(cx, move |d, cx| {
+                        let Some(e) = d.video_edit.as_mut().filter(|e| e.id == id) else { return };
+                        e.question = None;
+                        if stop {
+                            d.retire_video_editor(cx);
+                            d.finish(after, cx);
+                        }
+                    });
                 },
             );
             return;
         }
+        self.retire_video_editor(cx);
+        self.finish(after, cx);
+    }
+
+    pub(crate) fn retire_video_editor(&mut self, cx: &mut Cx<Self>) {
         if let Some(e) = self.video_edit.take() {
             e.work.store(true, Ordering::Relaxed);
             if let Some(x) = &e.exporting {
                 x.cancel.store(true, Ordering::Relaxed);
             }
+            if let Some(question) = e.question {
+                question.close(cx);
+            }
+            cx.invalidate();
         }
-        cx.invalidate();
     }
 
     /// The editor under the video: the timeline and its bar.
@@ -965,14 +988,15 @@ fn last_export(src: &Path) -> Option<PathBuf> {
 /// editor's bar).
 struct ExportPanel {
     doc: ViewRef<Doc>,
+    id: u64,
     choices: Choices,
 }
 
 impl ExportPanel {
     fn done(&mut self, export: bool, cx: &mut Cx<Self>) {
         if export {
-            let choices = self.choices;
-            self.doc.update(cx, move |d, cx| d.export_video(choices, cx));
+            let (id, choices) = (self.id, self.choices);
+            self.doc.update(cx, move |d, cx| d.export_video(id, choices, cx));
         }
         cx.close_window();
     }

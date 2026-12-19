@@ -73,8 +73,8 @@ pub enum QuickMsg {
     RemoteListing(u64, Result<Body, String>),
     /// The opener label ("Open with …") resolved off the UI thread for `generation`.
     OpenerReady(u64, Option<String>),
-    /// The picture's editor says something (of the picture at a path).
-    Edited(PathBuf, EditEvent),
+    /// A reply from the picture editor for this load generation.
+    Edited(u64, EditEvent),
     /// A drag out of it is over.
     DragOver,
     Close,
@@ -408,23 +408,20 @@ impl QuickLook {
             let Some(Body::Image { full, .. }) = self.preview.read(cx).body() else { return };
             let full = *full;
             self.what = self.preview.read(cx).note().split(", ").next().unwrap_or_default().to_owned();
-            let (to, path) = (cx.messenger(), self.entry.path.clone());
+            let (to, generation) = (cx.messenger(), self.generation);
             self.editor = Some(Editor::new(self.entry.path.clone(), (full[0] as u32, full[1] as u32), move |ev| {
-                to.send(QuickMsg::Edited(path.clone(), ev));
+                to.send(QuickMsg::Edited(generation, ev));
             }));
         }
         let e = self.editor.as_mut().expect("made");
         e.push(if right { Op::RotateRight } else { Op::RotateLeft });
-        e.save(self.entry.path.clone());
-        self.failed = None;
+        self.failed = e.save(self.entry.path.clone()).err().map(|reason| format!("“{}” couldn't be saved: {reason}", self.entry.path.file_name().unwrap_or_default().to_string_lossy()));
         cx.invalidate();
     }
 
-    /// The editor reports `event` (for the picture at `path`); true when
-    /// it was this one's and the picture turned (the window may want
-    /// another size).
-    pub fn edited(&mut self, path: &std::path::Path, event: EditEvent, cx: &mut Cx<Self>) -> bool {
-        let Some(e) = self.editor.as_mut().filter(|e| e.path == path) else { return false };
+    /// Apply a current editor reply. True when the picture turned.
+    fn edited(&mut self, event: EditEvent, cx: &mut Cx<Self>) -> bool {
+        let Some(e) = &mut self.editor else { return false };
         e.handle(&event);
         let turned = match event {
             EditEvent::Shown { image, full, .. } => {
@@ -432,7 +429,11 @@ impl QuickLook {
                 self.preview.update(cx, |p, cx| p.show_edited(image, full, note, cx));
                 true
             }
-            EditEvent::Saved(_) => false,
+            EditEvent::Saved { .. } => false,
+            EditEvent::SaveFailed { to, reason, .. } => {
+                self.failed = Some(format!("“{}” couldn't be saved: {reason}", to.file_name().unwrap_or_default().to_string_lossy()));
+                false
+            }
             EditEvent::Failed(why) => {
                 self.failed = Some(why);
                 false
@@ -607,8 +608,8 @@ impl View for QuickLook {
                     cx.invalidate();
                 }
             }
-            QuickMsg::Edited(path, event) => {
-                if self.edited(&path, event, cx) {
+            QuickMsg::Edited(generation, event) => {
+                if generation == self.generation && self.edited(event, cx) {
                     self.fit(cx);
                 }
             }
@@ -1154,6 +1155,79 @@ mod tests {
         let result = rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
         window.close();
         assert_eq!(result, ((true, true, 0.05), true));
+    }
+
+    #[test]
+    fn quick_look_ignores_picture_replies_from_an_earlier_visit_to_the_same_file() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let picture = |name: &str| {
+            let path = dir.path().join(name);
+            let mut png = png::Encoder::new(std::fs::File::create(&path).unwrap(), 30, 10);
+            png.set_color(png::ColorType::Rgba);
+            png.write_header().unwrap().write_image_data(&[128; 30 * 10 * 4]).unwrap();
+            let mut e = entry(path.to_str().unwrap(), name, false, 1);
+            e.kind = Item::stat(&path).unwrap().kind;
+            e
+        };
+        let (first, other) = (picture("first.png"), picture("other.png"));
+        let entry = first.clone();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Quick Look", 480.0, 320.0), move |cx| QuickLook::new(1, entry, 1, cx));
+        let loaded = |generation| {
+            olo_kit::lint::until_drawn(&window, "picture loaded", move |q, cx| {
+                let p = q.preview.read(cx);
+                q.shown && p.generation == generation && matches!(p.body(), Some(Body::Image { .. }))
+            });
+        };
+        let rotate_and_hold = |times| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            window.update(move |q, cx| {
+                q.editor = Some(Editor::new(q.entry.path.clone(), (30, 10), move |ev| {
+                    let _ = tx.send(ev);
+                }));
+                for _ in 0..times {
+                    q.rotate(true, cx);
+                }
+            });
+            let deadline = std::time::Instant::now() + HANG_GUARD;
+            let mut replies = Vec::new();
+            loop {
+                let event = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).unwrap();
+                let done = matches!(&event, EditEvent::Saved { id, .. } if *id + 1 == times);
+                assert!(!matches!(event, EditEvent::Failed(_) | EditEvent::SaveFailed { .. }));
+                replies.push(event);
+                if done {
+                    return replies;
+                }
+            }
+        };
+        loaded(1);
+        let retired = rotate_and_hold(2);
+        window.update(move |q, cx| q.retarget(1, other, 2, cx));
+        loaded(2);
+        let entry = first.clone();
+        window.update(move |q, cx| q.retarget(1, entry, 3, cx));
+        loaded(3);
+        let current = rotate_and_hold(1);
+        let (observed, rx) = std::sync::mpsc::channel();
+        window.update(move |q, cx| {
+            let shown = |q: &QuickLook, cx: &WindowCx| match q.preview.read(cx).body() {
+                Some(Body::Image { full, .. }) => (*full, q.busy()),
+                _ => panic!("picture preview expected"),
+            };
+            for ev in current {
+                q.message(QuickMsg::Edited(3, ev), cx);
+            }
+            let before = shown(q, cx);
+            for ev in retired {
+                q.message(QuickMsg::Edited(1, ev), cx);
+            }
+            observed.send((before, shown(q, cx))).unwrap();
+        });
+        let (current, after_retired) = rx.recv_timeout(HANG_GUARD).unwrap();
+        assert_eq!(current, ([10.0, 30.0], false));
+        assert_eq!(after_retired, current, "a late rotation must neither replace the picture nor leave it on Rotating");
+        window.close();
     }
 
     #[test]

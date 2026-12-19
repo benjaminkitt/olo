@@ -20357,6 +20357,12 @@ while its editor follows), and the PDF view's `Changed` (its page and
 zoom in the tool bar, its tool, whether it's edited, what its menus
 offer).
 
+- Picture and PDF saves write the edits captured when Save was asked.
+  Later edits stay in the window and still need saving. Save As adopts
+  the destination without clearing those edits. If someone steps to
+  another file or closes the window during Save As, Viewer waits to ask
+  about later edits until it knows the document's name. A video with
+  unexported edits uses its Done alert on a step or close too.
 - Everything but PDF is `olo_preview::kit::PreviewView` (olo-preview's
   `kit` feature): pictures in the kit's `ImageView` (zoom ⌘= ⌘- ⌘0 ⌘9,
   pan), formatted documents in `RichView`, sheets in `TableView`, and

@@ -106,13 +106,23 @@ pub enum EditEvent {
         note: String,
         steps: usize,
     },
-    Saved(PathBuf),
+    Saved {
+        id: u64,
+        to: PathBuf,
+        ops: Vec<Op>,
+    },
+    SaveFailed {
+        id: u64,
+        from: PathBuf,
+        to: PathBuf,
+        reason: String,
+    },
     Failed(String),
 }
 
 enum Job {
     Show(Vec<Op>),
-    Save(Vec<Op>, PathBuf),
+    Save { id: u64, ops: Vec<Op>, from: PathBuf, to: PathBuf },
     Copy(Vec<Op>, CopyReply),
 }
 
@@ -227,6 +237,7 @@ pub struct Editor {
     /// Steps sent and not yet shown.
     pub busy: bool,
     pub saving: bool,
+    next_save: u64,
 }
 
 impl Editor {
@@ -236,7 +247,7 @@ impl Editor {
         let (to, from) = mpsc::channel();
         let p = path.clone();
         std::thread::Builder::new().name("image-edit".into()).spawn(move || work(p, from, send)).ok();
-        Editor { path, ops: Vec::new(), undone: Vec::new(), saved: Vec::new(), original: size, to, busy: false, saving: false }
+        Editor { path, ops: Vec::new(), undone: Vec::new(), saved: Vec::new(), original: size, to, busy: false, saving: false, next_save: 0 }
     }
 
     pub fn ops(&self) -> &[Op] {
@@ -295,11 +306,11 @@ impl Editor {
         }
     }
 
-    /// Back to the picture as it was opened.
+    /// Back to the picture as it was last saved.
     pub fn revert(&mut self) {
-        if !self.ops.is_empty() {
+        if self.dirty() {
             self.undone.clear();
-            self.ops.clear();
+            self.ops.clone_from(&self.saved);
             self.show();
         }
     }
@@ -310,9 +321,17 @@ impl Editor {
     }
 
     /// Write the picture to `path` (its format from the extension).
-    pub fn save(&mut self, path: PathBuf) {
+    pub fn save(&mut self, path: PathBuf) -> Result<u64, String> {
+        self.save_snapshot(self.path.clone(), path, self.ops.clone())
+    }
+
+    /// Write the captured steps, naming the document that owns the save.
+    pub fn save_snapshot(&mut self, from: PathBuf, to: PathBuf, ops: Vec<Op>) -> Result<u64, String> {
+        let id = self.next_save;
+        self.to.send(Job::Save { id, ops, from, to }).map_err(|e| e.to_string())?;
+        self.next_save += 1;
         self.saving = true;
-        let _ = self.to.send(Job::Save(self.ops.clone(), path));
+        Ok(id)
     }
 
     /// The worker reports `event`: keep up.
@@ -323,12 +342,14 @@ impl Editor {
                     self.busy = false;
                 }
             }
-            EditEvent::Saved(_) => {
-                self.saving = false;
-                self.saved = self.ops.clone();
+            EditEvent::Saved { id, ops, .. } => {
+                self.saving = id + 1 != self.next_save;
+                self.saved.clone_from(ops);
+            }
+            EditEvent::SaveFailed { id, .. } => {
+                self.saving = id + 1 != self.next_save;
             }
             EditEvent::Failed(_) => {
-                self.saving = false;
                 self.busy = false;
             }
         }
@@ -346,7 +367,7 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
         // after the view asked for before them).
         while let Job::Show(_) = job {
             match from.try_recv() {
-                Ok(kept @ (Job::Save(..) | Job::Copy(..))) => {
+                Ok(kept @ (Job::Save { .. } | Job::Copy(..))) => {
                     pending = Some(kept);
                     break;
                 }
@@ -358,10 +379,10 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
             match olo_images::open(&path) {
                 Ok((img, _)) => source = Some(img),
                 Err(e) => {
-                    if let Job::Copy(_, reply) = job {
-                        reply.send(Err(CopyError::Picture(e.to_string())));
-                    } else {
-                        send(EditEvent::Failed(format!("This picture can't be edited ({e}).")));
+                    match job {
+                        Job::Copy(_, reply) => reply.send(Err(CopyError::Picture(e.to_string()))),
+                        Job::Save { id, from, to, .. } => send(EditEvent::SaveFailed { id, from, to, reason: e.to_string() }),
+                        Job::Show(_) => send(EditEvent::Failed(format!("This picture can't be edited ({e})."))),
                     }
                     continue;
                 }
@@ -369,7 +390,7 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
         }
         let src = source.as_ref().expect("loaded");
         let ops = match &job {
-            Job::Show(ops) | Job::Save(ops, _) | Job::Copy(ops, _) => ops,
+            Job::Show(ops) | Job::Save { ops, .. } | Job::Copy(ops, _) => ops,
         };
         // Copy can usually borrow the last view or the original.
         let img = if ops.is_empty() {
@@ -399,9 +420,9 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
                 let result = DynamicImage::ImageRgba8(img.to_rgba8()).write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png);
                 reply.send(result.map(|()| png).map_err(|e| CopyError::Picture(e.to_string())));
             }
-            Job::Save(_, to) => match write(img, &to) {
-                Ok(()) => send(EditEvent::Saved(to)),
-                Err(e) => send(EditEvent::Failed(format!("“{}” couldn't be saved: {e}", to.file_name().unwrap_or_default().to_string_lossy()))),
+            Job::Save { id, ops, from, to } => match write(img, &to) {
+                Ok(()) => send(EditEvent::Saved { id, to, ops }),
+                Err(reason) => send(EditEvent::SaveFailed { id, from, to, reason }),
             },
         }
     }
@@ -561,6 +582,38 @@ mod tests {
     }
 
     #[test]
+    fn editor_keeps_edits_made_during_save() {
+        let (tx, rx) = mpsc::channel();
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("turns.png");
+        picture(30, 10).save(&path).unwrap();
+        let mut editor = Editor::new(path.clone(), (30, 10), move |event| {
+            let _ = tx.send(event);
+        });
+        editor.push(Op::RotateRight);
+        editor.save(path.clone()).unwrap();
+        editor.push(Op::RotateRight);
+
+        let receive_save = |editor: &mut Editor| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let event = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).expect("picture save completion");
+                editor.handle(&event);
+                if matches!(event, EditEvent::Saved { .. }) {
+                    break;
+                }
+            }
+        };
+        receive_save(&mut editor);
+        assert_eq!(image::image_dimensions(&path).unwrap(), (10, 30));
+        assert!(editor.dirty(), "the second rotation hasn't been written");
+        editor.save(path.clone()).unwrap();
+        receive_save(&mut editor);
+        assert_eq!(image::image_dimensions(&path).unwrap(), (30, 10));
+        assert!(!editor.dirty());
+    }
+
+    #[test]
     fn editor_undo_and_dirty() {
         let (tx, rx) = mpsc::channel();
         let scratch = tempfile::tempdir().unwrap();
@@ -585,11 +638,11 @@ mod tests {
         e.undo();
         assert!(!e.dirty() && e.can_redo());
         e.redo();
-        e.save(path.clone());
+        e.save(path.clone()).unwrap();
         loop {
             let ev = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
             e.handle(&ev);
-            if matches!(ev, EditEvent::Saved(_)) {
+            if matches!(ev, EditEvent::Saved { .. }) {
                 break;
             }
         }
@@ -597,14 +650,15 @@ mod tests {
         assert_eq!(image::image_dimensions(&path).unwrap(), (10, 30));
         // A step saved straight away (Quick Look's rotate) is still shown.
         e.push(Op::RotateLeft);
-        e.save(path.clone());
+        e.save(path.clone()).unwrap();
         let mut got = (false, false);
         while got != (true, true) {
             let ev = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
             e.handle(&ev);
             match ev {
                 EditEvent::Shown { full, .. } => got.0 = full == [30.0, 10.0],
-                EditEvent::Saved(_) => got.1 = true,
+                EditEvent::Saved { .. } => got.1 = true,
+                EditEvent::SaveFailed { reason, .. } => panic!("{reason}"),
                 EditEvent::Failed(why) => panic!("{why}"),
             }
         }

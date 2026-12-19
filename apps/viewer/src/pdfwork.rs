@@ -7,7 +7,7 @@
 //! time between renders.
 
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -48,7 +48,7 @@ pub enum Request {
     /// Write the document with `model` to `to`. `flatten` burns everything
     /// in; otherwise, when `to` becomes the window's file (`adopt`), the
     /// worker reopens from what it wrote.
-    Save { model: Model, to: PathBuf, flatten: bool, adopt: bool },
+    Save { id: u64, model: Model, to: PathBuf, flatten: bool, adopt: bool },
     /// Every page's text, those not read yet a page at a time.
     AllText,
 }
@@ -68,10 +68,15 @@ pub enum Event {
         tiles: Vec<Tile>,
     },
     Saved {
+        id: u64,
         to: PathBuf,
+        /// The written snapshot in the editor's own mark identities.
         adopted: Option<Model>,
     },
-    SaveFailed(String),
+    SaveFailed {
+        id: u64,
+        reason: String,
+    },
     Failed(String),
     /// Page `page`'s text (once a page).
     Text {
@@ -155,6 +160,7 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                 Ok(d) => d,
                 Err(e) => return send(Event::Failed(e)),
             };
+            let mut mark_ids: HashMap<_, _> = d.model.marks.iter().filter_map(|mark| Some((mark.key()?, mark.id?))).collect();
             send(Event::Opened { geoms: geoms(&d.pdf), model: d.model.clone(), editable: d.doc.is_some() });
             let mut cache = RenderCache::new();
             let mut text_cache = InterpreterCache::new();
@@ -218,21 +224,28 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                             want_text.push_front(page);
                         }
                     }
-                    Request::Save { model, to, flatten, adopt } => {
+                    Request::Save { id, model, to, flatten, adopt } => {
                         let Some(doc) = &d.doc else {
-                            send(Event::SaveFailed(olo_kit::words::tr("This PDF can't be edited.").into()));
+                            send(Event::SaveFailed { id, reason: olo_kit::words::tr("This PDF can't be edited.").into() });
                             continue;
                         };
-                        let out = if flatten { pdfdoc::flatten(&d.bytes, doc, &d.model, &model) } else { pdfdoc::save(&d.bytes, doc, &d.model, &model) };
-                        let out = match out {
+                        // The UI keeps its mark identities across saves and Undo.
+                        // Resolve them against the latest written PDF on this worker.
+                        let mut writing = model.clone();
+                        for mark in &mut writing.marks {
+                            mark.id = mark.key().and_then(|key| mark_ids.get(&key).copied());
+                            mark.edit_id = None;
+                        }
+                        let out = if flatten { pdfdoc::flatten(&d.bytes, doc, &d.model, &writing).map(|bytes| (bytes, Vec::new())) } else { pdfdoc::save(&d.bytes, doc, &d.model, &writing) };
+                        let (out, written_ids) = match out {
                             Ok(o) => o,
                             Err(e) => {
-                                send(Event::SaveFailed(e));
+                                send(Event::SaveFailed { id, reason: e });
                                 continue;
                             }
                         };
                         if let Err(e) = write_atomic(&to, &out) {
-                            send(Event::SaveFailed(e.to_string()));
+                            send(Event::SaveFailed { id, reason: e.to_string() });
                             continue;
                         }
                         let adopted = if adopt && !flatten {
@@ -241,17 +254,18 @@ pub fn start(path: PathBuf, send: impl Fn(Event) + Send + 'static) -> mpsc::Send
                                     d = nd;
                                     cache = RenderCache::new();
                                     text_cache = InterpreterCache::new();
-                                    Some(d.model.clone())
+                                    mark_ids = model.marks.iter().zip(written_ids).filter_map(|(mark, id)| Some((mark.key()?, id?))).collect();
+                                    Some(model)
                                 }
                                 Err(e) => {
-                                    send(Event::SaveFailed(olo_kit::tr!("Saved, but it can't be reopened: {}", e)));
-                                    None
+                                    send(Event::SaveFailed { id, reason: olo_kit::tr!("Saved, but it can't be reopened: {}", e) });
+                                    continue;
                                 }
                             }
                         } else {
                             None
                         };
-                        send(Event::Saved { to, adopted });
+                        send(Event::Saved { id, to, adopted });
                     }
                 }
             }
