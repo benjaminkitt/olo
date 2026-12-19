@@ -14477,9 +14477,10 @@ Items' keys stand in a straight column (`style::key_combo_column`).
 
 In Preferences ▸ Windows ▸ Dragging a Window, choose Off, Left Alt or
 Super. Off is the default because apps use Alt-drags. With Super chosen,
-⌘-clicks inside framed windows no longer reach apps. Hold the chosen key
-and drag inside a window with an Olo frame to move it with the left button
-or resize it with the right button. The key follows the per-keyboard Alt
+⌘-clicks inside windows no longer reach apps. Hold the chosen key and drag
+inside a window to move it with the left button or resize it with the
+right button. This includes windows that draw their own title bar and have
+no Olo frame. The key follows the per-keyboard Alt
 and Windows key swap. Right Alt remains available for AltGr.
 
 Physical and synthetic buttons use `pointer_button`. A press marks Super
