@@ -35988,3 +35988,24 @@ Impossibile trovare “{0}”. I nuovi documenti verranno salvati in {1} finché
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Quando scegli «Salva tutto», i documenti mai salvati vanno in questa cartella e il pannello Salva si apre qui per i nuovi documenti.
+
+Accent Colour
+Colore di risalto
+
+Accent colour:
+Colore di risalto:
+
+The project’s accent colour wasn’t changed: {}
+Il colore di risalto del progetto non è stato cambiato: {}
+
+The accent colour of “{}” wasn’t changed: {}
+Il colore di risalto di «{}» non è stato cambiato: {}
+
+{} on {}, {}
+{} su {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{} ha cambiato il colore di risalto del progetto «{}» in {}
+
+{} removed the accent colour of the project “{}”
+{} ha rimosso il colore di risalto del progetto «{}»

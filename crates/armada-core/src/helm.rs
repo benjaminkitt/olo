@@ -249,6 +249,7 @@ impl Row {
             let lead = access::lead_of(&manifest, &agents);
             row.tree = tree.to_owned();
             row.name = manifest.name;
+            row.accent = manifest.accent;
             row.handles = agents.iter().map(|a| a.manifest.handle.clone()).collect();
             self.members = agents
                 .iter()

@@ -35987,3 +35987,24 @@ Le dossier « {0} » est introuvable. Les nouveaux documents iront dans {1} ta
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Lorsque vous choisissez « Tout enregistrer », les documents qui n’ont jamais été enregistrés vont dans ce dossier, et la fenêtre Enregistrer s’y ouvre pour les nouveaux documents.
+
+Accent Colour
+Couleur d’accent
+
+Accent colour:
+Couleur d’accent :
+
+The project’s accent colour wasn’t changed: {}
+La couleur d’accent du projet n’a pas été changée : {}
+
+The accent colour of “{}” wasn’t changed: {}
+La couleur d’accent de « {} » n’a pas été changée : {}
+
+{} on {}, {}
+{} sur {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{} a changé la couleur d’accent du projet « {} » en {}
+
+{} removed the accent colour of the project “{}”
+{} a retiré la couleur d’accent du projet « {} »

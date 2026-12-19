@@ -35988,3 +35988,24 @@ No se encuentra la carpeta «{0}». Los documentos nuevos irán a {1} hasta que 
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Al elegir «Guardar todo», los documentos que nunca se han guardado van a esta carpeta, y el panel Guardar se abre en ella para los documentos nuevos.
+
+Accent Colour
+Color de acento
+
+Accent colour:
+Color de acento:
+
+The project’s accent colour wasn’t changed: {}
+El color de acento del proyecto no se cambió: {}
+
+The accent colour of “{}” wasn’t changed: {}
+El color de acento de «{}» no se cambió: {}
+
+{} on {}, {}
+{} en {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{} cambió el color de acento del proyecto «{}» a {}
+
+{} removed the accent colour of the project “{}”
+{} quitó el color de acento del proyecto «{}»

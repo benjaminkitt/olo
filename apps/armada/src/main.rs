@@ -7,6 +7,7 @@
 //! any Linux Wayland x86_64 desktop or macOS ARM64 (with bundled Noto Sans/Mono
 //! fonts, SVG icons, `libghostty-vt`, and `op` CLI SSH key lookup).
 
+mod accent;
 #[cfg(test)]
 mod account_tests;
 mod activity_preview;
@@ -348,6 +349,40 @@ struct ProjectStart {
     ids: Vec<String>,
 }
 
+/// A project's accent colour asked of the host and not answered yet: the colour asked, and
+/// the one chosen since with the project's name then, asked once the host answers. The
+/// window keeps these with the host's connection ([`connections::Connections::recolouring`])
+/// and asks for one colour at a time for each project, so the host gets them in the order
+/// they were chosen.
+struct Recolouring {
+    asked: &'static str,
+    next: Option<(&'static str, String)>,
+}
+
+/// What the window keeps of an accent colour it asked a host for, until the host answers:
+/// the host; the connection it asked on, as that connection's call counter; the project's
+/// id; the project's name when the colour was chosen, for a refusal said after the window
+/// has moved to another project; the number of pushes the window had applied when it
+/// asked; and the test's watch on the call ([`CallWatch`]).
+#[derive(Clone)]
+struct Recolour {
+    host: String,
+    link: Arc<transport::Calls>,
+    tree_id: String,
+    name: String,
+    asked: u64,
+    _watch: CallWatch,
+}
+
+/// What a call the window makes to the host holds while it runs. In a test this is the
+/// watch of the turn that made the call ([`ArmadaApp::turn_calls`]); outside tests it holds
+/// nothing.
+#[cfg(test)]
+type CallWatch = Option<std::sync::mpsc::Sender<()>>;
+#[cfg(not(test))]
+#[derive(Clone)]
+struct CallWatch;
+
 #[derive(Clone)]
 enum Msg {
     Helm(helm::Message),
@@ -433,10 +468,17 @@ enum Msg {
     ChooseProjectFolder,
     /// A folder chosen for project `.1`, on that connection.
     ProjectFolderChosen(std::sync::Weak<ArmadaConn>, String, String),
-    /// Only New Project can select a project. It carries the choice number from when the dialog opened.
-    ProjectMade(std::sync::Weak<ArmadaConn>, String, Vec<TreeSummary>, Option<u64>),
-    /// Project `.1` given another folder, or not: the host's projects, or its words.
-    ProjectMoved(std::sync::Weak<ArmadaConn>, String, Result<Vec<TreeSummary>, String>),
+    /// Project `.1` made or renamed, with the pushes the window had applied when its dialog
+    /// opened (`.2`) and the host's projects. Only New Project can select a project. It
+    /// carries the choice number from when the dialog opened.
+    ProjectMade(std::sync::Weak<ArmadaConn>, String, u64, Vec<TreeSummary>, Option<u64>),
+    /// Project `.1` given another folder, or not, asked when the window had applied `.2`
+    /// pushes: the host's projects, or its words.
+    ProjectMoved(std::sync::Weak<ArmadaConn>, String, u64, Result<Vec<TreeSummary>, String>),
+    /// Accent Colour ▸ a colour for the project shown, by the host's name for it ("none" clears it).
+    SetProjectAccent(&'static str),
+    /// A project's accent colour changed, or not: the host's projects, or its words.
+    ProjectRecoloured(std::sync::Weak<ArmadaConn>, Recolour, Result<Vec<TreeSummary>, String>),
     /// A lead launched on a connection (taken only while it is still the app's).
     LeadLaunched(std::sync::Weak<ArmadaConn>, Box<AgentView>),
     /// Launch Lead Agent's request sent on a connection, for project `.1`.
@@ -525,12 +567,17 @@ enum Msg {
     /// A snapshot read on a connection: applied only while it is still the app's (one read
     /// on the host before, answered after a switch, was laid over the new host's).
     Refreshed(std::sync::Weak<ArmadaConn>, Result<Box<FullSnapshot>, String>),
+    /// A read of the host for the project chosen while the window's list lacked it, with that
+    /// read's number ([`ArmadaApp::read_for_chosen`]). It ends the window's wait for that
+    /// read, then is taken as [`Msg::Refreshed`] is.
+    ReadFor(std::sync::Weak<ArmadaConn>, u64, Result<Box<FullSnapshot>, String>),
     /// The daemon's status and its trees, asked again after an agent started or ended,
     /// with the host they were asked of (its id).
     /// The status and trees read again on a connection: taken only while it is still the
     /// app's (by its host's id, one read before a daemon was updated, and answered after the
-    /// app connected to the new one, was taken for the new one's).
-    StatusLoaded(std::sync::Weak<ArmadaConn>, Option<Box<(DaemonStatus, Vec<TreeSummary>)>>),
+    /// app connected to the new one, was taken for the new one's). The number is the count
+    /// of pushes the window had applied when it asked.
+    StatusLoaded(std::sync::Weak<ArmadaConn>, u64, Option<Box<(DaemonStatus, Vec<TreeSummary>)>>),
     ActionResult(u64, u64, Result<String, String>),
     /// An action of [`ArmadaApp::run_daemon_action`]'s answered (or failed): said as
     /// [`Msg::ActionResult`] is, and no longer waited on.
@@ -889,6 +936,20 @@ struct ArmadaApp {
     quick: quick_answers::Answers,
     /// When the window last applied a push of each kind a listing holds.
     pushed: pushed::Pushed,
+    /// The project chosen that the window's list lacks (one just made whose news is still to
+    /// come), while the host is read for it, and that read's number. Until the read ends, a
+    /// list in an answer or a status that lacks the project leaves it chosen and starts no
+    /// other read; the host's news still decides ([`Self::read_for_chosen`]).
+    reading_for: Option<(String, u64)>,
+    /// How many reads for a project chosen the window has asked ([`Self::reading_for`]).
+    reads_for: u64,
+    /// A test's watch on the calls one turn makes to the host, set by the test for that turn
+    /// alone. Each read of the host that the turn starts holds a copy until the read ends,
+    /// and each accent colour the turn asks for holds one until the window has taken the
+    /// host's answer. Once the last copy is dropped, the host has heard everything the turn
+    /// asked of it.
+    #[cfg(test)]
+    turn_calls: CallWatch,
     /// What it said last there.
     place_said: Option<olo_armada_proto::presence::Place>,
     /// The notifications said together now: the first's words, how many more came while
@@ -1282,6 +1343,10 @@ impl ArmadaApp {
             presence_out: None,
             quick: Default::default(),
             pushed: pushed::Pushed::default(),
+            reading_for: None,
+            reads_for: 0,
+            #[cfg(test)]
+            turn_calls: None,
             place_said: None,
             notices: None,
             typing_now: None,
@@ -1838,12 +1903,64 @@ impl ArmadaApp {
     }
 
     fn refresh_live(&mut self, cx: &mut Cx<Self>) {
+        self.read_host(Msg::Refreshed, cx);
+    }
+
+    /// Reads the host again, its projects and the project chosen, and gives the answer to the
+    /// window as the message `then` makes of it. False where there is no connection to read
+    /// it on.
+    fn read_host(&mut self, then: impl FnOnce(std::sync::Weak<ArmadaConn>, Result<Box<FullSnapshot>, String>) -> Msg + Send + 'static, cx: &mut Cx<Self>) -> bool {
         self.clear_message_history_asked();
-        let Some(conn) = self.conn.clone() else { return };
+        let Some(conn) = self.conn.clone() else { return false };
         let tree = self.active_tree.clone();
         let asked = Some(self.pushed.count());
         let from = Arc::downgrade(&conn);
-        cx.work(move || fetch_snapshot(&conn, tree, asked).map(Box::new), move |read| Msg::Refreshed(from, read));
+        let watch = self.call_watch();
+        cx.work(
+            move || {
+                let _watch = watch;
+                fetch_snapshot(&conn, tree, asked).map(Box::new)
+            },
+            move |read| then(from, read),
+        );
+        true
+    }
+
+    /// Reads the host for the project chosen, which the window's list lacks (one just made
+    /// whose news is still to come), unless a read for it is under way. Until that read
+    /// ends, a list in an answer or a status that lacks the project leaves it chosen and
+    /// starts no other read ([`Self::project_list_reply`]). The host's news still decides.
+    fn read_for_chosen(&mut self, cx: &mut Cx<Self>) {
+        let Some(tree) = self.active_tree.clone() else { return };
+        if self.reading_chosen() {
+            return;
+        }
+        self.reads_for += 1;
+        let read = self.reads_for;
+        if self.read_host(move |from, res| Msg::ReadFor(from, read, res), cx) {
+            self.reading_for = Some((tree, read));
+        }
+    }
+
+    /// Whether the host is being read for the project chosen ([`Self::read_for_chosen`]).
+    fn reading_chosen(&self) -> bool {
+        self.reading_for.as_ref().is_some_and(|(id, _)| self.active_tree.as_ref() == Some(id))
+    }
+
+    /// Whether `trees` lacks the project chosen.
+    fn lacks_chosen(&self, trees: &[TreeSummary]) -> bool {
+        self.active_tree.as_deref().is_some_and(|id| !projects::is_shown(trees, id, self.host_makes_projects()))
+    }
+
+    /// The watch a call the window makes to the host now holds while it runs ([`CallWatch`]).
+    #[cfg(test)]
+    fn call_watch(&self) -> CallWatch {
+        self.turn_calls.clone()
+    }
+
+    #[cfg(not(test))]
+    fn call_watch(&self) -> CallWatch {
+        CallWatch
     }
 
     /// The person has chosen to go to what they asked for, a terminal or a lead: the page's
@@ -1930,12 +2047,15 @@ impl ArmadaApp {
         }
         self.status_asking = true;
         let from = Arc::downgrade(&conn);
+        // (Its projects are taken like any answer's: where the host has pushed its projects
+        // since the window asked, the window keeps that news, which the answer could undo.)
+        let asked = self.pushed.count();
         cx.work(
             move || match (conn.call(Request::DaemonStatus), conn.call(Request::TreeList)) {
                 (Ok(ResponseData::DaemonStatus(status)), Ok(ResponseData::Trees(trees))) => Some(Box::new((status, trees))),
                 _ => None,
             },
-            move |loaded| Msg::StatusLoaded(from, loaded),
+            move |loaded| Msg::StatusLoaded(from, asked, loaded),
         );
     }
 
@@ -2023,6 +2143,14 @@ impl ArmadaApp {
             self.other_live.remove(&a.agent_id);
         }
         self.active_tree = tree;
+        // (A read under way for another project no longer keeps that one chosen.)
+        if self.reading_for.as_ref().is_some_and(|(id, _)| self.active_tree.as_ref() != Some(id)) {
+            self.reading_for = None;
+        }
+        // (Not while the Helm hides the project, since the menus open then are the Helm's.)
+        if !self.helm.active {
+            Self::menus_go_with_the_project(cx);
+        }
         self.project_generation += 1;
         self.place_file_managers();
         // (A project chosen starts with no search words; Show Stopped and each project's
@@ -2086,7 +2214,14 @@ impl ArmadaApp {
         };
         let asked = Some(self.pushed.count());
         let from = Arc::downgrade(&conn);
-        cx.work(move || fetch_project(&conn, tree, asked).map(Box::new), move |read| Msg::Refreshed(from, read));
+        let watch = self.call_watch();
+        cx.work(
+            move || {
+                let _watch = watch;
+                fetch_project(&conn, tree, asked).map(Box::new)
+            },
+            move |read| Msg::Refreshed(from, read),
+        );
     }
 
     /// New Project… (`new`), or Rename Project… of the project shown.
@@ -2104,15 +2239,19 @@ impl ArmadaApp {
         let messenger = cx.messenger();
         let from = Arc::downgrade(&conn);
         let select_at = new.then_some(self.project_generation);
+        // (The dialog asks when the person says. Where the host has pushed its projects since
+        // it opened, the window keeps that news over the answer's, which could undo it.)
+        let asked = self.pushed.count();
         crate::project_dialog::ProjectDialog::open(
             conn,
             self.connection_name(),
             self.host_home(),
             ask,
             self.host_makes_projects(),
+            self.host_keeps_accents(),
             self.trees.clone(),
             Arc::new(move |tree_id, trees| {
-                messenger.send(Msg::ProjectMade(from.clone(), tree_id, trees, select_at));
+                messenger.send(Msg::ProjectMade(from.clone(), tree_id, asked, trees, select_at));
             }),
         );
     }
@@ -2176,18 +2315,37 @@ impl ArmadaApp {
         self.run_daemon_action(Request::TreeUp { tree_id: which.tree.clone(), tag: None, stagger_ms: Some(2_000) }, olo_kit::words::tr("Project started."), cx);
     }
 
-    /// The project's own commands, as the Project menu and the picker's menu end with them:
-    /// a project made from nothing, and the one shown renamed or given another folder (by a
-    /// daemon that knows projects: one from before can't).
+    /// The project's own commands, at the head of the Project menu: a project made from
+    /// nothing, and the one shown renamed, given an accent colour or another folder (by a
+    /// daemon that knows projects: one from before can't; nor can one older than accent
+    /// colours give it a colour).
     fn project_actions(&self) -> Menu {
         let shown = self.conn.is_some() && self.shown_project().is_some();
-        let changes = shown && self.host_makes_projects();
+        let changes = self.project_changes();
         let mut menu = Menu::new("Project")
             .item("New Project…", "project.new")
             .shortcut(olo_kit_base::keys::Shortcut { key: olo_kit::keys::evdev("n"), shift: false, command: true, alt: true })
             .enabled(self.conn.is_some())
             .item("Rename Project…", "project.rename")
             .enabled(changes);
+        // Accent Colour ▸ its colours, the present one checked (none for a name this app
+        // doesn't know). Dimmed with Rename Project…; on a host that makes projects but keeps
+        // no colour, dimmed alone, saying why.
+        let colours = self.project_recolours();
+        let now = self.shown_project().map(|p| p.accent.as_deref());
+        let mut accent = Menu::new("Accent Colour").item("None", "project.accent.none").checked(now == Some(None)).enabled(colours).separator();
+        for hue in [olo_theme::Hue::Teal, olo_theme::Hue::Purple, olo_theme::Hue::Pink] {
+            let name = hue.name().to_lowercase();
+            accent = accent
+                .item(hue.name(), format!("project.accent.{name}"))
+                .checked(now.flatten() == Some(name.as_str()))
+                .enabled(colours)
+                .swatch(style::c(theme::palette().hue(hue)));
+        }
+        menu = menu.submenu(accent);
+        if changes && !colours {
+            menu = menu.detail(projects::update_first());
+        }
         // (Why not, where the host's daemon is from before projects: said once, at the
         // second, as a menu says it.)
         menu = menu.item("Project Folder…", "project.folder").enabled(changes);
@@ -2195,6 +2353,27 @@ impl ArmadaApp {
             menu = menu.detail(projects::update_first());
         }
         menu
+    }
+
+    /// The strip of the shown project's accent colour, where the window shows one: a
+    /// project with a colour this app knows, on a host it is connected to, outside the Helm,
+    /// and only where 6 pt of ground lie under the strip. With the sidebar shown, that is
+    /// where the sidebar's head row is full height and its location field 10 pt under the
+    /// bar; under that the field's chip shows the colour. Folded, it is from
+    /// `TIGHT_WINDOW_H`, where the picker's row and the page's head start 12 pt under the
+    /// bar. A window under that has 4 pt over its head and no strip.
+    fn accent_strip(&self, tight_v: bool, sidebar: bool, cx: &Cx<Self>) -> Option<Element> {
+        if tight_v || (sidebar && self.sidebar_header(cx) < shell::HEADER) || self.helm.active || self.conn.is_none() || self.is_disconnected() {
+            return None;
+        }
+        Some(accent::strip(accent::hue(self.shown_project()?.accent.as_deref())?))
+    }
+
+    /// The height of the sidebar's head row, which holds the location field: shorter in a
+    /// short window.
+    fn sidebar_header(&self, cx: &Cx<Self>) -> f32 {
+        let available = f32::from(cx.viewport_size().height) - olo_kit::menu::BAR_HEIGHT - if self.standalone_csd { CSD_BAR_HEIGHT } else { 0. };
+        shell::header_height(available)
     }
 
     /// The project shown, where there is one.
@@ -2231,16 +2410,115 @@ impl ArmadaApp {
             .or_else(|| self.agents.iter().filter(top).find(|a| self.agents.iter().any(|c| c.tree_id == a.tree_id && c.parent_handle.as_deref() == Some(a.handle.as_str()))))
     }
 
-    /// An old list can omit the current project or one with a folder still open.
-    /// Confirm those removals before switching projects or stopping an upload.
-    fn project_list_reply(&mut self, trees: Vec<TreeSummary>, cx: &mut Cx<Self>) {
-        if self.shown_project().is_some_and(|current| !projects::is_shown(&trees, &current.tree_id, self.host_makes_projects()))
-            || self.managers_missing_from(&trees).next().is_some()
-        {
+    /// An old list can omit the project chosen or one with a folder still open.
+    /// Confirm those removals before switching projects or stopping an upload. The project
+    /// chosen is read with the host even where the window's list lacks it too
+    /// ([`Self::read_for_chosen`]). Returns true when the host is read again for them, or
+    /// still being read, which also reads the project shown.
+    fn project_list_reply(&mut self, trees: Vec<TreeSummary>, cx: &mut Cx<Self>) -> bool {
+        if self.lacks_chosen(&trees) {
+            self.read_for_chosen(cx);
+            true
+        } else if self.managers_missing_from(&trees).next().is_some() {
             self.refresh_live(cx);
+            true
         } else {
             self.trees_told(trees, cx);
+            false
         }
+    }
+
+    /// The host's projects in its answer to a request the window asked when it had applied
+    /// `asked` pushes: taken as [`Self::project_list_reply`] takes a list, unless the host
+    /// has pushed its projects since. The window then keeps that news: it can't tell which
+    /// is newer, and applying an answer older than the news put back a colour or a name
+    /// changed after it. The project chosen, where the window's list lacks it (one just made
+    /// whose news is still to come), is read with the host ([`Self::read_for_chosen`]).
+    /// Returns true when the host is read again, or still being read, which also reads the
+    /// project shown.
+    fn project_reply(&mut self, trees: Vec<TreeSummary>, asked: u64, cx: &mut Cx<Self>) -> bool {
+        if !self.pushed.trees_since(asked) {
+            self.project_list_reply(trees, cx)
+        } else if self.lacks_chosen(&self.trees) {
+            self.read_for_chosen(cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Asks host `host`, on `conn`, to set project `tree_id`'s accent colour to `colour`, and
+    /// keeps the request with the host's connection until the host answers. `name` is the
+    /// project's name, for a refusal. The window draws nothing ahead of the host: the strip
+    /// and chips follow its answer and its news. The answer's projects reach the window only
+    /// when `conn` is the window's own.
+    fn recolour(&mut self, conn: Arc<ArmadaConn>, host: String, tree_id: String, name: String, colour: &'static str, cx: &mut Cx<Self>) {
+        let link = conn.calls().clone();
+        let Some(asking) = self.connections.recolouring(&host, &link) else { return };
+        asking.insert(tree_id.clone(), Recolouring { asked: colour, next: None });
+        let asked = Recolour { host, link, tree_id: tree_id.clone(), name, asked: self.pushed.count(), _watch: self.call_watch() };
+        let messenger = cx.messenger();
+        let from = Arc::downgrade(&conn);
+        let from_conn = from.clone();
+        cx.work(
+            move || match conn.call_reply(Request::ProjectEdit { tree_id, name: None, root_cwd: None, make_folder: false, accent: Some(colour.to_owned()) }) {
+                Ok(reply) if reply.ok => match reply.data {
+                    Some(ResponseData::Project { trees, .. }) => Ok(trees),
+                    _ => Err(olo_kit::words::tr("The host answered something else than the project.").to_owned()),
+                },
+                Ok(reply) => Err(reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into())),
+                Err(trouble) => {
+                    messenger.send(Msg::CallTrouble(from_conn, trouble.clone()));
+                    Err(trouble)
+                }
+            },
+            move |recoloured| Msg::ProjectRecoloured(from, asked, recoloured),
+        );
+    }
+
+    /// Takes the host's answer to an accent colour asked on `from`. The answer counts only
+    /// while the host is still live on the connection it was asked on. An answer from a
+    /// connection that has gone since changes nothing on the next one, and its refusal is not
+    /// said. A colour chosen while this one was asked is asked next, wherever the window is,
+    /// unless the answer shows the host already has it. The window's list plays no part,
+    /// since it can be older than the answer or another host's. The answer's projects reach
+    /// the window only on the visit that asked.
+    fn recoloured(&mut self, from: &std::sync::Weak<ArmadaConn>, asked: Recolour, recoloured: Result<Vec<TreeSummary>, String>, cx: &mut Cx<Self>) {
+        let Some(asking) = self.connections.recolouring(&asked.host, &asked.link) else { return };
+        let next = asking.remove(&asked.tree_id).and_then(|r| r.next);
+        let unconfirmed = |colour: &str| match &recoloured {
+            Ok(trees) => !trees.iter().any(|t| t.tree_id == asked.tree_id && t.accent.as_deref().unwrap_or(olo_armada_proto::project::NO_ACCENT) == colour),
+            Err(_) => true,
+        };
+        let next = next.filter(|(colour, _)| unconfirmed(colour));
+        let shows = !self.helm.active && !self.leaving_host() && self.connected_host_id.as_deref() == Some(asked.host.as_str()) && self.active_tree.as_deref() == Some(asked.tree_id.as_str());
+        match recoloured {
+            Ok(trees) if self.still_connected_by(from) => {
+                self.project_reply(trees, asked.asked, cx);
+            }
+            Ok(_) => {}
+            Err(e) if shows => self.say(olo_kit::tr!("The project’s accent colour wasn’t changed: {}", e), true, cx),
+            // (The project is named once the window shows another project, the Helm, no
+            // project or another host, where a plain refusal would read as that one's.)
+            Err(e) => self.say(olo_kit::tr!("The accent colour of “{}” wasn’t changed: {}", asked.name, e), true, cx),
+        }
+        if let Some((colour, name)) = next {
+            // (Asked on the window's visit when that host is in front on the same connection,
+            // so the answer reaches the window; otherwise on the host's own connection, in the
+            // background.)
+            let front = self.conn.clone().filter(|c| self.connected_host_id.as_deref() == Some(asked.host.as_str()) && Arc::ptr_eq(c.calls(), &asked.link));
+            if let Some(conn) = front.or_else(|| self.connections.route(&asked.host)) {
+                self.recolour(conn, asked.host, asked.tree_id, name, colour, cx);
+            }
+        }
+    }
+
+    /// Puts away the window's open menus as the project it shows changes (another, the Helm
+    /// or none, by a visit, a push or an agent): they speak of the one they opened over, and
+    /// their commands acted on the next. Called where it changes, so a menu opened after the
+    /// change stays.
+    pub(crate) fn menus_go_with_the_project(cx: &mut Cx<Self>) {
+        olo_kit::menu::put_away(cx);
     }
 
     fn managers_missing_from<'a>(&'a self, trees: &'a [TreeSummary]) -> impl Iterator<Item = u64> + 'a {
@@ -2286,6 +2564,25 @@ impl ArmadaApp {
     /// can't rename one or give it another folder).
     fn host_makes_projects(&self) -> bool {
         self.status.as_ref().is_some_and(|s| s.projects)
+    }
+
+    /// Whether the host's daemon keeps a project's accent colour (one from before answers a
+    /// colour as if it had kept it, so it is never asked).
+    fn host_keeps_accents(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.project_accents)
+    }
+
+    /// Whether the project shown can be renamed or given another folder now, by its menu's
+    /// commands or an agent's: outside the Helm (which hides the project and keeps its
+    /// connection), connected, a project shown, on a host whose daemon makes projects.
+    fn project_changes(&self) -> bool {
+        !self.helm.active && self.conn.is_some() && self.shown_project().is_some() && self.host_makes_projects()
+    }
+
+    /// Whether the project shown can be given an accent colour now: as it can be renamed, on
+    /// a host whose daemon keeps the colour.
+    fn project_recolours(&self) -> bool {
+        self.project_changes() && self.host_keeps_accents()
     }
 
     /// The host's projects as the window shows them ([`projects::shown`], by its daemon).
@@ -3410,8 +3707,8 @@ impl ArmadaApp {
 
         let dismissing = self.selected_board_entries.len();
         let board_action_label = crate::board::dismiss_label(dismissing);
-        // (The project's own commands first, as the picker's menu ends with them; New
-        // Project… on ⌥⌘N, ⌘N being New File Manager's on this desktop.)
+        // (The project's own commands first; New Project… on ⌥⌘N, ⌘N being New File
+        // Manager's on this desktop.)
         let project = self.project_actions().separator();
         let new_row = project.items.len();
         let mut tree_menu = project
@@ -3570,8 +3867,7 @@ impl ArmadaApp {
 
         self.sidebar_search.update(cx, |s, cx| s.set_facets(facets.clone(), cx));
         let (edge, gap) = Self::sidebar_spacing(tight_v, height);
-        let available = f32::from(cx.viewport_size().height) - olo_kit::menu::BAR_HEIGHT - if self.standalone_csd { CSD_BAR_HEIGHT } else { 0. };
-        let header = shell::header_height(available);
+        let header = self.sidebar_header(cx);
         // The column runs from edge to edge, as its pages' rows and its agents' do. What
         // stands in from the edges (the head row, the host's notices, the foot) is padded
         // on its own.
@@ -5038,8 +5334,15 @@ impl View for ArmadaApp {
             "project.switch" => self.open_location(cx),
             "project.new" if self.helm.active => self.helm_message(helm::Message::NewProject, cx),
             "project.new" => self.message(Msg::OpenNewProject, cx),
+            // (Refused where the menu dims them: in the Helm they acted on the project it hides.)
+            "project.rename" | "project.folder" if !self.project_changes() => return false,
+            "project.accent.none" | "project.accent.teal" | "project.accent.purple" | "project.accent.pink" if !self.project_recolours() => return false,
             "project.rename" => self.message(Msg::OpenRenameProject, cx),
             "project.folder" => self.message(Msg::ChooseProjectFolder, cx),
+            "project.accent.none" => self.message(Msg::SetProjectAccent(olo_armada_proto::project::NO_ACCENT), cx),
+            "project.accent.teal" => self.message(Msg::SetProjectAccent("teal"), cx),
+            "project.accent.purple" => self.message(Msg::SetProjectAccent("purple"), cx),
+            "project.accent.pink" => self.message(Msg::SetProjectAccent("pink"), cx),
             "terminal.new" => self.message(Msg::NewTerminal(None), cx),
             "files.new" => self.message(Msg::NewFileManager, cx),
             "files.upload" => self.choose_home_upload(cx),
@@ -5406,6 +5709,9 @@ impl View for ArmadaApp {
         // says with no host has the window's inset under it.)
         let side_foot = if tight_v && (self.conn.is_none() || self.is_disconnected()) { m::WINDOW_INSET - 4. } else { 0. };
         self.sidebar_search_drawn = false;
+        // (The project's accent strip, over the top of the body: under the settings notice's
+        // row and the Update bar's where they have rows, which are the app's.)
+        let strip = self.accent_strip(tight_v, sidebar, cx);
         let main_row: Element = match panes {
             Panes::Both(sw) => {
                 let sidebar = div().w(px(sw)).flex_shrink_0().h_full().child(self.build_sidebar(
@@ -5417,9 +5723,10 @@ impl View for ArmadaApp {
                     &tool_menus,
                 ));
                 let divider = side_divider_within(&self.side_pane, sw, "Agents Sidebar", cx.msg(Msg::PaneMoved));
-                div().relative().flex_1().min_h_0().w_full().flex().flex_row().child(sidebar).child(right_workspace).child(divider).into_element()
+                div().relative().flex_1().min_h_0().w_full().flex().flex_row().child(sidebar).child(right_workspace).child(divider).children(strip).into_element()
             }
             Panes::Pane => div()
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .w_full()
@@ -5431,8 +5738,9 @@ impl View for ArmadaApp {
                     side_foot,
                     &tool_menus,
                 ))
+                .children(strip)
                 .into_element(),
-            Panes::Rest => div().flex_1().min_h_0().w_full().flex().flex_row().child(right_workspace).into_element(),
+            Panes::Rest => div().relative().flex_1().min_h_0().w_full().flex().flex_row().child(right_workspace).children(strip).into_element(),
         };
 
         // Full-width compact BeOS status strip (22pt); omitted on ultra-short horizontal thirds (<270pt)
@@ -5560,7 +5868,14 @@ impl ArmadaApp {
         self.activity.asking = false;
         self.activity.again = false;
         self.people = people::People::default();
+        // (Another host: the menus open were of the last host's projects. The Helm's menus
+        // cover every host, so they stay.)
+        if !self.helm.active && self.connected_host_id.as_ref() != Some(&payload.host_id) {
+            Self::menus_go_with_the_project(cx);
+        }
         self.connected_host_id = Some(payload.host_id);
+        // (The new visit's listing says which project is chosen.)
+        self.reading_for = None;
         // (An address of the host's own opens here where the host is this
         // computer, and nowhere else: `terminal_view::links`.)
         let here = payload.host.is_local();
@@ -6304,6 +6619,7 @@ impl ArmadaApp {
             }
             Msg::ProjectFolderChosen(from, tree_id, folder) => {
                 let Some(conn) = self.conn.clone().filter(|_| self.still_connected_by(&from)) else { return };
+                let asked = self.pushed.count();
                 let messenger = cx.messenger();
                 let from_conn = Arc::downgrade(&conn);
                 let tree = tree_id.clone();
@@ -6319,12 +6635,15 @@ impl ArmadaApp {
                             Err(trouble)
                         }
                     },
-                    move |moved| Msg::ProjectMoved(from, tree_id, moved),
+                    move |moved| Msg::ProjectMoved(from, tree_id, asked, moved),
                 );
             }
             Msg::ProjectMade(from, ..) | Msg::ProjectMoved(from, ..) if !self.still_connected_by(&from) => {}
-            Msg::ProjectMade(_, tree_id, trees, select_at) => {
+            Msg::ProjectMade(_, tree_id, asked, trees, select_at) => {
                 let shown_before = self.active_tree.clone();
+                // (Said from the answer: the window's list may be the host's news, newer, which
+                // tells of this project once its own news comes.)
+                let said = projects::shown(&trees, self.host_makes_projects()).find(|t| t.tree_id == tree_id).map(|t| (projects::name(t).to_owned(), t.root_cwd.clone()));
                 // (Made while the window asks: listed, and the window stays in its project
                 // with its question. An answer that arrives moves nothing while it asks.)
                 if select_at == Some(self.project_generation) && !self.question_open() {
@@ -6338,27 +6657,50 @@ impl ArmadaApp {
                     }
                 }
                 let chosen = self.active_tree.clone();
-                self.project_list_reply(trees, cx);
-                // (Read again here only where the projects told didn't change it, and read it.)
+                let read_again = self.project_reply(trees, asked, cx);
+                // (The project is read here only when the projects told left it the one shown
+                // and didn't read it, and when the host isn't being read again, which reads the
+                // project shown too.)
                 if self.active_tree == chosen && chosen != shown_before {
                     self.persist_profile();
-                    self.refresh_project(cx);
+                    if !read_again {
+                        self.refresh_project(cx);
+                    }
                 }
-                let said = self.shown_projects().find(|t| t.tree_id == tree_id).map(|t| (projects::name(t).to_owned(), t.root_cwd.clone()));
                 let (name, folder) = said.unwrap_or((tree_id.clone(), String::new()));
                 let text = if select_at.is_some() { olo_kit::tr!("Made the project “{}”, in {}. Its id, for oa: {}", name, folder, tree_id) } else { olo_kit::tr!("Renamed the project “{}”.", name) };
                 self.say(text, false, cx);
             }
-            Msg::ProjectMoved(_, tree_id, Ok(trees)) => {
-                self.project_list_reply(trees, cx);
-                let said = self.shown_projects()
+            Msg::ProjectMoved(_, tree_id, asked, Ok(trees)) => {
+                // (Said from the answer, as a made project is.)
+                let said = projects::shown(&trees, self.host_makes_projects())
                     .find(|t| t.tree_id == tree_id)
                     .map(|project| olo_kit::tr!("“{}”’s folder is now {}. Agents already running stay where they are.", projects::name(project), projects::shown_path(&project.root_cwd, self.host_home_ref())));
+                self.project_reply(trees, asked, cx);
                 if let Some(text) = said {
                     self.say(text, false, cx);
                 }
             }
-            Msg::ProjectMoved(_, _, Err(e)) => self.say(olo_kit::tr!("The project’s folder wasn’t changed: {}", e), true, cx),
+            Msg::ProjectMoved(_, _, _, Err(e)) => self.say(olo_kit::tr!("The project’s folder wasn’t changed: {}", e), true, cx),
+            Msg::SetProjectAccent(colour) => {
+                if !self.project_recolours() {
+                    return;
+                }
+                let Some(project) = self.shown_project() else { return };
+                let (tree, name) = (project.tree_id.clone(), projects::name(project).to_owned());
+                let kept = project.accent.as_deref().unwrap_or(olo_armada_proto::project::NO_ACCENT) == colour;
+                let (Some(host), Some(conn)) = (self.connected_host_id.clone(), self.conn.clone()) else { return };
+                let Some(asking) = self.connections.recolouring(&host, conn.calls()) else { return };
+                // (A colour chosen while another is asked waits for that answer, replacing any
+                // colour already waiting. Choosing the colour being asked again leaves nothing
+                // waiting. With nothing asked, choosing the host's own colour asks nothing.)
+                match asking.get_mut(&tree) {
+                    Some(r) => r.next = (colour != r.asked).then_some((colour, name)),
+                    None if !kept => self.recolour(conn, host, tree, name, colour, cx),
+                    None => {}
+                }
+            }
+            Msg::ProjectRecoloured(from, asked, recoloured) => self.recoloured(&from, asked, recoloured, cx),
             Msg::ChooseTerminalFolder => {
                 let Some(conn) = self.conn.clone() else {
                     self.say(olo_kit::words::tr("Connect to a host before opening a terminal.").into(), true, cx);
@@ -6788,19 +7130,29 @@ impl ArmadaApp {
             Msg::NetworkChanged(online) => self.network_changed(online, cx),
             // (Of the connection now: a reply slower than a switch to another host put that
             // one's trees in this one's picker. Its ask was let go as the app connected.)
-            Msg::StatusLoaded(from, _) if !self.still_connected_by(&from) => {}
-            Msg::StatusLoaded(_, loaded) => {
+            Msg::StatusLoaded(from, ..) if !self.still_connected_by(&from) => {}
+            Msg::StatusLoaded(_, asked, loaded) => {
                 self.status_asking = false;
                 if let Some((status, trees)) = loaded.map(|b| *b) {
                     self.call_trouble = None;
                     let capable = self.account_capable();
                     self.status = Some(status);
+                    // (The status line shows the new live count whether or not its list is taken.)
+                    cx.invalidate();
                     if self.account_capable() != capable { self.list_accounts(cx); }
-                    self.project_list_reply(trees, cx);
+                    self.project_reply(trees, asked, cx);
                 }
                 if std::mem::take(&mut self.status_ask_again) {
                     self.ask_status(cx);
                 }
+            }
+            // (Only its own read ends the wait for the project chosen. Any other read, an
+            // earlier one too, leaves it waiting.)
+            Msg::ReadFor(from, read, res) => {
+                if self.reading_for.as_ref().is_some_and(|(_, r)| *r == read) {
+                    self.reading_for = None;
+                }
+                self.message(Msg::Refreshed(from, res), cx);
             }
             Msg::Refreshed(from, _) if !self.still_connected_by(&from) => {}
             // (Of a project no longer shown, another chosen since it was asked: applied, it
@@ -6828,7 +7180,15 @@ impl ArmadaApp {
             Msg::ReadProjectAgain => {
                 self.project_unread = None;
                 self.reading_project = self.active_tree.is_some();
-                self.refresh_project(cx);
+                // (A project chosen that the window's list lacks is read with the host, whose
+                // projects then list it; the project alone would leave it out of the picker.
+                // While that read is under way, Try Again starts no other, even where a later
+                // list has the project.)
+                if self.lacks_chosen(&self.trees) || self.reading_chosen() {
+                    self.read_for_chosen(cx);
+                } else {
+                    self.refresh_project(cx);
+                }
                 cx.invalidate();
             }
             Msg::ActionDone(visit, project, res) => {
@@ -7097,7 +7457,11 @@ impl ArmadaApp {
                 ServerPush::PtyExited { .. } => {}
                 // (A project made, renamed, given another folder or a lead, or taken away:
                 // by whoever did it, on any computer.)
-                ServerPush::TreesUpdated(trees) => self.trees_told(trees, cx),
+                ServerPush::TreesUpdated(trees) => {
+                    // (The host's news decides, even for a project chosen that the list lacks.)
+                    self.reading_for = None;
+                    self.trees_told(trees, cx);
+                }
                 ServerPush::PtyCopied { tree_id, handle, pty_id, id, bytes, too_long, typist } => self.copy_offered(tree_id, handle, pty_id, id, bytes, too_long, typist, cx),
                 // (A file sent or removed: its item, as it stands.)
                 ServerPush::DeliveriesUpdated { tree_id, .. } => self.activity_poke(&tree_id, cx),
@@ -14770,6 +15134,7 @@ mod tree_rows {
 /// The window's projects (ARMADA-HOST-12): every agent and terminal is in one, made first.
 #[cfg(test)]
 mod projects_shown {
+    mod accent_colour;
     use super::*;
     use crate::projects::test_host::{WAIT, ask, comes_to_show, drained, project, serve, shows, status};
     use olo_kit::WindowHandle;
@@ -14801,9 +15166,14 @@ mod projects_shown {
     /// [`host`], its projects holding `agents`, and from then on what it is asked to start,
     /// at work, as a daemon lists the terminal it started.
     fn host_of(sock: &std::path::Path, trees: Arc<Mutex<Vec<TreeSummary>>>, agents: Vec<AgentView>, projects: bool, profile: Option<String>) -> std::sync::mpsc::Receiver<Request> {
+        serve(sock, host_answers(trees, agents, projects, profile))
+    }
+
+    /// What [`host_of`]'s host answers.
+    fn host_answers(trees: Arc<Mutex<Vec<TreeSummary>>>, agents: Vec<AgentView>, projects: bool, profile: Option<String>) -> impl Fn(&Request) -> crate::projects::test_host::Answer + Send + Sync + 'static {
         let kept = Arc::new(Mutex::new(UserProfile { handle: "zoe".into(), active_tree: profile, ..Default::default() }));
         let agents = Arc::new(Mutex::new(agents));
-        serve(sock, move |request| {
+        move |request: &Request| {
             let listed = trees.lock().unwrap().clone();
             Ok(match request {
                 Request::ProfileGet { .. } => ResponseData::Profile(kept.lock().unwrap().clone()),
@@ -14824,7 +15194,7 @@ mod projects_shown {
                 }
                 _ => ResponseData::Ok,
             })
-        })
+        }
     }
 
     fn window_on(hosts: Vec<HostEntry>, saved: Option<SavedWindowState>) -> WindowHandle<ArmadaApp> {
@@ -15329,7 +15699,7 @@ mod projects_shown {
             ask(window, move |app, cx| {
                 let from = Arc::downgrade(app.conn.as_ref().unwrap());
                 let generation = app.project_generation;
-                app.message(Msg::ProjectMade(from, "jade".into(), made, Some(generation)), cx);
+                app.message(Msg::ProjectMade(from, "jade".into(), app.pushed.count(), made, Some(generation)), cx);
                 (app.active_tree.clone(), app.question_open(), app.trees.iter().any(|t| t.tree_id == "jade"))
             })
         };
@@ -15671,7 +16041,7 @@ mod projects_shown {
             let mut made = app.trees.clone();
             made.push(project("jade", "Jade", 0));
             let generation = app.project_generation;
-            app.message(Msg::ProjectMade(from, "jade".into(), made, Some(generation)), cx);
+            app.message(Msg::ProjectMade(from, "jade".into(), app.pushed.count(), made, Some(generation)), cx);
             let listed = ["term-9", "oa-lead"].iter().all(|h| app.agents.iter().any(|a| a.handle == *h)) && app.trees.iter().any(|t| t.tree_id == "jade");
             (app.selected_agent.clone(), app.active_tree.clone(), app.asking.as_ref().is_some_and(|a| a.alert.is_some()), listed)
         });
@@ -16195,7 +16565,7 @@ mod projects_shown {
             app.message(Msg::SelectTree(0), cx);
             // An old status reply can also omit a project whose manager is out of sight.
             let from = Arc::downgrade(app.conn.as_ref().unwrap());
-            app.message(Msg::StatusLoaded(from, Some(Box::new((status(true), vec![project("amber", "Amber", 1)])))), cx);
+            app.message(Msg::StatusLoaded(from, app.pushed.count(), Some(Box::new((status(true), vec![project("amber", "Amber", 1)])))), cx);
             serde_json::from_str::<SavedWindowState>(&app.save_state(cx).unwrap()).unwrap()
         });
         assert_eq!(saved.file_managers.len(), 1, "a stale reply closed Blue’s manager");
@@ -16228,13 +16598,33 @@ mod projects_shown {
         let old = vec![project("amber", "Amber", 1)];
         let mut made = amber_and_blue();
         made.push(project("jade", "Jade", 0));
-        let replies = [
-            ("terminal", Msg::TerminalOpened(from.clone(), Ok(Box::new(terminal)))),
-            ("lead", Msg::LeadLaunched(from.clone(), Box::new(lead))),
-            ("new project", Msg::ProjectMade(from.clone(), "jade".into(), made.clone(), Some(opened))),
-            ("rename", Msg::ProjectMade(from.clone(), "amber".into(), old.clone(), None)),
-            ("move", Msg::ProjectMoved(from.clone(), "amber".into(), Ok(old.clone()))),
-            ("status", Msg::StatusLoaded(from.clone(), Some(Box::new((status(true), old))))),
+        // (Each answer asked as the window stands, so its projects are taken, not the news since.)
+        type Reply = Box<dyn FnOnce(u64) -> Msg + Send>;
+        let replies: [(&str, Reply); 6] = [
+            ("terminal", Box::new({
+                let from = from.clone();
+                move |_| Msg::TerminalOpened(from, Ok(Box::new(terminal)))
+            })),
+            ("lead", Box::new({
+                let from = from.clone();
+                move |_| Msg::LeadLaunched(from, Box::new(lead))
+            })),
+            ("new project", Box::new({
+                let (from, made) = (from.clone(), made.clone());
+                move |asked| Msg::ProjectMade(from, "jade".into(), asked, made, Some(opened))
+            })),
+            ("rename", Box::new({
+                let (from, old) = (from.clone(), old.clone());
+                move |asked| Msg::ProjectMade(from, "amber".into(), asked, old, None)
+            })),
+            ("move", Box::new({
+                let (from, old) = (from.clone(), old.clone());
+                move |asked| Msg::ProjectMoved(from, "amber".into(), asked, Ok(old))
+            })),
+            ("status", Box::new({
+                let from = from.clone();
+                move |asked| Msg::StatusLoaded(from, asked, Some(Box::new((status(true), old))))
+            })),
         ];
         let mut moved = Vec::new();
         for (name, reply) in replies {
@@ -16243,7 +16633,7 @@ mod projects_shown {
             let kept = ask(&window, move |app, cx| {
                 app.command("files.new", cx);
                 let front = app.shown_file_manager().unwrap().id;
-                app.message(reply, cx);
+                app.message(reply(app.pushed.count()), cx);
                 app.active_tree.as_deref() == Some("blue") && app.shown_file_manager().is_some_and(|fm| fm.id == front) && app.selected_agent.as_deref() == Some("kim")
             });
             if !kept {
@@ -16256,7 +16646,7 @@ mod projects_shown {
             wait_for_row(&window, "ana");
         }
         let after_return = ask(&window, move |app, cx| {
-            app.message(Msg::ProjectMade(from, "jade".into(), made, Some(opened)), cx);
+            app.message(Msg::ProjectMade(from, "jade".into(), app.pushed.count(), made, Some(opened)), cx);
             app.active_tree.clone()
         });
         window.close();
@@ -16291,6 +16681,94 @@ mod projects_shown {
             window.close();
         }
         assert!(missed.is_empty(), "the first launches went unseen: {missed:?}");
+    }
+
+    /// A new project missing from the window's list, because news of another project came
+    /// after New Project was asked, stays chosen and is read once. The read of the host that
+    /// the list asks for covers it. While that read is under way, nothing else changes the
+    /// choice or reads the project again: not the daemon's status read before the project
+    /// was made, whether asked after that news or before it, not an earlier read failing,
+    /// and not Try Again, even once a later status lists the project. (Faults it would
+    /// catch: the late status's list taken, so Amber is chosen and saved; the project read
+    /// twice, its agents, board, jobs, vault and pins asked for twice and two listings of it
+    /// applied, because of the status asked before the news, the wait for the read ended by
+    /// another read's failure, or Try Again reading the project alone.)
+    #[test]
+    fn a_project_made_before_its_news_is_read_once() {
+        use crate::projects::test_host::calls_of;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("made-once-test");
+        let sock = dir.join("d.sock");
+        let trees = Arc::new(Mutex::new(amber_and_blue()));
+        let asked = host(&sock, trees.clone(), true, None);
+        let window = window_on(vec![local_host("box", &sock)], None);
+        assert!(comes_to(&window, "box", Some("amber")));
+        // New Project is asked, then news comes that Blue was renamed. The host has made Jade,
+        // and its news hasn't come yet.
+        let (from, opened, at) = ask(&window, |app, _| (Arc::downgrade(app.conn.as_ref().unwrap()), app.project_generation, app.pushed.count()));
+        ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::TreesUpdated(vec![project("amber", "Amber", 1), project("blue", "Blue Two", 1)]))), cx));
+        let mut made = amber_and_blue();
+        made.push(project("jade", "Jade", 0));
+        *trees.lock().unwrap() = made.clone();
+        asked.try_iter().for_each(drop);
+        // In the turn Jade is made, an earlier read fails, two statuses read before Jade was
+        // made arrive (one asked after the news, one before it), then one that lists Jade,
+        // and Try Again is chosen.
+        let chosen = calls_of(&window, move |app, cx| {
+            app.message(Msg::ProjectMade(from.clone(), "jade".into(), at, made, Some(opened)), cx);
+            app.message(Msg::Refreshed(from.clone(), Err("the store is busy".into())), cx);
+            let before = vec![project("amber", "Amber", 1), project("blue", "Blue Two", 1)];
+            let late = |asked: u64| Msg::StatusLoaded(from.clone(), asked, Some(Box::new((status(true), before.clone()))));
+            app.message(late(app.pushed.count()), cx);
+            app.message(late(at), cx);
+            // A status asked now, whose list has Jade, comes before Jade's news.
+            let listed = vec![project("amber", "Amber", 1), project("blue", "Blue Two", 1), project("jade", "Jade", 0)];
+            app.message(Msg::StatusLoaded(from.clone(), app.pushed.count(), Some(Box::new((status(true), listed)))), cx);
+            app.message(Msg::ReadProjectAgain, cx);
+            app.active_tree.clone()
+        });
+        assert_eq!(chosen.as_deref(), Some("jade"), "a late status took the window off Jade");
+        let read = asked.try_iter().filter(|r| matches!(r, Request::AgentList { tree_id: Some(tree), .. } if tree == "jade")).count();
+        assert_eq!(read, 1, "Jade's agents were asked for {read} times");
+        assert!(comes_to(&window, "box", Some("jade")), "Jade isn't shown");
+        window.close();
+    }
+
+    /// A new project the window's list lacks, whose read with the host fails, says so, and
+    /// Try Again reads it with the host, with no news of it, so the location field names
+    /// it and nothing is said of a read under way or failed. (Faults it would catch: Try
+    /// Again doing nothing, the window still waiting for the read that failed; Try Again
+    /// reading the project alone, which leaves it out of the picker.)
+    #[test]
+    fn a_project_made_whose_read_fails_is_read_again_with_its_host() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("made-retry-test");
+        let sock = dir.join("d.sock");
+        let trees = Arc::new(Mutex::new(amber_and_blue()));
+        // (The host refuses Jade's agents once.)
+        let answers = host_answers(trees.clone(), Vec::new(), true, None);
+        let refused = AtomicBool::new(false);
+        let _asked = serve(&sock, move |request| match request {
+            Request::AgentList { tree_id: Some(tree), .. } if tree == "jade" && !refused.swap(true, Ordering::SeqCst) => Err(("busy".into(), "the store is busy".into())),
+            _ => answers(request),
+        });
+        let window = window_on(vec![local_host("box", &sock)], None);
+        assert!(comes_to(&window, "box", Some("amber")));
+        let host = ask(&window, |app, _| app.config.hosts[0].shown_label().to_string());
+        // New Project is asked, then news comes that Blue was renamed, and the host makes Jade.
+        let (from, opened, at) = ask(&window, |app, _| (Arc::downgrade(app.conn.as_ref().unwrap()), app.project_generation, app.pushed.count()));
+        ask(&window, |app, cx| app.message(Msg::Push(Box::new(ServerPush::TreesUpdated(vec![project("amber", "Amber", 1), project("blue", "Blue Two", 1)]))), cx));
+        let mut made = amber_and_blue();
+        made.push(project("jade", "Jade", 0));
+        *trees.lock().unwrap() = made.clone();
+        ask(&window, move |app, cx| app.message(Msg::ProjectMade(from, "jade".into(), at, made, Some(opened)), cx));
+        let failed = olo_kit::words::tr("Couldn’t Read Project");
+        assert!(comes_to_show(&window, failed), "Jade's failed read isn't said");
+        ask(&window, |app, cx| app.message(Msg::ReadProjectAgain, cx));
+        assert!(comes_to_show(&window, &olo_kit::tr!("{} on {}", "Jade", host)), "Jade isn't in the location field after Try Again");
+        assert!(!shows(&window, failed) && !shows(&window, olo_kit::words::tr("Reading Project…")), "Jade's read is still said to be under way or failed");
+        window.close();
     }
 }
 

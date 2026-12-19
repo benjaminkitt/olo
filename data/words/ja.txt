@@ -35664,3 +35664,24 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 「すべて保存」を選ぶと一度も保存されていないドキュメントはこのフォルダーに保存され、新規ドキュメントの保存パネルもこのフォルダーで開きます。
+
+Accent Colour
+アクセントカラー
+
+Accent colour:
+アクセントカラー:
+
+The project’s accent colour wasn’t changed: {}
+プロジェクトのアクセントカラーは変更されませんでした：{}
+
+The accent colour of “{}” wasn’t changed: {}
+「{}」のアクセントカラーは変更されませんでした：{}
+
+{} on {}, {}
+{}（{}）、{}
+
+{} changed the accent colour of the project “{}” to {}
+{} がプロジェクト「{}」のアクセントカラーを {} に変更しました
+
+{} removed the accent colour of the project “{}”
+{} がプロジェクト「{}」のアクセントカラーを解除しました

@@ -35986,3 +35986,24 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 जब आप “सभी सहेजें” चुनते हैं, तो कभी न सहेजे गए दस्तावेज़ इस फ़ोल्डर में जाते हैं, और नए दस्तावेज़ों के लिए सहेजें पैनल यहीं खुलता है।
+
+Accent Colour
+प्रमुख रंग
+
+Accent colour:
+प्रमुख रंग:
+
+The project’s accent colour wasn’t changed: {}
+प्रोजेक्ट का प्रमुख रंग नहीं बदला: {}
+
+The accent colour of “{}” wasn’t changed: {}
+“{}” का प्रमुख रंग नहीं बदला: {}
+
+{} on {}, {}
+{} ({}), {}
+
+{} changed the accent colour of the project “{}” to {}
+{} ने “{}” प्रोजेक्ट का प्रमुख रंग बदलकर {} किया
+
+{} removed the accent colour of the project “{}”
+{} ने “{}” प्रोजेक्ट का प्रमुख रंग हटा दिया

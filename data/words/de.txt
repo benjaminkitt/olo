@@ -35983,3 +35983,24 @@ Der Ordner „{0}“ wurde nicht gefunden. Solange er fehlt, werden neue Dokumen
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 „Alle sichern“ legt noch nie gesicherte Dokumente in diesem Ordner ab, und für neue Dokumente öffnet sich dort der Sichern-Dialog.
+
+Accent Colour
+Akzentfarbe
+
+Accent colour:
+Akzentfarbe:
+
+The project’s accent colour wasn’t changed: {}
+Die Akzentfarbe des Projekts wurde nicht geändert: {}
+
+The accent colour of “{}” wasn’t changed: {}
+Die Akzentfarbe von „{}“ wurde nicht geändert: {}
+
+{} on {}, {}
+{} auf {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{} hat die Akzentfarbe des Projekts „{}“ auf {} geändert
+
+{} removed the accent colour of the project “{}”
+{} hat die Akzentfarbe des Projekts „{}“ entfernt

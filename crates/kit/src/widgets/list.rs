@@ -706,6 +706,14 @@ impl Cell<'_> {
         self.texts.push(text);
     }
 
+    /// Its text in `font` and `color`, which agents read as `read`, where
+    /// that says what the cell shows beside it too: "Cedar Market, Teal"
+    /// for a project's name drawn after its accent colour's chip.
+    pub fn text_read_as(&mut self, g: &mut Painter, text: impl Into<SharedString>, read: impl Into<SharedString>, font: Font, color: Hsla) {
+        cell_text(g, self.bounds, self.align, text.into(), font, color);
+        self.texts.push(read.into());
+    }
+
     /// A file's name in `font` and `color`: too long, it is cut in its
     /// middle, so what tells two long names apart stays — the number a
     /// second one of the same name got, the extension ("MMMM…MM 2.txt",

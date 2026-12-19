@@ -35988,3 +35988,24 @@ A pasta “{0}” não foi encontrada. Os novos documentos vão para {1} até qu
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Quando você escolhe “Salvar tudo”, os documentos que nunca foram salvos vão para esta pasta, e o painel Salvar abre nela para novos documentos.
+
+Accent Colour
+Cor de destaque
+
+Accent colour:
+Cor de destaque:
+
+The project’s accent colour wasn’t changed: {}
+A cor de destaque do projeto não foi alterada: {}
+
+The accent colour of “{}” wasn’t changed: {}
+A cor de destaque de “{}” não foi alterada: {}
+
+{} on {}, {}
+{} em {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{} mudou a cor de destaque do projeto “{}” para {}
+
+{} removed the accent colour of the project “{}”
+{} removeu a cor de destaque do projeto “{}”

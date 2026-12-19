@@ -53,6 +53,9 @@ struct Live {
     recent: Vec<olo_armada_proto::helm_preview::Tile>,
     screens: screens_tab::Feed,
     pool: PoolPane,
+    /// The accent colours asked of the host on this connection that it hasn't answered yet,
+    /// by project. They stay while the window shows another host and go with the connection.
+    recolouring: HashMap<String, Recolouring>,
 }
 
 #[derive(Hash, PartialEq, Eq)]
@@ -161,6 +164,14 @@ impl Connections {
     pub(super) fn route(&self, id: &str) -> Option<Arc<ArmadaConn>> {
         let State::Live(live) = &self.hosts.get(id)?.state else { return None };
         Some(live.payload.conn.clone())
+    }
+
+    /// The accent colours asked of host `id` that it hasn't answered yet, by project, while
+    /// the host is live on the connection whose calls `link` counts. None once that
+    /// connection has gone, so a host connected again has none of the last connection's.
+    pub(super) fn recolouring(&mut self, id: &str, link: &Arc<transport::Calls>) -> Option<&mut HashMap<String, Recolouring>> {
+        let State::Live(live) = &mut self.hosts.get_mut(id)?.state else { return None };
+        Arc::ptr_eq(live.payload.conn.calls(), link).then_some(&mut live.recolouring)
     }
 
     #[cfg(test)]
@@ -594,7 +605,7 @@ impl ArmadaApp {
                     loading: HashMap::new(), terminals: HashMap::new(),
                     #[cfg(test)]
                     watch_counts: (0, 0),
-                    pictures: None, recent: Vec::new(), helm, screens, pool, payload: *payload, out, present: None, ready: None, ports: None, dirty: false, unread: false, projects: HashMap::new() });
+                    pictures: None, recent: Vec::new(), helm, screens, pool, payload: *payload, out, present: None, ready: None, ports: None, dirty: false, unread: false, projects: HashMap::new(), recolouring: HashMap::new() });
                 let listing = &live.payload.snapshot;
                 let others: Vec<_> = projects::shown(&listing.trees, live.payload.status.projects)
                     .filter(|tree| Some(&tree.tree_id) != listing.active_tree.as_ref())
@@ -800,6 +811,7 @@ impl ArmadaApp {
         self.place_said = None;
         self.people = Default::default();
         self.pushed = Default::default();
+        self.reading_for = None;
         self.forget_accounts(cx);
         self.ports = Default::default();
         self.typing_through_conn();

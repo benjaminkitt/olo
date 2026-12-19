@@ -311,14 +311,19 @@ impl Deck {
         cx.stop_propagation();
     }
 
-    fn column(&mut self, i: usize, card: Card, connections: &connections::Connections, metrics: Metrics, cx: &mut Cx<ArmadaApp>) -> Element {
+    /// Tile `i`, `card`'s; `chips`, its head keeps a chip's column (any tile has a colour).
+    fn column(&mut self, i: usize, card: Card, chips: bool, connections: &connections::Connections, metrics: Metrics, cx: &mut Cx<ArmadaApp>) -> Element {
         let grid = self.grid.unwrap();
         let key = card.key.clone();
         let focus = &self.focus[&key];
         let focused = focus.is_focused(cx);
         let lead = card.project.lead.as_ref();
         let handle = lead.map_or(tr("No lead"), |l| l.handle.as_str());
+        // (Agents read the project by its name and its accent colour's.)
+        let chip = crate::accent::chip(card.project.accent.as_deref());
         let label = format!("{} · {} · {} · {}", card.project.name, card.host, handle, card.status);
+        let read = chip.as_ref().map_or_else(|| label.clone(), |(_, colour)| format!("{} · {} · {} · {}", olo_kit::tr!("{}, {}", card.project.name, colour), card.host, handle, card.status));
+        let chip = chips.then(|| chip.map(|(fill, _)| fill));
         let mut value = olo_kit::tr!("Needs You ({})", card.requests);
         let tile = card.tile(connections);
         let frame = tile.as_ref().and_then(|t| {
@@ -405,7 +410,7 @@ impl Deck {
                 Some(State::Working | State::Starting | State::Draining) => StatusMark::Doing,
                 _ => StatusMark::Off,
             };
-            Heading { project: &card.project.name, host: &host, requests: card.requests as u32, handle: lead.map_or("", |l| l.handle.as_str()), fixed, status: &card.status, dot }.paint(g, b);
+            Heading { project: &card.project.name, host: &host, requests: card.requests as u32, handle: lead.map_or("", |l| l.handle.as_str()), fixed, status: &card.status, dot, chip }.paint(g, b);
         })
         .h_full()
         .flex_1()
@@ -455,7 +460,7 @@ impl Deck {
             .track_focus(focus)
             .on_focus_changed(cx.listener(|_: &mut ArmadaApp, _: &bool, cx| cx.invalidate()))
             .tab_stop()
-            .agent("Button", label.clone())
+            .agent("Button", read)
             .agent_value(value)
             .agent_clickable(true)
             .agent_selected(Some(focused))
@@ -477,8 +482,14 @@ impl Deck {
         olo_kit::tip::on(target.into_element(), format!("lead-tip-{i}"), label)
     }
 
-    pub(super) fn body(&mut self, strip: Strip, connections: &connections::Connections, metrics: Metrics, width: f32, cx: &mut Cx<ArmadaApp>) -> Element {
+    /// The tiles, `width` wide, under their head row. While any of them has an accent colour,
+    /// each tile's head has a chip's column and, in a window that isn't `tight` (as the
+    /// project view's `tight_v`), the gap over the tiles is 4 pt more, the strip of each
+    /// coloured tile drawn in it.
+    pub(super) fn body(&mut self, strip: Strip, connections: &connections::Connections, metrics: Metrics, width: f32, tight: bool, cx: &mut Cx<ArmadaApp>) -> Element {
         let Strip { cards, complete, requests: count, empty } = strip;
+        let chips = cards.iter().any(|c| crate::accent::hue(c.project.accent.as_deref()).is_some());
+        let lifted = chips && !tight;
         let grid = Grid::new(width, cards.len(), metrics.cell.0);
         self.arrange(grid, &cards, complete, cx);
         self.watches(&cards, grid, connections, cx);
@@ -510,12 +521,25 @@ impl Deck {
                 .child(ArrowButton::on("Next lead").enabled(end < cards.len()).on_click(cx.listener(move |app: &mut ArmadaApp, _, cx| app.helm.deck.jump(end, cx))));
             head = head.child(arrows);
         }
+        // (Each coloured tile's strip, where it is in view: its place along the grid.)
+        let strips: Vec<(f32, olo_theme::Rgba)> = if lifted {
+            cards
+                .iter()
+                .enumerate()
+                .take(visible.end)
+                .skip(visible.start)
+                .filter_map(|(i, c)| Some((i as f32 * grid.pitch - self.left, theme::palette().hue(crate::accent::hue(c.project.accent.as_deref())?))))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut strip = div()
             .relative()
             .overflow_hidden()
             .flex_1()
             .min_h_0()
             .w_full()
+            .mt(px(if lifted { crate::accent::STRIP } else { 0. }))
             .id("helm-grid")
             .on_bounds_changed(cx.listener(|app: &mut ArmadaApp, b: &Bounds<Pixels>, cx| {
                 if app.helm.deck.bounds != *b {
@@ -561,9 +585,30 @@ impl Deck {
                 .children(action.map(|(text, msg)| Button::new(text).on_click(cx.msg(Msg::Helm(msg)))));
         } else {
             for (i, card) in cards.into_iter().enumerate().take(visible.end).skip(visible.start) {
-                strip = strip.child(self.column(i, card, connections, metrics.clone(), cx));
+                strip = strip.child(self.column(i, card, chips, connections, metrics.clone(), cx));
             }
         }
-        div().size_full().flex().flex_col().gap(px(m::TIGHT)).child(head).child(strip).children(overflow.then_some(bar)).into_element()
+        // (The strips over the tiles' top edges, in the gap's lower 4 pt: each as wide as its
+        // tile, clipped where the grid clips it, never over the head row.)
+        let tops = (!strips.is_empty()).then(|| {
+            let tile_w = grid.width;
+            canvas(move |g, b| {
+                g.with_content_mask(Some(olo_kit::ContentMask { bounds: b }), |g| {
+                    let scale = g.scale_factor();
+                    let bottom = style::snap_coord(g, b.bottom());
+                    let top = bottom - px((crate::accent::STRIP * scale).round() / scale);
+                    for (x, fill) in &strips {
+                        let (left, right) = (style::snap_coord(g, b.left() + px(*x)), style::snap_coord(g, b.left() + px(x + tile_w)));
+                        style::fill_rect(g, Bounds::from_corners(point(left, top), point(right, bottom)), style::c(*fill));
+                    }
+                });
+            })
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(m::CONTROL_HEIGHT + m::TIGHT))
+            .h(px(crate::accent::STRIP))
+        });
+        div().relative().size_full().flex().flex_col().gap(px(m::TIGHT)).child(head).child(strip).children(overflow.then_some(bar)).children(tops).into_element()
     }
 }

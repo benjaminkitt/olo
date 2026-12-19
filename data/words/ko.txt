@@ -35664,3 +35664,24 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 ‘모두 저장’을 선택하면 한 번도 저장하지 않은 문서가 이 폴더에 저장되며, 새 문서의 저장 패널도 이 폴더에서 열립니다.
+
+Accent Colour
+강조색
+
+Accent colour:
+강조색:
+
+The project’s accent colour wasn’t changed: {}
+프로젝트 강조색을 바꾸지 못했습니다: {}
+
+The accent colour of “{}” wasn’t changed: {}
+“{}”의 강조색을 바꾸지 못했습니다: {}
+
+{} on {}, {}
+{}({}), {}
+
+{} changed the accent colour of the project “{}” to {}
+{} 님이 “{}” 프로젝트의 강조색을 {}(으)로 바꿨습니다
+
+{} removed the accent colour of the project “{}”
+{} 님이 “{}” 프로젝트의 강조색을 제거했습니다

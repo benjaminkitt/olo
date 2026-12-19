@@ -26,6 +26,15 @@ pub fn ellipsis(text: SharedString) -> SharedString {
     }
 }
 
+/// A field's label as agents call the field: without the colon it ends
+/// in, as each language writes one (“Accent colour:”, French's
+/// “Couleur d’accent :” with a narrow space before it, Chinese's
+/// full-width “强调色：”), or the space before that colon.
+pub fn label_name(label: &str) -> &str {
+    let label = label.trim_end();
+    label.strip_suffix([':', '：']).map_or(label, str::trim_end)
+}
+
 /// `text` as a widget shows it: a literal in the language chosen (the
 /// same string, in English and where the language has no word for it:
 /// nothing is made); anything else as it is.

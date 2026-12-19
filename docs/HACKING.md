@@ -2889,7 +2889,8 @@ is lighter than an incoming one's grey, and 52 % was 3.2 : 1 on it.
 `spotlight::show(handle, tab, group, name, cx)` says "here" about one
 control, as macOS's System Settings lights what its search found: the
 tab called `tab` is clicked if it isn't the one showing, then the
-control called `name` (a label's colon aside) is found in the window's
+control called `name` (a label's colon aside, in any language's way of
+writing one: `words::label_name`) is found in the window's
 agent tree, in the innermost `Group` called `group` if there is one
 (else any so named: a box's name can be the device's), and lit with a
 ring in the keyboard-navigation colour, two lines wide on device
@@ -4265,7 +4266,11 @@ it.
   latch and all, a label longer cut with "…" and said whole in its tip:
   a pin's `section`),
   `MenuField` (label, divider, `quiet_label`: a field set among facts,
-  its label theirs and its choice on their values' line; `name`: its
+  its label theirs and its choice on their values' line; agents call a
+  labelled field by its label without its colon, as each language
+  writes one, `words::label_name` (“Accent colour:” is “Accent colour”,
+  French's “Couleur d’accent :” with its narrow space is “Couleur
+  d’accent”, Chinese's “强调色：” is “强调色”); `name`: its
   name for agents and the settings index with no label shown, a field in
   a grid named by its row and column; `room_for(texts)`: as wide as
   those would need too, what it may come to show that isn't among its
@@ -4295,6 +4300,22 @@ it.
   those words for a field too narrow for them ("olo"): the field says
   it whole in place of the long form cut with "…", the long form is its
   tip there, and agents read the long form at every width.
+  `swatches(colours)` gives choices a colour, one entry for each choice
+  (`None` for a choice with no colour), each with its name. A chip
+  stands before the choice in the menu, in the icons' column
+  (`Menu::swatch_named`), and agents read the colour's name as that
+  row's value. The closed field shows the chosen colour's chip 6 pt
+  inside its edge, where its words start otherwise, and its words
+  start 22 pt later (a 16 pt column and a 6 pt gap) and are cut 22 pt
+  sooner. A choice with no colour has no chip and its words keep their
+  place. The field is as wide as its widest choice with that room
+  added, so no choice is cut. A dimmed field keeps its chip's colour:
+  in a light look, where the whole field fades, the chip is drawn back
+  to full through the fade. A field of several shows no chips. Agent
+  Armada's location field and New Project's Accent colour use it.
+  `read_as(text)` is what agents read as the field's value where that
+  says more than the field shows ("Cedar Market on This Computer,
+  Teal" beside the project's chip).
   `opener(&opener)` lets a command open the field's menu where a press
   on the field opens it: the app keeps a `menu_field::Opener`, gives it
   to the field each time it builds it, and calls `opener.open(cx)`,
@@ -4477,7 +4498,10 @@ it.
   is drawn again only when that changes: typing in StyledEdit doesn't
   lay its forty tools out again. `Menu::swatch(color)` gives a
   menu item a colour swatch in the icons' column (`color::paint_swatch`,
-  `ColorWell`'s look).
+  `ColorWell`'s look). `Menu::swatch_named(color, name)` does the same
+  for an item named for something else that has a colour, and agents
+  read `name` as the item's value: a project's row in Agent Armada's
+  location field, its chip the project's accent colour.
 - Custom drawing in a `canvas` paints with its `Painter` (`g`): `g.paint_quad`
   (rectangles, rounded, bordered; circles as fully rounded quads),
   `style::label` (text), `icons::paint`, `PathBuilder` (filled or stroked
@@ -4902,7 +4926,11 @@ it.
   `style::two_line_centres(cell.bounds)`. `no_header()` shows the rows
   alone (a list of things, not of columns: Passwords' items), its
   frame's line along their top; a cell drawn by hand (an icon and two
-  lines) says its text to agents with `cell.say(text)`. `bare()` drops
+  lines) says its text to agents with `cell.say(text)`.
+  `cell.text_read_as(g, text, read, font, color)` draws `text` and has
+  agents read `read`, where that says what is drawn beside it too: the
+  Helm's project name after its accent colour's chip, read as "Cedar
+  Market, Teal". `bare()` drops
   its well for a list on a sidebar's ground, and `on_past_end(f)` hands
   the keyboard on from its first and last rows: see `Sidebar` below, "A
   sidebar and a list under it as one list".
@@ -5565,7 +5593,16 @@ it.
   is the menu open over the window now (a menu button's, a context
   menu), as it was given, and `menu::choose_shown(cx, command)` chooses
   an item in it as a click on its row does: for a test of a control
-  that opens one (Armada's New ▾). Drawn as
+  that opens one (Armada's New ▾). `menu::open_menus(cx)` is every menu
+  open over the window, its menu bar's too, the first opened, then each
+  submenu open from it. `menu::put_away(cx)` puts them all away as
+  Escape puts one away, choosing nothing; a menu open over another
+  window stays. A window calls it where what its menus speak of
+  changes, and not at some later event, which would also put away a
+  menu opened since. Agent Armada calls it where the project it shows
+  changes (a visit, the Helm, the project removed, an agent driving the
+  window), since a menu opened over one project checked its colour and
+  its commands acted on the next. Drawn as
   BeOS drew them; ↑ ↓ → ← Enter Space Escape; a submenu opens
   beside its item; the pointer on a row that can't be chosen (dimmed,
   a note, a separator) lights none (`lit_after`); items are
@@ -5616,7 +5653,23 @@ it.
   `.detail_status(prefix, status, tone)` aligns metadata and semantic
   status (`DetailTone::{Secondary, Muted, Warning, Error}`) into two
   clean left-aligned columns (`12 pt` apart, `24 pt` after the longest
-  label). Dark-mode popups use `frame_focused[0]` for a crisp 1 px outer
+  label). An enabled item with keys shows its keys and not its detail.
+  A dimmed item with a detail shows the detail in place of its keys,
+  since the keys do nothing while it is dimmed and the detail says why:
+  Agent Armada's Project Folder… says "update the host first" there on
+  a host from before projects. `.detail(text)` after a submenu gives the
+  submenu's row a detail too, drawn as an item's is and ending where
+  the keys' column ends, so the triangle keeps its own column at the
+  right. A submenu whose items are all dimmed is dimmed itself and
+  doesn't open, and its detail says why (Agent Armada's Accent Colour on
+  a host older than accent colours). Its opener's keys (`open_with`)
+  follow the item's rule: shown while it has an item to choose, its
+  detail in their place once all are dimmed, and the row is measured
+  for the one it draws (`shown_opener_keys`). Agents read a dimmed
+  row's detail as its value, where it has no other (a swatch's name,
+  an emoji's).
+  Enabled rows' details are drawn text only, which agents don't read
+  yet. Dark-mode popups use `frame_focused[0]` for a crisp 1 px outer
   border over dark headers. A menu shows no separator at either end or two together, so one
   built with items it has only sometimes needs no care with them (a
   menu field's, whose items are counted, is left as it is). A press anywhere in the window a menu opened over puts it away
@@ -46597,7 +46650,40 @@ fits. Losing access ends that watch instead.
   so `oa` reads the status first and sends a colour (`oa project
   accent`, `--accent`, a manifest that names one) only to a host that
   keeps it. An older daemon started on a newer daemon's store drops the
-  colour the next time it renames the project.
+  colour the next time it renames the project. The HELM stream carries
+  the colour on each project's row (`helm::Project.accent`, left out
+  where there is none). The app (`apps/armada/src/accent.rs`) shows it
+  as a chip before the project's name in the location field and its
+  menu and in the Helm's Projects table and tiles, and as a 4 pt strip
+  across the top of the window's body, under the menu bar and under the
+  settings notice's and Update bar's rows where they have rows of their
+  own. The strip is drawn only where 6 pt of ground lie under it. With
+  the sidebar shown, that means a body 356 pt tall or more, where the
+  sidebar's head row is full height (`shell::header_height`) and its
+  location field sits 10 pt under the bar; in a shorter window the
+  field's chip shows the colour. With the sidebar folded, the strip
+  starts at 270 pt (`TIGHT_WINDOW_H`), since the picker's row and the
+  page's head start 12 pt under the bar and nothing else shows the
+  colour. Agents read the strip as a status named "Accent colour" whose
+  value is the colour, exactly where it is drawn. In the Helm, while any
+  tile has a colour, the gap over the tiles is 10 pt in place of 6, and
+  each coloured tile's strip fills the lower 4 pt of it. Project ▸
+  Accent Colour ▸ sets the colour, and New Project asks for one; both
+  only on a host whose status says `project_accents`. The window draws
+  no colour ahead of the host: the strip and chips follow its answer
+  and its news. It asks for one colour at a time for each project, in
+  the order they were chosen. A colour chosen while another is asked
+  waits for that answer, replacing any colour already waiting, and is
+  asked unless the answer says the host already has it. The window
+  keeps what it has asked with the host's connection
+  (`Connections::recolouring`). A colour still waiting when the window
+  goes to another host is still asked of its own host, and a host
+  connected again starts with nothing asked. An answer's projects
+  reach the window only on the visit that asked it. A refusal on a
+  connection that is still live always goes to the status line, and
+  names the project when the window no longer shows it. An answer from
+  a connection that has gone is dropped. A name the app doesn't know is
+  drawn as no colour and never sent back.
 - **Nothing outside a project.** A person's agent or terminal
   (`AgentUpsert`, `SessionImport`) for a project that isn't there is
   refused, `no_project`, saying how to make one (Olo on a computer with

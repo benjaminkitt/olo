@@ -36624,3 +36624,24 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 При выборе «Сохранить все» ни разу не сохранённые документы попадают в эту папку, и окно сохранения для новых документов открывается в ней.
+
+Accent Colour
+Акцентный цвет
+
+Accent colour:
+Акцентный цвет:
+
+The project’s accent colour wasn’t changed: {}
+Акцентный цвет проекта не изменён: {}
+
+The accent colour of “{}” wasn’t changed: {}
+Акцентный цвет проекта «{}» не изменён: {}
+
+{} on {}, {}
+{} на {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{}: акцентный цвет проекта «{}» изменён на {}
+
+{} removed the accent colour of the project “{}”
+{}: акцентный цвет проекта «{}» удалён

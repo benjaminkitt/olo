@@ -6,6 +6,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-19
 
+### Armada: accent colours on the Helm's tiles
+
+*06:55* — A lead's tile of a coloured project has the colour's strip along its top and the chip before its name. A tile with no colour keeps the chip's room and has plain ground above it.
+
+![Armada: accent colours on the Helm's tiles](2026-12-19/065502-armada-accent-colours-on-the-helm-s-tiles.png)
+
+### Armada: Project ▸ Accent Colour
+
+*06:54* — Teal, Purple, Pink or None, with the present colour checked. On a host that keeps no colours the item is dimmed and says to update the host first.
+
+![Armada: Project ▸ Accent Colour](2026-12-19/065440-armada-project-accent-colour.png)
+
+### Armada: a project's accent colour
+
+*06:54* — A project with a colour has a 4 pt strip of it under the menu bar and a chip before its name in the location field. A project with no colour looks as it did.
+
+![Armada: a project's accent colour](2026-12-19/065440-armada-a-project-s-accent-colour.png)
+
 ### Tracker selects every file it is asked to show
 
 *04:21* — Asked to show several files at once, Tracker selects all the files of each folder together, and each folder gets its own window. Before, each file replaced the selection of the one before it, so only the last stayed selected.

@@ -23,13 +23,15 @@ struct Place {
     detail: Option<DetailText>,
     /// How many of its agents and pins want the person.
     needs: usize,
+    /// Its accent colour's chip, and the colour's name (`accent::chip`).
+    chip: Option<(Rgba, SharedString)>,
 }
 
 impl ArmadaApp {
     /// The Helm, then each host's projects, and where each host's rows
     /// start with the host's name: the menu's headings.
     fn location_places(&self) -> (Vec<Place>, Vec<(usize, SharedString)>) {
-        let mut rows = vec![Place { pick: Choice::Helm, name: tr("Helm").into(), detail: None, needs: 0 }];
+        let mut rows = vec![Place { pick: Choice::Helm, name: tr("Helm").into(), detail: None, needs: 0, chip: None }];
         let mut hosts = Vec::new();
         for host in &self.config.hosts {
             let from = rows.len();
@@ -45,6 +47,7 @@ impl ArmadaApp {
                         name: projects::name(tree).to_owned().into(),
                         detail: Some(projects::running(tree, asked)),
                         needs: asked.unwrap_or(tree.attention_count + tree.pins_wanting),
+                        chip: accent::chip(tree.accent.as_deref()),
                     });
                 }
             } else if let Some(book) = book {
@@ -52,14 +55,14 @@ impl ArmadaApp {
                     let key = Key { host: host.id.clone(), tree: project.tree.clone(), link: Link::Project(project.lead.as_ref().map(|l| l.id.clone())) };
                     let asked = needs(&project.tree, project.requests.len());
                     let detail = projects::requests(asked).map(|words| DetailText { prefix: "".into(), status: Some((words.into(), DetailTone::Warning)) });
-                    rows.push(Place { pick: Choice::Project(key), name: project.name.clone().into(), detail, needs: asked });
+                    rows.push(Place { pick: Choice::Project(key), name: project.name.clone().into(), detail, needs: asked, chip: accent::chip(project.accent.as_deref()) });
                 }
             }
             // (A host with nothing listed is still a place to go: its one
             // row shows the host.)
             if rows.len() == from {
                 let detail = self.connections.route(&host.id).is_none().then(|| DetailText { prefix: tr("Disconnected").into(), status: None });
-                rows.push(Place { pick: Choice::Host(host.id.clone()), name: tr("No Project").into(), detail, needs: 0 });
+                rows.push(Place { pick: Choice::Host(host.id.clone()), name: tr("No Project").into(), detail, needs: 0, chip: None });
             }
         }
         (rows, hosts)
@@ -105,6 +108,7 @@ impl ArmadaApp {
             self.navigation.leaving_mode(true);
             self.helm.deck.hide(cx);
             self.helm.active = false;
+            Self::menus_go_with_the_project(cx);
         }
         if let Some(i) = self.config.hosts.iter().position(|h| h.id == id) {
             self.message(Msg::SelectHost(i), cx);
@@ -129,7 +133,8 @@ impl ArmadaApp {
     }
 
     /// The location field, `w` wide: where the window is ("olo on
-    /// harbor", or the Helm), and in its menu every place to go. In a
+    /// harbor", or the Helm), and in its menu every place to go, each
+    /// project with its accent colour's chip where it has one. In a
     /// project, its amber count is what the other projects listed need
     /// of the person, on every host. (With the Helm's summary live the
     /// picker once left the count to the Helm's Needs You, a segment
@@ -157,6 +162,10 @@ impl ArmadaApp {
             at(true).or_else(|| at(false))
         };
         let picks: Rc<[Choice]> = places.iter().map(|p| p.pick.clone()).collect();
+        // (What agents read of where the window is: its colour too, where the field shows its chip.)
+        let colour = selected.and_then(|i| places.get(i)).and_then(|p| p.chip.as_ref()).map(|(_, name)| name.clone()).filter(|_| !self.helm.active);
+        let read = colour.map(|colour| if host.is_empty() { olo_kit::tr!("{}, {}", project, colour) } else { olo_kit::tr!("{} on {}, {}", project, host, colour) });
+        let swatches = places.iter().map(|p| p.chip.clone()).collect();
         let elsewhere = projects::others_need(places.iter().enumerate().filter(|(i, _)| Some(*i) != selected).map(|(_, p)| (p.name.as_ref(), p.needs)));
         let mut field = MenuField::new("location", places.iter().map(|p| p.name.clone()).collect(), selected.unwrap_or(usize::MAX))
             .name("Switch project")
@@ -164,6 +173,7 @@ impl ArmadaApp {
             .opener(&self.location)
             .headings(hosts)
             .details(places.into_iter().map(|p| p.detail).collect())
+            .swatches(swatches)
             .width(w)
             .enabled(!self.navigation_blocked())
             .actions(
@@ -192,6 +202,9 @@ impl ArmadaApp {
         // is still what the field says.)
         // (In a sidebar too narrow for "olo on harbor", the project alone, whole.)
         field = if selected.is_some() { field.said(here.clone()).said_short(project) } else { field.empty(here.clone()) };
+        if let Some(read) = read {
+            field = field.read_as(read);
+        }
         let mut tip = self.shown_project().map(|p| format!("{here}\n{}", projects::tip(p, self.host_home_ref()))).unwrap_or_else(|| here.clone());
         if let Some((count, words)) = elsewhere {
             tip.push('\n');

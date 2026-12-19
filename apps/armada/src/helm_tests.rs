@@ -1282,3 +1282,61 @@ fn going_from_helm_keeps_show_stopped_and_the_projects_own_search_words() {
     assert_eq!(open("b", "lead"), at("b", ""), "Open Project, another project");
     window.close();
 }
+
+/// A project's accent colour in the Helm: its tile and its row in the Projects table read
+/// it beside its name, and the first colour moves the tiles 4 points down, the strip over
+/// each coloured one drawn in that room; a window too short for the strip draws none and
+/// moves nothing. (Faults it would catch: a chip agents can't read, tiles moved where no
+/// tile has a colour or where no strip is drawn, and a strip drawn over a tile's head.)
+#[test]
+fn the_helm_reads_a_projects_accent_colour_and_makes_room_for_its_strip() {
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("helm");
+    let host = HostFixture::new("Office", "a", &dir.join("office.sock"));
+    let (window, mut watch) = open_tiles(&host);
+    let teal = olo_kit::tr!("{}, {}", "Site", olo_kit::words::tr("Teal"));
+    let told = |watch: &mut UnixStream, cursor: u64, accent: Option<&str>| {
+        let project = Project {
+            tree: "t".into(),
+            name: "Site".into(),
+            accent: accent.map(str::to_owned),
+            working: 1,
+            handles: vec!["a".into()],
+            lead: Some(Lead { id: "a".into(), handle: "a".into(), run: Some("pty-1".into()), spawn: Some(7), state: State::Working, note: "Testing".into() }),
+            requests: vec![Need { at: 1, by: None, text: "Keep the old build?".into(), target: Target::Pin { name: "release".into(), created: 1 } }],
+            ..Default::default()
+        };
+        send(watch, Frame { epoch: "office".into(), cursor, host: None, projects: vec![project], removed: vec![] });
+    };
+    // (Where the tile is in a window `h` tall with its name read so: once the window has its
+    // size and has drawn the Helm's news of the tile. Asked only where the size changes: a
+    // window asked for the size it has hears nothing back, and its resize stays pending.)
+    let top = |h: f32, coloured: bool| {
+        ask(&window, move |_, cx| {
+            let now = cx.viewport_size();
+            if (f32::from(now.width) - 1060.0).abs() >= 0.5 || (f32::from(now.height) - h).abs() >= 0.5 {
+                cx.resize_window(olo_kit::size(px(1060.0), px(h)));
+            }
+        });
+        olo_kit::lint::settle(&window);
+        let teal = teal.clone();
+        let tile = move |nodes: &[olo_kit_base::commands::UiNode]| {
+            nodes.iter().find(|n| n.role == "Button" && n.name.as_deref().is_some_and(|s| s.starts_with("Site") && s.starts_with(teal.as_str()) == coloured)).map(|n| n.y)
+        };
+        crate::projects::test_host::drawn_until(&window, tile).unwrap_or_else(|| panic!("{h} tall: Site's tile isn't read as meant"))
+    };
+    let plain = top(680.0, false);
+    told(&mut watch, 1, Some("teal"));
+    assert_eq!(top(680.0, true), plain + crate::accent::STRIP, "the tiles aren't moved for the strip");
+    // The Projects table reads it on the project's row.
+    ask(&window, |app, cx| app.message(Msg::Helm(helm::Message::Tiles(false)), cx));
+    let row = teal.clone();
+    let read = crate::projects::test_host::drawn_until(&window, move |nodes| nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with(row.as_str()))).then_some(()));
+    assert!(read.is_some(), "the Projects table doesn't read the colour");
+    ask(&window, |app, cx| app.message(Msg::Helm(helm::Message::Tiles(true)), cx));
+    // Too short for the strip: the tiles stay where they are with no colour.
+    let short = top(260.0, true);
+    told(&mut watch, 2, None);
+    assert_eq!(top(260.0, false), short, "a short window moved its tiles for a strip it doesn't draw");
+    window.close();
+}

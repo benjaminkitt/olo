@@ -595,6 +595,7 @@ impl ArmadaApp {
         if self.helm.active {
             self.navigation.leaving_mode(true);
             self.helm.active = false;
+            Self::menus_go_with_the_project(cx);
             self.keep_counting(cx);
         }
         let host = d.host.clone();

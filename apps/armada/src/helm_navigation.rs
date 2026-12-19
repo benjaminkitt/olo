@@ -25,6 +25,7 @@ impl ArmadaApp {
             } else {
                 self.navigation.leaving_mode(true);
                 self.helm.active = false;
+                Self::menus_go_with_the_project(cx);
                 if let Some(id) = self.config.active_host_id.clone() {
                     self.connect_host(&id, cx);
                 }
@@ -50,6 +51,9 @@ impl ArmadaApp {
         // The terminal that had focus has left the window. Restore a saved
         // field or list over this fallback, even on a page with no rows.
         self.navigation.fallback.focus(cx);
+        if !self.helm.active {
+            Self::menus_go_with_the_project(cx);
+        }
         self.helm.restore(view, &self.config.hosts, cx);
         self.keep_counting(cx);
         self.say_where(cx);

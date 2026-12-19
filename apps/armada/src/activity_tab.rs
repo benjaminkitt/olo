@@ -529,8 +529,13 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
         W::MadeProject { name, folder } => tr!("{} made the project “{}”, in {}", who, name, folder),
         W::RenamedProject { from, to } => tr!("{} renamed the project “{}” to “{}”", who, from, to),
         W::MovedProject { name, folder } => tr!("{} changed the folder of the project “{}” to {}", who, name, folder),
-        // (The host's English line until the app shows accent colours.)
-        W::ChangedAccent { .. } | W::RemovedAccent { .. } => return None,
+        W::ChangedAccent { name, accent } => {
+            // (In English the host's own word for the colour, “teal”; in another language
+            // the catalog's “Teal”, so the line has no English word in it.)
+            let colour = crate::accent::hue(Some(accent)).filter(|_| words::current().code != "en").map_or_else(|| accent.clone(), |hue| crate::accent::said(hue).to_string());
+            tr!("{} changed the accent colour of the project “{}” to {}", who, name, colour)
+        }
+        W::RemovedAccent { name } => tr!("{} removed the accent colour of the project “{}”", who, name),
         W::AppliedManifest { name } => tr!("{} changed the project “{}” from a manifest", who, name),
         W::MadeLead { handle, fork: true } => tr!("{} made the fork {} the project’s lead", who, handle),
         W::MadeLead { handle, fork: false } => tr!("{} made {} the project’s lead", who, handle),
@@ -2017,6 +2022,9 @@ mod tests {
             ("dana made the project “Maple”, in ~/src", W::MadeProject { name: "Maple".into(), folder: "~/src".into() }),
             ("dana renamed the project “Oak” to “Maple”", W::RenamedProject { from: "Oak".into(), to: "Maple".into() }),
             ("dana changed the folder of the project “Maple” to ~/src", W::MovedProject { name: "Maple".into(), folder: "~/src".into() }),
+            ("dana changed the accent colour of the project “Maple” to teal", W::ChangedAccent { name: "Maple".into(), accent: "teal".into() }),
+            ("dana changed the accent colour of the project “Maple” to orange", W::ChangedAccent { name: "Maple".into(), accent: "orange".into() }),
+            ("dana removed the accent colour of the project “Maple”", W::RemovedAccent { name: "Maple".into() }),
             ("dana changed the project “Maple” from a manifest", W::AppliedManifest { name: "Maple".into() }),
             ("dana made the fork studio the project’s lead", W::MadeLead { handle: agent(), fork: true }),
             ("dana made studio the project’s lead", W::MadeLead { handle: agent(), fork: false }),
@@ -2338,6 +2346,8 @@ mod tests {
             (ActivityKind::Agent, "ana", "ana started: folder hooks", "Start von ana · Die Einstellungen dieses Ordners führen 1 Programm aus: check"),
             (ActivityKind::People, "dana", "dana started lead", "dana hat lead gestartet"),
             (ActivityKind::People, "dana", "dana made the project “Website”, in ~/src", "dana hat das Projekt „Website“ in ~/src erstellt"),
+            (ActivityKind::People, "dana", "dana changed the accent colour of the project “Website” to teal", "dana hat die Akzentfarbe des Projekts „Website“ auf Blaugrün geändert"),
+            (ActivityKind::People, "dana", "dana removed the accent colour of the project “Website”", "dana hat die Akzentfarbe des Projekts „Website“ entfernt"),
         ];
         ask(&window, move |app, cx| {
             app.connecting = true;
@@ -2373,6 +2383,10 @@ mod tests {
                         };
                     } else if line == "dana started lead" {
                         wire["wording"] = serde_json::json!({"kind":"later", "handle":"lead"});
+                    } else if line.contains("changed the accent colour") {
+                        wire["wording"] = serde_json::json!({"kind":"changed_accent", "name":"Website", "accent":"teal"});
+                    } else if line.contains("removed the accent colour") {
+                        wire["wording"] = serde_json::json!({"kind":"removed_accent", "name":"Website"});
                     }
                     serde_json::from_value::<ActivityItem>(wire).unwrap()
                 })

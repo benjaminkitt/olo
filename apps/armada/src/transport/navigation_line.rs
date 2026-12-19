@@ -51,7 +51,9 @@ struct Line {
 }
 
 impl ArmadaConn {
-    fn calls(&self) -> &Calls {
+    /// The counter of the calls made over the connection. Each connection has its own,
+    /// shared by every handle on it, so it tells one connection to a host from the next.
+    pub(crate) fn calls(&self) -> &Arc<Calls> {
         match self {
             #[cfg(unix)]
             Self::LocalUnix { next_id, .. } => next_id,

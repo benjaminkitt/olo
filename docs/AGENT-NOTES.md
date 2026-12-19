@@ -2022,6 +2022,18 @@ compositor would: `cx.headless_active(true)` (`WindowCx::headless_active`), whic
 the view's `window_activated` as on a display. A test of what is done in the window in
 front checks it isn't done before that, too.
 
+### A window asked for the size it has stays "resizing" (2026-12-19, project accents)
+
+`cx.resize_window(size)` records the size asked, and only a resize that arrives clears it
+(`crates/interface/src/window.rs`, `resize_window` and the configure that matches it). The
+headless display sends no resize for the size a window already has, so asking for that
+leaves `cx.resize_pending()` true until some other size comes. A test that waits for
+`!resize_pending()` before it reads the window never stops waiting, and a hang guard
+checked only when the resize has come never fires: a Helm test hung for good that way. Ask
+only where the size changes (`projects::test_host::drawn_sized` compares
+`cx.viewport_size()` first), and check a wait's deadline on every pass. An offscreen
+window's drawing waits on the same flag.
+
 ### A menu's Return, pressed in a test inside its window's turn, chooses nothing (2026-12-17, K2)
 
 A test reaches an open kit menu through the window it opened over: `lint::on(&window, |cx|

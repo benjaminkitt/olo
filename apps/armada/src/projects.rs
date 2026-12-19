@@ -402,6 +402,60 @@ pub(crate) mod test_host {
         alert_buttons(window, title).into_iter().filter_map(|n| n.name).collect()
     }
 
+    /// Ends a test whose window never comes to what it waits for; no test waits this long.
+    pub(crate) const COMES_GUARD: Duration = Duration::from_secs(60);
+
+    /// Waits until `find` finds something in `window`'s nodes and returns it, or None at the
+    /// hang guard [`COMES_GUARD`]. Each look runs on the window's looper as a flush ends,
+    /// after the window has drawn what it holds, so it reads the window as it is then and
+    /// not an older frame. The first look is now, and each next one comes at the window's
+    /// next flush, with nothing asked of the window between looks.
+    pub(crate) fn drawn_until<V: View, R: Send + 'static>(window: &WindowHandle<V>, find: impl Fn(&[olo_kit_base::commands::UiNode]) -> Option<R> + Send + 'static) -> Option<R> {
+        let (found, comes) = mpsc::channel();
+        window.with(move |cx| cx.flush_then(move |cx| look(cx, find, found)));
+        comes.recv_timeout(COMES_GUARD).ok()
+    }
+
+    /// One look of [`drawn_until`]'s: sends what `find` finds, or looks again at the window's
+    /// next flush. (It waits with `after_flush`: run from a flush's callbacks, `flush_then`
+    /// would flush and look again at once.)
+    fn look<R: Send + 'static>(cx: &mut olo_kit::WindowCx, find: impl Fn(&[olo_kit_base::commands::UiNode]) -> Option<R> + Send + 'static, found: mpsc::Sender<R>) {
+        match find(&olo_kit::agent::tree(cx).nodes) {
+            Some(it) => {
+                let _ = found.send(it);
+            }
+            None => cx.after_flush(move |cx| look(cx, find, found)),
+        }
+    }
+
+    /// Runs `f` on the window's looper and returns its result once every call to the host
+    /// that `f` started has ended ([`watched`], then [`ended`]). By then the host has heard
+    /// everything it was asked, and the test's list of its requests holds them all.
+    pub(crate) fn calls_of<R: Send + 'static>(window: &WindowHandle<crate::ArmadaApp>, f: impl FnOnce(&mut crate::ArmadaApp, &mut Cx<crate::ArmadaApp>) -> R + Send + 'static) -> R {
+        let (made, calls) = watched(window, f);
+        ended(&calls);
+        made
+    }
+
+    /// Runs `f` on the window's looper and returns its result with the watch on the calls to
+    /// the host that `f` starts (`ArmadaApp::turn_calls`). Each read of the host holds the
+    /// watch until the read ends, and each accent colour asked holds it until the window has
+    /// taken the host's answer.
+    pub(crate) fn watched<R: Send + 'static>(window: &WindowHandle<crate::ArmadaApp>, f: impl FnOnce(&mut crate::ArmadaApp, &mut Cx<crate::ArmadaApp>) -> R + Send + 'static) -> (R, mpsc::Receiver<()>) {
+        ask(window, move |app, cx| {
+            let (watch, calls) = mpsc::channel();
+            app.turn_calls = Some(watch);
+            let made = f(app, cx);
+            app.turn_calls = None;
+            (made, calls)
+        })
+    }
+
+    /// Waits, under the hang guard, for the calls that `calls` watches ([`watched`]) to end.
+    pub(crate) fn ended(calls: &mpsc::Receiver<()>) {
+        assert_eq!(calls.recv_timeout(COMES_GUARD), Err(mpsc::RecvTimeoutError::Disconnected), "a call to the host the turn started never ended");
+    }
+
     /// The requests asked by now, past those `asked` held.
     pub(crate) fn drained(asked: &mpsc::Receiver<Request>) -> Vec<Request> {
         std::thread::sleep(Duration::from_millis(100));

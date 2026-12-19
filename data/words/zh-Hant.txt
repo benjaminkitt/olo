@@ -35664,3 +35664,24 @@ Save new documents in:
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 選擇「全部儲存」時，從未儲存過的文件會儲存到此資料夾，新文件的儲存面板也會預設在此開啟。
+
+Accent Colour
+強調色
+
+Accent colour:
+強調色：
+
+The project’s accent colour wasn’t changed: {}
+專案強調色未變更：{}
+
+The accent colour of “{}” wasn’t changed: {}
+「{}」的強調色未變更：{}
+
+{} on {}, {}
+{}（{}），{}
+
+{} changed the accent colour of the project “{}” to {}
+{} 將專案「{}」的強調色變更為 {}
+
+{} removed the accent colour of the project “{}”
+{} 移除了專案「{}」的強調色

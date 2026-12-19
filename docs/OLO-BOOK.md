@@ -799,7 +799,11 @@ desktop, notifications), `.no_panel()`.
   laid out again (side by side, tabs), not scrolled. (HACKING,
   "Windows fit what they show".)
 - Menus over a window: `menu::context_menu(cx, menu, at, on_choose)`,
-  `menu::popup(cx, menu, anchor, corner, on_choose)`. Alerts:
+  `menu::popup(cx, menu, anchor, corner, on_choose)`. When what the
+  window shows changes under its menus (another document, another
+  project), `menu::put_away(cx)` puts away every menu open over it, the
+  menu bar's too, as Escape does: one left open speaks of what was
+  there, and its commands act on what came after. Alerts:
   `widgets::open_alert(cx, title, icon, message, buttons, on_choose)`.
   Files: `file_panel::show(title, FilePanel::open(dir).types(..),
   |answer| ..)`. All come back as a call to your handler (make it
@@ -904,7 +908,7 @@ lets the user accept the checked substitute.
 | `BCheckBox`, `BRadioButton` | `CheckBox::new(label, on).on_toggle(..)`, `RadioButton::new(label, on).on_select(..)` | `.mixed(true)` |
 | `BTextControl` | `TextControl::new(cx, &field).label("Name:")` | the field is a `Child<TextField>` from `text_field(cx, ..)` |
 | `BTextView` | `text_view`, `olo_kit::editor` | the editor: documents, undo, find, spelling, source code |
-| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it; `.opener(&opener)` for a command that opens the field's menu where a press does; `.said_short(..)` for what a narrow field says whole |
+| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it; `.opener(&opener)` for a command that opens the field's menu where a press does; `.said_short(..)` for what a narrow field says whole; `.swatches(..)` for choices that have a colour, a chip before each in the menu and before the closed field's choice, with `.read_as(..)` where agents should read more than the field shows |
 | the Installer's "More Options" latch | `PaneSwitch::new("More Options", open).id("more").on_toggle(..)` | you keep `open` and put the pane under it; the window follows its content |
 | `BSlider` | `Slider::new(id, value, range).on_change(..)` | `.step`, `.limits`, `.value_text` |
 | `BStatusBar` | `StatusBar::new(fraction).label(..).trailing(..)` | |

@@ -154,6 +154,8 @@ struct Row {
     at: i64,
     action: &'static str,
     priority: u8,
+    /// The project's accent colour, as the host names it (a project's row only).
+    accent: Option<String>,
 }
 
 impl Row {
@@ -172,12 +174,14 @@ impl Row {
             at: 0,
             action: "",
             priority: 0,
+            accent: None,
         }
     }
 
     fn project(host: &str, p: &Project, live: bool) -> Self {
         let link = if live { Link::Project(p.lead.as_ref().map(|l| l.id.clone())) } else { Link::Unavailable };
         let mut row = Self::new(Key { host: host.into(), tree: p.tree.clone(), link }, p.name.clone());
+        row.accent.clone_from(&p.accent);
         if !live {
             row.main = tr("Unavailable").into();
             row.tone = Tone::Quiet;
@@ -441,7 +445,10 @@ fn age_width() -> f32 {
     widest.ceil() + 2. * m::CELL_INSET + 1.
 }
 
-fn columns(needs: bool, width: f32, dated: bool) -> (Vec<Field>, Vec<Column>) {
+/// The Projects table's columns `width` wide, its Project column with room for accent
+/// colours' chips where `chips`: taken from the Lead column, so the columns after them stay
+/// where they are.
+fn columns(needs: bool, width: f32, dated: bool, chips: bool) -> (Vec<Field>, Vec<Column>) {
     use Field::*;
     let room = width - olo_kit::widgets::SCROLL_BAR - 4.;
     let mut cols = Vec::new();
@@ -466,8 +473,9 @@ fn columns(needs: bool, width: f32, dated: bool) -> (Vec<Field>, Vec<Column>) {
             add(Age, "Requested", age_width().max(87.), 0.);
         }
     } else {
-        add(Name, "Project", 112., 0.);
-        add(State, "Lead", 150., 0.);
+        let chip = if chips { CHIP_ROOM } else { 0. };
+        add(Name, "Project", 112. + chip, 0.);
+        add(State, "Lead", 150. - chip, 0.);
         for (i, title) in ["Working", "Idle", "Blocked", "Stopped", "Jobs"].into_iter().enumerate() {
             if !add(Count(i + 1), title, 64., 0.) {
                 break;
@@ -509,7 +517,15 @@ fn columns(needs: bool, width: f32, dated: bool) -> (Vec<Field>, Vec<Column>) {
     cols.into_iter().unzip()
 }
 
-fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64, needs: bool) {
+/// A chip's column and the gap after it, before a project's name.
+const CHIP_ROOM: f32 = 16. + m::MARK_GAP;
+
+/// Whether the Projects table shows accent colours' chips: once any row has a colour.
+fn shows_chips(rows: &[Row], needs: bool) -> bool {
+    !needs && rows.iter().any(|r| crate::accent::hue(r.accent.as_deref()).is_some())
+}
+
+fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64, needs: bool, chips: bool) {
     use Field::*;
     let palette = theme::palette();
     let p = &palette;
@@ -525,7 +541,14 @@ fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64,
         Tone::Error => Some(StatusMark::Error),
         Tone::Alert => Some(StatusMark::Warning),
     };
-    let line = |cell: &mut Cell, g: &mut Painter, top: &str, bottom: &str, marked: bool, strong: bool| {
+    // (`chip`, a chip's column before the words, the chip in it where the row has one.)
+    let line = |cell: &mut Cell, g: &mut Painter, top: &str, bottom: &str, marked: bool, strong: bool, chip: Option<&Option<(Rgba, SharedString)>>| {
+        let whole = cell.bounds;
+        if chip.is_some() {
+            cell.bounds.origin.x += px(CHIP_ROOM);
+            // (A column narrower than the chip's room has no width left for words, never less.)
+            cell.bounds.size.width = (cell.bounds.size.width - px(CHIP_ROOM)).max(px(0.));
+        }
         let bounds = cell.bounds;
         let inline = !bottom.is_empty() && bounds.size.height < px(2. * m::LABEL_ROW);
         let both;
@@ -540,8 +563,18 @@ fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64,
             cell.bounds.origin.y = bounds.center().y - pitch;
             cell.bounds.size.height = pitch;
         }
+        // (The chip on the name's line, its middle on the line's capitals' middle, at the
+        // cell's inset; it keeps its colours in a chosen row.)
+        let colour = chip.and_then(Option::as_ref).map(|(fill, name)| {
+            let caps = style::baseline_at(g, cell.bounds.center().y, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.);
+            let r = style::snap_centred(g, point(whole.left() + px(m::CELL_INSET + 8.), caps), 14., 14.);
+            style::paint_swatch(g, r, style::c(*fill), p);
+            name.clone()
+        });
         if marked && let Some(mark) = mark {
             board::paint_marked(cell, g, mark, top, p);
+        } else if let Some(colour) = colour {
+            cell.text_read_as(g, top.to_owned(), olo_kit::tr!("{}, {}", top, colour), if strong { bold.clone() } else { regular.clone() }, cell.text_color);
         } else {
             cell.text_with(g, top.to_owned(), if strong { bold.clone() } else { regular.clone() }, cell.text_color);
         }
@@ -553,7 +586,7 @@ fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64,
             }
             cell.text_with(g, bottom.to_owned(), regular.clone(), quiet);
         }
-        cell.bounds = bounds;
+        cell.bounds = whole;
     };
     match field {
         Name => {
@@ -562,15 +595,16 @@ fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64,
                 if style::text_width(place.clone(), style::PLAIN_SIZE, regular.clone()) + px(2. * m::CELL_INSET) <= cell.bounds.size.width {
                     cell.text(g, place);
                 } else {
-                    line(cell, g, &row.title, &row.second, false, false);
+                    line(cell, g, &row.title, &row.second, false, false, None);
                 }
             } else {
-                line(cell, g, &row.title, &row.second, false, !needs);
+                let chip = chips.then(|| crate::accent::chip(row.accent.as_deref()));
+                line(cell, g, &row.title, &row.second, false, !needs, chip.as_ref());
             }
         }
         State => {
             let status = if row.agent.is_empty() { &row.main } else { &row.agent };
-            line(cell, g, status, if row.agent.is_empty() { "" } else { &row.main }, true, false);
+            line(cell, g, status, if row.agent.is_empty() { "" } else { &row.main }, true, false, None);
             if !fields.contains(&Latest) {
                 cell.say(row.sub.clone());
             }
@@ -583,15 +617,15 @@ fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64,
             } else {
                 &row.agent
             };
-            line(cell, g, &row.main, below, true, false);
+            line(cell, g, &row.main, below, true, false, None);
         }
         By => cell.text(g, row.agent.clone()),
-        Detail => line(cell, g, &row.sub, if fields.contains(&By) { "" } else { &row.agent }, false, false),
+        Detail => line(cell, g, &row.sub, if fields.contains(&By) { "" } else { &row.agent }, false, false, None),
         Latest => {
             if row.sub.is_empty() {
-                line(cell, g, &row.detail, &row.highlight, false, false)
+                line(cell, g, &row.detail, &row.highlight, false, false, None)
             } else {
-                line(cell, g, &row.sub, &row.detail, false, false);
+                line(cell, g, &row.sub, &row.detail, false, false, None);
                 cell.say(row.highlight.clone());
             }
         }
@@ -631,17 +665,18 @@ fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64,
 
 impl List {
     fn element(&self, rows: Vec<Row>, room: f32, now: i64, needs: bool, header: bool, cx: &Cx<ArmadaApp>) -> Element {
-        let (fields, cols) = columns(needs, room, rows.iter().any(|r| r.at > 0));
+        let chips = shows_chips(&rows, needs);
+        let (fields, cols) = columns(needs, room, rows.iter().any(|r| r.at > 0), chips);
         let which = if needs { "helm-needs" } else { "helm-projects" };
         let rows = Rc::new(rows);
 
         let paint = rows.clone();
         let hashes = rows.clone();
-        let looks = style::key((&fields, self.height.to_bits()));
+        let looks = style::key((&fields, self.height.to_bits(), chips));
         let keys = self.keys.clone();
         let open = self.keys.clone();
         let mut list = ColumnListView::new(cx, which, &self.model, cols, rows.len(), move |_, cell, g| {
-            draw(&paint[cell.row], &fields, cell, g, now, needs);
+            draw(&paint[cell.row], &fields, cell, g, now, needs, chips);
         })
         .row_key(move |_, i| {
             let r = &hashes[i];
@@ -868,7 +903,8 @@ impl ArmadaApp {
             };
             let metrics = olo_rex_term::terminal_pane::Metrics::new(olo_kit::scale_factor(), None, (self.config.terminal.font_size - 2.).max(10.), 1., 0.);
             let strip = tiles::Strip { cards: rows.cards, complete: !rows.waiting, requests: count, empty };
-            let content = self.helm.deck.body(strip, &self.connections, metrics, room, cx);
+            let tight = f32::from(cx.viewport_size().height).max(MIN_HEIGHT) < TIGHT_WINDOW_H;
+            let content = self.helm.deck.body(strip, &self.connections, metrics, room, tight, cx);
             return div().size_full().px(px(edge)).pt(px(gap)).pb(px(edge)).child(content).into_element();
         }
         let slot = if short {

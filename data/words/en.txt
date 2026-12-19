@@ -11886,3 +11886,10 @@ Saved in {n} folders
 Save new documents in:
 “{0}” can’t be found. New documents go to {1} until that folder is back.
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+Accent Colour
+Accent colour:
+The project’s accent colour wasn’t changed: {}
+The accent colour of “{}” wasn’t changed: {}
+{} on {}, {}
+{} changed the accent colour of the project “{}” to {}
+{} removed the accent colour of the project “{}”

@@ -35983,3 +35983,24 @@ De map ‘{0}’ is niet gevonden. Nieuwe documenten gaan naar {1} totdat die ma
 
 When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
 Wanneer u ‘Alles opslaan’ kiest, gaan documenten die nog nooit zijn opgeslagen naar deze map en opent het venster Opslaan hier voor nieuwe documenten.
+
+Accent Colour
+Accentkleur
+
+Accent colour:
+Accentkleur:
+
+The project’s accent colour wasn’t changed: {}
+De accentkleur van het project is niet gewijzigd: {}
+
+The accent colour of “{}” wasn’t changed: {}
+De accentkleur van ‘{}’ is niet gewijzigd: {}
+
+{} on {}, {}
+{} op {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{} heeft de accentkleur van project ‘{}’ gewijzigd in {}
+
+{} removed the accent colour of the project “{}”
+{} heeft de accentkleur van project ‘{}’ verwijderd

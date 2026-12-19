@@ -31,6 +31,9 @@ pub struct Host {
 pub struct Project {
     pub tree: String,
     pub name: String,
+    /// The project's accent colour, as `TreeSummary::accent` says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
     pub lead: Option<Lead>,
     pub handles: Vec<String>,
     pub working: usize,
