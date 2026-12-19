@@ -35807,3 +35807,37 @@ Backup non ha potuto leggere le tue password e i tuoi accessi. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}: impossibile salvare. {} Importa di nuovo il backup quando il portachiavi di accesso è pronto.
+
+New Rich Text
+Nuovo testo formattato
+
+Plain Text
+Testo semplice
+
+Rich Text
+Testo formattato
+
+Rich Text Document
+Documento RTF
+
+OpenDocument Text
+Testo OpenDocument
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+Impossibile leggere l’immagine “{}”. Rimetti a posto il suo file o toglila dal documento, poi salva di nuovo.
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+one: Impossibile leggere {n} immagine di questo documento. Rimetti a posto il suo file o toglila dal documento, poi salva di nuovo.
+other: Impossibile leggere {n} immagini di questo documento. Rimetti a posto i loro file o toglile dal documento, poi salva di nuovo.
+
+The header and footer weren’t saved
+Intestazione e piè di pagina non salvati
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+Questo disco non può conservarli con “{}”. Il testo è stato salvato e l’intestazione e il piè di pagina restano in questa finestra. Per conservarli, salva il documento come testo formattato o su un altro disco.
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+Impossibile memorizzare le sue immagini. Libera spazio nella tua cartella Home, poi aprilo di nuovo.
+
+Its pictures couldn’t be stored. {}
+Impossibile memorizzare le sue immagini. {}

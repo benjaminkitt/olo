@@ -305,23 +305,30 @@ impl Builder {
 /// `doc` with `page`'s header and footer.
 pub fn with_page(doc: olo_richtext::Document, page: Option<&crate::doc::Page>) -> olo_richtext::Document {
     match page {
-        Some(p) => olo_richtext::Document { header: p.header.clone(), footer: p.footer.clone(), ..doc },
+        Some(p) => olo_richtext::Document { header: p.header.clone(), footer: p.footer.clone(), page_set: true, ..doc },
         None => doc,
     }
 }
 
-/// The header and footer `doc`'s pages have, if any.
+/// The header and footer `doc`'s pages have, if any (empty ones set on
+/// purpose too: their pages print no number).
 pub fn page_of(doc: &olo_richtext::Document) -> Option<crate::doc::Page> {
-    doc.header.iter().chain(&doc.footer).any(|p| !p.is_empty()).then(|| crate::doc::Page { header: doc.header.clone(), footer: doc.footer.clone() })
+    let any = doc.page_set || doc.header.iter().chain(&doc.footer).any(|p| !p.is_empty());
+    any.then(|| crate::doc::Page { header: doc.header.clone(), footer: doc.footer.clone() })
 }
 
-/// A Word or OpenDocument document (`olo_richtext`) as text, runs and
-/// paragraphs.
-pub fn from_rich(doc: olo_richtext::Document) -> (String, Vec<Run>, Vec<Para>) {
+/// A Word, OpenDocument or Rich Text document (`olo_richtext`) as text,
+/// runs and paragraphs, its pictures kept as files till the document is
+/// saved (`pictures::hold`). A picture that can't be kept is an error
+/// (`pictures::NotStored`): a document opened without it would be saved
+/// without it, with nothing said. On a worker.
+pub fn from_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Run>, Vec<Para>)> {
     let mut b = Builder::default();
     for p in doc.paragraphs {
         match &p.table {
-            // A table: its rows, each cell's paragraphs a space apart.
+            // A table: its rows, each cell's paragraphs a space apart
+            // (none beside a picture, which is a paragraph of its own
+            // there, as in its text).
             Some(t) => {
                 for (r, row) in t.rows.iter().enumerate() {
                     b.start(Para { row: Some(Row { header: r == 0 && t.header, columns: t.widths.clone() }), ..Para::default() });
@@ -331,11 +338,14 @@ pub fn from_rich(doc: olo_richtext::Document) -> (String, Vec<Run>, Vec<Para>) {
                             b.text("\t", &s);
                         }
                         for (k, cp) in cell.iter().enumerate() {
-                            if k > 0 {
+                            if k > 0 && cp.picture.is_none() && cell[k - 1].picture.is_none() {
                                 let s = b.base();
                                 b.text(" ", &s);
                             }
-                            rich_spans(&mut b, &cp.spans);
+                            match &cp.picture {
+                                Some(pic) => rich_picture(&mut b, pic)?,
+                                None => rich_spans(&mut b, &cp.spans),
+                            }
                         }
                     }
                 }
@@ -343,21 +353,23 @@ pub fn from_rich(doc: olo_richtext::Document) -> (String, Vec<Run>, Vec<Para>) {
             None => {
                 b.start(rich_para(&p));
                 match &p.picture {
-                    // A picture: its bytes kept as a file till the
-                    // document is saved (`pictures::hold`).
-                    Some(pic) => {
-                        if let Some(path) = crate::pictures::hold(&pic.data) {
-                            let picture = crate::doc::Picture { path: path.to_string_lossy().into_owned(), width: pic.width, height: pic.height, alt: pic.alt.clone() };
-                            let style = Style { picture: Some(picture), ..b.base() };
-                            b.text(&olo_kit::editor::PICTURE.to_string(), &style);
-                        }
-                    }
+                    Some(pic) => rich_picture(&mut b, pic)?,
                     None => rich_spans(&mut b, &p.spans),
                 }
             }
         }
     }
-    b.finish()
+    Ok(b.finish())
+}
+
+/// An `olo_richtext` picture as the picture character, its bytes kept
+/// as a file.
+fn rich_picture(b: &mut Builder, pic: &olo_richtext::Picture) -> std::io::Result<()> {
+    let path = crate::pictures::hold_read(&pic.data)?;
+    let picture = crate::doc::Picture { path: path.to_string_lossy().into_owned(), width: pic.width, height: pic.height, alt: pic.alt.clone() };
+    let style = Style { picture: Some(picture), ..b.base() };
+    b.text(&olo_kit::editor::PICTURE.to_string(), &style);
+    Ok(())
 }
 
 /// An `olo_richtext` paragraph's setting as StyledEdit's.
@@ -427,8 +439,25 @@ fn rich_spans(b: &mut Builder, spans: &[olo_richtext::Span]) {
 
 /// The document as `olo_richtext`'s, for Word or OpenDocument: every
 /// paragraph's setting and every style (each span's size said, so it
-/// looks as it does here).
+/// looks as it does here). A picture whose file can't be read is left
+/// out (Export).
 pub fn to_rich(text: &str, runs: &[Run], paras: &[Para], align: Align) -> olo_richtext::Document {
+    rich_document(text, runs, paras, align, None)
+}
+
+/// The document as `to_rich` makes it, with every picture read whole for
+/// it (`pictures::whole`), or the file names of the pictures that
+/// couldn't be (a save as Rich Text holds every picture or is refused).
+/// On a worker.
+pub fn to_rich_whole(text: &str, runs: &[Run], paras: &[Para], align: Align) -> Result<olo_richtext::Document, Vec<String>> {
+    let mut unread = Vec::new();
+    let doc = rich_document(text, runs, paras, align, Some(&mut unread));
+    if unread.is_empty() { Ok(doc) } else { Err(unread) }
+}
+
+/// The document as `olo_richtext`'s. With `unread`, a picture is read
+/// whole or named there; without, one that can't be read is left out.
+fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unread: Option<&mut Vec<String>>) -> olo_richtext::Document {
     use olo_richtext as rt;
     // Text in the system font is in Olo's.
     let mut doc = rt::Document { font: olo_kit::palette::fonts::UI.first().map(|f| f.to_string()), ..rt::Document::default() };
@@ -448,12 +477,62 @@ pub fn to_rich(text: &str, runs: &[Run], paras: &[Para], align: Align) -> olo_ri
             })
             .collect()
     };
+    // `r` as its text and its pictures, in order, each picture a
+    // paragraph of its own (as Word and the others have them): the text
+    // between two of them is left out when it is only spaces. A picture
+    // whose file can't be read is left out, its name in `unread`.
+    let mut pieces = |r: Range<usize>, a: rt::Align| -> Vec<Piece> {
+        let pictures: Vec<(usize, &crate::doc::Picture)> = spans(runs, r.clone())
+            .filter_map(|(sr, st)| st.picture.as_ref().map(|pic| (sr, pic)))
+            .flat_map(|(sr, pic)| text[sr.clone()].match_indices(olo_kit::editor::PICTURE).map(move |(k, _)| (sr.start + k, pic)).collect::<Vec<_>>())
+            .collect();
+        if pictures.is_empty() {
+            return vec![Piece::Text(r)];
+        }
+        let mut out = Vec::new();
+        let mut from = r.start;
+        for (at, pic) in pictures {
+            if !text[from..at].trim().is_empty() {
+                out.push(Piece::Text(from..at));
+            }
+            let file = std::path::Path::new(&pic.path);
+            let data = crate::pictures::export_bytes(file, false).filter(|data| unread.is_none() || crate::pictures::whole(data));
+            match (data, &mut unread) {
+                (Some(data), _) => {
+                    let picture = rt::Picture { data, width: pic.width, height: pic.height, alt: pic.alt.clone() };
+                    out.push(Piece::Picture(rt::Paragraph { align: a, picture: Some(picture), ..rt::Paragraph::default() }));
+                }
+                (None, Some(unread)) => unread.push(file.file_name().map_or_else(|| pic.path.clone(), |n| n.to_string_lossy().into_owned())),
+                (None, None) => {}
+            }
+            from = at + olo_kit::editor::PICTURE.len_utf8();
+        }
+        if !text[from..r.end].trim().is_empty() {
+            out.push(Piece::Text(from..r.end));
+        }
+        out
+    };
     // The table being made of rows one after another.
     let mut table: Option<rt::Table> = None;
     for (r, p) in paragraphs(text, paras) {
         if let Some(row) = &p.row {
             let t = table.get_or_insert_with(|| rt::Table { header: row.header, widths: row.columns.clone(), ..rt::Table::default() });
-            t.rows.push(cells(text, r).into_iter().map(|c| vec![rt::Paragraph { spans: rich(c), ..rt::Paragraph::default() }]).collect());
+            let mut cells_of_row = Vec::new();
+            for c in cells(text, r) {
+                let mut cell: Vec<rt::Paragraph> = pieces(c.clone(), rt::Align::Left)
+                    .into_iter()
+                    .map(|piece| match piece {
+                        Piece::Text(t) => rt::Paragraph { spans: rich(t), ..rt::Paragraph::default() },
+                        Piece::Picture(p) => p,
+                    })
+                    .collect();
+                // (A cell has a paragraph, its picture's left out too.)
+                if cell.is_empty() {
+                    cell.push(rt::Paragraph { spans: rich(c.start..c.start), ..rt::Paragraph::default() });
+                }
+                cells_of_row.push(cell);
+            }
+            t.rows.push(cells_of_row);
             continue;
         }
         if let Some(t) = table.take() {
@@ -504,35 +583,25 @@ pub fn to_rich(text: &str, runs: &[Run], paras: &[Para], align: Align) -> olo_ri
             tabs: tabs.clone(),
             picture: None,
         };
-        // Its pictures, each a paragraph of its own between its text's
-        // (as Word and the others have them here).
-        let pictures: Vec<(usize, &crate::doc::Picture)> = spans(runs, r.clone())
-            .filter_map(|(sr, st)| st.picture.as_ref().map(|pic| (sr, pic)))
-            .flat_map(|(sr, pic)| text[sr.clone()].match_indices(olo_kit::editor::PICTURE).map(move |(k, _)| (sr.start + k, pic)).collect::<Vec<_>>())
-            .collect();
-        if pictures.is_empty() {
-            doc.paragraphs.push(para(rich(r)));
-            continue;
-        }
-        let mut from = r.start;
-        for (at, pic) in pictures {
-            if !text[from..at].trim().is_empty() {
-                doc.paragraphs.push(para(rich(from..at)));
-            }
-            if let Some(data) = crate::pictures::export_bytes(std::path::Path::new(&pic.path), false) {
-                let picture = rt::Picture { data, width: pic.width, height: pic.height, alt: pic.alt.clone() };
-                doc.paragraphs.push(rt::Paragraph { align: a, picture: Some(picture), ..rt::Paragraph::default() });
-            }
-            from = at + olo_kit::editor::PICTURE.len_utf8();
-        }
-        if !text[from..r.end].trim().is_empty() {
-            doc.paragraphs.push(para(rich(from..r.end)));
+        // Its pictures, each a paragraph of its own between its text's.
+        for piece in pieces(r, a) {
+            doc.paragraphs.push(match piece {
+                Piece::Text(t) => para(rich(t)),
+                Piece::Picture(p) => p,
+            });
         }
     }
     if let Some(t) = table.take() {
         doc.paragraphs.push(rt::Paragraph { table: Some(t), ..rt::Paragraph::default() });
     }
     doc
+}
+
+/// A part of a paragraph or a cell as `olo_richtext` has it: its text
+/// (a range), or one of its pictures, a paragraph of its own.
+enum Piece {
+    Text(Range<usize>),
+    Picture(olo_richtext::Paragraph),
 }
 
 /// A row's cells: the bytes of `range` (a paragraph) between its tabs.
@@ -972,7 +1041,7 @@ mod tests {
         for write in [olo_richtext::write_docx, olo_richtext::write_odt] {
             let bytes = write(&to_rich(&text, &runs, &paras, Align::Left)).unwrap();
             let read = if bytes.starts_with(b"PK") && bytes.windows(8).any(|w| w == b"mimetype") { olo_richtext::read_odt(&bytes) } else { olo_richtext::read_docx(&bytes) };
-            let (t2, r2, p2) = from_rich(read.unwrap());
+            let (t2, r2, p2) = from_rich(read.unwrap()).unwrap();
             assert_eq!(t2, text);
             assert_eq!(p2, paras);
             assert_eq!(Doc::with_paras(t2, Some(r2), None).runs(), Doc::with_paras(text.clone(), Some(runs.clone()), None).runs());
@@ -998,7 +1067,7 @@ mod tests {
         let t = rich.paragraphs[0].table.as_ref().expect("a table");
         assert!(t.header && t.rows.len() == 2 && olo_richtext::Table::cell_text(&t.rows[1][1]) == "1");
         // And back: rows again.
-        let (text2, _, paras2) = from_rich(rich);
+        let (text2, _, paras2) = from_rich(rich).unwrap();
         assert_eq!(text2, text);
         assert!(paras2[0].row.as_ref().is_some_and(|r| r.header));
         // Columns dragged wider keep their widths, through Word too.
@@ -1007,7 +1076,7 @@ mod tests {
             p.columns = vec![0.75, 0.25];
         }
         let docx = olo_richtext::write_docx(&to_rich(&text, &runs, &paras3, Align::Left)).unwrap();
-        let (_, _, paras4) = from_rich(olo_richtext::read_docx(&docx).unwrap());
+        let (_, _, paras4) = from_rich(olo_richtext::read_docx(&docx).unwrap()).unwrap();
         assert_eq!(paras4[1].row.as_ref().map(|r| r.columns.clone()), Some(vec![0.75, 0.25]));
         let html = to_html(&text, &runs, &paras, "t", Align::Left);
         assert!(html.contains("<table") && html.contains("<th") && html.contains("<td"));
@@ -1022,7 +1091,7 @@ mod tests {
         let rich = to_rich(text, &runs, std::slice::from_ref(&para), Align::Left);
         for bytes in [olo_richtext::write_docx(&rich).unwrap(), olo_richtext::write_odt(&rich).unwrap(), olo_richtext::write_rtf(&rich).unwrap()] {
             let back = olo_richtext::read_docx(&bytes).or_else(|_| olo_richtext::read_odt(&bytes)).or_else(|_| olo_richtext::read_rtf(&bytes)).unwrap();
-            let (_, _, paras) = from_rich(back);
+            let (_, _, paras) = from_rich(back).unwrap();
             assert_eq!((paras[0].left, paras[0].first, paras[0].right), (18.0, 36.0, 9.0));
             assert_eq!(paras[0].tabs, para.tabs);
         }
@@ -1053,7 +1122,7 @@ mod tests {
         assert_eq!(pic.data, std::fs::read(&file).unwrap());
         // Back: its character, the picture its style (a file of its own).
         let docx = olo_richtext::write_docx(&rich).unwrap();
-        let (t2, r2, p2) = from_rich(olo_richtext::read_docx(&docx).unwrap());
+        let (t2, r2, p2) = from_rich(olo_richtext::read_docx(&docx).unwrap()).unwrap();
         assert_eq!(t2, text);
         let back = r2.iter().find_map(|r| r.style.picture.clone()).expect("a picture");
         assert_eq!((back.width, back.height, back.alt.as_str()), (48.0, 48.0, "A printer"));

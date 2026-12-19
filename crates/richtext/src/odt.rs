@@ -863,6 +863,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     // The page's header and footer: its (first) master page's.
     for (k, (text, style)) in master_text(&styles_xml).into_iter().enumerate() {
         let Some(text) = text else { continue };
+        doc.page_set = true;
         let parts = crate::parts(&text, find(&styles, &style, &|p| p.align).unwrap_or_default());
         if k == 0 {
             doc.header = parts;
@@ -880,12 +881,14 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
 fn master_text(xml: &str) -> [(Option<String>, String); 2] {
     let mut out: [(Option<String>, String); 2] = Default::default();
     let (mut in_master, mut done, mut which, mut field) = (false, false, None::<usize>, false);
+    // (A header or footer there, with a paragraph or without.)
+    let mut found = [false; 2];
     for e in events(xml) {
         match e {
             X::Start(n, a) => match n.as_str() {
                 "master-page" if !done => in_master = true,
-                "header" if in_master => which = Some(0),
-                "footer" if in_master => which = Some(1),
+                "header" if in_master => (which, found[0]) = (Some(0), true),
+                "footer" if in_master => (which, found[1]) = (Some(1), true),
                 "p" | "h" => {
                     if let Some(w) = which {
                         let (text, style) = &mut out[w];
@@ -924,6 +927,12 @@ fn master_text(xml: &str) -> [(Option<String>, String); 2] {
                 }
             }
             X::Text(_) => {}
+        }
+    }
+    // An empty one is one still: its pages print no number.
+    for (text, found) in out.iter_mut().map(|(text, _)| text).zip(found) {
+        if found && text.is_none() {
+            *text = Some(String::new());
         }
     }
     out

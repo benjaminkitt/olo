@@ -35802,3 +35802,37 @@ Backup konnte Ihre Passwörter und Anmeldungen nicht lesen. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}: Konnte nicht gesichert werden. {} Importieren Sie die Sicherung erneut, sobald der Anmelde-Schlüsselbund bereit ist.
+
+New Rich Text
+Neues Rich-Text-Dokument
+
+Plain Text
+Reiner Text
+
+Rich Text
+Rich Text
+
+Rich Text Document
+RTF-Dokument
+
+OpenDocument Text
+OpenDocument-Text
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+Das Bild „{}“ kann nicht gelesen werden. Stellen Sie seine Datei wieder her oder entfernen Sie es aus dem Dokument, und sichern Sie dann erneut.
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+one: {n} Bild in diesem Dokument kann nicht gelesen werden. Stellen Sie seine Datei wieder her oder entfernen Sie es aus dem Dokument, und sichern Sie dann erneut.
+other: {n} Bilder in diesem Dokument können nicht gelesen werden. Stellen Sie ihre Dateien wieder her oder entfernen Sie sie aus dem Dokument, und sichern Sie dann erneut.
+
+The header and footer weren’t saved
+Kopf- und Fußzeile wurden nicht gesichert
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+Dieses Laufwerk kann sie nicht mit „{}“ aufbewahren. Der Text wurde gesichert, und Kopf- und Fußzeile bleiben in diesem Fenster. Um sie zu behalten, sichern Sie das Dokument als Rich Text oder auf einem anderen Laufwerk.
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+Seine Bilder konnten nicht gespeichert werden. Geben Sie Platz in Ihrem Benutzerordner frei, und öffnen Sie es dann erneut.
+
+Its pictures couldn’t be stored. {}
+Seine Bilder konnten nicht gespeichert werden. {}

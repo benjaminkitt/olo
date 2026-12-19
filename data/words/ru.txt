@@ -36405,3 +36405,39 @@ Backup couldn’t read your passwords and sign-ins. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}: не удалось сохранить. {} Импортируйте резервную копию снова, когда связка ключей для входа будет готова.
+
+New Rich Text
+Создать форматированный текст
+
+Plain Text
+Простой текст
+
+Rich Text
+Форматированный текст
+
+Rich Text Document
+Документ RTF
+
+OpenDocument Text
+Текст OpenDocument
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+Не удаётся прочитать изображение «{}». Верните его файл на место или удалите изображение из документа, затем сохраните снова.
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+one: Не удаётся прочитать {n} изображение в этом документе. Верните его файл на место или удалите изображение из документа, затем сохраните снова.
+few: Не удаётся прочитать {n} изображения в этом документе. Верните их файлы на место или удалите изображения из документа, затем сохраните снова.
+many: Не удаётся прочитать {n} изображений в этом документе. Верните их файлы на место или удалите изображения из документа, затем сохраните снова.
+other: Не удаётся прочитать изображения в этом документе: {n}. Верните их файлы на место или удалите изображения из документа, затем сохраните снова.
+
+The header and footer weren’t saved
+Колонтитулы не сохранены
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+Этот диск не может хранить их вместе с «{}». Текст сохранён, а колонтитулы остаются в этом окне. Чтобы сохранить их, сохраните документ как форматированный текст или на другом диске.
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+Не удалось сохранить его изображения. Освободите место в домашней папке и откройте его снова.
+
+Its pictures couldn’t be stored. {}
+Не удалось сохранить его изображения. {}

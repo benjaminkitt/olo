@@ -35502,3 +35502,36 @@ Backup couldn’t read your passwords and sign-ins. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}: 저장하지 못했습니다. {} 로그인 키 모음이 준비되면 백업을 다시 가져오세요.
+
+New Rich Text
+새 서식 있는 텍스트
+
+Plain Text
+일반 텍스트
+
+Rich Text
+서식 있는 텍스트
+
+Rich Text Document
+RTF 문서
+
+OpenDocument Text
+OpenDocument 텍스트
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+그림 ‘{}’을(를) 읽을 수 없습니다. 파일을 원래 위치에 되돌려 놓거나 문서에서 그림을 삭제한 다음 다시 저장하세요.
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+other: 이 문서의 그림 {n}개를 읽을 수 없습니다. 파일을 원래 위치에 되돌려 놓거나 문서에서 그림을 삭제한 다음 다시 저장하세요.
+
+The header and footer weren’t saved
+머리글 및 바닥글이 저장되지 않음
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+이 디스크에는 머리글 및 바닥글을 ‘{}’와(과) 함께 보관할 수 없습니다. 텍스트는 저장되었으며, 머리글 및 바닥글은 이 창에 남아 있습니다. 보관하려면 문서를 서식 있는 텍스트로 저장하거나 다른 디스크에 저장하세요.
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+그림을 저장할 수 없습니다. 홈 폴더의 공간을 확보한 다음 다시 여세요.
+
+Its pictures couldn’t be stored. {}
+그림을 저장할 수 없습니다. {}

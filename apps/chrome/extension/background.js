@@ -1125,12 +1125,18 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   if (change.url && tab.active) tellShown();
 });
 
+// Lists with none under way, since the last with some. The host lets a
+// download go when two lists in a row leave it out (one taken off
+// Chrome's list before it was said to be done), so the interval stops
+// only after the second empty list.
+let emptyLists = 0;
 async function tellDownloads() {
   const going = (await chrome.downloads.search({ state: "in_progress" })).filter((d) => d.filename);
   // (Nothing to say, and nobody listening yet: no need to start the host.)
   if (going.length || port) tellHost({ downloads: going.map(downloadOf) });
+  emptyLists = going.length ? 0 : emptyLists + 1;
   if (going.length && !watching) watching = setInterval(tellDownloads, DOWNLOADS_EVERY);
-  if (!going.length && watching) {
+  if (emptyLists >= 2 && watching) {
     clearInterval(watching);
     watching = null;
   }

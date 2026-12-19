@@ -262,6 +262,10 @@ pub struct Document {
     /// number and how many pages there are.
     pub header: [String; 3],
     pub footer: [String; 3],
+    /// Whether the document has a header and footer at all, every part
+    /// of them empty perhaps: an empty pair set on purpose stands for
+    /// pages with no number where a program would print one.
+    pub page_set: bool,
 }
 
 /// A piece of a header's or footer's part: text, or a field.
@@ -508,6 +512,7 @@ mod tests {
             font: Some("Noto Sans".into()),
             header: ["Olo".into(), String::new(), "{page} of {pages}".into()],
             footer: [String::new(), "Page {page}".into(), String::new()],
+            page_set: true,
         }
     }
 
@@ -558,5 +563,33 @@ mod tests {
         let doc = sample();
         let back = read_odt(&write_odt(&doc).unwrap()).unwrap();
         assert_eq!(back, doc);
+    }
+
+    /// An OpenDocument header and footer with nothing in them, not even
+    /// a paragraph, are set still: their pages print no number.
+    #[test]
+    fn an_empty_opendocument_header_is_set() {
+        use std::io::{Read as _, Write as _};
+        let mut from = zip::ZipArchive::new(std::io::Cursor::new(write_odt(&sample()).unwrap())).unwrap();
+        let mut to = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        // (Each one's paragraph taken out: `<style:header/>`.)
+        let emptied = |xml: &str, tag: &str| {
+            let (before, rest) = xml.split_once(&format!("<style:{tag}>")).expect("one there");
+            let (_, after) = rest.split_once(&format!("</style:{tag}>")).expect("its end");
+            format!("{before}<style:{tag}/>{after}")
+        };
+        for k in 0..from.len() {
+            let mut file = from.by_index(k).unwrap();
+            let name = file.name().unwrap().into_owned();
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).unwrap();
+            if name == "styles.xml" {
+                data = emptied(&emptied(std::str::from_utf8(&data).unwrap(), "header"), "footer").into_bytes();
+            }
+            to.start_file(name, zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            to.write_all(&data).unwrap();
+        }
+        let doc = read_odt(&to.finish().unwrap().into_inner()).unwrap();
+        assert!(doc.page_set && doc.header.iter().chain(&doc.footer).all(String::is_empty), "{:?} {:?}", doc.header, doc.footer);
     }
 }

@@ -383,15 +383,29 @@ pub struct InPane {
 }
 
 /// What a view held in a pane ([`InPane`]) never asks of its app while it changes nothing.
-const PANE_CHANGES: &[&str] = &[
-    "new-folder", "rename", "duplicate", "link", "undo", "redo", "trash", "remote-delete", "restore", "empty-trash", "cut", "copy", "paste", "paste-into", "older-versions",
-];
+const PANE_CHANGES: &[&str] =
+    &["new-folder", "rename", "duplicate", "link", "undo", "redo", "trash", "remote-delete", "restore", "empty-trash", "cut", "copy", "paste", "paste-into", "older-versions"];
 
 /// What only a window of its own on this computer does (its own windows, this computer's
 /// places, Tracker's and Rex's own windows): never asked in a pane.
 const PANE_NEVER: &[&str] = &[
-    "new", "new-window", "open-new-window", "group-windows", "terminal", "terminal-selected", "rex", "rex-selected", "go-desktop", "go-root", "go-trash", "favorite-on", "favorite-off",
-    "find", "quick-look", "info", "navigator",
+    "new",
+    "new-window",
+    "open-new-window",
+    "group-windows",
+    "terminal",
+    "terminal-selected",
+    "rex",
+    "rex-selected",
+    "go-desktop",
+    "go-root",
+    "go-trash",
+    "favorite-on",
+    "favorite-off",
+    "find",
+    "quick-look",
+    "info",
+    "navigator",
 ];
 
 pub struct FolderWin {
@@ -2149,7 +2163,8 @@ impl FolderWin {
             list.on_drag(cx.listener(|f: &mut FolderWin, row: &usize, cx| {
                 let paths: Vec<PathBuf> = f.list_model.state().selected.iter().filter_map(|&i| f.entries.get(i)).map(|e| e.path.clone()).collect();
                 let Some(e) = f.entries.get(*row).cloned() else { return };
-                let d = items::Drag { paths, icon: items::icon_of(&e).to_owned(), size: items::MINI, hotspot: point(px(items::MINI / 2.0), px(items::MINI / 2.0)), ask: false, name: e.label().to_owned() };
+                let d =
+                    items::Drag { paths, icon: items::icon_of(&e).to_owned(), size: items::MINI, hotspot: point(px(items::MINI / 2.0), px(items::MINI / 2.0)), ask: false, name: e.label().to_owned() };
                 items::start(cx, f.id, d, || FolderMsg::DragOver);
             }))
         } else {
@@ -2175,8 +2190,8 @@ impl FolderWin {
         let can_fwd = self.can_go(1);
         let is_remote = remote.is_some();
         let remote_state = self.remote_state.clone();
-        let is_connecting =
-            matches!(remote_state, Some(crate::remote::HostState::Connecting | crate::remote::HostState::Reconnecting)) || (is_remote && self.loading && self.error.is_none() && remote_state.is_none());
+        let is_connecting = matches!(remote_state, Some(crate::remote::HostState::Connecting | crate::remote::HostState::Reconnecting))
+            || (is_remote && self.loading && self.error.is_none() && remote_state.is_none());
         let is_disconnected = is_remote && !is_connecting && !matches!(remote_state, Some(crate::remote::HostState::Connected));
         let parent_plan = plan_parent(self.view, &self.path, self.panes.last().map(|p| p.path.as_path()));
         // Popping an already-open column pane works locally in memory even when
@@ -4074,11 +4089,12 @@ pub fn open_with_kind(entries: &[Entry]) -> Option<String> {
 /// A new 560 pt folder window has 538 pt for its columns after
 /// the frame, scroll bar and a little slack. Name gives Size and
 /// Modified room for the current language. Kind needs its full
-/// width for “Olo Settings Backup” and “Downloading, 99%”.
+/// width for “OpenDocument Text”, “Olo Settings Backup” and
+/// “Downloading, 99%”.
 pub fn list_columns() -> [Column; 4] {
     let modified = olo_kit::file_panel::modified_width();
     let size = olo_kit::file_panel::size_width().max(74.0);
-    [Column::new("Name", 416.0 - modified - size), Column::new("Size", size).right(), Column::new("Modified", modified), Column::new("Kind", 122.0)]
+    [Column::new("Name", 412.0 - modified - size), Column::new("Size", size).right(), Column::new("Modified", modified), Column::new("Kind", 126.0)]
 }
 
 #[cfg(test)]
@@ -4163,6 +4179,8 @@ mod tests {
             Kind::Executable,
             Kind::Document,
             Kind::WordDocument,
+            Kind::RichText,
+            Kind::OpenDocumentText,
             Kind::Spreadsheet,
             Kind::Presentation,
             Kind::Font,

@@ -20029,11 +20029,128 @@ so); unwritable files are read-only (selectable, not editable).
 StyledEdit writes to a fresh hidden sibling (`.olo-<random>.saving`)
 before renaming over the original. Its attribute writer
 (`apps/styled-edit/src/doc/attributes.rs`) tries the complete plain JSON
-set first (`user.olo.styles`, `user.olo.alignment`, `user.olo.wrap`,
-`user.olo.paragraphs`, `user.olo.page`). Reading falls back to
-`user.tabula.*` when `user.olo.*` is absent. If a size or space limit
-stops that attempt, StyledEdit removes the attributes written on the
-draft so far and compresses every present attribute, including `wrap`.
+set first (`user.olo.styles`, `user.olo.alignment`,
+`user.olo.paragraphs`). Reading falls back to `user.tabula.*` when
+`user.olo.*` is absent. If a size or space limit stops that attempt,
+StyledEdit removes the attributes written on the draft so far and
+compresses each of them.
+
+Wrap Lines (`user.olo.wrap`, written only when it is off) and the header
+and footer (`user.olo.page`) are small settings, written apart after the
+others (`doc::small`). A file system that keeps no attributes (FAT32,
+exFAT, NFSv3) doesn't stop the save for them. `doc::save` says in
+`Written::page_kept` whether the header and footer were kept. When they
+weren't, the window saves the text, keeps the header and footer, and
+opens the alert “The header and footer weren’t saved” once in that
+window (`page_not_kept_said`; `DocView::page_not_kept_said` remembers
+it was said). A Close, Revert or Quit whose save shows that alert stops
+there: the window stays open with the alert, and the next Close closes.
+The window marks that its header and footer are in it only
+(`DocView::page_only_here`). Its snapshot keeps that mark and that the
+alert was shown, so a window restored after an upgrade takes them back
+when its file has none of its own, and doesn't say it again. Wrap Lines
+fails without a word. A Rich Text file keeps its header and footer
+inside itself. A header and footer set with nothing in them (pages with
+no number) are written as an empty `\header` and `\footer`, and read
+back as set (`olo_richtext::Document::page_set`): the other readers set
+it for a header or footer part, empty or not.
+
+A styled document saved under a `.rtf` name, in any case, is written as
+Rich Text (`save_rich_text`, through the same draft and rename:
+`doc::save_rich`), with its header and footer in the file and no style
+attributes beside it. `convert::to_rich_whole` reads every picture for
+the save, those in a table's cells too, each a paragraph of its own
+there, and checks each is whole (`pictures::whole`: a PNG's chunks to
+IEND or a JPEG's segments to its end, and a full decode). When one
+can't be read whole, nothing is written, the document stays unsaved,
+and the window says “… couldn't be saved.” with the picture's name
+(“The picture “…” can’t be read. Put its file back or remove it from
+the document, then save again.”) or, for more than one, how many. A
+picture is read only from a plain file, opened without waiting and
+read and decoded through that one handle (`pictures::export_bytes`,
+`olo_images::open_bytes`): a pipe or a device put in its place is a
+picture that can't be read, never a save that waits for ever.
+Export still leaves out a picture it can't read. A picture that shares
+a line with text is written on a line of its own, the text before and
+after it as paragraphs, so the file read again has it there.
+
+The window reads a file with a `.rtf` name that starts `{\rtf` as the
+document in it (`doc::load`, `load_rich_text`): opened again, read again
+after another program wrote it, or reverted, it shows the document, its
+pictures and header and footer, never the RTF as text. Its Wrap Lines
+comes from beside it. A styled window whose file has a `.rtf` name is
+Rich Text and stays so: a save there never makes it Markdown or code by
+its first line, and Document ▸ Language greys every other language (an
+agent's `language:…` is refused the same way). That holds from the start
+of its first save under the name (`DocView::is_rich_text_file` reads the
+file being written as well as `path`), so a switch made while it is
+written can't make the next save write text over the Rich Text file. To
+make it another kind, save it under another name with Save As. A
+Markdown or code window saved under a `.rtf` name writes its source
+there, as under any other name. The kit names a `.rtf` file “Rich Text
+Document” and a `.odt` file “OpenDocument Text” in Tracker and the file
+panel's Kind column (`files::Kind::RichText`, `Kind::OpenDocumentText`,
+both with the Word document's icon); before, both were “Word Document”.
+
+File ▸ New, and Deskbar's and Tracker's new document, make a Markdown
+document (`Hub::new_doc`). File ▸ New Rich Text (`new-rich`, ⇧⌘N,
+`styled-edit.new-rich` in `olo_protocol::app_keys`) makes a styled one
+marked as Rich Text (`DocView::rich`). Save As in a window without a
+file of its own proposes a name that ends as the document will be
+written (`DocView::proposed`): `.md` for Markdown, a code language's
+first extension (or `.txt`), `.rtf` for a Rich Text document or one with
+styles, paragraph settings or alignment (`Doc::is_plain`), and `.txt`
+for words alone. A window with a file proposes that file's name.
+Document ▸ Language's first item, which shows the document as styled
+text, reads “Rich Text” for such a document and “Plain Text” otherwise.
+
+A Word, OpenDocument or Rich Text file opened or imported is a copy. The
+window keeps the file it came from in `DocView::copied_from`, never in
+`path`, so Save never writes over that file without asking. Its Save As
+starts in the source's folder and proposes the source's name, ending as
+the window would write it now: `.rtf` for Rich Text, `.md` for Markdown,
+a language's own for code. A copy of `Report.rtf` made Markdown proposes
+`Report.md`, so the Rich Text it came from isn't offered to be written
+over with Markdown. A copy is unsaved only from its first edit: the file
+it came from holds it until then, so an untouched copy closes without a
+question. A snapshot says whether the window had unsaved changes
+(`SavedDoc::unsaved`), so a copy stays untouched through a reload, and
+an emptied one, or an untitled one whose only change is its header,
+stays unsaved. A snapshot from an older build, which lacks it, comes
+back as before: untitled text is unsaved unless it is empty. A
+snapshot's paths (`path`, `copied_from`, `real_folder`) are kept whole
+(`snapshot_path`): a UTF-8 path as a string, as older builds wrote it,
+and any other as its bytes, so a window in a folder whose name isn't
+UTF-8 still has a snapshot and keeps its unsaved work through an
+upgrade. A Rich Text file read in keeps its Wrap Lines from beside it.
+
+A Word, OpenDocument or Rich Text document's pictures are kept as files
+in StyledEdit's cache (`pictures::hold`) while it is open. When one
+can't be kept there (a full disk, a folder that can't be written), the
+document isn't opened (`pictures::NotStored`): the alert says “Its
+pictures couldn’t be stored.”, and on a full disk how to make room.
+Opened without them, its next save would leave them out with nothing
+said. A held picture is named by its bytes' SHA-256 (`held-<sum>.<ext>`;
+a picture fetched from the web, in the same folder, is named by its
+address's). One already in the cache is compared with the document's
+bytes, its length first and then a piece at a time (`pictures::holds`),
+and written again when another program changed it or cut it short, so a
+document read in shows its own picture. A save as Rich Text checks each
+held picture's bytes against its name (`pictures::held_whole`), and one
+changed in the cache since is refused as a picture that can't be read:
+nothing is written over the file. One held by an older build, named by
+16 hex digits of a hash that may differ between builds, is saved as it
+is.
+
+A document opened through a link reads its pictures from its real
+folder. `doc::load` gives the file's canonical path (`Loaded::real`):
+a styled document's pictures are made absolute from it, and the window
+keeps its folder (`DocView::real_folder`, `DocView::folder`) for a
+Markdown document's pictures and relative links. Import reads a Markdown
+file's pictures from its real folder too. A real folder whose name isn't
+UTF-8 isn't used (`doc::real_place`): a picture's path is a string, so
+its pictures are read from the document's own folder, as before links
+were followed.
 
 Each compressed value (up to 16 MiB of JSON) starts with a 44-byte
 header (`"OSZ"`, version byte `1`, the JSON length and compressed
@@ -20342,7 +20459,8 @@ reads `.docx`, `.odt` and `.rtf` too (and Open takes them there: they
 aren't plain text; their tables come in as tables), and Export writes
 any of them, each span's size,
 font and colour said, in Olo's font, so they look in Word or LibreOffice
-as they do here.
+as they do here. RTF keeps a picture's description as Word writes it (a
+`\*\picprop` shape property named `wzDescription`) and reads it back.
 
 `fonts.rs` owns a font database on a worker thread: it lists families for
 the Font menu (in submenus titled like a dictionary's guide words) and
@@ -27789,6 +27907,9 @@ A program without windows (a helper app_server starts) uses
 `Notifier::with_events(app, entry, |e: NoteEvent| …)` instead; the
 callback runs on the listener thread. Tracker's "Finished copying…" (jobs
 of 10 s or more; `OLO_TRACKER_NOTIFY_AFTER_MS` in debug builds) uses it.
+A test of code that notifies gives it `Notifier::unconnected()`, which
+shows nothing and connects to no bus, so the test never reaches the
+account's session.
 A program about to end says `notes.sync(within)` first: it returns once
 what was asked before it has been sent (its last note would otherwise
 go unsent with it), and whether all of it was since it last asked
@@ -31715,7 +31836,19 @@ cancelled says why). Tracker shows a `NAME.crdownload` as `NAME`, of the
 kind it will be, with a bar under its icon (icon views, the column
 preview) and "3.1 of 10 MB" / "Downloading, 31%" in its Size and Kind
 (`Entry::downloading`, `label`, `size_text`, `kind_text`); Chrome renames
-it when done, and the bar goes. In olo-slack's Chrome, Chrome's own
+it when done, and the bar goes. The mark moves with the rename, so when
+Chrome says a download finished the host takes it off the file on a
+thread of its own (`Downloads::unmark`,
+`olo_kit::files::clear_expected_size`). `set_expected_size` says which
+file it marked (`files::Marked`, its device and inode), and the mark
+comes off only that file: never through a link at the download's name,
+nor off another file put there. Chrome can say a download finished after
+a list of those under way without it, so a mark is kept until two lists
+in a row leave it out; then the download is let go and its file unmarked
+as when Chrome says so (one taken off Chrome's own list first, which
+Chrome never says finished). The extension stops its half-second lists
+only after the second empty one in a row (`tellDownloads`), so the last
+download is let go too. In olo-slack's Chrome, Chrome's own
 download UI is off (`chrome.downloads.setUiOptions`, the `downloads.ui`
 permission, set as its host says it's Slack's, at each start): Slack's
 window is an app's, without Chrome's toolbar, and Chrome's bubble,

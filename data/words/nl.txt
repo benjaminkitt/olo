@@ -35802,3 +35802,37 @@ Back-up kon uw wachtwoorden en aanmeldgegevens niet lezen. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}: kon niet worden opgeslagen. {} Importeer de back-up opnieuw zodra de aanmeldsleutelbos klaar is.
+
+New Rich Text
+Nieuwe opgemaakte tekst
+
+Plain Text
+Platte tekst
+
+Rich Text
+Opgemaakte tekst
+
+Rich Text Document
+RTF-document
+
+OpenDocument Text
+OpenDocument-tekst
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+De afbeelding ‘{}’ kan niet worden gelezen. Zet het bestand terug of verwijder de afbeelding uit het document, en sla het daarna opnieuw op.
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+one: {n} afbeelding in dit document kan niet worden gelezen. Zet het bestand terug of verwijder de afbeelding uit het document, en sla het daarna opnieuw op.
+other: {n} afbeeldingen in dit document kunnen niet worden gelezen. Zet de bestanden terug of verwijder de afbeeldingen uit het document, en sla het daarna opnieuw op.
+
+The header and footer weren’t saved
+Kop- en voettekst zijn niet opgeslagen
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+Deze schijf kan ze niet bij ‘{}’ bewaren. De tekst is opgeslagen, en de kop- en voettekst blijven in dit venster. Sla het document op als opgemaakte tekst of op een andere schijf om ze te bewaren.
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+De afbeeldingen ervan konden niet worden opgeslagen. Maak ruimte vrij in uw thuismap en open het daarna opnieuw.
+
+Its pictures couldn’t be stored. {}
+De afbeeldingen ervan konden niet worden opgeslagen. {}

@@ -35502,3 +35502,36 @@ Backup couldn’t read your passwords and sign-ins. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}：保存できませんでした。{} ログインキーリングの準備ができたら、バックアップをもう一度インポートしてください。
+
+New Rich Text
+新規リッチテキスト
+
+Plain Text
+プレーンテキスト
+
+Rich Text
+リッチテキスト
+
+Rich Text Document
+RTF書類
+
+OpenDocument Text
+OpenDocumentテキスト
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+画像「{}」を読み込めません。ファイルを元の場所に戻すか、画像をドキュメントから削除してから、もう一度保存してください。
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+other: このドキュメントの画像{n}個を読み込めません。ファイルを元の場所に戻すか、画像をドキュメントから削除してから、もう一度保存してください。
+
+The header and footer weren’t saved
+ヘッダーとフッターは保存されませんでした
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+このディスクでは「{}」と一緒にヘッダーとフッターを保持できません。テキストは保存され、ヘッダーとフッターはこのウィンドウに残ります。保持するには、ドキュメントをリッチテキストとして保存するか、別のディスクに保存してください。
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+画像を保存できませんでした。ホームフォルダーの空き容量を増やしてから、もう一度開いてください。
+
+Its pictures couldn’t be stored. {}
+画像を保存できませんでした。{}

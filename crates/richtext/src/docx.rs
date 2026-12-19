@@ -763,6 +763,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     if let Some((text, align)) = &header_footer[1] {
         doc.footer = crate::parts(text, *align);
     }
+    doc.page_set = header_footer.iter().any(Option::is_some);
     doc.tidy();
     Ok(doc)
 }

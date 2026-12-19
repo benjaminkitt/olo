@@ -1,12 +1,12 @@
 //! Chrome's downloads in Olo, as the extension tells of them
 //! (background.js): `{downloads: [...]}` with the ones under way, every
-//! half second while there are any, and `{downloaded: {...}}` when one
-//! finishes or fails. Deskbar shows how far along they are on Chrome's
-//! entry (a `com.canonical.Unity.LauncherEntry` update, as Chrome itself
-//! would send through libunity), the file being written is marked with
-//! the size it will be (`olo_kit_base::files::EXPECTED_SIZE`, which Tracker
-//! shows it by), and a
-//! finished one is an Olo notification: Open, Open in Tracker.
+//! half second while there are any (and two empty lists once there are
+//! none), and `{downloaded: {...}}` when one finishes or fails. Deskbar
+//! shows how far along they are on Chrome's entry (a
+//! `com.canonical.Unity.LauncherEntry` update, as Chrome itself would send
+//! through libunity), the file being written is marked with the size it
+//! will be (`olo_kit_base::files::EXPECTED_SIZE`, which Tracker shows it
+//! by), and a finished one is an Olo notification: Open, Open in Tracker.
 //!
 //! Where Chrome's own download UI is off (Slack's window: `Whose::shown`)
 //! each one under way is a notification too, from the moment Chrome knows
@@ -96,8 +96,14 @@ pub struct Downloads {
     /// Those held told of already (by id).
     held: Vec<u64>,
     bus: Option<zbus::blocking::Connection>,
-    /// Marked with `EXPECTED` already (by id).
-    marked: Vec<u64>,
+    /// Those whose partial is marked with the size it will be
+    /// (`EXPECTED_SIZE`), by id, till Chrome says the download ended or
+    /// it is let go (`going`).
+    marked: HashMap<u64, Mark>,
+    /// The marks being taken off finished downloads' files: each says
+    /// when it is off.
+    #[cfg(test)]
+    unmarking: Vec<std::sync::mpsc::Receiver<()>>,
     /// What Deskbar was last told (count, progress), to tell it only
     /// changes.
     told: Option<(usize, Option<f64>)>,
@@ -152,7 +158,28 @@ impl Downloads {
                 eprintln!("olo-chrome: {e}");
             }
         });
-        Downloads { whose, notes, shown, held: Vec::new(), bus: zbus::blocking::Connection::session().ok(), marked: Vec::new(), told: None, going: HashMap::new() }
+        Downloads::with(whose, notes, shown, zbus::blocking::Connection::session().ok())
+    }
+
+    fn with(whose: Whose, notes: Notifier, shown: std::sync::Arc<olo_sync::Mutex<HashMap<NoteId, About>>>, bus: Option<zbus::blocking::Connection>) -> Downloads {
+        Downloads {
+            whose,
+            notes,
+            shown,
+            held: Vec::new(),
+            bus,
+            marked: HashMap::new(),
+            #[cfg(test)]
+            unmarking: Vec::new(),
+            told: None,
+            going: HashMap::new(),
+        }
+    }
+
+    /// One for a test: its notes go nowhere, and it tells no bus.
+    #[cfg(test)]
+    fn unconnected(whose: Whose) -> Downloads {
+        Downloads::with(whose, Notifier::unconnected(), Default::default(), None)
     }
 
     /// One Chrome holds until the person keeps or deletes it, thinking it
@@ -175,15 +202,34 @@ impl Downloads {
 
     /// The ones under way now.
     pub fn going(&mut self, list: &[Download]) {
+        // (Each mark counted as left out, then found again in the list:
+        // one pass over each.)
+        for mark in self.marked.values_mut() {
+            mark.missed = mark.missed.saturating_add(1);
+        }
         for d in list {
-            if let Some(total) = d.total
-                && !self.marked.contains(&d.id)
-                && olo_kit_base::files::set_expected_size(&partial_of(&d.file), total)
+            if let Some(mark) = self.marked.get_mut(&d.id) {
+                mark.missed = 0;
+                // (Its name as Chrome has it now: the file to unmark when
+                // it is let go.)
+                mark.file.clone_from(&d.file);
+            } else if let Some(total) = d.total
+                && let Some(marked) = olo_kit_base::files::set_expected_size(&partial_of(&d.file), total)
             {
-                self.marked.push(d.id);
+                self.marked.insert(d.id, Mark { file: d.file.clone(), marked, missed: 0 });
             }
         }
-        self.marked.retain(|id| list.iter().any(|d| d.id == *id));
+        // One left out of a list has ended, and Chrome says so in `done`,
+        // which can come after that list. One left out of two lists in a
+        // row ended with no word (taken off Chrome's own list first; the
+        // extension sends a second empty list before it stops): it is let
+        // go, and its file unmarked as `done` would.
+        let ended: Vec<u64> = self.marked.iter().filter(|(_, mark)| mark.missed >= 2).map(|(id, _)| *id).collect();
+        for id in ended {
+            if let Some(Mark { file, marked, .. }) = self.marked.remove(&id) {
+                self.unmark(file, marked);
+            }
+        }
         let told = (list.len(), progress(list));
         if self.told != Some(told) {
             self.told = Some(told);
@@ -231,6 +277,14 @@ impl Downloads {
 
     /// One finished, or stopped for good.
     pub fn done(&mut self, d: &Download) {
+        let mark = self.marked.remove(&d.id);
+        if d.error.is_none()
+            && let Some(mark) = mark
+        {
+            // (At the name Chrome gives it now, which can differ from the
+            // last list's.)
+            self.unmark(d.file.clone(), mark.marked);
+        }
         // Its note while it went, if that is still on the screen: what it
         // ends as takes its place there.
         let was = self.going.remove(&d.id).map(|g| g.note).filter(|id| self.shown.lock().unwrap_or_else(|e| e.into_inner()).remove(id).is_some());
@@ -318,6 +372,37 @@ fn progress(list: &[Download]) -> Option<f64> {
     (total > 0).then(|| ((received as f64 / total as f64).clamp(0.0, 1.0) * 1000.0).round() / 1000.0)
 }
 
+/// A download marked with the size it will be.
+struct Mark {
+    /// Its file, once whole, as the last list named it.
+    file: PathBuf,
+    /// The partial marked, whose device and inode its file keeps through
+    /// Chrome's rename.
+    marked: olo_kit_base::files::Marked,
+    /// How many lists of those under way left it out, in a row.
+    missed: u8,
+}
+
+impl Downloads {
+    /// A download that finished: its `file`, renamed from the partial that
+    /// carried [`olo_kit_base::files::EXPECTED_SIZE`] (`marked`), has the
+    /// mark taken off, on a thread of its own (a slow disk holds up nothing
+    /// Chrome tells meanwhile). Only off that file: not through a link put
+    /// at its name since, nor off another file there, nor off a partial
+    /// left where it was (a download that failed, which may go on).
+    fn unmark(&mut self, file: PathBuf, marked: olo_kit_base::files::Marked) {
+        #[cfg(test)]
+        let (off, unmarking) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().name("download-done".into()).spawn(move || {
+            olo_kit_base::files::clear_expected_size(&file, marked);
+            #[cfg(test)]
+            let _ = off.send(());
+        });
+        #[cfg(test)]
+        self.unmarking.push(unmarking);
+    }
+}
+
 /// The file Chrome writes `file` to until it is done.
 pub fn partial_of(file: &Path) -> PathBuf {
     let mut p = file.as_os_str().to_owned();
@@ -367,6 +452,88 @@ mod tests {
         assert_eq!(progress(&[d(1, 25, Some(100)), d(2, 50, Some(100))]), Some(0.375));
         // One of unknown size: no bar, just the count.
         assert_eq!(progress(&[d(1, 25, Some(100)), d(2, 50, None)]), None);
+    }
+
+    /// A finished download's file doesn't keep the mark of a file still
+    /// coming: the mark its partial carried goes with the rename, and is
+    /// taken off when Chrome says it is done, after a list without it too.
+    /// Not off a file another put at its name since, nor through a link
+    /// there to one still coming, nor off one that failed, whose partial
+    /// may go on. One renamed since the last list loses it at the name
+    /// `done` gives. The last download, taken off Chrome's list before it
+    /// said it was done, is let go at the extension's last two lists, both
+    /// empty, and so is one renamed by a list in between, at its new name.
+    #[test]
+    fn a_finished_download_loses_its_expected_size() {
+        use olo_kit_base::files::expected_size;
+        const UNMARK_HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+        let dir = crate::test_dir::new("downloads-");
+        let download = |id, name: &str| Download { id, file: dir.path().join(name), received: 0, total: Some(4096), paused: false, url: String::new(), error: None };
+        let list = [
+            download(1, "done.zip"),
+            download(2, "going.iso"),
+            download(3, "other.pdf"),
+            download(4, "linked.pdf"),
+            download(5, "coming.mp4"),
+            download(6, "erased.tar"),
+            download(7, "a.zip"),
+            download(8, "first.zip"),
+        ];
+        for d in &list {
+            std::fs::write(partial_of(&d.file), b"part").unwrap();
+        }
+        let mut downloads = Downloads::unconnected(CHROME);
+        downloads.going(&list);
+        for d in &list {
+            assert_eq!(expected_size(&partial_of(&d.file)), Some(4096), "TMPDIR must keep user attributes");
+        }
+        // A later list names the last one's file otherwise.
+        let mut later = list.clone();
+        later[7].file = dir.path().join("second.zip");
+        downloads.going(&later);
+        let [done, going, other, linked, coming, erased, renamed, moved] = list;
+        let unmarked = |downloads: &mut Downloads| {
+            for unmarking in downloads.unmarking.drain(..) {
+                unmarking.recv_timeout(UNMARK_HANG_GUARD).expect("the hang guard expired waiting for a mark to come off");
+            }
+        };
+        let finish = |downloads: &mut Downloads, d: &Download| {
+            downloads.done(d);
+            unmarked(downloads);
+        };
+        // Chrome renames the partial when it is whole, then says so, after
+        // a list without it.
+        std::fs::rename(partial_of(&done.file), &done.file).unwrap();
+        downloads.going(&[]);
+        finish(&mut downloads, &done);
+        assert_eq!(expected_size(&done.file), None, "the mark stayed on a finished download told of after a list without it");
+        // Another file at its name by then, still coming: it keeps its mark.
+        std::fs::rename(partial_of(&coming.file), &other.file).unwrap();
+        finish(&mut downloads, &other);
+        assert_eq!(expected_size(&other.file), Some(4096), "the mark came off another file at the download’s name");
+        // A link at its name to one still coming: nothing through it.
+        std::os::unix::fs::symlink(partial_of(&going.file), &linked.file).unwrap();
+        finish(&mut downloads, &linked);
+        assert_eq!(expected_size(&partial_of(&going.file)), Some(4096), "the mark came off through a link");
+        // One that failed leaves its partial as it is.
+        finish(&mut downloads, &Download { error: Some("NETWORK_FAILED".into()), ..going.clone() });
+        assert_eq!(expected_size(&partial_of(&going.file)), Some(4096));
+        // Renamed by Chrome since the last list: `done` gives the name.
+        let b = dir.path().join("b.zip");
+        std::fs::rename(partial_of(&renamed.file), &b).unwrap();
+        finish(&mut downloads, &Download { file: b.clone(), ..renamed });
+        assert_eq!(expected_size(&b), None, "the mark stayed on a download renamed before its end");
+        // The last ones whole, then the extension's second empty list,
+        // with no word from Chrome.
+        std::fs::rename(partial_of(&erased.file), &erased.file).unwrap();
+        let second = dir.path().join("second.zip");
+        std::fs::rename(partial_of(&moved.file), &second).unwrap();
+        downloads.going(&[]);
+        unmarked(&mut downloads);
+        assert_eq!(expected_size(&erased.file), None, "one Chrome never said was done kept its mark");
+        assert_eq!(expected_size(&second), None, "one let go kept its mark at the name a later list gave");
+        assert!(downloads.marked.is_empty(), "downloads that ended were kept: {:?}", downloads.marked.keys().collect::<Vec<_>>());
+        assert_eq!(expected_size(&other.file), Some(4096), "letting go of one took the mark off another file");
     }
 
     #[test]

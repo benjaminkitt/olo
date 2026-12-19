@@ -1,8 +1,9 @@
 //! Writes try the complete plain JSON attribute set first on a fresh draft.
 //! If a size or space limit stops that attempt, the attributes written so
-//! far are removed and every attribute (including `wrap`) is compressed.
-//! Older StyledEdit builds read and save these files as plain text and
-//! can lose their styles.
+//! far are removed and every attribute is compressed. Wrap Lines and the
+//! header and footer are written apart, plain, and only where the file
+//! system keeps them (`doc::small`). Older StyledEdit builds read and save
+//! these files as plain text and can lose their styles.
 //!
 //! Each compressed value starts with "OSZ", version byte 1, the uncompressed
 //! JSON and compressed payload sizes (little-endian u32), and the SHA-256 of
@@ -57,6 +58,19 @@ pub mod testing {
 
     pub fn style_error() -> io::Error {
         refused(io::Error::from_raw_os_error(libc::ENOSPC))
+    }
+
+    /// Folders whose files take no attribute from StyledEdit, as on a
+    /// file system without user.* attributes (FAT32, exFAT, NFSv3).
+    static REFUSING: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub fn refuse_attributes_in(folder: &std::path::Path) {
+        REFUSING.lock().unwrap_or_else(|e| e.into_inner()).push(folder.canonicalize().unwrap());
+    }
+
+    pub(super) fn refuses(file: &File) -> bool {
+        let Ok(at) = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) else { return false };
+        REFUSING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|folder| at.starts_with(folder))
     }
 
     pub fn damage_styles(path: &std::path::Path) {
@@ -119,6 +133,10 @@ fn write(file: &File, name: &str, value: &[u8]) -> io::Result<()> {
 }
 
 pub(super) fn set_raw(file: &File, name: &str, value: &[u8]) -> io::Result<()> {
+    #[cfg(test)]
+    if testing::refuses(file) {
+        return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
+    }
     let key = std::ffi::CString::new(name)?;
     // SAFETY: the descriptor, name and buffer are valid for the call.
     if unsafe { libc::fsetxattr(file.as_raw_fd(), key.as_ptr(), value.as_ptr().cast(), value.len(), 0) } != 0 {

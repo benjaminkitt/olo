@@ -35805,3 +35805,37 @@ Backup couldn’t read your passwords and sign-ins. {}
 
 {}: couldn’t be saved. {} Import the backup again once the login keyring is ready.
 {}: सहेजा नहीं जा सका। {} लॉगिन कीरिंग तैयार होने पर बैकअप को फिर से आयात करें।
+
+New Rich Text
+नया रिच टेक्स्ट
+
+Plain Text
+सादा टेक्स्ट
+
+Rich Text
+रिच टेक्स्ट
+
+Rich Text Document
+RTF दस्तावेज़
+
+OpenDocument Text
+OpenDocument टेक्स्ट
+
+The picture “{}” can’t be read. Put its file back or remove it from the document, then save again.
+चित्र “{}” पढ़ा नहीं जा सकता। इसकी फ़ाइल वापस रखें या इसे दस्तावेज़ से हटाएँ, फिर दोबारा सहेजें।
+
+{n} pictures in this document can’t be read. Put their files back or remove them from the document, then save again.
+one: इस दस्तावेज़ का {n} चित्र पढ़ा नहीं जा सकता। इसकी फ़ाइल वापस रखें या इसे दस्तावेज़ से हटाएँ, फिर दोबारा सहेजें।
+other: इस दस्तावेज़ के {n} चित्र पढ़े नहीं जा सकते। इनकी फ़ाइलें वापस रखें या इन्हें दस्तावेज़ से हटाएँ, फिर दोबारा सहेजें।
+
+The header and footer weren’t saved
+शीर्षलेख और पादलेख सहेजे नहीं गए
+
+This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
+यह डिस्क इन्हें “{}” के साथ नहीं रख सकती। टेक्स्ट सहेज लिया गया है, और शीर्षलेख और पादलेख इस विंडो में बने रहेंगे। इन्हें रखने के लिए दस्तावेज़ को रिच टेक्स्ट के रूप में या किसी दूसरी डिस्क पर सहेजें।
+
+Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
+इसके चित्र रखे नहीं जा सके। अपने होम फ़ोल्डर में जगह खाली करें, फिर इसे दोबारा खोलें।
+
+Its pictures couldn’t be stored. {}
+इसके चित्र रखे नहीं जा सके। {}

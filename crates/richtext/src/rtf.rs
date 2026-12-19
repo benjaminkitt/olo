@@ -208,9 +208,12 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, String> {
     out.push_str("}\n\\margl1440\\margr1440\\margt1440\\margb1440\\viewkind4\n");
     // The page's header and footer: one paragraph each, its parts a tab
     // apart at a centre and a right stop, the page's number and count as
-    // PAGE and NUMPAGES fields.
+    // PAGE and NUMPAGES fields. Set on purpose with nothing in them,
+    // they are written empty, so a reader knows the pages have no
+    // number.
+    let empty = |parts: &[String; 3]| parts.iter().all(String::is_empty);
     for (word, parts) in [("header", &doc.header), ("footer", &doc.footer)] {
-        if parts.iter().all(String::is_empty) {
+        if empty(parts) && !(doc.page_set && empty(&doc.header) && empty(&doc.footer)) {
             continue;
         }
         let _ = write!(out, "{{\\{word}\\pard\\plain\\tqc\\tx{}\\tqr\\tx{TEXT_WIDTH} ", TEXT_WIDTH / 2);
@@ -353,6 +356,10 @@ fn picture(out: &mut String, pic: &Picture) {
     };
     let (w, h) = crate::pixels(&pic.data).unwrap_or((0, 0));
     let _ = write!(out, "{{\\*\\shppict{{\\pict{blip}\\picw{w}\\pich{h}\\picwgoal{}\\pichgoal{}", twips(pic.width), twips(pic.height));
+    // Its description, as Word writes it: a shape property of the picture.
+    if !pic.alt.is_empty() {
+        let _ = write!(out, "{{\\*\\picprop{{\\sp{{\\sn wzDescription}}{{\\sv {}}}}}}}", text(&pic.alt));
+    }
     for (k, b) in pic.data.iter().enumerate() {
         if k % 64 == 0 {
             out.push('\n');
@@ -415,6 +422,11 @@ enum Dest {
     Page(usize),
     /// A picture's description and data (`\\pict`).
     Pict,
+    /// A picture's properties (`\\*\\picprop`), a property's name
+    /// (`\\sn`) and its value (`\\sv`).
+    PicProp,
+    PropName,
+    PropValue,
     /// Word 95's list numbering for the paragraph.
     Numbering,
 }
@@ -568,6 +580,8 @@ struct Reader {
     /// ended by a `\\par` was one already pushed.
     pict: Option<Pict>,
     pictured: bool,
+    /// The picture property being read: its name and value.
+    prop: (String, String),
     /// The row being defined repeats at the top of each page.
     row_header: bool,
     /// Its cells' right edges (twips).
@@ -585,6 +599,8 @@ struct Pict {
     px: (i32, i32),
     goal: (i32, i32),
     scale: (i32, i32),
+    /// Its description (`wzDescription`).
+    alt: String,
 }
 
 pub fn read(bytes: &[u8]) -> Result<Document, String> {
@@ -620,6 +636,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         margins: [None, None],
         pict: None,
         pictured: false,
+        prop: (String::new(), String::new()),
         row_header: false,
         row_edges: Vec::new(),
     };
@@ -728,6 +745,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     let mut doc = Document { paragraphs: r.paragraphs, font, ..Document::default() };
     for (k, text) in r.margins.iter().enumerate() {
         if let Some(text) = text {
+            doc.page_set = true;
             let parts = crate::parts(text, Align::Left);
             if k == 0 {
                 doc.header = parts;
@@ -741,6 +759,36 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
 }
 
 impl Reader {
+    /// A word in a font's, a style's or a link's name: `\uN` (and `\ucN`)
+    /// as in the text, so a name beyond ASCII is read as it was written.
+    fn names_word(&mut self, word: &str, n: i32) {
+        match word {
+            "u" => {
+                if let Some(c) = self.unicode(n) {
+                    self.char(c);
+                }
+            }
+            "uc" => self.st.uc = n.max(0),
+            _ => {}
+        }
+    }
+
+    /// `\uN`: the character, once both halves of a pair outside the
+    /// Basic Multilingual Plane have come (None for the first half).
+    /// The fallback characters after it are skipped (`\ucN`).
+    fn unicode(&mut self, n: i32) -> Option<char> {
+        let unit = (if n < 0 { n + 0x10000 } else { n }) as u16;
+        self.skip = self.st.uc;
+        match (self.high.take(), unit) {
+            (_, 0xD800..=0xDBFF) => {
+                self.high = Some(unit);
+                None
+            }
+            (Some(h), 0xDC00..=0xDFFF) => char::decode_utf16([h, unit]).next().and_then(Result::ok),
+            (_, u) => char::from_u32(u as u32),
+        }
+    }
+
     /// Decode the code page's bytes waiting (in the font's code page, if
     /// it has one).
     fn flush(&mut self) {
@@ -790,6 +838,8 @@ impl Reader {
                     t.push(c);
                 }
             }
+            Dest::PropName => self.prop.0.push(c),
+            Dest::PropValue => self.prop.1.push(c),
             Dest::Pict => {
                 if let (Some(p), Some(v)) = (&mut self.pict, c.to_digit(16)) {
                     match p.nibble.take() {
@@ -845,6 +895,14 @@ impl Reader {
     /// A destination's group closed.
     fn ended(&mut self, dest: Dest) {
         match dest {
+            // A picture's description.
+            Dest::PropValue => {
+                if self.prop.0.trim() == "wzDescription"
+                    && let Some(p) = &mut self.pict
+                {
+                    p.alt = std::mem::take(&mut self.prop.1);
+                }
+            }
             Dest::Lists => {
                 if let Some((id, levels)) = self.list_now.take() {
                     self.lists.insert(id, levels);
@@ -886,7 +944,7 @@ impl Reader {
                     let pt = if goal > 0 { goal as f32 / 20.0 } else { px.max(1) as f32 * 0.75 };
                     pt * if scale > 0 { scale as f32 / 100.0 } else { 1.0 }
                 };
-                let picture = Picture { width: size(p.goal.0, p.px.0, p.scale.0), height: size(p.goal.1, p.px.1, p.scale.1), data: p.data, alt: String::new() };
+                let picture = Picture { width: size(p.goal.0, p.px.0, p.scale.0), height: size(p.goal.1, p.px.1, p.scale.1), data: p.data, alt: p.alt };
                 if !self.spans.is_empty() {
                     let align = self.st.align;
                     self.end_paragraph();
@@ -942,6 +1000,15 @@ impl Reader {
                 return self.st.dest = Dest::Pict;
             }
             "shppict" => return,
+            "picprop" if dest == Dest::Pict => return self.st.dest = Dest::PicProp,
+            "sn" if dest == Dest::PicProp => {
+                self.prop.0.clear();
+                return self.st.dest = Dest::PropName;
+            }
+            "sv" if dest == Dest::PicProp => {
+                self.prop.1.clear();
+                return self.st.dest = Dest::PropValue;
+            }
             "upr" => return self.st.dest = Dest::Skip,
             "info" | "pict" | "headerl" | "headerf" | "footerl" | "footerf" | "footnote" | "object" | "xe" | "tc" | "txe" | "rxe" | "annotation" | "atnid" | "atnauthor" | "listtext" | "pntext"
             | "nonshppict" | "shp" | "template" | "revtbl" | "filetbl" | "comment" | "doccomm" => return self.st.dest = Dest::Skip,
@@ -949,7 +1016,27 @@ impl Reader {
             _ => {}
         }
         match dest {
-            Dest::Skip | Dest::FieldInst => {}
+            Dest::Skip | Dest::PicProp => {}
+            // A link's address: its characters beyond ASCII as `\u`, as
+            // the writer's `text` puts them.
+            Dest::FieldInst => self.names_word(word, n),
+            // A property's text: its characters, tabs and breaks as the
+            // writer's `text` puts them.
+            Dest::PropName | Dest::PropValue => {
+                let c = match word {
+                    "tab" => Some('\t'),
+                    "line" => Some('\n'),
+                    "u" => self.unicode(n),
+                    "uc" => {
+                        self.st.uc = n.max(0);
+                        None
+                    }
+                    _ => None,
+                };
+                if let Some(c) = c {
+                    self.char(c);
+                }
+            }
             Dest::Pict => {
                 if let Some(p) = &mut self.pict {
                     match word {
@@ -977,10 +1064,7 @@ impl Reader {
                     "rquote" => Some('\u{2019}'),
                     "ldblquote" => Some('\u{201C}'),
                     "rdblquote" => Some('\u{201D}'),
-                    "u" => {
-                        self.skip = self.st.uc;
-                        char::from_u32((if n < 0 { n + 0x10000 } else { n }) as u32)
-                    }
+                    "u" => self.unicode(n),
                     "uc" => {
                         self.st.uc = n.max(0);
                         None
@@ -995,7 +1079,7 @@ impl Reader {
                 "f" => self.font_now.0 = n,
                 "fcharset" => self.font_now.2 = charset_page(n),
                 "cpg" => self.font_now.2 = u16::try_from(n).ok().filter(|p| *p > 0),
-                _ => {}
+                _ => self.names_word(word, n),
             },
             Dest::Colors => match word {
                 "red" => self.color_now[0] = Some(n.clamp(0, 255) as u8),
@@ -1006,7 +1090,7 @@ impl Reader {
             Dest::Styles => match word {
                 "s" => self.style_now = (n, String::new(), true),
                 "cs" | "ds" | "ts" => self.style_now = (n, String::new(), false),
-                _ => {}
+                _ => self.names_word(word, n),
             },
             Dest::Lists => match word {
                 "list" => {
@@ -1065,20 +1149,8 @@ impl Reader {
             }
             "uc" => st.uc = n.max(0),
             "u" => {
-                let unit = (if n < 0 { n + 0x10000 } else { n }) as u16;
-                self.skip = st.uc;
-                match (self.high.take(), unit) {
-                    (_, 0xD800..=0xDBFF) => self.high = Some(unit),
-                    (Some(h), 0xDC00..=0xDFFF) => {
-                        if let Some(c) = char::decode_utf16([h, unit]).next().and_then(Result::ok) {
-                            self.text(c);
-                        }
-                    }
-                    (_, u) => {
-                        if let Some(c) = char::from_u32(u as u32) {
-                            self.text(c);
-                        }
-                    }
+                if let Some(c) = self.unicode(n) {
+                    self.text(c);
                 }
             }
             // Characters.
@@ -1129,8 +1201,13 @@ impl Reader {
             "cellx" => self.row_edges.push(n),
             "trhdr" => self.row_header = true,
             "cell" => {
-                let p = self.take_paragraph();
-                self.cell.push(p);
+                // (A picture ending the cell ended its own paragraph
+                // already, as before a `\par`.)
+                if !(self.pictured && self.spans.is_empty()) {
+                    let p = self.take_paragraph();
+                    self.cell.push(p);
+                }
+                self.pictured = false;
                 self.row.push(std::mem::take(&mut self.cell));
             }
             "row" => self.end_row(),
@@ -1251,14 +1328,36 @@ mod tests {
     #[test]
     fn round_trip() {
         let mut doc = crate::tests::sample();
-        let back = read(&write(&doc).unwrap()).unwrap();
-        // (RTF keeps no picture's description.)
+        assert_eq!(read(&write(&doc).unwrap()).unwrap(), doc);
+        // A picture's description, in any script, with a tab and a
+        // break: as it was.
         for p in &mut doc.paragraphs {
             if let Some(pic) = &mut p.picture {
-                pic.alt.clear();
+                pic.alt = "Ein Drucker {der alte}\\ 🖨 im Büro\tlinks\nunten".into();
             }
         }
-        assert_eq!(back, doc);
+        // A header with a character beyond the first 65,536 (two \u
+        // halves in the file).
+        doc.header[0] = "A🖨B".into();
+        assert_eq!(read(&write(&doc).unwrap()).unwrap(), doc);
+        // A header and footer set with nothing in them (pages with no
+        // number) stay set, and none stays none.
+        doc.header = Default::default();
+        doc.footer = Default::default();
+        assert_eq!(read(&write(&doc).unwrap()).unwrap(), doc);
+        doc.page_set = false;
+        assert_eq!(read(&write(&doc).unwrap()).unwrap(), doc);
+        // A link and a font named beyond ASCII.
+        let named = Span { link: Some("https://example.org/café".into()), font: Some("メイリオ".into()), ..Span::default().with_text("the café") };
+        doc.paragraphs[2].spans.push(named);
+        assert_eq!(read(&write(&doc).unwrap()).unwrap(), doc);
+        // A table whose last cell ends in a picture, then an empty
+        // paragraph and another table: two tables still, the picture once.
+        let p = |text: &str| Paragraph { spans: vec![Span::default().with_text(text)], ..Paragraph::default() };
+        let table = |widths: Vec<f32>, rows| Paragraph { table: Some(Table { header: false, widths, rows }), ..Paragraph::default() };
+        let pictured = Paragraph { picture: Some(crate::tests::printer()), ..Paragraph::default() };
+        doc.paragraphs = vec![table(vec![0.75, 0.25], vec![vec![vec![p("Logo")], vec![p("Sam"), pictured]]]), Paragraph::default(), table(vec![0.5, 0.5], vec![vec![vec![p("Kim")], vec![p("Zoe")]]])];
+        assert_eq!(read(&write(&doc).unwrap()).unwrap(), doc);
     }
 
     #[test]

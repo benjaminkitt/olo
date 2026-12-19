@@ -294,6 +294,14 @@ impl Notifier {
         Notifier { to, next: Arc::new(AtomicU64::new(1)) }
     }
 
+    /// One whose notifications go nowhere, and which connects to no bus:
+    /// for a test of a program that notifies, which must not reach the
+    /// account's session.
+    pub fn unconnected() -> Notifier {
+        let (to, _) = mpsc::channel();
+        Notifier { to, next: Arc::new(AtomicU64::new(1)) }
+    }
+
     /// Show `note`, or update the one `id` names; its id.
     pub fn show(&self, id: Option<NoteId>, note: Note) -> NoteId {
         let id = id.unwrap_or_else(|| NoteId(self.next.fetch_add(1, Ordering::Relaxed)));

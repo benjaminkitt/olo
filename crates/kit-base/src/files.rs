@@ -16,8 +16,12 @@ pub enum Kind {
     Application,
     Executable,
     Document,
-    /// Word processing (Word, OpenDocument text, RTF).
+    /// Word processing (Word, Pages).
     WordDocument,
+    /// Rich Text (.rtf).
+    RichText,
+    /// OpenDocument text (.odt).
+    OpenDocumentText,
     Spreadsheet,
     Presentation,
     Font,
@@ -26,7 +30,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Folder,
         Self::Text,
         Self::Image,
@@ -38,6 +42,8 @@ impl Kind {
         Self::Executable,
         Self::Document,
         Self::WordDocument,
+        Self::RichText,
+        Self::OpenDocumentText,
         Self::Spreadsheet,
         Self::Presentation,
         Self::Font,
@@ -56,7 +62,7 @@ impl Kind {
             Kind::Application => "application",
             Kind::Executable => "executable",
             Kind::Document => "document",
-            Kind::WordDocument => "word-document",
+            Kind::WordDocument | Kind::RichText | Kind::OpenDocumentText => "word-document",
             Kind::Spreadsheet => "spreadsheet",
             Kind::Presentation => "presentation",
             Kind::Font => "font",
@@ -82,6 +88,8 @@ impl Kind {
             Kind::Executable => "Executable",
             Kind::Document => "Document",
             Kind::WordDocument => "Word Document",
+            Kind::RichText => "Rich Text Document",
+            Kind::OpenDocumentText => "OpenDocument Text",
             Kind::Spreadsheet => "Spreadsheet",
             Kind::Presentation => "Presentation",
             Kind::Font => "Font",
@@ -118,7 +126,9 @@ pub fn kind_for_name(name: &str, is_dir: bool, mode: u32) -> Kind {
         "mp4" | "mkv" | "webm" | "mov" | "avi" | "m4v" => Kind::Video,
         "zip" | "tar" | "gz" | "xz" | "bz2" | "zst" | "7z" | "rar" | "tgz" | "tbz2" | "tbz" | "txz" | "tzst" | "iso" | "cpio" | "rpm" | "deb" => Kind::Archive,
         "pdf" => Kind::Pdf,
-        "docx" | "doc" | "odt" | "rtf" | "pages" => Kind::WordDocument,
+        "docx" | "doc" | "pages" => Kind::WordDocument,
+        "rtf" => Kind::RichText,
+        "odt" => Kind::OpenDocumentText,
         "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" | "numbers" => Kind::Spreadsheet,
         "pptx" | "ppsx" | "potx" | "ppt" | "odp" | "key" => Kind::Presentation,
         "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2" => Kind::Font,
@@ -258,14 +268,48 @@ pub fn expected_size(path: &Path) -> Option<u64> {
     std::str::from_utf8(buf.get(..usize::try_from(n).ok()?)?).ok()?.trim().parse().ok()
 }
 
-/// Mark `path`, being written, with the size it will be
-/// ([`EXPECTED_SIZE`]); true once it is.
-pub fn set_expected_size(path: &Path, size: u64) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    let (Ok(path), Ok(name)) = (std::ffi::CString::new(path.as_os_str().as_bytes()), std::ffi::CString::new(EXPECTED_SIZE)) else { return false };
-    let value = size.to_string();
-    // SAFETY: two C strings and a buffer of the length given, alive for the call.
-    unsafe { libc::setxattr(path.as_ptr(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0) == 0 }
+/// A file marked with [`EXPECTED_SIZE`]: its device and inode, which
+/// stay with it through a rename.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Marked {
+    dev: u64,
+    ino: u64,
+}
+
+/// `path` itself, never a link's file, opened to read its attributes:
+/// a plain file (not a pipe that would wait for a writer), and which
+/// one it is.
+fn plain_file(path: &Path) -> Option<(std::fs::File, Marked)> {
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+    let file = std::fs::File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path).ok()?;
+    let meta = file.metadata().ok().filter(std::fs::Metadata::is_file)?;
+    Some((file, Marked { dev: meta.dev(), ino: meta.ino() }))
+}
+
+/// Mark the file at `path` (not one a link there leads to), being
+/// written, with the size it will be ([`EXPECTED_SIZE`]): which file it
+/// marked, once it has.
+pub fn set_expected_size(path: &Path, size: u64) -> Option<Marked> {
+    use std::os::fd::AsRawFd as _;
+    let (file, marked) = plain_file(path)?;
+    let (name, value) = (std::ffi::CString::new(EXPECTED_SIZE).ok()?, size.to_string());
+    // SAFETY: an open descriptor, a C string and a buffer of the length given, alive for the call.
+    let set = unsafe { libc::fsetxattr(file.as_raw_fd(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0) } == 0;
+    set.then_some(marked)
+}
+
+/// Take [`EXPECTED_SIZE`] off the file at `path`, written whole now,
+/// when it is the one `marked` (renamed since, as a download is when it
+/// is done): the mark is only for a file being written. Never off a
+/// file a link there leads to, or another put in its place.
+pub fn clear_expected_size(path: &Path, marked: Marked) {
+    use std::os::fd::AsRawFd as _;
+    let Some((file, found)) = plain_file(path) else { return };
+    let Ok(name) = std::ffi::CString::new(EXPECTED_SIZE) else { return };
+    if found == marked {
+        // SAFETY: an open descriptor and a C string, alive for the call.
+        unsafe { libc::fremovexattr(file.as_raw_fd(), name.as_ptr()) };
+    }
 }
 
 /// Both figures in a transfer use the total's unit, even when the
@@ -332,11 +376,9 @@ mod tests {
             assert_eq!(format_size(0), "0 Byte");
             assert_eq!(format_size(1024), "1,0 KB");
             assert_eq!(format_progress(1536, 10240), "1,5 von 10 KB");
-            for (code, zero, one, two, five) in [
-                ("fr", "0 octet", "1 octet", "2 octets", "5 octets"),
-                ("ru", "0 байт", "1 байт", "2 байта", "5 байт"),
-                ("ja", "0バイト", "1バイト", "2バイト", "5バイト"),
-            ] {
+            for (code, zero, one, two, five) in
+                [("fr", "0 octet", "1 octet", "2 octets", "5 octets"), ("ru", "0 байт", "1 байт", "2 байта", "5 байт"), ("ja", "0バイト", "1バイト", "2バイト", "5バイト")]
+            {
                 crate::words::set(code);
                 assert_eq!([0, 1, 2, 5].map(format_size), [zero, one, two, five]);
             }
@@ -361,7 +403,7 @@ mod tests {
         std::fs::write(&p, b"..").unwrap();
         assert_eq!(super::expected_size(&p), None);
         // (Where the file system takes user attributes.)
-        if super::set_expected_size(&p, 123_456) {
+        if super::set_expected_size(&p, 123_456).is_some() {
             assert_eq!(super::expected_size(&p), Some(123_456));
         }
     }
@@ -553,6 +595,9 @@ mod rex_and_kind_tests {
         // Extensionless non-executable file never sniffs CWD ("Cargo.toml" or "README").
         assert_eq!(kind_for_name("README", false, 0o644), Kind::Document);
         assert_eq!(kind_for_name("src", true, 0o755), Kind::Folder);
+        // Each word processor's file by its own name in a Kind column.
+        let named = |name| kind_for_name(name, false, 0o644).name();
+        assert_eq!([named("Report.docx"), named("Report.RTF"), named("Report.odt")], ["Word Document", "Rich Text Document", "OpenDocument Text"]);
     }
 
     #[test]
