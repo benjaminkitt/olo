@@ -31,7 +31,7 @@ mod thumbs;
 mod undo;
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
@@ -41,11 +41,11 @@ use std::{
 };
 
 use olo_kit::{
-    WindowHandle, WindowOptions,
+    RaiseGroup, WindowHandle, WindowOptions,
     instance::{self, Launch},
     notify::{Note, NoteEvent, NoteId, Notifier},
     places,
-    widgets::open_app_alert,
+    widgets::{AlertChain, AppAlert, open_app_alert},
     workspaces,
 };
 use olo_sync::Mutex;
@@ -95,6 +95,9 @@ pub enum ToHub {
     /// number ([`Reveals::ask`]), its paths on this computer or on Rex
     /// hosts, and whether this is its last part.
     Show(u64, Shows, bool),
+    /// A request's alerts asked for so far have all opened: its parts
+    /// held for them are shown ([`Hub::show_queued`]).
+    ShowQueued(u64),
     /// A remote rename finished off the looper.
     RemoteRenamed {
         win: Option<u64>,
@@ -147,6 +150,11 @@ impl From<FolderAsk> for ToHub {
         ToHub::Asked(ask)
     }
 }
+
+/// Tracker's own workspace (`TilingSettings::app_workspaces`), as
+/// app_server's settings last said: where its new windows open, so where
+/// a folder's window is looked for (`Hub::folder_window`).
+static OWN_WORKSPACE: Mutex<Option<u32>> = Mutex::new(None);
 
 /// This Tracker shows the desktop (`Hub::open_desktop`): it doesn't quit
 /// when asked to.
@@ -268,6 +276,32 @@ struct Hub {
     /// Requests to show things, so an older one read late never takes a
     /// folder's selection from a newer one.
     reveals: Reveals,
+    /// Each request to show things with parts still to come
+    /// ([`Hub::reveal_all`]).
+    revealing: HashMap<u64, Revealing>,
+}
+
+/// A request to show things with parts still to come, each shown as an
+/// act ([`Hub::show`]).
+#[derive(Default)]
+struct Revealing {
+    /// Each part's act not shown yet, in the order the parts come: made
+    /// as it was asked, so a program's acts are in the order of its
+    /// requests, and a newer request's act, once raised, leaves an older
+    /// one read late unraised (app_server's raise_group.rs).
+    acts: VecDeque<RaiseGroup>,
+    /// The window each folder of it was shown in: a later part stacks
+    /// that window again, never another of the folder.
+    windows: HashMap<PathBuf, u64>,
+    /// What isn't there, as its parts said: each later part's alerts open
+    /// over those still open.
+    alerts: AlertChain,
+    /// Parts come while its alerts asked for before were still opening,
+    /// in the order they came: each shown once they have (its alerts go
+    /// over them, and its act holds them), [`Hub::show_queued`].
+    queued: VecDeque<(Shows, bool)>,
+    /// A [`ToHub::ShowQueued`] is on its way.
+    waiting: bool,
 }
 
 /// Requests to show things (`--reveal`, a folder's Show), numbered as
@@ -309,6 +343,9 @@ impl Reveals {
             }
             !newer
         });
+        // Nor is such a folder stacked with the rest, an earlier part's
+        // too: a newer request may have selected there since it was shown.
+        shows.act.retain(|(folder, named)| *named || !self.shown.get(folder).is_some_and(|&shown| shown > asked));
         if done {
             self.out.remove(&asked);
         }
@@ -327,17 +364,21 @@ impl Reveals {
 /// in the order asked.
 #[derive(Debug, Default, PartialEq)]
 pub struct Shows {
-    /// A folder and its files to select (none: the folder was asked for).
+    /// A folder and its files to select (none: the folder was asked for,
+    /// or it is a host's path that couldn't be asked about, Rex not
+    /// running or the host gone, whose window opens and says why).
     folders: Vec<(PathBuf, Vec<PathBuf>)>,
-    /// A host's path that couldn't be asked about (Rex isn't running, the
-    /// host is gone): its folder's window opens and says why.
-    unreachable: Vec<PathBuf>,
     /// Paths on a host with nothing there, as the person reads them.
     nothing: Vec<String>,
+    /// Every folder of the request read so far, in its order, and
+    /// whether it was asked for itself (no file of it was): those of
+    /// `folders`, and an earlier part's, whose windows this part's act
+    /// stacks again with the rest.
+    act: Vec<(PathBuf, bool)>,
 }
 
 /// One thing asked to be shown, as it was read.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Found {
     Folder(PathBuf),
     File { folder: PathBuf, file: PathBuf },
@@ -349,35 +390,57 @@ impl Shows {
     /// What was found, each folder once with all its files.
     fn of(found: impl IntoIterator<Item = Found>) -> Shows {
         let mut shows = Shows::default();
+        let (mut at, mut seen) = (HashMap::new(), HashSet::new());
         for found in found {
-            match found {
-                Found::Folder(folder) => {
-                    shows.files_of(folder);
+            let (folder, file) = match found {
+                // (A host's path that couldn't be asked about, in its place
+                // among the folders: its window comes up where the request
+                // names it.)
+                Found::Folder(folder) | Found::Unreachable(folder) => (folder, None),
+                Found::File { folder, file } => (folder, Some(file)),
+                Found::Nothing(said) => {
+                    shows.nothing.push(said);
+                    continue;
                 }
-                Found::File { folder, file } => {
-                    // (Asked twice, or through a link to its folder: one
-                    // row is selected, so one path is asked of the window.)
-                    let files = shows.files_of(folder);
-                    if !files.contains(&file) {
-                        files.push(file);
-                    }
+            };
+            let i = match at.get(&folder) {
+                Some(&i) => i,
+                None => {
+                    at.insert(folder.clone(), shows.folders.len());
+                    shows.folders.push((folder, Vec::new()));
+                    shows.folders.len() - 1
                 }
-                Found::Unreachable(path) => shows.unreachable.push(path),
-                Found::Nothing(said) => shows.nothing.push(said),
+            };
+            // (Asked twice, or through a link to its folder: one row is
+            // selected, so one path is asked of the window.)
+            if let Some(file) = file
+                && seen.insert(file.clone())
+            {
+                shows.folders[i].1.push(file);
             }
         }
         shows
     }
 
-    fn files_of(&mut self, folder: PathBuf) -> &mut Vec<PathBuf> {
-        let at = match self.folders.iter().position(|(f, _)| *f == folder) {
-            Some(at) => at,
-            None => {
-                self.folders.push((folder, Vec::new()));
-                self.folders.len() - 1
+    /// The folders of what was found, in its order, each once, and
+    /// whether it was asked for itself: each part's act (`Shows::act`).
+    fn act_of<'a>(found: impl IntoIterator<Item = &'a Found>) -> Vec<(PathBuf, bool)> {
+        let (mut act, mut at): (Vec<(PathBuf, bool)>, HashMap<&PathBuf, usize>) = (Vec::new(), HashMap::new());
+        for found in found {
+            let (folder, named) = match found {
+                Found::Folder(folder) | Found::Unreachable(folder) => (folder, true),
+                Found::File { folder, .. } => (folder, false),
+                Found::Nothing(_) => continue,
+            };
+            match at.get(folder) {
+                Some(&i) => act[i].1 &= named,
+                None => {
+                    at.insert(folder, act.len());
+                    act.push((folder.clone(), named));
+                }
             }
-        };
-        &mut self.folders[at].1
+        }
+        act
     }
 }
 
@@ -415,9 +478,22 @@ fn found(path: &Path, in_parent: bool) -> Found {
     }
 }
 
-/// Whether `path` is on a Rex host, and not this computer's by Rex.
-fn on_host(path: &Path) -> bool {
-    fs::rex_path(path).is_some_and(|rp| rp.local_path().is_none())
+/// A request's paths by when they can be shown, as places in the
+/// request: this computer's at once, then each Rex host's (not this
+/// computer's by Rex) as it answers, in the order the hosts first come.
+fn parts(paths: &[PathBuf]) -> Vec<Vec<usize>> {
+    let mut here = Vec::new();
+    let mut hosts: Vec<(String, Vec<usize>)> = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        match fs::rex_path(path).filter(|rp| rp.local_path().is_none()) {
+            Some(rp) => match hosts.iter_mut().find(|(host, _)| host.eq_ignore_ascii_case(&rp.host)) {
+                Some((_, part)) => part.push(i),
+                None => hosts.push((rp.host.clone(), vec![i])),
+            },
+            None => here.push(i),
+        }
+    }
+    std::iter::once(here).chain(hosts.into_iter().map(|(_, part)| part)).filter(|part| !part.is_empty()).collect()
 }
 
 /// What an upgraded Tracker needs to reopen its windows as they were.
@@ -519,13 +595,36 @@ impl Hub {
             }
             return id;
         }
-        self.new_folder_window(path, self.default_view, (560, 380), |_| {})
+        self.new_folder_window(path, self.default_view, (560, 380), None, |_| {})
     }
 
-    fn new_folder_window(&mut self, path: PathBuf, view: ViewMode, (w, h): (u32, u32), setup: impl FnOnce(&mut FolderWin) + Send + 'static) -> u64 {
+    /// `path`'s window as a place in `act`: one open where a new one
+    /// would open ([`Hub::folder_window`]) is added to it (the act brings
+    /// it up, from behind another window, minimized or a tab at the back,
+    /// with no raise of its own), else a new one opens in it.
+    fn reveal_folder(&mut self, path: PathBuf, act: &mut RaiseGroup) -> u64 {
+        // (Past the act's last place: brought forward as without one.)
+        if act.is_full() {
+            return self.open_resolved_folder(path);
+        }
+        if let Some(id) = self.folder_window(&path)
+            && let Some(f) = self.folder(id)
+        {
+            act.add(f);
+            return id;
+        }
+        self.new_folder_window(path, self.default_view, (560, 380), Some(act), |_| {})
+    }
+
+    /// A new folder window, at the next place of `act` if given.
+    fn new_folder_window(&mut self, path: PathBuf, view: ViewMode, (w, h): (u32, u32), act: Option<&mut RaiseGroup>, setup: impl FnOnce(&mut FolderWin) + Send + 'static) -> u64 {
         let id = self.take_id();
         let (hidden, opened) = (hidden(), path.clone());
-        let window = olo_kit::open_window(WindowOptions::new(fs::display_name(&path), w as f32, h as f32).min_size(240.0, 160.0), move |cx| {
+        let mut options = WindowOptions::new(fs::display_name(&path), w as f32, h as f32).min_size(240.0, 160.0);
+        if let Some(act) = act {
+            options = options.raised_with(act);
+        }
+        let window = olo_kit::open_window(options, move |cx| {
             let mut f = FolderWin::new(id, opened, view, hidden, cx);
             // (Its size as it's opened: what it keeps for an upgrade
             // before it has drawn and found out.)
@@ -538,18 +637,33 @@ impl Hub {
         id
     }
 
-    /// `path`'s window on this workspace, if there is one.
+    /// `path`'s window, if there is one on the workspace where a new
+    /// window of it would open: Tracker's own, if it has one, else the
+    /// one shown.
     fn folder_window(&mut self, path: &Path) -> Option<u64> {
         self.windows.retain(|s| s.is_open());
-        self.windows
-            .iter()
-            .find(|s| {
-                matches!(s.win, Win::Folder(_)) && {
-                    let info = info_of(s.id);
-                    info.as_ref().map(|i| i.path.as_path()).or(s.path.as_deref()) == Some(path) && info.and_then(|i| i.surface).and_then(workspaces::here_surface).unwrap_or(true)
+        let own = *OWN_WORKSPACE.lock().unwrap_or_else(|e| e.into_inner());
+        let there = |surface| match own {
+            Some(workspace) => workspaces::on_workspace_surface(surface, workspace),
+            None => workspaces::here_surface(surface),
+        };
+        // One known to be there; else one whose workspace isn't known yet
+        // (just opened and not placed, it goes where a new one would).
+        let mut unknown = None;
+        for s in self.windows.iter().filter(|s| matches!(s.win, Win::Folder(_))) {
+            let info = info_of(s.id);
+            if info.as_ref().map(|i| i.path.as_path()).or(s.path.as_deref()) != Some(path) {
+                continue;
+            }
+            match info.and_then(|i| i.surface).and_then(there) {
+                Some(true) => return Some(s.id),
+                Some(false) => {}
+                None => {
+                    unknown.get_or_insert(s.id);
                 }
-            })
-            .map(|s| s.id)
+            }
+        }
+        unknown
     }
 
     /// Show `path`: a folder opens; anything else is selected in its
@@ -568,43 +682,168 @@ impl Hub {
     /// worker, this computer's first and shown at once, then those on Rex
     /// hosts, whose answers can take long. A request read after a newer
     /// one leaves the folders the newer one selected in as they are
-    /// ([`Reveals`]).
+    /// ([`Reveals`]). Each part's windows come up as one act
+    /// (`RaiseGroup`): every folder read so far, in the request's order,
+    /// whichever of them were open, the first in front with the keyboard
+    /// and each other directly under the one before it. So a host's
+    /// folder that answers late slides in under the first folder, and the
+    /// windows end in the request's order however slow a host is.
     fn reveal_all(&mut self, paths: Vec<PathBuf>, in_parent: bool) {
         if paths.is_empty() {
             return;
         }
         let asked = self.reveals.ask();
+        // (Sorted here, which reads nothing, so that each part's act is
+        // made now, before any later request's: app_server leaves an
+        // older act read late unraised once a newer one has come up.)
+        let parts = parts(&paths);
+        self.revealing.insert(asked, Revealing { acts: parts.iter().map(|_| RaiseGroup::new()).collect(), ..Revealing::default() });
         std::thread::spawn(move || {
-            let (hosts, here): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| on_host(path));
-            if !here.is_empty() {
-                let shows = Shows::of(here.iter().map(|path| found(path, in_parent)));
-                to_hub(ToHub::Show(asked, shows, hosts.is_empty()));
-            }
-            if !hosts.is_empty() {
-                let shows = Shows::of(hosts.iter().map(|path| found(path, in_parent)));
-                to_hub(ToHub::Show(asked, shows, true));
+            let mut read: Vec<Option<Found>> = vec![None; paths.len()];
+            let last = parts.len();
+            for (n, part) in parts.into_iter().enumerate() {
+                for &i in &part {
+                    read[i] = Some(found(&paths[i], in_parent));
+                }
+                let mut shows = Shows::of(part.iter().filter_map(|&i| read[i].clone()));
+                shows.act = Shows::act_of(read.iter().flatten());
+                to_hub(ToHub::Show(asked, shows, n + 1 == last));
             }
         });
     }
 
-    /// Shows a part of request `asked` (its last, `done`), but not in a
-    /// folder a newer request has selected in.
+    /// Shows a part of request `asked` (its last, `done`) as [`Hub::show_now`]
+    /// does, once the request's alerts asked for before have opened and
+    /// the parts that came before it are shown: held till then. (Its act
+    /// takes the alerts open as it is shown, and its own go over them.)
     fn show(&mut self, asked: u64, shows: Shows, done: bool) {
-        let shows = self.reveals.take(asked, shows, done);
-        for shown in shows.nothing {
-            error(olo_kit::tr!("There’s nothing at {}.", shown));
+        let request = self.revealing.entry(asked).or_default();
+        if request.queued.is_empty() && request.alerts.is_idle() {
+            return self.show_now(asked, shows, done);
         }
-        for path in shows.unreachable {
-            self.open_folder(&path);
+        request.queued.push_back((shows, done));
+        Self::wait_for_alerts(asked, request);
+    }
+
+    /// Asks to hear when request `asked`'s alerts have opened, once.
+    fn wait_for_alerts(asked: u64, request: &mut Revealing) {
+        if !std::mem::replace(&mut request.waiting, true) {
+            request.alerts.when_idle(move || to_hub(ToHub::ShowQueued(asked)));
         }
-        let visited: Vec<PathBuf> = shows.folders.iter().map(|(folder, _)| folder.clone()).filter(|folder| !fs::is_remote(folder)).collect();
-        for (folder, files) in shows.folders {
-            let id = self.open_resolved_folder(folder);
-            if !files.is_empty()
-                && let Some(f) = self.folder(id)
-            {
-                f.messenger().send(FolderMsg::Select(files));
+    }
+
+    /// Request `asked`'s parts held for its alerts ([`Hub::show`]), shown
+    /// in the order they came, each once the alerts of the one before
+    /// have opened.
+    fn show_queued(&mut self, asked: u64) {
+        loop {
+            let Some(request) = self.revealing.get_mut(&asked) else { return };
+            request.waiting = false;
+            if request.queued.is_empty() {
+                return;
             }
+            if !request.alerts.is_idle() {
+                return Self::wait_for_alerts(asked, request);
+            }
+            let Some((shows, done)) = request.queued.pop_front() else { return };
+            self.show_now(asked, shows, done);
+        }
+    }
+
+    /// Shows a part of request `asked` (its last, `done`), but not in a
+    /// folder a newer request has selected in, as that part's act: in
+    /// front what isn't there, this part's newest, then the request's
+    /// alerts still open, then its folders read so far, in its order.
+    /// The alerts open go over the request's first folder from then on
+    /// (OK hands the keyboard to it, and they close with it), unless a
+    /// newer request has been asked meanwhile.
+    fn show_now(&mut self, asked: u64, shows: Shows, done: bool) {
+        let shows = self.reveals.take(asked, shows, done);
+        let mut request = self.revealing.remove(&asked).unwrap_or_default();
+        let mut act = request.acts.pop_front().unwrap_or_default();
+        let visited: Vec<PathBuf> = shows.folders.iter().map(|(folder, _)| folder.clone()).filter(|folder| !fs::is_remote(folder)).collect();
+        // The act's folders in the request's order: this part's, to open
+        // or bring forward, and an earlier part's, whose window is stacked
+        // again. (Each of this part's is in the request's list: any that
+        // weren't would still open, after them.)
+        let part: Vec<PathBuf> = shows.folders.iter().map(|(folder, _)| folder.clone()).collect();
+        let mut new: HashMap<PathBuf, Vec<PathBuf>> = shows.folders.into_iter().collect();
+        let mut order: Vec<PathBuf> = shows.act.into_iter().map(|(folder, _)| folder).collect();
+        let listed: HashSet<PathBuf> = order.iter().cloned().collect();
+        order.extend(part.into_iter().filter(|folder| !listed.contains(folder)));
+        enum Slot {
+            Open(PathBuf, Vec<PathBuf>),
+            Again(u64),
+        }
+        let slots: Vec<Slot> = order
+            .into_iter()
+            .filter_map(|folder| match new.remove(&folder) {
+                Some(files) => Some(Slot::Open(folder, files)),
+                // An earlier part's: the window it was shown in, if it is
+                // still open and shows the folder. Not selected in again
+                // (the person may have chosen another file there since),
+                // and neither opened again once closed nor another of the
+                // folder taken in its place.
+                None => request.windows.get(&folder).copied().filter(|&id| self.shows_folder(id, &folder)).map(Slot::Again),
+            })
+            .collect();
+        let alerts: Vec<AppAlert> = shows.nothing.iter().map(|shown| AppAlert::new("Tracker", "warning", &olo_kit::tr!("There’s nothing at {}.", shown), &["OK"], |_| {})).collect();
+        if slots.is_empty() {
+            // With no folder, what isn't there opens as Tracker's other
+            // alerts do, over the window with the keyboard (or over the
+            // request's alerts still open). They come up as this part's
+            // act, so the keyboard goes to the front one alone, not
+            // through each as it opens. Not once a newer request is
+            // asked: its act may have come up, and this older one would
+            // then raise nothing, its alerts behind (app_server keeps the
+            // newer request's windows in front). They open outside the
+            // act then, each taking the keyboard as it opens.
+            let alerts = if self.reveals.asked > asked { alerts } else { alerts.into_iter().map(|alert| alert.at(act.place())).collect() };
+            request.alerts.open(None::<&WindowHandle<FolderWin>>, alerts);
+        } else {
+            // In front: this part's alerts (their places now, their
+            // windows once the window they go over is open), then the
+            // request's still open, newest first, then the folders.
+            let alerts: Vec<AppAlert> = alerts.into_iter().map(|alert| alert.at(act.place())).collect();
+            let open = request.alerts.reserve(&mut act);
+            let mut first = None;
+            for slot in slots {
+                match slot {
+                    Slot::Open(folder, files) => {
+                        let id = self.reveal_folder(folder.clone(), &mut act);
+                        request.windows.insert(folder, id);
+                        first.get_or_insert(id);
+                        if !files.is_empty()
+                            && let Some(f) = self.folder(id)
+                        {
+                            f.messenger().send(FolderMsg::Select(files));
+                        }
+                    }
+                    Slot::Again(id) if !act.is_full() => {
+                        if let Some(f) = self.folder(id) {
+                            act.add(f);
+                            first.get_or_insert(id);
+                        }
+                    }
+                    Slot::Again(_) => {}
+                }
+            }
+            // The alerts open over the act's first folder from now on,
+            // with the act. (Not once a newer request is asked: what it
+            // shows may be the person's front window by now, and the
+            // older alerts stay over the folder they were over.)
+            let first = first.and_then(|id| self.folder(id)).cloned();
+            let newer = self.reveals.asked > asked;
+            open.add_over(first.as_ref().filter(|_| !newer));
+            // (Over the request's front alert still open, else over the
+            // act's first folder: OK hands the keyboard down to it.)
+            request.alerts.open(first.as_ref(), alerts);
+        }
+        // (Every window of the act named: app_server raises it once each
+        // has drawn.)
+        drop(act);
+        if !done || !request.queued.is_empty() {
+            self.revealing.insert(asked, request);
         }
         // Recent folders now, for the Go menu and the file panels: once
         // shown and off the looper, so a slow disk under the settings
@@ -612,6 +851,12 @@ impl Hub {
         if !visited.is_empty() {
             std::thread::spawn(move || visited.iter().for_each(|folder| places::visited(folder)));
         }
+    }
+
+    /// Whether window `id` is a folder window still open, showing
+    /// `folder`.
+    fn shows_folder(&self, id: u64, folder: &Path) -> bool {
+        self.windows.iter().any(|s| s.id == id && matches!(s.win, Win::Folder(_)) && s.is_open() && info_of(id).map(|i| i.path).or_else(|| s.path.clone()).as_deref() == Some(folder))
     }
 
     fn open_info(&mut self, e: Entry) {
@@ -683,7 +928,7 @@ impl Hub {
             let location = f.location_path();
             let selected = f.selected_paths();
             let sort = f.own_sort.then_some(f.sort);
-            self.new_folder_window(root, f.view, f.size, move |w| {
+            self.new_folder_window(root, f.view, f.size, None, move |w| {
                 if sort.is_some() {
                     w.sort = sort;
                 }
@@ -723,7 +968,7 @@ impl Hub {
                 FILE_MANAGER_ARG => {}
                 // Another window, always (not one brought forward): home.
                 "--new-window" => {
-                    self.new_folder_window(fs::home(), self.default_view, (560, 380), |_| {});
+                    self.new_folder_window(fs::home(), self.default_view, (560, 380), None, |_| {});
                     opened = true;
                 }
                 p => {
@@ -1239,10 +1484,11 @@ impl Hub {
                 }
             },
             ToHub::Asked(FolderAsk::NewWindow(path, view)) => {
-                self.new_folder_window(path, view.unwrap_or(self.default_view), (560, 380), |_| {});
+                self.new_folder_window(path, view.unwrap_or(self.default_view), (560, 380), None, |_| {});
             }
             ToHub::Asked(FolderAsk::Reveal(path, in_parent)) => self.reveal(&path, in_parent),
             ToHub::Show(asked, shows, done) => self.show(asked, shows, done),
+            ToHub::ShowQueued(asked) => self.show_queued(asked),
             ToHub::RemoteRenamed { win, old, result } => {
                 self.reload_all();
                 match result {
@@ -1473,18 +1719,22 @@ fn main() {
         workspaces::follow();
         thumbs::init(olo_kit::proxy());
         let watcher = watch::Watcher::new(|changes| to_hub(ToHub::Changed(changes)));
+        // Folders opened at startup can't wait for the watcher's first
+        // read: how they show, whether Navigator shows, how wide their columns
+        // are, where Deskbar sits, and Tracker's own workspace. (Read
+        // before the watch starts, so a newer setting it reads is never
+        // put back to this.)
+        let current = olo_kit_base::settings::current().unwrap_or_default();
+        *OWN_WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = current.tiling.app_workspace(APP_ID);
         olo_kit_base::settings::watch(|s| {
             if let Ok(mut u) = fs::UNGROUPED.lock() {
                 *u = s.tiling.ungrouped_apps.clone();
             }
+            *OWN_WORKSPACE.lock().unwrap_or_else(|e| e.into_inner()) = s.tiling.app_workspace(APP_ID);
             to_hub(ToHub::Deskbar(s.deskbar.spot()));
             to_hub(ToHub::Settings(s.tracker))
         });
         let desktop_arg = args.iter().any(|a| a == "--desktop");
-        // Folders opened at startup can't wait for the watcher's first
-        // read: how they show, whether Navigator shows, how wide their columns
-        // are, and where Deskbar sits.
-        let current = olo_kit_base::settings::current().unwrap_or_default();
         desktop::set_deskbar_spot(current.deskbar.spot());
         let settings = current.tracker;
         shared().show_navigator.store(settings.show_navigator, Ordering::Relaxed);
@@ -1508,6 +1758,7 @@ fn main() {
             look: None,
             preview_generation: 0,
             reveals: Reveals::default(),
+            revealing: HashMap::new(),
         };
         // DiskBackup, followed: its ticks (`backups`). Its state file is
         // written every 2 s while it backs up: looked at on the watch's
@@ -1661,13 +1912,15 @@ mod reveal_tests {
     }
 
     /// A request read after a newer one leaves the folders the newer one
-    /// selected in as they are, and still shows the rest of what it asked
-    /// for and what it couldn't show, its parts on Rex hosts too. A newer
-    /// request for a folder alone selects nothing, so it holds nothing
-    /// back.
+    /// selected in as they are, and out of its acts (a later part's
+    /// too, and one a newer request selected in between its parts)
+    /// unless it asked for the folder itself, and still shows the rest
+    /// of what it asked for and what it couldn't show, its parts on Rex
+    /// hosts too. A newer request for a folder
+    /// alone selects nothing, so it holds nothing back.
     #[test]
     fn an_older_request_read_late_still_shows_what_no_newer_one_has() {
-        let (papers, letters, src) = (PathBuf::from("/home/ada/Papers"), PathBuf::from("/home/ada/Letters"), PathBuf::from("rex://dev-box/home/dev/src"));
+        let (papers, letters, notes, src) = (PathBuf::from("/home/ada/Papers"), PathBuf::from("/home/ada/Letters"), PathBuf::from("/home/ada/Notes"), PathBuf::from("rex://dev-box/home/dev/src"));
         let files = |folder: &Path, names: &[&str]| (folder.to_owned(), names.iter().map(|n| folder.join(n)).collect::<Vec<_>>());
         let mut reveals = Reveals::default();
         let older = reveals.ask();
@@ -1679,15 +1932,38 @@ mod reveal_tests {
         // The newest one found nothing: that takes nothing from the older.
         let gone = Shows { nothing: vec!["rex://dev-box/home/dev/gone.txt".into()], ..Shows::default() };
         assert_eq!(reveals.take(newest, gone, true).nothing, ["rex://dev-box/home/dev/gone.txt"]);
-        // The older one's files on this computer: Papers stays as the newer
-        // one left it, Letters is shown, and so is a path it couldn't show.
-        let here = Shows { folders: vec![files(&papers, &["Untitled.txt"]), files(&letters, &["Council.txt"])], nothing: vec!["/home/ada/Gone.txt".into()], ..Shows::default() };
+        // The older one's paths on this computer: Papers stays as the newer
+        // one left it, Letters is shown, and so are Notes, asked for
+        // itself, and a path it couldn't show.
+        let far = PathBuf::from("rex://far-box/notes.txt");
+        let file = |folder: &Path, name: &str| Found::File { folder: folder.to_owned(), file: folder.join(name) };
+        let read = [
+            file(&papers, "Untitled.txt"),
+            file(&letters, "Council.txt"),
+            Found::Nothing("/home/ada/Gone.txt".into()),
+            Found::Folder(notes.clone()),
+            file(&src, "Cargo.toml"),
+            Found::Unreachable(far.clone()),
+        ];
+        let here = Shows { act: Shows::act_of(&read[..4]), ..Shows::of(read[..4].iter().cloned()) };
         let shown = reveals.take(older, here, false);
-        assert_eq!((shown.folders, shown.nothing), (vec![files(&letters, &["Council.txt"])], vec!["/home/ada/Gone.txt".to_owned()]));
-        // Then its files on a host, which no newer request has touched.
-        let hosts = Shows { folders: vec![files(&src, &["Cargo.toml"])], unreachable: vec!["rex://far-box/notes.txt".into()], ..Shows::default() };
+        assert_eq!(
+            (shown.folders, shown.nothing, shown.act),
+            (vec![files(&letters, &["Council.txt"]), files(&notes, &[])], vec!["/home/ada/Gone.txt".to_owned()], vec![(letters.clone(), false), (notes.clone(), true)])
+        );
+        // A newer request selects in Letters and Notes before the older
+        // one's host answers.
+        let between = reveals.ask();
+        reveals.take(between, Shows { folders: vec![files(&letters, &["Draft.txt"]), files(&notes, &["Ideas.txt"])], ..Shows::default() }, true);
+        // Then its files on a host, which no newer request has touched,
+        // as an act of all it read: Papers and Letters left out of it,
+        // Notes kept, since the older request asked for it itself.
+        let hosts = Shows { act: Shows::act_of(&read), ..Shows::of(read[4..].iter().cloned()) };
         let shown = reveals.take(older, hosts, true);
-        assert_eq!((shown.folders, shown.unreachable), (vec![files(&src, &["Cargo.toml"])], vec![PathBuf::from("rex://far-box/notes.txt")]));
+        assert_eq!(
+            (shown.folders, shown.act),
+            (vec![files(&src, &["Cargo.toml"]), files(&far, &[])], vec![(notes.clone(), true), (src.clone(), false), (far.clone(), true)])
+        );
         // A newer request for Papers itself, read first, opens it and
         // changes no selection, so the older request's Budget.txt is still
         // selected there.

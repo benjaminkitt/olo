@@ -14,14 +14,23 @@ use olo_protocol::{Client, DisplayWorkspace, Event, EventKind, Reply, Request, W
 struct Known {
     /// The active display's workspace showing, for a display not listed.
     current: u32,
+    /// How many workspaces each display has.
+    count: u32,
     /// Each display's (by connector) workspace showing.
     showing: HashMap<String, u32>,
     /// The active display, if app_server said.
     active: Option<String>,
-    /// Our windows' surfaces (object ids), with their workspaces and
-    /// displays, and whether each is hidden (minimized, or behind another
-    /// in its group).
-    mine: HashMap<u32, (u32, Option<String>, bool)>,
+    /// Our windows by their surfaces (object ids).
+    mine: HashMap<u32, Mine>,
+}
+
+/// Where one of our windows is.
+struct Mine {
+    workspace: u32,
+    /// Its display (connector), if app_server said.
+    output: Option<String>,
+    /// On every workspace of its display (`WindowInfo::all_workspaces`).
+    everywhere: bool,
 }
 
 impl Known {
@@ -56,7 +65,7 @@ fn start() {
                     for event in events {
                         match event {
                             Ok(Event::WindowsChanged { windows }) => windows_changed(&windows),
-                            Ok(Event::WorkspaceChanged { current, displays, .. }) => workspace_changed(current, displays),
+                            Ok(Event::WorkspaceChanged { current, count, displays }) => workspace_changed(current, count, displays),
                             _ => {}
                         }
                     }
@@ -75,10 +84,10 @@ fn start() {
 /// What app_server says now (on connecting to it, again after a restart).
 fn catch_up() {
     let Ok(mut c) = Client::connect() else { return };
-    let Ok(Reply::Workspaces { current, displays, .. }) = c.request(&Request::Workspaces) else { return };
+    let Ok(Reply::Workspaces { current, count, displays }) = c.request(&Request::Workspaces) else { return };
     let Ok(Reply::Windows { windows }) = c.request(&Request::ListWindows) else { return };
     if let Ok(mut k) = KNOWN.lock() {
-        let mut known = Known { current, showing: HashMap::new(), active: None, mine: mine(&windows) };
+        let mut known = Known { current, count, showing: HashMap::new(), active: None, mine: mine(&windows) };
         known.set_showing(current, displays);
         *k = Some(known);
     }
@@ -92,17 +101,22 @@ fn windows_changed(windows: &[WindowInfo]) {
     }
 }
 
-fn workspace_changed(current: u32, displays: Vec<DisplayWorkspace>) {
+fn workspace_changed(current: u32, count: u32, displays: Vec<DisplayWorkspace>) {
     if let Ok(mut k) = KNOWN.lock()
         && let Some(k) = k.as_mut()
     {
+        k.count = count;
         k.set_showing(current, displays);
     }
 }
 
-fn mine(windows: &[WindowInfo]) -> HashMap<u32, (u32, Option<String>, bool)> {
+/// Our windows placed (one not placed yet is not yet where it goes:
+/// `WindowInfo::unplaced`), as the event leaves them, and as the list
+/// read on connecting has them.
+fn mine(windows: &[WindowInfo]) -> HashMap<u32, Mine> {
     let pid = std::process::id() as i32;
-    windows.iter().filter(|w| w.pid == Some(pid)).filter_map(|w| Some((w.surface?, (w.workspace, w.output.clone(), w.minimized || w.behind)))).collect()
+    let ours = windows.iter().filter(|w| w.pid == Some(pid) && !w.unplaced);
+    ours.filter_map(|w| Some((w.surface?, Mine { workspace: w.workspace, output: w.output.clone(), everywhere: w.all_workspaces }))).collect()
 }
 
 /// Whether the window whose surface is `surface` (its object id, as its
@@ -113,12 +127,30 @@ fn mine(windows: &[WindowInfo]) -> HashMap<u32, (u32, Option<String>, bool)> {
 pub fn here_surface(surface: u32) -> Option<bool> {
     let k = KNOWN.lock().ok()?;
     let k = k.as_ref()?;
-    let (ws, output, _) = k.mine.get(&surface)?;
-    if let (Some(active), Some(output)) = (&k.active, output)
+    let mine = k.mine.get(&surface)?;
+    if let (Some(active), Some(output)) = (&k.active, &mine.output)
         && active != output
     {
         return Some(false);
     }
-    let showing = output.as_ref().and_then(|o| k.showing.get(o)).copied().unwrap_or(k.current);
-    Some(*ws == showing)
+    let showing = mine.output.as_ref().and_then(|o| k.showing.get(o)).copied().unwrap_or(k.current);
+    Some(mine.everywhere || mine.workspace == showing)
+}
+
+/// Whether the window whose surface is `surface` is on workspace
+/// `workspace` (counting from 0, held to the last there is) of the
+/// active display: where a new window of an app with that workspace of
+/// its own opens (`TilingSettings::app_workspaces`), whichever workspace
+/// the display shows. A window on every workspace of the active display
+/// is on that one too. None as for [`here_surface`].
+pub fn on_workspace_surface(surface: u32, workspace: u32) -> Option<bool> {
+    let k = KNOWN.lock().ok()?;
+    let k = k.as_ref()?;
+    let mine = k.mine.get(&surface)?;
+    if let (Some(active), Some(output)) = (&k.active, &mine.output)
+        && active != output
+    {
+        return Some(false);
+    }
+    Some(mine.everywhere || mine.workspace == workspace.min(k.count.max(1) - 1))
 }

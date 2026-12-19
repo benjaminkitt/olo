@@ -418,6 +418,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// the overview opened, changed or closed: the next `tick` tells each
     /// window whether it is out of sight (`tell_sight`).
     pub sight_changed: bool,
+    /// How many times the keyboard has gone to another window
+    /// (`focus_changed`): a window held for its parent notes it
+    /// (`WindowMeta::held_at`).
+    pub keyboard_moves: u64,
     /// Programs' watches of whether a person sees their windows
     /// (`olo_surface_sight_v1`, surface_sight.rs).
     pub sight_watches: crate::surface_sight::Watches,
@@ -504,6 +508,11 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// reconnect): out of sight, their places kept, until it is or the
     /// wait ends (`layout::displays_changed`).
     pub waiting_for_display: Vec<crate::shell::WindowElement>,
+    /// Windows that drew before the window they name as parent was
+    /// placed: out of sight and not placed, so no frame shows them
+    /// anywhere but over it, until it is placed or goes
+    /// (`layout::hold_for_parent`).
+    pub waiting_for_parent: Vec<crate::shell::WindowElement>,
     /// Until when windows coming back wait for their displays.
     pub display_wait_until: Option<std::time::Instant>,
     /// Where each window coming back was put, to check once they're all
@@ -667,6 +676,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
+        self.keyboard_moves += 1;
         self.keymap.cancel_forwarded();
         // A tab's tip goes when something else comes forward (`tabtip`).
         self.tab_tip_hide();
@@ -681,6 +691,13 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
             self.chord_let_go();
         }
         let wl_surface = target.and_then(WaylandFocus::wl_surface);
+        // Each window given the keyboard, in order, for a live test to
+        // follow (`RUST_LOG=app_server::keyboard=debug`): the window list
+        // tells where it is once a turn, not each window it went through.
+        if tracing::enabled!(target: "app_server::keyboard", tracing::Level::DEBUG) {
+            let window = wl_surface.as_deref().and_then(|s| self.all_windows().into_iter().find(|w| w.wl_surface().as_deref() == Some(s)));
+            tracing::debug!(target: "app_server::keyboard", window = ?window.map(|w| w.id()), "the keyboard went to");
+        }
         // A letter's accents are its field's alone (`accents`).
         self.accents_focus(wl_surface.as_deref());
         let dh = &self.display_handle;
@@ -1965,6 +1982,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             overview: None,
             parked: Default::default(),
             sight_changed: false,
+            keyboard_moves: 0,
             sight_watches: Default::default(),
             close_groups: Default::default(),
             raise_groups: Default::default(),
@@ -2011,6 +2029,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             closing_stack: None,
             launches: Launches::default(),
             waiting_for_display: Vec::new(),
+            waiting_for_parent: Vec::new(),
             display_wait_until: None,
             restored: Vec::new(),
             night_light: None,

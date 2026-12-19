@@ -418,6 +418,14 @@ impl<V: View> LocalWindow<V> {
         LocalWindow { id: self.id, _view: std::marker::PhantomData }
     }
 
+    /// The window as any thread may know it, `cx` being a window on the
+    /// same looper. (Its [`WindowHandle::is_open`] says whether that
+    /// looper runs, which another window there keeps running: a closed
+    /// one is passed over by what is sent to it.)
+    pub fn handle(&self, cx: &WindowCx) -> crate::WindowHandle<V> {
+        crate::WindowHandle::on(self.id, cx.looper.handle())
+    }
+
     /// The window `cx` is, whose own view is a `V`: for it to hand to a
     /// window it opens (a submenu, which closes its menu with it).
     pub fn of(cx: &WindowCx) -> LocalWindow<V> {
@@ -1496,6 +1504,7 @@ fn close_surface(id: WindowId) {
         if let Some(stage) = on.stages.remove(&id) {
             stage.close();
         }
+        on.window_gone(id);
     });
 }
 
@@ -2624,6 +2633,9 @@ impl<'a> WindowCx<'a> {
         let id = display().next_window_id();
         let title = spec.title.clone();
         let menu = spec.focus && matches!(spec.kind, crate::WindowKind::Popup { .. });
+        // (One that closes with its parent belongs to no window here: the
+        // display thread closes it with the parent it names by then.)
+        let owned = !spec.closes_with_parent;
         let asked = Instant::now();
         // (Its parent, where it takes one, is this window: `WindowParams::opener`.)
         let mut params = spec.params();
@@ -2639,7 +2651,7 @@ impl<'a> WindowCx<'a> {
             Ok(id) => {
                 let owner = self.core.id;
                 if let Some(core) = self.looper.state_mut::<Windows>().and_then(|w| w.map.get_mut(&id)) {
-                    core.owner = Some(owner);
+                    core.owner = owned.then_some(owner);
                     core.menu = menu;
                 }
                 Some(LocalWindow { id, _view: std::marker::PhantomData })

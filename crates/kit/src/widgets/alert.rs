@@ -493,6 +493,23 @@ pub struct Alert {
     /// The button Escape takes (the first, usually Cancel; where the
     /// default is the safe answer, as Deny beside Delete, that one).
     escape: usize,
+    /// The [`AlertChain`] it opened in, and its own window: it leaves the
+    /// chain's alerts as it goes, however it goes.
+    chain: Option<(AlertChain, WindowId)>,
+}
+
+impl Drop for Alert {
+    fn drop(&mut self) {
+        let Some((chain, me)) = self.chain.take() else { return };
+        let mut c = chain.0.lock().unwrap_or_else(|e| e.into_inner());
+        match c.opened.iter().position(|h| h.id() == me) {
+            Some(i) => {
+                c.opened.remove(i);
+            }
+            // (Its set still opening: left out as it finishes.)
+            None => c.dropped.push(me),
+        }
+    }
 }
 
 /// What an alert is told.
@@ -633,6 +650,7 @@ fn alert(title: &str, icon: &str, message: &str, buttons: &[&str], timeout: Opti
         done: false,
         timeout,
         ticking: false,
+        chain: None,
         escape,
     };
     (crate::WindowOptions::alert(title.to_owned(), width, height), alert)
@@ -677,16 +695,377 @@ fn open(cx: &mut WindowCx, title: &str, icon: &str, message: &str, buttons: &[&s
 /// window to ask from): on a looper of its own; `on_choose` is called
 /// there with the button chosen, or None if it was closed from its tab.
 pub fn open_app_alert(title: &str, icon: &str, message: &str, buttons: &[&str], on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> WindowHandle<Alert> {
+    open_app(title, icon, message, buttons, None, Arc::new(on_choose), None, false)
+}
+
+/// An app's alert as [`open_app_alert`] takes it, opened later in an
+/// [`AlertChain`]: on its own, or at a place of a group raised as one act
+/// ([`AppAlert::at`]). `on_choose` is called with the button chosen, or
+/// None if it was closed from its tab.
+pub struct AppAlert {
+    place: Option<crate::RaisePlace>,
+    title: String,
+    icon: String,
+    message: String,
+    buttons: Vec<String>,
+    on_choose: Arc<dyn Fn(Option<usize>) + Send + Sync>,
+}
+
+impl AppAlert {
+    pub fn new(title: &str, icon: &str, message: &str, buttons: &[&str], on_choose: impl Fn(Option<usize>) + Send + Sync + 'static) -> Self {
+        let buttons = buttons.iter().map(|b| b.to_string()).collect();
+        AppAlert { place: None, title: title.to_owned(), icon: icon.to_owned(), message: message.to_owned(), buttons, on_choose: Arc::new(on_choose) }
+    }
+
+    /// At `place` of a group raised as one act
+    /// ([`RaiseGroup::place`](crate::RaiseGroup::place)): it comes up with
+    /// the act, in front with the keyboard at the group's first place, and
+    /// asks for no activation of its own. At a place past the group's
+    /// last it opens as it would without one.
+    pub fn at(mut self, place: crate::RaisePlace) -> Self {
+        self.place = Some(place);
+        self
+    }
+
+    fn in_act(&self) -> bool {
+        self.place.as_ref().is_some_and(|p| !p.is_past_last())
+    }
+
+    /// Opens it on a looper of its own, as [`open_app_alert`] does, one
+    /// of `chain`'s, over the window with the keyboard. One of an act
+    /// whose window has gone (`gone`) names no parent at all: the window
+    /// with the keyboard isn't its.
+    fn open_alone(self, chain: &AlertChain, gone: bool) -> WindowHandle<Alert> {
+        let labels: Vec<&str> = self.buttons.iter().map(String::as_str).collect();
+        let no_parent = gone && self.in_act();
+        open_app(&self.title, &self.icon, &self.message, &labels, self.place, self.on_choose, Some(chain.clone()), no_parent)
+    }
+
+    /// Opens it from window `cx`, which it names as its parent, one of
+    /// `chain`'s. `follows`: it doesn't belong to `cx`, and closes with
+    /// the window it names as its parent then
+    /// ([`WindowOptions::closes_with_parent`](crate::WindowOptions::closes_with_parent)):
+    /// the chain's bottom alert, over a folder.
+    fn open_over(self, cx: &mut WindowCx, chain: &AlertChain, follows: bool) -> Option<LocalWindow<Alert>> {
+        let in_act = self.in_act();
+        let labels: Vec<&str> = self.buttons.iter().map(String::as_str).collect();
+        let (mut options, mut alert) = alert(&self.title, &self.icon, &self.message, &labels, None, Chosen::App(self.on_choose));
+        if let Some(place) = self.place {
+            options = options.raised_at(place);
+        }
+        if follows {
+            options = options.closes_with_parent();
+        }
+        let chain = chain.clone();
+        crate::open_window_here(cx, options, move |cx| {
+            if !in_act {
+                cx.activate_window();
+            }
+            alert.chain = Some((chain, cx.window_id()));
+            alert.focus.focus(cx);
+            alert
+        })
+    }
+}
+
+/// An app's alerts about one thing, asked one after another (Tracker's
+/// reveal, whose hosts answer one by one): each set opened over the
+/// front one still open, the newest in front, so each OK hands the
+/// keyboard down to the alert under it and the last to the window they
+/// were first opened over. The bottom alert, over that window, doesn't
+/// belong to it: it closes with the window it names as its parent when
+/// that closes, the one it opened over or the one
+/// [`ChainPlaces::add_over`] gave it, and the alerts over it close with
+/// it.
+#[derive(Clone, Default)]
+pub struct AlertChain(Arc<olo_sync::Mutex<Chain>>);
+
+#[derive(Default)]
+struct Chain {
+    /// Every alert open, front first (each leaves as it goes,
+    /// `Alert`'s `Drop`).
+    opened: Vec<WindowHandle<Alert>>,
+    /// Alerts gone before the set they opened in was finished: left out
+    /// of it then.
+    dropped: Vec<WindowId>,
+    /// Sets asked for, waiting for the one being opened: each opens over
+    /// those before it.
+    waiting: std::collections::VecDeque<(Vec<AppAlert>, Option<WindowHandle<Alert>>)>,
+    opening: bool,
+    /// [`ChainPlaces::add_over`]'s steps not done yet on the display thread.
+    steps: usize,
+    /// Raised by each [`ChainPlaces::add_over`]: an older step that runs
+    /// late gives no parent.
+    decision: u64,
+    /// What runs once it is idle ([`AlertChain::when_idle`]).
+    idle: Vec<Box<dyn FnOnce() + Send>>,
+}
+
+impl Chain {
+    fn is_idle(&self) -> bool {
+        !self.opening && self.waiting.is_empty() && self.steps == 0
+    }
+
+    /// What waits for it to be idle, if it is now: run once the lock is
+    /// let go.
+    fn take_idle(&mut self) -> Vec<Box<dyn FnOnce() + Send>> {
+        if self.is_idle() { std::mem::take(&mut self.idle) } else { Vec::new() }
+    }
+}
+
+impl AlertChain {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Its alerts open, front first.
+    pub fn alerts(&self) -> Vec<WindowHandle<Alert>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).opened.clone()
+    }
+
+    /// Whether every set asked for has opened and every
+    /// [`ChainPlaces::add_over`] is done: [`alerts`](Self::alerts) is all
+    /// there is.
+    pub fn is_idle(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).is_idle()
+    }
+
+    /// Runs `f` once the chain is idle ([`is_idle`](Self::is_idle)): now,
+    /// on this thread, if it is; else on the thread that makes it so (a
+    /// window's looper, or the display thread).
+    pub fn when_idle(&self, f: impl FnOnce() + Send + 'static) {
+        let mut chain = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !chain.is_idle() {
+            chain.idle.push(Box::new(f));
+            return;
+        }
+        drop(chain);
+        f();
+    }
+
+    /// A place in `act` for each of its alerts open now, front first,
+    /// taken now (an act's places are its order: these before the places
+    /// taken after), for [`ChainPlaces::add_over`] once the window they
+    /// are to go over is known.
+    pub fn reserve(&self, act: &mut crate::RaiseGroup) -> ChainPlaces {
+        let alerts = self.alerts().into_iter().map(|alert| (act.place(), alert)).collect();
+        ChainPlaces { alerts, chain: self.clone() }
+    }
+
+    /// `alerts` (front first) opened, each naming the one after it as its
+    /// parent and the last naming the chain's front alert still open, or
+    /// with none open `window` (an act's first window, which may open in
+    /// the same act; closing with it, or with the window
+    /// [`ChainPlaces::add_over`] names later), or with that gone too
+    /// none: one of an act then names none at all, and one of no act
+    /// opens over the window with the keyboard as [`open_app_alert`]
+    /// opens. With no window named and none open, it opens over the
+    /// window with the keyboard, in an act or not. Put a set of several
+    /// in an act (each at a place, [`AppAlert::at`], the front at the
+    /// first) so that only the front takes the keyboard, as the act comes
+    /// up: outside an act, each takes it as it opens, the lower ones
+    /// first. They open after the sets asked for before, on the looper
+    /// of the window they open over.
+    pub fn open<V: View>(&self, window: Option<&WindowHandle<V>>, alerts: Vec<AppAlert>) {
+        if alerts.is_empty() {
+            return;
+        }
+        let window = window.map(|w| w.clone().retyped::<Alert>());
+        let mut chain = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        chain.waiting.push_back((alerts, window));
+        if chain.opening {
+            return;
+        }
+        chain.opening = true;
+        drop(chain);
+        self.next();
+    }
+
+    /// The next set asked for, opened over what is open now.
+    fn next(&self) {
+        let mut chain = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((alerts, window)) = chain.waiting.pop_front() else {
+            chain.opening = false;
+            let idle = chain.take_idle();
+            drop(chain);
+            idle.into_iter().for_each(|f| f());
+            return;
+        };
+        let over: std::collections::VecDeque<_> = chain.opened.iter().map(|alert| (alert.clone(), true)).chain(window.map(|w| (w, false))).collect();
+        drop(chain);
+        Opening { named: !over.is_empty(), alerts, over, opened: Vec::new(), chain: self.clone(), unconfirmed: None, finished: false }.go();
+    }
+}
+
+/// An [`AlertChain`]'s alerts open, each with its place in an act
+/// ([`AlertChain::reserve`]). Dropped without
+/// [`add_over`](Self::add_over), the places are given up.
+pub struct ChainPlaces {
+    alerts: Vec<(crate::RaisePlace, WindowHandle<Alert>)>,
+    chain: AlertChain,
+}
+
+impl ChainPlaces {
+    /// The alerts added to the act at their places, the bottom one naming
+    /// `parent` from then on (if it is the chain's bottom alert over a
+    /// window, which closes with the window it names: `AlertChain`), as
+    /// one step ([`RaiseGroup::add_chain_over`](crate::RaiseGroup::add_chain_over)).
+    /// A later `add_over` of the chain wins over this one if this one's
+    /// step runs after it. Without `parent`, they are only added.
+    pub fn add_over<P: View>(self, parent: Option<&WindowHandle<P>>) {
+        if self.alerts.is_empty() {
+            return;
+        }
+        let mut chain = self.chain.0.lock().unwrap_or_else(|e| e.into_inner());
+        chain.decision += 1;
+        chain.steps += 1;
+        let decision = chain.decision;
+        drop(chain);
+        let (still, then) = (self.chain.clone(), self.chain);
+        crate::RaiseGroup::add_chain_over(
+            self.alerts,
+            parent,
+            move || still.0.lock().unwrap_or_else(|e| e.into_inner()).decision == decision,
+            move |_| {
+                let mut chain = then.0.lock().unwrap_or_else(|e| e.into_inner());
+                chain.steps -= 1;
+                let idle = chain.take_idle();
+                drop(chain);
+                idle.into_iter().for_each(|f| f());
+            },
+        );
+    }
+}
+
+/// A set of alerts being opened: over the first of `over` still open,
+/// else on their own. Dropped before it finished (the window it was sent
+/// to closed, or failed to open, before its looper came to it), it goes
+/// on with the next, or finishes.
+struct Opening {
+    /// Those not opened yet, front first.
+    alerts: Vec<AppAlert>,
+    /// Where they may go, the first first, each with whether it is one of
+    /// the chain's alerts (else the window the chain opened over).
+    over: std::collections::VecDeque<(WindowHandle<Alert>, bool)>,
+    /// Those opened, front first.
+    opened: Vec<WindowHandle<Alert>>,
+    /// Whether there was a window to go over when it began: with none
+    /// left now, it has gone.
+    named: bool,
+    chain: AlertChain,
+    /// The chain's alert whose looper it was sent to, not known to be
+    /// open yet: dropped there unrun (its window failed to open, or
+    /// closed first), it is taken out of `opened`, so no set keeps an
+    /// alert that isn't there.
+    unconfirmed: Option<WindowId>,
+    finished: bool,
+}
+
+impl Opening {
+    fn go(mut self) {
+        if self.alerts.is_empty() {
+            return self.finish();
+        }
+        let Some((window, own)) = self.over.pop_front() else {
+            // (Nothing to go over: the last on its own, the rest over it.)
+            let last = self.alerts.pop().expect("an alert").open_alone(&self.chain, self.named);
+            self.opened.insert(0, last.clone());
+            if self.alerts.is_empty() {
+                // Finished on its looper once its window is open on the
+                // display, not as its looper starts: an act's step after
+                // it (`add_chain_over`) finds it there.
+                self.unconfirmed = Some(last.id());
+                return last.with(move |_| {
+                    self.unconfirmed = None;
+                    self.finish();
+                });
+            }
+            self.over.push_front((last, true));
+            return self.go();
+        };
+        self.unconfirmed = own.then(|| window.id());
+        window.with(move |cx| {
+            self.unconfirmed = None;
+            // The last over this window (closing with it if it isn't one
+            // of the chain's), each other over the one after it.
+            let chain = self.chain.clone();
+            let mut before: Option<LocalWindow<Alert>> = None;
+            while let Some(alert) = self.alerts.pop() {
+                let opened = match before {
+                    Some(before) => before.with(cx, |cx| alert.open_over(cx, &chain, false)).flatten(),
+                    None => alert.open_over(cx, &chain, !own),
+                };
+                if let Some(opened) = opened {
+                    self.opened.insert(0, opened.handle(cx));
+                    before = Some(opened);
+                }
+            }
+            self.finish();
+        });
+    }
+
+    fn finish(&mut self) {
+        self.finished = true;
+        let mut opened = std::mem::take(&mut self.opened);
+        {
+            // (Not one gone already: its `Drop` found it in no list.)
+            let mut chain = self.chain.0.lock().unwrap_or_else(|e| e.into_inner());
+            let dropped = std::mem::take(&mut chain.dropped);
+            opened.retain(|alert| !dropped.contains(&alert.id()));
+            chain.opened.splice(0..0, opened);
+        }
+        self.over.clear();
+        self.chain.clone().next();
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        if let Some(id) = self.unconfirmed.take() {
+            self.opened.retain(|alert| alert.id() != id);
+        }
+        let rest = Opening {
+            alerts: std::mem::take(&mut self.alerts),
+            over: std::mem::take(&mut self.over),
+            opened: std::mem::take(&mut self.opened),
+            named: self.named,
+            chain: self.chain.clone(),
+            unconfirmed: None,
+            finished: false,
+        };
+        rest.go();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn open_app(title: &str, icon: &str, message: &str, buttons: &[&str], place: Option<crate::RaisePlace>, on_choose: Arc<dyn Fn(Option<usize>) + Send + Sync>, chain: Option<AlertChain>, no_parent: bool) -> WindowHandle<Alert> {
     let (title, icon, message) = (title.to_owned(), icon.to_owned(), message.to_owned());
     let buttons: Vec<String> = buttons.iter().map(|b| b.to_string()).collect();
-    let on_choose: Arc<dyn Fn(Option<usize>) + Send + Sync> = Arc::new(on_choose);
     // (Sized here: text is measured on any thread.)
     let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
-    let (options, _) = alert(&title, &icon, &message, &labels, None, Chosen::App(on_choose.clone()));
+    let (mut options, _) = alert(&title, &icon, &message, &labels, None, Chosen::App(on_choose.clone()));
+    let in_act = place.as_ref().is_some_and(|p| !p.is_past_last());
+    if let Some(place) = place {
+        options = options.raised_at(place);
+    }
+    if no_parent {
+        options = options.no_parent();
+    }
+    // (A chain's alert opened on its own can be given a folder later,
+    // `ChainPlaces::add_over`, and closes with it then.)
+    if chain.is_some() {
+        options = options.closes_with_parent();
+    }
     crate::open_window(options, move |cx| {
-        cx.activate_window();
+        if !in_act {
+            cx.activate_window();
+        }
         let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
-        let alert = alert(&title, &icon, &message, &labels, None, Chosen::App(on_choose)).1;
+        let mut alert = alert(&title, &icon, &message, &labels, None, Chosen::App(on_choose)).1;
+        alert.chain = chain.map(|chain| (chain, cx.window_id()));
         alert.focus.focus(cx);
         alert
     })

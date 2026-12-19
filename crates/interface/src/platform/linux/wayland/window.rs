@@ -679,7 +679,12 @@ impl Drop for WaylandWindow {
         if let Some(blur) = &state.blur {
             blur.release();
         }
-        if let Some(toplevel) = &state.toplevel {
+        // Olo: taken, so a window closed here is no longer a toplevel to
+        // anything that looks it up before it leaves the client's list
+        // (`drop_window`, a task of its own): no window opened meanwhile
+        // names it as its parent, the one it was opened from or the one
+        // with the keyboard (`parent_window`), nor is given it.
+        if let Some(toplevel) = state.toplevel.take() {
             toplevel.destroy();
         }
         if let Some(popup) = &state.popup {
@@ -784,8 +789,9 @@ impl WaylandWindow {
         let surface = globals.compositor.create_surface(&globals.qh, ());
         unmade.surface = Some(surface.clone());
         // Olo: a window of a group raised as one act, added before it is
-        // given a role: unless it is the first, it opens behind, without
-        // the keyboard (raise_group.rs).
+        // given a role: it opens behind, without the keyboard, and the act
+        // gives the keyboard to its first place as it comes up
+        // (raise_group.rs).
         if let Some((group, place)) = raise {
             group.add(&surface, place);
         }
@@ -2309,6 +2315,17 @@ impl PlatformWindow for WaylandWindow {
         drop(state);
         // (Only a toplevel is raised: never a menu or a layer surface.)
         let added = toplevel && client.borrow_mut().raise_group_add(at, &surface);
+        if !added {
+            self.activate();
+        }
+        added
+    }
+
+    fn raise_add(&self, at: crate::raise::RaiseAt) -> bool {
+        let state = self.borrow();
+        let (client, surface, toplevel) = (state.client.get_client(), state.surface.clone(), state.toplevel.is_some());
+        drop(state);
+        let added = toplevel && client.borrow_mut().raise_group_add_unsettled(at, &surface);
         if !added {
             self.activate();
         }

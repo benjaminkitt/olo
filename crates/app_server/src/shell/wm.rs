@@ -348,9 +348,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn send_to_back(&mut self, window: &WindowElement) {
         self.space.lower_element(window);
         // Focus follows the new front-most window, as `focus_topmost`
-        // chooses it: never picture in picture, nor a later window of an
-        // act not raised yet (raise_group.rs). With none, it stays.
-        let front = self.space.elements().rev().find(|w| *w != window && crate::shell::live(w) && !w.meta().pip.get() && !self.held(w)).cloned();
+        // chooses it: never picture in picture, nor a window of an act
+        // not raised yet or a superseded one's not placed yet
+        // (`passed_over`). With none, it stays.
+        let front = self.space.elements().rev().find(|w| *w != window && crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w)).cloned();
         if let Some(front) = front {
             self.focus_window(&front);
         }
@@ -365,6 +366,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // (Who brought it forward: a window over its group's front
         // mid-drag is found by this.)
         tracing::debug!(window = window.id(), app_id = window.app_id(), by = %std::panic::Location::caller(), "focused, to the front");
+        // Kept back no longer, it and the windows over it: given the
+        // keyboard, a folder brings its alert up with it.
+        window.meta().kept_back.set(false);
+        if let Some(surface) = window.wl_surface() {
+            for w in self.space.elements().filter(|w| w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(&*surface)) {
+                w.meta().kept_back.set(false);
+            }
+        }
         self.space.raise_element(window, true);
         self.finish_launch(window);
         // What's under the pointer may have changed.
@@ -405,20 +414,45 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// for the rest.
     pub fn keep_children_above(&mut self) {
         use smithay::reexports::wayland_server::Resource;
+        use crate::shell::groups::is_parentless_alert;
         let client = |w: &WindowElement| w.wl_surface().and_then(|s| s.client()).map(|c| c.id());
-        // Space only raises to the top: a child under its parent goes
-        // there, which is just over the parent (only just raised itself).
-        for _ in 0..=self.space.elements().count() {
+        // The windows over a parentless alert, its own or theirs, found
+        // once, down from each such alert (none, most turns): none of them
+        // is one of its app's windows it goes over (two such alerts, each
+        // with one over it, swapped each turn).
+        let windows: Vec<WindowElement> = self.space.elements().cloned().collect();
+        #[allow(clippy::mutable_key_type)]
+        let over_alert: std::collections::HashSet<smithay::reexports::wayland_server::backend::ObjectId> = if windows.iter().any(is_parentless_alert) {
+            let kin = crate::layout::Kin::of(&windows);
+            windows.iter().filter(|w| is_parentless_alert(w)).flat_map(|alert| kin.descendants(alert)).filter_map(|w| w.wl_surface().map(|s| s.id())).collect()
+        } else {
+            Default::default()
+        };
+        let ordinary = |o: &WindowElement| !is_parentless_alert(o) && !o.wl_surface().is_some_and(|s| over_alert.contains(&s.id()));
+        // A child under its parent goes directly over it, not to the top:
+        // a parent put among others (an act's later window, under the one
+        // with the keyboard) keeps its windows with it there, and they
+        // don't come over the window in front (design review,
+        // 2026-12-19). From the top down, so those moved stay in their
+        // order, each over the one before; each move puts one window
+        // over the window it is kept over.
+        for _ in 0..=2 * self.space.elements().count() {
             let order: Vec<WindowElement> = self.space.elements().cloned().collect();
-            let under = order.iter().enumerate().find(|(i, w)| {
-                let Some(parent) = w.0.toplevel().and_then(|t| t.parent()) else {
-                    return crate::shell::groups::is_parentless_alert(w)
-                        && client(w).is_some_and(|c| order[i + 1..].iter().any(|o| client(o) == Some(c.clone()) && !crate::shell::groups::is_parentless_alert(o)));
-                };
-                order[i + 1..].iter().any(|p| p.wl_surface().as_deref() == Some(&parent))
+            // (Each window's place in the stack, found once a pass.)
+            #[allow(clippy::mutable_key_type)]
+            let at: std::collections::HashMap<_, usize> = order.iter().enumerate().filter_map(|(i, w)| w.wl_surface().map(|s| (s.id(), i))).collect();
+            let under = order.iter().enumerate().rev().find_map(|(i, w)| match w.0.toplevel().and_then(|t| t.parent()) {
+                Some(parent) => at.get(&parent.id()).filter(|&&p| p > i).map(|&p| (w.clone(), Some(order[p].clone()))),
+                // An alert naming none: over all its app's windows, at the
+                // top. (Not one an act superseded put behind.)
+                None => (is_parentless_alert(w) && !w.meta().kept_back.get() && client(w).is_some_and(|c| order[i + 1..].iter().any(|o| client(o) == Some(c.clone()) && ordinary(o))))
+                    .then(|| (w.clone(), None)),
             });
-            let Some((_, child)) = under else { break };
-            self.space.raise_element(&child.clone(), false);
+            match under {
+                Some((child, Some(parent))) => self.space.raise_element_above(&child, &parent, false),
+                Some((alert, None)) => self.space.raise_element(&alert, false),
+                None => break,
+            }
         }
         self.keep_on_top_above();
         self.keep_pips_above();

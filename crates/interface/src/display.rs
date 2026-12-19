@@ -105,11 +105,37 @@ impl Client {
 pub(crate) struct OnDisplay {
     pub(crate) client: Rc<Client>,
     pub(crate) stages: HashMap<WindowId, Rc<Stage>>,
+    /// Each window open that closes with its parent
+    /// (`WindowSpec::closes_with_parent`), and the parent it names now.
+    pub(crate) follows: HashMap<WindowId, Follows>,
+    /// Each window (not a popup) that belongs to the window it was opened
+    /// from (`open_window_here`), and that window: its looper closes it
+    /// as it ends its owner.
+    pub(crate) owned_by: HashMap<WindowId, WindowId>,
+}
+
+/// A window that closes with the window it names as its parent: which
+/// that is now, if any (set as it opened, and by
+/// [`OnDisplay::give_parent`]), and whether its close is on its way.
+pub(crate) struct Follows {
+    parent: Option<WindowId>,
+    looper: olo_app::LooperHandle,
+    closing: bool,
 }
 
 impl OnDisplay {
     pub(crate) fn open_window(&mut self, id: WindowId, params: WindowParams, link: WindowLink) -> Result<crate::stage::Opened> {
         let fullscreen = params.fullscreen;
+        // (It follows the window it names as it opens, if any: the one it
+        // was opened from, or the one with the keyboard for one opened on
+        // its own. With no display server to name it to, the one it was
+        // opened from, while that is open here.)
+        let follows = params.closes_with_parent.then(|| match self.client.wayland() {
+            Some(c) => c.parent_for(&params),
+            None => params.opener.filter(|opener| !params.no_parent && self.stages.get(opener).is_some_and(|stage| !stage.is_closed())),
+        });
+        let owner = params.opener.filter(|_| !params.closes_with_parent && matches!(params.kind, crate::WindowKind::Normal | crate::WindowKind::Floating | crate::WindowKind::PopUp));
+        let looper = link.looper.clone();
         let window = self.client.open_window(id, params)?;
         // (Asked for with its first commit: app_server gives it the
         // whole display as its first size. The spec said so and
@@ -119,7 +145,76 @@ impl OnDisplay {
         }
         let (stage, opened) = Stage::new(id, window, link);
         self.stages.insert(id, stage);
+        if let Some(parent) = follows {
+            self.follows.insert(id, Follows { parent, looper, closing: false });
+        }
+        if let Some(owner) = owner {
+            self.owned_by.insert(id, owner);
+        }
         Ok(opened)
+    }
+
+    /// Window `id` has gone from here: each window that closes with it as
+    /// its parent now is closed (on its own looper), and is given no other
+    /// parent after (`give_parent`). Decided here, in the order the display
+    /// thread does things, so a parent given just before counts and one
+    /// given after doesn't.
+    pub(crate) fn window_gone(&mut self, id: WindowId) {
+        self.follows.remove(&id);
+        self.owned_by.remove(&id);
+        self.close_with(id);
+    }
+
+    /// The windows that go with window `id`, whose surface has just gone:
+    /// each that closes with it (`Follows`), its looper told to close it,
+    /// and each it owns, which its looper closes as it ends `id`. Their
+    /// surfaces go now, in this task, after `id`'s and each before the
+    /// ones over it, without waiting for their loopers' turns: the display
+    /// server is sent their ends right after `id`'s. Their loopers end the
+    /// rest (`close_surface`, which finds the surface gone).
+    fn close_with(&mut self, id: WindowId) {
+        let mut going = Vec::new();
+        for (&child, f) in self.follows.iter_mut().filter(|(_, f)| f.parent == Some(id) && !f.closing) {
+            f.closing = true;
+            tracing::info!(window = ?child, parent = ?id, "its parent closed: it closes too");
+            f.looper.post(move |looper| {
+                crate::window::with_window(looper, child, |cx| cx.close_window());
+            });
+            going.push(child);
+        }
+        going.extend(self.owned_by.iter().filter(|&(_, &owner)| owner == id).map(|(&child, _)| child));
+        for child in going {
+            self.owned_by.remove(&child);
+            if let Some(stage) = self.stages.get(&child) {
+                stage.close();
+            }
+            self.close_with(child);
+        }
+    }
+
+    /// Window `child` names `parent` as its parent now, if both are open
+    /// here and `child` isn't closing with the parent it had: a window that
+    /// closes with its parent (`Follows`) closes with this one from now on,
+    /// whether it named another or none. Only such a window is given
+    /// another, and one naming `parent` already is left as it is
+    /// (app_server would take a parent named again as a new one: no
+    /// longer centred).
+    pub(crate) fn give_parent(&mut self, child: WindowId, parent: WindowId) -> bool {
+        let Some(f) = self.follows.get(&child) else { return false };
+        if f.closing || !self.stages.get(&parent).is_some_and(|stage| !stage.is_closed()) {
+            return false;
+        }
+        if f.parent == Some(parent) {
+            return true;
+        }
+        let Some(c) = self.client.wayland() else { return false };
+        if !c.set_parent(child, Some(parent)) {
+            return false;
+        }
+        if let Some(f) = self.follows.get_mut(&child) {
+            f.parent = Some(parent);
+        }
+        true
     }
 
     pub(crate) fn stage(&self, id: WindowId) -> Option<Rc<Stage>> {
@@ -129,6 +224,14 @@ impl OnDisplay {
     /// A place of a group raised as one act that no window will take
     /// (its window closed, or failed to open, or its place was dropped).
     pub(crate) fn raise_group_skip(&self, at: crate::raise::RaiseAt) {
+        if let Some(c) = self.client.wayland() {
+            c.raise_group_skip(at);
+        }
+    }
+
+    /// A place whose window was added (`PlatformWindow::raise_add`)
+    /// settled now.
+    pub(crate) fn raise_group_settled(&self, at: crate::raise::RaiseAt) {
         if let Some(c) = self.client.wayland() {
             c.raise_group_skip(at);
         }
@@ -152,6 +255,8 @@ impl OnDisplay {
     /// Every window goes (the program is quitting).
     pub(crate) fn close_all(&mut self) {
         self.stages.clear();
+        self.follows.clear();
+        self.owned_by.clear();
     }
 
     /// Ends the display thread's loop (the program is quitting).
@@ -304,7 +409,7 @@ impl Display {
                 let displays: Vec<(Option<String>, crate::Bounds<crate::Pixels>, u64)> = client.displays().iter().map(|d| (d.name(), d.bounds(), d.arrival())).collect();
                 let _ = ready_tx.send((commands, text_system, headless, displays));
                 let client = Rc::new(client);
-                ON_DISPLAY.with(|d| *d.borrow_mut() = Some(OnDisplay { client: client.clone(), stages: HashMap::new() }));
+                ON_DISPLAY.with(|d| *d.borrow_mut() = Some(OnDisplay { client: client.clone(), stages: HashMap::new(), follows: HashMap::new(), owned_by: HashMap::new() }));
                 client.run();
                 if let Some(display) = DISPLAY.get() {
                     display.gone.store(true, Ordering::Release);

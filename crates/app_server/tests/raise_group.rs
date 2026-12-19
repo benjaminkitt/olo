@@ -11,7 +11,10 @@
 //! after the act was raised. The act still comes up in order, the first
 //! in front with the keyboard, and neither the window that opened behind
 //! nor the late one is given it. The same binary under its own name, not
-//! one of Olo's, isn't offered the protocol.
+//! one of Olo's, isn't offered the protocol. An alert that closes with the
+//! window it names as its parent (Tracker's bottom alert of a reveal)
+//! closes with the one it names last, whichever order the change of
+//! parent and the closes reach the display thread in.
 
 #[path = "../../../tools/dev/test_dir.rs"]
 pub mod test_dir;
@@ -32,10 +35,10 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::mpsc,
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-use olo_interface::{Cx, Element, IntoElement as _, RaiseGroup, Styled as _, View, WindowKind, WindowSpec, div};
+use olo_interface::{Cx, Element, IntoElement as _, RaiseGroup, RaisePlace, Styled as _, View, WindowHandle, WindowKind, WindowSpec, div};
 use olo_protocol::{Event, EventKind, Reply, Request, WindowInfo};
 
 /// Set when this binary runs as the program.
@@ -45,14 +48,27 @@ const PROGRAM: &str = "OLO_RAISE_GROUP_PROGRAM";
 /// that harness's "test NAME ... " has no line end: the first thing the
 /// program says comes on the end of that line.
 const SAYS: &str = "raise-group: ";
+/// How long the program waits for a step it is told comes: it only ends
+/// a broken test.
+const STEP_GUARD: Duration = Duration::from_secs(60);
 /// More acts than app_server keeps waiting for one program (64): a group
 /// left waiting by each would leave none for the real act.
 const FAILED_ACTS: usize = 65;
 
-/// A folder window: says when it gets the keyboard and when it is asked
-/// to close.
+/// A folder window: says when it gets the keyboard, when it is asked
+/// to close and when it has gone (running `gone` then, on its looper).
 struct Folder {
     title: &'static str,
+    gone: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        println!("{SAYS}dropped {}", self.title);
+        if let Some(gone) = self.gone.take() {
+            gone();
+        }
+    }
 }
 
 impl View for Folder {
@@ -75,7 +91,130 @@ impl View for Folder {
 }
 
 fn folder(title: &'static str) -> impl FnOnce(&mut Cx<Folder>) -> Folder + Send + 'static {
-    move |_| Folder { title }
+    move |_| Folder { title, gone: None }
+}
+
+/// The chain programs ("chain-…"): folders L and H, and alert M opened
+/// over L that closes with the window it names as its parent
+/// (`WindowSpec::closes_with_parent`), then M given H in an act
+/// (`RaiseGroup::add_chain_over`), in the order the role says.
+fn chain(role: String) {
+    olo_interface::run("olo.test.raise-group", move |app| {
+        let h = app.open_window(WindowSpec::new("Folder H", 240.0, 160.0), folder("Folder H"));
+        // (L's `gone` is set once M is known.)
+        let (on_l_gone, l_gone) = mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let l = app.open_window(WindowSpec::new("Folder L", 240.0, 160.0), move |_: &mut Cx<Folder>| Folder { title: "Folder L", gone: Some(Box::new(move || l_gone.recv().map_or((), |f| f()))) });
+        let (send, opened) = mpsc::channel();
+        l.with(move |cx| {
+            let spec = WindowSpec { kind: WindowKind::Floating, dialog: Some(olo_interface::Dialog::Modal), closes_with_parent: true, ..WindowSpec::new("Alert M", 200.0, 100.0) };
+            let m = cx.open_window_here(spec, folder("Alert M")).map(|m| m.handle(cx));
+            let _ = send.send(m);
+        });
+        thread::spawn(move || {
+            let m: WindowHandle<Folder> = opened.recv().ok().flatten().expect("M opened over L");
+            let step = |m: &WindowHandle<Folder>, h: &WindowHandle<Folder>, then: Box<dyn FnOnce(bool) + Send>| {
+                let mut act = RaiseGroup::new();
+                RaiseGroup::add_chain_over(vec![(act.place(), m.clone())], Some(h), || true, then);
+            };
+            // Once the display thread has taken L away: whether M is
+            // still open, heard on M's looper after any close posted to
+            // it then.
+            let after_l = |m: WindowHandle<Folder>, then: Box<dyn FnOnce() + Send>| -> Box<dyn FnOnce() + Send> {
+                Box::new(move || {
+                    let none: Vec<(RaisePlace, WindowHandle<Folder>)> = Vec::new();
+                    RaiseGroup::add_chain_over(none, None::<&WindowHandle<Folder>>, || true, move |_| {
+                        m.update(|_, _| println!("{SAYS}M here"));
+                        then();
+                    });
+                })
+            };
+            match role.as_str() {
+                // H given, then L closed: M stays; H closed: M closes.
+                "chain-after" => {
+                    let (done, stepped) = mpsc::channel();
+                    step(
+                        &m,
+                        &h,
+                        Box::new(move |given| {
+                            println!("{SAYS}stepped {given}");
+                            let _ = done.send(());
+                        }),
+                    );
+                    let _ = stepped.recv();
+                    let close_h = h.clone();
+                    let _ = on_l_gone.send(after_l(m, Box::new(move || close_h.close())));
+                    l.close();
+                }
+                // H's looper held, so its step is still to come when L
+                // closes: M closes with L. L's end holds its looper, M's
+                // too, till the step is done, so the step reaches the
+                // display thread while M's close waits on that looper, and
+                // gives M no parent.
+                "chain-pending" => {
+                    let (release, held) = mpsc::channel::<()>();
+                    h.update(move |_, _| {
+                        let _ = held.recv();
+                    });
+                    let (done, stepped) = mpsc::channel();
+                    step(
+                        &m,
+                        &h,
+                        Box::new(move |given| {
+                            println!("{SAYS}stepped {given}");
+                            let _ = done.send(());
+                        }),
+                    );
+                    let check = after_l(m, Box::new(|| {}));
+                    let _ = on_l_gone.send(Box::new(move || {
+                        let _ = release.send(());
+                        let _ = stepped.recv_timeout(STEP_GUARD);
+                        check();
+                    }));
+                    l.close();
+                }
+                // U opened over M, M's own, then L closed with its looper
+                // held from its end till told to go on: M's close, posted
+                // to that looper, waits, and so does U's with it.
+                "chain-close" => {
+                    let (sent, opened_u) = mpsc::channel();
+                    m.with(move |cx| {
+                        let spec = WindowSpec { kind: WindowKind::Floating, dialog: Some(olo_interface::Dialog::Modal), ..WindowSpec::new("Alert U", 160.0, 80.0) };
+                        let _ = sent.send(cx.open_window_here(spec, folder("Alert U")).is_some());
+                    });
+                    assert_eq!(opened_u.recv_timeout(STEP_GUARD), Ok(true), "U opened over M");
+                    let mut line = String::new();
+                    if std::io::stdin().read_line(&mut line).is_ok() && line.trim() == "close L" {
+                        let _ = on_l_gone.send(Box::new(|| {
+                            let mut line = String::new();
+                            let _ = std::io::stdin().read_line(&mut line);
+                        }));
+                        l.close();
+                    }
+                }
+                // H closed before the step: M is added all the same, with
+                // the act, and still closes with L.
+                "chain-gone" => {
+                    h.close();
+                    let (done, stepped) = mpsc::channel();
+                    step(
+                        &m,
+                        &h,
+                        Box::new(move |given| {
+                            println!("{SAYS}stepped {given}");
+                            let _ = done.send(());
+                        }),
+                    );
+                    let _ = stepped.recv();
+                    let mut line = String::new();
+                    if std::io::stdin().read_line(&mut line).is_ok() && line.trim() == "close L" {
+                        let _ = on_l_gone.send(Box::new(|| {}));
+                        l.close();
+                    }
+                }
+                other => panic!("no chain program {other}"),
+            }
+        });
+    });
 }
 
 /// The program.
@@ -205,12 +344,14 @@ impl Drop for Program {
 }
 
 impl Program {
-    /// This test's binary at `exe`, run as `role` ("act" or "outsider").
+    /// This test's binary at `exe`, run as `role` ("act", "outsider" or
+    /// "chain-…").
     fn start(server: &Server, exe: &Path, role: &str) -> Self {
         let dir = server.dir.path();
         let errors = dir.join(format!("{role}.stderr"));
+        let test = if role.starts_with("chain") { "an_alert_closes_with_the_window_it_names_last" } else { "a_kit_program_raises_its_windows_as_one_act" };
         let mut child = Command::new(exe)
-            .args(["--ignored", "--exact", "a_kit_program_raises_its_windows_as_one_act", "--nocapture", "--test-threads=1"])
+            .args(["--ignored", "--exact", test, "--nocapture", "--test-threads=1"])
             .env_clear()
             .env(PROGRAM, role)
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -337,4 +478,61 @@ fn a_kit_program_raises_its_windows_as_one_act() {
         heard.push(program.said());
     }
     assert!(!heard.iter().any(|line| line == "activated Folder C" || line == "activated Late"), "a window kept from the keyboard had it: {heard:?}\n{}", program.tails());
+}
+
+/// What the program says until it has said every one of `wanted`.
+fn until(program: &mut Program, wanted: &[&str]) -> Vec<String> {
+    let mut heard: Vec<String> = Vec::new();
+    while !wanted.iter().all(|w| heard.iter().any(|h| h == w)) {
+        heard.push(program.said());
+    }
+    heard
+}
+
+#[test]
+#[ignore = "live: a kit program on a headless app_server"]
+fn an_alert_closes_with_the_window_it_names_last() {
+    if let Ok(role) = std::env::var(PROGRAM) {
+        return chain(role);
+    }
+    let server = Server::start();
+    let exe = as_olo_program(&server);
+    let at = |heard: &[String], line: &str| heard.iter().position(|h| h == line);
+
+    // M given H, then L closed: M stays open over H; H closed: M closes.
+    let mut program = Program::start(&server, &exe, "chain-after");
+    let heard = until(&mut program, &["dropped Alert M", "dropped Folder H"]);
+    assert!(at(&heard, "stepped true").is_some(), "M wasn't given H: {heard:?}\n{}", program.tails());
+    assert!(at(&heard, "M here").is_some_and(|here| here < at(&heard, "dropped Alert M").unwrap()), "M closed with L, the window it no longer named: {heard:?}\n{}", program.tails());
+    drop(program);
+
+    // L closed while H's step waits on H's looper: M closes with L, and
+    // the step, done while M's close is on its way, gives it no parent.
+    let mut program = Program::start(&server, &exe, "chain-pending");
+    let heard = until(&mut program, &["dropped Alert M"]);
+    assert!(at(&heard, "M here").is_none(), "M stayed open when L, the window it named, closed: {heard:?}\n{}", program.tails());
+    assert!(at(&heard, "stepped false").is_some_and(|s| s < at(&heard, "dropped Alert M").unwrap()), "M, closing with L, was given H: {heard:?}\n{}", program.tails());
+    drop(program);
+
+    // H closed before the step: M is added to the act all the same and
+    // given no parent, so it stays over L and closes with it.
+    let mut program = Program::start(&server, &exe, "chain-gone");
+    until(&mut program, &["stepped false"]);
+    windows_once(&server, &program, |windows| folders(windows) == ["Alert M", "Folder L"]);
+    program.tell("close L");
+    until(&mut program, &["dropped Alert M"]);
+    drop(program);
+
+    // M, and U over it (M's own), go with L, in the same display-thread
+    // task as L, while their looper is still held (in L's end): they
+    // don't wait for its turn. (app_server reads each end as it comes, so
+    // a listing can fall between L's and theirs: the design review allows
+    // that for a frame or two, 2026-12-19, the H-closed record.)
+    let mut program = Program::start(&server, &exe, "chain-close");
+    windows_once(&server, &program, |windows| ["Alert U", "Alert M", "Folder L"].iter().all(|t| folders(windows).contains(t)));
+    program.tell("close L");
+    let windows = windows_once(&server, &program, |windows| !["Folder L", "Alert M", "Alert U"].iter().any(|t| folders(windows).contains(t)));
+    assert_eq!(folders(&windows), ["Folder H"], "H went with L\n{}", program.tails());
+    program.tell("go on");
+    until(&mut program, &["dropped Alert U", "dropped Alert M"]);
 }

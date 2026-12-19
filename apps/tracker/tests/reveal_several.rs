@@ -1,5 +1,7 @@
 //! Drive the built Tracker on a private desktop: several files revealed
-//! in one request.
+//! in one request, one selection in each folder, the folders brought up
+//! as one act whichever were open; and another app's window for a folder
+//! to be behind, this test's binary run again as that app.
 
 use std::{
     path::{Path, PathBuf},
@@ -7,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use olo_kit::lint::Hung;
+use olo_kit::{Cx, Element, IntoElement as _, Styled as _, View, WindowOptions, div, lint::Hung};
 
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
@@ -16,6 +18,20 @@ mod test_dir;
 /// line at each step, and its own waits give up sooner): only a run that
 /// hangs reaches it.
 const HANG_GUARD: Duration = Duration::from_secs(75);
+
+/// Set when this binary runs as the other app.
+const OTHER: &str = "OLO_TRACKER_TEST_OTHER";
+
+/// The other app's one window, titled "Other": nothing in it.
+struct Other;
+
+impl View for Other {
+    type Message = ();
+
+    fn body(&mut self, _: &mut Cx<Self>) -> Element {
+        div().size_full().into_element()
+    }
+}
 
 /// A `tsession` command for the private desktop's folder `dir`.
 fn tsession(dir: &Path, target: &Path) -> Command {
@@ -50,13 +66,19 @@ fn follow(child: Child) -> Option<ExitStatus> {
 #[test]
 #[ignore = "live: another program asks Tracker to show several files at once"]
 fn reveal_several() {
+    if std::env::var_os(OTHER).is_some() {
+        return olo_kit::run("olo.test.other", |_| {
+            olo_kit::open_window(WindowOptions::new("Other", 480.0, 320.0), |_| Other);
+        });
+    }
     let target = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target")));
     for name in ["olo-app-server", "olo-bus"] {
         assert!(target.join("debug").join(name).is_file(), "missing {name}, run jato build -p app_server -p olo-bus");
     }
     let scratch = test_dir::new("rv");
     let dir = scratch.path();
-    let run = tsession(dir, &target).args(["-I", "tests/reveal_several.py", env!("CARGO_BIN_EXE_olo-tracker")]).stdout(Stdio::piped()).spawn().unwrap();
+    let this = std::env::current_exe().unwrap();
+    let run = tsession(dir, &target).args(["-I", "tests/reveal_several.py", env!("CARGO_BIN_EXE_olo-tracker")]).arg(this).stdout(Stdio::piped()).spawn().unwrap();
     let status = follow(run);
     if status.is_none() {
         // (The driver's own `finally` didn't run: the private desktop is

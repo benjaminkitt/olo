@@ -571,6 +571,22 @@ pub(crate) enum PendingActivation {
     Window(ObjectId),
 }
 
+/// Olo: the window a new window opened with `params` names as its
+/// parent: the window it was opened from, where that is a window that
+/// can be a parent; else (a menu's or a layer's own alert has none such,
+/// and an app's alert opened on its own) the one with the keyboard, as
+/// before. None at all for one that asked for none (an alert of an act
+/// whose window has gone), nor for one that closes with its parent
+/// opened from a window that has gone: it doesn't take another.
+fn parent_window<'a>(state: &'a WaylandClientState, params: &WindowParams) -> Option<&'a WaylandWindowStatePtr> {
+    if params.no_parent {
+        return None;
+    }
+    let opened_from = params.opener.and_then(|opener| state.windows.values().find(|w| w.handle() == opener)).filter(|w| w.toplevel().is_some());
+    let keyboard = || state.keyboard_focused_window.as_ref().filter(|w| w.toplevel().is_some());
+    opened_from.or_else(|| if params.closes_with_parent && params.opener.is_some() { None } else { keyboard() })
+}
+
 /// This struct is required to conform to Rust's orphan rules, so we can dispatch on the state but hand the
 /// window to the kit.
 #[derive(Clone)]
@@ -627,9 +643,19 @@ impl WaylandClientState {
     /// Olo: place `at` taken by an open window, its surface added now.
     /// False without the protocol: then nothing raises it together.
     pub(super) fn raise_group_add(&mut self, at: crate::raise::RaiseAt, surface: &wl_surface::WlSurface) -> bool {
+        let added = self.raise_group_add_unsettled(at, surface);
+        if added {
+            self.raise_group_settled(at);
+        }
+        added
+    }
+
+    /// Olo: [`Self::raise_group_add`] without settling the place: the
+    /// caller settles it after what has to reach app_server before the
+    /// group can be done (`RaiseGroup::add_chain_over`).
+    pub(super) fn raise_group_add_unsettled(&mut self, at: crate::raise::RaiseAt, surface: &wl_surface::WlSurface) -> bool {
         let Some(made) = self.raise_group(at.group) else { return false };
         made.group.add(surface, at.place);
-        self.raise_group_settled(at);
         true
     }
 
@@ -1261,9 +1287,35 @@ impl WaylandClient {
 }
 
 impl WaylandClient {
-    /// Olo: a place of a group raised as one act given up (`crate::RaiseGroup`).
+    /// Olo: a place of a group raised as one act given up (`crate::RaiseGroup`),
+    /// or its window added already and the place settled now.
     pub(crate) fn raise_group_skip(&self, at: crate::raise::RaiseAt) {
         self.0.borrow_mut().raise_group_settled(at);
+    }
+
+    /// Olo: the window a new window opened with `params` names as its
+    /// parent ([`parent_window`]), if any.
+    pub(crate) fn parent_for(&self, params: &WindowParams) -> Option<WindowId> {
+        parent_window(&self.0.borrow(), params).map(|w| w.handle())
+    }
+
+    /// Olo: window `child` names `parent` as its parent now (none:
+    /// `None`). False if either has no toplevel here (closed, or not a
+    /// toplevel): then nothing is sent.
+    pub(crate) fn set_parent(&self, child: WindowId, parent: Option<WindowId>) -> bool {
+        let state = self.0.borrow();
+        let toplevel = |id: WindowId| state.windows.values().find(|w| w.handle() == id).and_then(|w| w.toplevel());
+        let Some(child) = toplevel(child) else { return false };
+        let parent = match parent {
+            Some(id) => match toplevel(id) {
+                Some(t) => Some(t),
+                None => return false,
+            },
+            None => None,
+        };
+        child.set_parent(parent.as_ref());
+        let _ = state.connection.flush();
+        true
     }
 
     /// Olo: a group raised as one act has `count` places.
@@ -1339,13 +1391,8 @@ impl LinuxClient for WaylandClient {
         state.lingering = false;
 
         // Olo: the window it was opened from, where that is a window that
-        // can be a parent (a menu's or a layer's own alert has none such:
-        // then, as before, the one with the keyboard).
-        let parent = params
-            .opener
-            .and_then(|opener| state.windows.values().find(|w| w.handle() == opener))
-            .and_then(|w| w.toplevel())
-            .or_else(|| state.keyboard_focused_window.as_ref().and_then(|w| w.toplevel()));
+        // can be a parent, else the one with the keyboard (`parent_window`).
+        let parent = parent_window(&state, &params).and_then(|w| w.toplevel());
         // Olo: a popup opens over its parent window's surface, grabbing
         // the press that opened it.
         let popup_parent = match params.kind {

@@ -38,7 +38,7 @@ pub mod views;
 pub mod wrap_table;
 
 pub use alert::{
-    ALERT_ICON, ALERT_TEXT_X, ALERT_WIDTH, Alert, AlertFrame, Conversation, ConversationField, Leaving, Timeout, Unsaved, WAYS_IN, alert_height, alert_title, alert_width, ask_to_save, button_row,
+    ALERT_ICON, ALERT_TEXT_X, ALERT_WIDTH, Alert, AlertChain, AlertFrame, AppAlert, ChainPlaces, Conversation, ConversationField, Leaving, Timeout, Unsaved, WAYS_IN, alert_height, alert_title, alert_width, ask_to_save, button_row,
     open_alert, open_app_alert, open_app_alert_escaping, open_timed_alert, paragraph, paragraph_height,
     save_all::{Goes, Kind, Reason, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, UnsavedDoc, ask_to_save_all},
     ways_in,

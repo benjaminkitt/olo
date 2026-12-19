@@ -325,6 +325,18 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         } else {
             None
         };
+        // Held for its parent (`layout::hold_for_parent`): its size kept
+        // up with its content, a subsurface's too, to be placed at it.
+        if mapped.is_none()
+            && parked.is_none()
+            && !is_sync_subsurface(surface)
+            && let Some(held) = self.waiting_for_parent.iter().find(|w| w.wl_surface().as_deref() == Some(&root))
+        {
+            held.0.on_commit();
+            if &root == surface {
+                held.meta().no_buffer.set(!has_buffer(&root));
+            }
+        }
         if let Some(window) = mapped.as_ref().or(parked.as_ref()) {
             self.wake_for(window, parked.is_some());
         } else {
@@ -337,11 +349,23 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 window.0.on_commit();
 
                 if &root == surface {
+                    // (Whether it has a buffer now, before anything this
+                    // commit does looks: a null buffer draws nothing, and
+                    // placing it can sync the groups; code review,
+                    // 2026-12-19, FIX 5's finding 2.)
+                    let (appeared, unmapped) = shown_transition(surface, &window);
                     place_resized_window(&mut self.space, surface, &window);
                     // Drawn since it came to the front of its group: it
-                    // shows (`Decoration::fronting`).
-                    if window.decorated() && groups::drew_while_fronting(&mut window.decoration()) {
-                        self.backend_data.wake(None);
+                    // shows (`Decoration::fronting`), if at its group's
+                    // size when it waits for that. (Its size looked at
+                    // only then, the decoration let go first. A null
+                    // buffer isn't a drawing: it still waits.)
+                    let waits_for_size = (window.decorated() && !window.meta().no_buffer.get()).then(|| window.decoration()).and_then(|d| d.fronting.map(|_| d.fronting_size));
+                    if let Some(for_size) = waits_for_size {
+                        let at_size = !for_size || !groups::size_undrawn(&window);
+                        if groups::drew_while_fronting(&mut window.decoration(), at_size) {
+                            self.backend_data.wake(None);
+                        }
                     }
                     // Of one size both ways (an alert): no zoom box on its
                     // tab (`Decoration::fixed`), as its sizes say now.
@@ -362,7 +386,6 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     // resets the xdg role and its Fullscreen state without
                     // calling unfullscreen_request, so drop our fullscreen
                     // flag and output slot too.
-                    let (appeared, unmapped) = shown_transition(surface);
                     if unmapped {
                         self.screen_fill_surface_gone(surface);
                     }
@@ -381,8 +404,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     }
                     let buffer_offset = with_states(surface, |states| states.cached_state.get::<SurfaceAttributes>().current().buffer_delta.take());
 
-                    if let Some(buffer_offset) = buffer_offset {
-                        let current_loc = self.space.element_location(&window).unwrap();
+                    // (Read again: placing its first content may have taken
+                    // it off the screen, held for its parent or put away.)
+                    if let Some(buffer_offset) = buffer_offset
+                        && let Some(current_loc) = self.space.element_location(&window)
+                    {
                         self.space.relocate_element(&window, current_loc + buffer_offset);
                     }
                     self.keep_centred(surface, &window);
@@ -400,16 +426,21 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 // at it, with no other commit to come.
                 window.0.on_commit();
                 if &root == surface {
-                    let (_, unmapped) = shown_transition(surface);
+                    let (_, unmapped) = shown_transition(surface, &window);
                     if unmapped && window.meta().fullscreen.replace(false) {
                         if let Some(before) = window.meta().before_fullscreen.take() {
                             window.meta().saved_location.set(before.loc);
                         }
                         self.clear_fullscreen_surface(surface, None);
                     }
-                    // A window of an act put away before it was placed:
-                    // placed now that its content has come (raise_group.rs).
-                    if !window.meta().placed.get() && self.raise_groups.any_due() {
+                    // A window put away before it was placed (its display
+                    // went to another workspace, it went with its parent):
+                    // placed now that its content has come, where it is
+                    // put away, as it may have no later commit
+                    // (raise_group.rs, `place_parked`). An act waiting
+                    // for it is raised once it is.
+                    if !window.meta().placed.get() && crate::shell::xdg::surface_initial_mapped(&root) {
+                        self.place_parked(&window, &root);
                         self.raise_due();
                     }
                 }
@@ -823,11 +854,22 @@ fn one_size(min: Size<i32, Logical>, max: Size<i32, Logical>) -> bool {
 /// Whether a window's surface had a buffer at its last commit (`shown_transition`).
 struct WindowShown(std::cell::Cell<bool>);
 
-/// Whether `surface` (a window's) transitioned into (`came`) or out of
-/// (`went`, null-buffer unmap) having a buffer on this commit.
-fn shown_transition(surface: &WlSurface) -> (bool, bool) {
+/// Whether `surface` has a buffer, as its last commit left it.
+fn has_buffer(surface: &WlSurface) -> bool {
+    with_states(surface, buffer_in)
+}
+
+fn buffer_in(states: &smithay::wayland::compositor::SurfaceData) -> bool {
+    states.data_map.get::<RendererSurfaceStateUserData>().is_some_and(|d| d.lock().unwrap().buffer().is_some())
+}
+
+/// Whether `surface`, `window`'s own, transitioned into (`came`) or out
+/// of (`went`, null-buffer unmap) having a buffer on this commit; the
+/// window told whether it has one (`WindowMeta::no_buffer`).
+fn shown_transition(surface: &WlSurface, window: &WindowElement) -> (bool, bool) {
     with_states(surface, |states| {
-        let shown = states.data_map.get::<RendererSurfaceStateUserData>().is_some_and(|d| d.lock().unwrap().buffer().is_some());
+        let shown = buffer_in(states);
+        window.meta().no_buffer.set(!shown);
         let was = states.data_map.get_or_insert(|| WindowShown(std::cell::Cell::new(false))).0.replace(shown);
         (shown && !was, !shown && was)
     })
@@ -879,7 +921,9 @@ fn ensure_initial_configure<B: Backend + 'static>(surface: &WlSurface, state: &m
         if let Some(toplevel) = window.0.toplevel()
             && !toplevel.is_initial_configure_sent()
         {
-            AnvilState::<B>::set_suspended(toplevel, !state.followed_ids().contains(&window.id()));
+            // (As `tell_sight` tells it, by the same rule.)
+            let away = !state.followed_ids().contains(&window.id()) && state.may_suspend(window, &state.wanted_by_acts());
+            AnvilState::<B>::set_suspended(toplevel, away);
             toplevel.send_configure();
         }
         return;
@@ -923,19 +967,31 @@ fn ensure_initial_configure<B: Backend + 'static>(surface: &WlSurface, state: &m
     };
 }
 
+/// The part of `output` a new window cascades in: beside its panels.
+pub(crate) fn cascade_area(space: &Space<WindowElement>, output: &Output) -> Option<Rectangle<i32, Logical>> {
+    let geo = space.output_geometry(output)?;
+    let zone = layer_map_for_output(output).non_exclusive_zone();
+    Some(Rectangle::new(geo.loc + zone.loc, zone.size))
+}
+
+/// The cascade's first step in `area` no window in `taken` sits on (the
+/// first again when all are).
+pub(crate) fn cascade_step(area: Rectangle<i32, Logical>, taken: &[Point<i32, Logical>]) -> Point<i32, Logical> {
+    // BeOS-style cascade: the first diagonal slot no other window sits on.
+    const STEP: i32 = 24;
+    const ORIGIN: Point<i32, Logical> = Point::new(48, 40);
+    let slots = ((area.size.h / 3) / STEP).max(1);
+    let at = |i: i32| area.loc + ORIGIN + Point::from((i * STEP, i * STEP));
+    let n = (0..slots).find(|&i| !taken.contains(&at(i))).unwrap_or(0);
+    at(n)
+}
+
 fn place_new_window(space: &mut Space<WindowElement>, pointer_location: Point<f64, Logical>, window: &WindowElement, activate: bool) {
     // place the window at a random location on same output as pointer
     // or if there is not output in a [0;800]x[0;800] square
 
     let output = space.output_under(pointer_location).next().or_else(|| space.outputs().next()).cloned();
-    let output_geometry = output
-        .and_then(|o| {
-            let geo = space.output_geometry(&o)?;
-            let map = layer_map_for_output(&o);
-            let zone = map.non_exclusive_zone();
-            Some(Rectangle::new(geo.loc + zone.loc, zone.size))
-        })
-        .unwrap_or_else(|| Rectangle::from_size((800, 800).into()));
+    let output_geometry = output.and_then(|o| cascade_area(space, &o)).unwrap_or_else(|| Rectangle::from_size((800, 800).into()));
 
     // set the initial toplevel bounds
     #[allow(irrefutable_let_patterns)]
@@ -945,20 +1001,9 @@ fn place_new_window(space: &mut Space<WindowElement>, pointer_location: Point<f6
         });
     }
 
-    // BeOS-style cascade: the first diagonal slot no other window sits on.
-    const STEP: i32 = 24;
-    const ORIGIN: Point<i32, Logical> = Point::new(48, 40);
     let taken: Vec<Point<i32, Logical>> = space.elements().filter(|w| *w != window).filter_map(|w| space.element_location(w)).collect();
-    let slots = ((output_geometry.size.h / 3) / STEP).max(1);
-    let n = (0..slots)
-        .find(|i| {
-            let p = output_geometry.loc + ORIGIN + Point::from((i * STEP, i * STEP));
-            !taken.contains(&p)
-        })
-        .unwrap_or(0);
-    let Point { x, y, .. } = output_geometry.loc + ORIGIN + Point::from((n * STEP, n * STEP));
-
-    space.map_element(window.clone(), (x, y), activate);
+    let at = cascade_step(output_geometry, &taken);
+    space.map_element(window.clone(), at, activate);
 }
 
 /// Where outputs go, in logical coordinates: each at its saved position

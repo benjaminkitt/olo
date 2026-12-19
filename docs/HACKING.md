@@ -147,8 +147,10 @@ like pixel alignment is.
    for the kinds used (`EventKind`): `Windows` is every window whenever
    anything about any changes, an agent's spinning title ten times a
    second, so only what shows windows asks for it (Deskbar); `OwnWindows`
-   is the program's own, only when where they are changes (olo-kit's
-   `workspaces::follow`), and `Focus` the focused one as the focus moves (the
+   is the program's own, only when where they are or whether they are
+   on all workspaces changes (olo-kit's `workspaces::follow`; a window
+   not placed yet is left out till it is), and `Focus` the focused one as
+   the focus moves (the
    supervisor). `Painted` says a display drew something new (headless
    screens; only to whoever names it, as it comes with frames): Agent
    Screens' Live takes a picture then rather than on a timer.
@@ -1821,7 +1823,10 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   document already open elsewhere is still brought forward there, as two
   windows on one file would disagree.) The kit knows where its windows
   are from app_server's events: `WindowInfo::surface` names each window's
-  `wl_surface` as its program knows it.
+  `wl_surface` as its program knows it. An app with a workspace of its
+  own (`TilingSettings::app_workspaces`) looks on that workspace
+  instead, where its new windows open (`workspaces::on_workspace_surface`,
+  as Tracker does).
 * **Open in Tracker** (`olo_kit::tracker`): wherever something has a
   folder or file behind it, offer `tracker::LABEL` ("Open in Tracker",
   command `tracker::COMMAND`) in its context menu, and its File menu where
@@ -1851,7 +1856,68 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   settings never holds a window back. Requests are numbered
   (`Reveals`): one read after a newer one leaves the folders the newer
   one selected in as they are, and still shows its other folders and
-  what it couldn't show. While no Tracker has the name (as Olo
+  what it couldn't show. Each part comes up as one act (`RaiseGroup`,
+  below), a single folder too: the first folder in front with the
+  keyboard and each other directly under the one before it, whether its
+  window was new, open behind another, minimized or a tab at the back.
+  A host path that couldn't be asked about opens its window in its
+  place in the request. A request's acts are made as it is asked, so
+  one read after a newer one has come up raises nothing. Each host's
+  answer is one more act: every folder of the request read so far, in
+  the request's order. The windows earlier acts showed are only
+  stacked again, never selected in again, and one the person closed
+  isn't opened again, so a local first folder keeps the keyboard while
+  a host's folder slides in under it. "There's nothing at …" is an
+  alert at the front of its act, over its first folder (`AlertChain`),
+  and the request's alerts still open lead each later act, ahead of
+  its folders. In one act they stack in the request's order, the first
+  missing path on top; a later act's alert opens over the top one still
+  open and takes the keyboard, and with no new alert the one that has
+  the keyboard keeps it. A later part waits till the alerts asked for
+  before it have opened (`AlertChain::when_idle`), so its act holds
+  them. With each later act the bottom alert names the request's first
+  folder still open as its parent (a host's folder that comes in ahead
+  of a local one takes it), unless a newer request has been asked
+  meanwhile; until the newer one comes up, its alerts stay over the
+  folder they were over. Each OK hands the keyboard to the alert under
+  it, the last OK to the folder the bottom alert names. An alert closes
+  with the folder it is over at that moment, and the alerts over it
+  with it. A request with no folder to show opens its alert as Tracker's
+  other alerts open, over the window with the keyboard, and its OK hands
+  the keyboard back to that window. Its alerts come up as the part's
+  act, so the keyboard goes to the top one alone, never to one under it
+  on the way; once a newer request has been asked they open outside the
+  act, each taking the keyboard as it opens. If a host's answer then
+  brings the request a folder, the alert becomes that folder's, and
+  comes up with it on its workspace where it was on the screen. The
+  alert of a request that a newer one has superseded opens over its
+  folder, behind, without the keyboard, and Focus and auto-tiling leave
+  it there till its folder is given the keyboard; if its folder closed
+  first, it opens in the middle of the display behind the newer
+  request's window, naming no window. Where Tracker groups its windows,
+  an act's new folders open on one step of the cascade (or of "In the
+  middle"), the first no other window is on, and take their tabs in the
+  request's order after the tabs already there. One that goes into
+  Tracker's group on its workspace and display is put in it as it first
+  draws, at the group's frame, or, on a workspace not shown, as the act
+  comes up; so is a folder the act brings back from minimized. Its
+  alerts go over it there, and it never shows on a place of its own
+  first. With Group Windows off, each folder takes the step free as it
+  draws, as before. Tracker keeps each request's windows by folder
+  and brings one up again only while it is open and still shows that
+  folder. Past an act's 256 places a folder is brought forward on its
+  own, as before. With a workspace of
+  its own (`TilingSettings::app_workspaces`), Tracker looks for a
+  folder's window there, where a new one would open, rather than on the
+  workspace showing, whichever way the folder is opened. A folder window
+  on All Workspaces is on every workspace, minimized or not: revealed,
+  it comes up on the workspace showing, and the display stays there.
+  So an act whose first folder is on All Workspaces leaves its other
+  folders where they are on another workspace, since an act brings no
+  window from a workspace its display isn't showing. Bringing them
+  would need a rule in app_server for acts that span workspaces, and
+  there is none yet. While
+  no Tracker has the name (as Olo
   restarts after an upgrade), D-Bus starts the system's activation file's
   program for it (GNOME's Files on Fedora, which then keeps the name till
   Tracker waits it out): Olo Doctor offers "Always Use Tracker"
@@ -1996,13 +2062,14 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   place is settled the display thread sends `done`. That comes after
   each new window's toplevel on the same connection, so app_server sees
   the whole act at once, whatever order the windows' loopers reached the
-  display thread in. app_server (raise_group.rs) opens a new window at
-  any place but the first without the keyboard, directly under the
-  window or stack of tabs that has it, or in front when none has it, and
-  gives it no keyboard of its own accord until the act is raised, so the
-  keyboard never passes through it. Put back where it was at its first
-  content, it stays behind the window with the keyboard. `done` comes
-  before the new windows draw, and each is placed at its first content
+  display thread in. app_server (raise_group.rs) opens each new window
+  of the act without the keyboard, directly under the window or stack of
+  tabs that has it, or in front when none has it, and gives it no
+  keyboard of its own accord until the act is raised, so the keyboard
+  never passes through it: the first is given it then. Put back where
+  it was at its first content, it stays behind the window with the
+  keyboard. `done` comes before the new windows draw, and each is
+  placed at its first content
   (put back where it was, or on its app's workspace), so app_server
   raises the act once every window of it has been placed or has gone. It
   restores the first window as an activation does: shown again, its tab
@@ -2020,13 +2087,21 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   till it is placed (`displays_changed` raises what is due). While the
   act waits, nothing hands the keyboard to its later windows: not a
   window closing over one (`focus_parent_or_topmost`, `focus_topmost`),
-  and not Send to Back. A program's later request wins: each group
+  not Send to Back, and not a move to the display it was launched to
+  (`move_windows`). A program's later request wins: each group
   carries its order (`get_raise_group(order)`, from the kit's group id),
   and when an act is raised, every earlier group of the same client not
   raised yet is superseded. Its windows stay where they are and take no
   keyboard, one made later included, and a group that reaches app_server
-  after a later one was raised is superseded from the start. An act with
-  no window left to raise supersedes nothing. The kit keeps a group's
+  after a later one was raised is superseded from the start. Those
+  pickers pass over a superseded group's window that hasn't drawn yet
+  too (`passed_over`). A superseded group keeps its block of tab places,
+  so its new folders still take their tabs in the request's order
+  (`keep_quiet` keeps each one's tab beside its surface, and
+  `new_toplevel` gives it). It never raises, isn't counted among the
+  64 unfinished groups a program may have, and keeps no window drawing
+  out of sight. An act with no window left to raise supersedes
+  nothing. The kit keeps a group's
   count and its dropped places until one of its places reaches the
   display thread, so a group can be made and given out before `run`. The
   global is offered only to Olo's own programs (an executable named
@@ -2041,8 +2116,134 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   so not every one of them may come forward. A client may have 64
   unfinished groups (waiting for `done`, or done and waiting for their
   windows to draw; one past them does nothing), and a group 256 places.
+  `group.is_full()` says when every place is given out, so a program
+  can raise a window past them as it would without the group.
+  `WindowOptions::raised_at(place)` opens a window at a place taken
+  beforehand (`group.place()`), so it comes up ahead of windows opened
+  before it, and `RaisePlace::is_past_last()` says whether a place came
+  after the group's last. `widgets::AppAlert::new(title, icon, message,
+  buttons, on_choose)` is an app's alert, and `.at(place)` puts it at a
+  place of a group, where it asks for no activation of its own.
+  `widgets::AlertChain` holds an app's alerts about one thing, asked
+  one set after another (Tracker's reveal, whose hosts answer one by
+  one): `chain.open(Some(&window), alerts)` opens a set over the chain's
+  front alert still open, else over `window` once that window's own
+  opening is done, each set after the one asked for before it. With
+  neither, the set opens on its own. Alerts with a place whose act's
+  window has gone name no window at all (`WindowOptions::no_parent`);
+  others, and a set asked for with
+  `chain.open(None::<&WindowHandle<V>>, alerts)`, open over the window
+  with the keyboard, as `open_app_alert` does. Give each alert of such a
+  set a place in an act (`AppAlert::at`, the front at the first), and
+  only the front takes the keyboard, as the act comes up; without places
+  each takes it as it opens, the lower ones first. Each alert names the
+  one after it as its parent and
+  the last names what it opens over, so each OK hands the keyboard
+  down, the last to the window. `chain.alerts()` gives those open, front
+  first (each leaves the list as it closes); `chain.is_idle()` says
+  whether every set asked for has opened, and `chain.when_idle(f)` runs
+  `f` once it has. `chain.reserve(&mut group)` takes a place in a later
+  act for each alert open now, ahead of the act's other windows, and
+  `.add_over(Some(&window))` adds them there and gives the bottom alert
+  `window` as its parent, in one step on the display thread after
+  `window` has opened (`RaiseGroup::add_chain_over`): app_server reads
+  the adds, then the new parent, then the act's `done`. A later
+  `add_over` of the chain wins over an earlier one whose step runs late.
+  The bottom alert, opened over a window, doesn't belong to it
+  (`WindowOptions::closes_with_parent`): the display thread closes it
+  when the window it names as its parent then closes, and the alerts
+  over it close with it, as every alert opened from a window does. The
+  display thread takes their surfaces away in the same task as the
+  parent's, right after it, without waiting for their loopers' turns.
+  An alert the chain opens on its own is opened the same way, naming the
+  window with the keyboard or none, so a later `add_over` can give it
+  the window it was waiting for.
   When the person clicks into another window while an act waits, the act
   still takes the keyboard when it is raised.
+  A window of one of Olo's own programs that names a parent (a dialog,
+  an alert) and draws before its parent is placed waits out of sight
+  (`layout::hold_for_parent`, on `waiting_for_parent`), and is placed
+  over its parent once that is placed (`recentre_children`, which walks
+  down the chain once, each window held for its parent taken off the
+  list as it is placed), or as a window naming none if the parent
+  closes first (`release_held`). It ends where it would be had it shown
+  as it first drew (`place_held`): in front with the keyboard if no
+  other window has taken the keyboard since it was held
+  (`AnvilState::keyboard_moves` counts the changes) or the keyboard is
+  with it, its parent or a window over its parent (`keyboard_over`),
+  or is to go to its parent or a window over it as the pass ends
+  (`keyboard_coming_over`: a dialog over a held dialog comes up with it);
+  otherwise directly over its parent without it, kept back as a quiet
+  window is. One whose parent went, or let it go (`set_parent(None)`),
+  goes in the middle of the display: in front with the keyboard, or
+  under the window with it. The keyboard is given once, as the placement pass ends, to
+  the last placed of those that come up with it
+  (`RaiseGroups::held_keyboard`), whether they were released by their
+  parent's first content or by being given another parent
+  (`parent_changed`): two held for one parent come up in the order they
+  drew, the later over the earlier, and the keyboard goes to the one in
+  front without passing through the other. Placed without it, they go
+  directly over their parent in the order they drew, under the window
+  with the keyboard (`over_quiet_siblings`). A window of an act goes as
+  its act says. Its size follows every commit while it is held, a
+  desynchronized subsurface's too, so it is placed at the size it
+  shows. A parent not placed yet that a held window of an act waits
+  for, directly or through other held windows, is not told it is out
+  of sight (`wanted_by_acts`, worked out once for each look and read by
+  `may_suspend`), or it would never draw and the act would wait for
+  good; `acts_changed` looks again whenever an act or the held windows
+  change. One that had the keyboard as it
+  opened and closes while held hands it back as a window on the screen
+  does.
+  A chain settles from its bottom, so no frame shows an alert anywhere
+  but over its window. Placing a window's first content, bringing
+  groups together, placing the windows held for a parent and those
+  waiting for their display each run as one placement pass
+  (`in_placing_pass`): an act they complete is raised once, when the
+  outermost pass ends, never halfway through. A window minimized before
+  it drew stays minimized however it is placed, held for its parent or
+  put away, till the person shows it: it is placed quietly, so its
+  parent keeps the keyboard and stays active. An outside program's dialog isn't
+  held: it shows at once, as before. A window with dialogs or alerts of
+  its own joins its app's group of tabs as it is placed rather than at
+  the next turn (`sync_groups`), so they are placed over it where it
+  stays. A child
+  follows its parent in four moves only: when the parent goes into a
+  group of tabs, moves to another workspace (`move_to_workspace`, or
+  `go_with` for a parent put away) or to its app's workspace
+  (`place_on_app_workspace`), and when the parent is placed or
+  recentred (`recentre_children`). A drag, resize, tile or Zoom by the
+  person moves no child, and a child the person moved isn't recentred
+  but still goes to its parent's workspace. A window moved to another
+  display's workspace takes its children: those still where they were
+  put are centred over it there, those the person moved keep their
+  place beside it, and the one with the keyboard keeps it. A child given
+  another parent (`parent_changed`) keeps its place on the screen and
+  goes to its new parent's workspace, its own children with it.
+  `keep_together`, which keeps a group's windows next to each other in
+  the stack, counts no window not placed yet. A window of an act put away
+  before it is placed (an alert taken along to its folder's workspace
+  before it drew) isn't told it is out of sight
+  (`AnvilState::may_suspend`): Olo's kit draws nothing while it is, the
+  window is placed only by its first content, and the act comes up only
+  once it is. Any other window put away before it is placed is told,
+  and is placed as it draws once it is shown. A window
+  not placed yet is listed with `WindowInfo::unplaced`, and a program's
+  own windows (`EventKind::OwnWindows`) leave it out until it is, so
+  the kit never takes where it opened for where it goes. An alert naming
+  no parent that opens at a place of an act a newer one has superseded
+  stays behind the window with the keyboard (`WindowMeta::kept_back`)
+  until it is given the keyboard; the rule that keeps an app's alerts
+  over its windows (`keep_children_above`) passes over it till then,
+  and over the windows over it. So does an alert of such an act placed
+  directly over its folder, till the folder or the alert is given the
+  keyboard, and Focus and auto-tiling don't lift either over the window
+  they show (`keep_alerts_over_focus`, `keep_alerts_above`). An alert of
+  such an act that opens over the window with the keyboard takes the
+  keyboard, so Return answers the alert in front. A
+  window on All Workspaces is on the workspace its display shows,
+  minimized ones too, so an act brings one up there without the
+  display going anywhere.
 * **Menus for the command palette** (`olo_kit::commands`, automatic):
   every kit app answers on `$XDG_RUNTIME_DIR/olo-menus-<pid>.sock`
   with the menu bar of its last active window, flattened
@@ -7134,7 +7335,10 @@ it.
   the workspaces, nothing polled); `workspaces::here(window)` or
   `here_surface(id)` (a window's surface as its view last saw it, from
   outside its update) says whether it's on the workspace the active
-  display shows.
+  display shows, and `on_workspace_surface(id, workspace)` whether it's
+  on that workspace of the active display, where an app with a workspace
+  of its own opens its windows. A window on All Workspaces is on each of
+  them, and one not placed yet on none.
 - `icons::paint_tinted(g, b, name, tint)`: an icon with its
   colours multiplied (a selected one darkened, as Tracker's), still a
   texture pixel to a device pixel (two image triangles).
@@ -14178,14 +14382,46 @@ front while its client waits to draw (`waiting_to_draw`) is told to
 draw at once and shows only its tab, the old front still drawn, until
 it commits or `FRONTING` (100 ms) passes (`Decoration::fronting`): a
 Terminal tab clicked showed what it had printed a second before, then
-jumped to now. It waits once: one new to its group waits so too, till
-it has been the front (`Decoration::fronted`), and a wait ended by its
-drawing counts as that (`drew_while_fronting`): a commit asks for the
-next frame, and taken for one still to come to the front, a busy window
-was held back after every frame it drew, the old front showing for
-seconds (a Terminal with an agent streaming, after an upgrade, when no
-window has been the front; `top_turn`,
-`a_window_brought_forward_waits_once`). Moving, resizing,
+jumped to now. One that comes to the front before it has drawn at its
+group's size (a window joining the group as it opens) waits the same
+way whether or not it asked for a frame, and only a commit at the
+group's size ends the wait (`Decoration::fronting_size`,
+`size_undrawn`, which reads the window's committed geometry, not the
+size its program last acknowledged): a commit at another size neither
+ends it nor starts it again, and the 100 ms count from when it came
+forward. Without that, a tab that first drew small showed small in the
+group's frame. Meanwhile the group's frame shows the window it showed
+as the wait began (`Decoration::showing_meanwhile`), not the next one
+down: an act that stacks a new window over a tab behind over the
+front shows the front, then the new window, never the tab between. If
+that window closes, leaves the group or is hidden, the next one down
+that can show does; with none left that can (the others hidden in a
+stack of tabs, docked, or without a buffer), it shows at once. A
+window waits only while another of its group shows: back with its
+whole group from another workspace, it shows at once. A window comes
+into a group, from another or from none, deciding again
+(`sync_groups` clears its wait, `fronted` and `shown_front`), except
+the one whose frame the group takes: shown, it keeps showing as others
+join it. A window without a buffer (before its first content, or
+unmapped since by a null buffer with its toplevel kept) is marked behind
+and is never the one shown or its group's front: another of its group
+that can show is. `WindowMeta::no_buffer` says which, set as each commit
+of the window's own surface begins to be handled, before the commit's
+own placing can mark the groups, and a null buffer doesn't end a wait
+(`drew_while_fronting`). Each wait wakes the screen once, at its own
+deadline, whether a paint or `sync_groups` began it
+(`arm_waits_begun`, run each turn of the loop): one begun by a paint
+was never woken for, and the screen could rest on the old front. It
+waits once: one new to its group waits so too, till it has been the
+front (`Decoration::fronted`), and a wait ended by its drawing counts
+as that (`drew_while_fronting`): a commit asks for the next frame, and
+taken for one still to come to the front, a busy window was held back
+after every frame it drew, the old front showing for seconds (a
+Terminal with an agent streaming, after an upgrade, when no window has
+been the front; `top_turn`, `a_window_brought_forward_waits_once`). A
+window put away (minimized, on another workspace) decides again as it
+comes back, as one joining a group does: its group may have been made
+larger meanwhile. Moving, resizing,
 rolling up and tiling (one cell per group) act on the whole group; an
 arranging command on a window behind brings it to the front first
 (`front_of_group`). A
@@ -30303,8 +30539,11 @@ deferred so the Tracker can update the window back):
     review, 2026-11-27).
     Tracker's `apps/tracker/src/rex.rs` talks to that socket on worker
     threads (never blocking the UI, with `OLO_TRACKER_DEMO_REX=1` fixtures
-    for headless visual QA). Rex's own `PathBrowser` and `Go to Folder…`
-    are gone, replaced by **Open in Tracker** in Rex's Pane menu, tab
+    for headless visual QA; its host `held-box` answers once a writer
+    opens the FIFO `OLO_TRACKER_DEMO_REX_HOLD` names, so a test reads a
+    request's part on a host when it chooses). Rex's own `PathBrowser`
+    and `Go to Folder…` are gone, replaced by **Open in Tracker** in
+    Rex's Pane menu, tab
     right-click menu, and pane right-click menu (plus `olo open rex://…`).
     Verified on the rig (`try.py tracker`, 8/8 PASS), `ui-lint --dev
     --tiles Tracker`, `tsession review` (0 findings across 1×/1.5×/2×),

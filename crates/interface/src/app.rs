@@ -548,9 +548,21 @@ pub struct WindowSpec {
     /// It takes the keyboard as it opens.
     pub focus: bool,
     /// Its place in a group of windows raised as one act
-    /// ([`crate::RaiseGroup`]): at any place but the first, it opens
-    /// behind, without the keyboard.
+    /// ([`crate::RaiseGroup`]): at every place it opens behind, without
+    /// the keyboard, and the act gives the keyboard to the window at its
+    /// first place as it comes up.
     pub raise_group: Option<crate::RaisePlace>,
+    /// It names no parent, not even the window with the keyboard.
+    pub no_parent: bool,
+    /// It closes when the window it names as its parent then closes (the
+    /// display thread knows which: `OnDisplay::follows`), its surface
+    /// taken away in the same display-thread task as the parent's, right
+    /// after it, and can be
+    /// given another (`RaiseGroup::add_chain_over`). Opened over a window
+    /// (`WindowCx::open_window_here`), it doesn't belong to that window;
+    /// opened over one that has gone, it names none. Opened on its own,
+    /// it names the window with the keyboard, if one of the program's.
+    pub closes_with_parent: bool,
 }
 
 impl WindowSpec {
@@ -571,6 +583,8 @@ impl WindowSpec {
             resizable: true,
             focus: true,
             raise_group: None,
+            no_parent: false,
+            closes_with_parent: false,
         }
     }
 
@@ -604,6 +618,8 @@ impl WindowSpec {
             window_min_size: self.min_size.map(to_size),
             window_max_size: self.max_size.map(to_size),
             raise_group: self.raise_group.clone(),
+            no_parent: self.no_parent,
+            closes_with_parent: self.closes_with_parent,
         }
     }
 }
@@ -681,6 +697,11 @@ impl<V: View> WindowHandle<V> {
     /// The looper the window is on.
     pub fn looper(&self) -> &LooperHandle {
         &self.looper
+    }
+
+    /// Window `id` on `looper`.
+    pub(crate) fn on(id: WindowId, looper: LooperHandle) -> WindowHandle<V> {
+        WindowHandle { id, looper, _view: PhantomData }
     }
 }
 

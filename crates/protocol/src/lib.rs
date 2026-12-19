@@ -1929,6 +1929,13 @@ pub struct WindowInfo {
     /// its surface by another id.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<u32>,
+    /// Not placed yet: it has not drawn, or drew before the window it
+    /// names as parent was placed. Where it is, `workspace` among it, is
+    /// not where it goes, so its program's own windows
+    /// ([`EventKind::OwnWindows`]) leave it out until it is. (Absent from
+    /// a server before this: every window it tells is placed.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unplaced: bool,
 }
 
 /// A rectangle in global logical pixels.

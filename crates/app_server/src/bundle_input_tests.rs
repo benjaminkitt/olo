@@ -1097,7 +1097,7 @@ fn dragging_the_bundle_tab_moves_the_frame_and_escape_puts_it_back() {
 fn a_window_drop_over_a_panel_cannot_reach_the_app_behind_it() {
     isolated("input_handler::bundle_input_tests::a_window_drop_over_a_panel_cannot_reach_the_app_behind_it", || {
         let mut rig = Rig::start();
-        let (_clients, _) = bundle(&mut rig);
+        let (mut clients, _) = bundle(&mut rig);
         let panel = rig.state.focused_bundle().unwrap();
         let _other = Window::framed(&mut rig, 3);
         let other = rig.state.space.elements().find(|w| w.app_id() == "olo.test.touch-3").unwrap().clone();
@@ -1107,6 +1107,12 @@ fn a_window_drop_over_a_panel_cannot_reach_the_app_behind_it() {
         let over = (32., 70.).into();
         assert!(rig.state.own_window_under(&other, over).is_none(), "the panel offered an app drop");
         rig.state.restore(&panel);
+        rig.state.sync_groups();
+        // (Its program draws at its group's size, as one does within a
+        // frame: till then only its tab shows, `Decoration::fronting`.)
+        for client in &mut clients {
+            client.follow_sizes(&mut rig);
+        }
         rig.state.sync_groups();
         assert_eq!(rig.state.own_window_under(&other, over).map(|(w, _)| w), Some(panel.clone()));
 
@@ -1302,7 +1308,7 @@ fn a_shortened_bundle_name_shows_above_the_open_document() {
         use crate::shell::{WindowRenderElement, groups};
         use smithay::backend::renderer::{element::Element, pixman::PixmanRenderer};
         let mut rig = Rig::start();
-        let (_clients, [amber, _]) = bundle(&mut rig);
+        let (mut clients, [amber, _]) = bundle(&mut rig);
         panel_choice(&mut rig, None, olo_protocol::TabChoice::Rename);
         for _ in 0..40 {
             rig.state.press_physical(&[50]);
@@ -1311,6 +1317,11 @@ fn a_shortened_bundle_name_shows_above_the_open_document() {
         rig.state.restore(&amber);
         rig.state.sync_groups();
         rig.state.sync_bundles(&rig.state.window_infos(), true);
+        // (Drawn at its group's size, as a program does within a frame:
+        // till then only its tab shows, `Decoration::fronting`.)
+        for client in &mut clients {
+            client.follow_sizes(&mut rig);
+        }
         groups::mark_behind(&rig.state.space);
         rig.state.deco_motion(&amber, (28., 10.).into());
         let origin = (0, 0).into();
@@ -1333,7 +1344,14 @@ fn a_shortened_bundle_name_shows_above_the_open_document() {
 fn overview_names_and_picks_the_panel_instead_of_its_backing_client() {
     isolated("input_handler::bundle_input_tests::overview_names_and_picks_the_panel_instead_of_its_backing_client", || {
         let mut rig = Rig::start();
-        let (_clients, _) = bundle(&mut rig);
+        let (mut clients, _) = bundle(&mut rig);
+        // (Both drawn at the group's size, as programs do within a frame:
+        // a tab come forward and not drawn so shows only its tab,
+        // `Decoration::fronting`, and the one before it is listed too.)
+        for client in &mut clients {
+            client.follow_sizes(&mut rig);
+        }
+        rig.state.sync_groups();
         panel_choice(&mut rig, None, olo_protocol::TabChoice::NamesOnly);
         let state = &mut rig.state;
         let front = state.focused_bundle().unwrap();

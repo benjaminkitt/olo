@@ -110,12 +110,37 @@ pub struct WindowMeta {
     pub saved_location: Cell<Point<i32, Logical>>,
     /// Set on the first commit, once placement memory has been consulted.
     pub placed: Cell<bool>,
+    /// Its surface had no buffer at its last commit: before its first
+    /// content, or unmapped since by a null buffer with its toplevel kept
+    /// (xdg-shell). It has nothing to show till it draws again, so a group
+    /// shows another of its windows (`groups::mark_behind`). Set as each
+    /// commit of its own surface begins to be handled
+    /// (`shell::shown_transition`), so whatever that commit does sees it.
+    pub no_buffer: Cell<bool>,
     /// The displays changed before it had drawn anything: fitted to them
     /// as it shows (`refit`), not to a frame of its decoration alone.
     pub refit_on_map: Cell<bool>,
     /// It was the focused window before an in-place restart, put back at
     /// this time.
     pub restored_focus: Cell<Option<std::time::Instant>>,
+    /// A window placed behind as one of an act a newer one superseded:
+    /// an alert naming no parent (`layout::place_in_display_middle`), or
+    /// a window opened directly over its parent without the keyboard
+    /// (`layout::place_over_parent_as`). It isn't brought over its app's
+    /// windows (`keep_children_above`), over the window Focus shows
+    /// (`keep_alerts_over_focus`) or over auto-tiling's tiles
+    /// (`keep_alerts_above`) until it or its parent is given the
+    /// keyboard.
+    pub kept_back: Cell<bool>,
+    /// Held for its parent (`layout::hold_for_parent`): how many times
+    /// the keyboard had gone to another window by then
+    /// (`AnvilState::keyboard_moves`). Released, it takes the keyboard
+    /// if it hasn't gone anywhere since (`layout::place_held`).
+    pub held_at: Cell<Option<u64>>,
+    /// The act (`raise_group::RaiseGroups::born_of`'s serial) it was
+    /// made as a place of, if any: its new windows that group their tabs
+    /// open on one step of the cascade (`xdg::place_with_act`).
+    pub born_in: Cell<Option<u64>>,
     /// What had the keyboard as it opened, and the window active then
     /// (new windows take both): one back on its own
     /// (`layout::restore_placement`) gives them back.
@@ -346,8 +371,12 @@ impl WindowElement {
             minimized: Cell::new(false),
             saved_location: Cell::new(Point::default()),
             placed: Cell::new(false),
+            no_buffer: Cell::new(false),
             refit_on_map: Cell::new(false),
             restored_focus: Cell::new(None),
+            kept_back: Cell::new(false),
+            held_at: Cell::new(None),
+            born_in: Cell::new(None),
             focus_before: Default::default(),
             restored_depth: Cell::new(None),
             owner: std::cell::RefCell::new(None),
@@ -1223,6 +1252,19 @@ impl<B: Backend + 'static> AnvilState<B> {
         ids
     }
 
+    /// Whether a window put away may be told it is out of sight
+    /// (`set_suspended`). One that an act is waiting for, not placed yet,
+    /// may not: Olo's kit draws nothing while it is told so, a window is
+    /// placed only by its first content (`place_parked`), and the act
+    /// comes up only once it is (`raise_due`). That is a window of the
+    /// act, or one a held window of the act waits for to be placed over
+    /// it (`wanted`, from `wanted_by_acts`). It is told once it is placed
+    /// and put away again. Any other window not placed yet is told, and is
+    /// placed as it draws once it is shown.
+    pub(crate) fn may_suspend(&self, w: &WindowElement, wanted: &HashSet<u64>) -> bool {
+        w.meta().placed.get() || w.meta().pip.get() || !(self.in_act(w) || wanted.contains(&w.id()))
+    }
+
     /// Update the pending configure. The first configure waits for the
     /// client's first commit, even if the window is already parked.
     pub(crate) fn set_suspended(toplevel: &smithay::wayland::shell::xdg::ToplevelSurface, away: bool) -> bool {
@@ -1237,9 +1279,10 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// Covered windows stay mapped and the server still sends them frames.
     fn tell_sight(&self) {
         let followed = self.followed_ids();
+        let wanted = self.wanted_by_acts();
         let parked = self.parked.0.borrow();
         let showing = self.space.elements().map(|w| (w, false));
-        for (w, away) in showing.chain(parked.iter().map(|w| (w, !followed.contains(&w.id())))) {
+        for (w, away) in showing.chain(parked.iter().map(|w| (w, !followed.contains(&w.id()) && self.may_suspend(w, &wanted)))) {
             let Some(t) = w.0.toplevel() else { continue };
             if w.alive() && t.is_initial_configure_sent() && Self::set_suspended(t, away) {
                 t.send_pending_configure();
@@ -1372,6 +1415,9 @@ impl<B: Backend + 'static> AnvilState<B> {
                     glowing: w.meta().glow_strength() > 0.0,
                     unread: w.meta().unread.get().is_some_and(|u| u.fading.is_none()),
                     surface: w.wl_surface().map(|s| s.id().protocol_id()),
+                    // (Picture in picture is placed by itself, never by
+                    // `restore_placement`.)
+                    unplaced: !meta.placed.get() && !meta.pip.get(),
                 }
             })
             .collect();
@@ -1450,6 +1496,8 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn tick(&mut self) {
         self.check_previous_panels();
         self.check_bundle_drag();
+        // (A paint since the last turn may have begun a wait to show.)
+        self.arm_waits_begun();
         let t = std::time::Instant::now();
         if self.last_tick.is_some_and(|last| t.duration_since(last) < TICK) {
             // Owed: the loop wakes for it when it's due (`loop_timeout`).
@@ -1569,6 +1617,16 @@ impl<B: Backend + 'static> AnvilState<B> {
             window.meta().saved_location.set(loc);
         }
         window.set_activate(false);
+        // Back in its group, it decides again whether it waits to show
+        // (`Decoration::fronted`): what it last drew may be another size
+        // by then, or old (code review, 2026-12-19, FIX 3's finding 8).
+        if window.decorated() {
+            let mut d = window.decoration();
+            d.fronted = false;
+            d.fronting = None;
+            d.showing_meanwhile = None;
+            d.shown_front = false;
+        }
         // Back, it is whatever Focus makes it then.
         window.meta().focus_on.set(None);
         window.meta().focus_display.set(None);
@@ -1901,8 +1959,9 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     pub fn focus_topmost(&mut self) {
         // (Not picture in picture, over everything but never handed the
-        // keyboard, nor a later window of an act not raised yet.)
-        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.held(w)).cloned();
+        // keyboard, nor a window of an act not raised yet or of one
+        // superseded, not placed yet: `passed_over`.)
+        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w)).cloned();
         match front {
             Some(front) => self.focus_window(&front),
             None => {
@@ -1916,10 +1975,11 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Focuses the live mapped window owning `parent` when a child dialog or
     /// sheet closes (`SHEET-FOCUS`, 1a0564), falling back to [`Self::focus_topmost`]
-    /// if the parent is absent, parked, no longer live, or a later window
-    /// of an act not raised yet (raise_group.rs).
+    /// if the parent is absent, parked, no longer live, or passed over
+    /// for the keyboard (`passed_over`: a window of an act not raised
+    /// yet, or a superseded one's not placed yet).
     pub fn focus_parent_or_topmost(&mut self, parent: Option<&crate::focus::WlSurface>) {
-        let owner = parent.and_then(|parent| self.space.elements().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.held(w) && w.wl_surface().as_deref() == Some(parent)).cloned());
+        let owner = parent.and_then(|parent| self.space.elements().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w) && w.wl_surface().as_deref() == Some(parent)).cloned());
         if let Some(owner) = owner {
             self.focus_window(&owner);
             return;
@@ -2561,11 +2621,20 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (Nor a window on all workspaces: it stays, on the one coming.)
         let leaving: Vec<WindowElement> = self.space.elements().filter(|w| self.window_output(w).as_ref() == Some(output) && !w.meta().pip.get() && !w.meta().all_workspaces.get()).cloned().collect();
         let had_focus = self.focused_window().is_none_or(|f| leaving.contains(&f));
+        // (Each was on the screen, though a turn may not have seen it yet:
+        // back, it is what was there, for its app's group.)
+        let away: Vec<WindowElement> = leaving.iter().filter(|w| self.groupable(w)).cloned().collect();
+        for w in &away {
+            self.groups.note_away(w);
+        }
         for w in &leaving {
             self.park(w);
         }
         self.showing.insert(display_key(output), index);
-        for w in self.space.elements().filter(|w| w.meta().all_workspaces.get() && self.window_output(w).as_ref() == Some(output)) {
+        // On every workspace: on this one now, minimized ones too, so
+        // shown again it is shown here (a reveal from here doesn't take
+        // the display back to where it was minimized).
+        for w in self.all_windows().iter().filter(|w| w.meta().all_workspaces.get() && self.display_of(w).as_ref() == Some(output)) {
             w.meta().workspace.set(Some(index));
         }
         let coming: Vec<WindowElement> =
@@ -2604,8 +2673,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         info!(display = o.name(), "went to a display");
     }
 
-    fn focus_topmost_on(&mut self, output: &Output) {
-        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.held(w) && self.window_output(w).as_ref() == Some(output)).cloned();
+    pub(crate) fn focus_topmost_on(&mut self, output: &Output) {
+        let front = self.space.elements().rev().find(|w| crate::shell::live(w) && !w.meta().pip.get() && !self.passed_over(w) && self.window_output(w).as_ref() == Some(output)).cloned();
         match front {
             Some(front) => self.focus_window(&front),
             None => {
@@ -2619,6 +2688,15 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Move `window` to workspace `index` of its display.
     pub fn move_to_workspace(&mut self, window: &WindowElement, index: u32) {
+        self.move_to_workspace_alone(window, index);
+        // Its alerts and dialogs with it (`layout::go_with`).
+        if let Some(surface) = window.wl_surface() {
+            self.recentre_children(&surface);
+        }
+    }
+
+    /// [`Self::move_to_workspace`], its own windows left where they are.
+    fn move_to_workspace_alone(&mut self, window: &WindowElement, index: u32) {
         let index = index.min(self.settings.workspace_count.max(1) - 1);
         // Put on one workspace: on that one only.
         window.meta().all_workspaces.set(false);
@@ -2675,8 +2753,61 @@ impl<B: Backend + 'static> AnvilState<B> {
             return;
         }
         let index = index.min(self.settings.workspace_count.max(1) - 1);
+        // Its windows over it, noted before it moves: where each one moved
+        // by hand is from it, and which has the keyboard. (Those still
+        // centred over it are centred over it again where it lands.)
+        let before = self.frame_loc(window);
+        let windows = self.descendants(window);
+        let keyboard = windows.iter().find(|w| self.keyboard_on(w)).cloned();
+        let offsets: Vec<(WindowElement, Point<i32, Logical>)> = windows
+            .iter()
+            .filter(|w| !self.anchored(w))
+            .filter_map(|w| Some((w.clone(), self.frame_loc(w)? - before?)))
+            .collect();
         self.move_windows(std::slice::from_ref(window), &from, to, index, false);
-        info!(window = window.id(), from = from.name(), to = to.name(), index, "moved to another display's workspace");
+        info!(window = window.id(), from = from.name(), to = to.name(), index, windows = windows.len(), "moved to another display's workspace");
+        // Each moved by hand as far as it moved, kept on its new display.
+        let (after, area) = (self.frame_loc(window), self.usable_area(to));
+        for (w, offset) in offsets {
+            let (Some(after), Some(area)) = (after, area) else { break };
+            let own = smithay::desktop::space::SpaceElement::geometry(&w);
+            let at = after + offset;
+            let at = Point::from((at.x.clamp(area.loc.x, (area.loc.x + area.size.w - own.size.w).max(area.loc.x)), at.y.clamp(area.loc.y, (area.loc.y + area.size.h - own.size.h).max(area.loc.y))));
+            if self.space.element_location(&w).is_some() {
+                self.space.relocate_element(&w, at - own.loc);
+            } else {
+                w.meta().saved_location.set(at - own.loc);
+            }
+        }
+        if let Some(surface) = window.wl_surface() {
+            self.recentre_children(&surface);
+        }
+        // The one that had the keyboard has it again, if it shows.
+        if let Some(w) = keyboard
+            && self.space.element_location(&w).is_some()
+        {
+            self.focus_window(&w);
+        }
+    }
+
+    /// Where `w`'s frame is, or, put away, where it comes back.
+    fn frame_loc(&self, w: &WindowElement) -> Option<Point<i32, Logical>> {
+        match self.space.element_geometry(w) {
+            Some(g) => Some(g.loc),
+            None => self.parked.0.borrow().contains(w).then(|| w.meta().saved_location.get() + smithay::desktop::space::SpaceElement::geometry(w).loc),
+        }
+    }
+
+    /// The windows over `w`, its own and theirs, shown or put away.
+    fn descendants(&self, w: &WindowElement) -> Vec<WindowElement> {
+        crate::layout::Kin::of(&self.all_windows()).descendants(w)
+    }
+
+    /// Whether `w` is still centred over its parent where it was put
+    /// (`layout::recentre_children` centres it over it again).
+    fn anchored(&self, w: &WindowElement) -> bool {
+        let Some(Centred { on: Centre::Parent, frame, .. }) = w.meta().centred.get() else { return false };
+        self.frame_loc(w) == Some(frame.loc)
     }
 
     /// `gone` is being unplugged (before it leaves the space): its windows
@@ -2947,7 +3078,10 @@ impl<B: Backend + 'static> AnvilState<B> {
             }
         }
         match front {
-            Some(w) if focused.as_ref().is_none_or(|f| windows.contains(f)) => self.focus_window(&w),
+            // (Not one that takes no keyboard as it is placed, `quiet`: a
+            // window of an act not raised yet, moved where it was launched
+            // to as it first draws, waits for its act.)
+            Some(w) if !self.quiet(&w) && focused.as_ref().is_none_or(|f| windows.contains(f)) => self.focus_window(&w),
             None if focused.as_ref().is_some_and(|f| windows.contains(f)) => self.focus_topmost_on(from),
             _ => {}
         }

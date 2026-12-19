@@ -6,12 +6,15 @@
 //! before it, whichever of them were already open and in whatever order
 //! the new ones' surfaces came.
 //!
-//! A window of a group at any place but the first that is still being
-//! made opens without the keyboard, under the window that has it
-//! (`held`, from `new_toplevel`), so the keyboard never passes through
-//! it. Until the act is raised, app_server gives it none of its own
-//! accord either: not as it is put back where it was at its first
-//! content (`restore_placement`), nor as the window over it goes.
+//! A window still being made as a place of a group opens without the
+//! keyboard, under the window that has it (`held`, from
+//! `new_toplevel`), so the keyboard never passes through it: the act
+//! gives the keyboard, to its first place's window, when it is raised.
+//! Until then app_server gives it none of its own accord either: not as
+//! it is put back where it was at its first content
+//! (`restore_placement`), nor as the window over it goes. Nor does it
+//! give one of its own accord to a window open before the act at any
+//! place but the first.
 //!
 //! A program sends `done` once each new window has its toplevel, which is
 //! before the window has drawn. Where it goes is settled at its first
@@ -36,7 +39,7 @@
 //! only the globals it knows, or, in a session run without the proxy,
 //! straight; either way they never see this one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 use smithay::reexports::wayland_server::{Client, DataInit, DisplayHandle, New, Resource, backend::ClientId, protocol::wl_surface::WlSurface};
@@ -90,6 +93,15 @@ pub struct RaiseGroup(Mutex<Members>);
 struct Members {
     /// Its order among its client's groups (`get_raise_group`).
     order: u32,
+    /// Its own number, never given to another group: what a window made
+    /// as one of its places is marked with (`WindowMeta::born_in`).
+    serial: u64,
+    /// The first of its block of tab places (`groups::reserve_tab_orders`):
+    /// a window made as its place `p` takes `tab_base + p`, so new folders
+    /// of one act that go into a group of tabs together take their tabs
+    /// in the act's order, after the tabs there before, whatever order
+    /// their windows were made in.
+    tab_base: u64,
     /// Each window added, by its place.
     places: BTreeMap<u32, WlSurface>,
     stage: Stage,
@@ -109,7 +121,13 @@ enum Stage {
 
 impl RaiseGroup {
     fn new(order: u32, stage: Stage) -> Self {
-        RaiseGroup(Mutex::new(Members { order, places: BTreeMap::new(), stage }))
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SERIAL: AtomicU64 = AtomicU64::new(1);
+        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+        // (Only a group that takes windows needs tab places: a superseded
+        // one's new windows take theirs too, `keep_quiet`.)
+        let tab_base = if stage == Stage::Spent { 0 } else { crate::shell::groups::reserve_tab_orders(u64::from(MOST_PLACES)) };
+        RaiseGroup(Mutex::new(Members { order, serial, tab_base, places: BTreeMap::new(), stage }))
     }
 
     fn members(&self) -> std::sync::MutexGuard<'_, Members> {
@@ -122,6 +140,8 @@ impl RaiseGroup {
 struct Act {
     client: ClientId,
     order: u32,
+    /// Its group's `Members::serial`.
+    serial: u64,
     /// Its windows by place, in order.
     places: Vec<(u32, WlSurface)>,
 }
@@ -135,31 +155,79 @@ pub struct RaiseGroups {
     /// placed, raised once each has been or has gone (`raise_due`).
     due: Vec<Act>,
     /// The windows of superseded groups not placed yet: each opens behind
-    /// and takes no keyboard as it first draws.
-    superseded: Vec<WlSurface>,
-    /// The window put away before it drew being placed now
-    /// (`place_parked`): it takes no keyboard.
-    placing: Option<WlSurface>,
+    /// and takes no keyboard as it first draws. With each, the tab place
+    /// its group kept for it (`Members::tab_base`), which a window made
+    /// after its group was superseded takes (`superseded_tab`).
+    superseded: Vec<(WlSurface, Option<u64>)>,
+    /// The window being placed now without the keyboard: one put away
+    /// before it drew (`place_parked`), or one released after waiting for
+    /// its parent while the keyboard went elsewhere (`place_held`).
+    pub(crate) placing: Option<WlSurface>,
+    /// How deep app_server is in placement passes (`in_placing_pass`):
+    /// while it is in one, a raise asked for is only noted
+    /// (`raise_pending`) and made once, as the outermost pass ends.
+    pass: u32,
+    /// A raise asked for during a pass, made as it ends.
+    raise_pending: bool,
+    /// The last window placed in this pass of those held for their parent
+    /// that comes up with the keyboard (`layout::place_held`), and the
+    /// count of keyboard moves then (`AnvilState::keyboard_moves`): given
+    /// it once, as the outermost pass ends, if it hasn't moved since. So
+    /// of several released together the keyboard goes to the one in
+    /// front, never through the others (code review, 2026-12-19, FIX
+    /// 3's finding 1).
+    pub(crate) held_keyboard: Option<(WindowElement, u64)>,
 }
 
 impl RaiseGroups {
-    /// Whether `surface` is a later window of an act not raised yet: one
-    /// at any place but the first of a group waiting for `done` or of an
-    /// act done and due. It opens behind, and app_server gives it the
-    /// keyboard of its own accord only once the act is raised.
-    pub fn held(&self, surface: &WlSurface) -> bool {
+    /// Whether `surface` is a window of an act not raised yet that the act
+    /// gives the keyboard, if any: one at any place but the first of a
+    /// group waiting for `done` or of an act done and due, or the first
+    /// if it was made as that place (`born`, its window's
+    /// `WindowMeta::born_in`). It opens behind, and app_server gives it
+    /// the keyboard of its own accord only once the act is raised. (A
+    /// window open before the act at its first place keeps the keyboard
+    /// it has, and may be given it: the act gives it the keyboard too.)
+    pub fn held(&self, surface: &WlSurface, born: Option<u64>) -> bool {
+        let held = |serial: u64, place: u32, s: &WlSurface| s == surface && (place > 0 || born == Some(serial));
         let waiting = self.waiting.iter().filter_map(|g| g.data::<RaiseGroup>()).any(|g| {
             let m = g.members();
-            m.stage == Stage::Open && m.places.iter().any(|(place, s)| *place > 0 && s == surface)
+            m.stage == Stage::Open && m.places.iter().any(|(place, s)| held(m.serial, *place, s))
         });
-        waiting || self.due.iter().any(|act| act.places.iter().any(|(place, s)| *place > 0 && s == surface))
+        waiting || self.due.iter().any(|act| act.places.iter().any(|(place, s)| held(act.serial, *place, s)))
     }
 
     /// Whether `surface`'s window opens behind and takes no keyboard as it
-    /// first draws: a later window of an act not raised yet, a window of
-    /// a group superseded, or one put away before it drew being placed.
-    pub fn quiet(&self, surface: &WlSurface) -> bool {
-        self.placing.as_ref() == Some(surface) || self.superseded.contains(surface) || self.held(surface)
+    /// first draws: a window of an act not raised yet that the act gives
+    /// the keyboard (`held`), a window of a group superseded, or one put
+    /// away before it drew being placed.
+    pub fn quiet(&self, surface: &WlSurface, born: Option<u64>) -> bool {
+        self.placing.as_ref() == Some(surface) || self.is_superseded(surface) || self.held(surface, born)
+    }
+
+    /// Whether `surface`'s window is one of a superseded group's, not
+    /// placed yet.
+    pub fn is_superseded(&self, surface: &WlSurface) -> bool {
+        self.superseded.iter().any(|(s, _)| s == surface)
+    }
+
+    /// The tab place a superseded group kept for `surface`'s window,
+    /// asked as its toplevel is made: its new windows take their tabs in
+    /// its order, as an act's do (`born_of`), though it raises nothing.
+    pub fn superseded_tab(&self, surface: &WlSurface) -> Option<u64> {
+        self.superseded.iter().find(|(s, _)| s == surface).and_then(|(_, tab)| *tab)
+    }
+
+    /// The act a window being made now is a place of, if it is one: the
+    /// group's serial, and the tab place its window takes
+    /// (`Members::tab_base`). Asked as its toplevel is made, which comes
+    /// after its add.
+    pub fn born_of(&self, surface: &WlSurface) -> Option<(u64, u64)> {
+        self.waiting.iter().filter_map(|g| g.data::<RaiseGroup>()).find_map(|g| {
+            let m = g.members();
+            let place = m.places.iter().find(|(_, s)| *s == surface).map(|(p, _)| *p)?;
+            (m.stage == Stage::Open).then_some((m.serial, m.tab_base + u64::from(place)))
+        })
     }
 
     /// Whether an act is waiting for its windows to be placed.
@@ -184,39 +252,124 @@ impl<B: Backend> AnvilState<B> {
             return None;
         }
         let find = |list: &[WindowElement]| list.iter().find(|w| w.wl_surface().is_some_and(|s| *s == *surface)).cloned();
-        self.window_for_surface(surface).or_else(|| find(&self.parked.0.borrow())).or_else(|| find(&self.waiting_for_display)).filter(|w| w.alive())
+        let found = self.window_for_surface(surface).or_else(|| find(&self.parked.0.borrow())).or_else(|| find(&self.waiting_for_display));
+        found.or_else(|| find(&self.waiting_for_parent)).filter(|w| w.alive())
     }
 
-    /// Whether `w` is a later window of an act not raised yet
-    /// (`RaiseGroups::held`): app_server's own choices of a window for
-    /// the keyboard pass over it.
+    /// Whether `w` is a window of a group waiting for `done` or of an act
+    /// done and not raised yet: its raise settles where it shows and what
+    /// has the keyboard.
+    pub(crate) fn in_act(&self, w: &WindowElement) -> bool {
+        let Some(surface) = w.wl_surface() else { return false };
+        let groups = &self.raise_groups;
+        let waiting = groups.waiting.iter().filter_map(|g| g.data::<RaiseGroup>()).any(|g| {
+            let m = g.members();
+            m.stage == Stage::Open && m.places.values().any(|s| *s == *surface)
+        });
+        waiting || groups.due.iter().any(|act| act.places.iter().any(|(_, s)| *s == *surface))
+    }
+
+    /// Whether `w` is a window of an act not raised yet that the act
+    /// gives the keyboard (`RaiseGroups::held`): app_server's own choices
+    /// of a window for the keyboard pass over it.
     pub(crate) fn held(&self, w: &WindowElement) -> bool {
-        (!self.raise_groups.due.is_empty() || !self.raise_groups.waiting.is_empty()) && w.wl_surface().is_some_and(|s| self.raise_groups.held(&s))
+        (!self.raise_groups.due.is_empty() || !self.raise_groups.waiting.is_empty()) && w.wl_surface().is_some_and(|s| self.raise_groups.held(&s, w.meta().born_in.get()))
+    }
+
+    /// Whether app_server's own choices of a window for the keyboard (the
+    /// window under one that closed, Send to Back, going to a display)
+    /// pass over `w`: one an act gives the keyboard (`held`), or a
+    /// superseded group's window not placed yet, which shows nothing.
+    pub(crate) fn passed_over(&self, w: &WindowElement) -> bool {
+        self.held(w) || (!w.meta().placed.get() && !self.raise_groups.superseded.is_empty() && w.wl_surface().is_some_and(|s| self.raise_groups.is_superseded(&s)))
     }
 
     /// Whether `w` opens behind and takes no keyboard as it first draws
     /// (`RaiseGroups::quiet`).
     pub(crate) fn quiet(&self, w: &WindowElement) -> bool {
         let groups = &self.raise_groups;
-        (groups.placing.is_some() || !groups.superseded.is_empty() || !groups.due.is_empty() || !groups.waiting.is_empty()) && w.wl_surface().is_some_and(|s| groups.quiet(&s))
+        (groups.placing.is_some() || !groups.superseded.is_empty() || !groups.due.is_empty() || !groups.waiting.is_empty()) && w.wl_surface().is_some_and(|s| groups.quiet(&s, w.meta().born_in.get()))
+    }
+
+    /// `f` as one placement pass: a raise asked for inside it
+    /// (`raise_placed`, `raise_due`) is made once, as the outermost pass
+    /// ends, so a pass that places several windows (a group's windows
+    /// joining it, held windows released, displays coming back) never
+    /// raises an act halfway through. The end is the one place raises are
+    /// made from: with the depth still held up, so a raise that places a
+    /// window put away (`place_parked`) only asks again, for the next
+    /// turn of the same loop.
+    pub(crate) fn in_placing_pass<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.raise_groups.pass += 1;
+        let r = f(self);
+        if self.raise_groups.pass == 1 {
+            while std::mem::take(&mut self.raise_groups.raise_pending) {
+                self.raise_placed_now();
+                self.raise_due_now();
+            }
+            let coming = self.keyboard_coming().cloned();
+            self.raise_groups.held_keyboard = None;
+            if let Some(w) = coming
+                && self.focused_window().as_ref() != Some(&w)
+            {
+                info!(window = w.id(), app_id = w.app_id(), "held for its parent, it comes up with the keyboard");
+                self.focus_window(&w);
+            }
+        }
+        self.raise_groups.pass -= 1;
+        r
+    }
+
+    /// The window the placing pass gives the keyboard as it ends
+    /// (`RaiseGroups::held_keyboard`), while it still may: the keyboard
+    /// not moved since, and it on screen and not minimized.
+    pub(crate) fn keyboard_coming(&self) -> Option<&WindowElement> {
+        let (w, moves) = self.raise_groups.held_keyboard.as_ref()?;
+        (*moves == self.keyboard_moves && w.alive() && !w.meta().minimized.get() && self.space.element_location(w).is_some()).then_some(w)
+    }
+
+    /// [`Self::raise_placed_now`] and [`Self::raise_due_now`], once the
+    /// placement pass this is in ends, or now in a pass of their own.
+    fn ask_raise(&mut self) {
+        if self.raise_groups.pass > 0 {
+            self.raise_groups.raise_pending = true;
+        } else {
+            self.in_placing_pass(|state| state.raise_groups.raise_pending = true);
+        }
+    }
+
+    /// Windows of superseded groups placed now: as the placement pass
+    /// ends (`ask_raise`).
+    pub(crate) fn raise_placed(&mut self) {
+        if !self.raise_groups.superseded.is_empty() {
+            self.ask_raise();
+        }
+    }
+
+    /// Acts whose windows have all been placed raised: as the placement
+    /// pass ends (`ask_raise`).
+    pub(crate) fn raise_due(&mut self) {
+        // (Nearly always none: nothing is looked at.)
+        if !self.raise_groups.due.is_empty() {
+            self.ask_raise();
+        }
     }
 
     /// Windows of superseded groups placed now (at their first content,
     /// or as their display came back): the keyboard as for any other.
-    pub(crate) fn raise_placed(&mut self) {
+    fn raise_placed_now(&mut self) {
         if self.raise_groups.superseded.is_empty() {
             return;
         }
         let superseded = std::mem::take(&mut self.raise_groups.superseded);
-        self.raise_groups.superseded = superseded.into_iter().filter(|s| s.is_alive() && self.member(s).is_none_or(|w| !w.meta().placed.get())).collect();
+        self.raise_groups.superseded = superseded.into_iter().filter(|(s, _)| s.is_alive() && self.member(s).is_none_or(|w| !w.meta().placed.get())).collect();
     }
 
     /// Raises each act whose windows have all been placed (at their first
-    /// content) or have gone. Called at `done`, at a window's first
+    /// content) or have gone. Asked for at `done`, at a window's first
     /// content, after a window goes, after displays come back, and at a
     /// commit of a window put away before it was placed.
-    pub(crate) fn raise_due(&mut self) {
-        // (Nearly always none: nothing is looked at.)
+    fn raise_due_now(&mut self) {
         if self.raise_groups.due.is_empty() {
             return;
         }
@@ -232,13 +385,24 @@ impl<B: Backend> AnvilState<B> {
         }
         // Not yet: a window not placed, wherever it is.
         let waits = |state: &Self, s: &WlSurface| state.member(s).is_some_and(|w| !w.meta().placed.get() && !w.meta().pip.get());
+        let mut raised = false;
         while let Some(i) = self.raise_groups.due.iter().position(|act| !act.places.iter().any(|(_, s)| waits(self, s))) {
             let act = self.raise_groups.due.remove(i);
+            self.acts_changed();
             let windows = act.places.iter().filter_map(|(_, s)| self.member(s)).collect();
             if self.raise_together(windows) {
+                raised = true;
                 let client = act.places.iter().find_map(|(_, s)| s.client());
                 self.supersede(client, act.order);
             }
+        }
+        // Its windows into their groups of tabs now, with their alerts and
+        // dialogs over them, not at the next turn: one the act brought
+        // back from minimized, or to a workspace now shown, is first
+        // shown where its group is, never where it was on its own
+        // (design review, 2026-12-19, FIX 2 point 4).
+        if raised {
+            self.sync_groups();
         }
     }
 
@@ -259,7 +423,8 @@ impl<B: Backend> AnvilState<B> {
         self.raise_groups.due.retain(|act| {
             let earlier = act.client == id && act.order < order;
             if earlier {
-                quiet.extend(act.places.iter().map(|(_, s)| s.clone()));
+                // (Each made already: it has its tab.)
+                quiet.extend(act.places.iter().map(|(_, s)| (s.clone(), None)));
             }
             !earlier
         });
@@ -273,23 +438,73 @@ impl<B: Backend> AnvilState<B> {
                 return true;
             }
             m.stage = Stage::Superseded;
-            quiet.extend(std::mem::take(&mut m.places).into_values());
+            let base = m.tab_base;
+            quiet.extend(std::mem::take(&mut m.places).into_iter().map(|(place, s)| (s, Some(base + u64::from(place)))));
             false
         });
-        for surface in quiet {
-            self.keep_quiet(surface);
+        self.acts_changed();
+        for (surface, tab) in quiet {
+            self.keep_quiet(surface, tab);
         }
+    }
+
+    /// What an act waits for changed: a window joined an act or left one
+    /// (displaced from its place, superseded, its group gone or raised),
+    /// or a window was held for its parent or no longer is. Each window
+    /// put away before it was placed is told again at the next turn
+    /// whether it is out of sight (`AnvilState::may_suspend`): told so
+    /// while an act waits for it, it would never draw, and the act wait
+    /// for good; no longer waited for, it is told again. (A turn sends a
+    /// window nothing when what it is told hasn't changed.)
+    pub(crate) fn acts_changed(&mut self) {
+        if self.parked.0.borrow().iter().any(|w| !w.meta().placed.get()) {
+            self.sight_changed = true;
+        }
+    }
+
+    /// The windows, by id, that held windows of an act wait for
+    /// (`layout::hold_for_parent`), none of them placed yet: each one's
+    /// parent, and the parent of a held window it waits for. Told it is
+    /// out of sight, such a window would draw nothing, and the act wait
+    /// for it. Worked out once for a look at every window put away
+    /// (`AnvilState::may_suspend`): one walk up from each held window,
+    /// ending at a window placed or one already walked through.
+    pub(crate) fn wanted_by_acts(&self) -> HashSet<u64> {
+        use smithay::reexports::wayland_server::Resource;
+        let mut wanted = HashSet::new();
+        if self.waiting_for_parent.is_empty() || (self.raise_groups.due.is_empty() && self.raise_groups.waiting.is_empty()) || !self.parked.0.borrow().iter().any(|w| !w.meta().placed.get()) {
+            return wanted;
+        }
+        let parked = self.parked.0.borrow();
+        let windows = self.space.elements().chain(parked.iter()).chain(self.waiting_for_display.iter()).chain(self.waiting_for_parent.iter()).filter(|w| w.alive());
+        #[allow(clippy::mutable_key_type)]
+        let by_surface: HashMap<_, &WindowElement> = windows.filter_map(|w| Some((w.wl_surface()?.id(), w))).collect();
+        let parent_of = |w: &WindowElement| w.0.toplevel().and_then(|t| t.parent()).filter(|p| p.alive()).and_then(|p| by_surface.get(&p.id()).copied());
+        for held in self.waiting_for_parent.iter().filter(|h| h.alive() && self.in_act(h)) {
+            let mut at = parent_of(held);
+            while let Some(p) = at {
+                if p.meta().placed.get() || !wanted.insert(p.id()) {
+                    break;
+                }
+                at = parent_of(p);
+            }
+        }
+        wanted
     }
 
     /// `surface`, a window of a group superseded, opens behind and takes no
     /// keyboard as it first draws: unless it has been placed already.
-    fn keep_quiet(&mut self, surface: WlSurface) {
+    /// `tab`: the place its group kept for its tab, which it takes if its
+    /// toplevel is made after this (`superseded_tab`). A window made
+    /// already keeps the tab it has.
+    fn keep_quiet(&mut self, surface: WlSurface, tab: Option<u64>) {
         if !surface.is_alive() || self.member(&surface).is_some_and(|w| w.meta().placed.get()) {
             return;
         }
-        self.raise_groups.superseded.retain(|s| s.is_alive());
-        if !self.raise_groups.superseded.contains(&surface) {
-            self.raise_groups.superseded.push(surface);
+        self.raise_groups.superseded.retain(|(s, _)| s.is_alive());
+        match self.raise_groups.superseded.iter_mut().find(|(s, _)| *s == surface) {
+            Some((_, kept)) => *kept = tab.or(*kept),
+            None => self.raise_groups.superseded.push((surface, tab)),
         }
     }
 
@@ -299,7 +514,11 @@ impl<B: Backend> AnvilState<B> {
     /// (its saved place, its app's workspace) is settled, and it is put
     /// away again as it was unless that took it elsewhere. Whether it
     /// shows is the act's raise's to decide.
-    fn place_parked(&mut self, w: &WindowElement, surface: &WlSurface) {
+    pub(crate) fn place_parked(&mut self, w: &WindowElement, surface: &WlSurface) {
+        self.in_placing_pass(|state| state.place_parked_now(w, surface));
+    }
+
+    fn place_parked_now(&mut self, w: &WindowElement, surface: &WlSurface) {
         let minimized = w.meta().minimized.get();
         let away_on = w.meta().workspace.get();
         let launched = w.meta().launch_place.borrow().is_some();
@@ -309,12 +528,25 @@ impl<B: Backend> AnvilState<B> {
         self.place_first_content(surface, w);
         self.raise_groups.placing = None;
         self.check_window_names();
-        self.recentre_children(surface);
         self.raise_placed();
-        if self.space.element_location(w).is_none() {
-            // (Its placing took it to another workspace, or minimized it.)
-            return;
+        // (Its placing took it to another workspace, minimized it, or held
+        // it for its parent; one naming a parent is where its parent's
+        // workspace takes it, `go_with`, but stays minimized if it was:
+        // `place_held` does the same for one held.)
+        if self.space.element_location(w).is_some() {
+            match self.parent_window(w) {
+                None => self.put_back_away(w, minimized, away_on, launched),
+                Some(parent) if minimized => self.put_back_minimized(w, Some(&parent)),
+                Some(_) => {}
+            }
         }
+        // Its own windows follow it from where it ended.
+        self.recentre_children(surface);
+    }
+
+    /// [`Self::place_parked`]'s end: `w`, placed, put away again as it was
+    /// (`minimized`, on `away_on`) unless its placing chose where it goes.
+    fn put_back_away(&mut self, w: &WindowElement, minimized: bool, away_on: Option<u32>, launched: bool) {
         // Its own workspace, unless its placing chose the one showing
         // (its saved place, where it was launched, its app's workspace) on
         // the display it put it on.
@@ -330,6 +562,22 @@ impl<B: Backend> AnvilState<B> {
             // as a window opened behind is.)
             self.stack_under(w, &front);
         }
+    }
+
+    /// `w`, minimized before it was placed and just placed, put away
+    /// minimized again: on its parent's workspace and display if it has
+    /// a parent, else on the one it is on. Only Restore shows it.
+    pub(crate) fn put_back_minimized(&mut self, w: &WindowElement, parent: Option<&WindowElement>) {
+        let (ws, display) = match parent {
+            Some(p) => (self.workspace_of(p), self.display_of(p)),
+            None => (self.workspace_of(w), self.display_of(w)),
+        };
+        if self.space.element_location(w).is_some() {
+            self.park(w);
+        }
+        w.meta().workspace.set(Some(ws));
+        *w.meta().parked_on.borrow_mut() = display.map(|o| o.name());
+        w.meta().minimized.set(true);
     }
 
     /// `windows`, in their order: the first restored with the keyboard,
@@ -467,28 +715,32 @@ impl<B: Backend + 'static> Dispatch2<OloRaiseGroupV1, AnvilState<B>> for RaiseGr
                 match m.stage {
                     Stage::Open => {
                         m.places.retain(|_, s| *s != surface);
-                        m.places.insert(place, surface);
+                        m.places.insert(place, surface.clone());
+                        drop(m);
+                        // (And the window it displaced, if any.)
+                        state.acts_changed();
                     }
                     Stage::Superseded => {
+                        let tab = m.tab_base + u64::from(place);
                         drop(m);
-                        state.keep_quiet(surface);
+                        state.keep_quiet(surface, Some(tab));
                     }
                     Stage::Spent => {}
                 }
             }
             group::Request::Done => {
-                let (order, mut places) = {
+                let (order, serial, mut places) = {
                     let mut m = self.members();
                     if std::mem::replace(&mut m.stage, Stage::Spent) != Stage::Open {
                         return;
                     }
-                    (m.order, std::mem::take(&mut m.places).into_iter().collect::<Vec<_>>())
+                    (m.order, m.serial, std::mem::take(&mut m.places).into_iter().collect::<Vec<_>>())
                 };
                 let gone = resource.id();
                 state.raise_groups.waiting.retain(|g| g.id() != gone);
                 // (A surface with no toplevel by now is left out.)
                 places.retain(|(_, s)| state.member(s).is_some());
-                state.raise_groups.due.push(Act { client: client.id(), order, places });
+                state.raise_groups.due.push(Act { client: client.id(), order, serial, places });
                 state.raise_due();
             }
             group::Request::Destroy => {}
@@ -496,8 +748,15 @@ impl<B: Backend + 'static> Dispatch2<OloRaiseGroupV1, AnvilState<B>> for RaiseGr
     }
 
     fn destroyed(&self, state: &mut AnvilState<B>, _client: ClientId, resource: &OloRaiseGroupV1) {
-        self.members().stage = Stage::Spent;
+        let left: Vec<WlSurface> = {
+            let mut m = self.members();
+            let open = std::mem::replace(&mut m.stage, Stage::Spent) == Stage::Open;
+            if open { std::mem::take(&mut m.places).into_values().collect() } else { Vec::new() }
+        };
         let gone = resource.id();
         state.raise_groups.waiting.retain(|g| g.id() != gone && g.is_alive());
+        if !left.is_empty() {
+            state.acts_changed();
+        }
     }
 }

@@ -97,12 +97,21 @@ pub fn next_tab_order() -> u64 {
     NEXT_TAB.fetch_add(1, Ordering::Relaxed)
 }
 
-/// A group number a window coming back will have (`Grouping::With`),
-/// never given to another group meanwhile.
-pub fn reserve_restored(grouping: &Grouping) {
+/// `n` tab places one after another, after every one given so far: the
+/// first of them. A raise group's block (`raise_group::RaiseGroup`).
+pub fn reserve_tab_orders(n: u64) -> u64 {
+    NEXT_TAB.fetch_add(n, Ordering::Relaxed)
+}
+
+/// A group number and a tab place a window coming back will have
+/// (`Grouping::With`, its `tab_order`), never given to another group or
+/// tab meanwhile: a raise group's block of tab places
+/// (`reserve_tab_orders`) made before it is put back comes after it.
+pub fn reserve_restored(grouping: &Grouping, tab_order: u64) {
     if let Grouping::With(GroupKey::Id(n)) = grouping {
         NEXT_GROUP.fetch_max(n + 1, Ordering::Relaxed);
     }
+    NEXT_TAB.fetch_max(tab_order + 1, Ordering::Relaxed);
 }
 
 /// A window put back as it was before a restart: groups and tab places
@@ -129,7 +138,8 @@ pub struct Groups {
     /// Ones of those away on another workspace (not hidden), and whether
     /// each was in a group: back, they are still what was on screen, and
     /// a window shown with them (Twitcher passing a hidden one) joins
-    /// them rather than leading.
+    /// them rather than leading. A workspace switch adds what it takes
+    /// off the screen before a turn has seen it (`note_away`).
     away: Vec<(WindowElement, bool)>,
     /// Every window there was, to notice one closing.
     known: Vec<WindowElement>,
@@ -153,6 +163,18 @@ pub struct Groups {
 impl Groups {
     pub(super) fn stacks(&self) -> impl Iterator<Item = &[WindowElement]> {
         self.list.iter().map(|(_, group)| group.as_slice())
+    }
+
+    /// `w`, on the screen, put away with its workspace before a turn of
+    /// upkeep has seen it: away all the same, so back with windows new to
+    /// its workspace (an act's, opened there meanwhile), it leads them, as
+    /// it would had a turn come between. (A live test switched away 2 ms
+    /// after a folder showed, and the act's new folders took it to where
+    /// they had opened.)
+    pub(crate) fn note_away(&mut self, w: &WindowElement) {
+        if !self.seen.contains(w) && !self.away.iter().any(|(a, _)| a == w) {
+            self.away.push((w.clone(), false));
+        }
     }
 
     /// `w` was put somewhere on purpose (`Request::Place`): it leads its
@@ -179,10 +201,13 @@ impl Groups {
     }
 
     /// `w`'s group's number and its tab's place in it (from the left).
+    /// (A window closed since the last turn is in its group till the
+    /// next: its tab is gone, so it isn't counted.)
     pub fn place(&self, w: &WindowElement) -> Option<(u64, u32)> {
+        use smithay::utils::IsAlive as _;
         let (n, g) = self.list.iter().find(|(_, g)| g.contains(w))?;
         let tabs = in_tab_order(g);
-        Some((*n, tabs.iter().position(|o| o == w)? as u32))
+        Some((*n, tabs.iter().filter(|o| o.alive()).position(|o| o == w)? as u32))
     }
 }
 
@@ -242,72 +267,181 @@ pub fn tab_place(wanted: &[i32], width: i32, frame_w: i32, middle: f64, current:
 /// A window being put in a group by hand (`Decoration::docked`) shows
 /// only its tab, and isn't its group's front until it has drawn at the
 /// group's size; nor is one come to the front with something new to draw
-/// (`Decoration::fronting`) until it has. The windows that came to the
-/// front so: they are to be told to draw now (`sync_groups`).
-pub fn mark_behind(space: &Space<WindowElement>) -> Vec<WindowElement> {
+/// (`Decoration::fronting`) until it has. Meanwhile its group's frame
+/// shows the window it showed as the wait began, if it still can, else
+/// the next one down that can; with none that can, it shows now (design
+/// review, 2026-12-19, FIX 3's finding 3). A window without a buffer
+/// (`WindowMeta::no_buffer`), with nothing of it to draw, is marked
+/// behind: never its group's front nor the window shown meanwhile, so
+/// another of its group that can show is (code review, 2026-12-19, FIX
+/// 5's finding 2). Each wait begun is kept for its wake
+/// (`AnvilState::arm_waits_begun`), whichever caller marked it: a
+/// paint's or `sync_groups`'s. Run at every paint, it allocates nothing
+/// for windows in no group, and looks at the rest of the stack only for
+/// a wait (code review, 2026-12-19, FIX 4's finding 5).
+pub fn mark_behind(space: &Space<WindowElement>) {
     let mut fronts: Vec<u64> = Vec::new();
-    let mut fronting = Vec::new();
-    for w in space.elements().rev().filter(|w| w.decorated()) {
+    // (Each group whose front waits, and the window it shows meanwhile.)
+    let mut meanwhile: Vec<(u64, u64)> = Vec::new();
+    // (Front first, as the stack is marked.)
+    let stack = || space.elements().rev();
+    for w in stack().filter(|w| w.decorated()) {
         let mut d = w.decoration();
+        let mut shown = false;
+        let showing = d.group.and_then(|g| meanwhile.iter().find(|(mg, _)| *mg == g).map(|&(_, m)| m));
         let behind = match d.group {
             _ if d.docked => false,
             Some(g) if d.bundle.as_ref().is_some_and(|s| s.panel) => {
                 d.fronting = None;
                 fronts.push(g);
+                shown = true;
                 false
             }
             Some(_) if d.bundle.as_ref().is_some_and(|s| s.hidden) => true,
+            // Nothing to show (`WindowMeta::no_buffer`): marked behind and
+            // not its group's front, so another that can show is. A wait
+            // it has goes on (code review, 2026-12-19, FIX 5's finding 2).
+            Some(_) if w.meta().no_buffer.get() => true,
             Some(g) if fronts.contains(&g) => {
                 d.fronting = None;
                 true
             }
-            Some(g) => {
-                // (Only with another of its group to show meanwhile: the
-                // one in front closed, it shows at once.)
-                let others = || space.elements().any(|o| o != w && o.decorated() && o.decoration().group == Some(g));
-                let (started, front) = top_turn(&mut d, || waiting_to_draw(w), others, Instant::now());
-                if started {
-                    fronting.push(w.clone());
+            // Its group's front waits: only the window shown meanwhile shows.
+            Some(g) if showing.is_some() => {
+                d.fronting = None;
+                if showing == Some(w.id()) {
+                    fronts.push(g);
+                    shown = true;
+                    false
+                } else {
+                    true
                 }
-                // (Its group's front is the one under it meanwhile.)
+            }
+            Some(g) => {
+                // The others of its group that can show, under it (none
+                // above it can: those are docked or hidden).
+                let mates = || stack().filter(|o| o.id() != w.id() && can_show(o, g));
+                // (Only with another of its group showing, to keep showing
+                // meanwhile: with the one in front closed, or the whole
+                // group back from another workspace, it shows at once.)
+                let mut mate = None;
+                let showing = || {
+                    mate = mates().find(|o| o.decoration().shown_front).map(|o| o.id());
+                    mate.is_some()
+                };
+                let at = now();
+                let (started, front) = top_turn(&mut d, || waiting_to_draw(w), || size_undrawn(w), showing, at);
+                if started {
+                    d.showing_meanwhile = mate;
+                    BEGUN.with(|b| b.borrow_mut().push((w.clone(), at)));
+                }
                 if front {
                     fronts.push(g);
+                    shown = true;
+                } else if let Some(m) = d.showing_meanwhile.filter(|&m| mates().any(|o| o.id() == m)) {
+                    meanwhile.push((g, m));
+                } else if mates().next().is_none() {
+                    // None of its group left that can show: it does, now
+                    // (code review, 2026-12-19, FIX 4's finding 3). Else
+                    // the next one down that can shows, at its turn.
+                    d.fronting = None;
+                    d.fronted = true;
+                    fronts.push(g);
+                    shown = true;
                 }
                 false
             }
             None => {
+                // (Out of a group: it decides again as it joins one. Shown
+                // on its own, it is what the frame of a group it leads
+                // shows; one that joins another's is cleared as it does,
+                // `sync_groups`.)
                 d.fronting = None;
+                d.fronted = false;
+                shown = true;
                 false
             }
         };
+        if d.fronting.is_none() {
+            d.showing_meanwhile = None;
+        }
         d.behind = behind;
+        // (Never a window with nothing to show: before its first content
+        // or unmapped since; code review, 2026-12-19, FIX 4's finding 2
+        // and FIX 5's finding 2.)
+        d.shown_front = shown && !w.meta().no_buffer.get();
     }
-    fronting
+}
+
+/// `o` is of group `g` and can show in its frame: not being put in by
+/// hand, nor hidden in a bundle, and with a buffer now.
+fn can_show(o: &WindowElement, g: u64) -> bool {
+    if !o.decorated() || o.meta().no_buffer.get() {
+        return false;
+    }
+    let d = o.decoration();
+    d.group == Some(g) && !d.docked && !d.bundle.as_ref().is_some_and(|s| s.hidden)
+}
+
+thread_local! {
+    /// Each wait to show begun (`Decoration::fronting`) and when, till its
+    /// wake is armed (`AnvilState::arm_waits_begun`).
+    static BEGUN: std::cell::RefCell<Vec<(WindowElement, Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// How long a window come to the front of its group waits to have drawn
 /// before it shows anyway (`Decoration::fronting`).
 pub const FRONTING: Duration = Duration::from_millis(100);
 
+/// The time `mark_behind` goes by: now, or in a test the time it holds
+/// (`hold_time`), so when a wait runs out is the test's to say.
+fn now() -> Instant {
+    #[cfg(test)]
+    if let Some(at) = HELD_TIME.with(std::cell::Cell::get) {
+        return at;
+    }
+    Instant::now()
+}
+
+#[cfg(test)]
+thread_local! {
+    static HELD_TIME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// The time `mark_behind` goes by on this thread from now on (`None`:
+/// the clock's again).
+#[cfg(test)]
+pub(crate) fn hold_time(at: Option<Instant>) {
+    HELD_TIME.with(|held| held.set(at));
+}
+
 /// The turn in `mark_behind` of a window at the top of its group, at
 /// `now`: whether it starts waiting to draw (coming from behind, or never
 /// yet its group's front, with something new to draw and another of its
-/// group to show meanwhile), and whether it is its group's front now (not
-/// waiting). Once it has been the front it waits no more: a window whose
-/// wait ended as it drew (`drew_while_fronting`) asked for its next frame
-/// as it did, and taken for one coming to the front again it was held
-/// back after every frame, the window under it showing: a busy Terminal
-/// (an agent streaming) brought to the front after an upgrade (when no
-/// window has been the front yet) didn't show for seconds (Ben,
-/// 2026-11-05).
-fn top_turn(d: &mut super::deco::Decoration, waiting: impl FnOnce() -> bool, others: impl FnOnce() -> bool, now: Instant) -> (bool, bool) {
+/// group showing, to show meanwhile), and whether it is its group's front now (not
+/// waiting). It waits for something new to draw (`waiting`), or, not
+/// drawn at its group's size yet (`off_size`), for a commit at that size
+/// whether it asked for a frame or not; at most `FRONTING` from when it
+/// came forward either way. Once it has been the front it waits no more
+/// (till it leaves the screen or its group, `Decoration::fronted`):
+/// a window whose wait ended as it drew (`drew_while_fronting`) asked
+/// for its next frame as it did, and taken for one coming to the front
+/// again it was held back after every frame, the window under it
+/// showing: a busy Terminal (an agent streaming) brought to the front
+/// after an upgrade (when no window has been the front yet) didn't show
+/// for seconds (Ben, 2026-11-05).
+fn top_turn(d: &mut super::deco::Decoration, waiting: impl FnOnce() -> bool, off_size: impl FnOnce() -> bool, others: impl FnOnce() -> bool, now: Instant) -> (bool, bool) {
     let mut started = false;
     // (Coming from behind, or new to the group: one that opened into it
     // mid-drag drew the size it was asked as the drag moved on, auto-fuzz
     // seed 16.)
-    if (d.behind || !d.fronted) && d.fronting.is_none() && waiting() && others() {
-        d.fronting = Some(now);
-        started = true;
+    if (d.behind || !d.fronted) && d.fronting.is_none() && others() {
+        let size = off_size();
+        if size || waiting() {
+            d.fronting = Some(now);
+            d.fronting_size = size;
+            started = true;
+        }
     }
     if d.fronting.is_some_and(|t| now.duration_since(t) >= FRONTING) {
         d.fronting = None;
@@ -320,14 +454,29 @@ fn top_turn(d: &mut super::deco::Decoration, waiting: impl FnOnce() -> bool, oth
 }
 
 /// The window waiting to draw before it shows (`Decoration::fronting`)
-/// has drawn: it shows, and has been its group's front from now on.
-/// Whether it was waiting.
-pub fn drew_while_fronting(d: &mut super::deco::Decoration) -> bool {
-    let was = d.fronting.take().is_some();
-    if was {
-        d.fronted = true;
+/// has drawn, `at_size` (its group's) or not: it shows, and has been its
+/// group's front from now on, unless it waits for its group's size and
+/// drew another. Whether it stopped waiting.
+pub fn drew_while_fronting(d: &mut super::deco::Decoration, at_size: bool) -> bool {
+    if d.fronting.is_none() || (d.fronting_size && !at_size) {
+        return false;
     }
-    was
+    d.fronting = None;
+    d.showing_meanwhile = None;
+    d.fronted = true;
+    true
+}
+
+/// It was asked for a size (its group's, as it joined or came forward)
+/// and what it has drawn is another: its window geometry as committed,
+/// not the size it last acknowledged, which a program can answer and
+/// then draw at another (an axis asked as 0 is the program's to choose).
+/// It borrows no decoration, so it is asked with one in hand.
+pub(crate) fn size_undrawn(w: &WindowElement) -> bool {
+    let WindowSurface::Wayland(t) = w.0.underlying_surface();
+    let Some(asked) = t.with_pending_state(|s| s.size) else { return false };
+    let drawn = w.0.geometry().size;
+    (asked.w > 0 && drawn.w != asked.w) || (asked.h > 0 && drawn.h != asked.h)
 }
 
 /// Its client asked for a frame callback and hasn't had it: it has
@@ -380,7 +529,7 @@ pub(crate) fn is_alert(w: &WindowElement) -> bool {
 }
 
 /// The frame size `w` was asked for and hasn't drawn yet, if any.
-pub(super) fn size_on_the_way(w: &WindowElement) -> Option<Size<i32, Logical>> {
+pub(crate) fn size_on_the_way(w: &WindowElement) -> Option<Size<i32, Logical>> {
     let WindowSurface::Wayland(t) = w.0.underlying_surface();
     let asked = t.with_pending_state(|s| s.size)?;
     let drawn = t.with_committed_state(|s| s.and_then(|s| s.size));
@@ -639,8 +788,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
-    /// Bring each group together (see the module's notes).
+    /// Bring each group together (see the module's notes). One placement
+    /// pass (`in_placing_pass`): an act a window's group completes is
+    /// raised once the groups are all known.
     pub fn sync_groups(&mut self) {
+        self.in_placing_pass(Self::sync_groups_now);
+    }
+
+    fn sync_groups_now(&mut self) {
         let all = self.all_windows();
         let closed: Vec<WindowElement> = self.groups.known.iter().filter(|w| !all.contains(w)).cloned().collect();
         if !closed.is_empty() {
@@ -655,6 +810,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let mut numbers = before.numbers.clone();
         let mut list = Vec::new();
         let mut settling = Vec::new();
+        // The windows new to their group: their alerts and dialogs go over
+        // them where the group is, once the groups are all known.
+        let mut fresh: Vec<WindowElement> = Vec::new();
         for ((key, display), g) in &groups {
             // In this group, and on this display, before (not another
             // display's group of the same app, or one it was put in there).
@@ -676,6 +834,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let arranged = before.leads.as_ref().filter(|l| tiled.is_empty() && pool.contains(l));
             let leader =
                 arranged.or_else(|| pool.iter().rev().filter(leads).find(|w| was_member(w))).or_else(|| pool.iter().rev().filter(leads).find(|w| was_seen(w))).unwrap_or(&pool[pool.len() - 1]).clone();
+            let joined = fresh.len();
+            fresh.extend(g.iter().filter(|w| !was_member(w)).cloned());
+            // One come into the group, from another or from none, other
+            // than the one whose frame the group takes: it decides again
+            // whether it waits to show (`Decoration::fronted`), and isn't
+            // the window the frame showed. Whatever wait it had was its
+            // old group's (code review, 2026-12-19, FIX 4's findings 1
+            // and 2). The leader keeps what it was: shown, it doesn't
+            // wait as others join it.
+            for w in fresh[joined..].iter().filter(|w| **w != leader && w.decorated()) {
+                let mut d = w.decoration();
+                d.fronted = false;
+                d.fronting = None;
+                d.showing_meanwhile = None;
+                d.shown_front = false;
+            }
             // Floated by hand, a group floats as one: a window that joins
             // it (one the app opens, grouped by its app) floats too, else
             // it was a tile at the floating group's frame, over the tiles
@@ -840,18 +1014,46 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.auto.changed();
         }
         self.groups = Groups { seen, seen_on, list, away, known: all, numbers, joining, settling, leads: None };
-        // One come to the front with something new to draw is told to
-        // draw it now, not when its frame callback is next due (a
-        // second), and the screen looks again once it may show anyway.
-        let fronting = mark_behind(&self.space);
-        if !fronting.is_empty() {
-            let time: Duration = self.clock.now().into();
-            for w in &fronting {
-                if let Some(output) = self.window_output(w) {
-                    w.send_frame(&output, time, None, |_, _| Some(output.clone()));
-                }
+        // Its alerts and dialogs over a window new to its group, where the
+        // group is (a new folder's alert stayed where the folder opened,
+        // before it went into Tracker's group; one put in by hand was
+        // moved before this, `put_in_group`). Not while the groups were
+        // being made: a window an act raised meanwhile was moved behind
+        // `keep_together`'s back (design review, 2026-12-19, #8).
+        for w in fresh {
+            if let Some(surface) = w.wl_surface().map(std::borrow::Cow::into_owned) {
+                self.recentre_children(&surface);
             }
-            let _ = self.handle.insert_source(smithay::reexports::calloop::timer::Timer::from_duration(FRONTING), |_, _, state| {
+        }
+        mark_behind(&self.space);
+        self.arm_waits_begun();
+    }
+
+    /// Each window that began to wait to show (`Decoration::fronting`)
+    /// since this was last done, by a paint's `mark_behind` or this
+    /// module's: told to draw now, not when its frame callback is next due
+    /// (a second), and the screen woken once at the wait's own deadline,
+    /// `FRONTING` from when it began, so it shows then if nothing has
+    /// come. A wait first seen by a paint was never woken for, and the
+    /// screen could rest on the old front (code review, 2026-12-19, FIX
+    /// 3's finding 9). Done each turn of the loop (`tick`, before it waits
+    /// for its own time) and after `sync_groups`: once for each wait,
+    /// never again for the frames after. Nothing to do, most turns.
+    pub(crate) fn arm_waits_begun(&mut self) {
+        let begun = BEGUN.with(|b| std::mem::take(&mut *b.borrow_mut()));
+        if begun.is_empty() {
+            return;
+        }
+        let time: Duration = self.clock.now().into();
+        for (w, at) in begun {
+            // (Ended already, or begun again since: that one has its own.)
+            if !w.alive() || !w.decorated() || w.decoration().fronting != Some(at) {
+                continue;
+            }
+            if let Some(output) = self.window_output(&w) {
+                w.send_frame(&output, time, None, |_, _| Some(output.clone()));
+            }
+            let _ = self.handle.insert_source(smithay::reexports::calloop::timer::Timer::from_deadline(at + FRONTING), |_, _, state| {
                 state.backend_data.wake(None);
                 smithay::reexports::calloop::timer::TimeoutAction::Drop
             });
@@ -901,16 +1103,21 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// The group's windows next to each other in the stack, under its
     /// front one, so no other window comes between them and hides tabs.
+    /// Windows not placed yet count for nothing here, in the group or
+    /// not: one is put where it shows as its first content comes, and
+    /// raising the group back over it left a new folder at the group's
+    /// back (design review, 2026-12-19).
     fn keep_together(&mut self, g: &[WindowElement]) {
-        let order: Vec<WindowElement> = self.space.elements().cloned().collect();
-        let Some(front) = g.last().and_then(|f| order.iter().position(|w| w == f)) else { return };
-        let below = &order[front + 1 - g.len()..=front];
-        if below.iter().all(|w| g.contains(w)) {
+        let order: Vec<WindowElement> = self.space.elements().filter(|w| w.meta().placed.get()).cloned().collect();
+        let shown: Vec<&WindowElement> = g.iter().filter(|w| order.contains(w)).collect();
+        let Some(front) = shown.last().and_then(|f| order.iter().position(|w| w == *f)) else { return };
+        let together = front + 1 >= shown.len() && order[front + 1 - shown.len()..=front].iter().all(|w| g.contains(w));
+        if together {
             return;
         }
         // Space only raises to the top: the group, then whatever was in
         // front of it, back over it.
-        for w in g.iter().chain(order[front + 1..].iter().filter(|w| !g.contains(w))) {
+        for w in shown.iter().copied().chain(order[front + 1..].iter().filter(|w| !g.contains(w))) {
             self.space.raise_element(w, false);
         }
     }
@@ -1173,29 +1380,43 @@ mod tests {
         let ms = |n| t0 + Duration::from_millis(n);
         // Never the front yet (after an upgrade), with something to draw.
         let mut d = crate::shell::deco::Decoration::default();
-        assert_eq!(top_turn(&mut d, || true, || true, ms(0)), (true, false), "it waits to draw");
-        assert_eq!(top_turn(&mut d, || true, || true, ms(16)), (false, false), "still waiting");
+        assert_eq!(top_turn(&mut d, || true, || false, || true, ms(0)), (true, false), "it waits to draw");
+        assert_eq!(top_turn(&mut d, || true, || false, || true, ms(16)), (false, false), "still waiting");
         // It draws (and asks for its next frame as it does).
-        assert!(drew_while_fronting(&mut d));
+        assert!(drew_while_fronting(&mut d, false));
         for k in 1..20 {
-            assert_eq!(top_turn(&mut d, || true, || true, ms(16 + 16 * k)), (false, true), "shown, frame {k}");
+            assert_eq!(top_turn(&mut d, || true, || false, || true, ms(16 + 16 * k)), (false, true), "shown, frame {k}");
         }
         // Brought from behind again: one wait again.
         d.behind = true;
-        assert_eq!(top_turn(&mut d, || true, || true, ms(1000)), (true, false));
+        assert_eq!(top_turn(&mut d, || true, || false, || true, ms(1000)), (true, false));
         d.behind = false;
-        assert!(drew_while_fronting(&mut d));
-        assert_eq!(top_turn(&mut d, || true, || true, ms(1016)), (false, true));
+        assert!(drew_while_fronting(&mut d, false));
+        assert_eq!(top_turn(&mut d, || true, || false, || true, ms(1016)), (false, true));
         // One that never draws shows once the wait runs out.
         let mut quiet = crate::shell::deco::Decoration::default();
-        assert_eq!(top_turn(&mut quiet, || true, || true, ms(0)), (true, false));
-        assert_eq!(top_turn(&mut quiet, || true, || true, ms(99)), (false, false));
-        assert_eq!(top_turn(&mut quiet, || true, || true, ms(100)), (false, true));
+        assert_eq!(top_turn(&mut quiet, || true, || false, || true, ms(0)), (true, false));
+        assert_eq!(top_turn(&mut quiet, || true, || false, || true, ms(99)), (false, false));
+        assert_eq!(top_turn(&mut quiet, || true, || false, || true, ms(100)), (false, true));
         // Alone in its group, or nothing to draw: no wait.
         let mut alone = crate::shell::deco::Decoration::default();
-        assert_eq!(top_turn(&mut alone, || true, || false, ms(0)), (false, true));
+        assert_eq!(top_turn(&mut alone, || true, || false, || false, ms(0)), (false, true));
         let mut idle = crate::shell::deco::Decoration::default();
-        assert_eq!(top_turn(&mut idle, || false, || true, ms(0)), (false, true));
+        assert_eq!(top_turn(&mut idle, || false, || false, || true, ms(0)), (false, true));
+        // Not drawn at its group's size yet, asking for no frame: it waits
+        // for a commit at that size. One at another size, at 50 ms, moves
+        // nothing; at 100 ms from when it came forward it shows, whatever
+        // it drew (design review, 2026-12-19, finding 16).
+        let mut joining = crate::shell::deco::Decoration::default();
+        assert_eq!(top_turn(&mut joining, || false, || true, || true, ms(0)), (true, false), "it waits for its group's size");
+        assert!(!drew_while_fronting(&mut joining, false), "a commit at another size ended the wait");
+        assert_eq!(top_turn(&mut joining, || true, || true, || true, ms(50)), (false, false), "shown at 50 ms, or its wait begun again");
+        assert_eq!(top_turn(&mut joining, || true, || true, || true, ms(100)), (false, true), "still waiting at 100 ms");
+        // A commit at its group's size ends the wait.
+        let mut sized = crate::shell::deco::Decoration::default();
+        assert_eq!(top_turn(&mut sized, || false, || true, || true, ms(0)), (true, false));
+        assert!(drew_while_fronting(&mut sized, true));
+        assert_eq!(top_turn(&mut sized, || true, || false, || true, ms(16)), (false, true));
     }
 
     #[test]

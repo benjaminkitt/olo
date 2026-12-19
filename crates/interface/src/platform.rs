@@ -322,6 +322,13 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         self.activate();
         false
     }
+    /// Olo: [`raise_with`](Self::raise_with), its place left for the
+    /// caller to settle (`OnDisplay::raise_group_settled`): what must
+    /// reach the compositor before the group is done is sent between.
+    fn raise_add(&self, _at: crate::raise::RaiseAt) -> bool {
+        self.activate();
+        false
+    }
     fn set_title(&mut self, title: &str);
     /// Olo: keeps the screen from dimming, locking or sleeping while the
     /// window shows (a playing video), until called with `false`.
@@ -1136,6 +1143,14 @@ pub(crate) struct WindowParams {
 
     /// Olo: its place in a group raised as one act (`WindowSpec::raise_group`).
     pub raise_group: Option<crate::RaisePlace>,
+
+    /// Olo: it names no parent (`WindowSpec::no_parent`): neither its
+    /// opener nor the window with the keyboard.
+    pub no_parent: bool,
+
+    /// Olo: it closes with the window it names as its parent
+    /// (`WindowSpec::closes_with_parent`).
+    pub closes_with_parent: bool,
 }
 
 /// Represents the status of how a window should be opened.

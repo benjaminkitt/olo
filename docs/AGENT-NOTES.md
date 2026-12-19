@@ -9858,3 +9858,109 @@ does in `logged()` (`:5527-5543`), keep two `Dispatch` values alive for
 the test process, call `tracing::callsite::rebuild_interest_cache()`
 once, use `tracing::dispatcher::with_default`, and check that a probe
 line was caught.
+
+## Live tests of what app_server raises and focuses (2026-12-19)
+
+- app_server's focus events come wrapped. `{"type":"subscribe_to",
+  "events":["focus"]}` answers `{"type":"ok"}`, and each event after it
+  is `{"type":"event","event":{"type":"windows_changed","windows":[…]}}`,
+  with the focused window in `windows` (empty when none has the
+  keyboard). A recorder that looks for `windows_changed` at the top
+  level hears nothing, and a check that no window was given the
+  keyboard passes without testing anything. Before you count from a
+  point, wait until the recorder hears the enter you expect
+  (`wait_act` in `apps/tracker/tests/reveal_several.py`).
+- A red-toggle job that edits sources, runs the test and restores the
+  files from copies rebuilds the tree for each toggle. While it runs,
+  don't edit anything it builds: a later toggle compiles your edit and
+  fails for the wrong reason, and the job's restore writes its copies
+  over your edit. Before you count a red, read its log for build
+  errors.
+- `tsession start 1280x800 --scale 2` gives a screen of 640 × 400
+  points, where a Tracker window doesn't fit, and `tsession review`
+  reports its text cut. Take 2× pictures on `2560x1600`, which is the
+  1280 × 800 point screen.
+- A wait for something only an app's own drawing shows (a selection in
+  Tracker's list) can wake on app_server's `painted` events instead of
+  a sleep: subscribe to `["windows", "workspace", "painted"]` on a
+  connection of its own and read again at each event. A tree read
+  draws nothing new, so it doesn't wake the wait again.
+- Tracker's `held-box` answers when the FIFO is opened to write. Open
+  it without `O_NONBLOCK`: the open waits for Tracker's worker to open
+  it to read, and the worker waits for it, so nothing polls for ENXIO.
+  Keep it open until the part on the host has come: a writer opened
+  and closed at once lets only the reads already waiting through, and
+  a second read in the same part waits for another writer.
+- Keep a `tsession` folder's path short. The private desktop's runtime
+  folder holds each kit app's launch socket, and a path past the 107
+  bytes a Unix socket takes fails to bind: the app takes no launches,
+  so a second launch starts a copy of its own rather than forwarding
+  (logged since 2026-12-19: "can't take launches").
+- The rig client in `crates/app_server/src/raise_group_tests.rs` binds
+  `xdg_wm_base` at version 6 and draws nothing while its window is told
+  `suspended`, as Olo's kit doesn't (`can_draw` in
+  `crates/interface/src/platform/linux/wayland/window.rs`). Before it
+  did, a rig test drew a window app_server had put away and suspended
+  before its first frame. The kit never would, so the act waiting for
+  it never came up, and that race reached a live run under load first.
+- `jato diag --no-fallback FILE` exits 2 in this workspace ("Cargo must
+  resolve feature-gated targets"): the check is incomplete. Use `jato
+  check -p PKG` between edits instead.
+- A rig test of a group's fronting wait (`Decoration::fronting`, which
+  runs out at `FRONTING`, 100 ms) sets the time `mark_behind` reads
+  with `crate::shell::groups::hold_time(Some(at))` before each `tick`,
+  and clears it with `hold_time(None)` at the end. The clock never
+  decides a test (`a_tab_come_forward_shows_once_drawn_at_its_groups_size`).
+  A commit "at another size" is a draw at a size of the test's
+  (`Heard::sizes`) other than the group's: an acknowledged configure
+  alone doesn't count as drawn at a size. With `Heard::follow` set, a
+  window draws the size it was last asked, as a real program does.
+  Hold the time a wait is to begin at before the step that begins it,
+  not only before the next `tick`: an act's raise, a first content
+  placed or a request marks the groups inside the program's `sync` or
+  `request_ok`, at whatever time is held then, and a wait begun at the
+  time held a second earlier has ended by the next look. Three new
+  tests failed that way before their time was held first.
+  A window unmapped by a null buffer (`Program::unmap`) loses its app
+  id and its decoration mode with it: Smithay resets the toplevel. In
+  a group of its app it leaves the group at once, so a test of a
+  window unmapped in a group makes the group by hand (`GroupWindow`)
+  with its apps in `ungrouped_apps`. A window mapped again acks a
+  configure with no decoration mode and loses its frame and its group
+  (reported 2026-12-19), so such a test stops before it maps again.
+  A test of a wait's wake holds the time in the past
+  (`hold_time(Some(Instant::now() - …))`), so the wake's timer is due
+  at once, clears `backend_data.woken`, and calls `rig.step()`, which
+  looks without a tick; a wake left from setup is due before then too
+  (`a_wait_begun_by_a_paint_wakes_the_screen_at_its_deadline`).
+- A window that app_server's rig (`raise_group_tests.rs`) holds for its
+  parent must come from one of Olo's own programs: connect the rig's
+  program with `raises` set (`Program::connect(&mut rig, APP, true)`).
+  Any other program's dialog shows at once, so a test of a held window
+  run through it passes without holding anything.
+- A new window joins its app's group of tabs at app_server's next turn
+  of upkeep (`tick`, at most every 8 ms), unless it has an alert or a
+  dialog of its own as it is placed. A listing taken between can find
+  it on a place of its own, out of any group: a live test that records
+  groups waits until the window is in one (`record` in
+  `reveal_several.py` waits on `grouped`).
+- app_server sends its window list at most once a turn of upkeep, with
+  the keyboard where it is then. A keyboard that passes through two
+  windows within a turn shows only where it ended, so the number of
+  focus snapshots in a live run changes with the machine's load. Count
+  keyboard enters in the rig (`Program::entered`), where each
+  `wl_keyboard.enter` is heard. In a live run, start app_server with
+  `RUST_LOG=info,app_server::keyboard=debug`: it logs each window given
+  the keyboard, in order ("the keyboard went to", `keyboard_since` in
+  `reveal_several.py`).
+- app_server keeps each window's place for an app started again
+  (`take_placement`, `restarted`): a folder that was open in a Tracker
+  that ended comes back where it was, tab place too. A cold start in a
+  live test that ended Tracker first must reveal folders never opened
+  in that desktop.
+- A test program that opens two windows with `open_window` gets a
+  looper for each. A window that `WindowCx::open_window_here` opens
+  shares its opener's looper, so a step sent through the opener's
+  looper (`WindowHandle::with`) waits behind anything holding it, and
+  the looper runs on while that window is open after its opener has
+  closed.

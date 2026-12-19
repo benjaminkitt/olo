@@ -83,6 +83,12 @@ pub struct WindowOptions {
     /// Its place in a group of windows raised as one act
     /// ([`Self::raised_with`]).
     pub raise_group: Option<olo_interface::RaisePlace>,
+    /// It names no parent, not even the window with the keyboard
+    /// ([`Self::no_parent`]).
+    pub no_parent: bool,
+    /// It closes when the window it names as its parent closes
+    /// ([`Self::closes_with_parent`]).
+    pub closes_with_parent: bool,
 }
 
 impl WindowOptions {
@@ -107,6 +113,8 @@ impl WindowOptions {
             content_height: None,
             fit_content: false,
             raise_group: None,
+            no_parent: false,
+            closes_with_parent: false,
         }
     }
 
@@ -238,9 +246,9 @@ impl WindowOptions {
     /// Opens at the next place of `group`, a group of windows raised as
     /// one act once each of them is there: the first in front with the
     /// keyboard, each other directly under the one before it (Tracker
-    /// showing files in several folders). At any place but the first it
-    /// opens behind, without the keyboard, so the keyboard never passes
-    /// through it. An open window takes its place with
+    /// showing files in several folders). It opens behind, without the
+    /// keyboard, so the keyboard never passes through it: the first is
+    /// given it as the act comes up. An open window takes its place with
     /// [`RaiseGroup::add`](crate::RaiseGroup::add). A group has at most
     /// 256 places, and a program at most 64 groups unfinished at once
     /// (not done yet, or done and waiting for their windows to draw): a
@@ -251,8 +259,34 @@ impl WindowOptions {
     /// for another group; copies of them are one place, taken by the
     /// first window opened with it. Options made before the program
     /// runs keep their place till they are opened.
-    pub fn raised_with(mut self, group: &mut crate::RaiseGroup) -> Self {
-        self.raise_group = Some(group.place());
+    pub fn raised_with(self, group: &mut crate::RaiseGroup) -> Self {
+        self.raised_at(group.place())
+    }
+
+    /// [`raised_with`](Self::raised_with) at a place taken from the group
+    /// beforehand ([`RaiseGroup::place`](crate::RaiseGroup::place)): a
+    /// window opened after others of the act that comes up ahead of them.
+    pub fn raised_at(mut self, place: olo_interface::RaisePlace) -> Self {
+        self.raise_group = Some(place);
+        self
+    }
+
+    /// A dialog or alert that names no parent: opened from no window, it
+    /// isn't given the window with the keyboard as its parent either.
+    /// An alert of an act whose window has gone opens so, in the middle of
+    /// the screen (app_server's `place_in_display_middle`).
+    pub fn no_parent(mut self) -> Self {
+        self.no_parent = true;
+        self
+    }
+
+    /// It closes when the window it names as its parent then closes,
+    /// whichever that is by then (`RaiseGroup::add_chain_over` can name
+    /// another, for one naming none too). Opened over a window
+    /// ([`open_window_here`]), it doesn't belong to it. The bottom alert
+    /// of an `AlertChain`, and an alert it opens on its own.
+    pub fn closes_with_parent(mut self) -> Self {
+        self.closes_with_parent = true;
         self
     }
 }
@@ -304,6 +338,8 @@ impl WindowOptions {
             resizable: !self.fixed,
             focus: self.layer.as_ref().is_none_or(|l| l.keyboard != olo_interface::LayerKeyboard::None),
             raise_group: self.raise_group.clone(),
+            no_parent: self.no_parent,
+            closes_with_parent: self.closes_with_parent,
         }
     }
 }

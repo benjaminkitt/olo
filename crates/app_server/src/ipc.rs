@@ -10,7 +10,7 @@ use std::{
     rc::Rc,
 };
 
-use olo_protocol::{Event, EventKind, Reply, Request};
+use olo_protocol::{Event, EventKind, Reply, Request, WindowInfo};
 use smithay::reexports::calloop::{
     Interest, LoopHandle, Mode, PostAction,
     generic::{Generic, NoIoDrop},
@@ -522,13 +522,16 @@ impl IpcState {
                 continue;
             }
             let mut hash = std::hash::DefaultHasher::new();
+            // (Its own windows once placed: before, where it is says nothing
+            // of the workspace it goes to, `WindowInfo::unplaced`.)
+            let mine = |w: &WindowInfo| own && w.pid.is_some() && w.pid == s.pid && !w.unplaced;
             let picked: Vec<_> = windows
                 .iter()
-                .filter(|w| (own && w.pid.is_some() && w.pid == s.pid) || (focus && w.focused))
+                .filter(|w| mine(w) || (focus && w.focused))
                 .inspect(|w| {
                     (w.id, w.pid, w.focused && focus).hash(&mut hash);
-                    if own && w.pid == s.pid {
-                        (w.surface, w.workspace, &w.output, w.minimized, w.behind).hash(&mut hash);
+                    if mine(w) {
+                        (w.surface, w.workspace, &w.output, w.minimized, w.behind, w.all_workspaces).hash(&mut hash);
                     }
                 })
                 .cloned()
@@ -1952,6 +1955,16 @@ mod tests {
         assert_eq!(sent(&mut ipc, all("b", 1, 2)), [Some(vec![1, 2]), Some(vec![1]), None, None]);
         // The focus moves to ours.
         assert_eq!(sent(&mut ipc, all("b", 1, 1)), [Some(vec![1, 2]), None, Some(vec![1]), None]);
+
+        // A new window of ours, not placed yet where app_server opened it
+        // (on the workspace shown, before it goes to its app's): left out
+        // of our own until it is placed, there or where it was.
+        let new = |ws: u32, unplaced: bool| WindowInfo { unplaced, ..window(3, me, "new", ws, false) };
+        let with = |w: WindowInfo| [all("b", 1, 1), vec![w]].concat();
+        assert_eq!(sent(&mut ipc, with(new(0, true))), [Some(vec![1, 2, 3]), None, None, None]);
+        assert_eq!(sent(&mut ipc, with(new(0, false))), [Some(vec![1, 2, 3]), Some(vec![1, 3]), None, None], "placed where it opened, it was never told");
+        // Put on every workspace, and nothing else changed.
+        assert_eq!(sent(&mut ipc, with(WindowInfo { all_workspaces: true, ..new(0, false) })), [Some(vec![1, 2, 3]), Some(vec![1, 3]), None, None]);
     }
 }
 

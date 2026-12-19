@@ -24,7 +24,11 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use smithay::{reexports::wayland_server::protocol::wl_surface::WlSurface, utils::Point, wayland::seat::WaylandFocus};
+use smithay::{
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{IsAlive, Point},
+    wayland::seat::WaylandFocus,
+};
 use tracing::{info, warn};
 
 use crate::{
@@ -310,9 +314,11 @@ pub fn load() -> Vec<Placement> {
     // The groups made by hand that are coming back keep their numbers:
     // none given to a group formed before their windows show (an app's,
     // just after the restart), or two groups had one number (auto-fuzz
-    // seed 41: tab places [0, 0, 1, 1] in "group 2").
+    // seed 41: tab places [0, 0, 1, 1] in "group 2"). Their tab places
+    // too: a raise group's block of them made before they show comes
+    // after theirs.
     for p in &fresh {
-        crate::shell::groups::reserve_restored(&p.grouping);
+        crate::shell::groups::reserve_restored(&p.grouping, p.tab_order);
     }
     fresh
 }
@@ -928,7 +934,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         // back to what had them. Not to a later window of an act not
         // raised yet, which the act gives them (raise_group.rs): it keeps
         // them till then.
-        let to_held = before.as_ref().and_then(|b| b.wl_surface()).is_some_and(|s| self.raise_groups.held(&s)) || active.as_ref().is_some_and(|w| self.held(w));
+        let held_surface = |s: &WlSurface| self.window_for_surface(s).map_or_else(|| self.raise_groups.held(s, None), |w| self.held(&w));
+        let to_held = before.as_ref().and_then(|b| b.wl_surface()).is_some_and(|s| held_surface(&s)) || active.as_ref().is_some_and(|w| self.held(w));
         if alone && !p.focused && took && !to_held {
             if let Some(keyboard) = self.seat.get_keyboard()
                 && let Some(before) = before.filter(smithay::utils::IsAlive::alive)
@@ -1039,7 +1046,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !crate::shell::groups::is_parentless_alert(&window) {
             return;
         }
-        let (Some(loc), Some(g)) = (self.space.element_location(&window), self.space.element_geometry(&window)) else { return };
+        self.place_in_display_middle(&window);
+    }
+
+    /// `window` in the middle of the display the pointer is on, kept off
+    /// what Deskbar keeps for itself: in front and active, as a new
+    /// window is, unless it is quiet (a later window of an act not raised
+    /// yet, or one of an act superseded, `RaiseGroups::quiet`), which
+    /// stays where it is among the others, under the window with the
+    /// keyboard.
+    fn place_in_display_middle(&mut self, window: &WindowElement) {
+        let (Some(loc), Some(g)) = (self.space.element_location(window), self.space.element_geometry(window)) else { return };
         let at = self.pointer.current_location();
         let Some(output) = self.space.output_under(at).next().cloned().or_else(|| self.space.outputs().next().cloned()) else { return };
         let (Some(screen), Some(usable)) = (self.space.output_geometry(&output), self.usable_area(&output)) else { return };
@@ -1048,7 +1065,18 @@ impl<B: Backend + 'static> AnvilState<B> {
         let x = (screen.loc.x + (screen.size.w - g.size.w) / 2).min(usable.loc.x + usable.size.w - g.size.w).max(usable.loc.x);
         let y = (screen.loc.y + (screen.size.h - g.size.h) / 2).min(usable.loc.y + usable.size.h - g.size.h).max(usable.loc.y);
         *window.meta().grouping.borrow_mut() = crate::shell::groups::Grouping::Alone;
-        self.space.map_element(window, loc + Point::from((x - g.loc.x, y - g.loc.y)), true);
+        let to = loc + Point::from((x - g.loc.x, y - g.loc.y));
+        if !self.quiet(window) {
+            self.space.map_element(window.clone(), to, true);
+            return;
+        }
+        self.space.relocate_element(window, to);
+        // (Kept back before it is stacked: `stack_under` keeps its app's
+        // alerts over its windows, which would lift it over the front.)
+        window.meta().kept_back.set(crate::shell::groups::is_parentless_alert(window));
+        if let Some(front) = self.focused_window().or_else(|| self.focused_bundle()).filter(|f| f != window) {
+            self.stack_under(window, &front);
+        }
     }
 
     /// The window with the keyboard, where it is `window`'s own over it: a
@@ -1070,26 +1098,67 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     /// `parent` has just been placed (put back where it was, or where a
-    /// new window goes): each of its windows centred over it before it
-    /// showed (`place_over_parent`) and not moved since goes over it as it
-    /// is now. One opened as its app started had been centred over where
-    /// the window was before it showed (its cascade slot, a window with no
-    /// size yet), and sat at the screen's corner while the window came
-    /// back elsewhere (Opus 5.5's look at the Move window, 2026-11-25).
+    /// new window goes), or app_server has moved it (into a group of
+    /// tabs, to another workspace): each of its windows held for it
+    /// (`hold_for_parent`) is placed over it now, and each centred over
+    /// it before it showed (`place_over_parent`) and not moved since goes
+    /// over it as it is now, and theirs over them. One opened as its app
+    /// started had been centred over where the window was before it
+    /// showed (its cascade slot, a window with no size yet), and sat at
+    /// the screen's corner while the window came back elsewhere (Opus
+    /// 5.5's look at the Move window, 2026-11-25); an alert over a new
+    /// folder stayed at the folder's cascade slot as the folder went
+    /// into Tracker's group of tabs (design review, 2026-12-19).
+    ///
+    /// One walk down from `parent`, each window visited once: its held
+    /// windows placed, then each of its own over it or with it, then
+    /// theirs. As one placement pass (`in_placing_pass`): an act a
+    /// window released completes is raised once the walk is done.
     pub fn recentre_children(&mut self, parent: &WlSurface) {
-        let children: Vec<WlSurface> = self
-            .space
-            .elements()
-            .filter(|w| w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(parent))
-            .filter(|w| matches!(w.meta().centred.get(), Some(Centred { on: Centre::Parent, frame, .. }) if self.space.element_location(w) == Some(frame.loc)))
-            .filter_map(|w| w.wl_surface().map(std::borrow::Cow::into_owned))
-            .collect();
-        // (Moved, not raised or made active: placed again as its parent
-        // came, it was raised over the window the person had gone to
-        // meanwhile, and looked active over the one typed into: Astra's
-        // review, 2026-11-28.)
-        for child in children {
-            self.place_over_parent_as(&child, false);
+        self.in_placing_pass(|state| state.recentre_children_now(parent));
+    }
+
+    fn recentre_children_now(&mut self, top: &WlSurface) {
+        // (Each window and each one's own: looked up once for the walk.)
+        let mut kin = Kin::of(&self.all_windows());
+        // (Its frame where it was put: `place_over_parent_as` keeps it.)
+        let unmoved = |state: &Self, w: &WindowElement| match w.meta().centred.get() {
+            Some(Centred { on: Centre::Parent, frame, .. }) => match state.space.element_geometry(w) {
+                Some(g) => g.loc == frame.loc,
+                None => state.parked.0.borrow().contains(w) && w.meta().saved_location.get() + smithay::desktop::space::SpaceElement::geometry(w).loc == frame.loc,
+            },
+            _ => false,
+        };
+        let mut stack = vec![top.clone()];
+        while let Some(parent) = stack.pop() {
+            // (One going, its toplevel destroyed, is gone: what it held
+            // is placed without it.)
+            let parent_window = kin.window(&parent).filter(|w| w.alive()).cloned();
+            for child in self.release_held_for(&parent, parent_window.as_ref()) {
+                if let Some(s) = child.wl_surface().map(std::borrow::Cow::into_owned) {
+                    kin.know(&child);
+                    stack.push(s);
+                }
+            }
+            // (A parent gone has only its held windows to see to.)
+            let Some(parent_window) = parent_window else { continue };
+            for child in kin.take_children(&parent) {
+                let Some(surface) = child.wl_surface().map(std::borrow::Cow::into_owned) else { continue };
+                if !child.alive() || !child.meta().placed.get() {
+                    continue;
+                }
+                if unmoved(self, &child) {
+                    // (Moved, not raised or made active: placed again as its
+                    // parent came, it was raised over the window the person
+                    // had gone to meanwhile, and looked active over the one
+                    // typed into: Astra's review, 2026-11-28.)
+                    self.place_over_parent_as(&surface, false);
+                }
+                // Moved by the person, it keeps its place, but not a
+                // workspace its parent has left.
+                self.go_with(&child, &parent_window);
+                stack.push(surface);
+            }
         }
     }
 
@@ -1102,22 +1171,272 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// tab, B_MODAL_WINDOW_LOOK: in the TODO.)
     pub fn place_over_parent(&mut self, surface: &WlSurface) {
         self.place_over_parent_as(surface, true);
+        // With it on its workspace, as it first shows.
+        let window = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned();
+        if let Some((window, parent)) = window.and_then(|w| self.parent_window(&w).map(|p| (w, p))) {
+            self.go_with(&window, &parent);
+        }
+    }
+
+    /// The window `window` names as its parent, if it is there: shown,
+    /// put away, or waiting for its display or for its own parent.
+    pub(crate) fn parent_window(&self, window: &WindowElement) -> Option<WindowElement> {
+        let parent = window.0.toplevel().and_then(|t| t.parent()).filter(|p| p.alive())?;
+        // (A window whose toplevel has gone is no parent, though its
+        // surface lives on a moment: `toplevel_destroyed`.)
+        let is = |w: &&WindowElement| w.alive() && w.wl_surface().as_deref() == Some(&parent);
+        let found = self.space.elements().find(is).cloned().or_else(|| self.parked.0.borrow().iter().find(is).cloned());
+        found.or_else(|| self.waiting_for_display.iter().find(is).cloned()).or_else(|| self.waiting_for_parent.iter().find(is).cloned())
+    }
+
+    /// Whether the keyboard is with `parent` or with a window over it, its
+    /// own or theirs.
+    pub(crate) fn keyboard_over(&self, parent: &WindowElement) -> bool {
+        self.focused_window().is_some_and(|at| self.is_or_over(at, parent))
+    }
+
+    /// Whether the window the placing pass gives the keyboard as it ends
+    /// (`RaiseGroups::held_keyboard`, while it still may) is `parent` or
+    /// over it, as `keyboard_over` asks of the window with the keyboard.
+    pub(crate) fn keyboard_coming_over(&self, parent: &WindowElement) -> bool {
+        self.keyboard_coming().is_some_and(|at| self.is_or_over(at.clone(), parent))
+    }
+
+    /// Whether `at` is `parent` or a window over it, its own or theirs:
+    /// up from `at` through the parents.
+    fn is_or_over(&self, mut at: WindowElement, parent: &WindowElement) -> bool {
+        // (No further than there are windows.)
+        let most = self.space.elements().count() + self.parked.0.borrow().len() + self.waiting_for_parent.len();
+        for _ in 0..=most {
+            if at == *parent {
+                return true;
+            }
+            match self.parent_window(&at) {
+                Some(p) => at = p,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether a window names `parent` as its parent: shown, put away or
+    /// waiting for it.
+    pub(crate) fn has_children(&self, parent: &WlSurface) -> bool {
+        let names = |w: &WindowElement| w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(parent);
+        self.space.elements().any(names) || self.parked.0.borrow().iter().any(names) || self.waiting_for_parent.iter().any(names)
+    }
+
+    /// Where `parent` is, or, put away, where it comes back: the frame its
+    /// windows are placed over.
+    fn parent_frame(&self, parent: &WindowElement) -> Option<smithay::utils::Rectangle<i32, smithay::utils::Logical>> {
+        if let Some(mut g) = self.space.element_geometry(parent) {
+            // (The size it is going to: one put into a group of tabs is
+            // asked its group's and hasn't drawn it yet.)
+            if let Some(size) = crate::shell::groups::size_on_the_way(parent) {
+                g.size = size;
+            }
+            return Some(g);
+        }
+        if !self.parked.0.borrow().contains(parent) {
+            return None;
+        }
+        let g = smithay::desktop::space::SpaceElement::geometry(parent);
+        Some(smithay::utils::Rectangle::new(parent.meta().saved_location.get() + g.loc, g.size))
+    }
+
+    /// Holds `window`, drawn for the first time, when it names a parent
+    /// not placed yet (an alert of a chain drawn before the alert under
+    /// it, a dialog of a window yet to draw). It stays out of sight and
+    /// unplaced, so no frame shows it anywhere but over its parent, until
+    /// the parent is placed (`place_held_children`) or goes
+    /// (`release_held`). Returns whether it held the window. Only windows
+    /// of Olo's own programs wait, since their parents always draw.
+    /// Another program's parent may never draw (a window kept out of
+    /// sight), so its child is placed at once, as before.
+    pub(crate) fn hold_for_parent(&mut self, window: &WindowElement) -> bool {
+        use smithay::reexports::wayland_server::Resource;
+        let ours = window.wl_surface().and_then(|s| s.client()).and_then(|c| c.get_data::<crate::state::ClientState>().map(|c| c.ours.load(std::sync::atomic::Ordering::Relaxed)));
+        if ours != Some(true) || !self.parent_window(window).is_some_and(|p| !p.meta().placed.get()) {
+            return false;
+        }
+        window.meta().placed.set(false);
+        // (The first time: held again for another parent, it is still
+        // waiting since then.)
+        if window.meta().held_at.get().is_none() {
+            window.meta().held_at.set(Some(self.keyboard_moves));
+        }
+        if let Some(at) = self.space.element_location(window) {
+            window.meta().saved_location.set(at);
+        }
+        self.space.unmap_elem(window);
+        self.parked.0.borrow_mut().retain(|w| w != window);
+        if !self.waiting_for_parent.contains(window) {
+            self.waiting_for_parent.push(window.clone());
+            self.acts_changed();
+        }
+        info!(window = window.id(), app_id = window.app_id(), "drawn before its parent was placed: waiting for it");
+        true
+    }
+
+    /// Places each window held for `parent` (`hold_for_parent`) as its
+    /// first content would have been placed, one at a time: each is taken
+    /// off the list only as it is placed, so the others are still found
+    /// meanwhile (`member`). `parent_window` is `parent`'s, shown or put
+    /// away, if it is either. Returns those placed (not held again).
+    fn release_held_for(&mut self, parent: &WlSurface, parent_window: Option<&WindowElement>) -> Vec<WindowElement> {
+        if self.waiting_for_parent.is_empty() {
+            return Vec::new();
+        }
+        // (The parent isn't placed yet, so they keep waiting.)
+        let waiting = |w: &WindowElement| w.alive() && w.wl_surface().as_deref() == Some(parent);
+        if parent_window.is_some_and(|w| !w.meta().placed.get()) || self.waiting_for_parent.iter().any(waiting) {
+            return Vec::new();
+        }
+        let names = |w: &WindowElement| w.alive() && w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(parent);
+        let held: Vec<WindowElement> = self.waiting_for_parent.iter().filter(|w| names(w)).cloned().collect();
+        let mut placed = Vec::new();
+        for child in held {
+            // (Placed meanwhile by another way in.)
+            if !self.waiting_for_parent.contains(&child) {
+                continue;
+            }
+            self.waiting_for_parent.retain(|w| *w != child);
+            self.acts_changed();
+            self.place_held(&child);
+            if child.meta().placed.get() {
+                placed.push(child);
+            }
+        }
+        self.waiting_for_parent.retain(|w| w.alive());
+        placed
+    }
+
+    /// `parent` went (or another was named in its place) before the
+    /// windows held for it were placed: each placed now, over the parent
+    /// it names if that one is placed, else as a window naming none would
+    /// be, in the middle of the display, and theirs over them.
+    pub(crate) fn release_held(&mut self, parent: &WlSurface) {
+        self.recentre_children(parent);
+    }
+
+    /// `child`, held for its parent, placed: over its parent if that is
+    /// placed now, held again if it names another not placed yet, in the
+    /// middle of the display if its parent has gone. It ends where it
+    /// would be had it shown as it first drew (design review,
+    /// 2026-12-19, finding 7): in front with the keyboard if the keyboard
+    /// hasn't gone to another window since it was held, or is with it,
+    /// its parent or a window over its parent (the keyboard given as the
+    /// pass ends, `RaiseGroups::held_keyboard`); else without it, directly
+    /// over its parent and over any held for it placed so before it (or
+    /// in the middle of the display, under the window with the keyboard)
+    /// and kept back, as a quiet window is. A window
+    /// of an act goes as its act says (`quiet`). Minimized before it was
+    /// placed, it is placed quietly and put away minimized again. The
+    /// windows held for it are the caller's to place
+    /// (`recentre_children`).
+    pub(crate) fn place_held(&mut self, child: &WindowElement) {
+        let Some(surface) = child.wl_surface().map(std::borrow::Cow::into_owned) else { return };
+        let minimized = child.meta().minimized.get();
+        // (Where it was put as it opened, for now; above the rest, as a
+        // new window is, until its placing settles where.)
+        self.space.map_element(child.clone(), child.meta().saved_location.get(), false);
+        if self.hold_for_parent(child) {
+            return;
+        }
+        let held_at = child.meta().held_at.take();
+        child.meta().placed.set(true);
+        let names = child.0.toplevel().and_then(|t| t.parent()).is_some();
+        let parent = self.parent_window(child);
+        // (The keyboard on its way to a window placed in this pass counts
+        // as there: a dialog over a held dialog that comes up with it
+        // comes up with it too; code review, 2026-12-19, FIX 4's finding
+        // 4.)
+        let keyboard_here = held_at.is_none_or(|at| at == self.keyboard_moves) || self.keyboard_on(child) || parent.as_ref().is_some_and(|p| self.keyboard_over(p) || self.keyboard_coming_over(p));
+        let quietly = minimized || !keyboard_here;
+        let before = if quietly { self.raise_groups.placing.replace(surface.clone()) } else { self.raise_groups.placing.clone() };
+        // (Its parent gone, or let go of with no other named: code
+        // review, 2026-12-19, FIX 4's finding 7.)
+        if parent.is_none() {
+            info!(window = child.id(), app_id = child.app_id(), quietly, names, "its parent went or let it go before it was placed: in the middle of the display");
+            self.place_in_display_middle(child);
+        } else {
+            if quietly {
+                info!(window = child.id(), app_id = child.app_id(), minimized, "the keyboard went elsewhere while it waited for its parent: placed without it");
+            }
+            self.place_first_content_now(&surface, child);
+        }
+        self.raise_groups.placing = before;
+        if quietly {
+            // (Made with the keyboard and held out of sight, it kept its
+            // active look as the keyboard went elsewhere.)
+            smithay::desktop::space::SpaceElement::set_activate(child, false);
+            if !minimized && let Some(parent) = parent.as_ref() {
+                self.over_quiet_siblings(child, parent);
+            }
+        }
+        if self.focused_window().as_ref() == Some(child) {
+            self.finish_launch(child);
+        }
+        // The keyboard, once the pass ends (`RaiseGroups::held_keyboard`):
+        // to the last placed of those that come up with it.
+        if !quietly && !self.held(child) && !self.quiet(child) && self.space.element_location(child).is_some() {
+            self.raise_groups.held_keyboard = Some((child.clone(), self.keyboard_moves));
+        }
+        self.check_window_names();
+        if self.groupable(child) && self.has_children(&surface) {
+            self.sync_groups();
+        }
+        if minimized && self.space.element_location(child).is_some() {
+            let parent = self.parent_window(child);
+            self.put_back_minimized(child, parent.as_ref());
+        }
+        self.raise_placed();
+        self.raise_due();
+    }
+
+    /// `child`, held for `parent` and placed quietly directly over it, put
+    /// over the others held for it and placed so before it: they stack in
+    /// the order they drew, the later over the earlier, under the window
+    /// with the keyboard, as they would have had each shown as it drew
+    /// (design review, 2026-12-19).
+    fn over_quiet_siblings(&mut self, child: &WindowElement, parent: &WindowElement) {
+        let Some(named) = parent.wl_surface().map(std::borrow::Cow::into_owned) else { return };
+        if self.space.element_location(child).is_none() {
+            return;
+        }
+        let sibling = |w: &WindowElement| w.meta().kept_back.get() && w.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(&named);
+        let mut anchor = None;
+        for w in self.space.elements().skip_while(|w| *w != parent).skip(1).filter(|w| *w != child) {
+            if !sibling(w) {
+                break;
+            }
+            anchor = Some(w.clone());
+        }
+        if let Some(anchor) = anchor {
+            self.space.raise_element_above(child, &anchor, false);
+        }
     }
 
     /// [`Self::place_over_parent`]; `raise`: as it first shows, raised and
-    /// made active; else (placed again) only moved, where it is among the
-    /// others and as active as it was.
+    /// made active unless it is quiet (`RaiseGroups::quiet`: then directly
+    /// over its parent, without the keyboard, wherever that is among the
+    /// others, and kept back, `WindowMeta::kept_back`); else (placed
+    /// again) only moved, where it is among the others and as active as
+    /// it was. Over a parent put away (on another workspace, minimized),
+    /// over where it comes back. A window of a superseded act opening
+    /// over the window with the keyboard takes it (design review,
+    /// 2026-12-19: else Return would go to the folder under an alert
+    /// in front of it). Which workspace it goes to, and its own windows,
+    /// are the caller's (`go_with`, `recentre_children`).
     fn place_over_parent_as(&mut self, surface: &WlSurface, raise: bool) {
-        let Some(window) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() else {
+        let is = |w: &&WindowElement| w.wl_surface().as_deref() == Some(surface);
+        let shown = self.space.elements().find(is).cloned();
+        let Some(window) = shown.clone().or_else(|| self.parked.0.borrow().iter().find(is).cloned()) else {
             return;
         };
-        let Some(parent) = window.0.toplevel().and_then(|t| t.parent()) else { return };
-        let Some(parent) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(&parent)).cloned() else {
-            return;
-        };
-        let (Some(pg), Some(g)) = (self.space.element_geometry(&parent), self.space.element_geometry(&window)) else {
-            return;
-        };
+        let Some(parent) = self.parent_window(&window) else { return };
+        let Some(pg) = self.parent_frame(&parent) else { return };
+        let g = smithay::desktop::space::SpaceElement::geometry(&window);
         let over = over_parent(pg, g.size);
         let Point { mut x, mut y, .. } = over;
         // A child bigger than its parent (Quick Look) mustn't hang off the
@@ -1131,13 +1450,72 @@ impl<B: Backend + 'static> AnvilState<B> {
             x = x.min(out.loc.x + out.size.w - g.size.w - MARGIN).max(out.loc.x);
             y = y.min(out.loc.y + out.size.h - g.size.h - MARGIN).max(out.loc.y);
         }
-        let loc = self.space.element_location(&window).unwrap_or_default();
         window.meta().centred.set(Some(Centred::placed(Centre::Parent, smithay::utils::Rectangle::new((x, y).into(), g.size), over.x)));
-        let to = loc + Point::from((x - g.loc.x, y - g.loc.y));
-        if raise {
-            self.space.map_element(window, to, true);
-        } else {
-            self.space.relocate_element(&window, to);
+        let to = Point::from((x, y)) - g.loc;
+        let parent_shows = self.space.element_location(&parent).is_some();
+        let quiet = self.quiet(&window);
+        let takes_it = quiet && self.raise_groups.is_superseded(surface) && !window.meta().minimized.get() && self.focused_window().as_ref() == Some(&parent);
+        match shown {
+            None => window.meta().saved_location.set(to),
+            Some(_) if !parent_shows => self.space.relocate_element(&window, to),
+            Some(_) if raise && (!quiet || takes_it) => {
+                self.space.map_element(window.clone(), to, true);
+                if takes_it {
+                    info!(window = window.id(), "a superseded act's window over the window with the keyboard: it takes it");
+                    self.focus_window(&window);
+                }
+            }
+            Some(_) if raise => {
+                // (`map_element_above` keeps a mapped window where it was.)
+                self.space.relocate_element(&window, to);
+                self.space.raise_element_above(&window, &parent, false);
+                // Not lifted over the window with the keyboard by Focus or
+                // auto-tiling either, till it or its parent is given it.
+                window.meta().kept_back.set(true);
+            }
+            Some(_) => self.space.relocate_element(&window, to),
+        }
+    }
+
+    /// `window` on the workspace and display its parent `parent` is on,
+    /// as its parent went there or came back (or placed while it was
+    /// away): put away with it, or back with it, never raised or given
+    /// the keyboard by this (`move_to_workspace` would give it the
+    /// keyboard). Moved only across workspaces: a parent minimized where
+    /// it is leaves its window showing, as it does. A window minimized
+    /// itself stays minimized, on its parent's workspace. Only `window`:
+    /// its own windows are the caller's (`recentre_children`, one walk
+    /// down the whole chain).
+    pub(crate) fn go_with(&mut self, window: &WindowElement, parent: &WindowElement) {
+        let Some(display) = self.display_of(parent) else { return };
+        let ws = self.workspace_of(parent);
+        let here = self.space.element_location(window).is_some();
+        let there = ws != self.showing(&display);
+        if here && there {
+            let had_focus = self.focused_window().as_ref() == Some(window);
+            // (Put away first: `park` keeps the workspace its display
+            // shows, which it is leaving.)
+            self.park(window);
+            window.meta().workspace.set(Some(ws));
+            *window.meta().parked_on.borrow_mut() = Some(display.name());
+            // With the keyboard and in no act whose raise will take the
+            // display to it: the keyboard to the front window here.
+            if had_focus && !self.in_act(window) {
+                self.focus_topmost_on(&display);
+            }
+        } else if !here && self.parked.0.borrow().contains(window) {
+            // Where its parent is is where it comes back, minimized or
+            // not: never left naming a display its parent has left
+            // (`display_of` reads `parked_on`).
+            window.meta().workspace.set(Some(ws));
+            *window.meta().parked_on.borrow_mut() = Some(display.name());
+            if !there && !window.meta().minimized.get() {
+                // (Back with its parent; over it, without the keyboard.)
+                self.unpark(window);
+                if self.space.element_location(parent).is_some() {
+                    self.space.raise_element_above(window, parent, false);
+                }
+            }
         }
     }
 
@@ -1161,7 +1539,10 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         match (anchor.on, window.0.toplevel().is_some_and(|t| t.parent().is_some())) {
             (Centre::Parent, true) | (Centre::Display, false) if window.meta().in_use.get() => self.keep_top(window, anchor, size),
-            (Centre::Parent, true) => self.place_over_parent_as(surface, false),
+            (Centre::Parent, true) => {
+                self.place_over_parent_as(surface, false);
+                self.recentre_children(surface);
+            }
             (Centre::Display, false) => self.keep_in_middle(window, anchor.frame, g.size),
             // Losing a parent does not turn a dialog into a window that
             // opened in the middle of the display.
@@ -1191,41 +1572,11 @@ impl<B: Backend + 'static> AnvilState<B> {
 }
 
 impl<B: Backend + 'static> AnvilState<B> {
-    /// The displays changed (one found, one gone), or the wait for them
-    /// ended: windows waiting for theirs that are here now (or all, once
-    /// the wait is over) are put back.
-    pub fn displays_changed(&mut self) {
-        self.accents_dismiss();
-        // The last display can leave while a share is still open.
-        self.sight_changed = true;
-        self.sync_lid_layout();
-        self.sync_lid_panel();
-        self.sync_lid_inhibit();
-        // A display sliding under a swipe that is gone, hidden by the lid
-        // or not as it was: its slide ends.
-        self.swipe_displays_changed();
-        self.follow_sensors();
-        self.refresh_touch_outputs();
-        self.discover_brightness();
-        // A display that moved or changed scale still has its panels.
-        // Forget their places only when the display leaves the space.
-        self.layer_areas.retain(|output, _| self.space.output_geometry(output).is_some());
-        // Layer surfaces that came before any display: on the main one.
-        if !self.homeless_layers.is_empty()
-            && let Some(main) = self.main_output()
-        {
-            let layers: Vec<_> = std::mem::take(&mut self.homeless_layers).into_iter().filter(smithay::utils::IsAlive::alive).collect();
-            let mut map = smithay::desktop::layer_map_for_output(&main);
-            for l in &layers {
-                if let Err(e) = map.map_layer(l) {
-                    warn!("can't put a layer surface on the main display: {e}");
-                }
-            }
-            map.arrange();
-            for l in &layers {
-                l.layer_surface().send_configure();
-            }
-        }
+    /// [`Self::displays_changed`]'s windows waiting for their display:
+    /// put back where they were if it is here (or anywhere, once the wait
+    /// is over), each one's own windows over it, and those of a display
+    /// unplugged back on it if it is here again.
+    fn place_waiting_for_display(&mut self) {
         let over = self.display_wait_until.is_none_or(|t| std::time::Instant::now() >= t);
         let waiting = std::mem::take(&mut self.waiting_for_display);
         for window in waiting {
@@ -1261,10 +1612,51 @@ impl<B: Backend + 'static> AnvilState<B> {
         // Windows of a display unplugged, back on it if it's here again.
         self.windows_back_home();
         // A window of an act that waited for its display is placed now:
-        // the act raised if it was the last (raise_group.rs). After the
-        // whole pass, with every window still waiting put back on the list.
+        // the act is raised if it was the last (raise_group.rs), as the
+        // pass this is in ends.
         self.raise_placed();
         self.raise_due();
+    }
+
+    /// The displays changed (one found, one gone), or the wait for them
+    /// ended: windows waiting for theirs that are here now (or all, once
+    /// the wait is over) are put back.
+    pub fn displays_changed(&mut self) {
+        self.accents_dismiss();
+        // The last display can leave while a share is still open.
+        self.sight_changed = true;
+        self.sync_lid_layout();
+        self.sync_lid_panel();
+        self.sync_lid_inhibit();
+        // A display sliding under a swipe that is gone, hidden by the lid
+        // or not as it was: its slide ends.
+        self.swipe_displays_changed();
+        self.follow_sensors();
+        self.refresh_touch_outputs();
+        self.discover_brightness();
+        // A display that moved or changed scale still has its panels.
+        // Forget their places only when the display leaves the space.
+        self.layer_areas.retain(|output, _| self.space.output_geometry(output).is_some());
+        // Layer surfaces that came before any display: on the main one.
+        if !self.homeless_layers.is_empty()
+            && let Some(main) = self.main_output()
+        {
+            let layers: Vec<_> = std::mem::take(&mut self.homeless_layers).into_iter().filter(smithay::utils::IsAlive::alive).collect();
+            let mut map = smithay::desktop::layer_map_for_output(&main);
+            for l in &layers {
+                if let Err(e) = map.map_layer(l) {
+                    warn!("can't put a layer surface on the main display: {e}");
+                }
+            }
+            map.arrange();
+            for l in &layers {
+                l.layer_surface().send_configure();
+            }
+        }
+        // One placement pass (`in_placing_pass`): an act a window waiting
+        // for its display completes is raised once every window still
+        // waiting is back on the list, not halfway through.
+        self.in_placing_pass(|state| state.place_waiting_for_display());
         // Moving windows can also move focus. Give the lock surface on
         // the surviving desktop the keyboard after all the moves.
         if self.lock.locked() {
@@ -1374,6 +1766,75 @@ pub(crate) fn over_parent(parent: smithay::utils::Rectangle<i32, smithay::utils:
     let x = parent.loc.x + (parent.size.w - size.w) / 2;
     let under_tab = parent.loc.y + olo_theme::deco::TAB_HEIGHT + 8;
     Point::from((x, (parent.loc.y + parent.size.h / 4 - size.h / 3).max(under_tab)))
+}
+
+/// Windows by their surfaces, and the windows naming each as their
+/// parent, from one look at each: what a walk through windows and theirs
+/// needs, with no scan of every window at each step.
+// (An ObjectId hashes by its number, serial and client, none of which
+// changes.)
+#[allow(clippy::mutable_key_type)]
+#[derive(Default)]
+pub(crate) struct Kin {
+    by_surface: std::collections::HashMap<smithay::reexports::wayland_server::backend::ObjectId, WindowElement>,
+    children: std::collections::HashMap<smithay::reexports::wayland_server::backend::ObjectId, Vec<WindowElement>>,
+}
+
+impl Kin {
+    /// `windows`, each listed once (`all_windows`): each known by its
+    /// surface, and as a child of the parent it names.
+    pub(crate) fn of(windows: &[WindowElement]) -> Self {
+        use smithay::reexports::wayland_server::Resource;
+        let mut kin = Self::default();
+        for w in windows {
+            kin.know(w);
+            if let Some(p) = w.0.toplevel().and_then(|t| t.parent()) {
+                kin.children.entry(p.id()).or_default().push(w.clone());
+            }
+        }
+        kin
+    }
+
+    /// `w` known by its surface only: a window held for its parent, placed
+    /// in a walk, whose own are found from it (`window`) but which isn't
+    /// among its parent's children, so the walk doesn't place it again.
+    pub(crate) fn know(&mut self, w: &WindowElement) {
+        use smithay::reexports::wayland_server::Resource;
+        if let Some(s) = w.wl_surface() {
+            self.by_surface.insert(s.id(), w.clone());
+        }
+    }
+
+    pub(crate) fn window(&self, surface: &WlSurface) -> Option<&WindowElement> {
+        use smithay::reexports::wayland_server::Resource;
+        self.by_surface.get(&surface.id())
+    }
+
+    /// The windows naming `parent` as their parent, taken: a walk sees
+    /// each once.
+    pub(crate) fn take_children(&mut self, parent: &WlSurface) -> Vec<WindowElement> {
+        use smithay::reexports::wayland_server::Resource;
+        self.children.remove(&parent.id()).unwrap_or_default()
+    }
+
+    /// The windows over `w`, its own and theirs, each once.
+    pub(crate) fn descendants(&self, w: &WindowElement) -> Vec<WindowElement> {
+        use smithay::reexports::wayland_server::Resource;
+        let mut found: Vec<WindowElement> = Vec::new();
+        #[allow(clippy::mutable_key_type)]
+        let mut seen = std::collections::HashSet::new();
+        let mut parents = vec![w.clone()];
+        while let Some(p) = parents.pop() {
+            let Some(surface) = p.wl_surface() else { continue };
+            for c in self.children.get(&surface.id()).into_iter().flatten() {
+                if c.wl_surface().is_some_and(|s| seen.insert(s.id())) {
+                    found.push(c.clone());
+                    parents.push(c.clone());
+                }
+            }
+        }
+        found
+    }
 }
 
 #[cfg(test)]

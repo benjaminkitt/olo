@@ -74,14 +74,16 @@
         The window of `surface` at `place`. The surface may already be an
         xdg_toplevel's, or it may be one the client is about to make
         into one: added before get_xdg_surface, it is a window being
-        made. Unless it is at place 0, such a window opens without the
-        keyboard, directly under the window that has the keyboard, or in
-        front when no window has it.
+        made. Such a window opens without the keyboard, directly under
+        the window that has the keyboard, or in front when no window has
+        it: at place 0 too, which is given the keyboard as the act is
+        raised.
 
-        A window at any place but 0 takes no keyboard from app_server
-        until the act is raised: not when it is put back where it was
-        when it first draws (it stays behind the window that has the
-        keyboard), nor when the window over it goes.
+        A window being made, and an open window at any place but 0,
+        takes no keyboard from app_server until the act is raised: not
+        when it is put back where it was when it first draws (it stays
+        behind the window that has the keyboard), nor when the window
+        over it goes.
 
         A surface added again keeps its last place. A surface that is
         destroyed, or given another role than xdg_toplevel, is left out
@@ -114,9 +116,11 @@
         A superseded group raises nothing, now or later, and its done
         does nothing. Its windows stay where they are: one being made,
         whenever it is added, opens without the keyboard, under the
-        window that has it, and takes none when it first draws. An act
-        with no window to raise (all of them gone, or picture in
-        picture) supersedes nothing.
+        window that has it, and takes none when it first draws, unless it
+        names as its parent the window that has the keyboard and isn't
+        minimized: that one is placed over it and takes the keyboard as
+        it first draws. An act with no window to raise (all of them
+        gone, or picture in picture) supersedes nothing.
 
         The group is spent: its later requests do nothing.
       </description>
