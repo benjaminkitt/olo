@@ -38,14 +38,19 @@
 //! for some of it.
 
 use std::{
-    io::{self, Read, Write},
+    fs::{File, Metadata},
+    io::{self, Read, Seek, Write},
+    os::{
+        fd::AsRawFd as _,
+        unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
+    },
     path::{Component, Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, channel},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use base64::Engine as _;
@@ -763,17 +768,18 @@ impl Files for Disk {}
 /// replacing, a hard link and then the old name removed, which can't
 /// replace anything either.
 fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    match rename_noreplace(from, to) {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => std::fs::hard_link(from, to).and_then(|()| std::fs::remove_file(from)),
+        result => result,
+    }
+}
+
+fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt as _;
     let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| io::Error::other("a name with a NUL in it"));
     let (from_c, to_c) = (c(from)?, c(to)?);
     // SAFETY: two NUL-terminated paths of our own.
-    if unsafe { libc::renameat2(libc::AT_FDCWD, from_c.as_ptr(), libc::AT_FDCWD, to_c.as_ptr(), libc::RENAME_NOREPLACE) } == 0 {
-        return Ok(());
-    }
-    match io::Error::last_os_error() {
-        e if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) => std::fs::hard_link(from, to).and_then(|()| std::fs::remove_file(from)),
-        e => Err(e),
-    }
+    if unsafe { libc::renameat2(libc::AT_FDCWD, from_c.as_ptr(), libc::AT_FDCWD, to_c.as_ptr(), libc::RENAME_NOREPLACE) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
 /// Whether `path` is a regular file of this user's own, with no other
@@ -1343,7 +1349,7 @@ fn open(path: &Path) -> Result<tar::Archive<zstd::Decoder<'static, std::io::BufR
     open_file(std::fs::File::open(path).map_err(|e| e.to_string())?)
 }
 
-fn open_file(file: std::fs::File) -> Result<tar::Archive<zstd::Decoder<'static, std::io::BufReader<std::fs::File>>>, String> {
+fn open_file<R: Read>(file: R) -> Result<tar::Archive<zstd::Decoder<'static, io::BufReader<R>>>, String> {
     let dec = zstd::Decoder::new(file).map_err(|_| olo_kit::words::tr("This isn't an Olo backup.").to_string())?;
     Ok(tar::Archive::new(dec))
 }
@@ -1365,7 +1371,7 @@ fn inspect_found(path: &Path) -> Result<(Manifest, Option<FileId>), String> {
     Ok((manifest_of(open_file(file)?)?, id))
 }
 
-fn manifest_of(mut archive: tar::Archive<zstd::Decoder<'static, std::io::BufReader<std::fs::File>>>) -> Result<Manifest, String> {
+fn manifest_of(mut archive: tar::Archive<impl Read>) -> Result<Manifest, String> {
     let mut entries = archive.entries().map_err(|_| not_backup())?;
     let mut first = entries.next().ok_or_else(not_backup)?.map_err(|_| not_backup())?;
     if first.path().ok().as_deref() != Some(Path::new(MANIFEST)) {
@@ -2106,6 +2112,9 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     // of; a file another program made after it was saved isn't among
     // them; code review, 2026-12-18.)
     let stopped = |failed: String, retry: Retry, pool: Option<PoolLeft>, changed: bool, written: usize, new_here: usize, kept: usize, settings_written: bool| {
+        if let Some(undo) = &undo {
+            undo.enroll_retention();
+        }
         let (pool_back, undo_runs, again) = remedies(roots, here.files, marks, pool.as_ref(), undo.as_ref(), pool_key);
         let undo_files = if undo_runs { kept } else { 0 };
         ImportError::Left(Box::new(Left { failed, source: src.to_owned(), retry, pool, written, new_here, settings_written, undo: before.clone(), undo_pool: changed && pool_back, undo_files, again }))
@@ -2295,8 +2304,10 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
             );
         }
     }
-    // Only now, with the import finished: one refused or stopped part-way
-    // prunes nothing.
+    if let Some(undo) = &undo {
+        undo.enroll_retention();
+    }
+    // Only a completed import prunes older undo archives.
     if let Some(dir) = backups_dir(roots) {
         prune(&dir, keyring, &protected, input_salt.as_deref());
     }
@@ -2814,9 +2825,13 @@ fn sync_folder(dest: &Path) {
     // The rename has published the file. A folder sync failure must not
     // discard its key or start a rollback.
     let dir = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    if let Err(e) = std::fs::File::open(dir).and_then(|f| f.sync_all()) {
+    if let Err(e) = sync_directory(dir) {
         tracing::warn!("backup: saved {}, but its folder couldn't be synced: {e}", dest.display());
     }
+}
+
+fn sync_directory(dir: &Path) -> io::Result<()> {
+    File::options().read(true).custom_flags(libc::O_DIRECTORY).open(dir)?.sync_all()
 }
 
 fn publish(draft: tempfile::NamedTempFile, dest: &Path) -> io::Result<()> {
@@ -2879,13 +2894,26 @@ struct Undo {
     /// The file as Backup wrote it (`held`), read before it was published:
     /// what has its name now may be another program's.
     own: Written,
+    /// The original file and its retention record, held until the outcome
+    /// is known.
+    retention: Option<(File, Retention)>,
+}
+
+impl Undo {
+    fn enroll_retention(&self) {
+        let Some((file, mark)) = &self.retention else { return };
+        let Ok(meta) = file.metadata() else { return };
+        if mark.matches(&meta) && self.path.symlink_metadata().is_ok_and(|published| published.is_file() && revision(&published) == revision(&meta)) {
+            // The archive remains usable if this optional write fails.
+            let _ = mark.write(file);
+        }
+    }
 }
 
 /// The regular file at `path`, opened once without following a link or
 /// waiting on a pipe: something put there since it was looked at can't
 /// hold Backup up.
 fn open_regular(path: &Path) -> io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("not a regular file"));
@@ -2909,9 +2937,11 @@ struct Written {
 /// Another identity or length is what it found, its bytes not read; an
 /// error is a file it couldn't read to tell.
 fn held(path: &Path, like: Option<&Written>) -> io::Result<Written> {
+    held_file(&open_regular(path)?, like)
+}
+
+fn held_file(file: &File, like: Option<&Written>) -> io::Result<Written> {
     use sha2::Digest as _;
-    use std::os::unix::fs::MetadataExt;
-    let file = open_regular(path)?;
     let m = file.metadata()?;
     let id = (m.dev(), m.ino());
     if like.is_some_and(|w| (w.id, w.len) != (id, m.len())) {
@@ -2919,7 +2949,7 @@ fn held(path: &Path, like: Option<&Written>) -> io::Result<Written> {
     }
     let mut hash = sha2::Sha256::new();
     let mut chunk = vec![0; 64 * 1024];
-    let mut bytes = (&file).take(m.len() + 1);
+    let mut bytes = file.take(m.len().saturating_add(1));
     let mut len = 0;
     loop {
         match bytes.read(&mut chunk)? {
@@ -2931,6 +2961,73 @@ fn held(path: &Path, like: Option<&Written>) -> io::Result<Written> {
         }
     }
     Ok(Written { id, len, sha: Some(hash.finalize().into()) })
+}
+
+const RETENTION_ATTR: &std::ffi::CStr = c"user.olo.undo-retention-v1";
+const PRUNE_ATTR_LIMIT: usize = 1024;
+
+fn read_prune_attr<T: serde::de::DeserializeOwned>(file: &File, name: &std::ffi::CStr) -> io::Result<Option<T>> {
+    let mut bytes = [0; PRUNE_ATTR_LIMIT];
+    // SAFETY: the descriptor, attribute name and buffer are valid for this call.
+    let n = unsafe { libc::fgetxattr(file.as_raw_fd(), name.as_ptr(), bytes.as_mut_ptr().cast(), bytes.len()) };
+    if n < 0 {
+        let e = io::Error::last_os_error();
+        return if e.raw_os_error() == Some(libc::ENODATA) { Ok(None) } else { Err(e) };
+    }
+    Ok(Some(serde_json::from_slice(&bytes[..n as usize])?))
+}
+
+fn write_prune_attr(file: &File, name: &std::ffi::CStr, value: &impl Serialize) -> io::Result<()> {
+    let bytes = serde_json::to_vec(value)?;
+    if bytes.len() > PRUNE_ATTR_LIMIT {
+        return Err(io::Error::other("prune attribute is too large"));
+    }
+    // SAFETY: the descriptor, attribute name and serialized bytes are valid for this call.
+    if unsafe { libc::fsetxattr(file.as_raw_fd(), name.as_ptr(), bytes.as_ptr().cast(), bytes.len(), 0) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+fn clear_prune_attr(file: &File, name: &std::ffi::CStr) -> io::Result<()> {
+    // SAFETY: the descriptor and attribute name are valid for this call.
+    if unsafe { libc::fremovexattr(file.as_raw_fd(), name.as_ptr()) } != 0 {
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::ENODATA) {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// Permission to prune this original under the name Backup published.
+/// The birth time distinguishes copies even if an inode number is reused.
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct Retention {
+    name: String,
+    directory: u64,
+    inode: u64,
+    created: SystemTime,
+    modified: SystemTime,
+    len: u64,
+    sha: [u8; 32],
+}
+
+impl Retention {
+    fn matches(&self, m: &Metadata) -> bool {
+        m.ino() == self.inode && m.len() == self.len && m.nlink() == 1 && m.created().ok() == Some(self.created) && m.modified().ok() == Some(self.modified)
+    }
+
+    fn read(file: &File) -> Option<Self> {
+        read_prune_attr(file, RETENTION_ATTR).ok().flatten()
+    }
+
+    fn write(&self, file: &File) -> io::Result<()> {
+        write_prune_attr(file, RETENTION_ATTR, self)
+    }
+}
+
+/// Stop managing a file being returned after a refusal. If its marker
+/// may still be present, avoid the original published name.
+fn stop_retention<'a>(path: &Path, published_name: &'a std::ffi::OsStr) -> Option<&'a std::ffi::OsStr> {
+    open_regular(path).and_then(|file| clear_prune_attr(&file, RETENTION_ATTR)).err().map(|_| published_name)
 }
 
 /// The undo backup of an import that then changed nothing, taken away, so
@@ -2945,7 +3042,6 @@ fn held(path: &Path, like: Option<&Written>) -> io::Result<Written> {
 /// under its name, what is said of it, to follow the refusal: its name,
 /// and where it is now.
 fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> Option<String> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let undo = undo?;
     let (dir, name) = (undo.path.parent()?, undo.path.file_name()?);
     // (Only a reason to leave it: a file that looks like it is checked
@@ -2995,7 +3091,7 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
         }
     };
     if ours {
-        match std::fs::remove_file(&aside) {
+        match here.files.remove(&aside) {
             Ok(()) => {
                 let _ = std::fs::remove_dir(&private);
                 if let Some(salt) = &undo.salt {
@@ -3012,7 +3108,7 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
     // put back.)
     let whose = if ours { "the undo backup" } else { "the file" };
     let named = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    match put_back(here.files, &aside, &undo.path) {
+    match put_back(here.files, &aside, &undo.path, stop_retention(&aside, name)) {
         Ok(at) => {
             let _ = std::fs::remove_dir(&private);
             if at == undo.path {
@@ -3031,10 +3127,13 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
 
 /// `from` moved back to `wanted`, or to the next free numbered name beside
 /// it, never over anything there (`Files::rename_new`).
-fn put_back(files: &dyn Files, from: &Path, wanted: &Path) -> io::Result<PathBuf> {
+fn put_back(files: &dyn Files, from: &Path, wanted: &Path, avoid: Option<&std::ffi::OsStr>) -> io::Result<PathBuf> {
     let stem = wanted.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     for n in 1..=1000 {
         let to = if n == 1 { wanted.to_owned() } else { wanted.with_file_name(format!("{stem} {n}.{EXTENSION}")) };
+        if avoid.is_some() && to.file_name() == avoid {
+            continue;
+        }
         match files.rename_new(from, &to) {
             Ok(()) => {
                 sync_folder(&to);
@@ -3049,24 +3148,41 @@ fn put_back(files: &dyn Files, from: &Path, wanted: &Path) -> io::Result<PathBuf
 
 fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cancel: &AtomicBool, targets: &[&Path], changes: &[Change<'_>]) -> Result<Undo, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    use std::os::unix::fs::PermissionsExt;
     let staging = tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(dir).map_err(|e| e.to_string())?;
     let mut draft = tempfile::NamedTempFile::new_in(staging.path()).map_err(|e| e.to_string())?.into_temp_path();
     let (manifest, pair) = write_backup(roots, &draft, &Seal::Keyring, here, Include::Undo(targets, changes), &|_, _| {}, cancel)?;
     let pool_key = manifest.secrets.iter().any(|w| w == secrets::POOL_KEY.what);
     let captured = manifest.files.iter().map(|f| PathBuf::from(&f.path)).collect();
-    // (Read in the private folder, before anything else can reach it.)
-    let own = held(&draft, None);
-    let publish = || -> io::Result<PathBuf> {
+    let publish = || -> io::Result<_> {
+        // Read the draft while it is still in the private folder.
+        let file = open_regular(&draft)?;
+        let own = held_file(&file, None)?;
         let stamp = here.system.now().strftime("%Y-%m-%d %H.%M.%S").to_string();
         let stem = olo_kit::tr!("Before import {}", stamp);
+        let retention = (|| {
+            let meta = file.metadata().ok()?;
+            Some(Retention {
+                name: String::new(),
+                directory: dir.metadata().ok()?.ino(),
+                inode: meta.ino(),
+                created: meta.created().ok()?,
+                modified: meta.modified().ok()?,
+                len: own.len,
+                sha: own.sha?,
+            })
+        })();
         for n in 1..=u32::MAX {
             let suffix = if n == 1 { String::new() } else { format!(" {n}") };
-            let path = dir.join(format!("{stem}{suffix}.{EXTENSION}"));
+            let name = format!("{stem}{suffix}.{EXTENSION}");
+            let path = dir.join(&name);
             match draft.persist_noclobber(&path) {
                 Ok(()) => {
                     sync_folder(&path);
-                    return Ok(path);
+                    let retention = retention.map(|mut mark| {
+                        mark.name = name;
+                        (file, mark)
+                    });
+                    return Ok((path, own, retention));
                 }
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => draft = e.path,
                 Err(e) => return Err(e.error),
@@ -3074,48 +3190,280 @@ fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cance
         }
         Err(io::ErrorKind::AlreadyExists.into())
     };
-    let published = match own {
-        Ok(own) => publish().map(|path| (path, own)),
-        Err(e) => Err(e),
-    };
-    let (path, own) = published.map_err(|e| {
+    let (path, own, retention) = publish().map_err(|e| {
         if let Some(seal) = &manifest.sealed {
             let _ = here.keyring.delete(&backup_key_attrs(&seal.salt));
         }
         e.to_string()
     })?;
     let salt = manifest.sealed.map(|s| s.salt);
-    Ok(Undo { path, pair, pool_key, captured, salt, own })
+    Ok(Undo { path, pair, pool_key, captured, salt, own, retention })
 }
 
-/// Keep only the newest automatic backups (and the keys of those gone).
+const PRUNE_STAGE: &str = ".olo-prune-";
+const PRUNE_RANDOM: usize = 12;
+const STAGE_ATTR: &std::ffi::CStr = c"user.olo.undo-prune-stage-v1";
+
+/// The original name of the file this directory may hold after a crash.
+#[derive(Serialize, Deserialize)]
+struct StageRecord {
+    directory: u64,
+    inode: u64,
+    created: SystemTime,
+    name: String,
+}
+
+fn is_prune_stage(name: &std::ffi::OsStr) -> bool {
+    name.to_str().and_then(|name| name.strip_prefix(PRUNE_STAGE)).is_some_and(|suffix| suffix.len() == PRUNE_RANDOM && suffix.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+fn prune_stage(dir: &Path, directory: u64, name: &str) -> io::Result<(PathBuf, File)> {
+    // A collision can leave another program's file inside. Remove only empty directories.
+    let path = tempfile::Builder::new().prefix(PRUNE_STAGE).rand_bytes(PRUNE_RANDOM).permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(dir)?.keep();
+    let start = || -> io::Result<File> {
+        let file = open_prune_stage(&path)?;
+        let meta = file.metadata()?;
+        if !is_private_stage(&meta) {
+            return Err(io::Error::other("prune staging directory is not private"));
+        }
+        let record = StageRecord { directory, inode: meta.ino(), created: meta.created()?, name: name.into() };
+        write_prune_attr(&file, STAGE_ATTR, &record)?;
+        file.sync_all()?;
+        sync_directory(dir)?;
+        Ok(file)
+    };
+    match start() {
+        Ok(file) => Ok((path, file)),
+        Err(e) => {
+            let _ = std::fs::remove_dir(path);
+            Err(e)
+        }
+    }
+}
+
+fn open_prune_stage(path: &Path) -> io::Result<File> {
+    File::options().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(path)
+}
+
+fn is_private_stage(meta: &Metadata) -> bool {
+    // SAFETY: geteuid has no arguments or memory effects.
+    meta.mode() & 0o777 == 0o700 && meta.uid() == unsafe { libc::geteuid() }
+}
+
+fn stage_contents(stage: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", stage.as_raw_fd()))
+}
+
+enum StageInspection {
+    ConfirmedUnrelated,
+    OwnedStage(File, StageRecord),
+    Uncertain(io::Error),
+}
+
+fn read_prune_stage(path: &Path, directory: u64) -> StageInspection {
+    let inspect = || {
+        let file = open_prune_stage(path)?;
+        let meta = file.metadata()?;
+        let Some(record): Option<StageRecord> = read_prune_attr(&file, STAGE_ATTR)? else {
+            return Ok(StageInspection::ConfirmedUnrelated);
+        };
+        if Path::new(&record.name).file_name() != Some(record.name.as_ref()) || !is_backup_name(&record.name) {
+            return Err(io::Error::other("invalid file name in prune staging record"));
+        }
+        if record.directory != directory || record.inode != meta.ino() || record.created != meta.created()? {
+            return Ok(StageInspection::ConfirmedUnrelated);
+        }
+        if !is_private_stage(&meta) {
+            return Err(io::Error::other("prune staging directory is not private"));
+        }
+        Ok(StageInspection::OwnedStage(file, record))
+    };
+    inspect().unwrap_or_else(StageInspection::Uncertain)
+}
+
+fn return_staged(from: &Path, wanted: &Path, stage: &Path) -> io::Result<()> {
+    match put_back(&Disk, from, wanted, None) {
+        Ok(at) => {
+            if at != wanted {
+                tracing::warn!("backup: returned {} as {}", wanted.display(), at.display());
+            }
+            Ok(())
+        }
+        Err(e) => {
+            tracing::warn!("backup: couldn't return {}; kept in {}: {e}", wanted.display(), stage.display());
+            Err(e)
+        }
+    }
+}
+
+/// An interrupted prune may have left a file here before verifying it.
+/// Return it without overwriting anything and let the normal scan count it.
+fn recover_prune(dir: &Path, directory: u64) -> io::Result<()> {
+    for stage in std::fs::read_dir(dir)? {
+        let stage = stage?;
+        if !is_prune_stage(&stage.file_name()) || !stage.file_type()?.is_dir() {
+            continue;
+        }
+        let stage = stage.path();
+        let (private, record) = match read_prune_stage(&stage, directory) {
+            StageInspection::ConfirmedUnrelated => continue,
+            StageInspection::OwnedStage(file, record) => (file, record),
+            StageInspection::Uncertain(e) => return Err(e),
+        };
+        let aside = stage_contents(&private).join(&record.name);
+        match aside.symlink_metadata() {
+            Ok(_) => {
+                return_staged(&aside, &dir.join(&record.name), &stage)?;
+                private.sync_all()?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        match std::fs::remove_dir(stage) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                clear_prune_attr(&private, STAGE_ATTR)?;
+                private.sync_all()?;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+struct PruneCandidate {
+    path: PathBuf,
+    id: Identity,
+    marker: Retention,
+}
+
+fn revision(m: &Metadata) -> (u64, u64, i64, i64) {
+    (m.dev(), m.ino(), m.ctime(), m.ctime_nsec())
+}
+
+struct PruneSurvivor {
+    path: PathBuf,
+    verified: Metadata,
+    _file: File,
+}
+
+impl PruneSurvivor {
+    fn still_here(&self) -> bool {
+        self.path.symlink_metadata().is_ok_and(|m| m.is_file() && revision(&m) == revision(&self.verified))
+    }
+}
+
+impl PruneCandidate {
+    fn read(path: PathBuf, directory: u64) -> Option<Self> {
+        #[cfg(test)]
+        tests::before_prune_io(tests::PruneIo::Open, &path);
+        let file = open_regular(&path).ok()?;
+        let m = file.metadata().ok()?;
+        let marker = Retention::read(&file)?;
+        if marker.directory != directory || path.file_name()? != marker.name.as_str() || !marker.matches(&m) {
+            return None;
+        }
+        Some(Self { path, id: (m.dev(), m.ino()), marker })
+    }
+
+    fn verify(&self, mut file: &File) -> Option<(Metadata, Option<String>)> {
+        let before = file.metadata().ok()?;
+        if !self.marker.matches(&before) || (before.dev(), before.ino()) != self.id {
+            return None;
+        }
+        let expected = Written { id: self.id, len: self.marker.len, sha: Some(self.marker.sha) };
+        if held_file(file, Some(&expected)).ok()? != expected {
+            return None;
+        }
+        file.rewind().ok()?;
+        let seal = manifest_of(open_file(file.take(self.marker.len)).ok()?).ok()?.sealed;
+        let salt = seal.filter(|s| s.with == "keyring").map(|s| s.salt);
+        if Retention::read(file).as_ref() != Some(&self.marker) {
+            return None;
+        }
+        let after = file.metadata().ok()?;
+        (revision(&before) == revision(&after) && self.marker.matches(&after)).then_some((after, salt))
+    }
+
+    fn survivor(&self) -> Option<PruneSurvivor> {
+        let file = open_regular(&self.path).ok()?;
+        let (verified, _) = self.verify(&file)?;
+        let survivor = PruneSurvivor { path: self.path.clone(), verified, _file: file };
+        survivor.still_here().then_some(survivor)
+    }
+
+    fn remove(&self, dir: &Path, keep: &[PruneSurvivor]) -> io::Result<Option<String>> {
+        let (stage, private) = prune_stage(dir, self.marker.directory, &self.marker.name)?;
+        let aside = stage_contents(&private).join(&self.marker.name);
+        #[cfg(test)]
+        tests::before_prune_io(tests::PruneIo::Move, &self.path);
+        if let Err(e) = rename_noreplace(&self.path, &aside) {
+            // Nothing was staged by Backup. Leave anything another writer placed here.
+            let _ = clear_prune_attr(&private, STAGE_ATTR);
+            let _ = private.sync_all();
+            let _ = std::fs::remove_dir(stage);
+            return Err(e);
+        }
+        let remove = || {
+            private.sync_all()?;
+            sync_directory(dir)?;
+            if !aside.symlink_metadata()?.is_file() {
+                return Err(io::Error::other("staged path is not a regular file"));
+            }
+            let file = open_regular(&aside)?;
+            let (verified, salt) = self.verify(&file).ok_or_else(|| io::Error::other("staged archive could not be verified"))?;
+            let checked = PruneSurvivor { path: aside.clone(), verified, _file: file };
+            if !keep.iter().all(PruneSurvivor::still_here) || !checked.still_here() {
+                return Err(io::Error::other("an undo archive changed during pruning"));
+            }
+            std::fs::remove_file(&aside)?;
+            Ok(salt)
+        };
+        let result = remove();
+        if result.is_err() {
+            return_staged(&aside, &self.path, &stage)?;
+        }
+        // Only release the salt after syncing the removal.
+        private.sync_all()?;
+        std::fs::remove_dir(stage)?;
+        sync_directory(dir)?;
+        result
+    }
+}
+
+/// Keep the newest verified undo backups and forget the keys of those removed.
 fn prune(dir: &Path, keyring: &dyn Keyring, protected: &[Identity], input_salt: Option<&str>) {
+    let Ok(meta) = dir.metadata() else { return };
+    if let Err(e) = recover_prune(dir, meta.ino()) {
+        tracing::warn!("backup: couldn't recover interrupted pruning in {}: {e}", dir.display());
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut all: Vec<(std::time::SystemTime, PathBuf)> = entries
+    let (active, mut candidates): (Vec<_>, Vec<_>) = entries
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter(|e| is_backup_name(&e.file_name().to_string_lossy()))
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-        .collect();
-    all.sort();
-    // Count active backups toward the five, but never remove one or its key.
+        .filter_map(|e| PruneCandidate::read(e.path(), meta.ino()))
+        .partition(|candidate| protected.contains(&candidate.id));
+    if active.len() + candidates.len() <= KEEP {
+        return;
+    }
+    candidates.sort_unstable_by(|a, b| (a.marker.modified, &a.path).cmp(&(b.marker.modified, &b.path)));
+    // Verify enough archives to keep before attempting any deletion.
+    let mut keep: Vec<_> = active.iter().filter_map(PruneCandidate::survivor).collect();
+    while keep.len() < KEEP {
+        let Some(candidate) = candidates.pop() else { return };
+        keep.extend(candidate.survivor());
+    }
     let mut removed = std::collections::HashSet::new();
-    let mut extra = all.len().saturating_sub(KEEP);
-    for (_, p) in all {
-        if extra == 0 {
+    for candidate in candidates {
+        if !keep.iter().all(PruneSurvivor::still_here) {
             break;
         }
-        let Ok(id) = Disk.identity(&p) else { continue };
-        if protected.contains(&id) {
-            continue;
-        }
-        let seal = inspect(&p).ok().and_then(|m| m.sealed);
-        if std::fs::remove_file(&p).is_ok() {
-            extra -= 1;
-            if let Some(s) = seal
-                && s.with == "keyring"
-            {
-                removed.insert(s.salt);
+        match candidate.remove(dir, &keep) {
+            Ok(salt) => removed.extend(salt),
+            Err(e) => {
+                tracing::warn!("backup: couldn't prune {}: {e}", candidate.path.display());
             }
         }
     }
@@ -3123,9 +3471,9 @@ fn prune(dir: &Path, keyring: &dyn Keyring, protected: &[Identity], input_salt: 
 }
 
 /// The keys of `salts` deleted, but for any a file left in `dir` names, or
-/// the backup being imported (`input_salt`): a copy of a backup shares its
-/// key. Every regular file there is inspected, whatever its name, each
-/// opened once (`open_regular`), and one that can't be keeps every key.
+/// the backup being imported (`input_salt`). Copies share their archive's
+/// key. Keep every key if a regular file cannot be inspected or a stage
+/// may hold an archive.
 fn forget_keys(dir: &Path, keyring: &dyn Keyring, mut salts: std::collections::HashSet<String>, input_salt: Option<&str>) {
     if let Some(salt) = input_salt {
         salts.remove(salt);
@@ -3133,10 +3481,14 @@ fn forget_keys(dir: &Path, keyring: &dyn Keyring, mut salts: std::collections::H
     if salts.is_empty() {
         return;
     }
+    let Ok(meta) = dir.metadata() else { return };
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries {
         let Ok(entry) = entry else { return };
         let Ok(kind) = entry.file_type() else { return };
+        if kind.is_dir() && is_prune_stage(&entry.file_name()) && !matches!(read_prune_stage(&entry.path(), meta.ino()), StageInspection::ConfirmedUnrelated) {
+            return;
+        }
         if !kind.is_file() {
             continue;
         }
@@ -3968,9 +4320,501 @@ mod test_dir;
 mod tests {
     use super::*;
     use std::{
+        cell::RefCell,
         collections::HashMap,
         sync::{Mutex, atomic::AtomicUsize},
     };
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) enum PruneIo {
+        Open,
+        Move,
+    }
+
+    type PruneHook = Box<dyn FnMut(PruneIo, &Path)>;
+
+    thread_local! {
+        static PRUNE_HOOK: RefCell<Option<PruneHook>> = RefCell::default();
+    }
+
+    pub(super) fn before_prune_io(step: PruneIo, path: &Path) {
+        PRUNE_HOOK.with_borrow_mut(|hook| {
+            if let Some(hook) = hook {
+                hook(step, path);
+            }
+        });
+    }
+
+    struct Pruning {
+        base: tempfile::TempDir,
+        roots: Vec<(&'static str, PathBuf)>,
+        keys: Memory,
+        dir: PathBuf,
+        incoming: PathBuf,
+        cancel: AtomicBool,
+    }
+
+    impl Pruning {
+        fn with_retention() -> Option<Self> {
+            let setup = Self::new();
+            retention_supported(&setup.dir).then_some(setup)
+        }
+
+        fn new() -> Self {
+            let (base, roots) = dirs("prune");
+            let (_source, source) = dirs("prune-source");
+            let keys = Memory::default();
+            let cancel = AtomicBool::new(false);
+            let incoming = base.path().join("incoming.olo-backup");
+            let dir = backups_dir(&roots).unwrap();
+            std::fs::create_dir_all(&dir).unwrap();
+            write_atomic(&source[0].1.join("clock.json"), b"incoming", 0o600).unwrap();
+            write_atomic(&roots[0].1.join("clock.json"), b"before", 0o600).unwrap();
+            export(&source, &incoming, &Seal::Open, &on(&keys, &here("/home/local", "local")), &|_, _| {}, &cancel).unwrap();
+            Self { base, roots, keys, dir, incoming, cancel }
+        }
+
+        fn here(&self) -> Here<'_> {
+            on(&self.keys, &here("/home/local", "local"))
+        }
+
+        fn seed(&self, count: usize) -> Vec<PathBuf> {
+            (0..count)
+                .map(|i| {
+                    let path = save_undo(&self.roots, &self.dir, &self.here(), &self.cancel);
+                    set_undo_modified(&path, SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64 + 60));
+                    path
+                })
+                .collect()
+        }
+
+        fn import(&self) -> PathBuf {
+            import(&self.roots, &self.incoming, None, &self.here(), &|_, _| {}, &self.cancel).unwrap().before.unwrap()
+        }
+
+        fn assert_pruned(&self, old: &[PathBuf], current: &Path) {
+            assert!(!old[0].exists(), "the oldest automatic backup survived");
+            for kept in old[1..].iter().map(PathBuf::as_path).chain(std::iter::once(current)) {
+                assert!(kept.is_file(), "automatic backup missing: {}", kept.display());
+            }
+        }
+    }
+
+    fn save_undo(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cancel: &AtomicBool) -> PathBuf {
+        let undo = save_before(roots, dir, here, cancel, &[], &[]).unwrap();
+        undo.enroll_retention();
+        undo.path
+    }
+
+    fn oldest(path: &Path) {
+        std::fs::File::open(path).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+    }
+
+    fn retention_supported(dir: &Path) -> bool {
+        let probe = tempfile::NamedTempFile::new_in(dir).unwrap();
+        let created = probe.as_file().metadata().unwrap().created();
+        let xattr = write_prune_attr(probe.as_file(), RETENTION_ATTR, &true);
+        if created.is_err() || xattr.is_err() {
+            println!("undo retention unavailable in this folder: creation time {created:?}, user attribute {xattr:?}");
+            return false;
+        }
+        true
+    }
+
+    fn set_undo_modified(path: &Path, time: SystemTime) {
+        let file = File::open(path).unwrap();
+        let mut marker = Retention::read(&file).unwrap();
+        file.set_modified(time).unwrap();
+        marker.modified = file.metadata().unwrap().modified().unwrap();
+        marker.write(&file).unwrap();
+    }
+
+    #[test]
+    fn prune_keeps_a_manual_export_at_an_undo_name() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let manual = setup.dir.join("Before import 2000-01-01 00.00.00.olo-backup");
+        export(&setup.roots, &manual, &Seal::Open, &setup.here(), &|_, _| {}, &setup.cancel).unwrap();
+        oldest(&manual);
+        let bytes = std::fs::read(&manual).unwrap();
+        let previous = setup.seed(KEEP);
+        let current = setup.import();
+        assert_eq!(std::fs::read(&manual).expect("manual export was pruned"), bytes);
+        setup.assert_pruned(&previous, &current);
+    }
+
+    #[test]
+    fn prune_keeps_importable_undos_when_retention_is_unavailable() {
+        let setup = Pruning::new();
+        let supported = retention_supported(&setup.dir);
+        let previous: Vec<_> = (0..=KEEP)
+            .map(|_| {
+                let path = save_undo(&setup.roots, &setup.dir, &setup.here(), &setup.cancel);
+                let file = File::open(&path).unwrap();
+                if supported {
+                    Retention::read(&file).expect("automatic undo missing its retention attribute");
+                    clear_prune_attr(&file, RETENTION_ATTR).unwrap();
+                }
+                assert!(Retention::read(&file).is_none());
+                file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(60)).unwrap();
+                path
+            })
+            .collect();
+        assert!(setup.import().is_file());
+        assert!(previous.iter().all(|path| path.is_file()));
+        import(&setup.roots, &previous[0], None, &setup.here(), &|_, _| {}, &setup.cancel).unwrap();
+        assert_eq!(std::fs::read(setup.roots[0].1.join("clock.json")).unwrap(), b"before");
+    }
+
+    #[test]
+    fn prune_keeps_copied_and_moved_undo_backups() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let original = setup.seed(1).pop().unwrap();
+        let name = original.file_name().unwrap().to_str().unwrap();
+        let copy = setup.dir.join(format!("Copy of {name}"));
+        let moved = setup.dir.join(format!("Moved {name}"));
+        let bytes = std::fs::read(&original).unwrap();
+        let original_file = File::open(&original).unwrap();
+        let marker = Retention::read(&original_file).unwrap();
+        std::fs::copy(&original, &copy).unwrap();
+        marker.write(&File::open(&copy).unwrap()).unwrap();
+        std::fs::rename(&original, &moved).unwrap();
+        oldest(&copy);
+        // Also copy back to the exact original name with the same attributes.
+        std::fs::copy(&moved, &original).unwrap();
+        let same_name = File::open(&original).unwrap();
+        same_name.set_modified(marker.modified).unwrap();
+        marker.write(&same_name).unwrap();
+        let previous = setup.seed(KEEP);
+        let current = setup.import();
+        assert_eq!(std::fs::read(&copy).expect("copied undo backup was pruned"), bytes);
+        assert_eq!(std::fs::read(&moved).expect("moved undo backup was pruned"), bytes);
+        assert_eq!(std::fs::read(&original).expect("copy at the original name was pruned"), bytes);
+        setup.assert_pruned(&previous, &current);
+    }
+
+    #[test]
+    fn prune_keeps_a_file_returned_under_a_numbered_name() {
+        crate::test_language::in_language("en", || {
+            for (name_taken, unreadable) in [(false, false), (true, false), (false, true)] {
+                let Some(setup) = Pruning::with_retention() else { return };
+                if unreadable {
+                    let probe = tempfile::NamedTempFile::new_in(setup.base.path()).unwrap();
+                    probe.as_file().set_permissions(std::fs::Permissions::from_mode(0o000)).unwrap();
+                    match File::open(probe.path()) {
+                        Ok(_) => {
+                            println!("mode 000 still allows this user to read the undo");
+                            continue;
+                        }
+                        Err(e) => assert_eq!(e.kind(), io::ErrorKind::PermissionDenied),
+                    }
+                }
+                let public = setup.dir.join("Before import 2026-12-17 14.30.12.olo-backup");
+                let numbered = public.with_file_name("Before import 2026-12-17 14.30.12 2.olo-backup");
+                let saved = Mutex::new(None);
+                let files = Faulty::new(vec![("clock.json", Fault::Write), ("Before import 2026-12-17 14.30.12.olo-backup", Fault::Remove)]).meanwhile(|path, _| {
+                    if path.is_some_and(|p| p.ends_with("clock.json")) {
+                        *saved.lock().unwrap() = Some((std::fs::read(&public).unwrap(), public.metadata().unwrap().modified().unwrap()));
+                        if unreadable {
+                            std::fs::set_permissions(&public, std::fs::Permissions::from_mode(0o000)).unwrap();
+                        }
+                    } else if name_taken && path == Some(public.as_path()) {
+                        std::fs::write(&public, b"new occupant").unwrap();
+                    }
+                });
+                let mut here = setup.here();
+                here.files = &files;
+                let reason = refused(import(&setup.roots, &setup.incoming, None, &here, &|_, _| {}, &setup.cancel), "refusal");
+                let (bytes, modified) = saved.lock().unwrap().take().unwrap();
+                let kept = if unreadable {
+                    let kept = if public.exists() { &public } else { &numbered };
+                    std::fs::set_permissions(kept, std::fs::Permissions::from_mode(0o600)).unwrap();
+                    kept
+                } else if name_taken {
+                    assert_eq!(std::fs::read(&public).unwrap(), b"new occupant");
+                    &numbered
+                } else {
+                    &public
+                };
+                let previous = setup.seed(KEEP);
+                let current = setup.import();
+                assert_eq!(std::fs::read(kept).expect("refusal-kept file was pruned"), bytes);
+                assert_eq!(kept.metadata().unwrap().modified().unwrap(), modified);
+                setup.assert_pruned(&previous, &current);
+                if unreadable {
+                    assert_eq!(kept, &numbered);
+                    assert!(reason.contains(numbered.file_name().unwrap().to_str().unwrap()), "{reason}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn prune_does_not_count_a_refused_undo_left_in_a_read_only_folder() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let previous = setup.seed(KEEP - 1);
+        let permissions = |mode| std::fs::set_permissions(&setup.dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        permissions(0o500);
+        let probe = tempfile::tempdir_in(&setup.dir);
+        permissions(0o700);
+        match probe {
+            Ok(_) => {
+                println!("mode 500 still allows this user to create a staging directory");
+                return;
+            }
+            Err(e) => assert_eq!(e.kind(), io::ErrorKind::PermissionDenied),
+        }
+        let files = Faulty::new(vec![("clock.json", Fault::Write)]).meanwhile(|path, _| {
+            if path.is_some_and(|p| p.ends_with("clock.json")) {
+                permissions(0o500);
+            }
+        });
+        let mut here = setup.here();
+        here.files = &files;
+        let result = import(&setup.roots, &setup.incoming, None, &here, &|_, _| {}, &setup.cancel);
+        permissions(0o700);
+        refused(result, "refusal with a read-only backups folder");
+        assert_eq!(std::fs::read_dir(&setup.dir).unwrap().count(), KEEP, "the refused undo should still be on disk");
+        assert!(setup.import().is_file());
+        let (_verify, roots) = dirs("read-only-backup-restore");
+        for saved in previous {
+            import(&roots, &saved, None, &setup.here(), &|_, _| {}, &setup.cancel).expect("an older undo stopped being usable after a refused import");
+            assert_eq!(std::fs::read(roots[0].1.join("clock.json")).unwrap(), b"before");
+        }
+    }
+
+    #[test]
+    fn prune_keeps_the_key_for_an_archive_taken_out_of_the_folder() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let clock = setup.roots[0].1.join("clock.json");
+        let contents: Vec<_> = (0u32..2048).flat_map(u32::to_le_bytes).collect();
+        write_atomic(&clock, &contents, 0o600).unwrap();
+        let previous = setup.seed(KEEP);
+        write_atomic(&clock, b"external backup", 0o600).unwrap();
+        let external = setup.base.path().join("external.olo-backup");
+        let other = setup.dir.join("other.olo-backup");
+        export(&setup.roots, &other, &Seal::Keyring, &setup.here(), &|_, _| {}, &setup.cancel).unwrap();
+        let oldest = &previous[0];
+        let old_salt = inspect(oldest).unwrap().sealed.unwrap().salt;
+        let original = std::fs::read(oldest).unwrap();
+        let modified = oldest.metadata().unwrap().modified().unwrap();
+        let mut bytes = std::fs::read(&other).unwrap();
+        assert!(bytes.len() < original.len());
+        bytes.resize(original.len(), 0);
+        std::fs::write(oldest, &bytes).unwrap();
+        File::open(oldest).unwrap().set_modified(modified).unwrap();
+        assert_eq!(inspect(oldest).unwrap().sealed, inspect(&other).unwrap().sealed);
+        PRUNE_HOOK.with_borrow_mut(|hook| {
+            let (oldest, external) = (oldest.clone(), external.clone());
+            *hook = Some(Box::new(move |step, candidate| {
+                if step == PruneIo::Move && candidate == oldest {
+                    std::fs::write(&oldest, &original).unwrap();
+                    File::open(&oldest).unwrap().set_modified(modified).unwrap();
+                    std::fs::rename(&other, &external).unwrap();
+                }
+            }));
+        });
+        let current = setup.import();
+        PRUNE_HOOK.with_borrow_mut(|hook| {
+            *hook = None;
+        });
+        setup.assert_pruned(&previous, &current);
+        import(&setup.roots, &external, None, &setup.here(), &|_, _| {}, &setup.cancel).expect("the external archive lost its key");
+        assert_eq!(std::fs::read(clock).unwrap(), b"external backup");
+        assert!(setup.keys.lookup(&backup_key_attrs(&old_salt)).unwrap().is_none());
+    }
+
+    #[test]
+    fn prune_keeps_five_good_undos_beside_an_archive_with_a_mismatched_checksum() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let previous = setup.seed(KEEP);
+        let file = File::open(previous.last().unwrap()).unwrap();
+        let mut marker = Retention::read(&file).unwrap();
+        marker.sha[0] ^= 1;
+        marker.write(&file).unwrap();
+        let oldest_salt = inspect(&previous[0]).unwrap().sealed.unwrap().salt;
+        let current = setup.import();
+        assert!(current.is_file());
+        for undo in previous {
+            assert!(undo.is_file(), "backup missing: {}", undo.display());
+        }
+        assert!(setup.keys.lookup(&backup_key_attrs(&oldest_salt)).unwrap().is_some());
+    }
+
+    #[test]
+    fn prune_keeps_an_undo_whose_retention_attribute_was_removed() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let previous = setup.seed(KEEP);
+        let path = previous[0].clone();
+        let bytes = std::fs::read(&path).unwrap();
+        PRUNE_HOOK.with_borrow_mut(|hook| {
+            let path = path.clone();
+            *hook = Some(Box::new(move |step, candidate| {
+                if step == PruneIo::Move && candidate == path {
+                    assert!(stop_retention(&path, path.file_name().unwrap()).is_none());
+                    assert!(Retention::read(&File::open(&path).unwrap()).is_none());
+                }
+            }));
+        });
+        let current = setup.import();
+        assert_eq!(std::fs::read(&path).expect("undo without a retention attribute was pruned"), bytes);
+        assert!(previous[1..].iter().all(|p| p.is_file()));
+        assert!(current.is_file());
+    }
+
+    #[test]
+    fn prune_keeps_both_files_when_the_staging_name_is_taken() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let previous = setup.seed(KEEP);
+        let path = previous[0].clone();
+        let bytes = std::fs::read(&path).unwrap();
+        let displaced = Arc::new(Mutex::new(None));
+        PRUNE_HOOK.with_borrow_mut(|hook| {
+            let (path, dir, displaced) = (path.clone(), setup.dir.clone(), displaced.clone());
+            *hook = Some(Box::new(move |step, candidate| {
+                if step == PruneIo::Move && candidate == path {
+                    let stage = std::fs::read_dir(&dir).unwrap().map(Result::unwrap).find(|e| is_prune_stage(&e.file_name())).unwrap();
+                    let taken = stage.path().join(path.file_name().unwrap());
+                    std::fs::write(&taken, b"already in staging").unwrap();
+                    *displaced.lock().unwrap() = Some(taken);
+                }
+            }));
+        });
+        let current = setup.import();
+        let displaced = displaced.lock().unwrap().take().unwrap();
+        assert_eq!(std::fs::read(&displaced).expect("file already in staging was overwritten"), b"already in staging");
+        assert_eq!(std::fs::read(&path).expect("original backup was pruned"), bytes);
+        assert!(previous[1..].iter().all(|p| p.is_file()));
+        assert!(current.is_file());
+    }
+
+    #[test]
+    fn prune_keeps_junk_and_gives_its_slots_to_undo_backups() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let small = setup.dir.join("Before import 2000-01-01 00.00.00.olo-backup");
+        let large = setup.dir.join("Before import 2000-01-01 00.00.01.olo-backup");
+        std::fs::write(&small, b"rubb.").unwrap();
+        std::fs::File::create(&large).unwrap().set_len(64 << 20).unwrap();
+        oldest(&large);
+        let previous = setup.seed(KEEP);
+        let current = setup.import();
+        assert_eq!(std::fs::read(&small).expect("small junk file was pruned"), b"rubb.");
+        assert_eq!(std::fs::metadata(&large).expect("large junk file was pruned").len(), 64 << 20);
+        setup.assert_pruned(&previous, &current);
+    }
+
+    #[test]
+    fn prune_keeps_a_replacement_at_the_oldest_undo_name() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let previous = setup.seed(KEEP + 1);
+        let path = previous[0].clone();
+        let replaced = setup.base.path().join("previous");
+        let manual = setup.base.path().join("manual.olo-backup");
+        std::fs::copy(&setup.incoming, &manual).unwrap();
+        let bytes = std::fs::read(&manual).unwrap();
+        PRUNE_HOOK.with_borrow_mut(|hook| {
+            let path = path.clone();
+            *hook = Some(Box::new(move |step, candidate| {
+                if step == PruneIo::Move && candidate == path {
+                    std::fs::rename(&path, &replaced).unwrap();
+                    std::fs::rename(&manual, &path).unwrap();
+                }
+            }));
+        });
+        let current = setup.import();
+        assert_eq!(std::fs::read(&path).expect("replacement file was pruned"), bytes);
+        setup.assert_pruned(&previous[1..], &current);
+    }
+
+    #[test]
+    fn prune_skips_a_fifo_that_takes_an_undo_name() {
+        use std::os::unix::{ffi::OsStrExt as _, fs::FileTypeExt as _};
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Some(setup) = Pruning::with_retention() else {
+                done.send(()).unwrap();
+                return;
+            };
+            let previous = setup.seed(KEEP + 1);
+            let path = previous[0].clone();
+            let replaced = setup.base.path().join("previous");
+            PRUNE_HOOK.with_borrow_mut(|hook| {
+                let path = path.clone();
+                *hook = Some(Box::new(move |step, candidate| {
+                    if step == PruneIo::Open && candidate == path {
+                        std::fs::rename(&path, &replaced).unwrap();
+                        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+                        // SAFETY: the name is NUL-terminated and belongs to this test.
+                        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+                    }
+                }));
+            });
+            let current = setup.import();
+            assert!(path.symlink_metadata().unwrap().file_type().is_fifo());
+            setup.assert_pruned(&previous[1..], &current);
+            setup.import();
+            done.send(()).unwrap();
+        });
+        result.recv_timeout(Duration::from_secs(10)).expect("import did not finish after a FIFO took the undo name");
+    }
+
+    #[test]
+    fn prune_returns_a_file_stranded_in_staging_without_replacing_its_name() {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let Some(setup) = Pruning::with_retention() else { return };
+        let previous = setup.seed(KEEP);
+        let removed_salt = inspect(&previous[0]).unwrap().sealed.unwrap().salt;
+        let unrelated = setup.dir.join(".olo-prune-abcdefghijkl");
+        std::fs::DirBuilder::new().mode(0o700).create(&unrelated).unwrap();
+        let personal = unrelated.join("personal.olo-backup");
+        std::fs::write(&personal, b"personal archive").unwrap();
+        let name = previous[KEEP - 1].file_name().unwrap();
+        let (stage, _private) = prune_stage(&setup.dir, setup.dir.metadata().unwrap().ino(), name.to_str().unwrap()).unwrap();
+        let stranded = stage.join(name);
+        std::fs::copy(&setup.incoming, &stranded).unwrap();
+        let bytes = std::fs::read(&stranded).unwrap();
+        let original = setup.dir.join(name);
+        let original_bytes = std::fs::read(&original).unwrap();
+        let returned = original.with_file_name(format!("{} 2.olo-backup", original.file_stem().unwrap().to_str().unwrap()));
+        let current = setup.import();
+        assert_eq!(std::fs::read(returned).unwrap(), bytes);
+        assert_eq!(std::fs::read(original).unwrap(), original_bytes);
+        assert_eq!(std::fs::read(&personal).expect("unrelated staging lookalike was moved"), b"personal archive");
+        assert!(!stage.exists());
+        setup.assert_pruned(&previous, &current);
+        assert!(setup.keys.lookup(&backup_key_attrs(&removed_salt)).unwrap().is_none());
+    }
+
+    #[test]
+    fn prune_keeps_an_undo_recoverable_while_its_stage_is_read_only() {
+        let Some(setup) = Pruning::with_retention() else { return };
+        let previous = setup.seed(KEEP);
+        let original = &previous[0];
+        let name = original.file_name().unwrap().to_str().unwrap();
+        let (stage, _private) = prune_stage(&setup.dir, setup.dir.metadata().unwrap().ino(), name).unwrap();
+        let stranded = stage.join(name);
+        std::fs::copy(original, &stranded).unwrap();
+        let stranded_id = stranded.metadata().unwrap().ino();
+        std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let before_refusal = setup.keys.items.lock().unwrap().len();
+        let files = Faulty::new(vec![("clock.json", Fault::Write)]);
+        let mut here = setup.here();
+        here.files = &files;
+        refused(import(&setup.roots, &setup.incoming, None, &here, &|_, _| {}, &setup.cancel), "refusal beside an unsafe stage");
+        let after_refusal = setup.keys.items.lock().unwrap().len();
+        let current = setup.import();
+        let kept_original = original.is_file();
+        assert!(stranded.is_file());
+        std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let next = setup.import();
+        let mut paths = std::fs::read_dir(&setup.dir).unwrap().map(|entry| entry.unwrap().path());
+        let returned = paths.find(|path| path.metadata().unwrap().ino() == stranded_id).expect("the stranded undo was not returned");
+        assert!(!stage.exists());
+        assert!(current.is_file() && next.is_file());
+        import(&setup.roots, &returned, None, &setup.here(), &|_, _| {}, &setup.cancel).expect("the recovered undo lost its key");
+        assert_eq!(std::fs::read(setup.roots[0].1.join("clock.json")).unwrap(), b"before");
+        assert!(kept_original, "pruning continued while staging was unsafe");
+        assert_eq!(after_refusal, before_refusal + 1, "refusal dropped a key while staging was unsafe");
+    }
 
     /// The check box for all of a list's parts: checked with all of them
     /// in, a dash with some, empty with none (or none to choose).
@@ -4624,21 +5468,25 @@ mod tests {
         export(&from, &incoming, &words("pw"), &there, &|_, _| {}, &no).unwrap();
         let dir = backups_dir(&roots).unwrap();
         std::fs::create_dir_all(&dir).unwrap();
+        let supports_retention = retention_supported(&dir);
         let future = std::time::SystemTime::now() + Duration::from_secs(86400);
-        for i in 0..KEEP {
-            let separator = ["。", "।", "."][i.min(2)];
-            let previous = dir.join(format!("old-{i}{separator}{EXTENSION}"));
-            export(&roots, &previous, &Seal::Keyring, &here, &|_, _| {}, &no).unwrap();
-            std::fs::File::open(&previous).unwrap().set_modified(future).unwrap();
+        let mut previous = Vec::new();
+        for _ in 0..KEEP {
+            let path = save_undo(&roots, &dir, &here, &no);
+            if supports_retention {
+                set_undo_modified(&path, future);
+            }
+            previous.push(path);
         }
-        let oldest = dir.join(format!("old-0。{EXTENSION}"));
-        let seal = inspect(&oldest).unwrap().sealed.unwrap();
+        previous.sort();
+        let oldest = &previous[0];
+        let seal = inspect(oldest).unwrap().sealed.unwrap();
         let undo = import(&roots, &incoming, Some("pw"), &here, &|_, _| {}, &no).unwrap().before.unwrap();
         assert_eq!(local.get(secrets::PASSWORDS_KEY).unwrap(), b"new key");
         assert_eq!(std::fs::read(&vault).unwrap(), b"new vault");
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), KEEP);
-        assert!(!oldest.exists());
-        assert!(local.lookup(&backup_key_attrs(&seal.salt)).unwrap().is_none());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), if supports_retention { KEEP } else { KEEP + 1 });
+        assert_eq!(oldest.exists(), !supports_retention);
+        assert_eq!(local.lookup(&backup_key_attrs(&seal.salt)).unwrap().is_some(), !supports_retention);
         import(&roots, &undo, None, &here, &|_, _| {}, &no).unwrap();
         assert_eq!(local.get(secrets::PASSWORDS_KEY).unwrap(), b"old key");
         assert_eq!(std::fs::read(&vault).unwrap(), b"old vault");
@@ -4958,25 +5806,30 @@ mod tests {
 
     fn retry(external: bool) {
         use std::os::unix::fs::PermissionsExt;
-        let (_base, roots) = dirs("retry");
+        let (base, roots) = dirs("retry");
         let keys = Memory::default();
         let me = on(&keys, &here("/home/local", "local"));
         let no = AtomicBool::new(false);
         let dir = backups_dir(&roots).unwrap();
         let file = roots[1].1.join("local/terminal.json");
         write_atomic(&file, b"earlier", 0o600).unwrap();
-        let input = save_before(&roots, &dir, &me, &no, &[], &[]).unwrap().path;
-        std::fs::File::open(&input).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        let original = save_undo(&roots, &dir, &me, &no);
+        let supports_retention = retention_supported(&dir);
+        if supports_retention {
+            set_undo_modified(&original, SystemTime::UNIX_EPOCH + Duration::from_secs(1));
+        } else {
+            oldest(&original);
+        }
         write_atomic(&file, b"current", 0o600).unwrap();
         for _ in 1..KEEP {
-            save_before(&roots, &dir, &me, &no, &[], &[]).unwrap();
+            save_undo(&roots, &dir, &me, &no);
         }
         let input = if external {
-            let path = _base.path().join("copy");
-            std::fs::copy(input, &path).unwrap();
+            let path = base.path().join("copy");
+            std::fs::copy(&original, &path).unwrap();
             path
         } else {
-            input
+            original.clone()
         };
         let parent = file.parent().unwrap();
         std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o500)).unwrap();
@@ -4989,6 +5842,12 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(std::fs::read(&file).unwrap(), b"current");
         import(&roots, &input, None, &me, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"earlier");
+        if supports_retention {
+            assert_eq!(original.is_file(), !external, "retention should protect only the local input");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), KEEP);
+        }
+        import(&roots, &input, None, &me, &|_, _| {}, &no).expect("the retry lost access to its input");
         assert_eq!(std::fs::read(&file).unwrap(), b"earlier");
     }
 
@@ -5052,18 +5911,21 @@ mod tests {
         }
         // Nor does a refused import prune: five older automatic backups
         // beside the undo backup are all still there after another retry.
-        let mut kept: Vec<PathBuf> = (1..=KEEP).map(|n| dir.join(format!("Before import 2026-01-0{n} 00.00.00.olo-backup"))).collect();
-        for (n, path) in kept.iter().enumerate() {
-            std::fs::copy(&undo, path).unwrap();
-            let older = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(n as u64 + 1);
-            std::fs::File::options().write(true).open(path).unwrap().set_modified(older).unwrap();
+        let supports_retention = retention_supported(&dir);
+        let mut kept = Vec::new();
+        for n in 1..=KEEP {
+            let path = save_undo(&roots, &dir, &me, &no);
+            if supports_retention {
+                set_undo_modified(&path, SystemTime::UNIX_EPOCH + Duration::from_secs(n as u64));
+            }
+            kept.push(path);
         }
         refused(import(&roots, &backup, None, &me, &|_, _| {}, &no), "retry beside older backups");
         kept.push(undo.clone());
         kept.sort();
         let mut now = backups();
         now.sort();
-        assert_eq!((now, backup_keys()), (kept.clone(), 1));
+        assert_eq!((now, backup_keys()), (kept.clone(), KEEP + 1));
         // (The clock's file saved again since: this retry changes it.)
         write_atomic(&clock, b"changed", 0o600).unwrap();
         let again = left(import(&roots, &backup, None, &me, &|_, _| {}, &no), "stopped again");
@@ -5071,10 +5933,12 @@ mod tests {
         kept.sort();
         let mut now = backups();
         now.sort();
-        assert_eq!((now, backup_keys()), (kept, 2));
+        assert_eq!((now, backup_keys()), (kept, KEEP + 2));
 
         import(&roots, &undo, None, &me, &|_, _| {}, &no).unwrap();
         assert_eq!((read(&clock), read(&moded), mode(&moded), read(&session)), ("here".into(), "same".into(), 0o644, "here".into()));
+        let remaining = if supports_retention { KEEP } else { KEEP + 3 };
+        assert_eq!((backups().len(), backup_keys()), (remaining, remaining));
     }
 
     /// Which names in a folder were opened or moved away since the watch
@@ -5299,7 +6163,7 @@ mod tests {
     }
 
     #[test]
-    fn undo_pruning_a_copy_keeps_the_key_of_the_other_backup() {
+    fn undo_pruning_keeps_a_key_used_by_a_copy() {
         let (_base, roots) = dirs("copied");
         let dir = backups_dir(&roots).unwrap();
         let keys = Memory::default();
@@ -5307,18 +6171,19 @@ mod tests {
         let no = AtomicBool::new(false);
         let target = roots[1].1.join("terminal.json");
         write_atomic(&target, b"before", 0o600).unwrap();
-        let undo = save_before(&roots, &dir, &here, &no, &[], &[]).unwrap().path;
-        let copy = dir.join("copy.olo-backup");
+        let undo = save_undo(&roots, &dir, &here, &no);
+        if !retention_supported(&dir) {
+            return;
+        }
         let retained = dir.join("saved copy");
-        std::fs::rename(&undo, &retained).unwrap();
-        std::fs::copy(&retained, &copy).unwrap();
-        std::fs::File::open(&copy).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
-        for n in 0..KEEP {
-            export(&roots, &dir.join(format!("{n}.olo-backup")), &Seal::Keyring, &here, &|_, _| {}, &no).unwrap();
+        std::fs::copy(&undo, &retained).unwrap();
+        set_undo_modified(&undo, SystemTime::UNIX_EPOCH + Duration::from_secs(1));
+        for _ in 0..KEEP {
+            save_undo(&roots, &dir, &here, &no);
         }
         write_atomic(&target, b"after", 0o600).unwrap();
         prune(&dir, &keys, &[], None);
-        assert!(!copy.exists());
+        assert!(!undo.exists());
         import(&roots, &retained, None, &here, &|_, _| {}, &no).unwrap();
         assert_eq!(std::fs::read(target).unwrap(), b"before");
     }

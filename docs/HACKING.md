@@ -11593,7 +11593,7 @@ lint at a time).
   the backups folder and never backed up) before opening the backup's
   contents; a second import refuses at once without changing anything.
   After opening the backup (a wrong password changes nothing), import
-  saves what is there to `state_dir()/backups` (the last five; sealed
+  saves what is there to `state_dir()/backups` (sealed
   with a key kept in the login keyring, `Seal::Keyring`, secrets and
   all, so an import can be undone by importing that, here only). An
   import keeps its own backup and key even if the clock moved back, and
@@ -11612,22 +11612,43 @@ lint at a time).
   Backup couldn't read to the end, goes back under its name without
   replacing anything there (`Files::rename_new`), and the log says which
   it was. An automatic backup of Backup's own that can't be removed goes
-  back too, and only the log says so. Where something newer has taken that
-  name, the file goes beside it under a numbered name, and where it can't
-  be moved at all, it stays in the private folder, which is then never
-  removed. For a file it didn't delete, the refusal then says where it is:
+  back too, and only the log says so. The file goes back under a numbered
+  name if the original name is taken or Backup can't clear its retention
+  attribute. If the file can't be moved, it stays in the private folder.
+  For a file Backup couldn't verify, the refusal then says where it is:
   its new name, or its whole path from `~` and the reason it couldn't be
   moved. It doesn't say whose the file is, since one Backup couldn't read
   may still be its own. The log says where it went too, since the next
   import clears the message beside Import. Pruning skips this import's
-  automatic backup and its input by device and inode (never deleting a key
-  either names). Pruning and a refused import's cleanup delete a keyring
-  key only after inspecting every regular file left in the backups folder
-  regardless of name, each opened once without following a link or waiting
-  on a pipe (`forget_keys`: any file that cannot be inspected keeps every
-  key). A copy of an
-  automatic backup kept outside the backups folder opens only while a
-  backup that names its key remains in that folder. Before publishing
+  automatic backup and its input by device and inode. It keeps the five
+  newest verified automatic backups. Once an import completes or stops
+  after a partial or uncertain change, Backup gives its undo archive an
+  optional file attribute with the original name, identity and checksum.
+  It writes the attribute through the original file descriptor if the
+  file still matches. An undo left behind by a refusal stays outside
+  retention, as do manual exports, copies, renamed files and earlier
+  backups without the attribute.
+  They still open in Backup. Filesystems that omit or strip the attribute
+  leave the archive available and exempt from pruning.
+  Pruning reads the manifests and checks the checksums of five backups
+  it can keep before trying to remove an older one. Backup records the
+  original name on a private staging folder and moves the old candidate
+  there without overwriting anything. It checks the staged file's
+  identity, checksum and retention attribute before deleting it. It
+  reads the manifest from the same descriptor to identify the key to
+  remove once the deletion is synced. If the name held a replacement,
+  Backup moves it back without overwriting anything. After an
+  interruption, the next prune uses the staging folder's record to return
+  its file before counting backups. If Backup can't inspect or recover a
+  staging folder, it skips pruning.
+  Pruning and a refused import's cleanup keep the key for the archive
+  being imported. Before deleting any other key, Backup inspects every
+  regular file left in the backups folder, regardless of name. It opens
+  each without following a link or waiting on a pipe. If it finds an
+  unreadable file or a staging folder that may hold an archive, Backup
+  keeps every key. A copy stored outside the backups folder may lose
+  access when Backup prunes the last archive that names its key.
+  Before publishing
   the automatic backup, storing its key, pruning, updating keyring
   secrets or replacing any file, Backup checks that every existing local
   file, GPU tuning file (for a Power import), and keyring value the
@@ -11740,8 +11761,8 @@ lint at a time).
   only the stem from the catalog (`Before import {}`), and code adds any
   collision number and `.olo-backup`. `is_backup_name` and
   `mime::from_name` also recognise older backups ending in `。olo-backup`
-  (`ja`, `zh-Hans`, `zh-Hant`) or `।olo-backup` (`hi`) so pruning counts
-  them and Tracker and the command line still open them; the Import
+  (`ja`, `zh-Hans`, `zh-Hant`) or `।olo-backup` (`hi`) so Tracker and
+  the command line still open them. The Import
   panel's filter does not list those older endings. Import then replaces
   each file atomically, keeping its mode (names outside the two roots
   are refused; files the backup lacks are left alone), and puts its
