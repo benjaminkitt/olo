@@ -46,7 +46,8 @@ finding (its file), the `docs/TODO.md` entry, the HACKING.md section.>
 - <What is true at the end, seen from outside.>
 
 The lead reads every line, picture, and piece of prose or copy (checking
-against the humanizer skill). On the Armada host `olo/code-review` reads
-the same package, and the designer looks at the pictures of any UX you
-built.
+against the humanizer skill) first. Send your package and each fix to
+the lead alone. Once the lead's reading is clean, it sends the package
+on: on the Armada host `olo/code-review` reads it, and the designer
+looks at the pictures of any UX you built.
 Answer with `PLAN <CODE>`.

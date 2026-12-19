@@ -52,9 +52,12 @@ failing run on the old code is made only when the lead asks.
 5. Check your work (below), then send `READY CODE` with your report.
 6. The lead reads every line of a snapshot of the working tree, looks at
    every picture, and checks all prose and copy against the humanizer
-   skill. On the Armada host `olo/code-review` reads the same package,
-   and where you changed the UX its designer looks at your pictures
-   (`CLAUDE.md`, "Reviews"). What they find comes back as `FIX CODE`.
+   skill. What it finds comes back as `FIX CODE`. Only when its reading
+   is clean does it send the package on: on the Armada host to
+   `olo/code-review`, and where you changed the UX to its designer for
+   your pictures (`CLAUDE.md`, "Reviews"). What they find comes back as
+   `FIX CODE` too. Send every review package and every fix to the lead
+   alone.
 7. Once it is right the lead sends `COMMIT CODE`. Make **one commit**
    on `main` with only that item's paths, and answer `COMMITTED CODE
    HASH`.

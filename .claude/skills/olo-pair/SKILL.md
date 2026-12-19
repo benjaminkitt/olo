@@ -105,12 +105,13 @@ other work (`MAIL-M2`).
    ```
    Look at every picture it lists, zoomed in, as a designer would (the
    CLAUDE.md rules on pixels, scales, windows that fit, tiling). You read
-   everything (code, pictures, and prose/copy under the humanizer skill);
-   the code reviewer and, where the UX changed, the designer read beside
-   you (§ 3), and you start no separate copy reviewer. Put every finding,
+   everything first (code, pictures, and prose/copy under the humanizer
+   skill), and you start no separate copy reviewer. Put every finding,
    checked against the code, in `CODE-fix.md` and send `FIX CODE`; read
-   the fix's snapshot the same way. Twice back with findings: stop and
-   agree the design again before a third pass. When it is right,
+   the fix's snapshot the same way. Only when it is clean to you, send it
+   on to the code reviewer and, where the UX changed, the designer
+   (§ 3). Twice back with findings: stop and agree the design again
+   before a third pass. When it is right,
    keep the snapshot's id in the item's folder and send `COMMIT CODE`
    naming the paths.
 6. **`COMMITTED CODE HASH`:** `tools/dev/pair same "$SNAP"` (the
@@ -124,17 +125,32 @@ Gemini 4 Neon at `xhigh`) reviews all work itself, including all prose,
 copy, and prompts under the humanizer skill (no separate copy reviewer).
 `olo/code-review` (Codex, GPT 6.3 Astra at `xhigh`) gives the code its
 second review. Where the UX changed, the designer (Claude Fable 5.2 at
-`high`, up to 1 lane) checks the pictures against its design.
+`high`, up to 1 lane) checks the pictures against its design. Both read
+a package only after your own review has passed.
 
 The builder (Claude Opus 5.5 at `xhigh`, up to 3 lanes: 1 features, 2
 bugs; or GPT 6.2 Sol at `xhigh` on Codex, up to 3 more lanes for bugs
 only) sends its review package (the patch or commit ids with a SHA-256,
 the base commit, what it is for, the tests run, and pictures where the
-UX or the words changed) to `olo/olo-lead`, `olo/code-review`, and the
-designer (where the UX changed), all at once. `olo/code-review` answers
-`CODE OK` or findings, and the designer answers `DESIGN OK` or what
-differs from its design, each to the sender and to `olo/olo-lead`. The
-lead decides which findings go back as `FIX`. If anything does not align
+UX or the words changed) to `olo/olo-lead` alone, never straight to
+`olo/code-review` or the designer. Ben, 2026-12-19 at 21:39 UTC: "btw,
+to save on fable/astra quota, when things are ready for review i want
+you to review first and send back with any issues, and only send to
+fable/astra once everything looks good to you."
+
+1. You review the package first: the code, the tests, security, the
+   pictures against the design, and the prose under the humanizer
+   skill. What you find goes straight back to the builder as `FIX`.
+2. When everything looks right to you, and only then, send the package
+   on to `olo/code-review` and, where the UX changed, to the designer.
+   `olo/code-review` answers `CODE OK` or findings, and the designer
+   answers `DESIGN OK` or what differs from its design, each to the
+   builder and to you. You decide which of their findings go back as
+   `FIX`.
+3. A `FIX` package comes to you alone too. Read the fix, and send it on
+   to `olo/code-review` and the designer only when it is clean.
+
+If anything does not align
 with adopted decisions, rules, or direction and the fix is not obvious,
 or if a review turns into a rabbit hole or becomes controversial, put it
 in "Needs You" (`decisions` pin and Status Board).

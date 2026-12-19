@@ -238,7 +238,8 @@ are universal and non-negotiable:
   if anything is unaligned and the fix to right it isn't obvious then
   put it in "Needs You". do the same for anything that becomes a rabbit
   hole of reviews or that is controversial."
-  Every package goes to these readers before its commit is approved:
+  Every package goes to these readers, in this order, before its commit
+  is approved:
   - The lead (`olo/olo-lead`: Antigravity, Gemini 4 Neon at `xhigh`) is
     the first reviewer of all work. It reads every line, looks at every
     picture, reviews all prose, copy, catalogs, comments, and prompts
@@ -253,13 +254,27 @@ are universal and non-negotiable:
     Fable 5.2 at `high`, "Design is Fable's, building is Opus's", below)
     looks at its pictures and answers `DESIGN OK`, or what differs from
     its design.
-  The builder sends its review package (the patch or commit ids with a
-  SHA-256, the base commit, what it is for, the tests run, and pictures
-  where the UX or the words changed) to `olo/olo-lead`,
-  `olo/code-review`, and the item's designer (where the UX changed), all
-  at once. `olo/code-review` answers `CODE OK` or findings, and the
-  designer answers `DESIGN OK` or what differs, each to the sender and
-  to `olo/olo-lead`. The lead decides which findings go back as `FIX`.
+  Ben, 2026-12-19 at 21:39 UTC: "btw, to save on fable/astra quota,
+  when things are ready for review i want you to review first and send
+  back with any issues, and only send to fable/astra once everything
+  looks good to you. please update all rules/skills/docs/workflows/etc".
+  So a review runs in turn:
+  1. The builder sends its review package (the patch or commit ids with
+     a SHA-256, the base commit, what it is for, the tests run, and
+     pictures where the UX or the words changed) to `olo/olo-lead`
+     alone, never straight to `olo/code-review` or the designer.
+  2. The lead reviews it first: the code, the tests, security, the
+     pictures against the design, and the prose under the humanizer
+     skill. What it finds goes straight back to the builder as `FIX`.
+  3. When everything looks right to the lead, and only then, the lead
+     sends the package on to `olo/code-review` and, where the UX
+     changed, to the item's designer. `olo/code-review` answers
+     `CODE OK` or findings, and the designer answers `DESIGN OK` or
+     what differs, each to the builder and to `olo/olo-lead`. The lead
+     decides which of their findings go back as `FIX`.
+  A `FIX` package goes the same way: to `olo/olo-lead` alone, and on to
+  `olo/code-review` and the designer only when the lead finds the fix
+  clean.
   If anything is unaligned with adopted decisions, rules, or direction
   and the fix is not obvious, put it in "Needs You" (on the `decisions`
   pin and Status Board) instead of guessing. Do the same for anything
@@ -289,7 +304,9 @@ are universal and non-negotiable:
   lead. Since 2026-12-18 at 07:05 UTC the lead reviews all code,
   pictures, and prose, copy, and prompts directly, `olo/code-review`
   gives the code its second review, and the designer checks the pictures
-  of any UX a builder made. No one else reviews. The lead reads with the
+  of any UX a builder made. Since 2026-12-19 at 21:39 UTC both read a
+  package only after the lead's own review has passed. No one else
+  reviews. The lead reads with the
   most care, and
   twice where it is unsure, what changes app_server's frame, drawing or
   input path or anything run per frame, per event or at rest; a
@@ -803,9 +820,10 @@ are universal and non-negotiable:
     of it: the views, the layout, the drawing and the kit pieces, as
     well as storage, protocols, daemons, services, file systems, tools
     and the tests. It decides no UX itself. What the design leaves open,
-    it asks the designer. When the item is built, the designer looks at
-    the builder's pictures and answers `DESIGN OK`, or what differs from
-    the design, to the builder and to `olo/olo-lead` ("Reviews", above).
+    it asks the designer. When the item is built and the lead's own
+    review has passed, the lead sends the builder's pictures to the
+    designer, who answers `DESIGN OK`, or what differs from the design,
+    to the builder and to `olo/olo-lead` ("Reviews", above).
     A bug fix that moves or rewords something goes the same way: the
     builder asks the designer `olo/olo-lead` names. An outside pull
     request keeps the contributor's own code. The designer the lead
@@ -1034,7 +1052,7 @@ are universal and non-negotiable:
   and the looks (what is retired is listed at the end). The Codex
   review he names there ended on 2026-12-07 and came back on 2026-12-17
   as Armada's code reviewer, an agent of the project that reads every
-  package beside the lead ("Reviews", above).
+  package after the lead ("Reviews", above).
   - **Who, on what (only Ben changes these; `tools/dev/pair self-test`
     checks them):**
     - **Lead:** Claude Code, the session Ben starts (Claude Opus 5.5 at
@@ -1077,7 +1095,7 @@ are universal and non-negotiable:
     - **Reviewer:** the lead, of everything its subagents make
       ("Reviews", above), including prose, copy, and prompts. The pair
       flow starts no reviewing agent of its own; on the Armada host
-      `olo/code-review` reads beside the lead, and `qa-opus` and
+      `olo/code-review` reads after the lead, and `qa-opus` and
       `qa-neon` perform live visual interactive QA on Agent Screens.
     - Nothing else is started: no minder, no second builder, no second
       investigator, no code or picture reviewer and no helper for prose
@@ -1120,10 +1138,12 @@ are universal and non-negotiable:
     6. The lead takes a snapshot (`SNAP=$(tools/dev/pair snapshot)`),
        reads every line (`git diff HEAD "$SNAP"`) and every picture
        itself, checking all prose and copy against the humanizer skill.
-       On the Armada host `olo/code-review` reads the same package, and
-       where the UX changed the item's designer looks at its pictures
-       ("Reviews", above). What they find goes back as `FIX CODE`; the
-       lead reads the fix the same way.
+       What it finds goes back as `FIX CODE`. When its reading is clean,
+       on the Armada host it sends the same package on to
+       `olo/code-review`, and where the UX changed to the item's
+       designer for its pictures ("Reviews", above). What they find
+       goes back as `FIX CODE` too. Every fix comes to the lead first
+       and is read the same way before it goes on.
     7. The lead sends `COMMIT CODE` with the paths. The builder makes
        one commit on `main` of only those paths and answers `COMMITTED
        CODE HASH`; the lead checks it is what was approved
@@ -1244,7 +1264,7 @@ are universal and non-negotiable:
     `tools/dev/astra-review`) and the Claude Opus review of visual and
     UX changes. Those scripts stay retired. The lead still reads
     every line and picture itself (including prose and copy review),
-    and `olo/code-review` reads beside it ("Reviews", above). The
+    and `olo/code-review` reads after it ("Reviews", above). The
     separate copy reviewer (`olo/copy`) was retired on 2026-12-18 at
     07:05 UTC when the lead took on prose, copy, and prompt review
     directly.
