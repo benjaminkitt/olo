@@ -127,7 +127,10 @@ impl Dialog {
         self.sender = None;
         self.epoch += 1;
         self.disconnected = self.key.is_some();
-        self.terminal.update(cx, |term, cx| term.empty(cx));
+        self.terminal.update(cx, |term, cx| {
+            term.set_reads_only(false, cx);
+            term.empty(cx);
+        });
     }
 
     // Tells the daemon to discard the sign-in, ahead of anything still
@@ -140,6 +143,38 @@ impl Dialog {
         // (This wakes a writer waiting on an empty queue. With the queue
         // full the writer is busy, and finds the word before its next.)
         let _ = sender.queue.try_send((kind, Zeroizing::new(Vec::new())));
+    }
+
+    // Whether the dialog shows the terminal, not a card.
+    fn shows_terminal(&self) -> bool {
+        self.refused || !self.disconnected && matches!(self.phase, Kind::Start | Kind::Exited)
+    }
+
+    // The Edit menu for the terminal's text, with the main window's items
+    // and keys.
+    fn edit_menu(&self, cx: &Cx<Self>) -> olo_kit::Menu {
+        let on = |command| self.edit_on(command, cx);
+        olo_kit::Menu::new("Edit")
+            .item("Copy", "terminal.copy").key("c").enabled(on("terminal.copy"))
+            .item("Paste", "terminal.paste").key("v").enabled(on("terminal.paste"))
+            .separator()
+            .item("Select All", "terminal.select_all").key("a").enabled(on("terminal.select_all"))
+    }
+
+    // Whether the Edit menu's `command` is on, for its item and for an
+    // agent that runs it. Copy needs a selection, and Paste follows the
+    // terminal's right-click menu. Over a card, every item is off.
+    fn edit_on(&self, command: &str, cx: &Cx<Self>) -> bool {
+        if !self.shows_terminal() {
+            return false;
+        }
+        let terminal = self.terminal.read(cx);
+        match command {
+            "terminal.copy" => terminal.has_selection(),
+            "terminal.paste" => terminal.paste_enabled(),
+            "terminal.select_all" => true,
+            _ => false,
+        }
     }
 
     fn queue(&mut self, kind: Kind, data: Bytes, cx: &mut Cx<Self>) {
@@ -165,6 +200,21 @@ impl View for Dialog {
         true
     }
 
+    // Runs the Edit menu's commands on the terminal, whether or not it has
+    // the keyboard. A command whose item is off does nothing and answers
+    // false, before Paste asks the clipboard for anything.
+    fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        if !self.edit_on(command, cx) {
+            return false;
+        }
+        match command {
+            "terminal.copy" => self.terminal.update(cx, |t, cx| t.copy(cx)),
+            "terminal.paste" => self.terminal.update(cx, |t, cx| t.paste(cx)),
+            _ => self.terminal.update(cx, |t, cx| t.select_all(cx)),
+        }
+        true
+    }
+
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         use Kind::*;
         match message {
@@ -175,8 +225,11 @@ impl View for Dialog {
                     self.terminal.focus(cx);
                 }
                 Output => self.terminal.update(cx, |term, cx| term.write_vt(&bytes, cx)),
+                // (Once the program has ended, the terminal reads only, so a
+                // click in it leaves Esc and Return to the dialog.)
                 Exited => {
                     self.phase = Exited;
+                    self.terminal.update(cx, |term, cx| term.set_reads_only(true, cx));
                     cx.blur();
                 }
                 // (Before Exited, the daemon won't save what the program did.
@@ -188,6 +241,7 @@ impl View for Dialog {
                     self.key = None;
                     self.sender = None;
                     self.epoch += 1;
+                    self.terminal.update(cx, |term, cx| term.set_reads_only(true, cx));
                     cx.blur();
                 }
                 Standby | SaveFailed | NoAccount | AlreadyActive | InUse | Added => {
@@ -218,6 +272,7 @@ impl View for Dialog {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         use Kind::*;
+        olo_kit::menu::offer(self, cx, |dlg, cx| vec![dlg.edit_menu(cx)]);
         let send = |kind| Msg::Send(kind, Zeroizing::new(Vec::new()));
         let cancel = |msg| Button::new("Cancel").on_click(cx.msg(msg));
         // Esc does what Cancel does. While the terminal has the keyboard it
@@ -241,7 +296,7 @@ impl View for Dialog {
         }
         let again = |dismiss, retry| button_row().child(cancel(dismiss))
             .child(Button::new("Try Again").default(true).on_click(cx.msg(retry)));
-        if self.refused || !self.disconnected && matches!(self.phase, Start | Exited) {
+        if self.shows_terminal() {
             let (heading, buttons) = match self.phase {
                 _ if self.refused => ("No account added", again(Msg::Dismiss, Msg::Again)),
                 Exited => ("Sign-in ended", button_row().child(cancel(Msg::Discard(Cancel)))
@@ -625,4 +680,241 @@ fn a_sign_in_that_ends_with_nothing_printed_shows_the_card() {
     assert!(nodes.iter().all(|n| n.role != "Terminal"), "an empty terminal stayed");
     assert!(nodes.iter().any(|n| n.name.as_deref() == Some(tr("No account added"))));
     win.update(|_, cx| cx.close_window());
+}
+
+// Tests of the dialog's Edit menu and its keys, and of a terminal whose
+// program has ended. Each key profile runs in a process of its own,
+// because the profile and the clipboard belong to the process.
+#[cfg(test)]
+mod edit_keys {
+    use super::*;
+    use olo_kit::{MouseButton, WindowHandle};
+    use olo_protocol::shortcuts::Platform;
+    use std::time::Duration;
+
+    const WAIT: Duration = Duration::from_secs(75);
+
+    // Opens a dialog for `program` that connects to `dials` sockets in
+    // turn. Returns the window and the daemon's end of each socket, the
+    // first already read past its Start.
+    fn dialog(program: CliKind, dials: usize) -> (WindowHandle<Dialog>, Vec<UnixStream>) {
+        let (apps, mut servers): (Vec<_>, Vec<_>) = (0..dials).map(|_| UnixStream::pair().unwrap()).unzip();
+        for server in &servers {
+            server.set_read_timeout(Some(WAIT)).unwrap();
+        }
+        let sockets = Mutex::new(apps.into_iter().rev().collect::<Vec<_>>());
+        let win = open_window(options(program), move |cx| Dialog::new(program,
+            Arc::new(move || sockets.lock().unwrap().pop().ok_or(io::ErrorKind::NotConnected.into())), cx));
+        assert_eq!(Kind::read(&mut servers[0]).unwrap().0, Kind::Start);
+        (win, servers)
+    }
+
+    // Runs `f` on the dialog and returns its answer once the window has
+    // drawn the result.
+    fn on<R: Send + 'static>(win: &WindowHandle<Dialog>, f: impl FnOnce(&mut Dialog, &mut Cx<Dialog>) -> R + Send + 'static) -> R {
+        let (tx, rx) = mpsc::channel();
+        win.update(move |dlg, cx| {
+            let answer = f(dlg, cx);
+            cx.after_flush(move |_| { let _ = tx.send(answer); });
+        });
+        rx.recv_timeout(WAIT).expect("the window answers")
+    }
+
+    fn from_daemon(win: &WindowHandle<Dialog>, kind: Kind, bytes: &[u8]) {
+        let bytes = bytes.to_vec();
+        on(win, move |dlg, cx| dlg.message(Msg::Incoming(dlg.epoch, kind, Zeroizing::new(bytes)), cx));
+    }
+
+    // Returns the next message the daemon hears, skipping the terminal's
+    // sizes.
+    fn heard(server: &mut UnixStream) -> (Kind, Vec<u8>) {
+        loop {
+            let (kind, bytes) = Kind::read(&mut *server).unwrap();
+            if kind != Kind::Size { return (kind, bytes.to_vec()) }
+        }
+    }
+
+    // Lists each Edit menu item by its command, with whether it is on and
+    // the chord that presses it under the current key profile.
+    fn edit_items(win: &WindowHandle<Dialog>) -> Vec<(String, bool, String)> {
+        on(win, |dlg, cx| {
+            let mut menus = vec![dlg.edit_menu(cx)];
+            olo_kit::menu::resolve(&mut menus, olo_kit_base::keys::terminal_app());
+            menus[0].items.iter().filter_map(|item| match item {
+                olo_kit::MenuItem::Action(a) => {
+                    let s = a.shortcut.expect("an item with keys");
+                    let key = olo_kit::keys::key_name(s.key).expect("a key with a name");
+                    let chord = format!("{}{}{}{key}", if s.command { "ctrl-" } else { "" }, if s.alt { "alt-" } else { "" }, if s.shift { "shift-" } else { "" });
+                    Some((a.command.to_string(), a.enabled, chord))
+                }
+                _ => None,
+            }).collect()
+        })
+    }
+
+    fn enabled(win: &WindowHandle<Dialog>) -> Vec<(String, bool)> {
+        edit_items(win).into_iter().map(|(command, on, _)| (command, on)).collect()
+    }
+
+    // Presses and lets go the chord of the Edit item for `command`, as
+    // `platform`'s keys send it. With a Mac's keys, ⌘ is the right Ctrl.
+    fn press(win: &WindowHandle<Dialog>, platform: Platform, command: &str) {
+        let chord = edit_items(win).into_iter().find(|(c, ..)| c == command).expect("an Edit item").2;
+        let (tx, rx) = mpsc::channel();
+        win.update(move |_, cx| tx.send(if platform == Platform::Windows { cx.headless_key(&chord) } else { cx.headless_command_key(&chord) }).unwrap());
+        rx.recv_timeout(WAIT).unwrap().recv_timeout(WAIT).unwrap();
+        on(win, |_, _| ());
+    }
+
+    // Presses `name` without waiting for the window to draw, because Esc
+    // may close it. The test reads what the key did from the daemon.
+    fn key(win: &WindowHandle<Dialog>, name: &'static str) {
+        let (tx, rx) = mpsc::channel();
+        win.update(move |_, cx| tx.send(cx.headless_key(name)).unwrap());
+        rx.recv_timeout(WAIT).unwrap().recv_timeout(WAIT).unwrap();
+    }
+
+    // Returns the clipboard's text. With no display, the clipboard is
+    // this process's own.
+    fn clipboard() -> Option<String> {
+        let (tx, rx) = mpsc::channel();
+        olo_kit::clipboard::paste_item(move |item| { let _ = tx.send(item.and_then(|i| i.text())); });
+        rx.recv_timeout(WAIT).expect("the clipboard answers")
+    }
+
+    fn closed(win: &WindowHandle<Dialog>) -> bool {
+        let (tx, rx) = mpsc::channel();
+        win.update(move |_, _| tx.send(()).unwrap());
+        rx.recv_timeout(WAIT) == Err(mpsc::RecvTimeoutError::Disconnected)
+    }
+
+    fn items(on: [bool; 3]) -> Vec<(String, bool)> {
+        EDIT.into_iter().zip(on).map(|(c, on)| (c.to_owned(), on)).collect()
+    }
+
+    const EDIT: [&str; 3] = ["terminal.copy", "terminal.paste", "terminal.select_all"];
+
+    // What the dialog answers an agent that runs `command` (the kit gives
+    // an agent's command to `View::command` whether or not its item is on).
+    fn agent_runs(win: &WindowHandle<Dialog>, command: &'static str) -> bool {
+        on(win, move |dlg, cx| dlg.command(command, cx))
+    }
+
+    #[test]
+    fn the_edit_keys_copy_paste_and_select_the_terminals_text() {
+        let Some(platform) = crate::command_keys::keys_of_run("private_login::edit_keys::the_edit_keys_copy_paste_and_select_the_terminals_text") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let (win, mut servers) = dialog(CliKind::Antigravity, 1);
+        let server = &mut servers[0];
+        from_daemon(&win, Kind::Key, &[7; 32]);
+        // The link is longer than a row, so the terminal wraps it.
+        let link = format!("https://sign-in.invalid/{}", "fictional-".repeat(16));
+        from_daemon(&win, Kind::Output, link.as_bytes());
+        assert!(!agent_runs(&win, "terminal.copy"), "an agent's Copy with nothing selected");
+        // With nothing selected, Copy's chord goes to the program as its
+        // interrupt.
+        press(&win, platform, "terminal.copy");
+        assert_eq!(heard(server), (Kind::Input, b"\x03".to_vec()), "Copy with nothing selected");
+        // Select All and then Copy put the whole link on the clipboard, with
+        // no break where it wrapped, and send the program nothing.
+        press(&win, platform, "terminal.select_all");
+        press(&win, platform, "terminal.copy");
+        assert_eq!(clipboard().as_deref().map(str::trim_end), Some(link.as_str()));
+        // Paste types the clipboard's text, with no ^V before it.
+        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string("fictional-code".into()));
+        assert_eq!(clipboard().as_deref(), Some("fictional-code"));
+        assert_eq!(enabled(&win), items([true, true, true]));
+        press(&win, platform, "terminal.paste");
+        assert_eq!(heard(server), (Kind::Input, b"fictional-code".to_vec()), "what Paste typed");
+        // A Return typed while a paste is still on its way waits behind it.
+        // (The terminal's clock stands still from here, so the paste can't
+        // run out of time on a slow run.)
+        let reply = on(&win, |dlg, cx| dlg.terminal.update(cx, |t, cx| {
+            t.redraw_time = Some(std::time::Instant::now());
+            t.text_reply(cx)
+        }));
+        key(&win, "enter");
+        // Once the program has ended, neither the late paste nor the Return
+        // behind it reaches the daemon. Paste is off and its chord sends the
+        // daemon nothing. Esc now belongs to the dialog, so Cancel is the
+        // next message the daemon hears.
+        from_daemon(&win, Kind::Exited, &[]);
+        reply(Some(olo_kit::ClipboardItem::new_string("fictional-late".into())));
+        on(&win, |_, _| ());
+        assert_eq!(enabled(&win), items([true, false, true]));
+        assert!(!agent_runs(&win, "terminal.paste"), "an agent's Paste in an ended sign-in");
+        press(&win, platform, "terminal.paste");
+        key(&win, "escape");
+        assert_eq!(heard(server).0, Kind::Cancel, "what the daemon heard once the program had ended");
+        assert!(closed(&win));
+        // Over a card, every Edit item is off and Paste's chord sends
+        // nothing.
+        let (win, mut servers) = dialog(CliKind::Antigravity, 1);
+        let server = &mut servers[0];
+        for kind in [Kind::Key, Kind::Exited, Kind::SaveFailed] {
+            from_daemon(&win, kind, if kind == Kind::Key { &[7; 32] } else { &[] });
+        }
+        assert_eq!(enabled(&win), items([false, false, false]));
+        for command in EDIT {
+            assert!(!agent_runs(&win, command), "an agent's {command} over a card");
+        }
+        press(&win, platform, "terminal.paste");
+        key(&win, "escape");
+        assert_eq!(heard(server).0, Kind::Cancel, "what the daemon heard after Paste over a card");
+        assert!(closed(&win));
+    }
+
+    #[test]
+    fn an_ended_sign_ins_terminal_selects_without_taking_the_keyboard() {
+        let Some(platform) = crate::command_keys::keys_of_run("private_login::edit_keys::an_ended_sign_ins_terminal_selects_without_taking_the_keyboard") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        // Runs once after Exited and once after a refusal that kept what the
+        // program printed.
+        for refused in [false, true] {
+            let (win, mut servers) = dialog(CliKind::Antigravity, 2);
+            from_daemon(&win, Kind::Key, &[7; 32]);
+            from_daemon(&win, Kind::Output, b"Error: fictional refusal\r\n");
+            from_daemon(&win, if refused { Kind::NoAccount } else { Kind::Exited }, &[]);
+            assert!(!terminal_focused(&win));
+            // An agent can't give the ended terminal the keyboard either.
+            on(&win, |_, cx| {
+                let terminal = cx.agent_nodes().iter().position(|n| n.role == "Terminal").expect("the terminal");
+                cx.focus_agent_node(terminal);
+            });
+            assert!(!terminal_focused(&win), "an agent gave the ended terminal the keyboard (refused: {refused})");
+            // A drag over the first word selects it and leaves the keyboard
+            // where it was.
+            let (from, to) = on(&win, |dlg, cx| {
+                let terminal = dlg.terminal.read(cx);
+                (terminal.cell_middle(0, 0), terminal.cell_middle(5, 0))
+            });
+            let pointer = |at, held| on(&win, move |_, cx| cx.headless_move(at, held, Default::default())).recv_timeout(WAIT).unwrap();
+            let button = |at, down| on(&win, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(WAIT).unwrap();
+            pointer(from, None);
+            button(from, true);
+            pointer(to, Some(MouseButton::Left));
+            button(to, false);
+            on(&win, |_, _| ());
+            assert!(!terminal_focused(&win), "a drag in the ended terminal took the keyboard (refused: {refused})");
+            press(&win, platform, "terminal.copy");
+            assert_eq!(clipboard().as_deref(), Some("Error:"), "what Copy took of the drag (refused: {refused})");
+            // Return presses the default button, Save Account or Try Again.
+            key(&win, "enter");
+            if refused {
+                assert_eq!(Kind::read(&mut servers[1]).unwrap().0, Kind::Start, "Return after a click didn't try again");
+                // The new sign-in's terminal takes typing again.
+                from_daemon(&win, Kind::Key, &[7; 32]);
+                assert!(terminal_focused(&win));
+                key(&win, "enter");
+                assert_eq!(heard(&mut servers[1]).0, Kind::Input, "Try Again's terminal stayed read only");
+                win.update(|_, cx| cx.close_window());
+            } else {
+                assert_eq!(heard(&mut servers[0]).0, Kind::Close, "Return after a click didn't save the account");
+                // Esc does what Cancel does.
+                key(&win, "escape");
+                assert_eq!(heard(&mut servers[0]).0, Kind::Cancel);
+                assert!(closed(&win), "Esc after a click left the ended sign-in open");
+            }
+        }
+    }
 }

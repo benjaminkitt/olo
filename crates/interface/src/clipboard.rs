@@ -73,7 +73,8 @@ pub fn types() -> Vec<String> {
 pub fn has_text() -> bool {
     let offer = OFFER.read().unwrap_or_else(|e| e.into_inner());
     match &offer.own {
-        Some(own) => own.text().is_some(),
+        // (By reference: a large copy isn't copied again each time this is asked.)
+        Some(own) => own.entries().iter().any(|entry| matches!(entry, ClipboardEntry::String(_))),
         None => offer.types.iter().any(|t| TEXT_TYPES.contains(&t.as_str())),
     }
 }
@@ -441,5 +442,22 @@ mod tests {
         for (end, what) in [("green.png?x", "a query"), ("green.png#x", "a fragment"), ("green%2.png", "a broken escape"), ("green.png%00", "a NUL")] {
             assert_eq!(pasted(&here.replace("green.png", end)), None, "{what}");
         }
+    }
+
+    // This program's own copy has text to paste when it holds a text entry,
+    // an empty one too, and none when it holds only data of another kind.
+    #[test]
+    fn has_text_answers_for_this_programs_own_copy() {
+        let own = |item| *OFFER.write().unwrap_or_else(|e| e.into_inner()) = Offer { types: Vec::new(), own: item };
+        own(Some(ClipboardItem::new_string("fictional text".into())));
+        assert!(has_text(), "a copy of text");
+        own(Some(ClipboardItem::new_string(String::new())));
+        assert!(has_text(), "a copy of empty text");
+        own(Some(ClipboardItem::new_data("text/uri-list", b"file:///fictional".as_slice())));
+        assert!(!has_text(), "a copy of a file");
+        own(Some(ClipboardItem::new_data("text/uri-list", b"file:///fictional".as_slice()).and_data("x-special/fictional", b"x".as_slice())));
+        assert!(!has_text(), "a copy of data in two forms");
+        own(None);
+        assert!(!has_text(), "nothing of this program's, and nothing offered");
     }
 }

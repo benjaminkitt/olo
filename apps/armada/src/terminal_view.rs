@@ -278,6 +278,8 @@ pub struct TerminalView {
     /// Whether its program's cursor is drawn: not where it means nothing (a job's kept
     /// output, nothing typed into it).
     cursor_shown: bool,
+    /// Whether the terminal is only for reading and copying ([`Self::set_reads_only`]).
+    reads_only: bool,
     /// What a refused key says, until its time is up or typing goes elsewhere.
     notice: Option<(String, olo_kit::TimerId)>,
     on_input: Option<OnInput>,
@@ -370,6 +372,7 @@ impl TerminalView {
             lock: Lock::Open,
             lock_said: Rc::new(RefCell::new(Lock::Open)),
             cursor_shown: true,
+            reads_only: false,
             notice: None,
             on_input,
             on_resize,
@@ -500,6 +503,29 @@ impl TerminalView {
         self.cursor_shown = shown;
     }
 
+    /// Makes the terminal read only, or ends that (a sign-in whose program has ended).
+    /// While it reads only, a click or a drag selects without taking the keyboard, and
+    /// nothing reaches a program.
+    pub fn set_reads_only(&mut self, only: bool, cx: &mut Cx<Self>) {
+        if self.reads_only != only {
+            self.reads_only = only;
+            // (A paste still on its way goes, with the keys and wheel turns queued
+            // behind it: none of them may reach the program now.)
+            if only {
+                self.pastes.leave();
+            }
+            cx.invalidate();
+        }
+    }
+
+    /// Whether Paste is on now. The terminal's right-click menu and its window's Edit
+    /// menu both use this.
+    pub fn paste_enabled(&self) -> bool {
+        // (Locked, a paste goes where typing does: the place's field.)
+        let typed = self.may_send(Sent::Typed) || matches!(&self.lock, Lock::Locked(say) if say.redirect == Redirect::Bar);
+        !self.reads_only && typed && self.can_paste()
+    }
+
     pub fn lock(&self) -> &Lock {
         &self.lock
     }
@@ -564,6 +590,9 @@ impl TerminalView {
 
     /// Whether `sent` reaches the program, as the lock stands.
     fn may_send(&self, sent: Sent) -> bool {
+        if self.reads_only {
+            return false;
+        }
         if self.held.is_some() && sent != Sent::Typed {
             return false;
         }
@@ -1210,6 +1239,11 @@ impl TerminalView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Cx<Self>) {
+        // (While it reads only, every key belongs to its window, Esc, Return and the Edit
+        // menu's chords among them.)
+        if self.reads_only {
+            return;
+        }
         let keys = &event.keystroke;
         // A key kept down after the command key's chord it began was let go (⌘V, then V
         // held): its repeats are the chord's still, and nothing for the program.
@@ -1372,6 +1406,13 @@ impl TerminalView {
         Some(metrics.cell_at(self.visual.bounds.get(), PADDING, at, self.visual.shift.get()))
     }
 
+    /// The middle of the cell at `col` and `row`, as the pane was last drawn. A test of
+    /// another window points there.
+    #[cfg(test)]
+    pub(crate) fn cell_middle(&self, col: u16, row: u16) -> olo_kit::Point<Pixels> {
+        window_tests::cell(self, col, row)
+    }
+
     /// A press, a release or a move of the mouse told to the program, where it asked for
     /// the mouse (`sent`: the wheel's or the buttons'): the bytes sent, or false.
     fn report(&mut self, action: MouseAction, button: Option<VtButton>, mods: &olo_kit::Modifiers, cell: (u16, u16), sent: Sent, cx: &mut Cx<Self>) -> bool {
@@ -1401,7 +1442,9 @@ impl TerminalView {
     }
 
     fn mouse_down(&mut self, e: &MouseDownEvent, cx: &mut Cx<Self>) {
-        self.focus.focus(cx);
+        if !self.reads_only {
+            self.focus.focus(cx);
+        }
         // (On the band of its standing words: no cell of the screen is there.)
         let on_band = self.laid.zip(self.metrics.as_ref()).is_some_and(|(b, m)| f32::from(e.position.y - b.top()) < BORDER_INSET + self.band(m));
         self.take_size_back(cx);
@@ -1440,16 +1483,16 @@ impl TerminalView {
 
     /// The terminal's own menu, where the secondary button was pressed.
     fn context(&mut self, e: &MouseDownEvent, cx: &mut Cx<Self>) {
-        self.focus.focus(cx);
-        // (Locked, a paste goes where typing does: the place's field.)
-        let pastes = self.may_send(Sent::Typed) || matches!(&self.lock, Lock::Locked(say) if say.redirect == Redirect::Bar);
+        if !self.reads_only {
+            self.focus.focus(cx);
+        }
         // (On a path its text names: shown in a file manager, without the key that opens
         // links.)
         let menu = match self.menu_path(e.position) {
             true => olo_kit::Menu::new("Terminal").item("Show in File Manager", "show-path").separator(),
             false => olo_kit::Menu::new("Terminal"),
         };
-        let menu = menu.item("Copy", "copy").enabled(self.has_selection()).item("Paste", "paste").enabled(pastes && self.can_paste()).separator().item("Select All", "select-all");
+        let menu = menu.item("Copy", "copy").enabled(self.has_selection()).item("Paste", "paste").enabled(self.paste_enabled()).separator().item("Select All", "select-all");
         let menu = match self.lock {
             Lock::Locked(_) | Lock::Unlocked(_) | Lock::Ended { was_live: true, .. } => self.lock_menu_item(menu.separator(), "toggle-lock"),
             Lock::Open | Lock::Fork | Lock::Ended { was_live: false, .. } => menu,
@@ -1813,9 +1856,11 @@ impl View for TerminalView {
         let focused = self.focus.is_focused(cx);
         let laid = cx.msg_with(|b: &Bounds<Pixels>| TermMsg::Laid(*b));
         let bar = self.scroll_bar(cx);
-        div()
-            .id("armada-terminal")
-            .track_focus(&focus)
+        let well = div().id("armada-terminal");
+        // (While it reads only, it can't have the keyboard: a click leaves the keyboard
+        // where it is, and an agent can't give it either.)
+        let well = if self.reads_only { well.with_focus_handle(&focus).keeps_focus() } else { well.track_focus(&focus) };
+        well
             // (Its well and cursor show whether it has the keyboard, also
             // when the window takes it away.)
             .on_focus_changed(|_, cx| cx.invalidate_owner())

@@ -17373,7 +17373,7 @@ mod command_keys {
 
     /// The keys of the run of `test` this is, Olo Agent Armada's id and that platform's
     /// profile set. Run each profile in its own process.
-    fn keys_of_run(test: &str) -> Option<Platform> {
+    pub(crate) fn keys_of_run(test: &str) -> Option<Platform> {
         if let Ok(keys) = std::env::var(KEYS) {
             let platform = Platform::ALL.into_iter().find(|p| p.name() == keys).unwrap();
             olo_kit_base::keys::set_app_id("olo.armada");
@@ -17381,16 +17381,81 @@ mod command_keys {
             return Some(platform);
         }
         for keys in Platform::ALL.map(|p| p.name()) {
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", test, "--nocapture", "--test-threads", "1"])
-                .env(KEYS, keys)
-                .env("OLO_LANGUAGE", "en")
-                .output()
-                .unwrap();
-            let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-            assert!(out.status.success() && said.contains("1 passed"), "with {keys}'s keys: {said}");
+            let (status, said) = run_of(test, keys);
+            assert!(status.success() && said.contains("1 passed"), "with {keys}'s keys: {said}");
         }
         None
+    }
+
+    /// Runs `test` again in a child process with `keys`' profile, and returns how the
+    /// child ended and what it printed. One hang guard covers the child's end and both
+    /// of its pipes: a child still running then, or one that can't be waited for, is
+    /// killed and reaped before the test fails.
+    fn run_of(test: &str, keys: &str) -> (std::process::ExitStatus, String) {
+        use std::{io::Read, process::Stdio, time::Instant};
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let deadline = Instant::now() + HANG_GUARD;
+        let left = || deadline.saturating_duration_since(Instant::now());
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture", "--test-threads", "1"])
+            .env(KEYS, keys)
+            .env("OLO_LANGUAGE", "en")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Each pipe is read on a thread of its own, so a full pipe never stops the child.
+        let drain = |mut pipe: Box<dyn Read + Send>| {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let mut out = Vec::new();
+                let _ = pipe.read_to_end(&mut out);
+                let _ = tx.send(out);
+            });
+            rx
+        };
+        let outs = [drain(Box::new(child.stdout.take().unwrap())), drain(Box::new(child.stderr.take().unwrap()))];
+        // The child's end is awaited without reaping it, so its PID stays this
+        // process's to kill until `wait` below.
+        let pid = child.id();
+        let (tx, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            // SAFETY: `info` is a zeroed siginfo_t that waitid fills in. WNOWAIT leaves
+            // the child to be reaped by `child.wait()`.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let waited = loop {
+                if unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0 {
+                    break Ok(());
+                }
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    break Err(error);
+                }
+            };
+            let _ = tx.send(waited);
+        });
+        let stuck = match ended.recv_timeout(left()) {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(format!("couldn't be waited for ({error})")),
+            Err(_) => Some(format!("hadn't ended within {HANG_GUARD:?}")),
+        };
+        if stuck.is_some() {
+            let _ = child.kill();
+        }
+        let status = child.wait().unwrap();
+        let mut said = String::new();
+        let mut open = false;
+        for out in outs {
+            match out.recv_timeout(left()) {
+                Ok(bytes) => said.push_str(&String::from_utf8_lossy(&bytes)),
+                Err(_) => open = true,
+            }
+        }
+        if let Some(stuck) = stuck.or_else(|| open.then(|| format!("ended, but its output stayed open past {HANG_GUARD:?}"))) {
+            panic!("with {keys}'s keys, the child {stuck}: {said}");
+        }
+        (status, said)
     }
 
     /// Agent a has an attached terminal and the keyboard. The test reads what

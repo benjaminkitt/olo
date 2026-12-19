@@ -37945,7 +37945,18 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     daemon then ends the sign-in's terminal at its deadline, and a
     save the pool has a receipt for stays for a retry. Esc does the
     same as Cancel wherever the terminal doesn't have the keyboard.
-    Cancel and a hard stop end the program, and the pool hears the
+    The dialog offers an Edit menu with the main window's keys: Copy
+    (⌘C, on with a selection), Paste (⌘V) and Select All (⌘A), which
+    act on the terminal's text. ⌘C with nothing selected goes to the
+    program as its interrupt. Paste follows the terminal's right-click
+    menu (`TerminalView::paste_enabled`), so it is off once the
+    program has ended. Over a card, all three are off and their keys
+    send the daemon nothing. Once the program has ended (“Sign-in
+    ended”, or “No account added” over what it printed), the terminal
+    is read only (`TerminalView::set_reads_only`): a click or a drag
+    selects, and its right-click menu opens, but it never takes the
+    keyboard, so Esc and Return stay the dialog's. Cancel and a hard
+    stop end the program, and the pool hears the
     sign-in end only once the program has been reaped. After a hard
     stop the daemon asks the pool to save nothing more. Cancel or a
     hard stop while agy's help is asked ends the help, and agy's
