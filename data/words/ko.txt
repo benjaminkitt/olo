@@ -35767,6 +35767,9 @@ StyledEdit can’t save a new file in “{}” without the risk of replacing ano
 “{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
 ‘{}’이(가) 대체되지 않았습니다. ‘{}’에서는 원본 파일을 새 파일 옆에 보관할 수 없습니다. 다른 이름으로 저장하세요.
 
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+‘{}’이(가) 저장되지 않았습니다. 저장하면 이 문서는 텍스트로 기록되며, ‘{}’(으)로 끝나는 이름은 다른 종류의 문서로 읽힙니다. 다른 이름을 선택하거나 파일 ▸ 내보내기로 해당 형식의 사본을 만드세요.
+
 “{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
 ‘{}’이(가) 저장되는 동안 변경되어 StyledEdit가 파일을 그 이름으로 되돌리지 못했습니다. 그 자리에 있던 파일은 이제 같은 폴더에서 ‘{}’ 이름으로 되어 있습니다.
 

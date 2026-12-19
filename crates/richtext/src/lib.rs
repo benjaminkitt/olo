@@ -515,7 +515,7 @@ pub fn write(path: &Path, doc: &Document) -> Result<(), String> {
 
 pub use docx::{read as read_docx, write as write_docx};
 pub use odt::{read as read_odt, write as write_odt};
-pub use rtf::{MARK_LIMIT, Unmarked, check_mark, read as read_rtf, write as write_rtf};
+pub use rtf::{MARK_LIMIT, NOT_RTF, Unmarked, check_mark, read as read_rtf, write as write_rtf};
 
 #[cfg(test)]
 mod tests {

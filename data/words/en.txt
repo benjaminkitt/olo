@@ -11920,6 +11920,7 @@ StyledEdit can’t save a new file in “{}” without the risk of replacing ano
 “{}” wasn’t replaced. The file can’t be read. Save it under another name.
 “{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
 “{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
 “{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
 “{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
 “{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.

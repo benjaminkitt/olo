@@ -35767,6 +35767,9 @@ StyledEdit can’t save a new file in “{}” without the risk of replacing ano
 “{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
 未替换“{}”。无法在“{}”中的新文件旁保留原文件。请换用其他名称保存。
 
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+未保存“{}”。保存会将此文档写为文本，而以“{}”结尾的名称会被读作另一种文档。请选择其他名称，或通过 文件 ▸ 导出 制作该格式的副本。
+
 “{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
 “{}”在保存时被更改，StyledEdit 无法将文件恢复到该名称。原来在那里的文件现在在同一文件夹中名为“{}”。
 

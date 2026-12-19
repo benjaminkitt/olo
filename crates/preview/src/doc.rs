@@ -583,12 +583,20 @@ pub fn rich(doc: olo_richtext::Document) -> Vec<Block> {
                 .map(|row| {
                     row.iter()
                         .map(|cell| {
+                            // (Its paragraphs a space apart. One with no
+                            // text shown, a picture's or an empty one,
+                            // is spacing and is left out, as outside a
+                            // table.)
                             let mut out: Vec<Span> = Vec::new();
-                            for (k, cp) in cell.iter().enumerate() {
-                                if k > 0 {
+                            for cp in cell {
+                                let part = spans(&cp.spans);
+                                if part.iter().all(|s| s.text.trim().is_empty()) {
+                                    continue;
+                                }
+                                if !out.is_empty() {
                                     out.push(Span { text: " ".into(), ..Default::default() });
                                 }
-                                out.extend(spans(&cp.spans));
+                                out.extend(part);
                             }
                             out
                         })
@@ -871,11 +879,13 @@ mod tests {
         assert!(matches!(&b[9], Block::Table { rows, .. } if rows.len() == 2 && plain(&rows[1][1]) == "2"));
     }
 
-    /// A picture in a Word document's text isn't shown, and leaves the
-    /// words on its two sides apart: "10", a picture and "20" read
-    /// "10 20", in a cell and in code too, and in a link the space is
+    /// A picture in a Word, OpenDocument or Rich Text document's text
+    /// isn't shown, and leaves the words on its two sides apart: "10", a
+    /// picture and "20" read "10 20" in a heading, a list's item, a
+    /// quote, bold text, a cell and code too, and in a link the space is
     /// the link's. A space the text has already, on either side, isn't
-    /// doubled, and a paragraph of a picture alone adds nothing.
+    /// doubled, and a paragraph of a picture alone adds nothing: in a
+    /// cell, neither it nor an empty paragraph adds a second space.
     #[test]
     fn pictures_in_word_text_keep_words_apart() {
         use olo_richtext as rt;
@@ -892,18 +902,40 @@ mod tests {
                 para(vec![text("a "), picture(), text("bc"), picture(), text(" d")]),
                 para(vec![picture(), rt::Span { bold: true, ..picture() }]),
                 para(between().into_iter().map(linked).collect()),
-                rt::Paragraph { table: Some(rt::Table { rows: vec![vec![vec![para(between())]]], ..Default::default() }), ..Default::default() },
+                rt::Paragraph {
+                    table: Some(rt::Table {
+                        rows: vec![vec![vec![para(between())], vec![para(vec![text("Cell 10")]), para(vec![picture()]), para(Vec::new()), para(vec![text("20")])]]],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
                 rt::Paragraph { kind: rt::Kind::Code, ..para(between()) },
+                rt::Paragraph { kind: rt::Kind::Heading1, ..para(between()) },
+                rt::Paragraph { list: Some(rt::List { numbered: true, level: 0 }), ..para(between()) },
+                rt::Paragraph { list: Some(rt::List { numbered: false, level: 1 }), ..para(between()) },
+                rt::Paragraph { kind: rt::Kind::Quote, ..para(between()) },
+                para(between().into_iter().map(|s| rt::Span { bold: true, ..s }).collect()),
             ],
             ..Default::default()
         };
-        let b = rich(rt::read_docx(&rt::write_docx(&doc).unwrap()).unwrap());
-        assert_eq!(b.len(), 6, "{b:?}");
-        assert!(matches!(&b[0], Block::Para(s) if plain(s) == "10 20"), "{:?}", b[0]);
-        assert!(matches!(&b[1], Block::Para(s) if plain(s) == "symbol  means"), "{:?}", b[1]);
-        assert!(matches!(&b[2], Block::Para(s) if plain(s) == "a bc d"), "{:?}", b[2]);
-        assert!(matches!(&b[3], Block::Para(s) if plain(s) == "10 20" && s.iter().all(|s| s.link && s.url == url())), "{:?}", b[3]);
-        assert!(matches!(&b[4], Block::Table { rows, .. } if plain(&rows[0][0]) == "10 20"), "{:?}", b[4]);
-        assert!(matches!(&b[5], Block::Code { lines, .. } if *lines == ["10 20"]), "{:?}", b[5]);
+        for (format, b) in [
+            ("Word", rich(rt::read_docx(&rt::write_docx(&doc).unwrap()).unwrap())),
+            ("OpenDocument", rich(rt::read_odt(&rt::write_odt(&doc).unwrap()).unwrap())),
+            ("Rich Text", rich(rt::read_rtf(&rt::write_rtf(&doc).unwrap()).unwrap())),
+        ] {
+            let ten_twenty = |block: &Block| matches!(block, Block::Para(s) | Block::Heading(1, s) | Block::Item(_, _, s) if plain(s) == "10 20");
+            assert_eq!(b.len(), 13, "{format}: {b:?}");
+            assert!(ten_twenty(&b[0]), "{format}: {:?}", b[0]);
+            assert!(matches!(&b[1], Block::Para(s) if plain(s) == "symbol  means"), "{format}: {:?}", b[1]);
+            assert!(matches!(&b[2], Block::Para(s) if plain(s) == "a bc d"), "{format}: {:?}", b[2]);
+            assert!(matches!(&b[3], Block::Para(s) if plain(s) == "10 20" && s.iter().all(|s| s.link && s.url == url())), "{format}: {:?}", b[3]);
+            assert!(matches!(&b[4], Block::Table { rows, .. } if plain(&rows[0][0]) == "10 20" && plain(&rows[0][1]) == "Cell 10 20"), "{format}: {:?}", b[4]);
+            assert!(matches!(&b[5], Block::Code { lines, .. } if *lines == ["10 20"]), "{format}: {:?}", b[5]);
+            assert!(matches!(&b[6], Block::Heading(1, _)) && ten_twenty(&b[6]), "{format}: {:?}", b[6]);
+            assert!(matches!(&b[7], Block::Item(0, m, _) if m == "1.") && ten_twenty(&b[7]), "{format}: {:?}", b[7]);
+            assert!(matches!(&b[8], Block::Item(1, m, _) if m == "•") && ten_twenty(&b[8]), "{format}: {:?}", b[8]);
+            assert!(matches!((&b[9], &b[11]), (Block::QuoteStart(None), Block::QuoteEnd)) && ten_twenty(&b[10]), "{format}: {:?}", &b[9..12]);
+            assert!(matches!(&b[12], Block::Para(s) if plain(s) == "10 20" && s.iter().filter(|s| !s.text.trim().is_empty()).all(|s| s.bold)), "{format}: {:?}", b[12]);
+        }
     }
 }

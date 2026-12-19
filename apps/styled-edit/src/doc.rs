@@ -1270,6 +1270,13 @@ pub struct Loaded {
     /// attributes beside it (an old document, part 4a of the
     /// file-attributes design).
     pub legacy: bool,
+    /// Read as Rich Text: whether its mark stands (`olo_richtext::
+    /// check_mark`), so the file is one StyledEdit wrote, unchanged
+    /// since. One whose mark doesn't is another program's file, or was
+    /// changed: opened, it comes in as a copy, and a window that reads
+    /// it as its own asks before it replaces it. None: not read as Rich
+    /// Text.
+    pub marked: Option<bool>,
 }
 
 #[derive(Default)]
@@ -1382,6 +1389,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
         identity,
         entry: Some(place.entry),
         legacy,
+        marked: None,
     })
 }
 
@@ -1413,11 +1421,13 @@ fn open_entry(path: &Path) -> io::Result<(File, crate::entry::Entry)> {
 
 /// A Rich Text file (`bytes`, read from `file`) as the document it holds:
 /// its text, styles, paragraphs, pictures (kept as files till it is
-/// saved), header and footer, and Wrap Lines from beside it.
+/// saved), header and footer, and Wrap Lines from beside it. Whether
+/// its mark stands is checked on the same bytes.
 fn load_rich_text(file: &File, bytes: &[u8], identity: Option<Identity>, place: Place) -> io::Result<Loaded> {
+    let marked = olo_richtext::check_mark(bytes, &|| false).is_ok();
     let doc = olo_richtext::read_rtf(bytes).map_err(io::Error::other)?;
     let page = crate::convert::page_of(&doc);
-    let (text, runs, paras) = crate::convert::from_rich(doc)?;
+    let (text, runs, paras) = if marked { crate::convert::from_own_rich(doc)? } else { crate::convert::from_rich(doc)? };
     Ok(Loaded {
         text,
         runs: Some(runs),
@@ -1432,6 +1442,7 @@ fn load_rich_text(file: &File, bytes: &[u8], identity: Option<Identity>, place: 
         identity,
         entry: Some(place.entry),
         legacy: false,
+        marked: Some(marked),
     })
 }
 

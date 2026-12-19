@@ -239,6 +239,9 @@ pub enum Verdict {
     Ask(Card),
     /// Not saved there: the panel stays, this reason in the error look.
     Refuse(SharedString),
+    /// As [`Verdict::Refuse`], and this name put in the field in place of
+    /// the one typed, its stem selected to type over, as the panel opens.
+    RefuseAs(SharedString, String),
 }
 
 /// How a Save panel opened again asks about its name: the question about
@@ -630,6 +633,8 @@ pub enum Checked {
     /// be replaced (a folder, a pipe or a device, or what couldn't be
     /// looked at), saying why.
     Refused(SharedString),
+    /// The app refuses the name, saying why, and proposes this one.
+    RefusedAs(SharedString, String),
 }
 
 /// What is at `path` for a Save panel's check, its links followed: the
@@ -924,6 +929,7 @@ impl PanelView {
         // is as for any name.)
         let look = move |path: &Path| match check.map_or(Verdict::Go, |check| check(path, &choices)) {
             Verdict::Refuse(why) => Checked::Refused(why),
+            Verdict::RefuseAs(why, name) => Checked::RefusedAs(why, name),
             Verdict::Ask(card) => match at_name(path) {
                 Checked::Exists(_) => Checked::Asked(card),
                 other => other,
@@ -965,6 +971,10 @@ impl PanelView {
         let again = self.checking_what.take().is_some_and(|(_, _, again)| again);
         match checked {
             Checked::Refused(why) => self.refused = Some(why),
+            Checked::RefusedAs(why, name) => {
+                self.refused = Some(why);
+                self.propose(name, cx);
+            }
             Checked::Asked(card) => {
                 self.refused = None;
                 self.card = Some((card, path, again));
@@ -1418,6 +1428,25 @@ impl PanelView {
             self.changed();
             cx.invalidate();
         }
+    }
+
+    /// `name` put in Save's field by the app's check that refused the one
+    /// typed or opened from the list (`Verdict::RefuseAs`), its stem
+    /// selected to type over. The refusal stays until the name changes
+    /// again.
+    fn propose(&mut self, name: String, cx: &mut Cx<Self>) {
+        let Some(field) = &self.name else { return };
+        let stem = extension_at(&name).unwrap_or(name.len());
+        // (The name it is now: taken as it, the refusal isn't cleared.)
+        self.last_name = Some(name.clone());
+        field.update(cx, |f, cx| {
+            f.set_text(name, cx);
+            f.set_selection(0..stem, cx);
+        });
+        // (The keyboard goes to the name, from the list too, so Return
+        // saves the name proposed and typing replaces its stem.)
+        field.focus(cx);
+        self.named(cx);
     }
 
     /// Save's name set from the list or Go to File or Folder, as if typed
@@ -2341,6 +2370,53 @@ mod tests {
             // (The window's close answers Cancelled, after the test.)
             assert!(!answered.lock().unwrap().as_ref().is_some_and(|a| matches!(a.result, PanelResult::Chosen(_))), "a double-click, or a stale check, answered the question about another file");
             assert!(typing, "the name didn't take the keyboard back from the question's Cancel, or a stale check changed the question");
+        });
+    }
+
+    /// A file opened from the list with the keyboard there, whose name
+    /// the app's check refuses in favour of another (`Verdict::RefuseAs`),
+    /// gives the name field that other name, its stem selected, and the
+    /// keyboard, so Return saves the name proposed. Before, the keyboard
+    /// stayed in the list, where Return opened the refused file again
+    /// and typing searched the list.
+    #[test]
+    fn a_name_proposed_for_a_file_opened_from_the_list_takes_the_keyboard() {
+        crate::test_language::in_language("en", || {
+            let mut lint = crate::lint::Lint::new();
+            let dir = crate::test_dir::new("panel-propose-");
+            std::fs::write(dir.path().join("Notes.rtf"), "{\\rtf1 Notes}").unwrap();
+            let listing = read(dir.path(), &[]).unwrap();
+            let answered = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let answer = answered.clone();
+            let panel = FilePanel::save(dir.path(), "Untitled.md").check(|path, _| match path.extension().and_then(|e| e.to_str()) {
+                Some("rtf") => Verdict::RefuseAs("“Notes.rtf” wasn’t saved. Choose another name.".into(), "Notes.md".into()),
+                _ => Verdict::Go,
+            });
+            let (tx, rx) = std::sync::mpsc::channel();
+            lint.tree_after(
+                &window_options("Save As"),
+                move |cx| {
+                    let answer = answer.clone();
+                    PanelView::new(panel.clone(), Box::new(move |a| *answer.lock().unwrap() = Some(a)), cx)
+                },
+                move |v, cx| {
+                    v.all = listing;
+                    v.refilter(cx);
+                    let notes = v.items.iter().position(|it| it.name == "Notes.rtf").expect("Notes.rtf listed");
+                    v.list.state_mut().select(notes);
+                    v.list.focus(cx);
+                    v.message(PanelMsg::Open(notes), cx);
+                    let proposed = (named(v, cx), v.refused.is_some(), v.name.as_ref().is_some_and(|f| f.is_focused(cx)));
+                    v.message(PanelMsg::Save, cx);
+                    let _ = tx.send(proposed);
+                },
+            );
+            let (named, refused, typing) = rx.try_recv().expect("the panel wasn't driven");
+            assert_eq!(named, ("Notes.md".to_owned(), 0..5), "the name proposed, its stem selected");
+            assert!(refused, "the refusal wasn't said");
+            assert!(typing, "the keyboard stayed in the list");
+            let chosen = answered.lock().unwrap().take().map(|a| a.result);
+            assert!(matches!(&chosen, Some(PanelResult::Chosen(path)) if *path == dir.path().join("Notes.md")), "{chosen:?}");
         });
     }
 

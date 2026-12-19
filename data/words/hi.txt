@@ -36089,6 +36089,9 @@ StyledEdit किसी दूसरी फ़ाइल के बदले ज�
 “{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
 “{}” को बदला नहीं गया। “{}” में मूल फ़ाइल को नई फ़ाइल के साथ नहीं रखा जा सकता। इसे किसी दूसरे नाम से सहेजें।
 
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+“{}” को सहेजा नहीं गया। सहेजने पर यह दस्तावेज़ टेक्स्ट के रूप में लिखा जाता है, और “{}” पर ख़त्म होने वाला नाम किसी दूसरी तरह के दस्तावेज़ के रूप में पढ़ा जाता है। कोई दूसरा नाम चुनें, या फ़ाइल ▸ निर्यात करें से उस फ़ॉर्मैट में एक कॉपी बनाएँ।
+
 “{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
 “{}” सहेजे जाते समय बदल गई, और StyledEdit फ़ाइल को उस नाम पर वापस नहीं ला सका। जो वहाँ था, उसका नाम अब उसी फ़ोल्डर में “{}” है।
 

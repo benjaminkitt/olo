@@ -106,6 +106,11 @@ enum ToHub {
     /// started the read (`Hub::import`).
     Import(PathBuf),
     Imported(PathBuf, Box<Result<Imported, String>>, olo_kit::ExpectedWindow),
+    /// A Rich Text file opened, read as itself: one StyledEdit wrote and
+    /// nothing changed since (its mark stands), or an old document at a
+    /// Rich Text name. It is shown in a window of its own, as read, with
+    /// its stamp from before the read.
+    ReadAsItself(PathBuf, Stamp, Box<doc::Loaded>, olo_kit::ExpectedWindow),
     /// A window's document is this file now (saved under another name).
     Showing(u64, Option<PathBuf>),
     /// A window couldn't read its file: it goes, and this is said.
@@ -370,6 +375,12 @@ struct DocView {
     /// here, or restored from a build that kept none), which is never
     /// the file at the name.
     identity: Option<olo_kit::files::Identity>,
+    /// The file this window read as its own has a Rich Text name, and
+    /// no mark that stands (`doc::Loaded::marked`): another program's
+    /// file, Rich Text or not, or StyledEdit's changed since it wrote it.
+    /// Save asks before it replaces it (case 4c), till this window takes
+    /// a file it wrote as its own (`wrote_own_file`).
+    unmarked: bool,
     /// The window's own file as it read or last wrote it, its links
     /// followed: the one a save keeps beside the new file when it can't
     /// hold the document (road c), whatever the name shown leads to now.
@@ -897,6 +908,7 @@ impl DocView {
             page_only_here: false,
             page_to_restore: None,
             identity: None,
+            unmarked: false,
             own_entry: None,
             legacy: Some(false),
             saving: None,
@@ -1073,11 +1085,16 @@ impl DocView {
         self.set_mode(mode);
     }
 
-    /// Whether the window's file has a Rich Text name, or the name it is
-    /// being saved under now has: it is saved as Rich Text, so it is
-    /// shown as that and no other language. (Switched while the first
+    /// Whether the styled window's file has a Rich Text name, or the name
+    /// it is being saved under now has: it is saved as Rich Text, so it
+    /// is shown as that and no other language. (Switched while the first
     /// save is written, the next would write its source over the file.)
+    /// A Markdown or code window's name never holds it there: its text is
+    /// never written under such a name (`text_name_refused`).
     fn is_rich_text_file(&self) -> bool {
+        if !self.mode.is_styled() {
+            return false;
+        }
         let writing = match &self.work {
             Work::Writing { to, .. } => Some(to.as_path()),
             _ => None,
@@ -1157,6 +1174,19 @@ impl DocView {
         self.real_folder.as_deref().or_else(|| self.path.as_deref().and_then(Path::parent))
     }
 
+    /// The extension a file of the document's own kind takes: Markdown's,
+    /// a code language's first (Plain Text's for a language with none),
+    /// and for a styled document Rich Text's, or Plain Text's while it
+    /// holds only words and isn't Rich Text.
+    fn text_extension(&self) -> &'static str {
+        match &self.mode {
+            Mode::Markdown(_) => "md",
+            Mode::Code { code, .. } => code.language().extensions.first().copied().unwrap_or("txt"),
+            Mode::Styled if self.rich || !self.doc.is_plain() => "rtf",
+            Mode::Styled => "txt",
+        }
+    }
+
     /// Where Save As starts and the name it proposes. A file: its own
     /// folder and name. Without one, a name ending as the window would
     /// write it now (.md, a language's own, .rtf, or .txt for words
@@ -1167,12 +1197,7 @@ impl DocView {
         if let Some(path) = &self.path {
             return (path.parent().map_or_else(home, Path::to_path_buf), file_name(path));
         }
-        let extension = match &self.mode {
-            Mode::Markdown(_) => "md",
-            Mode::Code { code, .. } => code.language().extensions.first().copied().unwrap_or("txt"),
-            Mode::Styled if self.rich || !self.doc.is_plain() => "rtf",
-            Mode::Styled => "txt",
-        };
+        let extension = self.text_extension();
         if let Some(source) = &self.copied_from {
             let stem = source.file_stem().map_or_else(|| self.title(), |s| s.to_string_lossy().into_owned());
             return (source.parent().map_or_else(home, Path::to_path_buf), format!("{stem}.{extension}"));
@@ -2060,6 +2085,7 @@ impl View for DocView {
             page_only_here: d.page_only_here,
             page_not_kept_said: d.page_not_kept_said,
             identity: d.identity,
+            unmarked: Some(d.unmarked),
             own_entry: d.own_entry.clone(),
             legacy: d.legacy,
         })
@@ -2327,6 +2353,10 @@ struct PanelState {
     /// The look at the window's own file failed (`DocView::look_failed`):
     /// that file (`file`) isn't replaced.
     unread: bool,
+    /// A Markdown or code window's: the extension its text takes
+    /// (`DocView::text_extension`). None: a styled window, whose format
+    /// the panel chooses.
+    text_extension: Option<&'static str>,
 }
 
 impl PanelState {
@@ -2348,6 +2378,10 @@ enum Again {
     /// question that keeps the window's own file, or the ordinary one,
     /// about what is there then.
     Check,
+    /// As `Check`, on the window's own name with the format that writes
+    /// text (Plain Text in the styled editor): text refused under a name
+    /// read as another kind of document, said as it opens.
+    Text,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -2381,10 +2415,22 @@ fn check_save(path: &Path, choices: &[Choice], state: &Mutex<PanelState>) -> fil
     let name = file_name(path);
     // (The files are looked at with the state let go: the document's
     // window reads it too, and waits for nothing on disk.)
-    let (own, file, unread) = {
+    let (own, file, unread, text_extension) = {
         let state = lock(state);
-        (state.own.clone(), state.file.clone(), state.unread)
+        (state.own.clone(), state.file.clone(), state.unread, state.text_extension)
     };
+    // Text is never written under a name StyledEdit opens as another kind
+    // of document: the name of the document's own kind is proposed.
+    // (Plain Text under a Rich Text name is saved as Rich Text.)
+    let format = choices.iter().find(|c| c.id == "format").and_then(|c| keeps::Saved::of_id(&c.value));
+    let as_text = match format {
+        Some(keeps::Saved::Plain) => (olo_richtext::format_of(path) != Some("rtf")).then_some("txt"),
+        Some(_) => None,
+        None => text_extension,
+    };
+    if let Some((said, proposed)) = as_text.and_then(|extension| text_name_refused(path, extension)) {
+        return file_panel::Verdict::RefuseAs(said.into(), proposed);
+    }
     let entry = match entry::Entry::open_to_read(path) {
         Ok(None) => return file_panel::Verdict::Refuse(dangling_said(&name).into()),
         Ok(Some(entry)) => entry,
@@ -2481,6 +2527,22 @@ fn keep_of_tag(tag: &str) -> Option<(PathBuf, std::ffi::OsString)> {
 /// Why nothing was saved at `name`, a link to a file that isn't there.
 fn dangling_said(name: &str) -> String {
     olo_kit::tr!("“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.", name)
+}
+
+/// Why text isn't saved at `path`: a name StyledEdit opens as another
+/// kind of document (Rich Text, Word, OpenDocument), in any case. With
+/// it, the name proposed in its place: the same with `extension`, the
+/// one the document's own kind takes.
+fn text_name_refused(path: &Path, extension: &str) -> Option<(String, String)> {
+    olo_richtext::format_of(path)?;
+    let typed = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let said = olo_kit::tr!(
+        "“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.",
+        file_name(path),
+        typed
+    );
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    Some((said, format!("{stem}.{extension}")))
 }
 
 /// Says what happened, in an alert of the app's own with the info icon:
@@ -2738,6 +2800,13 @@ struct SavedDoc {
     /// [`DocView::identity`]. Older builds kept none: not known.
     #[serde(default)]
     identity: Option<olo_kit::files::Identity>,
+    /// [`DocView::unmarked`]. Older builds kept none and took every Rich
+    /// Text file they read for one StyledEdit wrote. A window restored
+    /// from such a build at a Rich Text name, its file's identity kept,
+    /// counts as unmarked, so its Save asks first. One with no identity
+    /// kept asks anyway, as its file is unknown (`Refused::Changed`).
+    #[serde(default)]
+    unmarked: Option<bool>,
     /// [`DocView::own_entry`]. Older builds kept none: not known.
     #[serde(default, with = "snapshot_path")]
     own_entry: Option<PathBuf>,
@@ -2907,15 +2976,16 @@ impl Hub {
     }
 
     fn open_file(&mut self, path: PathBuf) {
-        // Word, OpenDocument and RTF aren't plain text: in as a new
-        // document.
-        if olo_richtext::format_of(&path).is_some() {
-            return self.import(path);
-        }
         self.docs.retain(|d| d.window.is_open());
         if let Some(d) = self.docs.iter().find(|d| d.path.as_ref() == Some(&path)) {
             olo_kit::raise(Some(&d.window));
             return;
+        }
+        // Word, OpenDocument and RTF aren't plain text: in as a new
+        // document. (A Rich Text file StyledEdit wrote, unchanged since,
+        // opens as itself: `import`.)
+        if olo_richtext::format_of(&path).is_some() {
+            return self.import(path, true);
         }
         // A folder (dropped, named): said so, no window opened for it.
         if path.is_dir() {
@@ -2935,7 +3005,13 @@ impl Hub {
     /// document closes before the answer. Without it, an import chosen
     /// as the last document closed ended StyledEdit with nothing opened
     /// and nothing said.
-    fn import(&mut self, path: PathBuf) {
+    ///
+    /// Opened (`opened`), a Rich Text file is read as the window's own
+    /// file would be (`doc::load`), and these bytes decide (part 9 of the
+    /// file-attributes design): one whose mark stands, or an old document
+    /// at a Rich Text name, opens as itself under its own name, and any
+    /// other comes in as a copy. File ▸ Import always makes a copy.
+    fn import(&mut self, path: PathBuf, opened: bool) {
         let expected = olo_kit::expect_window();
         #[cfg(test)]
         let held = self.held.take();
@@ -2945,14 +3021,38 @@ impl Hub {
                 wait_for_test(Some(held));
                 told
             });
-            let r = match olo_richtext::format_of(&path) {
-                Some(_) => olo_richtext::read(&path).and_then(|doc| {
+            // A Rich Text file is read once, its mark checked on the same
+            // bytes (`doc::load`), opened or imported. (The stamp first, as
+            // a window's own read takes it.)
+            let read = doc::is_rich_text(&path).then(|| match look(&path) {
+                Ok(read_at) => doc::load(&path).map(|l| (read_at, l)),
+                Err(e) => Err(e),
+            });
+            let r = match (read, olo_richtext::format_of(&path)) {
+                (Some(Ok((read_at, l))), _) if opened && (l.marked == Some(true) || l.legacy || l.styles_unreadable) => {
+                    to_hub(ToHub::ReadAsItself(path, read_at, Box::new(l), expected));
+                    #[cfg(test)]
+                    if let Some(told) = told {
+                        let _ = told.send(());
+                    }
+                    return;
+                }
+                // (Rich Text imported, or opened without its mark: the
+                // copy is what was read, each picture's own formatting
+                // with it where the mark stands.)
+                (Some(Ok((_, l))), _) if l.marked.is_some() => Ok((l.text, l.runs.unwrap_or_default(), l.paras.unwrap_or_default(), l.page, l.wrap)),
+                // (A file at a Rich Text name that isn't Rich Text, or
+                // couldn't be read, is said so from that one read. A
+                // second read could wait for ever on a pipe.)
+                (Some(Ok(_)), _) => Err(olo_richtext::NOT_RTF.to_owned()),
+                (Some(Err(e)), _) => Err(reason(&e)),
+                (None, Some(_)) => olo_richtext::read(&path).and_then(|doc| {
                     let page = convert::page_of(&doc);
                     let (text, runs, paras) = convert::from_rich(doc).map_err(|e| reason(&e))?;
                     // (Wrap Lines, kept beside a Rich Text file StyledEdit saved.)
                     Ok((text, runs, paras, page, !doc::is_rich_text(&path) || doc::wrap_at(&path)))
                 }),
-                None => std::fs::read(&path).map_err(|e| e.to_string()).map(|bytes| {
+                (None, None) => std::fs::read(&path).map_err(|e| e.to_string()).map(|bytes| {
                     // (Its pictures from its own folder, through a link.)
                     let real = doc::real_place(&path).unwrap_or_else(|| path.clone());
                     let (text, runs, paras) = convert::from_markdown_in(&String::from_utf8_lossy(&bytes), real.parent());
@@ -3017,15 +3117,28 @@ impl Hub {
             ToHub::Open(path) => self.open_file(path),
             ToHub::New => self.new_doc(),
             ToHub::NewRich => self.new_rich(),
-            ToHub::Import(path) => self.import(path),
+            ToHub::Import(path) => self.import(path, false),
+            ToHub::ReadAsItself(path, read_at, loaded, expected) => {
+                // (Opened twice before the first read answered: one
+                // window, brought forward.)
+                self.docs.retain(|d| d.window.is_open());
+                if let Some(d) = self.docs.iter().find(|d| d.path.as_ref() == Some(&path)) {
+                    olo_kit::raise(Some(&d.window));
+                } else {
+                    self.add_window(Some(path.clone()), 0, move |d, cx| d.read_as_itself(path, read_at, loaded, cx));
+                }
+                drop(expected);
+            }
             ToHub::Imported(path, result, expected) => {
                 match *result {
                     Ok((text, runs, paras, page, wrap)) => {
                         self.untitled += 1;
                         let n = self.untitled;
-                        // A Word, OpenDocument or Rich Text file opened is
-                        // a copy: unsaved from its first edit, since until
-                        // then the file it came from holds it.
+                        // A Word, OpenDocument or Rich Text file imported
+                        // is a copy. So is one opened, unless it is Rich
+                        // Text that opened as itself (`ReadAsItself`). It
+                        // is unsaved from its first edit, since until then
+                        // the file it came from holds it.
                         let copy = olo_richtext::format_of(&path).is_some().then_some(path.clone());
                         self.add_window(None, n, move |d, _| {
                             let mut doc = Doc::with_paras(text, Some(runs), Some(paras));
@@ -3093,6 +3206,7 @@ impl Hub {
                         // (Its file isn't read: the one it read or wrote
                         // before, as kept, or not known.)
                         d.identity = s.identity;
+                        d.unmarked = s.unmarked.unwrap_or_else(|| d.identity.is_some() && path.as_deref().is_some_and(doc::is_rich_text));
                         d.own_entry = s.own_entry;
                         d.legacy = s.legacy;
                         let styled = runs.iter().any(|r| r.style != Style::default()) || !s.paras.is_empty();
@@ -3292,6 +3406,14 @@ impl DocView {
         let _ = open_alert(cx, "StyledEdit", "warning", &message, &["OK"], |_, _| {});
     }
 
+    /// `path` as the app read it for this window before it opened it
+    /// (`Hub::import`): shown as this window's own read would show it.
+    fn read_as_itself(&mut self, path: PathBuf, read_at: Stamp, loaded: Box<doc::Loaded>, cx: &mut Cx<Self>) {
+        self.stamps += 1;
+        self.work = Work::Reading(path.clone());
+        self.loaded(path, read_at, Ok(loaded), cx);
+    }
+
     /// Reads `path` (on a worker) as this window's document.
     fn load(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
         // One reader, and none beside a writer. A read asked for while
@@ -3427,6 +3549,8 @@ impl DocView {
                 self.read_only = l.read_only;
                 self.real_folder = l.real.as_deref().and_then(Path::parent).map(Path::to_path_buf);
                 self.identity = l.identity;
+                // (Only a mark that stands says StyledEdit wrote it.)
+                self.unmarked = doc::is_rich_text(&path) && l.marked != Some(true);
                 self.own_entry = l.entry.clone();
                 // (Styles that can't be read count as old, as a restored
                 // window's do: what is left of them is kept by a save.)
@@ -3657,6 +3781,11 @@ impl DocView {
         // old document at a Rich Text name keeps its original, and so
         // does one not known not to be old: below.)
         if styled && doc::is_rich_text(&path) && !self.old() {
+            // (Another program's Rich Text, or StyledEdit's changed since
+            // it wrote it: the panel, saying so, case 4c.)
+            if self.unmarked {
+                return self.save_panel(after, Why::Changed, None, cx);
+            }
             let dir = path.parent().map_or_else(home, Path::to_path_buf);
             let mine = self.own_file().map(|file| saving::Mine { file, read: self.identity, confirmed: false });
             let job = saving::Job {
@@ -3680,6 +3809,17 @@ impl DocView {
         if self.own_unheld().is_some() {
             let why = if styled && self.own_unheld_named().is_some() { Why::Plain } else { Why::Asked };
             return self.save_panel(after, why, None, cx);
+        }
+        // (Text under a name StyledEdit opens as another kind of document,
+        // as an older build could leave it, in any mode: the panel opens on
+        // that name, Plain Text chosen in the styled editor, and its check
+        // refuses the name as Save As would, proposing one of the
+        // document's own kind. What the styled editor writes here is text,
+        // so its name ends in .txt. Rich Text under a Rich Text name was
+        // written above.)
+        let extension = if styled { "txt" } else { self.text_extension() };
+        if text_name_refused(&path, extension).is_some() {
+            return self.save_panel(after, Why::Asked, Some(Again::Text), cx);
         }
         // Source code, Markdown and words alone: their text, in place.
         let (text, wrap, page, generation) = (self.doc.text().to_owned(), self.doc.wrap, self.doc.page.clone(), self.doc.generation);
@@ -3719,6 +3859,8 @@ impl DocView {
     /// Its own file written whole by this window: a look that failed, or
     /// styles that couldn't be read, no longer keep it read-only.
     fn wrote_own_file(&mut self) {
+        // (Its file is the one it wrote, whose mark stands.)
+        self.unmarked = false;
         if std::mem::take(&mut self.look_failed) | std::mem::take(&mut self.styles_unreadable) {
             self.read_only = false;
         }
@@ -3962,11 +4104,12 @@ impl DocView {
         let Some(s) = &mut self.saving else { return };
         let last = s.last.clone();
         let state = s.state.clone();
+        let text = matches!(again, Some(Again::Text));
         let (dir, mut name, format) = match &last {
             Some(c) => (c.dir.clone(), file_name(&c.path), c.format),
             None => {
                 let (dir, name) = self.proposed();
-                let format = styled.then(|| self.start_format());
+                let format = styled.then(|| if text { keeps::Saved::Plain } else { self.start_format() });
                 (dir, format.map_or(name.clone(), |f| named_for(&name, f)), format)
             }
         };
@@ -3981,7 +4124,7 @@ impl DocView {
                     name = next.to_string_lossy().into_owned();
                 }
             }
-            Some(Again::Check) => check = true,
+            Some(Again::Check | Again::Text) => check = true,
         }
         // (The notes given the panel are for the folder it opens in, read
         // with what that folder lost; its check knows the window's own
@@ -3992,6 +4135,7 @@ impl DocView {
             state.own = self.own_unheld();
             state.file = self.own_file();
             state.unread = self.look_failed;
+            state.text_extension = (!styled).then(|| self.text_extension());
             state.page_lost()
         };
         let mut panel = FilePanel::save(dir, name);
@@ -6131,7 +6275,8 @@ mod tests {
         on(&window, move |d, cx| d.export(to, Format::Rtf, cx));
         settled(&window, "exported");
         let rich = olo_richtext::read_rtf(&std::fs::read(&out).unwrap()).unwrap();
-        let picture = rich.paragraphs.iter().find_map(|p| p.picture.as_ref()).expect("no picture exported");
+        // (In its line, beside the words after it.)
+        let picture = rich.paragraphs.iter().flat_map(|p| p.picture.iter().chain(p.spans.iter().filter_map(|s| s.picture.as_ref()))).next().expect("no picture exported");
         assert_eq!(picture.data, printer, "another file exported for its picture");
         window.close();
     }
@@ -6269,9 +6414,11 @@ mod tests {
 
     /// A save whose folder can't be synced once the file is under its
     /// name isn't a save: the window stays unsaved, and says why, naming
-    /// the file and where the original was kept. Before, the sync's answer
-    /// was never read, and the window was marked saved (and could close)
-    /// over a file not sure to be on the disk.
+    /// the file and where the original was kept. When the file replaced
+    /// was another program's Rich Text, the window takes the new file as
+    /// its own, and its next Save writes there without asking. Before,
+    /// the sync's answer was never read, and the window was marked saved
+    /// (and could close) over a file not sure to be on the disk.
     #[test]
     fn a_save_whose_folder_wont_sync_stays_unsaved() {
         let _lint = olo_kit::lint::Lint::new();
@@ -6316,6 +6463,33 @@ mod tests {
         shown(&window, &olo_kit::tr!("“{}” couldn't be saved. {}", "Clean.txt", error));
         assert!(on(&window, |d, _| d.doc.edited() && d.may_run("save")), "marked saved over a folder that wasn't synced, or Save greyed");
         assert_eq!(text_in(&path), "Agenda");
+        window.close();
+        // Another program's Rich Text, replaced after the question: the
+        // window takes the file it wrote as its own, so the next Save
+        // writes there without asking.
+        let path = scratch.path().join("Theirs.rtf");
+        std::fs::write(&path, b"{\\rtf1\\ansi\\deff0 Agenda}").unwrap();
+        let window = open(Some(&path));
+        settled(&window, "opened");
+        on(&window, |d, cx| {
+            typed(d, " for Monday");
+            d.calls = Some(Box::new(SyncFails));
+            d.save(None, After::Nothing, cx);
+        });
+        shown(&window, &olo_kit::tr!("“{}” changed outside this window. Save it under another name, or replace it.", "Theirs.rtf"));
+        let panel = save_panel(&window);
+        to_panel(&window, &panel, file_panel::PanelMsg::Save);
+        shown(&window, &replace_said("Theirs.rtf"));
+        to_panel(&window, &panel, file_panel::PanelMsg::Replace(true));
+        shown(&window, &olo_kit::tr!("“{}” couldn't be saved. {}", "Theirs.rtf", error));
+        on(&window, |d, cx| {
+            d.calls = None;
+            d.save(None, After::Nothing, cx);
+        });
+        settled(&window, "saved");
+        assert!(on(&window, |d, _| d.saving.is_none() && !d.doc.edited()), "Save asked again about the file the window wrote");
+        assert_eq!(olo_richtext::check_mark(&std::fs::read(&path).unwrap(), &|| false), Ok(()));
+        assert_eq!(doc::load(&path).unwrap().text, "Agenda for Monday");
         window.close();
     }
 
@@ -7153,6 +7327,279 @@ mod tests {
         back.close();
     }
 
+    /// A Rich Text file opens as itself, under its own name, only while
+    /// its mark stands (part 9 of the file-attributes design): one
+    /// StyledEdit wrote, unchanged since, opens there, opened again is
+    /// the same window, and Save writes it in place. When another program
+    /// rewrites it, as Rich Text or as text alone, the window reads it
+    /// again, and its Save asks first, proposing its own name, after a
+    /// reload too, from a build that kept no record of the mark as well. A
+    /// file changed after its mark, or another program's, comes in as a
+    /// copy, and so does any through File ▸ Import, StyledEdit's own with
+    /// each picture in the formatting it was saved in. One that isn't Rich
+    /// Text, or isn't a file, is said to be so from its one read. Before,
+    /// every Rich Text file came in as a copy.
+    #[test]
+    fn a_rich_text_file_opens_as_itself_only_while_its_mark_stands() {
+        // (A program of its own, whose pictures are held in a cache of its
+        // own.)
+        if crate::pictures::tests::own_cache("tests::a_rich_text_file_opens_as_itself_only_while_its_mark_stands").is_some() {
+            return;
+        }
+        let program_ended = styled_edit();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().to_owned();
+        let rtf = |text: &str| olo_richtext::write_rtf(&super::convert::to_rich(text, &[Run { len: text.len(), style: Style::default() }], &[], Align::Left)).unwrap();
+        let read_in = |message: ToHub| {
+            let (release, answered) = hold_import();
+            to_hub(message);
+            imported(release, answered);
+        };
+        let copy_of = |path: &Path| {
+            let path = path.to_owned();
+            documents().into_iter().filter(|(at, _)| at.is_none()).map(|(_, w)| w).find(|w| on(w, |d, _| d.copied_from.clone()).as_ref() == Some(&path))
+        };
+        // StyledEdit's own: as itself, once, and saved in place.
+        let report = dir.join("Report.rtf");
+        std::fs::write(&report, rtf("Agenda")).unwrap();
+        read_in(ToHub::Open(report.clone()));
+        let (at, window) = documents().into_iter().next().expect("the Rich Text file’s window");
+        assert_eq!(at.as_ref(), Some(&report), "a Rich Text file StyledEdit wrote came in as a copy");
+        settled(&window, "read");
+        to_hub(ToHub::Open(report.clone()));
+        hub(|_| ());
+        assert_eq!(documents().len(), 1, "opened again, a second window");
+        on(&window, |d, cx| {
+            typed(d, " for Monday");
+            d.save(None, After::Nothing, cx);
+        });
+        settled(&window, "saved");
+        assert!(on(&window, |d, _| d.saving.is_none()), "Save asked where");
+        let saved = std::fs::read(&report).unwrap();
+        assert_eq!(olo_richtext::check_mark(&saved, &|| false), Ok(()));
+        assert_eq!(doc::load(&report).unwrap().text, "Agenda for Monday");
+        // Another program rewrites it, as Rich Text or as text alone: read
+        // again, and Save asks first, after a reload too (from this build,
+        // or from one that kept no record of the mark), and their bytes
+        // stay.
+        let minutes = dir.join("Minutes.rtf");
+        std::fs::write(&minutes, rtf("Minutes")).unwrap();
+        read_in(ToHub::Open(minutes.clone()));
+        let mut reloads = Vec::new();
+        for (path, theirs, text) in [(&report, &b"{\\rtf1\\ansi\\deff0 Their agenda}"[..], "Their agenda"), (&minutes, &b"Their minutes"[..], "Their minutes")] {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let window = documents().into_iter().find(|(at, _)| at.as_ref() == Some(path)).map(|(_, w)| w).expect("the file’s own window");
+            settled(&window, "read");
+            std::fs::write(path, theirs).unwrap();
+            window.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
+            settled(&window, "read again");
+            assert_eq!(on(&window, |d, _| d.doc.text().to_owned()), text);
+            on(&window, |d, _| typed(d, " and mine"));
+            let changed = olo_kit::tr!("“{}” changed outside this window. Save it under another name, or replace it.", name);
+            let state: serde_json::Value = serde_json::from_str(&on(&window, |d, cx| d.save_state(cx)).unwrap()).unwrap();
+            let mut older = state.clone();
+            assert!(older.as_object_mut().unwrap().remove("unmarked").is_some(), "the snapshot kept no record of the mark");
+            for state in [state, older] {
+                let reloaded = restored(serde_json::json!([state]));
+                let back = &reloaded.docs[0].window;
+                settled(back, "restored");
+                on(back, |d, cx| d.save(None, After::Nothing, cx));
+                shown(back, &changed);
+                assert_eq!(std::fs::read(path).unwrap(), theirs, "{name}: another program’s file was written over after a reload");
+                let panel = save_panel(back);
+                to_panel(back, &panel, file_panel::PanelMsg::Cancel);
+                settled(back, "the panel put away");
+                reloads.push(reloaded);
+            }
+            on(&window, |d, cx| d.save(None, After::Nothing, cx));
+            assert!(panel_settled(&window).is_some(), "{name}: Save didn’t ask");
+            shown(&window, &changed);
+            assert!(shows_value(name), "the panel didn’t propose the file’s own name: {:?}", values());
+            assert_eq!(std::fs::read(path).unwrap(), theirs, "{name}: another program’s file was written over");
+            let panel = save_panel(&window);
+            to_panel(&window, &panel, file_panel::PanelMsg::Cancel);
+            settled(&window, "the panel put away");
+        }
+        // A file that isn't Rich Text, and a pipe, are said so from the
+        // one read. A second read would wait for ever on a pipe no
+        // program writes to.
+        let wait = dir.join("Wait.rtf");
+        let pipe = std::ffi::CString::new(wait.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a C string, alive for the call.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        let plain = dir.join("Plain.rtf");
+        std::fs::write(&plain, "Minutes").unwrap();
+        for (path, why) in [(&wait, std::io::Error::from_raw_os_error(libc::ENXIO).to_string()), (&plain, olo_richtext::NOT_RTF.to_owned())] {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            read_in(ToHub::Open(path.clone()));
+            assert!(says(&olo_kit::tr!("“{}” couldn't be imported. {}", name, why)), "{name}: {:?}", said());
+        }
+        // Changed after its mark, or another program's: a copy.
+        let changed = dir.join("Changed.rtf");
+        std::fs::write(&changed, String::from_utf8(rtf("Agenda")).unwrap().replacen("Agenda", "Agendo", 1)).unwrap();
+        read_in(ToHub::Open(changed.clone()));
+        assert!(copy_of(&changed).is_some(), "a Rich Text file changed after its mark opened as itself");
+        let other = dir.join("Other.rtf");
+        std::fs::write(&other, b"{\\rtf1\\ansi\\deff0 Minutes}").unwrap();
+        read_in(ToHub::Open(other.clone()));
+        let copy = copy_of(&other).expect("another program’s Rich Text didn’t come in as a copy");
+        assert_eq!(on(&copy, |d, _| d.doc.text().to_owned()), "Minutes");
+        // File ▸ Import: a copy, StyledEdit's own file too, each picture
+        // in its own formatting where the mark stands: a heading's not
+        // bold, a link's not underlined.
+        let own = dir.join("Own.rtf");
+        let picture = |s: Style| Style { picture: Some(super::doc::Picture { path: PRINTER.into(), width: 24.0, height: 18.0, alt: "A printer".into() }), ..s };
+        let mut heading = Style::default();
+        super::doc::Kind::Heading1.apply(&mut heading);
+        let link = Style { underline: true, color: Some(super::convert::LINK), link: Some("https://example.com/a".into()), ..Style::default() };
+        let text = "Heading \u{FFFC}\nLink \u{FFFC}";
+        let runs = [
+            Run { len: 8, style: heading.clone() },
+            Run { len: 3, style: picture(Style { bold: false, ..heading.clone() }) },
+            Run { len: 1, style: heading },
+            Run { len: 5, style: Style::default() },
+            Run { len: 3, style: picture(Style { underline: false, ..link }) },
+        ];
+        let paras = [super::doc::Para { kind: super::doc::Kind::Heading1, ..super::doc::Para::default() }, super::doc::Para::default()];
+        std::fs::write(&own, olo_richtext::write_rtf(&super::convert::to_rich(text, &runs, &paras, Align::Left)).unwrap()).unwrap();
+        assert_eq!(olo_richtext::check_mark(&std::fs::read(&own).unwrap(), &|| false), Ok(()));
+        read_in(ToHub::Import(own.clone()));
+        let copy = copy_of(&own).expect("a Rich Text file imported opened as itself");
+        let pictures: Vec<_> = on(&copy, |d, _| d.doc.runs().iter().filter(|r| r.style.picture.is_some()).map(|r| (r.style.bold, r.style.underline, r.style.link.is_some())).collect());
+        assert_eq!(pictures, [(false, false, false), (false, false, true)], "a picture imported took its paragraph’s or link’s look");
+        close_what_is_left();
+        program_ended.recv_timeout(HANG_GUARD).expect("StyledEdit didn’t end with its last window");
+    }
+
+    /// Document ▸ Language's item for the window's own language: whether
+    /// it is checked, and enabled.
+    fn own_language(window: &WindowHandle<DocView>) -> Option<(bool, bool)> {
+        on(window, |d, _| {
+            let own = format!("language:{}", d.mode.id());
+            super::language_menu(d).items.into_iter().find_map(|item| match item {
+                olo_kit::menu::MenuItem::Action(a) if a.command == own => Some((a.checked, a.enabled)),
+                _ => None,
+            })
+        })
+    }
+
+    /// Text is never saved under a name StyledEdit opens as another kind
+    /// of document (Rich Text, Word, OpenDocument, in any case), from a
+    /// Markdown window, a code window, or the styled editor with Plain
+    /// Text chosen: the Save panel refuses it, saying why, and proposes
+    /// the name with the document's own extension, which Return then
+    /// saves. A Markdown window left over such a name by an older build
+    /// opens the panel the same way, and its Language menu isn't held to
+    /// Rich Text by the name; the refusal goes when the name changes.
+    /// Switched to the styled editor while it holds only words, such a
+    /// window's Save is refused too, on its own name with Plain Text
+    /// chosen, and the panel proposes Plain Text's name. Before, the text
+    /// was written there, and StyledEdit then read the file as a broken
+    /// document.
+    #[test]
+    fn text_is_never_saved_under_a_name_read_as_another_kind_of_document() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().to_owned();
+        let refused = |name: &str, typed: &str| {
+            olo_kit::tr!(
+                "“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.",
+                name,
+                typed
+            )
+        };
+        let save_as = |text: &'static str, language: &'static str| {
+            let window = open(None);
+            on(&window, move |d, cx| {
+                typed(d, text);
+                d.choose_language(language);
+                d.command("save-as", cx);
+            });
+            settled(&window, "the Save panel open");
+            let panel = save_panel(&window);
+            (window, panel)
+        };
+        let names = |window: &WindowHandle<DocView>, panel: &WindowHandle<file_panel::PanelView>, typed: &[(&str, &str)], proposed: &str| {
+            for (name, extension) in typed {
+                to_panel(window, panel, file_panel::PanelMsg::GoTo(dir.join(name)));
+                to_panel(window, panel, file_panel::PanelMsg::Save);
+                shown(window, &refused(name, extension));
+                assert!(shows_value(proposed), "{name}: “{proposed}” wasn’t proposed: {:?}", values());
+                assert!(!dir.join(name).exists(), "{name} was written");
+            }
+            to_panel(window, panel, file_panel::PanelMsg::Save);
+            settled(window, "saved");
+        };
+        let (window, panel) = save_as("# Notes", "markdown");
+        names(&window, &panel, &[("notes.rtf", ".rtf"), ("notes.DOCX", ".DOCX")], "notes.md");
+        assert!(text_in(&dir.join("notes.md")).starts_with("# Notes"));
+        assert_eq!(own_language(&window), Some((true, true)));
+        window.close();
+        let (window, panel) = save_as("fn main() {}", "rust");
+        names(&window, &panel, &[("main.odt", ".odt")], "main.rs");
+        assert!(text_in(&dir.join("main.rs")).starts_with("fn main"));
+        assert_eq!(own_language(&window), Some((true, true)));
+        window.close();
+        let (window, panel) = save_as("Words", "styled");
+        to_panel(&window, &panel, file_panel::PanelMsg::Choice(0, "txt".into()));
+        names(&window, &panel, &[("words.docx", ".docx")], "words.txt");
+        assert_eq!(text_in(&dir.join("words.txt")), "Words");
+        assert_eq!(own_language(&window), Some((true, true)));
+        window.close();
+        // A Markdown window over notes.rtf, as an older build could leave
+        // it, unsaved.
+        let notes = dir.join("Notes.rtf");
+        std::fs::write(&notes, "# Notes").unwrap();
+        let mut state = unsaved_over(&notes, false);
+        state["mode"] = "markdown".into();
+        let back = restored(serde_json::json!([state]));
+        let window = &back.docs[0].window;
+        settled(window, "restored");
+        assert_eq!(own_language(window), Some((true, true)));
+        on(window, |d, cx| d.save(None, After::Nothing, cx));
+        shown(window, &refused("Notes.rtf", ".rtf"));
+        assert!(shows_value("Notes.md"), "“Notes.md” wasn’t proposed: {:?}", values());
+        assert_eq!(std::fs::read(&notes).unwrap(), b"# Notes");
+        // The refusal goes with the name it refused: another name, and
+        // Save writes it there.
+        let panel = save_panel(window);
+        to_panel(window, &panel, file_panel::PanelMsg::GoTo(dir.join("Other.md")));
+        assert!(panel_settled(window).is_some());
+        assert!(!says(&refused("Notes.rtf", ".rtf")), "the refusal outlived the name it refused: {:?}", said());
+        to_panel(window, &panel, file_panel::PanelMsg::Save);
+        settled(window, "saved");
+        assert_eq!(text_in(&dir.join("Other.md")), "Agenda");
+        assert_eq!(std::fs::read(&notes).unwrap(), b"# Notes");
+        window.close();
+        // A Markdown window over Notes.docx, switched to the styled editor
+        // while it holds only words, Rich Text's or not: Save would write
+        // text, so the panel opens on that name with Plain Text chosen,
+        // refuses it and proposes Plain Text's, and asks nothing about
+        // another file.
+        let notes = dir.join("Notes.docx");
+        std::fs::write(&notes, "# Notes").unwrap();
+        let other = dir.join("Notes.docx.rtf");
+        std::fs::write(&other, "{\\rtf1 Other}").unwrap();
+        for rich in [false, true] {
+            let mut state = unsaved_over(&notes, false);
+            state["mode"] = "markdown".into();
+            state["rich"] = rich.into();
+            let back = restored(serde_json::json!([state]));
+            let window = &back.docs[0].window;
+            settled(window, "restored");
+            on(window, |d, cx| {
+                d.command("language:styled", cx);
+                d.save(None, After::Nothing, cx);
+            });
+            shown(window, &refused("Notes.docx", ".docx"));
+            assert!(shows_value("Notes.txt"), "rich {rich}: “Notes.txt” wasn’t proposed: {:?}", values());
+            assert!(!says(&replace_said("Notes.docx.rtf")), "rich {rich}: asked about another file: {:?}", said());
+            assert_eq!(std::fs::read(&notes).unwrap(), b"# Notes", "rich {rich}: text was written over a Word document’s name");
+            assert_eq!(std::fs::read(&other).unwrap(), b"{\\rtf1 Other}");
+            window.close();
+        }
+    }
+
     /// The printer picture the tests put in documents.
     const PRINTER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png");
 
@@ -7176,10 +7623,10 @@ mod tests {
     }
 
     /// The descriptions of a Rich Text document's pictures, in order,
-    /// those in a table's cells too.
+    /// those in a line and in a table's cells too.
     fn pictures_in(doc: &olo_richtext::Document) -> Vec<String> {
         let paragraphs = doc.paragraphs.iter().flat_map(|p| std::iter::once(p).chain(p.table.iter().flat_map(|t| t.rows.iter().flatten().flatten())));
-        paragraphs.filter_map(|p| p.picture.as_ref()).map(|p| p.alt.clone()).collect()
+        paragraphs.flat_map(|p| p.picture.iter().chain(p.spans.iter().filter_map(|s| s.picture.as_ref()))).map(|p| p.alt.clone()).collect()
     }
 
     /// A styled document saved under a .rtf name (in any case) is a Rich
@@ -7561,21 +8008,23 @@ mod tests {
         imported(release, answered);
         let empty = documents().into_iter().nth(2).expect("the empty copy’s window").1;
         assert_eq!(reloaded(&empty), (String::new(), false), "a copy of an empty file, not changed, came back unsaved");
-        // A Rich Text file StyledEdit saved with Wrap Lines off opens with
-        // it off.
+        // A Rich Text file StyledEdit saved with Wrap Lines off opens as
+        // itself, with it off.
         let notes = dir.join("Notes.rtf");
         let plain = [Run { len: 5, style: Style::default() }];
         let rtf = olo_richtext::write_rtf(&super::convert::to_rich("Notes", &plain, &[], Align::Left)).unwrap();
         doc::save(&notes, std::str::from_utf8(&rtf).unwrap(), false, None).unwrap();
         let (release, answered) = hold_import();
-        to_hub(ToHub::Open(notes));
+        to_hub(ToHub::Open(notes.clone()));
         imported(release, answered);
-        let notes = documents().into_iter().nth(3).expect("the Rich Text copy’s window").1;
-        assert!(!on(&notes, |d, _| d.doc.wrap), "Wrap Lines kept beside a Rich Text file wasn’t read");
-        // A Rich Text file's copy made Markdown: Save As proposes `.md`
-        // beside it, and saved there, the Rich Text file is as it was.
+        let (at, window) = documents().into_iter().nth(3).expect("the Rich Text file’s window");
+        assert_eq!(at, Some(notes), "a Rich Text file StyledEdit wrote came in as a copy");
+        assert!(!on(&window, |d, _| d.doc.wrap), "Wrap Lines kept beside a Rich Text file wasn’t read");
+        // A copy of another program's Rich Text file (no mark) made
+        // Markdown: Save As proposes `.md` beside it, and saved there, the
+        // Rich Text file is as it was.
         let report = dir.join("Report.rtf");
-        let empty = olo_richtext::write_rtf(&olo_richtext::Document::default()).unwrap();
+        let empty = b"{\\rtf1\\ansi\\deff0 }".to_vec();
         std::fs::write(&report, &empty).unwrap();
         let (release, answered) = hold_import();
         to_hub(ToHub::Open(report.clone()));

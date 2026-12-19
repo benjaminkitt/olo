@@ -390,6 +390,163 @@ mod tests {
         Job { path: path.to_owned(), dir: path.parent().unwrap().to_owned(), format, road: Road::New, own: None, mine: None, styled: true, shown, page_may_go, unread: false }
     }
 
+    /// A styled document saved as Rich Text reads back as the document it
+    /// was, compared field by field (part 9 of the file-attributes
+    /// design), and its mark stands. Its newlines are in the style of the
+    /// text before them, as typing leaves them (one styled apart comes
+    /// back in that style). It holds every kind of paragraph and setting,
+    /// every style, a picture in the line of a heading, plain and bold
+    /// text, a link, a list, a quote, code and a table's cell, each with
+    /// its description, pictures not in their paragraph's or link's look
+    /// (a heading's not bold, a link's not underlined, a quote's not
+    /// italic, code's in Georgia), a picture of its own, the bold tab
+    /// between two bold cells, and the header and footer. Exported as
+    /// Word, OpenDocument or Rich Text, each picture stays in its line.
+    /// Before, each picture in a line became a paragraph of its own,
+    /// which Quick Look showed as three, the tab between bold cells came
+    /// back plain, and a picture came back in its paragraph's look.
+    #[test]
+    fn a_rich_text_save_reads_back_as_the_document_it_was() {
+        use crate::doc::{Kind, List, Para, Row, Tab, TabAlign};
+        if let Some(dir) = crate::pictures::tests::own_cache("saving::tests::a_rich_text_save_reads_back_as_the_document_it_was") {
+            assert_eq!(crate::pictures::tests::held_in(&dir), 1, "the picture read back, held once");
+            return;
+        }
+        const PIC: &str = "\u{FFFC}";
+        let kind = |kind: Kind| {
+            let mut s = Style::default();
+            kind.apply(&mut s);
+            s
+        };
+        let pic = |s: &Style| Style { picture: Some(Picture { path: PRINTER.into(), width: 48.0, height: 36.0, alt: "A printer".into() }), ..s.clone() };
+        let with = |f: fn(&mut Style)| {
+            let mut s = Style::default();
+            f(&mut s);
+            s
+        };
+        let body = Style::default();
+        let bold = with(|s| s.bold = true);
+        let link = Style { underline: true, color: Some(convert::LINK), link: Some("https://example.com/a".into()), ..Style::default() };
+        let (mut text, mut runs, mut paras) = (String::new(), Vec::<Run>::new(), Vec::<Para>::new());
+        let mut line = |para: Para, parts: &[(&str, &Style)]| {
+            if !paras.is_empty() {
+                // (The newline ending the one before: text in its last
+                // style, as it is typed.)
+                let style = runs.last().map(|r| Style { picture: None, ..r.style.clone() }).unwrap_or_default();
+                text.push('\n');
+                runs.push(Run { len: 1, style });
+            }
+            for (t, s) in parts {
+                text.push_str(t);
+                runs.push(Run { len: t.len(), style: (*s).clone() });
+            }
+            paras.push(para);
+        };
+        let of = |k: Kind| Para { kind: k, ..Para::default() };
+        let between = |first: &'static str, s: &Style| [(first, s.clone()), (PIC, pic(s)), ("20", s.clone())];
+        let own = |first: &'static str, s: &Style, its: Style| vec![(first, s.clone()), (PIC, pic(&its)), ("20", s.clone())];
+        let parts = |v: &[(&'static str, Style)]| v.to_vec();
+        let lines: Vec<(Para, Vec<(&str, Style)>)> = vec![
+            (of(Kind::Title), parts(&[("A Title", kind(Kind::Title))])),
+            (of(Kind::Heading1), between("Heading 10", &kind(Kind::Heading1)).to_vec()),
+            (of(Kind::Heading2), parts(&[("Two", kind(Kind::Heading2))])),
+            (of(Kind::Heading3), parts(&[("Three", kind(Kind::Heading3))])),
+            (
+                Para::default(),
+                parts(&[
+                    ("Plain, ", body.clone()),
+                    ("bold", bold.clone()),
+                    (", ", body.clone()),
+                    ("italic", with(|s| s.italic = true)),
+                    (", ", body.clone()),
+                    ("under", with(|s| s.underline = true)),
+                    (", ", body.clone()),
+                    ("struck", with(|s| s.strikeout = true)),
+                    (", ", body.clone()),
+                    ("big", with(|s| s.size = 18.0)),
+                    (", ", body.clone()),
+                    ("red", with(|s| s.color = Some([200, 40, 40]))),
+                    (", ", body.clone()),
+                    ("Georgia", with(|s| s.family = "Georgia".into())),
+                    (", ", body.clone()),
+                    ("code", with(|s| s.family = doc::MONOSPACE.into())),
+                    (", ", body.clone()),
+                    ("a link", link.clone()),
+                    (".", body.clone()),
+                ]),
+            ),
+            (Para::default(), between("10", &body).to_vec()),
+            (Para::default(), between("Bold 10", &bold).to_vec()),
+            (Para::default(), between("Link 10", &link).to_vec()),
+            (Para { list: List::Bullet, ..Para::default() }, between("Bullet 10", &body).to_vec()),
+            (Para { list: List::Bullet, level: 1, ..Para::default() }, parts(&[("Sub", body.clone())])),
+            (Para { list: List::Number, ..Para::default() }, between("Numbered 10", &body).to_vec()),
+            (of(Kind::Quote), between("Quote 10", &kind(Kind::Quote)).to_vec()),
+            (of(Kind::Code), between("Code 10", &kind(Kind::Code)).to_vec()),
+            // Pictures whose formatting isn't their paragraph's or link's.
+            (of(Kind::Heading1), own("Heading, picture not bold ", &kind(Kind::Heading1), Style { bold: false, ..kind(Kind::Heading1) })),
+            (Para::default(), own("Link, picture not underlined ", &link, Style { underline: false, ..link.clone() })),
+            (of(Kind::Quote), own("Quote, picture not italic ", &kind(Kind::Quote), Style { italic: false, ..kind(Kind::Quote) })),
+            (of(Kind::Code), own("Code, picture in Georgia ", &kind(Kind::Code), Style { family: "Georgia".into(), ..kind(Kind::Code) })),
+            (
+                Para { left: 18.0, first: 36.0, right: 9.0, tabs: vec![Tab { x: 144.0, align: TabAlign::Right }, Tab { x: 216.0, align: TabAlign::Decimal }], ..Para::default() },
+                parts(&[("Ruled\t1\t2.5", body.clone())]),
+            ),
+            (Para { align: Some(Align::Center), ..Para::default() }, parts(&[("Centred", body.clone())])),
+            (Para { align: Some(Align::Right), ..Para::default() }, parts(&[("Right", body.clone())])),
+            (Para { align: Some(Align::Justify), ..Para::default() }, parts(&[("Justified", body.clone())])),
+            (Para { level: 2, ..Para::default() }, parts(&[("Indented twice", body.clone())])),
+            (Para { align: Some(Align::Center), ..Para::default() }, parts(&[(PIC, pic(&body))])),
+            (Para { row: Some(Row { columns: vec![0.75, 0.25], header: true }), ..Para::default() }, parts(&[("Name", bold.clone()), ("\t", bold.clone()), ("Size", bold.clone())])),
+            (Para { row: Some(Row { columns: vec![0.75, 0.25], header: false }), ..Para::default() }, [between("Cell 10", &body).to_vec(), parts(&[("\t1", body.clone())])].concat()),
+            (Para::default(), parts(&[("After", body.clone())])),
+            (Para::default(), Vec::new()),
+            (Para::default(), parts(&[("End", body.clone())])),
+        ];
+        for (para, parts) in &lines {
+            let parts: Vec<(&str, &Style)> = parts.iter().map(|(t, s)| (*t, s)).collect();
+            line(para.clone(), &parts);
+        }
+        let page = doc::Page { header: [String::new(), "Minutes".into(), String::new()], footer: [String::new(), String::new(), "{page} of {pages}".into()] };
+        let d = Document { generation: 1, text, runs, paras, align: Align::Left, wrap: true, page: Some(page) };
+        // (Each picture's file read: the path it is held under is the
+        // reader's own.)
+        let compared = |runs: &[Run]| {
+            let mut runs = runs.to_vec();
+            for r in &mut runs {
+                if let Some(p) = &mut r.style.picture {
+                    p.path = format!("{:?}", std::fs::read(&p.path).unwrap());
+                }
+            }
+            runs
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Sample.rtf");
+        let Outcome::Saved { .. } = run(&d, &job(&path, Saved::Rich, &d, false), &entry::System) else { panic!("not saved") };
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(olo_richtext::check_mark(&bytes, &|| false), Ok(()), "the mark of a file StyledEdit wrote");
+        let read = doc::load(&path).unwrap();
+        assert_eq!(read.marked, Some(true));
+        assert_eq!(read.text, d.text);
+        assert_eq!(read.paras.as_deref(), Some(&d.paras[..]));
+        assert_eq!(read.page, d.page);
+        let as_doc = |text: &str, runs: Vec<Run>| doc::Doc::with_paras(text.to_owned(), Some(runs), None).runs().to_vec();
+        assert_eq!(compared(&as_doc(&read.text, read.runs.clone().unwrap())), compared(&as_doc(&d.text, d.runs.clone())));
+        // Exported (as File ▸ Export makes it): each picture where it was
+        // in its line, its description kept.
+        for (format, write, read) in [
+            ("Word", olo_richtext::write_docx as fn(&olo_richtext::Document) -> Result<Vec<u8>, String>, olo_richtext::read_docx as fn(&[u8]) -> Result<olo_richtext::Document, String>),
+            ("OpenDocument", olo_richtext::write_odt, olo_richtext::read_odt),
+            ("Rich Text", olo_richtext::write_rtf, olo_richtext::read_rtf),
+        ] {
+            let exported = write(&convert::with_page(convert::to_rich(&d.text, &d.runs, &d.paras, d.align), d.page.as_ref())).unwrap();
+            let (text, runs, _) = convert::from_rich(read(&exported).unwrap()).unwrap();
+            assert_eq!(text, d.text, "{format}");
+            let alts: Vec<_> = runs.iter().filter_map(|r| r.style.picture.as_ref()).map(|p| p.alt.as_str()).collect();
+            assert_eq!(alts, ["A printer"; 14], "{format}");
+        }
+    }
+
     /// Saved as Markdown, a document's pictures are put in “NAME
     /// pictures” beside it as files a person can see, and linked there
     /// (design ruling 5): one with a file of its own keeps that file's

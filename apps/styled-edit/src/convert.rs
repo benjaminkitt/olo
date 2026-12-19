@@ -247,14 +247,17 @@ struct Builder {
     /// The paragraph being filled, and that one is.
     para: Para,
     open: bool,
+    /// Pictures' formatting is whole ([`from_own_rich`]).
+    whole_pictures: bool,
 }
 
 impl Builder {
     fn start(&mut self, para: Para) {
         self.end();
         if !self.paras.is_empty() {
-            // The newline ending the one before, in its style.
-            let style = self.runs.last().map(|r| r.style.clone()).unwrap_or_default();
+            // The newline ending the one before, in its style. (It is
+            // text, as one typed after a picture is.)
+            let style = self.runs.last().map(|r| Style { picture: None, ..r.style.clone() }).unwrap_or_default();
             self.push("\n", &style);
         }
         self.para = para.clone();
@@ -268,8 +271,39 @@ impl Builder {
 
     /// The style the paragraph's kind gives its text.
     fn base(&self) -> Style {
-        let mut s = Style::default();
-        self.para.kind.apply(&mut s);
+        base(self.para.kind)
+    }
+
+    /// `sp`'s formatting on the paragraph's own style (a link's look
+    /// too), its text and picture aside. A picture's formatting, when it
+    /// is whole ([`from_own_rich`]), takes only its size from the
+    /// paragraph, and only when it has none.
+    fn styled(&self, sp: &olo_richtext::Span) -> Style {
+        let whole = self.whole_pictures && sp.picture.is_some();
+        let mut s = match whole {
+            true => Style { size: self.base().size, ..Style::default() },
+            false => self.base(),
+        };
+        s.bold |= sp.bold;
+        s.italic |= sp.italic;
+        s.underline |= sp.underline;
+        s.strikeout |= sp.strike;
+        if let Some(size) = sp.size {
+            s.size = size;
+        }
+        if sp.monospace {
+            s.family = MONOSPACE.into();
+        } else if let Some(f) = &sp.font {
+            s.family = f.clone();
+        }
+        s.color = sp.color.or(s.color);
+        if let Some(url) = &sp.link {
+            if !whole {
+                s.underline = true;
+                s.color = s.color.or(Some(LINK));
+            }
+            s.link = Some(url.clone());
+        }
         s
     }
 
@@ -327,18 +361,35 @@ pub fn page_of(doc: &olo_richtext::Document) -> Option<crate::doc::Page> {
 /// (`pictures::NotStored`): a document opened without it would be saved
 /// without it, with nothing said. On a worker.
 pub fn from_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Run>, Vec<Para>)> {
-    let mut b = Builder::default();
+    read_rich(doc, false)
+}
+
+/// [`from_rich`] for a Rich Text file StyledEdit wrote, its mark
+/// standing. StyledEdit wrote each picture's formatting there whole
+/// (`\plain`), and it is read back as written: the look of its paragraph
+/// or link adds nothing to it, so a heading's picture made not bold stays
+/// so.
+pub fn from_own_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Run>, Vec<Para>)> {
+    read_rich(doc, true)
+}
+
+fn read_rich(doc: olo_richtext::Document, whole_pictures: bool) -> std::io::Result<(String, Vec<Run>, Vec<Para>)> {
+    let mut b = Builder { whole_pictures, ..Builder::default() };
     for p in doc.paragraphs {
         match &p.table {
             // A table: its rows, each cell's paragraphs a space apart
             // (none beside a picture, which is a paragraph of its own
-            // there, as in its text).
+            // there, as in its text), and the tab after a cell in its
+            // end's style (`Table::ends`).
             Some(t) => {
                 for (r, row) in t.rows.iter().enumerate() {
                     b.start(Para { row: Some(Row { header: r == 0 && t.header, columns: t.widths.clone() }), ..Para::default() });
                     for (c, cell) in row.iter().enumerate() {
                         if c > 0 {
-                            let s = b.base();
+                            let s = match t.ends.get(r).and_then(|ends| ends.get(c - 1)) {
+                                Some(end) => b.styled(end),
+                                None => b.base(),
+                            };
                             b.text("\t", &s);
                         }
                         for (k, cp) in cell.iter().enumerate() {
@@ -347,7 +398,10 @@ pub fn from_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Ru
                                 b.text(" ", &s);
                             }
                             match &cp.picture {
-                                Some(pic) => rich_picture(&mut b, pic)?,
+                                Some(pic) => {
+                                    let s = b.base();
+                                    rich_picture(&mut b, pic, s)?;
+                                }
                                 None => rich_spans(&mut b, &cp.spans)?,
                             }
                         }
@@ -357,7 +411,10 @@ pub fn from_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Ru
             None => {
                 b.start(rich_para(&p));
                 match &p.picture {
-                    Some(pic) => rich_picture(&mut b, pic)?,
+                    Some(pic) => {
+                        let s = b.base();
+                        rich_picture(&mut b, pic, s)?;
+                    }
                     None => rich_spans(&mut b, &p.spans)?,
                 }
             }
@@ -366,13 +423,12 @@ pub fn from_rich(doc: olo_richtext::Document) -> std::io::Result<(String, Vec<Ru
     Ok(b.finish())
 }
 
-/// An `olo_richtext` picture as the picture character, its bytes kept
-/// as a file.
-fn rich_picture(b: &mut Builder, pic: &olo_richtext::Picture) -> std::io::Result<()> {
+/// An `olo_richtext` picture as the picture character in `style`, its
+/// bytes kept as a file.
+fn rich_picture(b: &mut Builder, pic: &olo_richtext::Picture, style: Style) -> std::io::Result<()> {
     let path = crate::pictures::hold_read(&pic.data)?;
     let picture = crate::doc::Picture { path: path.to_string_lossy().into_owned(), width: pic.width, height: pic.height, alt: pic.alt.clone() };
-    let style = Style { picture: Some(picture), ..b.base() };
-    b.text(&olo_kit::editor::PICTURE.to_string(), &style);
+    b.text(&olo_kit::editor::PICTURE.to_string(), &Style { picture: Some(picture), ..style });
     Ok(())
 }
 
@@ -415,33 +471,14 @@ fn rich_para(p: &olo_richtext::Paragraph) -> Para {
 }
 
 /// `olo_richtext` spans as text in StyledEdit's styles (on the
-/// paragraph's own), a picture among them as a picture.
+/// paragraph's own), a picture among them as a picture in its span's.
 fn rich_spans(b: &mut Builder, spans: &[olo_richtext::Span]) -> std::io::Result<()> {
     for sp in spans {
-        if let Some(pic) = &sp.picture {
-            rich_picture(b, pic)?;
-            continue;
+        let s = b.styled(sp);
+        match &sp.picture {
+            Some(pic) => rich_picture(b, pic, s)?,
+            None => b.text(&sp.text, &s),
         }
-        let mut s = b.base();
-        s.bold |= sp.bold;
-        s.italic |= sp.italic;
-        s.underline |= sp.underline;
-        s.strikeout |= sp.strike;
-        if let Some(size) = sp.size {
-            s.size = size;
-        }
-        if sp.monospace {
-            s.family = MONOSPACE.into();
-        } else if let Some(f) = &sp.font {
-            s.family = f.clone();
-        }
-        s.color = sp.color.or(s.color);
-        if let Some(url) = &sp.link {
-            s.underline = true;
-            s.color = s.color.or(Some(LINK));
-            s.link = Some(url.clone());
-        }
-        b.text(&sp.text, &s);
     }
     Ok(())
 }
@@ -470,55 +507,40 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
     use olo_richtext as rt;
     // Text in the system font is in Olo's.
     let mut doc = rt::Document { font: olo_kit::palette::fonts::UI.first().map(|f| f.to_string()), ..rt::Document::default() };
-    let rich = |r: Range<usize>| -> Vec<rt::Span> {
-        spans(runs, r)
-            .map(|(r, s)| rt::Span {
-                text: text[r].to_owned(),
-                bold: s.bold,
-                italic: s.italic,
-                underline: s.underline,
-                strike: s.strikeout,
-                size: Some(s.size),
-                color: s.color,
-                font: (!s.family.is_empty() && s.family != MONOSPACE).then(|| s.family.clone()),
-                monospace: s.family == MONOSPACE,
-                link: s.link.clone(),
-                picture: None,
-            })
-            .collect()
-    };
-    // `r` as its text and its pictures, in order, each picture a
-    // paragraph of its own (as Word and the others have them): the text
-    // between two of them is left out when it is only spaces. A picture
-    // whose file can't be read is left out, its name in `unread`.
-    let mut pieces = |r: Range<usize>, a: rt::Align| -> Vec<Piece> {
-        let pictures: Vec<(usize, &crate::doc::Picture)> = spans(runs, r.clone())
-            .filter_map(|(sr, st)| st.picture.as_ref().map(|pic| (sr, pic)))
-            .flat_map(|(sr, pic)| text[sr.clone()].match_indices(olo_kit::editor::PICTURE).map(move |(k, _)| (sr.start + k, pic)).collect::<Vec<_>>())
-            .collect();
-        if pictures.is_empty() {
-            return vec![Piece::Text(r)];
-        }
+    // `r` as its spans: its text in its styles, and each picture where
+    // it is, a span of its own in its run's style (Word, OpenDocument and
+    // RTF keep a picture in the line). A picture whose file can't be read
+    // is left out, its name in `unread`.
+    let mut rich = |r: Range<usize>| -> Vec<rt::Span> {
         let mut out = Vec::new();
-        let mut from = r.start;
-        for (at, pic) in pictures {
-            if !text[from..at].trim().is_empty() {
-                out.push(Piece::Text(from..at));
-            }
-            let file = std::path::Path::new(&pic.path);
-            let data = crate::pictures::export_bytes(file, false).filter(|data| unread.is_none() || crate::pictures::whole(data));
-            match (data, &mut unread) {
-                (Some(data), _) => {
-                    let picture = rt::Picture { data, width: pic.width, height: pic.height, alt: pic.alt.clone() };
-                    out.push(Piece::Picture(rt::Paragraph { align: a, picture: Some(picture), ..rt::Paragraph::default() }));
+        for (sr, s) in spans(runs, r) {
+            let Some(pic) = &s.picture else {
+                out.push(rich_span(&text[sr], s));
+                continue;
+            };
+            // (A picture's run holds its pictures' characters. Anything
+            // else in it, as an older build could leave it, is text.)
+            let mut from = sr.start;
+            for (k, _) in text[sr.clone()].match_indices(olo_kit::editor::PICTURE) {
+                let at = sr.start + k;
+                if at > from {
+                    out.push(rich_span(&text[from..at], s));
                 }
-                (None, Some(unread)) => unread.push(file.file_name().map_or_else(|| pic.path.clone(), |n| n.to_string_lossy().into_owned())),
-                (None, None) => {}
+                from = at + olo_kit::editor::PICTURE.len_utf8();
+                let file = std::path::Path::new(&pic.path);
+                let data = crate::pictures::export_bytes(file, false).filter(|data| unread.is_none() || crate::pictures::whole(data));
+                match (data, &mut unread) {
+                    (Some(data), _) => {
+                        let picture = rt::Picture { data, width: pic.width, height: pic.height, alt: pic.alt.clone() };
+                        out.push(rt::Span { picture: Some(picture), ..rich_span("", s) });
+                    }
+                    (None, Some(unread)) => unread.push(file.file_name().map_or_else(|| pic.path.clone(), |n| n.to_string_lossy().into_owned())),
+                    (None, None) => {}
+                }
             }
-            from = at + olo_kit::editor::PICTURE.len_utf8();
-        }
-        if !text[from..r.end].trim().is_empty() {
-            out.push(Piece::Text(from..r.end));
+            if from < sr.end {
+                out.push(rich_span(&text[from..sr.end], s));
+            }
         }
         out
     };
@@ -527,22 +549,18 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
     for (r, p) in paragraphs(text, paras) {
         if let Some(row) = &p.row {
             let t = table.get_or_insert_with(|| rt::Table { header: row.header, widths: row.columns.clone(), ..rt::Table::default() });
-            let mut cells_of_row = Vec::new();
+            let (mut cells_of_row, mut ends) = (Vec::new(), Vec::new());
             for c in cells(text, r) {
-                let mut cell: Vec<rt::Paragraph> = pieces(c.clone(), rt::Align::Left)
-                    .into_iter()
-                    .map(|piece| match piece {
-                        Piece::Text(t) => rt::Paragraph { spans: rich(t), ..rt::Paragraph::default() },
-                        Piece::Picture(p) => p,
-                    })
-                    .collect();
-                // (A cell has a paragraph, its picture's left out too.)
-                if cell.is_empty() {
-                    cell.push(rt::Paragraph { spans: rich(c.start..c.start), ..rt::Paragraph::default() });
-                }
-                cells_of_row.push(cell);
+                // Each cell's end: the tab after it, in its own style where
+                // that isn't Body's, the look its cell is written and read
+                // back in, whatever the row's kind (`Table::ends`). The
+                // last cell has none, and ends plain.
+                let tab = spans(runs, c.end..c.end + 1).next().filter(|_| text[c.end..].starts_with('\t'));
+                ends.push(tab.filter(|(_, s)| **s != base(Kind::Body)).map_or_else(rt::Span::default, |(_, s)| rich_span("", s)));
+                cells_of_row.push(vec![rt::Paragraph { spans: rich(c), ..rt::Paragraph::default() }]);
             }
             t.rows.push(cells_of_row);
+            t.ends.push(ends);
             continue;
         }
         if let Some(t) = table.take() {
@@ -593,12 +611,17 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
             tabs: tabs.clone(),
             picture: None,
         };
-        // Its pictures, each a paragraph of its own between its text's.
-        for piece in pieces(r, a) {
-            doc.paragraphs.push(match piece {
-                Piece::Text(t) => para(rich(t)),
-                Piece::Picture(p) => p,
-            });
+        // A picture alone on a plain line, in the plain style and with no
+        // link, judged by what is written out (a picture left out beside
+        // it doesn't count): a picture paragraph, placed by its alignment,
+        // the form readers give such a line (`Document::tidy`).
+        let plain = p.kind == Kind::Body && list.is_none() && p.level == 0 && p.left == 0.0 && p.first == 0.0 && p.right == 0.0 && tabs.is_empty();
+        let mut out = rich(r);
+        let alone = plain && out.len() == 1 && out[0].picture.is_some() && out[0].with_text("") == rich_span("", &base(Kind::Body));
+        if alone {
+            doc.paragraphs.push(rt::Paragraph { align: a, picture: out.pop().and_then(|s| s.picture), ..rt::Paragraph::default() });
+        } else {
+            doc.paragraphs.push(para(out));
         }
     }
     if let Some(t) = table.take() {
@@ -607,11 +630,29 @@ fn rich_document(text: &str, runs: &[Run], paras: &[Para], align: Align, mut unr
     doc
 }
 
-/// A part of a paragraph or a cell as `olo_richtext` has it: its text
-/// (a range), or one of its pictures, a paragraph of its own.
-enum Piece {
-    Text(Range<usize>),
-    Picture(olo_richtext::Paragraph),
+/// `text` in `s` as an `olo_richtext` span (each size said, so it looks
+/// as it does here), with no picture.
+fn rich_span(text: &str, s: &Style) -> olo_richtext::Span {
+    olo_richtext::Span {
+        text: text.to_owned(),
+        bold: s.bold,
+        italic: s.italic,
+        underline: s.underline,
+        strike: s.strikeout,
+        size: Some(s.size),
+        color: s.color,
+        font: (!s.family.is_empty() && s.family != MONOSPACE).then(|| s.family.clone()),
+        monospace: s.family == MONOSPACE,
+        link: s.link.clone(),
+        picture: None,
+    }
+}
+
+/// The style a paragraph of `kind` gives its text.
+fn base(kind: Kind) -> Style {
+    let mut s = Style::default();
+    kind.apply(&mut s);
+    s
 }
 
 /// A row's cells: the bytes of `range` (a paragraph) between its tabs.
@@ -1462,6 +1503,34 @@ mod tests {
         (text, runs, paras, file)
     }
 
+    /// A table row in a heading's look keeps that look in the tab
+    /// between its cells, read back from Rich Text. Before, the tab, in
+    /// the row's own look, was written plain, and its cells, read back as
+    /// body text, gave it body text's look.
+    #[test]
+    fn a_heading_rows_tab_keeps_its_look_in_rich_text() {
+        let heading = base(Kind::Heading1);
+        let text = "Name\tSize";
+        let runs = [Run { len: text.len(), style: heading.clone() }];
+        let paras = [Para { kind: Kind::Heading1, row: Some(Row { columns: vec![0.5, 0.5], header: false }), ..Para::default() }];
+        let rtf = olo_richtext::write_rtf(&to_rich(text, &runs, &paras, Align::Left)).unwrap();
+        let (back, runs, _) = from_rich(olo_richtext::read_rtf(&rtf).unwrap()).unwrap();
+        assert_eq!(back, text);
+        let doc = Doc::with_paras(back, Some(runs), None);
+        let at = |i: usize| {
+            doc.runs()
+                .iter()
+                .scan(0, |end, r| {
+                    *end += r.len;
+                    Some((*end, r.style.clone()))
+                })
+                .find(|(end, _)| *end > i)
+                .map(|(_, s)| s)
+        };
+        assert_eq!(at(0).as_ref().map(|s| (s.bold, s.size)), Some((true, 22.0)), "the cell’s text lost its look");
+        assert_eq!(at(4), at(0), "the tab between the cells came back in another look");
+    }
+
     #[test]
     fn pictures_in_every_format() {
         if let Some(dir) = crate::pictures::tests::own_cache("convert::tests::pictures_in_every_format") {
@@ -1475,6 +1544,16 @@ mod tests {
         let pic = rich.paragraphs[1].picture.as_ref().expect("a picture");
         assert_eq!((pic.width, pic.height, rich.paragraphs[1].align), (48.0, 48.0, olo_richtext::Align::Center));
         assert_eq!(pic.data, std::fs::read(&file).unwrap());
+        // A linked picture beside one whose file is gone (left out): in
+        // its line, its link kept.
+        let gone = crate::doc::Picture { path: concat!(env!("CARGO_MANIFEST_DIR"), "/no-such-picture.png").into(), width: 48.0, height: 48.0, alt: "Gone".into() };
+        let url = "https://example.com/printer";
+        let linked = Style { underline: true, color: Some(LINK), link: Some(url.into()), picture: runs[1].style.picture.clone(), ..Style::default() };
+        let pair = [Run { len: 3, style: Style { picture: Some(gone), ..Style::default() } }, Run { len: 3, style: linked }];
+        let beside = to_rich("\u{FFFC}\u{FFFC}", &pair, &[Para::default()], Align::Left);
+        assert!(beside.paragraphs[0].picture.is_none(), "a linked picture became a paragraph of its own");
+        let kept: Vec<_> = beside.paragraphs[0].spans.iter().filter(|s| s.picture.is_some()).map(|s| s.link.as_deref()).collect();
+        assert_eq!(kept, [Some(url)], "the linked picture or its link left out");
         // Back: its character, the picture its style (a file of its own).
         let docx = olo_richtext::write_docx(&rich).unwrap();
         let (t2, r2, p2) = from_rich(olo_richtext::read_docx(&docx).unwrap()).unwrap();

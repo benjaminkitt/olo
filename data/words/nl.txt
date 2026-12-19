@@ -36086,6 +36086,9 @@ StyledEdit kan geen nieuw bestand in ‘{}’ opslaan zonder het risico een ande
 “{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
 ‘{}’ is niet vervangen. Het oorspronkelijke bestand kan in ‘{}’ niet naast het nieuwe bestand worden bewaard. Sla het onder een andere naam op.
 
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+‘{}’ is niet opgeslagen. Bij opslaan wordt dit document als tekst geschreven, en een naam die eindigt op ‘{}’ wordt gelezen als een ander soort document. Kies een andere naam of maak met Bestand ▸ Exporteren een kopie in die indeling.
+
 “{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
 ‘{}’ is gewijzigd terwijl het werd opgeslagen, en StyledEdit kon het bestand niet onder die naam terugzetten. Wat daar stond, heet nu ‘{}’ in dezelfde map.
 

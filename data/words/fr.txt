@@ -36090,6 +36090,9 @@ StyledEdit ne peut pas enregistrer un nouveau fichier dans « {} » sans risquer
 “{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
 « {} » n’a pas été remplacé. Le fichier d’origine ne peut pas être conservé à côté du nouveau fichier dans « {} ». Enregistrez-le sous un autre nom.
 
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+« {} » n’a pas été enregistré. À l’enregistrement, ce document est écrit en texte, et un nom qui se termine par « {} » est lu comme un autre type de document. Choisissez un autre nom ou faites une copie dans ce format avec Fichier ▸ Exporter.
+
 “{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
 « {} » a changé pendant son enregistrement et StyledEdit n’a pas pu rendre ce nom au fichier. Ce qui s’y trouvait s’appelle désormais « {} » dans le même dossier.
 
