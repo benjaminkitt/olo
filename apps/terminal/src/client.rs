@@ -159,6 +159,26 @@ pub fn connect() -> io::Result<(Link, Vec<wire::ShellInfo>)> {
 }
 
 impl Link {
+    #[cfg(test)]
+    pub(crate) fn test_offline() -> Self {
+        let (out, _) = mpsc::channel();
+        Self(Arc::new(Inner {
+            shells: Mutex::default(),
+            out: Mutex::new(out),
+            stream: Mutex::default(),
+            reconnected: Condvar::new(),
+            leaving: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            starting_over: AtomicBool::new(false),
+            next: AtomicU64::new(1),
+        }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_output(&self, id: u64, text: &str) {
+        self.0.shells.lock().unwrap()[&id].tx.send(Chunk::Output(text.as_bytes().to_vec())).unwrap();
+    }
+
     fn send(&self, f: Frame) {
         let _ = self.0.out.lock().unwrap().send(Out::Frame(f));
     }

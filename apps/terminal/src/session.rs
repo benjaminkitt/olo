@@ -22,7 +22,9 @@ use olo_kit_base::Proxy;
 
 use crate::{
     client::{Chunk, Link, Writer},
-    io, wire,
+    io,
+    view::{PathLookup, ResolvedPath},
+    wire,
 };
 
 /// What the emulator reports to the app (via the kit's message channel).
@@ -36,6 +38,7 @@ pub enum TermEvent {
     Title(Option<String>),
     Bell,
     Clipboard(String),
+    LinkResolved(ResolvedPath),
     Exited(Option<i32>),
 }
 
@@ -324,7 +327,7 @@ impl Session {
     pub fn typed(&self) {
         let mut t = self.term.lock();
         t.selection = None;
-        t.scroll_display(Scroll::Bottom);
+        self.shared.scroll_display(&mut t, Scroll::Bottom);
     }
 
     pub fn resize(&mut self, size: Size, cell: (u16, u16)) {
@@ -347,6 +350,7 @@ impl Session {
         }
         drop(want);
         let (term, link, reflow, pending, proxy, id) = (self.term.clone(), self.link.clone(), self.reflow.clone(), self.pending.clone(), self.proxy.clone(), self.id);
+        let shared = self.shared.clone();
         std::thread::Builder::new()
             .name("reflow".into())
             .spawn(move || {
@@ -360,7 +364,11 @@ impl Session {
                         next
                     };
                     let Some((size, grid)) = next else { break };
-                    term.lock().resize(size);
+                    {
+                        let mut term = term.lock();
+                        term.resize(size);
+                        shared.link_generation.fetch_add(1, Ordering::Relaxed);
+                    }
                     link.resize(id, grid);
                 }
                 // Draw it.
@@ -388,6 +396,7 @@ impl Session {
         let mut term = self.term.lock();
         term.grid_mut().clear_history();
         term.selection = None;
+        self.shared.link_generation.fetch_add(1, Ordering::Relaxed);
         drop(term);
         self.link.clear(self.id);
     }
@@ -434,6 +443,26 @@ impl Session {
         }
         resolve_foreground_cwd(fg, shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |pid| if Some(pid) == shell { now.clone() } else { proc_cwd(pid) })
             .filter(|p| crate::said::representable(p))
+    }
+
+    /// Resolve a bare path away from the window and emulator loopers.
+    pub(crate) fn resolve_link(&self, lookup: PathLookup) {
+        let shared = self.shared.clone();
+        let spawn_cwd = self.spawn_cwd.clone();
+        let exited = self.exited.is_some();
+        let id = self.id;
+        let proxy = self.proxy.clone();
+        let unavailable = lookup.unavailable();
+        if std::thread::Builder::new()
+            .name("terminal link".into())
+            .spawn(move || {
+                let cwd = || resolve_foreground_cwd(shared.foreground(), shared.shell(), exited, spawn_cwd.as_deref(), proc_cwd);
+                proxy.send(Message(id, TermEvent::LinkResolved(lookup.resolve(cwd, std::path::Path::exists))));
+            })
+            .is_err()
+        {
+            self.proxy.send(Message(id, TermEvent::LinkResolved(unavailable)));
+        }
     }
 
     /// Where the shell says it is (`said::Said`), where that's to be
@@ -511,7 +540,11 @@ fn spawn_feeder(
                     Some(d) => match rx.recv_timeout(d.saturating_duration_since(std::time::Instant::now())) {
                         Ok(c) => c,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            feeder.flush(&mut *term.lock());
+                            {
+                                let mut term = term.lock();
+                                feeder.flush(&mut term);
+                                shared.link_generation.fetch_add(1, Ordering::Relaxed);
+                            }
                             // (What was held is on the screen only now:
                             // what reads it looks again.)
                             printed();
@@ -535,13 +568,22 @@ fn spawn_feeder(
                         *shared.said.lock().unwrap() = Default::default();
                         feeder = io::Feeder::default();
                         // Rebuilding the screen asks nothing of the program.
-                        feeder.feed_replay(&mut *term.lock(), &shared, &replay, &mut Vec::new());
+                        {
+                            let mut term = term.lock();
+                            feeder.feed_replay(&mut term, &shared, &replay, &mut Vec::new());
+                            shared.link_generation.fetch_add(1, Ordering::Relaxed);
+                        }
                         printed();
                         wake();
                     }
                     Chunk::Output(bytes) => {
                         let mut out = Vec::new();
-                        let draw = feeder.feed(&mut *term.lock(), &shared, &bytes, &mut out);
+                        let draw = {
+                            let mut term = term.lock();
+                            let draw = feeder.feed(&mut term, &shared, &bytes, &mut out);
+                            shared.link_generation.fetch_add(1, Ordering::Relaxed);
+                            draw
+                        };
                         if !out.is_empty() {
                             reply.send(out);
                         }

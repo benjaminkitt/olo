@@ -786,13 +786,30 @@ impl TermWin {
         self.tabs.iter().position(|t| t.session.id == shell)
     }
 
+    fn leave_active_tab(&mut self) {
+        self.tab_mut().mouse.cancel_link_press();
+        if self.focused {
+            self.tab().report_focus(false);
+        }
+    }
+
+    fn set_focused(&mut self, focused: bool) {
+        if focused == self.focused {
+            return;
+        }
+        if focused {
+            self.tab().report_focus(true);
+        } else {
+            self.leave_active_tab();
+        }
+        self.focused = focused;
+    }
+
     fn select(&mut self, i: usize) {
         if i >= self.tabs.len() || i == self.active {
             return;
         }
-        if self.focused {
-            self.tab().report_focus(false);
-        }
+        self.leave_active_tab();
         self.active = i;
         self.tabs[i].rang = false;
         self.tabs[i].look_at();
@@ -801,10 +818,20 @@ impl TermWin {
         }
     }
 
+    fn insert_and_select(&mut self, at: usize, tab: Tab) {
+        let at = at.min(self.tabs.len());
+        if at <= self.active && !self.tabs.is_empty() {
+            self.active += 1;
+        }
+        self.tabs.insert(at, tab);
+        self.select(at);
+    }
+
     /// Take tab `i` out; the one after it (or else before) shows.
     fn take(&mut self, i: usize) -> Tab {
         let was_active = i == self.active;
-        let tab = self.tabs.remove(i);
+        let mut tab = self.tabs.remove(i);
+        tab.mouse.cancel_link_press();
         if self.active > i {
             self.active -= 1;
         }
@@ -884,6 +911,8 @@ pub(crate) enum Win {
 pub(crate) struct Terminal {
     link: client::Link,
     windows: HashMap<WindowId, Win>,
+    /// The shell that received the last pane press.
+    link_press_shell: Option<u64>,
     /// Edit ▸ Undo and Redo (undo.rs): tabs moved and closed, settings.
     history: undo::Steps,
     /// Tabs whose close an Undo or Redo asked for (asked first if busy):
@@ -1353,8 +1382,7 @@ impl Terminal {
         // repository's group (`into`) joined it on its own.
         tab.own_grouping = into.is_none() && group.is_some();
         tab.group = group;
-        t.tabs.insert(at, tab);
-        t.select(at);
+        t.insert_and_select(at, tab);
         cx.redraw(win);
     }
 
@@ -1819,7 +1847,8 @@ impl Terminal {
         let shown = t.tab().session.id;
         let tabs = if t.tabs.iter().all(|x| x.group == Some(g)) {
             // Its window goes, its shells with the tabs.
-            let Some(Win::Term(t)) = self.windows.remove(&win) else { return };
+            let Some(Win::Term(mut t)) = self.windows.remove(&win) else { return };
+            t.tab_mut().mouse.cancel_link_press();
             cx.close_window(win);
             t.tabs
         } else {
@@ -1832,9 +1861,7 @@ impl Terminal {
             tabs
         };
         let Some(Win::Term(t)) = self.windows.get_mut(&to) else { return };
-        if t.focused {
-            t.tab().report_focus(false);
-        }
+        t.leave_active_tab();
         let (at, into) = (t.tabs.len(), t.groups.len());
         t.groups.push(group);
         for mut tab in tabs {
@@ -1888,14 +1915,13 @@ impl Terminal {
         if window == onto || !matches!(self.windows.get(&onto), Some(Win::Term(_))) {
             return;
         }
-        let Some(Win::Term(from)) = self.windows.remove(&window) else { return };
+        let Some(Win::Term(mut from)) = self.windows.remove(&window) else { return };
+        from.tab_mut().mouse.cancel_link_press();
         cx.close_window(window);
         let TermWin { tabs, groups, active, .. } = *from;
         let shown = tabs.get(active).map(|x| x.session.id);
         let Some(Win::Term(t)) = self.windows.get_mut(&onto) else { return };
-        if t.focused {
-            t.tab().report_focus(false);
-        }
+        t.leave_active_tab();
         let base = t.groups.len();
         t.groups.extend(groups);
         let mut at = place.min(t.tabs.len());
@@ -1930,7 +1956,7 @@ impl Terminal {
             // Its window goes, the shell with the tab.
             let Some(Win::Term(mut t)) = self.windows.remove(&win) else { return };
             cx.close_window(win);
-            t.tabs.remove(0)
+            t.take(0)
         } else {
             let tab = t.take(i);
             t.tidy();
@@ -1940,9 +1966,7 @@ impl Terminal {
         tab.group = None;
         tab.rang = false;
         let Some(Win::Term(t)) = self.windows.get_mut(&to) else { return };
-        if t.focused {
-            t.tab().report_focus(false);
-        }
+        t.leave_active_tab();
         t.tabs.push(tab);
         t.active = t.tabs.len() - 1;
         self.auto_group(cx, to);
@@ -2155,7 +2179,16 @@ impl Terminal {
     /// there's no match.
     fn find_in(&mut self, cx: &mut Cx, win: WindowId) {
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
-        let found = find::find(&mut t.tab().session.term.lock(), &self.search);
+        let found = {
+            let session = &t.tab().session;
+            let mut term = session.term.lock();
+            let offset = term.grid().display_offset();
+            let found = find::find(&mut term, &self.search);
+            if offset != term.grid().display_offset() {
+                session.shared.link_generation.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            found
+        };
         if !found {
             t.tab_mut().bell = Some(Instant::now());
         }
@@ -3457,6 +3490,7 @@ impl Terminal {
         // active one printing redrew nothing, and its wake-up wasn't taken
         // either, so it stood still till something else drew the window.)
         let showing = t.drawn(i);
+        let selected = t.active == i;
         let tab = &mut t.tabs[i];
         match event {
             // A tab that isn't showing is drawn (and woken again) when it is.
@@ -3488,6 +3522,23 @@ impl Terminal {
                 cx.redraw(win);
             }
             TermEvent::Clipboard(text) => cx.copy(text),
+            TermEvent::LinkResolved(resolved) => {
+                if !showing {
+                    tab.mouse.clear_hover();
+                }
+                if !selected || self.link_press_shell != Some(shell) {
+                    tab.mouse.cancel_link_press();
+                }
+                if let Some(target) = tab.mouse.link_resolved(&tab.session, resolved) {
+                    links::open(&target);
+                }
+                if let Some(lookup) = tab.mouse.next_link_lookup(&tab.session) {
+                    tab.session.resolve_link(lookup);
+                }
+                if showing {
+                    cx.redraw_screens(win);
+                }
+            }
             TermEvent::Exited(code) => {
                 tab.session.exited = Some(code);
                 // As on BeOS: the window goes when its (last) shell does.
@@ -3954,6 +4005,7 @@ fn main() {
         let mut t = Terminal {
             link,
             windows: HashMap::new(),
+            link_press_shell: None,
             history: Default::default(),
             closing_as: HashMap::new(),
             detaching_as: None,

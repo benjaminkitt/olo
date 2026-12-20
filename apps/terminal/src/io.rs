@@ -24,7 +24,7 @@ use std::{
 
 use alacritty_terminal::{
     event::EventListener,
-    grid::Dimensions,
+    grid::{Dimensions, Scroll},
     term::Term,
     vte::ansi::{NamedColor, Processor},
 };
@@ -346,6 +346,8 @@ pub struct Shared {
     pub cell: AtomicU32,
     /// Grid size, packed (cols << 16 | rows).
     pub grid: AtomicU32,
+    /// Grid content and layout version, advanced with the term lock held.
+    pub link_generation: std::sync::atomic::AtomicU64,
     /// The colour scheme in use, for programs that ask (OSC 4/10/11).
     pub scheme: Mutex<crate::colors::Scheme>,
     /// The shell's pid (0 until known).
@@ -368,6 +370,7 @@ impl Shared {
             images: Default::default(),
             cell: AtomicU32::new(((cell.0 as u32) << 16) | cell.1 as u32),
             grid: AtomicU32::new(((size.cols as u32) << 16) | size.rows as u32),
+            link_generation: Default::default(),
             scheme: Mutex::new(scheme),
             pid: AtomicI32::new(0),
             pty: Mutex::new(None),
@@ -411,6 +414,14 @@ impl Shared {
     pub fn set_sizes(&self, size: Size, cell: (u16, u16)) {
         self.cell.store(((cell.0 as u32) << 16) | cell.1 as u32, Ordering::Relaxed);
         self.grid.store(((size.cols as u32) << 16) | size.rows as u32, Ordering::Relaxed);
+    }
+
+    pub fn scroll_display<T: EventListener>(&self, term: &mut Term<T>, scroll: Scroll) {
+        let offset = term.grid().display_offset();
+        term.scroll_display(scroll);
+        if term.grid().display_offset() != offset {
+            self.link_generation.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub fn shell(&self) -> Option<libc::pid_t> {

@@ -552,8 +552,11 @@ impl View for Shell {
     fn window_activated(&mut self, active: bool, cx: &mut ShellCx) {
         // (Someone is looking: its branches' pull requests are asked
         // about again where what is known is old. `git::Asking`.)
+        let mut terminal = terminal();
         if active {
-            terminal().git_front();
+            terminal.git_front();
+        } else if let Some(Win::Term(t)) = terminal.windows.get_mut(&self.id) {
+            t.tab_mut().mouse.cancel_link_press();
         }
         cx.invalidate();
     }
@@ -1074,10 +1077,7 @@ impl Terminal {
         let Some(layout) = self.lay_out(id, vs, scale, &metrics) else { return div() };
         {
             let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return div() };
-            if focused != t.focused {
-                t.focused = focused;
-                t.tab().report_focus(focused);
-            }
+            t.set_focused(focused);
             if focused {
                 t.tab_mut().look_at();
                 // Its notification has been seen with it, however the
@@ -1353,7 +1353,6 @@ impl Terminal {
             });
             let dim = (several && !active).then(|| view::screen_colors(&tab.session, &scheme).0);
             let preedit = preedit.clone().filter(|_| active);
-            let link = hover.as_ref().is_some_and(|h| h.target.is_some());
             let dropping = dropping && active;
             let el = canvas(move |g, _| {
                 if let Some((title, icon, group)) = &head {
@@ -1367,7 +1366,7 @@ impl Terminal {
                 olo_kit::review::own_grid(g, screen);
                 let paint = view::Paint { source: &source, scheme: &scheme, metrics, font: &font, focused: focused && active, hover: hover.as_ref(), preedit: preedit.as_deref() };
                 let cache = pane_cache.lock().unwrap_or_else(|e| e.into_inner());
-                g.with_content_mask(Some(olo_kit::ContentMask { bounds: screen }), |g| view::paint(g, screen, paint, &cache));
+                let link = g.with_content_mask(Some(olo_kit::ContentMask { bounds: screen }), |g| view::paint(g, screen, paint, &cache));
                 drop(cache);
                 if let Some(back) = dim {
                     // The panes not typed into, dimmed a little.
@@ -1414,13 +1413,14 @@ impl Terminal {
                 (history - term.grid().display_offset() as f32, rows, history + rows)
             };
             let term = tab.session.term.clone();
+            let shared = tab.session.shared.clone();
             let bar = widgets::SlimScrollBar::new(SharedString::from(format!("terminal-scroll-{shell}")), top, shown, total).on_scroll(move |to: &f32, _| {
                 use alacritty_terminal::grid::{Dimensions as _, Scroll};
                 let mut t = term.lock();
                 let history = t.grid().history_size();
                 let (want, now) = (history.saturating_sub(to.round().max(0.0) as usize), t.grid().display_offset());
                 if want != now {
-                    t.scroll_display(Scroll::Delta(want as i32 - now as i32));
+                    shared.scroll_display(&mut t, Scroll::Delta(want as i32 - now as i32));
                     drop(t);
                     Cx.redraw_screens(id);
                 }
@@ -1489,7 +1489,8 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
         let tab = t.tab_mut();
         if view::key(&tab.session, key, true, e.is_held) {
-            let hovered = tab.mouse.hover.take().is_some();
+            tab.mouse.cancel_link_press();
+            let hovered = tab.mouse.clear_hover();
             w.stop_propagation();
             // (What it types comes back as the shell's output, which
             // draws the screen; a link lit under the pointer goes now.)
@@ -1522,7 +1523,8 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
         let tab = t.tab_mut();
         view::text(&tab.session, text);
-        if tab.mouse.hover.take().is_some() {
+        tab.mouse.cancel_link_press();
+        if tab.mouse.clear_hover() {
             cx.redraw_screens(id);
         }
         self.typed(cx);
@@ -1571,16 +1573,11 @@ impl Terminal {
         let command = modifiers.control && (olo_kit::right_control_held() || !olo_kit_base::keys::command_key());
         let mods = Mods::of(&modifiers, command);
         let mut out = view::Output { paste: false, context_menu: None, open: None };
-        // (Only a press asks: a pointer moving costs nothing more.)
         let several = matches!(e, PaneEvent::Down(_)) && t.tiling();
+        if matches!(e, PaneEvent::Down(_)) {
+            self.link_press_shell = Some(shell);
+        }
         let tab = &mut t.tabs[i];
-        let cwd = {
-            let shared = tab.session.shared.clone();
-            move || {
-                let pid = shared.foreground().or(shared.shell())?;
-                std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
-            }
-        };
         let mut redraw = false;
         let mut picked = false;
         // Where the pointer is over the rows as drawn (scrolled by the
@@ -1590,7 +1587,6 @@ impl Terminal {
         let on_rows = |p: Point<Pixels>| point(p.x, p.y - shift);
         match e {
             PaneEvent::Down(e) => {
-                tab.mouse.hover_at(&tab.session, &m, rect, Some(on_rows(e.position)), mods.command, &cwd);
                 tab.mouse.down(&tab.session, &m, rect, on_rows(e.position), e.button, e.click_count, mods, &mut out);
                 redraw = true;
                 // A press on a pane not typed into picks it.
@@ -1603,7 +1599,7 @@ impl Terminal {
                 if !rect.contains(&e.position) && e.pressed_button.is_none() && tab.mouse.hover.is_none() {
                     return;
                 }
-                redraw |= tab.mouse.hover_at(&tab.session, &m, rect, Some(on_rows(e.position)), mods.command, &cwd);
+                redraw |= tab.mouse.hover_at(&tab.session, &m, rect, Some(on_rows(e.position)), mods.command);
                 redraw |= tab.mouse.moved(&tab.session, &m, rect, on_rows(e.position), e.pressed_button == Some(MouseButton::Left), mods);
             }
             PaneEvent::Up(e) => {
@@ -1620,6 +1616,10 @@ impl Terminal {
                 tab.mouse.wheel(&tab.session, &cache, &m, rect, on_rows(e.position), dy, (e.kind, e.touch_phase), mods);
                 redraw = true;
             }
+        }
+        let tab = &mut t.tabs[i];
+        if let Some(lookup) = tab.mouse.next_link_lookup(&tab.session) {
+            tab.session.resolve_link(lookup);
         }
         if picked {
             // (The strip's selected tab, the heads: all of it.)

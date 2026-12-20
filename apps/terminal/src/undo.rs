@@ -252,7 +252,7 @@ impl Terminal {
         let mut tab = if t.tabs.len() == 1 {
             let Some(Win::Term(mut t)) = self.windows.remove(&now) else { return false };
             cx.close_window(now);
-            t.tabs.remove(0)
+            t.take(0)
         } else {
             let tab = t.take(i);
             t.tidy();
@@ -268,9 +268,7 @@ impl Terminal {
             }
         });
         tab.rang = false;
-        let at = at.min(t.tabs.len());
-        t.tabs.insert(at, tab);
-        t.select(at);
+        t.insert_and_select(at, tab);
         t.tidy();
         cx.redraw(to);
         cx.activate(to);
@@ -285,9 +283,7 @@ impl Terminal {
         let shell = tab.session.id;
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return None };
         tab.group = into;
-        let at = at.min(t.tabs.len());
-        t.tabs.insert(at, tab);
-        t.select(at);
+        t.insert_and_select(at, tab);
         t.tidy();
         cx.redraw(win);
         Some(shell)

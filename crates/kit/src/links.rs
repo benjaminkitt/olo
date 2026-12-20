@@ -108,6 +108,11 @@ impl Link {
         match self.kind {
             Kind::Web => self.target.clone(),
             Kind::Mail => {
+                if let Some(written) = text.get(self.range.clone())
+                    && strip_prefix_ci(written, "mailto:").is_none()
+                {
+                    return written.to_owned();
+                }
                 let address = self.target.trim_start_matches("mailto:");
                 address.split('?').next().unwrap_or(address).to_owned()
             }
@@ -247,21 +252,40 @@ fn address_in(text: &str, word: Range<usize>, policy: Policy) -> Option<Link> {
     }
     // A mail address: its name's characters before the `@` (from where
     // they start), a domain after.
-    let at_sign = core.find('@')?;
-    let name_start = core[..at_sign].char_indices().rfind(|&(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-'))).map_or(0, |(i, c)| i + c.len_utf8());
-    if w[..lead + name_start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c)) {
+    let at_sign = lead + core.find('@')?;
+    let name_start = w[..at_sign].char_indices().rfind(|&(_, c)| !mailbox_char(c)).map_or(0, |(i, c)| i + c.len_utf8());
+    let prefix = w[..name_start].trim_end_matches(['\'', '`', '*', '{', '|']);
+    if prefix.chars().next_back().is_some_and(joins_mailbox) {
         return None;
     }
-    let address = &core[name_start..];
+    let address = trim_address_end(&w[name_start..end]);
     let len = mail_address(address)?;
-    Some(link(name_start, len, Kind::Mail, format!("mailto:{}", &address[..len])))
+    if address[len..].trim_start_matches('.').chars().next().is_some_and(|c| c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c) || matches!(c, '_' | '-' | '@')) {
+        return None;
+    }
+    // The address scan can stop at a closing delimiter. Check the whole word.
+    let mut closing = &w[name_start + len..];
+    for marker in w[prefix.len()..name_start].chars().rev() {
+        closing = closing.strip_prefix(if marker == '{' { '}' } else { marker })?;
+    }
+    let start = word.start + name_start;
+    let target = format!("mailto:{}", address[..len].replace('%', "%25"));
+    Some(Link { range: start..start + len, kind: Kind::Mail, target })
+}
+
+fn mailbox_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-')
+}
+
+fn joins_mailbox(c: char) -> bool {
+    mailbox_char(c) || c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c) || matches!(c, '!' | '#' | '$' | '&' | '/' | '=' | '?' | '^' | '}' | '~' | '\\' | '@')
 }
 
 /// How long the mail address `s` starts with is (a name, `@`, a domain
 /// of two labels or more, the last of letters), if it starts with one.
 fn mail_address(s: &str) -> Option<usize> {
     let (name, rest) = s.split_once('@')?;
-    if name.is_empty() || name.starts_with('.') || name.ends_with('.') || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-')) {
+    if name.is_empty() || name.starts_with('.') || name.ends_with('.') || !name.chars().all(mailbox_char) {
         return None;
     }
     let domain_len = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')).unwrap_or(rest.len());
@@ -564,6 +588,66 @@ mod tests {
         assert!(found("@example.org a@b @here x@y.1 user@localhost").is_empty());
         let l = &find("mailto:help@example.org?subject=Hi")[0];
         assert_eq!(l.copied("mailto:help@example.org?subject=Hi"), "help@example.org");
+    }
+
+    #[test]
+    fn bare_mail_links_preserve_recipient_boundaries() {
+        let mut wrong = Vec::new();
+        for policy in [Policy::Prose, Policy::WebAndMail] {
+            for (text, expected) in [
+                ("_desk@example.org", Some("_desk@example.org")),
+                ("o'hara@example.org", None),
+                ("a*b@example.org", None),
+                ("a`b@example.org", None),
+                ("a{b@example.org", None),
+                ("#ops@example.org", None),
+                ("a/b@example.org", None),
+                ("ops@example.coût.org", None),
+                ("desk@example.coé.test", None),
+                ("desk@example.co\u{301}.test", None),
+                ("desk@example.org_suffix", None),
+                ("'desk@example.org'", Some("desk@example.org")),
+                ("('desk@example.org').", Some("desk@example.org")),
+                ("`desk@example.org`", Some("desk@example.org")),
+                ("*desk@example.org*", Some("desk@example.org")),
+                ("**desk@example.org**", Some("desk@example.org")),
+                ("**desk@example.org**.", Some("desk@example.org")),
+                ("{desk@example.org}", Some("desk@example.org")),
+                ("|desk@example.org|", Some("desk@example.org")),
+                ("*desk@example.org", None),
+                ("'desk@example.org", None),
+                ("`desk@example.org", None),
+                ("{desk@example.org", None),
+                ("|desk@example.org", None),
+                ("**desk@example.org*", None),
+                ("*desk@example.org'", None),
+                ("o'hara@example.org'", None),
+                ("(desk@example.org).", Some("desk@example.org")),
+                ("\"desk@example.org\",", Some("desk@example.org")),
+                ("<desk@example.org>", Some("desk@example.org")),
+                ("連絡：desk@example.org。", Some("desk@example.org")),
+            ] {
+                let links: Vec<_> = find_with_policy(text, policy).into_iter().map(|l| (&text[l.range], l.target)).collect();
+                let expected: Vec<_> = expected.into_iter().map(|address| (address, format!("mailto:{address}"))).collect();
+                if links != expected {
+                    wrong.push((policy, text, links, expected));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "the bare mail scanner changed an address boundary: {wrong:?}");
+    }
+
+    #[test]
+    fn bare_mail_links_keep_literal_percent_in_the_recipient() {
+        let text = "%61desk@example.org";
+        for policy in [Policy::Prose, Policy::WebAndMail] {
+            let links = find_with_policy(text, policy);
+            assert_eq!(links.len(), 1);
+            let link = &links[0];
+            assert_eq!(&text[link.range.clone()], text);
+            assert_eq!(link.target, "mailto:%2561desk@example.org", "a literal percent became a URI escape");
+            assert_eq!(link.copied(text), text);
+        }
     }
 
     #[test]

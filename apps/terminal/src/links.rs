@@ -149,15 +149,16 @@ fn trim(s: &str) -> &str {
     }
 }
 
-fn expand(p: &str, cwd: &Path) -> PathBuf {
-    if let Some(rest) = p.strip_prefix("~/") {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest)
-    } else if p == "~" {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-    } else if p.starts_with('/') {
-        PathBuf::from(p)
+pub(crate) fn resolve_path(path: &Path, cwd: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    let text = path.to_str()?;
+    if let Some(rest) = text.strip_prefix("~/") {
+        Some(PathBuf::from(std::env::var_os("HOME")?).join(rest))
+    } else if text == "~" {
+        std::env::var_os("HOME").map(PathBuf::from)
+    } else if path.is_absolute() {
+        Some(path.to_owned())
     } else {
-        cwd.join(p)
+        Some(cwd()?.join(path))
     }
 }
 
@@ -180,14 +181,19 @@ fn split_position(s: &str) -> (&str, Option<(u32, Option<u32>)>) {
     }
 }
 
-/// The link covering character `col` of `line`, if any. `exists` checks
-/// candidate paths (a parameter so tests needn't touch the disk).
+#[cfg(test)]
 pub fn find(line: &str, col: usize, cwd: &Path, exists: impl Fn(&Path) -> bool) -> Option<Link> {
-    find_with_hard_breaks(line, col, cwd, exists, |_| false)
+    let mut link = candidate(line, col, |_| false)?;
+    if let Some(Target::Path(path, _)) = &mut link.target {
+        let full = resolve_path(path, || Some(cwd.to_owned())).filter(|p| exists(p))?;
+        *path = full;
+    }
+    Some(link)
 }
 
 /// Find a link in joined rows, with hard breaks given by text byte offsets.
-pub fn find_with_hard_breaks(line: &str, col: usize, cwd: &Path, exists: impl Fn(&Path) -> bool, hard_break: impl Fn(usize) -> bool) -> Option<Link> {
+/// A bare path still needs to be resolved and checked on a worker.
+pub(crate) fn candidate(line: &str, col: usize, hard_break: impl Fn(usize) -> bool) -> Option<Link> {
     let byte_at = |ci: usize| line.char_indices().nth(ci).map(|(b, _)| b).unwrap_or(line.len());
     let char_of = |b: usize| line[..b].chars().count();
     let at = byte_at(col);
@@ -255,16 +261,11 @@ pub fn find_with_hard_breaks(line: &str, col: usize, cwd: &Path, exists: impl Fn
         }
         let text = trim(m.as_str());
         let (path, pos) = split_position(text);
-        // Bare words are only links if they name something that exists
-        // and look like a file (a slash or an extension).
+        // A bare word is a candidate if it looks like a file.
         if path.is_empty() || !(path.contains('/') || path.contains('.') || path.starts_with('~')) {
             return None;
         }
-        let full = expand(path, cwd);
-        if !exists(&full) {
-            return None;
-        }
-        return Some(Link { target: Some(Target::Path(full, pos)), start: char_of(start), end: char_of(start + text.len()) });
+        return Some(Link { target: Some(Target::Path(PathBuf::from(path), pos)), start: char_of(start), end: char_of(start + text.len()) });
     }
     None
 }
