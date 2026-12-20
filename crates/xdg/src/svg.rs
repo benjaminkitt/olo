@@ -159,7 +159,13 @@ fn kept_at(cache: &Path, path: &Path, px: u32, theme: Option<(&str, u64)>) -> Op
         rules = format!("-{key:x}");
     }
     let stem = format!("{:016x}-{px}-", h.finish());
-    let name = format!("{stem}{:x}-{:x}-{KEPT_VERSION}{rules}.rgba", changed.as_nanos(), meta.len());
+    // (Which file it is too: one put in its place with the same length
+    // and date is another drawing.)
+    let file = {
+        use std::os::unix::fs::MetadataExt;
+        format!("{:x}-{:x}", meta.dev(), meta.ino())
+    };
+    let name = format!("{stem}{:x}-{:x}-{file}-{KEPT_VERSION}{rules}.rgba", changed.as_nanos(), meta.len());
     Some((cache.join(name), stem))
 }
 
@@ -278,6 +284,26 @@ mod tests {
     fn pixel(img: &Image, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * img.width + x) * 4) as usize;
         [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2], img.rgba[i + 3]]
+    }
+
+    /// A drawing replaced by another of the same length and date is drawn
+    /// again, not served from the first one's kept pixels.
+    #[test]
+    fn a_drawing_replaced_with_the_same_length_and_date_is_drawn_again() {
+        let dir = crate::test_dir::new("svg-replaced-");
+        let (cache, path) = (dir.path().join("cache"), dir.path().join("drawing.svg"));
+        fs::create_dir_all(&cache).unwrap();
+        let red = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#ff0000"/></svg>"##;
+        fs::write(&path, red).unwrap();
+        assert_eq!(pixel(&own_in(&cache, &path, 8).unwrap(), 4, 4), [255, 0, 0, 255]);
+        let when = fs::metadata(&path).unwrap().modified().unwrap();
+        let next = dir.path().join("next.svg");
+        fs::write(&next, red.replace("#ff0000", "#0000ff")).unwrap();
+        fs::File::options().write(true).open(&next).unwrap().set_modified(when).unwrap();
+        fs::rename(&next, &path).unwrap();
+        assert_eq!(pixel(&own_in(&cache, &path, 8).unwrap(), 4, 4), [0, 0, 255, 255]);
+        let kept: Vec<_> = fs::read_dir(&cache).unwrap().collect();
+        assert_eq!(kept.len(), 1, "the first drawing's pixels are kept too");
     }
 
     #[test]

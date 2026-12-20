@@ -175,9 +175,10 @@ pub struct State {
     extensions: Child<TextField>,
     /// The app a new kind opens in (an index into `every`).
     new_app: usize,
-    /// The kind the Open With tab shows (an index into `offered`), and
-    /// its apps' list.
-    offer_kind: usize,
+    /// The kind the Open With tab shows, by its name and type (gone: the
+    /// first of its type, else the first of `offered`), and its apps'
+    /// list.
+    offer_kind: Option<(SharedString, String)>,
     offers: ListModel,
 }
 
@@ -224,7 +225,7 @@ impl State {
             name,
             extensions,
             new_app: 0,
-            offer_kind: 0,
+            offer_kind: None,
             offers: ListModel::new(false),
         };
         // (Tests: made-up apps at once, not this computer's.)
@@ -288,13 +289,49 @@ fn work_out() -> Found {
     Found { builtin, own, every, offered }
 }
 
+/// Whether `mime` is a type of one's own kind's that none of `kinds` has
+/// any more, so the person's choices for it go (a known type keeps its
+/// app).
+fn retired(mime: &str, kinds: &[OwnKind]) -> bool {
+    mime.starts_with("application/x-olo-kind-") && !kinds.iter().any(|k| k.mime == mime)
+}
+
+/// Saves `list` as the person's kinds after the choices: those of the
+/// types in `forget` go, and `set` gives a type its app. Both are checked
+/// before either is written, and the choices are put back if the list
+/// can't be saved, so a refused edit changes no kind's apps.
+fn save_kinds(list: mime::OwnKindsList, forget: &[String], set: Option<(&str, &Handler)>) -> std::io::Result<()> {
+    let saved = if forget.is_empty() && set.is_none() {
+        None
+    } else {
+        let mut choices = open::Choices::read()?;
+        for t in forget {
+            choices.forget(t);
+        }
+        if let Some((t, h)) = set {
+            choices.set_default(t, Some(h));
+        }
+        Some(choices.save()?)
+    };
+    if let Err(e) = list.save() {
+        if let Some(saved) = saved
+            && let Err(error) = saved.undo()
+        {
+            tracing::warn!("default apps: the apps chosen were not put back: {error}");
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
 fn run(job: Job) -> std::io::Result<()> {
     let default = |types: &[&str], id: &str| -> std::io::Result<()> {
         let Some(h) = open::handler_of_id(id) else { return Ok(()) };
+        let mut choices = open::Choices::read()?;
         for t in types {
-            open::set_default(t, Some(&h))?;
+            choices.set_default(t, Some(&h));
         }
-        Ok(())
+        choices.save().map(drop)
     };
     match job {
         Job::Default(b, k, id) => default(KINDS[b].1[k].types, &id)?,
@@ -304,30 +341,27 @@ fn run(job: Job) -> std::io::Result<()> {
             }
         }
         Job::AddKind { name, extensions, app } => {
-            let mut kinds = mime::own_kinds_for_edit()?;
+            let mut edit = mime::edit_own_kinds()?;
             // Its extensions are this kind's alone now.
-            for k in &mut kinds {
+            for k in &mut edit.kinds {
                 k.extensions.retain(|e| !extensions.contains(e));
             }
-            kinds.retain(|k| !k.extensions.is_empty());
-            let mime = mime::type_for_extensions(&extensions, &kinds);
-            kinds.push(OwnKind { name, extensions, mime: mime.clone() });
-            mime::set_own_kinds(&kinds)?;
-            if let Some(id) = app {
-                default(&[&mime], &id)?;
-            }
+            let emptied: Vec<OwnKind>;
+            (edit.kinds, emptied) = edit.kinds.into_iter().partition(|k| !k.extensions.is_empty());
+            let mime = mime::type_for_extensions(&extensions, &edit.kinds);
+            // The choices of a kind left with none of its extensions go,
+            // and any a kind removed before left on the new one's type.
+            let forget: Vec<String> = emptied.into_iter().map(|k| k.mime).chain([mime.clone()]).filter(|t| retired(t, &edit.kinds)).collect();
+            let handler = app.and_then(|id| open::handler_of_id(&id));
+            edit.kinds.push(OwnKind { name, extensions, mime: mime.clone() });
+            save_kinds(edit.list()?, &forget, handler.as_ref().map(|h| (mime.as_str(), h)))?;
         }
         Job::RemoveKind(kind) => {
-            let mut kinds = mime::own_kinds_for_edit()?;
-            if let Some(i) = kinds.iter().position(|k| *k == kind) {
-                let gone = kinds.remove(i);
-                mime::set_own_kinds(&kinds)?;
-                // Its choices go too, unless a known type was given an app
-                // or another kind still has its type.
-                if gone.mime.starts_with("application/x-olo-kind-") && !kinds.iter().any(|k| k.mime == gone.mime) {
-                    open::set_default(&gone.mime, None)?;
-                    open::set_offered(&gone.mime, &[])?;
-                }
+            let mut edit = mime::edit_own_kinds()?;
+            if let Some(i) = edit.kinds.iter().position(|k| *k == kind) {
+                let gone = edit.kinds.remove(i);
+                let forget: Vec<String> = [gone.mime].into_iter().filter(|t| retired(t, &edit.kinds)).collect();
+                save_kinds(edit.list()?, &forget, None)?;
             }
         }
         Job::Offer(t, ids) => {
@@ -498,15 +532,23 @@ fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
     });
 }
 
+/// The Open With tab's kind chosen: the `i`th of `rows`, the kinds in its
+/// menu by name and type. It's kept by both, so it stays chosen when the
+/// kinds are read again and beside another kind of its type.
+fn choose_offered(st: &mut State, rows: &[(SharedString, String)], i: usize) {
+    st.offer_kind = rows.get(i).cloned();
+}
+
 fn offered(ui: &mut Ui, st: &State, found: &Found) {
     if found.offered.is_empty() {
         return;
     }
-    let at = st.offer_kind.min(found.offered.len() - 1);
+    let at = st.offer_kind.as_ref().and_then(|(name, t)| found.offered.iter().position(|(n, o, _)| n == name && o == t).or_else(|| found.offered.iter().position(|(_, o, _)| o == t))).unwrap_or(0);
     let names = found.offered.iter().map(|(name, _, _)| name.clone()).collect();
-    let choose = ui.on_view(|v, i: &usize, cx| {
+    let rows: Vec<(SharedString, String)> = found.offered.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
+    let choose = ui.on_view(move |v, i: &usize, cx| {
         if let Some(st) = state_of(v) {
-            st.offer_kind = *i;
+            choose_offered(st, &rows, *i);
             st.offers.state_mut().selected.clear();
         }
         cx.notify();
@@ -617,6 +659,33 @@ mod tests {
         )
     }
 
+    /// The kind chosen on the Open With tab stays chosen when the kinds
+    /// are read again with one before it gone, and beside another kind
+    /// of the same type (one's own for `.pdf`, two of one's own JPEGs).
+    #[test]
+    fn the_open_with_kind_chosen_stays_chosen() {
+        let shown_after = |rows: &[(&str, &str)], chosen: usize, gone: Option<usize>| {
+            let rows: Vec<_> = rows.iter().map(|(n, t)| (SharedString::from(n.to_string()), t.to_string(), Offered { set: false, apps: Vec::new() })).collect();
+            let names: Vec<String> = rows.iter().map(|(n, _, _)| n.to_string()).collect();
+            let nodes = drawn_after(move |st, found| {
+                st.tab = 2;
+                found.offered = rows;
+                let keys: Vec<_> = found.offered.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
+                choose_offered(st, &keys, chosen);
+                if let Some(i) = gone {
+                    found.offered.remove(i);
+                }
+            });
+            nodes.iter().filter_map(|n| n.value.clone()).filter(|v| names.contains(v)).collect::<Vec<_>>()
+        };
+        let shown = [
+            shown_after(&[("Alpha", "x-test/a"), ("Beta", "x-test/b"), ("Gamma", "x-test/c")], 1, Some(0)),
+            shown_after(&[("PDF documents", "application/pdf"), ("Reports", "application/pdf")], 1, None),
+            shown_after(&[("Photos", "image/jpeg"), ("Scans", "image/jpeg"), ("Other", "x-test/o")], 1, Some(2)),
+        ];
+        assert_eq!(shown, [["Beta"], ["Reports"], ["Scans"]]);
+    }
+
     /// A kind chosen in Your Own Kinds stays chosen when a new kind takes
     /// one of its extensions, though another kind shares its type.
     #[test]
@@ -647,7 +716,8 @@ mod tests {
                 let apps = row.apps.clone();
                 found.own = vec![(kind.clone(), row)];
                 found.offered = kinds_offered(std::slice::from_ref(&kind)).into_iter().map(|(n, t)| (n, t, Offered { set: false, apps: apps.clone() })).collect();
-                st.offer_kind = found.offered.len() - 1;
+                let rows: Vec<_> = found.offered.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect();
+                choose_offered(st, &rows, rows.len() - 1);
                 st.selected = Some(kind);
             });
             let shown: Vec<_> = nodes.iter().flat_map(|n| [n.name.clone(), n.value.clone()]).flatten().filter(|t| t.contains("Two")).collect();
@@ -660,6 +730,10 @@ mod tests {
     fn kind_edits_keep_the_list_and_each_kinds_app() {
         const CHILD: &str = "OLO_TEST_OVERSIZED_KINDS_EDIT";
         if let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) {
+            // JPEG is a known type here (read once, before any kind is).
+            let globs = root.join("home/.local/share/mime");
+            fs::create_dir_all(&globs).unwrap();
+            fs::write(globs.join("globs2"), "50:image/jpeg:*.jpg\n").unwrap();
             let path = mime::own_kinds_file();
             assert!(path.starts_with(&root), "{} is outside the test's own folder", path.display());
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -699,6 +773,7 @@ mod tests {
             let apps = root.join("home/.local/share/applications");
             fs::create_dir_all(&apps).unwrap();
             fs::write(apps.join("olo-test-fixture.desktop"), "[Desktop Entry]\nType=Application\nName=Fixture\nExec=fixture %f\n").unwrap();
+            fs::write(apps.join("olo-test-other.desktop"), "[Desktop Entry]\nType=Application\nName=Other\nExec=other %f\n").unwrap();
             fs::remove_file(&path).unwrap();
             let add = |name: &str, extensions: &[&str]| {
                 run(Job::AddKind { name: name.into(), extensions: extensions.iter().map(|e| e.to_string()).collect(), app: Some("olo-test-fixture.desktop".into()) }).unwrap()
@@ -722,6 +797,81 @@ mod tests {
             run(Job::RemoveKind(OwnKind { name: "Old one".into(), extensions: vec!["zq5".into()], mime: "application/x-olo-kind-zq5".into() })).unwrap();
             if !open::is_chosen("application/x-olo-kind-zq5") {
                 wrong.push("removing one of two kinds of one type cleared the other's app");
+            }
+            // A kind whose app can't be cleared stays, so its type isn't
+            // given to the next kind with that app still chosen.
+            add("Zed", &["zq9"]);
+            let zed = named("Zed");
+            let mirror = root.join("config/olo-mimeapps.list");
+            let good = fs::read(&mirror).unwrap();
+            fs::write(&mirror, b"[Default Applications]\nx-test/y=\xff.desktop;\n").unwrap();
+            if run(Job::RemoveKind(zed.clone())).is_ok() || !mime::own_kinds().contains(&zed) {
+                wrong.push("a kind whose app couldn't be cleared was removed");
+            }
+            fs::write(&mirror, &good).unwrap();
+            run(Job::AddKind { name: "Zed again".into(), extensions: vec!["zq9".into()], app: None }).unwrap();
+            if open::is_chosen(&named("Zed again").mime) {
+                wrong.push("a new kind took the app of a kind removed before");
+            }
+            let choices = open::choices_file();
+            let readable = fs::read(&choices).unwrap();
+            fs::write(&choices, b"[Default Applications]\n\xff\n").unwrap();
+            let before = mime::own_kinds_for_edit().unwrap();
+            if run(Job::RemoveKind(named("Zed again"))).is_ok() || mime::own_kinds_for_edit().unwrap() != before {
+                wrong.push("a kind was removed over choices that couldn't be read");
+            }
+            fs::write(&choices, readable).unwrap();
+            // A kind whose mirror can't be written stays, its choices as
+            // they were; removed once it can be, its app leaves the mirror
+            // too. (Root writes there anyway.)
+            // SAFETY: geteuid takes no arguments.
+            if unsafe { libc::geteuid() } != 0 {
+                use std::os::unix::fs::PermissionsExt;
+                add("Locked", &["zq4"]);
+                let locked = named("Locked");
+                let chosen = fs::read(&choices).unwrap();
+                let config = root.join("config");
+                fs::set_permissions(&config, fs::Permissions::from_mode(0o500)).unwrap();
+                let refused = run(Job::RemoveKind(locked.clone())).is_err();
+                fs::set_permissions(&config, fs::Permissions::from_mode(0o700)).unwrap();
+                if !refused || !mime::own_kinds_for_edit().unwrap().contains(&locked) || fs::read(&choices).unwrap() != chosen {
+                    wrong.push("a kind whose mirror couldn't be written was removed or lost its choices");
+                }
+                run(Job::RemoveKind(locked.clone())).unwrap();
+                if fs::read_to_string(&mirror).unwrap().contains(&format!("\n{}=", locked.mime)) {
+                    wrong.push("the mirror kept a removed kind's app");
+                }
+            }
+            // Kinds kept as a link to the choices are never saved over them,
+            // nor is an app chosen for the new kind.
+            let kinds_before = fs::read(&path).unwrap();
+            let chosen = fs::read(&choices).unwrap();
+            fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&choices, &path).unwrap();
+            let aliased = run(Job::AddKind { name: "Aliased".into(), extensions: vec!["zq3".into()], app: Some("olo-test-fixture.desktop".into()) });
+            if aliased.is_ok() || fs::read(&choices).unwrap() != chosen {
+                wrong.push("kinds kept as a link to the choices were saved over them");
+            }
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, kinds_before).unwrap();
+            // A list just short of its limit: an edit it can't take
+            // changes no one's apps.
+            add("Full", &["zq6"]);
+            let full = named("Full");
+            run(Job::Offer(full.mime.clone(), vec!["olo-test-fixture.desktop".into()])).unwrap();
+            let mut kinds = mime::own_kinds_for_edit().unwrap();
+            kinds.push(OwnKind { name: String::new(), extensions: vec!["zqpad".into()], mime: "application/x-olo-kind-zqpad".into() });
+            mime::set_own_kinds(&kinds).unwrap();
+            kinds.last_mut().unwrap().name = "p".repeat((4 << 20) - 8 - fs::metadata(&path).unwrap().len() as usize);
+            mime::set_own_kinds(&kinds).unwrap();
+            let listed = fs::read(&path).unwrap();
+            let longer = |extension: &str| Job::AddKind { name: "A longer name than any before".into(), extensions: vec![extension.into()], app: Some("olo-test-other.desktop".into()) };
+            let app_of = |t: &str| open::handler(t).as_ref().and_then(open::handler_id);
+            if run(longer("zq6")).is_ok() || fs::read(&path).unwrap() != listed || app_of(&full.mime).as_deref() != Some("olo-test-fixture.desktop") || !open::is_offered_set(&full.mime) {
+                wrong.push("an edit the full list refused changed the apps of the kind it would replace");
+            }
+            if run(longer("jpg")).is_ok() || open::is_chosen("image/jpeg") {
+                wrong.push("an edit the full list refused chose an app for a known type");
             }
             assert!(wrong.is_empty(), "{wrong:?}");
             return;

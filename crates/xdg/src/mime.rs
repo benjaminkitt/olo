@@ -377,7 +377,12 @@ pub struct OwnKind {
 /// A list without that first line, as every list was before, is read as
 /// written.
 pub fn own_kinds_file() -> PathBuf {
-    crate::config_dir().join("kinds.list")
+    own_kinds_file_in(&crate::config_home())
+}
+
+/// [`own_kinds_file`] in the config folder `config` (olo-session's).
+pub fn own_kinds_file_in(config: &Path) -> PathBuf {
+    config.join("olo").join("kinds.list")
 }
 
 /// The first line of a list whose names and extensions are escaped.
@@ -509,26 +514,76 @@ fn own_kinds_at(now: std::time::Instant) -> std::sync::Arc<Vec<OwnKind>> {
 
 /// Read the current list before an edit. A missing list starts empty.
 pub fn own_kinds_for_edit() -> io::Result<Vec<OwnKind>> {
+    edit_own_kinds().map(|e| e.kinds)
+}
+
+/// The person's own kinds read for an edit, and where kinds.list was read
+/// when it's kept as a link: [`OwnKindsEdit::list`] is saved there or not
+/// at all.
+pub struct OwnKindsEdit {
+    pub kinds: Vec<OwnKind>,
+    link: Option<PathBuf>,
+}
+
+/// The current list read for an edit. A missing list starts empty.
+pub fn edit_own_kinds() -> io::Result<OwnKindsEdit> {
     let path = own_kinds_file();
-    match reference::try_read_text(&path, TABLE_LIMIT) {
-        Ok(text) => Ok(parse_kinds(&text)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound && path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Ok(Vec::new()),
-        Err(e) => Err(e),
+    let link = crate::list_link(&path)?;
+    let kinds = match reference::try_read_text(link.as_deref().unwrap_or(&path), TABLE_LIMIT) {
+        Ok(text) => parse_kinds(&text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    Ok(OwnKindsEdit { kinds, link })
+}
+
+impl OwnKindsEdit {
+    /// The kinds as kinds.list would hold them, to be saved where they
+    /// were read; too large, an error, before anything is written.
+    pub fn list(&self) -> io::Result<OwnKindsList> {
+        Ok(OwnKindsList { text: kinds_text(&self.kinds)?, link: self.link.clone() })
     }
 }
 
 /// Keep `kinds` as the person's own.
 pub fn set_own_kinds(kinds: &[OwnKind]) -> io::Result<()> {
+    own_kinds_list(kinds)?.save()
+}
+
+/// The person's own kinds as kinds.list holds them, checked to fit, and
+/// where they're saved when the list is kept as a link.
+pub struct OwnKindsList {
+    text: String,
+    link: Option<PathBuf>,
+}
+
+/// `kinds` as kinds.list would hold them, in place of the list there now
+/// (through its link as it is now); too large, an error, before anything
+/// is written.
+pub fn own_kinds_list(kinds: &[OwnKind]) -> io::Result<OwnKindsList> {
+    Ok(OwnKindsList { text: kinds_text(kinds)?, link: crate::list_link(&own_kinds_file())? })
+}
+
+fn kinds_text(kinds: &[OwnKind]) -> io::Result<String> {
     let text = write_kinds(kinds);
     if text.len() as u64 > TABLE_LIMIT {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
-    crate::replace_file(&own_kinds_file(), text.as_bytes())?;
-    // (Read again at once in this process.)
-    if let Some(k) = KEPT_KINDS.get() {
-        *k.lock().unwrap() = None;
+    Ok(text)
+}
+
+impl OwnKindsList {
+    /// Keeps the list as the person's own kinds.
+    pub fn save(&self) -> io::Result<()> {
+        let path = own_kinds_file();
+        crate::open::lists_apart(&[&path])?;
+        crate::replace_listed_file(&path, self.text.as_bytes(), self.link.as_deref())?;
+        // (Read again at once in this process.)
+        if let Some(k) = KEPT_KINDS.get() {
+            *k.lock().unwrap() = None;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// The type a new kind covering `extensions` goes by: the one they all
@@ -669,6 +724,27 @@ mod own_kinds_tests {
             assert!(own_kinds_at(now).is_empty());
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
             assert_eq!(*own_kinds_at(now + std::time::Duration::from_secs(2)), kinds, "the list stayed empty once readable");
+        });
+    }
+
+    /// Kinds kept as a link are saved only where they were read.
+    #[test]
+    fn kinds_are_saved_only_where_they_were_read() {
+        crate::in_private_config(&["retargeted"], |_, root| {
+            let path = own_kinds_file();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text = write_kinds(&[kind("Game saves", &["sav"], "application/x-olo-kind-sav")]);
+            let (a, b) = (root.join("kinds-a"), root.join("kinds-b"));
+            std::fs::write(&a, &text).unwrap();
+            std::fs::write(&b, &text).unwrap();
+            std::os::unix::fs::symlink(&a, &path).unwrap();
+            let mut edit = edit_own_kinds().unwrap();
+            edit.kinds.clear();
+            let list = edit.list().unwrap();
+            std::fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&b, &path).unwrap();
+            let saved = list.save().map_err(|e| e.to_string());
+            assert!(saved.is_err() && std::fs::read_to_string(&a).unwrap() == text && std::fs::read_to_string(&b).unwrap() == text, "saved {saved:?}");
         });
     }
 

@@ -737,32 +737,82 @@ pub fn config_dir() -> PathBuf {
 }
 
 pub(crate) fn config_home() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
+    user_config_home().unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
+}
+
+/// The person's config folder: `$XDG_CONFIG_HOME` if it's absolute, else
+/// `~/.config` if the home folder is; None if neither is (the XDG spec
+/// says a relative path is to be ignored).
+pub fn user_config_home() -> Option<PathBuf> {
+    user_home_from(|key| std::env::var_os(key), "XDG_CONFIG_HOME", ".config")
+}
+
+/// The person's data folder: `$XDG_DATA_HOME` if it's absolute, else
+/// `~/.local/share` if the home folder is; None if neither is.
+pub fn user_data_home() -> Option<PathBuf> {
+    user_home_from(|key| std::env::var_os(key), "XDG_DATA_HOME", ".local/share")
+}
+
+/// The folder variable `key` names if it's absolute, else `default` in
+/// the home folder if that is, in the environment `var` gives.
+pub(crate) fn user_home_from(var: impl Fn(&str) -> Option<std::ffi::OsString>, key: &str, default: &str) -> Option<PathBuf> {
+    var(key).map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| var("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).map(|h| h.join(default)))
 }
 
 /// Write `bytes` to a file made for this write alone beside `path`, then
 /// put it in `path`'s place. A file, link or FIFO already there under the
 /// new file's name is never opened, and a failed write or rename removes
-/// only the file made here.
-pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// only the file made here. The new file keeps the permissions of a
+/// regular file it replaces, as they are once its bytes are written
+/// (made 0600 until then, so its bytes are never more widely readable
+/// than the old file's). An error looking at what's there, other than
+/// nothing being there, is returned.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace_file_with(path, bytes, || ())
+}
+
+/// [`replace_file`], with `after_write` run once the bytes are written,
+/// before the old file's mode is looked at again (a test's way in).
+fn replace_file_with(path: &Path, bytes: &[u8], after_write: impl FnOnce()) -> std::io::Result<()> {
     use std::io::{ErrorKind, Write};
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let name = path.file_name().ok_or(ErrorKind::InvalidInput)?;
     let dir = path.parent().unwrap_or(Path::new(""));
     if !dir.as_os_str().is_empty() {
         std::fs::create_dir_all(dir)?;
     }
+    // A regular file's permission bits (none: nothing there, or no
+    // regular file).
+    let mode_of = || match std::fs::symlink_metadata(path) {
+        Ok(m) => Ok(m.is_file().then(|| m.permissions().mode() & 0o777)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    let mode = mode_of()?;
+    let mut after_write = Some(after_write);
     for _ in 0..100 {
         let mut temporary = std::ffi::OsString::from(".");
         temporary.push(name);
         temporary.push(format!(".{}.{}.new", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let temporary = dir.join(temporary);
-        let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary) {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        if mode.is_some() {
+            options.mode(0o600);
+        }
+        let mut file = match options.open(&temporary) {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         };
-        let written = file.write_all(bytes);
+        let written = file.write_all(bytes).and_then(|()| {
+            if let Some(after_write) = after_write.take() {
+                after_write();
+            }
+            // (Again: a file made private meanwhile stays so.)
+            mode_of()?.or(mode).map_or(Ok(()), |m| file.set_permissions(std::fs::Permissions::from_mode(m)))
+        });
         drop(file);
         let replaced = written.and_then(|()| std::fs::rename(&temporary, path));
         if replaced.is_err() {
@@ -771,6 +821,52 @@ pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         return replaced;
     }
     Err(ErrorKind::AlreadyExists.into())
+}
+
+/// Where a list the person keeps as a link is: the file the link names,
+/// in full (none: `path` is no link, or nothing is there). A link to
+/// nothing is NotFound.
+pub(crate) fn list_link(path: &Path) -> std::io::Result<Option<PathBuf>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).map(Some),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// A list's link names another file than when the list was read.
+pub(crate) fn link_moved() -> std::io::Error {
+    std::io::Error::other("a list's link changed since it was read")
+}
+
+/// [`replace_file`] for a list the person keeps (their choices, their own
+/// kinds), read where `link` says ([`list_link`]): through a link, to the
+/// regular file it names, so the link stays (a list kept in a dotfiles
+/// folder). A link that names another file than when the list was read,
+/// or what isn't a regular file, is an error, and nothing is written.
+pub(crate) fn replace_listed_file(path: &Path, bytes: &[u8], link: Option<&Path>) -> std::io::Result<()> {
+    let now = list_link(path)?;
+    if now.as_deref() != link {
+        return Err(link_moved());
+    }
+    let Some(target) = now else { return replace_file(path, bytes) };
+    if !std::fs::symlink_metadata(&target)?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a list's link names no regular file"));
+    }
+    replace_file(&target, bytes)
+}
+
+/// Whether `a` and `b` are one file, through links and hard links alike
+/// (no when either isn't there).
+pub fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &Path| match std::fs::metadata(p) {
+        Ok(m) => Ok(Some((m.dev(), m.ino()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    Ok(matches!((id(a)?, id(b)?), (Some(x), Some(y)) if x == y))
 }
 
 /// Olo Doctor's opt-in welcome for newly opened interactive Terminal shells.
@@ -788,8 +884,7 @@ pub fn cache_dir() -> PathBuf {
 /// with Olo's apps that isn't a document of theirs elsewhere (To-Do's
 /// lists).
 pub fn data_dir() -> PathBuf {
-    let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".local/share")).join("olo")
+    user_data_home().unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")).join("olo")
 }
 
 /// Olo's state directory (`$XDG_STATE_HOME/olo`): what programs
@@ -1067,6 +1162,20 @@ mod config_read_tests {
         let name = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: The name is NUL-terminated and points inside the test's private directory.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    /// A file made private while its replacement is written stays private
+    /// (the person's lists of choices and kinds).
+    #[test]
+    fn a_file_made_private_while_replaced_stays_so() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = crate::test_dir::new("replace-mode-");
+        let path = scratch.path().join("default-apps.list");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        replace_file_with(&path, b"new", || fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap()).unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((fs::read_to_string(&path).unwrap().as_str(), format!("{mode:o}")), ("new", "600".to_owned()));
     }
 
     #[test]
