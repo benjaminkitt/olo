@@ -35289,6 +35289,12 @@ Telas de agente não conseguiu identificar a qual aplicativo essa janela pertenc
 Some windows stayed on the agent screen.
 Algumas janelas permaneceram na tela do agente.
 
+The windows didn’t reach {}. They are on your desktop.
+As janelas não chegaram a {}. Elas estão na sua área de trabalho.
+
+Some windows didn’t reach {}. They are on your desktop.
+Algumas janelas não chegaram a {}. Elas estão na sua área de trabalho.
+
 The windows couldn’t be moved.
 Não foi possível mover as janelas.
 

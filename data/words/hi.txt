@@ -35287,6 +35287,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 कुछ विंडो एजेंट की स्क्रीन पर रह गईं।
 
+The windows didn’t reach {}. They are on your desktop.
+विंडो {} तक नहीं पहुँचीं। वे आपके डेस्कटॉप पर हैं।
+
+Some windows didn’t reach {}. They are on your desktop.
+कुछ विंडो {} तक नहीं पहुँचीं। वे आपके डेस्कटॉप पर हैं।
+
 The windows couldn’t be moved.
 विंडो नहीं खिसकाई जा सकीं।
 

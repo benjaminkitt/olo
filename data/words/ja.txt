@@ -34984,6 +34984,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 一部のウィンドウがエージェント画面に残りました。
 
+The windows didn’t reach {}. They are on your desktop.
+ウィンドウは{}に移動できませんでした。デスクトップにあります。
+
+Some windows didn’t reach {}. They are on your desktop.
+一部のウィンドウは{}に移動できませんでした。デスクトップにあります。
+
 The windows couldn’t be moved.
 ウィンドウを移動できませんでした。
 

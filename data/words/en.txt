@@ -11659,6 +11659,8 @@ Agent Screens couldn’t tell which app that window belongs to.
 {} was sent to the agent screen but hasn’t opened a window there yet.
 {} was sent to the desktop but hasn’t opened a window there yet.
 Some windows stayed on the agent screen.
+The windows didn’t reach {}. They are on your desktop.
+Some windows didn’t reach {}. They are on your desktop.
 The windows couldn’t be moved.
 Account Details
 Actions…

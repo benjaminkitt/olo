@@ -22,7 +22,7 @@
 
 use std::{
     cell::OnceCell,
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -33,7 +33,7 @@ use olo_kit::moving::{self, MoveTo};
 use olo_kit::{tr, words};
 use olo_protocol::{Client, Reply, Request, WindowInfo};
 
-use crate::screens::Screen;
+use crate::screens::{CompositorClient, Screen};
 
 /// A display's session: the person's, or an agent screen's.
 #[derive(Debug, Clone)]
@@ -97,10 +97,18 @@ impl Place {
     /// Query this place's windows within a strict monotonic deadline (never
     /// hanging indefinitely if a screen's compositor stops answering — B.5).
     pub fn windows_within(&self, limit: Duration) -> Result<Vec<WindowInfo>, String> {
-        match crate::screens::request_unix_deadline(&self.olo_socket, &Request::ListWindows, limit)? {
+        self.windows_until(Instant::now() + limit)
+    }
+
+    fn windows_until(&self, deadline: Instant) -> Result<Vec<WindowInfo>, String> {
+        match self.request_until(&Request::ListWindows, deadline)? {
             Reply::Windows { windows } => Ok(windows),
             other => Err(format!("unexpected reply {other:?}")),
         }
+    }
+
+    fn request_until(&self, request: &Request, deadline: Instant) -> Result<Reply, String> {
+        crate::screens::request_unix_until(&self.olo_socket, request, deadline)
     }
 
     pub fn request(&self, r: &Request) -> Result<Reply, String> {
@@ -198,10 +206,21 @@ pub struct Went {
     /// app), "proxy" (its connection replayed there, or for one window
     /// of several a connection of the window's own).
     pub how: &'static str,
-    /// Anything to say of how it went (nothing now: a program's other
-    /// windows went with one of them until 2026-12-02).
+    /// An optional note about how the program moved.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Workspace placement errors for windows that reached their destination.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_placed: Vec<NotPlaced>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct NotPlaced {
+    pub window: u64,
+    pub why: String,
+    /// A later window list confirmed that the arrival is gone.
+    #[serde(skip)]
+    pub(crate) confirmed_absent: bool,
 }
 
 /// What didn't go, and why.
@@ -287,8 +306,6 @@ const ARRIVE: Duration = Duration::from_secs(15);
 /// by a connection of the window's own.
 pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, String> {
     let all = from.windows()?;
-    // (What is on `to` already: a program may have windows there.)
-    let before: Vec<u64> = to.windows().unwrap_or_default().iter().map(|w| w.id).collect();
     let mut by_pid: BTreeMap<u32, Vec<&WindowInfo>> = BTreeMap::new();
     let mut out = Outcome::default();
     // Look up desktop entries only for a refusal from a program outside Olo.
@@ -303,7 +320,11 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
             None => out.stayed.push(stayed(w, Refusal::UnknownProgram)),
         }
     }
-    // What each program's windows were before, to know they've come.
+    if by_pid.is_empty() {
+        return Ok(out);
+    }
+    // A program may already have windows at the destination.
+    let before: HashSet<_> = to.windows_until(Instant::now() + ARRIVE).map_err(|why| format!("{}: {why}", to.describe()))?.into_iter().map(|w| w.id).collect();
     let mut waiting: Vec<(Went, usize)> = Vec::new();
     for (pid, going) in by_pid {
         let theirs: Vec<&WindowInfo> = all.iter().filter(|w| w.pid == Some(pid as i32)).collect();
@@ -331,7 +352,7 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
                 let now = answer.pid.unwrap_or(pid);
                 let how = if now == pid { "kit" } else { "copy" };
                 let expect = if now == pid { theirs.len() } else { 1 };
-                waiting.push((Went { pid, now, app_id: app_id.clone(), windows: Vec::new(), how, note: None }, expect));
+                waiting.push((Went { pid, now, app_id: app_id.clone(), windows: Vec::new(), how, note: None, not_placed: Vec::new() }, expect));
                 if now == pid {
                     break;
                 }
@@ -385,23 +406,27 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
                 }
             }
             if moved > 0 {
-                waiting.push((Went { pid, now: pid, app_id: moved_app.clone(), windows: Vec::new(), how: "proxy", note: None }, moved));
+                waiting.push((Went { pid, now: pid, app_id: moved_app.clone(), windows: Vec::new(), how: "proxy", note: None, not_placed: Vec::new() }, moved));
             }
         }
     }
-    // Until each has its windows there.
     let until = Instant::now() + ARRIVE;
-    loop {
-        let there = to.windows().unwrap_or_default();
-        let mut done = true;
-        for (went, expect) in &mut waiting {
-            went.windows = there.iter().filter(|w| w.pid == Some(went.now as i32) && !before.contains(&w.id)).map(|w| w.id).collect();
-            done &= went.windows.len() >= *expect;
+    while !waiting.is_empty() && Instant::now() < until {
+        if let Ok(there) = to.windows_until(until) {
+            let mut done = true;
+            for (went, expect) in &mut waiting {
+                went.windows = there.iter().filter(|w| w.pid == Some(went.now as i32) && !before.contains(&w.id)).map(|w| w.id).collect();
+                done &= went.windows.len() >= *expect;
+            }
+            if done {
+                break;
+            }
         }
-        if done || Instant::now() > until {
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             break;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(100).min(remaining));
     }
     for (went, _) in waiting {
         if went.windows.is_empty() {
@@ -425,13 +450,74 @@ pub fn give(s: &Screen, ids: Option<Vec<u64>>, index: Option<u32>, output: Optio
     if ids.is_empty() {
         return Err(format!("screen {} has no windows to give", s.name));
     }
-    let outcome = move_windows(&from, &ids, &person)?;
-    if let Some(index) = index {
-        for id in outcome.went.iter().flat_map(|w| &w.windows) {
-            person.request(&Request::MoveToWorkspace { id: *id, index, output: output.clone() })?;
-        }
+    let mut outcome = move_windows(&from, &ids, &person)?;
+    if let Some(index) = index
+        && outcome.went.iter().any(|went| !went.windows.is_empty())
+    {
+        place_on_workspace(&person, index, output, &mut outcome.went);
     }
     Ok(outcome)
+}
+
+fn workspace_windows(compositor: &mut CompositorClient) -> Result<HashMap<u64, Option<i32>>, String> {
+    match compositor.request(&Request::ListWindows)? {
+        Reply::Windows { windows } => Ok(windows.into_iter().map(|w| (w.id, w.pid)).collect()),
+        Reply::Error { message } => Err(message),
+        other => Err(format!("unexpected reply {other:?}")),
+    }
+}
+
+fn window_absent(windows: &HashMap<u64, Option<i32>>, id: u64, expected_pid: i32) -> bool {
+    windows.get(&id).is_none_or(|pid| pid.is_some_and(|pid| pid != expected_pid))
+}
+
+fn place_on_workspace(person: &Place, index: u32, output: Option<String>, arrivals: &mut [Went]) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let connected = CompositorClient::connect_until(&person.olo_socket, deadline).and_then(|mut compositor| {
+        let windows = workspace_windows(&mut compositor)?;
+        Ok((compositor, windows))
+    });
+    let (mut placement, initial) = match connected {
+        Ok((compositor, windows)) => (Ok(compositor), Some(windows)),
+        Err(why) => (Err(why), None),
+    };
+    let mut recheck = false;
+    for went in &mut *arrivals {
+        for &id in &went.windows {
+            let (why, confirmed_absent) = match &mut placement {
+                _ if initial.as_ref().is_some_and(|windows| window_absent(windows, id, went.now as i32)) => ("window is no longer on the desktop".into(), true),
+                _ if initial.as_ref().is_some_and(|windows| windows.get(&id) == Some(&None)) => ("window owner could not be verified".into(), false),
+                Ok(compositor) => match compositor.request(&Request::MoveToWorkspace { id, index, output: output.clone() }) {
+                    Ok(Reply::Ok) => continue,
+                    Ok(Reply::Error { message }) => {
+                        recheck = true;
+                        (message, false)
+                    }
+                    Ok(other) => {
+                        recheck = true;
+                        (format!("unexpected reply {other:?}"), false)
+                    }
+                    Err(why) => {
+                        placement = Err(why.clone());
+                        (why, false)
+                    }
+                },
+                Err(why) => (why.clone(), false),
+            };
+            tracing::warn!(window = id, %why, "could not place moved window on its requested workspace");
+            went.not_placed.push(NotPlaced { window: id, why, confirmed_absent });
+        }
+    }
+    if recheck
+        && let Ok(mut compositor) = placement
+        && let Ok(windows) = workspace_windows(&mut compositor)
+    {
+        for went in arrivals {
+            for failure in &mut went.not_placed {
+                failure.confirmed_absent |= window_absent(&windows, failure.window, went.now as i32);
+            }
+        }
+    }
 }
 
 /// The person's display-workspaces, as Deskbar names them ("D1 Workspace
@@ -551,6 +637,8 @@ mod tests {
             .env_clear()
             .env(CHILD, "1")
             .env("XDG_RUNTIME_DIR", Path::new(SCREEN_DIR).join("runtime"))
+            .env("WAYLAND_DISPLAY", "person")
+            .env(olo_protocol::SOCKET_ENV, "person")
             .env("HOME", dir.path())
             .env("TMPDIR", dir.path())
             .spawn()
@@ -571,15 +659,26 @@ mod tests {
     }
 
     fn serve(path: &Path, mut answer: impl FnMut(&str) -> String + Send + 'static) -> JoinHandle<()> {
+        serve_requests(path, move |_, line| Some(answer(line)))
+    }
+
+    fn serve_requests(path: &Path, mut answer: impl FnMut(usize, &str) -> Option<String> + Send + 'static) -> JoinHandle<()> {
         let listener = UnixListener::bind(path).unwrap();
         thread::spawn(move || {
-            loop {
-                let (mut peer, _) = listener.accept().unwrap();
+            for connection in 0.. {
+                let (peer, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&peer);
                 let mut line = String::new();
-                if BufReader::new(&peer).read_line(&mut line).unwrap() == 0 {
+                if reader.read_line(&mut line).unwrap() == 0 {
                     break;
                 }
-                peer.write_all(answer(line.trim_end()).as_bytes()).unwrap();
+                while let Some(reply) = answer(connection, line.trim_end()) {
+                    (&peer).write_all(reply.as_bytes()).unwrap();
+                    line.clear();
+                    if reader.read_line(&mut line).unwrap() == 0 {
+                        break;
+                    }
+                }
             }
         })
     }
@@ -605,6 +704,388 @@ mod tests {
     fn kit_surface(line: &str) -> Option<u64> {
         let request: Value = serde_json::from_str(line).unwrap();
         request.get("move").unwrap()["surface"].as_u64()
+    }
+
+    fn fixture_screen(from: &Place) -> Screen {
+        Screen {
+            name: "test".into(),
+            wayland_display: from.wayland_display.clone(),
+            olo_socket: from.olo_socket.clone(),
+            pid: 0,
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            sound: false,
+            started: 0,
+            bus: None,
+            a11y: None,
+        }
+    }
+
+    fn give_with_destination(dir: &Path, count: u64, mut reply: impl FnMut(&Request) -> Option<Value> + Send + 'static) -> (Outcome, Vec<Request>) {
+        let pid = std::process::id();
+        let (from, source) = list_windows(dir, "from", move || (1..=count).map(|id| window(id, pid, Some(id as u32 + 40))).collect());
+        let screen = fixture_screen(&from);
+        let person = Place::person().unwrap();
+        let (record, requests) = std::sync::mpsc::channel();
+        let target = serve_requests(&person.olo_socket, move |_, line| {
+            let request = serde_json::from_str(line).unwrap();
+            let answer = reply(&request);
+            record.send(request).unwrap();
+            answer.map(|answer| format!("{answer}\n"))
+        });
+        let kit_path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+        let kit = serve(&kit_path, move |_| format!("{}\n", json!({"ok": true, "pid": pid})));
+        let report = give(&screen, Some((1..=count).collect()), Some(1), None).unwrap();
+        stop_server(&from.olo_socket, source);
+        stop_server(&kit_path, kit);
+        stop_server(&person.olo_socket, target);
+        (report, requests.into_iter().collect())
+    }
+
+    #[test]
+    fn an_arrival_with_an_unknown_owner_is_reported_without_placing_it() {
+        isolated_move("moving::tests::an_arrival_with_an_unknown_owner_is_reported_without_placing_it", |dir| {
+            let pid = std::process::id();
+            let mut lists = 0;
+            let (report, requests) = give_with_destination(&dir, 1, move |request| {
+                assert_eq!(*request, Request::ListWindows);
+                lists += 1;
+                let windows = match lists {
+                    1 => Vec::new(),
+                    2 => vec![window(101, pid, Some(41))],
+                    _ => {
+                        let mut unknown = window(101, pid, Some(41));
+                        unknown["pid"] = Value::Null;
+                        vec![unknown]
+                    }
+                };
+                Some(json!({"type": "windows", "windows": windows}))
+            });
+            assert_eq!(requests, [Request::ListWindows, Request::ListWindows, Request::ListWindows]);
+            let failure = &report.went[0].not_placed[0];
+            assert_eq!((failure.window, failure.confirmed_absent, failure.why.as_str()), (101, false, "window owner could not be verified"));
+            let alert = crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).unwrap();
+            assert!(alert.ends_with("\n\nwindow owner could not be verified"));
+        });
+    }
+
+    #[test]
+    fn an_unknown_owner_on_recheck_keeps_the_workspace_refusal_visible() {
+        isolated_move("moving::tests::an_unknown_owner_on_recheck_keeps_the_workspace_refusal_visible", |dir| {
+            let pid = std::process::id();
+            let mut lists = 0;
+            let (report, requests) = give_with_destination(&dir, 1, move |request| {
+                let reply = match request {
+                    Request::ListWindows => {
+                        lists += 1;
+                        let mut arrival = window(101, pid, Some(41));
+                        if lists > 3 {
+                            arrival["pid"] = Value::Null;
+                        }
+                        let windows = if lists == 1 { Vec::new() } else { vec![arrival] };
+                        json!({"type": "windows", "windows": windows})
+                    }
+                    Request::MoveToWorkspace { id: 101, .. } => json!({"type": "error", "message": "the monitor was removed"}),
+                    other => panic!("unexpected request {other:?}"),
+                };
+                Some(reply)
+            });
+            assert!(matches!(requests.as_slice(), [Request::ListWindows, Request::ListWindows, Request::ListWindows, Request::MoveToWorkspace { id: 101, .. }, Request::ListWindows]));
+            let failure = &report.went[0].not_placed[0];
+            assert_eq!((failure.window, failure.confirmed_absent, failure.why.as_str()), (101, false, "the monitor was removed"));
+            let alert = crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).unwrap();
+            assert!(alert.ends_with("\n\nthe monitor was removed"));
+        });
+    }
+
+    #[test]
+    fn a_lost_placement_connection_preserves_confirmed_absence() {
+        isolated_move("moving::tests::a_lost_placement_connection_preserves_confirmed_absence", |dir| {
+            let pid = std::process::id();
+            let mut lists = 0;
+            let (report, requests) = give_with_destination(&dir, 2, move |request| match request {
+                Request::ListWindows => {
+                    lists += 1;
+                    let windows = match lists {
+                        1 => Vec::new(),
+                        2 => vec![window(101, pid, Some(41)), window(102, pid, Some(42))],
+                        _ => vec![window(101, pid, Some(41))],
+                    };
+                    Some(json!({"type": "windows", "windows": windows}))
+                }
+                Request::MoveToWorkspace { id: 101, .. } => None,
+                other => panic!("unexpected request {other:?}"),
+            });
+            assert!(matches!(requests.as_slice(), [Request::ListWindows, Request::ListWindows, Request::ListWindows, Request::MoveToWorkspace { id: 101, .. }]));
+            let failures = &report.went[0].not_placed;
+            assert_eq!((failures[0].window, failures[0].confirmed_absent), (101, false));
+            assert_eq!((failures[1].window, failures[1].confirmed_absent), (102, true));
+            let alert = crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).unwrap();
+            assert!(alert.ends_with("\n\ncompositor closed connection without replying"));
+            assert!(!alert.contains("window is no longer on the desktop"));
+        });
+    }
+
+    #[test]
+    fn destination_snapshot_failure_stops_before_sending_moves() {
+        isolated_move("moving::tests::destination_snapshot_failure_stops_before_sending_moves", |dir| {
+            let pid = std::process::id();
+            let (from, source) = list_windows(&dir, "from", move || vec![window(1, pid, Some(41))]);
+            let to = Place { screen: Some("to".into()), wayland_display: "to".into(), olo_socket: dir.join("to"), env: MoveTo::default() };
+            let mut first = true;
+            let target = serve(&to.olo_socket, move |line| {
+                assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+                let reply = if std::mem::replace(&mut first, false) {
+                    json!({"type": "error", "message": "destination view unavailable"})
+                } else {
+                    json!({"type": "windows", "windows": [window(100, pid, Some(49)), window(101, pid, Some(41))]})
+                };
+                format!("{reply}\n")
+            });
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+            let (record, calls) = std::sync::mpsc::channel();
+            let kit = serve(&path, move |line| {
+                record.send(kit_surface(line)).unwrap();
+                format!("{}\n", json!({"ok": true, "pid": pid}))
+            });
+
+            let result = move_windows(&from, &[1], &to);
+            stop_server(&from.olo_socket, source);
+            stop_server(&to.olo_socket, target);
+            stop_server(&path, kit);
+            assert_eq!(calls.into_iter().collect::<Vec<_>>(), [], "a failed preflight sent a move and returned {result:?}");
+            assert!(result.unwrap_err().contains("destination view unavailable"));
+        });
+    }
+
+    #[test]
+    fn silent_destination_poll_keeps_the_last_arrival() {
+        isolated_move("moving::tests::silent_destination_poll_keeps_the_last_arrival", |dir| {
+            use std::io::Read as _;
+
+            let pid = std::process::id();
+            let (from, source) = list_windows(&dir, "from", move || vec![window(1, pid, Some(41)), window(2, pid, Some(42))]);
+            let to = Place { screen: Some("to".into()), wayland_display: "to".into(), olo_socket: dir.join("to"), env: MoveTo::default() };
+            let listener = UnixListener::bind(&to.olo_socket).unwrap();
+            let target = thread::spawn(move || {
+                let request = || {
+                    let (peer, _) = listener.accept().unwrap();
+                    let mut line = String::new();
+                    BufReader::new(&peer).read_line(&mut line).unwrap();
+                    assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ListWindows);
+                    peer
+                };
+                writeln!(request(), "{}", json!({"type": "windows", "windows": [window(100, pid, Some(49))]})).unwrap();
+                writeln!(request(), "{}", json!({"type": "windows", "windows": [window(100, pid, Some(49)), window(101, pid, Some(41))]})).unwrap();
+                let mut pending = request();
+                pending.set_read_timeout(Some(ARRIVE + Duration::from_secs(10))).unwrap();
+                pending.read(&mut [0; 1]).is_ok_and(|n| n == 0)
+            });
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+            let kit = serve(&path, move |_| format!("{}\n", json!({"ok": true, "pid": pid})));
+
+            let report = move_windows(&from, &[1, 2], &to).unwrap();
+            stop_server(&from.olo_socket, source);
+            stop_server(&path, kit);
+            let closed = target.join().unwrap();
+            assert_eq!((closed, report.went[0].windows.as_slice()), (true, &[101][..]), "the caller must close the silent socket and retain the last observed arrival");
+        });
+    }
+
+    #[test]
+    fn workspace_placement_rejects_a_reused_destination_id() {
+        isolated_move("moving::tests::workspace_placement_rejects_a_reused_destination_id", |dir| {
+            use std::io::Read as _;
+
+            let pid = std::process::id();
+            let (from, source) = list_windows(&dir, "from", move || vec![window(1, pid, Some(41)), window(2, pid, Some(42))]);
+            let screen = fixture_screen(&from);
+            let person = Place::person().unwrap();
+            let socket = person.olo_socket.clone();
+            let listener = UnixListener::bind(&socket).unwrap();
+            let (record, requests) = std::sync::mpsc::channel();
+            let target = thread::spawn(move || {
+                let request = || {
+                    let (peer, _) = listener.accept().unwrap();
+                    let mut line = String::new();
+                    BufReader::new(&peer).read_line(&mut line).unwrap();
+                    assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ListWindows);
+                    peer
+                };
+                writeln!(request(), "{}", json!({"type": "windows", "windows": []})).unwrap();
+                writeln!(request(), "{}", json!({"type": "windows", "windows": [window(101, pid, Some(41))]})).unwrap();
+                let mut held = request();
+                std::fs::remove_file(&socket).unwrap();
+                let replacement = serve(&socket, move |line| {
+                    let req = serde_json::from_str::<Request>(line).unwrap();
+                    let reply = match req {
+                        Request::ListWindows => json!({"type": "windows", "windows": [window(101, pid + 1, Some(49))]}),
+                        Request::MoveToWorkspace { .. } => json!({"type": "ok"}),
+                        _ => panic!("unexpected replacement request {req:?}"),
+                    };
+                    record.send(req).unwrap();
+                    format!("{reply}\n")
+                });
+                held.set_read_timeout(Some(ARRIVE + Duration::from_secs(10))).unwrap();
+                assert_eq!(held.read(&mut [0; 1]).unwrap(), 0);
+                replacement
+            });
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+            let kit = serve(&path, move |_| format!("{}\n", json!({"ok": true, "pid": pid})));
+
+            let report = give(&screen, Some(vec![1, 2]), Some(1), None).unwrap();
+            stop_server(&from.olo_socket, source);
+            stop_server(&path, kit);
+            stop_server(&person.olo_socket, target.join().unwrap());
+            assert_eq!(report.went[0].windows, [101]);
+            let requests: Vec<_> = requests.into_iter().collect();
+            assert_eq!(requests, [Request::ListWindows], "the replacement compositor must never place the reused window 101");
+            assert_eq!(report.went[0].not_placed[0].window, 101);
+            assert!(report.went[0].not_placed[0].confirmed_absent);
+            assert!(crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).is_none());
+        });
+    }
+
+    #[test]
+    fn a_local_screen_timeout_names_the_compositor() {
+        let dir = crate::test_dir::with_limit("mv-timeout-", 107 - "/silent".len());
+        let socket = dir.path().join("silent");
+        let listener = UnixListener::bind(&socket).unwrap();
+        crate::test_wait::silent(listener, Request::ListWindows, move || {
+            let why = crate::screens::request_unix_deadline(&socket, &Request::ListWindows, Duration::from_millis(200)).unwrap_err();
+            assert!(why.contains("compositor") && why.contains("timed out") && !why.contains("Rex"), "{why}");
+        });
+    }
+
+    #[test]
+    fn a_refused_move_does_not_poll_the_destination_for_arrivals() {
+        isolated_move("moving::tests::a_refused_move_does_not_poll_the_destination_for_arrivals", |dir| {
+            let pid = std::process::id();
+            let (from, source) = list_windows(&dir, "from", move || {
+                let mut direct = window(2, pid + 1, Some(42));
+                direct["kept"] = json!(false);
+                vec![window(1, pid, Some(41)), direct]
+            });
+            let (record, calls) = std::sync::mpsc::channel();
+            let (to, target) = list_windows(&dir, "to", move || {
+                record.send(()).unwrap();
+                vec![]
+            });
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+            let kit = serve(&path, |_| "{\"ok\":false,\"error\":\"the app refused\"}\n".into());
+
+            let direct_only = move_windows(&from, &[2], &to).unwrap();
+            let refused = move_windows(&from, &[1], &to).unwrap();
+            stop_server(&from.olo_socket, source);
+            stop_server(&to.olo_socket, target);
+            stop_server(&path, kit);
+            assert!(direct_only.went.is_empty() && refused.went.is_empty());
+            assert_eq!(direct_only.stayed[0].code, Some("not_through_olo"));
+            assert_eq!(refused.stayed[0].why, "the app refused");
+            assert_eq!(calls.into_iter().count(), 1, "only the attempted move needs a destination snapshot");
+        });
+    }
+
+    #[test]
+    fn workspace_errors_keep_the_move_report_and_later_placements() {
+        isolated_move("moving::tests::workspace_errors_keep_the_move_report_and_later_placements", |dir| {
+            let pid = std::process::id();
+            let (from, source) = list_windows(&dir, "from", move || {
+                let mut direct = window(4, pid + 1, Some(44));
+                direct["kept"] = json!(false);
+                vec![window(1, pid, Some(41)), window(2, pid, Some(42)), window(3, pid, Some(43)), direct]
+            });
+            let screen = fixture_screen(&from);
+            let person = Place::person().unwrap();
+            let mut lists = 0;
+            let mut placement_socket = None;
+            let mut closed = false;
+            let (record, placed) = std::sync::mpsc::channel();
+            let target = serve_requests(&person.olo_socket, move |connection, line| {
+                let reply = match serde_json::from_str::<Request>(line).unwrap() {
+                    Request::ListWindows => {
+                        lists += 1;
+                        if lists == 3 {
+                            placement_socket = Some(connection);
+                        }
+                        let mut windows = vec![window(100, pid, Some(49))];
+                        if lists > 1 {
+                            windows.extend((if closed { 102 } else { 101 }..=103).map(|id| window(id, pid, Some(id as u32 - 60))));
+                        }
+                        json!({"type": "windows", "windows": windows})
+                    }
+                    Request::MoveToWorkspace { id, index, output } => {
+                        assert_eq!(placement_socket, Some(connection), "the placement used a fresh, unvalidated connection");
+                        record.send((id, index, output)).unwrap();
+                        match id {
+                            101 => {
+                                closed = true;
+                                json!({"type": "error", "message": "workspace unavailable"})
+                            }
+                            102 => json!({"type": "ok"}),
+                            103 => json!({"type": "error", "message": "display no longer connected"}),
+                            _ => panic!("workspace request for an unrelated window {id}"),
+                        }
+                    }
+                    other => panic!("unexpected request {other:?}"),
+                };
+                Some(format!("{reply}\n"))
+            });
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+            let kit = serve(&path, move |_| format!("{}\n", json!({"ok": true, "pid": pid})));
+
+            let result = give(&screen, Some(vec![1, 2, 3, 4]), Some(1), Some("output".into()));
+            stop_server(&from.olo_socket, source);
+            stop_server(&person.olo_socket, target);
+            stop_server(&path, kit);
+            let report = result.expect("workspace failures must preserve the move report");
+            assert_eq!(report.went[0].windows, [101, 102, 103]);
+            assert_eq!(report.stayed.iter().map(|s| s.window).collect::<Vec<_>>(), [4]);
+            let failures = &report.went[0].not_placed;
+            assert!(failures[0].confirmed_absent && !failures[1].confirmed_absent);
+            let wire = serde_json::to_value(&report.went[0]).unwrap();
+            assert!(wire.get("note").is_none());
+            assert_eq!(wire["not_placed"], json!([{"window": 101, "why": "workspace unavailable"}, {"window": 103, "why": "display no longer connected"}]));
+            assert_eq!(placed.into_iter().collect::<Vec<_>>(), [101, 102, 103].map(|id| (id, 1, Some("output".into()))));
+            let alert = crate::pane::give_result_alert(Some("D1 Workspace 2"), Ok(report)).unwrap();
+            let placement = "Some windows didn’t reach D1 Workspace 2. They are on your desktop.\n\ndisplay no longer connected";
+            assert!(alert.ends_with(placement), "the viewer dropped the workspace placement failures: {alert:?}");
+            assert!(!alert.contains("workspace unavailable"), "a confirmed closed window belongs only in the agent receipt");
+        });
+    }
+
+    #[test]
+    fn a_silent_workspace_confirmation_reports_every_arrival_without_reconnecting() {
+        isolated_move("moving::tests::a_silent_workspace_confirmation_reports_every_arrival_without_reconnecting", |dir| {
+            let pid = std::process::id();
+            let (from, source) = list_windows(&dir, "from", move || vec![window(1, pid, Some(41)), window(2, pid, Some(42))]);
+            let screen = fixture_screen(&from);
+            let person = Place::person().unwrap();
+            let mut lists = 0;
+            let target = serve(&person.olo_socket, move |line| {
+                assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+                lists += 1;
+                match lists {
+                    1 => "{\"type\":\"windows\",\"windows\":[]}\n".into(),
+                    2 => format!("{}\n", json!({"type": "windows", "windows": [window(101, pid, Some(41)), window(102, pid, Some(42))]})),
+                    3 => String::new(),
+                    _ => panic!("placement opened another connection after its deadline"),
+                }
+            });
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+            let kit = serve(&path, move |_| format!("{}\n", json!({"ok": true, "pid": pid})));
+
+            let report = give(&screen, Some(vec![1, 2]), Some(1), None).unwrap();
+            stop_server(&from.olo_socket, source);
+            stop_server(&path, kit);
+            stop_server(&person.olo_socket, target);
+            assert_eq!(report.went[0].windows, [101, 102]);
+            assert!(report.stayed.is_empty());
+            let failures = &report.went[0].not_placed;
+            assert_eq!(failures.iter().map(|failure| (failure.window, failure.confirmed_absent)).collect::<Vec<_>>(), [(101, false), (102, false)]);
+            assert_eq!(crate::pane::give_result_alert(Some("Workspace 2"), Ok(report)).unwrap(), "The windows didn’t reach Workspace 2. They are on your desktop.\n\ncompositor request timed out");
+        });
     }
 
     #[test]

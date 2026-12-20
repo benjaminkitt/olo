@@ -35289,6 +35289,12 @@ Pantallas de agentes no pudo determinar a qué aplicación pertenece esa ventana
 Some windows stayed on the agent screen.
 Algunas ventanas se quedaron en la pantalla del agente.
 
+The windows didn’t reach {}. They are on your desktop.
+Las ventanas no llegaron a {}. Están en el escritorio.
+
+Some windows didn’t reach {}. They are on your desktop.
+Algunas ventanas no llegaron a {}. Están en el escritorio.
+
 The windows couldn’t be moved.
 No se pudieron mover las ventanas.
 

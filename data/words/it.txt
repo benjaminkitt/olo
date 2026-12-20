@@ -35289,6 +35289,12 @@ Schermi agente non ha potuto determinare a quale app appartiene la finestra.
 Some windows stayed on the agent screen.
 Alcune finestre sono rimaste sullo schermo dell’agente.
 
+The windows didn’t reach {}. They are on your desktop.
+Le finestre non hanno raggiunto {}. Sono sulla scrivania.
+
+Some windows didn’t reach {}. They are on your desktop.
+Alcune finestre non hanno raggiunto {}. Sono sulla scrivania.
+
 The windows couldn’t be moved.
 Non è stato possibile spostare le finestre.
 

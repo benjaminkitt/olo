@@ -34984,6 +34984,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 部分視窗仍在代理螢幕上。
 
+The windows didn’t reach {}. They are on your desktop.
+視窗未能移到{}。它們現在位於您的桌面上。
+
+Some windows didn’t reach {}. They are on your desktop.
+部分視窗未能移到{}。它們現在位於您的桌面上。
+
 The windows couldn’t be moved.
 無法移動視窗。
 

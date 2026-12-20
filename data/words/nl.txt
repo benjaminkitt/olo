@@ -35284,6 +35284,12 @@ Agentschermen kon niet vaststellen bij welke app dat venster hoort.
 Some windows stayed on the agent screen.
 Sommige vensters zijn op het agentscherm gebleven.
 
+The windows didn’t reach {}. They are on your desktop.
+De vensters zijn niet in {} terechtgekomen. Ze staan op uw bureaublad.
+
+Some windows didn’t reach {}. They are on your desktop.
+Sommige vensters zijn niet in {} terechtgekomen. Ze staan op uw bureaublad.
+
 The windows couldn’t be moved.
 De vensters konden niet worden verplaatst.
 

@@ -35887,6 +35887,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 Некоторые окна остались на экране агента.
 
+The windows didn’t reach {}. They are on your desktop.
+Окна не попали в «{}». Они находятся на вашем рабочем столе.
+
+Some windows didn’t reach {}. They are on your desktop.
+Некоторые окна не попали в «{}». Они находятся на вашем рабочем столе.
+
 The windows couldn’t be moved.
 Не удалось переместить окна.
 

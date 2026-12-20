@@ -35288,6 +35288,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 Certaines fenêtres sont restées sur l’écran de l’agent.
 
+The windows didn’t reach {}. They are on your desktop.
+Les fenêtres n’ont pas atteint {}. Elles sont sur votre bureau.
+
+Some windows didn’t reach {}. They are on your desktop.
+Certaines fenêtres n’ont pas atteint {}. Elles sont sur votre bureau.
+
 The windows couldn’t be moved.
 Impossible de déplacer les fenêtres.
 

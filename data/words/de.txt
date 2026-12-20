@@ -35284,6 +35284,12 @@ Agenten-Bildschirme konnte nicht feststellen, zu welcher App dieses Fenster geh�
 Some windows stayed on the agent screen.
 Einige Fenster sind auf dem Agenten-Bildschirm geblieben.
 
+The windows didn’t reach {}. They are on your desktop.
+Die Fenster haben {} nicht erreicht. Sie liegen auf Ihrem Desktop.
+
+Some windows didn’t reach {}. They are on your desktop.
+Einige Fenster haben {} nicht erreicht. Sie liegen auf Ihrem Desktop.
+
 The windows couldn’t be moved.
 Die Fenster konnten nicht verschoben werden.
 

@@ -34984,6 +34984,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 일부 창이 에이전트 화면에 남았습니다.
 
+The windows didn’t reach {}. They are on your desktop.
+창이 {}에 도착하지 못했습니다. 창은 데스크톱에 있습니다.
+
+Some windows didn’t reach {}. They are on your desktop.
+일부 창이 {}에 도착하지 못했습니다. 해당 창은 데스크톱에 있습니다.
+
 The windows couldn’t be moved.
 창을 옮길 수 없습니다.
 
