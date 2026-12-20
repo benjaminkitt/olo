@@ -20,6 +20,7 @@
 use std::{
     cell::{Cell as StdCell, RefCell},
     collections::HashMap,
+    path::Path,
     sync::Arc,
 };
 
@@ -1037,6 +1038,18 @@ fn crop(rgba: &[u8], width: u32, height: u32, [x, y, w, h]: [u32; 4]) -> Option<
     Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(buffer)])))
 }
 
+fn append_link_cell(cell: &Cell, at: Point, text: &mut String, points: &mut Vec<Point>) {
+    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+        return;
+    }
+    text.push(if cell.c == '\0' { ' ' } else { cell.c });
+    points.push(at);
+    if let Some(marks) = cell.zerowidth() {
+        text.extend(marks);
+        points.resize(points.len() + marks.len(), at);
+    }
+}
+
 /// The logical line (following wraps) through `pt`, as text with the grid
 /// point of each character.
 fn logical_line<T>(term: &alacritty_terminal::Term<T>, pt: Point) -> (String, Vec<Point>) {
@@ -1057,58 +1070,131 @@ fn logical_line<T>(term: &alacritty_terminal::Term<T>, pt: Point) -> (String, Ve
     let mut points = Vec::new();
     for line in first..=last {
         for col in 0..cols {
-            let c = &grid[Line(line)][Column(col)];
-            if c.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                continue;
-            }
-            text.push(if c.c == '\0' { ' ' } else { c.c });
-            points.push(Point::new(Line(line), Column(col)));
+            let at = Point::new(Line(line), Column(col));
+            append_link_cell(&grid[at.line][at.column], at, &mut text, &mut points);
         }
     }
     (text, points)
 }
 
+struct BrokenLine {
+    text: String,
+    hovered: usize,
+    points: Vec<Point>,
+    /// Byte offsets where the program started a new row.
+    hard_breaks: Vec<usize>,
+}
+
+impl BrokenLine {
+    fn find_from(&self, start: usize, cwd: &Path, exists: impl Fn(&Path) -> bool) -> Option<links::Link> {
+        let hovered = self.hovered.checked_sub(start)?;
+        let byte = self.text.char_indices().nth(start)?.0;
+        let mut link = links::find_with_hard_breaks(&self.text[byte..], hovered, cwd, exists, |i| self.hard_breaks.binary_search(&(byte + i)).is_ok())?;
+        link.start += start;
+        link.end += start;
+        Some(link)
+    }
+
+    fn retry_after_word(&self, rejected: &links::Link, cwd: &Path) -> Option<links::Link> {
+        let start_byte = self.text.char_indices().nth(rejected.start)?.0;
+        let mut checked_to = start_byte;
+        for boundary in self.hard_breaks.iter().copied().skip_while(|&byte| byte <= start_byte) {
+            let start = rejected.start + (boundary - start_byte);
+            if start > self.hovered || start >= rejected.end || !self.text.as_bytes()[checked_to..boundary].iter().all(u8::is_ascii_alphanumeric) {
+                break;
+            }
+            checked_to = boundary;
+            if let Some(link) = self.find_from(start, cwd, |_| false)
+                && link.start == start
+                && matches!(&link.target, Some(links::Target::Url(_) | links::Target::File(_)))
+            {
+                return Some(link);
+            }
+        }
+        None
+    }
+}
+
+fn broken_line<T>(term: &alacritty_terminal::Term<T>, at: Point) -> Option<BrokenLine> {
+    let grid = term.grid();
+    let top = (at.line.0 - 24).max(grid.topmost_line().0);
+    let bottom = (at.line.0 + 24).min(grid.bottommost_line().0);
+    let cols = term.columns();
+    let rows: Vec<Vec<char>> = (top..=bottom)
+        .map(|l| {
+            (0..cols)
+                .map(|c| {
+                    let cell = &grid[Line(l)][Column(c)];
+                    // A wide glyph's second column still belongs to its word.
+                    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) { '_' } else { cell.c }
+                })
+                .collect()
+        })
+        .collect();
+    let (_, _, cells) = links::broken(&rows, (at.line.0 - top) as usize, at.column.0, cols)?;
+    let mut text = String::new();
+    let mut points = Vec::with_capacity(cells.len());
+    let mut hard_breaks = Vec::new();
+    let mut previous = None;
+    for (row, col) in cells {
+        let point = Point::new(Line(top + row as i32), Column(col));
+        if let Some(line) = previous.replace(point.line)
+            && line != point.line
+            && !grid[line][Column(cols - 1)].flags.contains(Flags::WRAPLINE)
+        {
+            hard_breaks.push(text.len());
+        }
+        append_link_cell(&grid[point.line][point.column], point, &mut text, &mut points);
+    }
+    let hovered = points.iter().position(|p| *p == at)?;
+    Some(BrokenLine { text, hovered, points, hard_breaks })
+}
+
 fn find_link(s: &Session, at: Point, cwd: &dyn Fn() -> Option<std::path::PathBuf>) -> Hover {
     let term = s.term.lock();
     let none = Hover { at, cells: Vec::new(), target: None };
+    let hover = |target, mut cells: Vec<Point>| {
+        cells.dedup();
+        Hover { at, cells, target: Some(target) }
+    };
     // An OSC 8 hyperlink the program wrote.
     let cell = &term.grid()[at.line][at.column];
     if let Some(h) = cell.hyperlink()
         && graphics::parse_uri(h.uri()).is_none()
     {
+        let Some(target) = links::osc8_target(h.uri()) else { return none };
         let (_, points) = logical_line(&term, at);
         let id = h.id().to_owned();
         let cells: Vec<Point> = points.into_iter().filter(|p| term.grid()[p.line][p.column].hyperlink().is_some_and(|o| o.id() == id)).collect();
-        let uri = h.uri().to_owned();
-        let target = match uri.strip_prefix("file://") {
-            Some(rest) => {
-                // file://host/path: drop the host.
-                let path = rest.find('/').map(|i| &rest[i..]).unwrap_or(rest);
-                links::Target::Path(path.into(), None)
-            }
-            None => links::Target::Url(uri),
-        };
-        return Hover { at, cells, target: Some(target) };
+        return hover(target, cells);
     }
     let (text, points) = logical_line(&term, at);
     // The rows around, for a word a program broke over them itself.
-    let top = (at.line.0 - 24).max(term.grid().topmost_line().0);
-    let bottom = (at.line.0 + 24).min(term.grid().bottommost_line().0);
-    let cols = term.columns();
-    let rows: Vec<Vec<char>> = (top..=bottom).map(|l| (0..cols).map(|c| term.grid()[Line(l)][Column(c)].c).collect()).collect();
+    let broken = broken_line(&term, at);
     drop(term);
+    find_printed_link(at, &text, &points, broken, cwd, |p| p.exists())
+}
+
+fn find_printed_link(at: Point, text: &str, points: &[Point], broken: Option<BrokenLine>, cwd: &dyn Fn() -> Option<std::path::PathBuf>, exists: impl Fn(&Path) -> bool) -> Hover {
+    let none = Hover { at, cells: Vec::new(), target: None };
+    let hover = |target, mut cells: Vec<Point>| {
+        cells.dedup();
+        Hover { at, cells, target: Some(target) }
+    };
     let Some(col) = points.iter().position(|p| *p == at) else { return none };
     let Some(dir) = cwd() else { return none };
-    if let Some((joined, i, cells)) = links::broken(&rows, (at.line.0 - top) as usize, at.column.0, cols)
-        && let Some(l) = links::find(&joined, i, &dir, |p| p.exists())
-        && cells[l.start].0 != cells[l.end - 1].0
+    if let Some(broken) = broken
+        && let Some(joined) = broken.find_from(0, &dir, &exists)
+        && broken.points[joined.start].line != broken.points[joined.end - 1].line
     {
-        let cells = cells[l.start..l.end].iter().map(|&(r, c)| Point::new(Line(top + r as i32), Column(c))).collect();
-        return Hover { at, cells, target: Some(l.target) };
+        // A guessed join can attach the preceding row's last word to a URI's scheme.
+        let candidate = if joined.target.is_some() { Some(joined) } else { broken.retry_after_word(&joined, &dir) };
+        let Some(links::Link { target: Some(target), start, end }) = candidate else { return none };
+        return hover(target, broken.points[start..end].to_vec());
     }
-    match links::find(&text, col, &dir, |p| p.exists()) {
-        Some(l) => Hover { at, cells: points[l.start..l.end.min(points.len())].to_vec(), target: Some(l.target) },
-        None => none,
+    match links::find(text, col, &dir, exists) {
+        Some(links::Link { target: Some(target), start, end }) => hover(target, points[start..end.min(points.len())].to_vec()),
+        _ => none,
     }
 }
 
@@ -1546,6 +1632,216 @@ fn draws_nothing(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    fn link_grid(cols: usize, rows: &[&str]) -> alacritty_terminal::Term<alacritty_terminal::event::VoidListener> {
+        use alacritty_terminal::{Term, event::VoidListener, term::Config, vte::ansi::Handler as _};
+
+        let mut term = Term::new(Config::default(), &Size { cols, rows: rows.len() + 1 }, VoidListener);
+        for (i, row) in rows.iter().enumerate() {
+            if i != 0 {
+                term.carriage_return();
+                term.linefeed();
+            }
+            for c in row.chars() {
+                term.input(c);
+            }
+        }
+        term
+    }
+
+    #[test]
+    fn printed_file_names_keep_combining_marks_in_logical_and_broken_rows() {
+        let base = Path::new("/work");
+        let marked = base.join("Cafe\u{301}猫.txt");
+        let plain = base.join("Cafe猫.txt");
+        let exists = |path: &Path| path == marked || path == plain;
+        let accent = Point::new(Line(0), Column("file:/work/Caf".len()));
+        let mut found = Vec::new();
+        let mut counts = Vec::new();
+        for wrapped in [false, true] {
+            let (text, hovered, points) = if wrapped {
+                let term = link_grid(20, &["file:/work/Cafe\u{301}猫", "  .txt"]);
+                assert_eq!(term.grid()[accent].zerowidth(), Some(['\u{301}'].as_slice()));
+                let broken = broken_line(&term, Point::new(Line(1), Column(3))).unwrap();
+                (broken.text, broken.hovered, broken.points)
+            } else {
+                let term = link_grid(30, &["file:/work/Cafe\u{301}猫.txt"]);
+                assert_eq!(term.grid()[accent].zerowidth(), Some(['\u{301}'].as_slice()));
+                let (text, points) = logical_line(&term, accent);
+                let hovered = points.iter().position(|p| *p == accent).unwrap();
+                (text, hovered, points)
+            };
+            found.push(links::find(&text, hovered, base, exists).and_then(|link| link.target));
+            counts.push(points.iter().filter(|&&p| p == accent).count());
+        }
+        assert_eq!((found, counts), (vec![Some(links::Target::File(marked)); 2], vec![2, 2]));
+    }
+
+    #[test]
+    fn a_directional_character_stored_on_a_cell_reaches_uri_validation() {
+        let term = link_grid(48, &["file://localhos\u{202e}t/work/notes.txt"]);
+        let at = Point::new(Line(0), Column("file://localho".len()));
+        assert_eq!(term.grid()[at].zerowidth(), Some(['\u{202e}'].as_slice()));
+        let (text, points) = logical_line(&term, at);
+        let hovered = points.iter().position(|p| *p == at).unwrap();
+        let link = links::find(&text, hovered, Path::new("/work"), |_| false).unwrap();
+        assert_eq!(link.target, None);
+    }
+
+    #[test]
+    fn guessed_joins_leave_independent_urls_and_keep_rejected_file_links_inactive() {
+        let cases = [
+            (24, ["The result is available", "https://example.org/a"], 8, Some(links::Target::Url("https://example.org/a".into()))),
+            (24, ["file://files.invalid", "  /work/notes.txt"], 8, None),
+            (24, ["file://files.invalid/O'", "  Brien.txt"], 4, None),
+            (24, ["file://files.invalid/", "  https://docs.invalid/a"], 8, None),
+            (18, ["x-file:///work/", "  notes.txt"], 4, None),
+            (24, ["The scheme is called x-", "https://example.org/a"], 8, None),
+        ];
+        let errors: Vec<_> = cases
+            .into_iter()
+            .filter_map(|(cols, rows, col, expected)| {
+                let term = link_grid(cols, &rows);
+                let at = Point::new(Line(1), Column(col));
+                let (text, points) = logical_line(&term, at);
+                let broken = broken_line(&term, at);
+                assert!(broken.is_some(), "{rows:?}");
+                let found = find_printed_link(at, &text, &points, broken, &|| Some("/work".into()), |_| true);
+                let cell_count = expected.as_ref().map_or(0, |_| rows[1].len());
+                let expected_cells: Vec<_> = (0..cell_count).map(|col| Point::new(Line(1), Column(col))).collect();
+                (found.target != expected || found.cells != expected_cells).then_some((rows, found.target, found.cells, expected))
+            })
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    fn hover_in_joined_grid(term: &alacritty_terminal::Term<alacritty_terminal::event::VoidListener>, row: i32, col: usize) -> Hover {
+        let at = Point::new(Line(row), Column(col));
+        let (text, points) = logical_line(term, at);
+        let broken = broken_line(term, at);
+        assert!(broken.is_some(), "expected a guessed row continuation at {at:?}");
+        find_printed_link(at, &text, &points, broken, &|| Some("/work".into()), |_| true)
+    }
+
+    #[test]
+    fn links_after_a_prose_row_keep_their_continuations_and_file_authority() {
+        let mut errors = Vec::new();
+        let pieces = ["The result is available", "https://example.org/pro", "  jects/42"];
+        let term = link_grid(24, &pieces);
+        let expected = Some(links::Target::Url("https://example.org/projects/42".into()));
+        let cells: Vec<_> = (0..pieces[1].len()).map(|c| Point::new(Line(1), Column(c))).chain((2..pieces[2].len()).map(|c| Point::new(Line(2), Column(c)))).collect();
+        for (row, col) in [(1, 9), (2, 4)] {
+            let found = hover_in_joined_grid(&term, row, col);
+            if found.target != expected || found.cells != cells {
+                errors.push((row, found.target, found.cells, expected.clone()));
+            }
+        }
+        let local = ["The result is available", "file:///work/notes.txt"];
+        let term = link_grid(24, &local);
+        let expected = Some(links::Target::File("/work/notes.txt".into()));
+        let cells: Vec<_> = (0..local[1].len()).map(|c| Point::new(Line(1), Column(c))).collect();
+        let found = hover_in_joined_grid(&term, 1, 9);
+        if found.target != expected || found.cells != cells {
+            errors.push((1, found.target, found.cells, expected));
+        }
+        let term = link_grid(24, &["The result is available", "file://files.invalid/work/notes.txt"]);
+        for (row, col) in [(1, 9), (2, 4)] {
+            let found = hover_in_joined_grid(&term, row, col);
+            if found.target.is_some() || !found.cells.is_empty() {
+                errors.push((row, found.target, found.cells, None));
+            }
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn independent_uri_after_two_words_keeps_its_own_row() {
+        let first = "The result is available";
+        let uri = "https://example.org/a";
+        let expected = [Some(links::Target::Url(uri.into())), None];
+        let mut found_targets = Vec::new();
+        let mut found_cells = Vec::new();
+        for word in ["abcdef1234567890abcdef", "abcdef1234567890abcde-"] {
+            let term = link_grid(24, &[first, word, uri]);
+            let found = hover_in_joined_grid(&term, 2, 9);
+            found_targets.push(found.target);
+            found_cells.push(found.cells);
+        }
+        let cells: Vec<_> = (0..uri.len()).map(|col| Point::new(Line(2), Column(col))).collect();
+        assert_eq!((found_targets, found_cells), (expected.to_vec(), vec![cells, Vec::new()]));
+    }
+
+    #[test]
+    fn quoted_links_end_at_hard_rows_and_keep_apostrophe_continuations() {
+        let mut errors = Vec::new();
+        for (uri, target) in [("'file:///work/notes.txt'", links::Target::File("/work/notes.txt".into())), ("'https://example.org/a'", links::Target::Url("https://example.org/a".into()))] {
+            for after in ["Done", "'Done'"] {
+                let term = link_grid(25, &[uri, after]);
+                let found = hover_in_joined_grid(&term, 0, 8);
+                let cells: Vec<_> = (1..uri.len() - 1).map(|c| Point::new(Line(0), Column(c))).collect();
+                if found.target.as_ref() != Some(&target) || found.cells != cells {
+                    errors.push(([uri, after], 0, found.target, found.cells));
+                }
+                let found = hover_in_joined_grid(&term, 1, 2);
+                if found.target.is_some() || !found.cells.is_empty() {
+                    errors.push(([uri, after], 1, found.target, found.cells));
+                }
+            }
+        }
+        for rows in [["file://files.invalid/O'", "  Brien.txt"], ["'file://files.invalid/O'", "  Brien.txt'"]] {
+            let term = link_grid(25, &rows);
+            for (row, col) in [(0, 8), (1, 4)] {
+                let found = hover_in_joined_grid(&term, row, col);
+                if found.target.is_some() || !found.cells.is_empty() {
+                    errors.push((rows, row, found.target, found.cells));
+                }
+            }
+        }
+        let local = ["'file:///work/O'", "  Brien.txt'"];
+        let term = link_grid(19, &local);
+        let target = Some(links::Target::File("/work/O'Brien.txt".into()));
+        let cells: Vec<_> = (1..local[0].len()).map(|c| Point::new(Line(0), Column(c))).chain((2..local[1].len() - 1).map(|c| Point::new(Line(1), Column(c)))).collect();
+        for (row, col) in [(0, 8), (1, 4)] {
+            let found = hover_in_joined_grid(&term, row, col);
+            if found.target != target || found.cells != cells {
+                errors.push((local, row, found.target, found.cells));
+            }
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn quoted_links_before_a_period_at_the_row_edge_end_at_the_quote() {
+        let file = ("'file:///work/notes.txt'.", links::Target::File("/work/notes.txt".into()));
+        let web = ("'https://one.invalid/a'.", links::Target::Url("https://one.invalid/a".into()));
+        let cases = [(26, &file, "Done"), (26, &file, "'Done'"), (25, &web, "Next")];
+        let mut errors = Vec::new();
+        for (cols, (uri, target), after) in cases {
+            let uri = *uri;
+            let term = link_grid(cols, &[uri, after]);
+            let found = hover_in_joined_grid(&term, 0, 8);
+            let cells: Vec<_> = (1..uri.len() - 2).map(|col| Point::new(Line(0), Column(col))).collect();
+            if found.target.as_ref() != Some(target) || found.cells != cells {
+                errors.push(([uri, after], 0, found.target, found.cells));
+            }
+            let found = hover_in_joined_grid(&term, 1, 2);
+            if found.target.is_some() || !found.cells.is_empty() {
+                errors.push(([uri, after], 1, found.target, found.cells));
+            }
+        }
+        let local = ["'file:///work/James'.", "  txt'"];
+        let term = link_grid(23, &local);
+        let target = Some(links::Target::File("/work/James'.txt".into()));
+        let cells: Vec<_> = (1..local[0].len()).map(|c| Point::new(Line(0), Column(c))).chain((2..local[1].len() - 1).map(|c| Point::new(Line(1), Column(c)))).collect();
+        for (row, col) in [(0, 8), (1, 3)] {
+            let found = hover_in_joined_grid(&term, row, col);
+            if found.target != target || found.cells != cells {
+                errors.push((local, row, found.target, found.cells));
+            }
+        }
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
 
     #[test]
     fn a_tabs_cell_draws_nothing() {
