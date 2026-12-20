@@ -261,7 +261,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 let window = w.clone();
                 let start = PointerGrabStartData { focus: Some((target, origin)), button, location: pointer.current_location() };
                 self.tab_tip_pressed();
-                self.begin_pointer_move(&pointer, window, start, serial, Some(id));
+                self.begin_pointer_move(&pointer, window, start, serial, Some(id), false);
             }
             return;
         }
@@ -282,7 +282,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let location = pointer.current_location();
         let start_data = PointerGrabStartData { focus: Some((PointerFocusTarget::WlSurface(surface), origin)), button, location };
         if button == BTN_LEFT {
-            self.begin_pointer_move(&pointer, window, start_data, serial, None);
+            self.begin_pointer_move(&pointer, window, start_data, serial, None, true);
         } else {
             let edges = nearest_edges(geometry, location);
             self.glide_finish(&window);
@@ -290,12 +290,20 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
+    // (Begun once the press has been handled: put away meanwhile, even if
+    // back by then, it isn't moved or resized, its press doing nothing
+    // till it's let go.)
     fn start_move(&mut self, seat: &Seat<Self>, window: &WindowElement, serial: Serial) {
         match window.0.underlying_surface() {
             WindowSurface::Wayland(w) => {
                 let seat = seat.clone();
                 let toplevel = w.clone();
-                self.handle.insert_idle(move |data| data.move_request_xdg(&toplevel, &seat, serial));
+                let (window, parkings) = (window.clone(), window.meta().parkings.get());
+                self.handle.insert_idle(move |data| {
+                    if window.meta().parkings.get() == parkings {
+                        data.move_request_xdg(&toplevel, &seat, serial);
+                    }
+                });
             }
         }
     }
@@ -305,7 +313,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             WindowSurface::Wayland(w) => {
                 let seat = seat.clone();
                 let toplevel = w.clone();
-                self.handle.insert_idle(move |data| data.resize_request_xdg(&toplevel, &seat, serial, edges));
+                let (window, parkings) = (window.clone(), window.meta().parkings.get());
+                self.handle.insert_idle(move |data| {
+                    if window.meta().parkings.get() == parkings {
+                        data.resize_request_xdg(&toplevel, &seat, serial, edges);
+                    }
+                });
             }
         }
     }

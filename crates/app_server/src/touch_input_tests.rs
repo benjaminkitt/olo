@@ -39,7 +39,7 @@ use crate::{
 use crate::test_panels::{HANG_GUARD, HEIGHT, Rig, WIDTH, isolated, ready};
 
 impl Rig {
-    fn add(&mut self, device: &Dev) {
+    pub(super) fn add(&mut self, device: &Dev) {
         let (output, capacity) = device.touch_info();
         self.state.touch_screen_added(device.touch_id(), output, capacity);
     }
@@ -48,17 +48,17 @@ impl Rig {
         Ev { device: device.clone(), time: 1000, data: TouchAt { slot: TouchSlot::from(slot), at: Abs { x: fx, y: fy, fx, fy } } }
     }
 
-    fn down(&mut self, device: &Dev, slot: Option<u32>, fx: f64, fy: f64) {
+    pub(super) fn down(&mut self, device: &Dev, slot: Option<u32>, fx: f64, fy: f64) {
         self.state.on_touch_down::<Threaded>(device.touch_id(), Self::at(device, slot, fx, fy));
         self.state.touch_frame();
     }
 
-    fn motion(&mut self, device: &Dev, slot: Option<u32>, fx: f64, fy: f64) {
+    pub(super) fn motion(&mut self, device: &Dev, slot: Option<u32>, fx: f64, fy: f64) {
         self.state.on_touch_motion::<Threaded>(device.touch_id(), Self::at(device, slot, fx, fy));
         self.state.touch_frame();
     }
 
-    fn up(&mut self, device: &Dev, slot: Option<u32>) {
+    pub(super) fn up(&mut self, device: &Dev, slot: Option<u32>) {
         let event = Ev { device: device.clone(), time: 2000, data: TouchOf { slot: TouchSlot::from(slot) } };
         self.state.on_touch_up::<Threaded>(device.touch_id(), event);
         self.state.touch_frame();
@@ -109,7 +109,7 @@ impl Rig {
 }
 
 #[derive(Debug, PartialEq)]
-enum Touch {
+pub(super) enum Touch {
     Down(i32),
     Motion(i32),
     Up(i32),
@@ -164,6 +164,11 @@ struct Client {
     /// Draws at the size each configure asks (else always WIDTH x HEIGHT).
     follows: bool,
     asked: Option<(i32, i32)>,
+    /// The serial of its last touch down, for a move or resize it asks
+    /// for by touch (`ask_move`, `ask_resize`).
+    touch_serial: Option<u32>,
+    /// Its last configure said it is being resized (`resizing`).
+    resizing: bool,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -253,7 +258,10 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
 impl Dispatch<wl_touch::WlTouch, ()> for Client {
     fn event(c: &mut Self, _: &wl_touch::WlTouch, event: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            wl_touch::Event::Down { id, .. } => c.received.push(Touch::Down(id)),
+            wl_touch::Event::Down { serial, id, .. } => {
+                c.touch_serial = Some(serial);
+                c.received.push(Touch::Down(id));
+            }
             wl_touch::Event::Motion { id, .. } => c.received.push(Touch::Motion(id)),
             wl_touch::Event::Up { id, .. } => c.received.push(Touch::Up(id)),
             wl_touch::Event::Cancel => c.received.push(Touch::Cancel),
@@ -363,7 +371,11 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
     fn event(c: &mut Self, _: &xdg_toplevel::XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
             xdg_toplevel::Event::Close => c.closes += 1,
-            xdg_toplevel::Event::Configure { width, height, .. } => c.asked = Some((width, height)),
+            xdg_toplevel::Event::Configure { width, height, states } => {
+                c.asked = Some((width, height));
+                let resizing = xdg_toplevel::State::Resizing as u32;
+                c.resizing = states.as_chunks::<4>().0.iter().any(|b| u32::from_ne_bytes(*b) == resizing);
+            }
             _ => {}
         }
     }
@@ -462,6 +474,26 @@ impl Window {
         Self::open(rig, n, false, true)
     }
 
+    /// Framed, and taking touch as touch.
+    pub(super) fn framed_touch(rig: &mut Rig, n: i32) -> Self {
+        Self::open(rig, n, true, true)
+    }
+
+    /// Asks to be moved by its last touch down, as an app's own title bar
+    /// does.
+    pub(super) fn ask_move(&mut self, rig: &mut Rig) {
+        self.sync(rig);
+        self._toplevel._move(self.client.seat.as_ref().unwrap(), self.client.touch_serial.expect("a touch down"));
+        self.sync(rig);
+    }
+
+    /// Asks to be resized from `edge` by its last touch down.
+    pub(super) fn ask_resize(&mut self, rig: &mut Rig, edge: xdg_toplevel::ResizeEdge) {
+        self.sync(rig);
+        self._toplevel.resize(self.client.seat.as_ref().unwrap(), self.client.touch_serial.expect("a touch down"), edge);
+        self.sync(rig);
+    }
+
     fn open(rig: &mut Rig, n: i32, wants_touch: bool, frame: bool) -> Self {
         let (server, peer) = UnixStream::pair().unwrap();
         rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
@@ -519,11 +551,11 @@ impl Window {
         }
     }
 
-    fn sync(&mut self, rig: &mut Rig) {
+    pub(super) fn sync(&mut self, rig: &mut Rig) {
         Self::roundtrip(rig, &self.connection, &mut self.queue, &mut self.client);
     }
 
-    fn take_touch(&mut self, rig: &mut Rig) -> Vec<Touch> {
+    pub(super) fn take_touch(&mut self, rig: &mut Rig) -> Vec<Touch> {
         self.sync(rig);
         std::mem::take(&mut self.client.received)
     }
@@ -552,6 +584,12 @@ impl Window {
         // (Its configure answered, then the buffer it drew taken in.)
         self.sync(rig);
         self.sync(rig);
+    }
+
+    /// Whether its app was last told it's being resized.
+    pub(super) fn resizing(&mut self, rig: &mut Rig) -> bool {
+        self.sync(rig);
+        self.client.resizing
     }
 
     pub(super) fn resize(&mut self, rig: &mut Rig, width: i32, height: i32) {

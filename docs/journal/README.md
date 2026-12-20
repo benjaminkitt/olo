@@ -6,6 +6,24 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-20
 
+### With the guide off, a drag brings a zoomed window back at its own size
+
+*09:18* — Left, before: with Dragging a Window's guide off, To Do dragged from inside out of a zoom left its size to the app and stayed nearly as large as the display. Right, after: it comes back at its own size, the pointer three quarters down and half across, as with the guide on. 2×, dark.
+
+![With the guide off, a drag brings a zoomed window back at its own size](2026-12-20/091847-with-the-guide-off-a-drag-brings-a-zoomed-window.png)
+
+### Out of a tile, the pointer keeps its place on the window
+
+*08:33* — Left, before: To Do dragged from three quarters down its tile came back at its own size with its tab at the tile's top, leaving the pointer below it. Right, after: it comes back with the pointer three quarters down and half across, where it held the tile. 2×, light.
+
+![Out of a tile, the pointer keeps its place on the window](2026-12-20/083306-out-of-a-tile-the-pointer-keeps-its-place-on-the.png)
+
+### A window dragged from inside stops at the display's top
+
+*08:33* — Left, before: To Do dragged up from inside with the drag key held went above the display, its tab and menu bar out of reach. Right, after: its tab stops at the display's top while the pointer goes on. 2×, dark.
+
+![A window dragged from inside stops at the display's top](2026-12-20/083305-a-window-dragged-from-inside-stops-at-the-displa.png)
+
 ### A key-held drag moves a window with its own title bar
 
 *07:36* — With Dragging a Window set to Left Alt or Super, a left drag inside a window that draws its own title bar moves it, and a right drag resizes it, as in a window with an Olo frame. The app gets neither press.

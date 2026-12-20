@@ -15211,6 +15211,51 @@ keeps the pointer.
 select a side or corner. The middle selects the corner of the quadrant
 under the pointer.
 
+A move from inside keeps the window's top on the display. The top of its
+tab, or of its content when it has no tab, stops at the top of the
+display under the pointer. Where another display lies directly above the
+pointer, the window may go up onto it, and onto any display stacked above
+that one. The other edges stay free. The tab stops at the display's top
+while the pointer goes on, and the window comes away again once the
+pointer is back where it took hold. Dragged from inside out of a tile or
+a zoom, the window returns to its own size with the pointer at the same
+share of its width and height. A drag by the tab keeps the tab under the
+pointer instead.
+
+“Show the placement guide when dragging a tab” in Preferences ▸ Windows ▸
+Dragging a Window only shows or hides the guide. With it off, a move does
+all it does with the guide on: the guide isn't laid out or drawn, and its
+letters are typed into the window (`Snap::hidden`).
+
+A window put away while it is moved or resized (minimized, or its
+workspace left) is moved or resized no more. `park` ends the move or
+resize at once (`put_down`): its guide goes, placing nothing, and a
+resize leaves the window the size it was last asked for, where it is,
+anchored to no edge, so where it's put next holds. Its app is told the
+resize ended, and its own tiled neighbours are let go. A move or resize
+its press asked for but that hadn't begun yet doesn't begin. `park`
+counts the put-away (`WindowMeta::parkings`), and a grab from before
+the count changed touches nothing more, not the guide, the resize or
+the neighbours of a newer move or resize of the window, even when the
+window is back and the pointer or finger never moved. The press or
+touch stays in hand, doing nothing, until it is let go. Its release
+reaches no other window, the hidden app hears no more touch motion (its
+touch still ends with an up), a window restored before then stays where
+it is, and a bundle tab pressed opens nothing. Escape over a pointer
+move whose window is away ends nothing early and reaches no window, and
+a guide's letter ends only its own move. The grab holds the press
+itself (`grabs.rs`, `put_away`), because `park` can run inside the
+pointer's own dispatch, where the pointer can't be asked which grab it
+holds.
+
+A window has one resize state, so one device at a time resizes it
+(`WindowMeta::resize_in_hand`). The pointer on its edge does nothing
+while a finger resizes it. The mark is cleared in the grab's `unset`,
+however the resize ends, or by `park`. A grab from before the window
+was last put away leaves it alone, since another resize may hold it by
+then.
+
+
 For a resize from the top or left, `place_resized_window` holds the
 opposite edges in place using the size of the buffer just committed.
 It runs after Smithay's `Window::on_commit` and keeps the anchor through

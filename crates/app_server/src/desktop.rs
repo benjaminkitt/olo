@@ -233,6 +233,15 @@ pub struct WindowMeta {
     /// agent) since it was put back after a restart: not put back again
     /// (`layout::check_restored`).
     pub moved_on_purpose: Cell<bool>,
+    /// A resize of it is in hand (`grabs.rs`), by the pointer or a finger.
+    /// A window has one resize state (`SurfaceData::resize_state`), so
+    /// another device's resize doesn't begin till this one's grab ends,
+    /// however it ends.
+    pub resize_in_hand: Cell<bool>,
+    /// How many times it was put away (`park`). A move or resize in hand
+    /// that finds one more than when it began is over, even with the
+    /// window back by then (`grabs.rs`, `put_away`).
+    pub parkings: Cell<u64>,
     /// How many times it was moved, sized or sent elsewhere on purpose,
     /// ever: a display's turn back gives it its frame from before the
     /// turn only if this hasn't changed since (sensors.rs).
@@ -412,6 +421,8 @@ impl WindowElement {
             unread: Cell::new(None),
             glow_pieces: Default::default(),
             moved_on_purpose: Cell::new(false),
+            resize_in_hand: Cell::new(false),
+            parkings: Cell::new(0),
             moves_by_hand: Cell::new(0),
             away: RefCell::new(None),
             close_asked: Cell::new(None),
@@ -1606,6 +1617,13 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     pub(crate) fn park(&mut self, window: &WindowElement) {
+        // A move or resize of it in hand is over: what it held goes now
+        // (`put_down`), and its grab, holding the press till it's let go,
+        // does nothing more, whether or not the window is back by then
+        // (`grabs.rs`, `put_away`). (Not the grab itself: this can run
+        // inside the pointer's own dispatch.)
+        window.meta().parkings.set(window.meta().parkings.get() + 1);
+        self.put_down(window);
         // (On its way somewhere: there, before where it is is kept.)
         self.glide_finish(window);
         if self.space.element_location(window).is_some() {

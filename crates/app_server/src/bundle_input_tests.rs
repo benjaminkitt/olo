@@ -6,7 +6,8 @@ use crate::{
     test_panels::{Rig, isolated},
 };
 
-fn bundle(rig: &mut Rig) -> ([Window; 2], [crate::shell::WindowElement; 2]) {
+/// Two windows bundled in one frame on the first test panel.
+pub(super) fn bundle(rig: &mut Rig) -> ([Window; 2], [crate::shell::WindowElement; 2]) {
     bundle_on(rig, 0)
 }
 
@@ -254,7 +255,7 @@ fn a_bundle_on_another_display_comes_back_as_on_the_same_one() {
     });
 }
 
-fn click(rig: &mut Rig, pos: smithay::utils::Point<f64, smithay::utils::Logical>) {
+pub(super) fn click(rig: &mut Rig, pos: smithay::utils::Point<f64, smithay::utils::Logical>) {
     use super::{InputTime, wl_pointer::ButtonState};
     rig.state.warp_pointer(pos);
     for phase in [ButtonState::Pressed, ButtonState::Released] {

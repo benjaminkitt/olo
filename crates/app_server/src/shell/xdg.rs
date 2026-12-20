@@ -905,6 +905,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 tracing::info!("different surface");
                 return;
             }
+            // (One device at a time: `WindowMeta::resize_in_hand`.)
+            if window.meta().resize_in_hand.get() {
+                return;
+            }
             let geometry = window.0.geometry();
             let loc = self.space.element_location(&window).unwrap();
             let (initial_window_location, initial_window_size) = (loc, geometry.size);
@@ -921,7 +925,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // Taken in hand: no longer on its way to a tile it was asked into.
             self.unfollow(&window);
             window.meta().moved_on_purpose.set(true);
-            let grab = TouchResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size };
+            window.meta().resize_in_hand.set(true);
+            let parkings = window.meta().parkings.get();
+            let grab = TouchResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
 
             touch.set_grab(self, grab, serial);
             return;
@@ -936,7 +942,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
         let start_data = pointer.grab_start_data().unwrap();
 
-        let window = self.window_for_surface(surface.wl_surface()).unwrap();
+        // Put away while the press is still down (minimized, or its
+        // workspace left, before a deferred resize begins): nothing to
+        // resize.
+        let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+            return;
+        };
 
         // If the focus was for a different surface, ignore the request.
         if start_data.focus.is_none() || !start_data.focus.as_ref().unwrap().0.same_client_as(&surface.wl_surface().id()) {
@@ -948,6 +959,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     pub(super) fn begin_pointer_resize(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, edges: ResizeEdge) {
         let Some(surface) = window.0.toplevel() else { return };
+        // A finger, or another press, resizing it already: one device at a
+        // time (`WindowMeta::resize_in_hand`).
+        if window.meta().resize_in_hand.get() {
+            return;
+        }
         let geometry = window.0.geometry();
         let loc = self.space.element_location(&window).unwrap();
         let (initial_window_location, initial_window_size) = (loc, geometry.size);
@@ -967,7 +983,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // Taken in hand: no longer on its way to a tile it was asked into.
         self.unfollow(&window);
         window.meta().moved_on_purpose.set(true);
-        let grab = PointerResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size };
+        window.meta().resize_in_hand.set(true);
+        let parkings = window.meta().parkings.get();
+        let grab = PointerResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
@@ -1016,7 +1034,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.unfollow(&window);
             window.meta().moved_on_purpose.set(true);
             let last_location = start_data.location;
-            let grab = TouchMoveSurfaceGrab { start_data, window, initial_window_location, last_location, started: false, cancelled: false };
+            let parkings = window.meta().parkings.get();
+            let grab = TouchMoveSurfaceGrab { start_data, window, initial_window_location, last_location, started: false, cancelled: false, abandoned: false, parkings };
 
             touch.set_grab(self, grab, serial);
             return;
@@ -1060,10 +1079,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if !pressed_on_it {
             start_data.location = pointer.current_location();
         }
-        self.begin_pointer_move(&pointer, window, start_data, serial, None);
+        self.begin_pointer_move(&pointer, window, start_data, serial, None, false);
     }
 
-    pub(super) fn begin_pointer_move(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, bundle_tab: Option<u64>) {
+    /// `inside`: taken from inside with the drag key held
+    /// (`PointerMoveSurfaceGrab::inside`).
+    pub(super) fn begin_pointer_move(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, bundle_tab: Option<u64>, inside: bool) {
         // The grab unzooms once the pointer moves past the drag threshold.
         // Pressing and releasing a zoomed window leaves it zoomed.
         let Some(initial_window_location) = self.space.element_location(&window) else { return };
@@ -1073,9 +1094,37 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             window.meta().moved_on_purpose.set(true);
         }
         let last_location = start_data.location;
-        let grab = PointerMoveSurfaceGrab { bundle_tab, start_data, window, initial_window_location, last_location, over: None, started: false, unzoomed: false, back_to: None };
+        let parkings = window.meta().parkings.get();
+        let grab = PointerMoveSurfaceGrab {
+            bundle_tab,
+            start_data,
+            window,
+            initial_window_location,
+            last_location,
+            over: None,
+            started: false,
+            unzoomed: false,
+            back_to: None,
+            inside,
+            abandoned: false,
+            parkings,
+        };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+
+    /// `at`, where a window moved from inside goes, with its top no
+    /// higher than the top of the display under `pointer`. Where another
+    /// display lies directly above the pointer, it may go up onto that
+    /// one (and onto one above that, and so on). Its other edges are free.
+    pub(super) fn below_display_top(&self, mut at: Point<f64, Logical>, pointer: Point<f64, Logical>) -> Point<f64, Logical> {
+        let Some(mut display) = self.space.output_under(pointer).next().and_then(|o| self.space.output_geometry(o)) else { return at };
+        let x = pointer.x.floor() as i32;
+        while let Some(above) = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).find(|g| g.contains(Point::from((x, display.loc.y - 1)))) {
+            display = above;
+        }
+        at.y = at.y.max(f64::from(display.loc.y));
+        at
     }
 
     pub(crate) fn unconstrain_popup(&self, popup: &PopupSurface) {

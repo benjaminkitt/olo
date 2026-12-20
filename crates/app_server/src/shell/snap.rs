@@ -78,6 +78,15 @@ use crate::{
 
 type Rect = Rectangle<i32, Logical>;
 
+/// Where a window that was `from` goes at size `own` so that `at` keeps
+/// its share of the window's width and height: a window taken out of a
+/// tile or a zoom comes back with the pointer where it was on it.
+pub(super) fn keeping_share(from: Rect, own: Size<i32, Logical>, at: Point<f64, Logical>) -> Point<i32, Logical> {
+    let share = |at: f64, start: i32, length: i32| ((at - f64::from(start)) / f64::from(length.max(1))).clamp(0.0, 1.0);
+    let (across, down) = (share(at.x, from.loc.x, from.size.w), share(at.y, from.loc.y, from.size.h));
+    ((at.x - across * f64::from(own.w)).round() as i32, (at.y - down * f64::from(own.h)).round() as i32).into()
+}
+
 /// A place a dragged window can be sent to by its key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
@@ -172,8 +181,9 @@ pub struct GuideEntry {
     pub rect: Rect,
 }
 
-/// Laid-out drag guide for one display's tiling area.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Laid-out drag guide for one display's tiling area (empty for a guide
+/// that is hidden, `Snap::hidden`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuideLayout {
     /// Global logical rectangle of the guide panel (without its drop shadow).
     pub rect: Rect,
@@ -331,6 +341,11 @@ pub struct Snap {
     /// Up by its shortcut (`snap_ask`), with no move: nothing holds the
     /// window, and only a letter on the guide changes where it is.
     by_keys: bool,
+    /// “Show the placement guide when dragging a tab” (Preferences ▸
+    /// Windows ▸ Dragging a Window) is off: the move does all it does with
+    /// the guide on, the guide not laid out (`guide` and `others` empty)
+    /// or shown, and its letters not taken, so nothing sets `picked`.
+    hidden: bool,
 }
 
 /// A swapped-out window's brief 1-second fade glow so the person sees where
@@ -649,13 +664,6 @@ impl NoGuide {
 }
 
 impl<B: Backend + 'static> AnvilState<B> {
-    /// Whether the drag guide and its keys are active for `window`'s move:
-    /// a window the guide places, when Preferences ▸ Windows ▸ Dragging a
-    /// Window is enabled.
-    fn snaps(&self, window: &WindowElement) -> bool {
-        self.settings.tiling.snap && Self::placeable(window)
-    }
-
     /// Whether the guide places `window`: a resizable window that isn't
     /// floating-only, full screen or picture-in-picture.
     fn placeable(window: &WindowElement) -> bool {
@@ -713,7 +721,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// and whether `output` is in Auto-Tiling mode for `window`.
     fn snap_guide(&self, window: &WindowElement, output: &Output, locked_tile: Option<Tile>) -> Option<BuiltGuide> {
         let area = self.tile_area(output)?;
-        let auto = self.auto_on(output, self.showing(output)) && !self.floats(window);
+        let auto = self.snap_auto(window, output)?;
         // Another window of the same app takes drops as tabs (`window_drop`),
         // not as a swap.
         let client = window.meta().owner.borrow().as_ref().map(|(_, c)| c.clone());
@@ -752,6 +760,23 @@ impl<B: Backend + 'static> AnvilState<B> {
         Some((guide, others, auto))
     }
 
+    /// Whether `output` is in Auto-Tiling mode for `window`, or None when
+    /// it has no area to place windows in (and so no guide).
+    fn snap_auto(&self, window: &WindowElement, output: &Output) -> Option<bool> {
+        self.tile_area(output)?;
+        Some(self.auto_on(output, self.showing(output)) && !self.floats(window))
+    }
+
+    /// A move's guide for `window` on `output` (`snap_guide`). A hidden
+    /// one is never shown or read, so nothing is laid out for it: only
+    /// whether Auto-Tiling places the window (`Snap::hidden`).
+    fn snap_parts(&self, window: &WindowElement, output: &Output, locked_tile: Option<Tile>, hidden: bool) -> Option<BuiltGuide> {
+        if hidden {
+            return Some((GuideLayout::default(), Vec::new(), self.snap_auto(window, output)?));
+        }
+        self.snap_guide(window, output, locked_tile)
+    }
+
     /// Update each output's displayed guide panel (or clear all outputs when
     /// no move is active).
     fn snap_show(&mut self) {
@@ -761,7 +786,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         for output in self.space.outputs() {
             let mut shown = slot(output).0.lock().unwrap();
             *shown = None;
-            let Some(snap) = self.snap.as_ref().filter(|s| s.output == *output) else { continue };
+            let Some(snap) = self.snap.as_ref().filter(|s| s.output == *output && !s.hidden) else { continue };
             let Some(geo) = self.space.output_geometry(output) else { continue };
             let scale = output.current_scale().fractional_scale();
             let Some((picture, whole)) = cached_guide(&palette, &snap.guide, scale, theme_gen) else { continue };
@@ -781,10 +806,33 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// can also go away, or the window can move to another display, while
     /// the keyboard stays with it. A key or a request can arrive before
     /// the next frame, so all three check the same guide.
+    ///
+    /// A move's window put away while still in hand (minimized, or its
+    /// workspace left) takes its guide with it at once (`park`, with
+    /// `put_down`), nothing placed. One taken out of the space without
+    /// `park` (its toplevel destroyed, or held back for its display or its
+    /// parent) goes here: the grab sees it only at its next event
+    /// (`grabs.rs`, `put_away`), and a letter pressed before then must not
+    /// place either window.
     pub(crate) fn snap_check_window(&mut self) {
-        let Some(snap) = self.snap.as_ref().filter(|s| s.by_keys) else { return };
+        let Some(snap) = self.snap.as_ref() else { return };
+        if !snap.by_keys {
+            if self.space.element_location(&snap.window).is_none() {
+                let window = snap.window.clone();
+                self.snap_discard(&window);
+            }
+            return;
+        }
         if !snap.window.alive() || !self.has_keyboard(&snap.window) || self.window_output(&snap.window).as_ref() != Some(&snap.output) {
             self.snap_put_away();
+        }
+    }
+
+    /// `window`'s move is over with its window put away (`put_down`): its
+    /// guide goes, placing nothing and leaving its own frame as it is.
+    pub(crate) fn snap_discard(&mut self, window: &WindowElement) {
+        if self.snap.take_if(|s| s.window == *window && !s.by_keys).is_some() {
+            self.snap_show();
         }
     }
 
@@ -801,7 +849,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             return;
         }
         let now = (snap.output.current_scale().fractional_scale(), theme::generation());
-        if snap.shown_for != now {
+        if snap.shown_for != now && !snap.hidden {
             let (window, output) = (snap.window.clone(), snap.output.clone());
             let locked = self.locked_slot_of(&window);
             if let Some((guide, others, auto)) = self.snap_guide(&window, &output, locked)
@@ -817,19 +865,24 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// `pointer`, past a click's distance) with the window at `from`: the
     /// drag guide comes up in the bottom right of the pointer's display.
     /// Out of a tile or a zoom (in Standard mode) it restores its own size,
-    /// keeping its tab under the pointer. Answers where the window would
-    /// have been at the press at that size, or `None` if the guide is off
-    /// or the window does not tile.
-    pub fn snap_begin(&mut self, window: &WindowElement, from: Rect, pressed: Point<f64, Logical>, pointer: Point<f64, Logical>) -> Option<Point<i32, Logical>> {
+    /// keeping its tab under the pointer. Taken from inside (`inside`, the
+    /// drag key held), it keeps the pointer where it was on it, across and
+    /// down, and its top on the display (`below_display_top`). With “Show
+    /// the placement guide when dragging a tab” off, it does all the same,
+    /// the guide not laid out or shown (`Snap::hidden`). Answers where the
+    /// window would have been at the press at that size, or `None` if the
+    /// window does not tile.
+    pub fn snap_begin(&mut self, window: &WindowElement, from: Rect, pressed: Point<f64, Logical>, pointer: Point<f64, Logical>, inside: bool) -> Option<Point<i32, Logical>> {
         self.snap = None;
-        if !self.snaps(window) {
+        if !Self::placeable(window) {
             return None;
         }
         let output = self.space.output_under(pointer).next().cloned()?;
         let before = self.snap_arranged(window)?;
         let pre = window.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow());
         let locked_tile = self.locked_slot_of(window);
-        let (guide, others, auto) = self.snap_guide(window, &output, locked_tile)?;
+        let hidden = !self.settings.tiling.snap;
+        let (guide, others, auto) = self.snap_parts(window, &output, locked_tile, hidden)?;
         if auto {
             self.auto_moving(window);
         }
@@ -844,19 +897,22 @@ impl<B: Backend + 'static> AnvilState<B> {
         };
         let mut initial = from.loc;
         if own != from.size {
-            // Keep its tab under the pointer as it returns to its own size.
-            initial.x = if window.decorated() {
+            if inside {
+                initial = keeping_share(from, own, pressed);
+            } else if window.decorated() {
+                // Keep its tab under the pointer as it returns to its own size.
                 let (title, content) = (window.window_label(), window.content_size());
                 let mut deco = window.decoration();
                 let tab = deco.tab_layout(&title, content);
-                from.loc.x + tab.x - deco.tab_offset.clamp(0, (own.w - tab.width).max(0))
+                initial.x = from.loc.x + tab.x - deco.tab_offset.clamp(0, (own.w - tab.width).max(0));
             } else {
-                let along = ((pressed.x - from.loc.x as f64) / from.size.w.max(1) as f64).clamp(0.0, 1.0);
-                (pressed.x - along * own.w as f64).round() as i32
-            };
-            self.snap_put(window, Rect::new(initial + (pointer - pressed).to_i32_round(), own));
+                initial.x = keeping_share(from, own, pressed).x;
+            }
+            let to = initial.to_f64() + (pointer - pressed);
+            let to = if inside { self.below_display_top(to, pointer) } else { to };
+            self.snap_put(window, Rect::new(to.to_i32_round(), own));
         }
-        self.snap = Some(Snap { window: window.clone(), output, guide, others, picked: None, own, before, pre, shown_for: (0.0, 0), auto, by_keys: false });
+        self.snap = Some(Snap { window: window.clone(), output, guide, others, picked: None, own, before, pre, shown_for: (0.0, 0), auto, by_keys: false, hidden });
         self.snap_show();
         Some(initial)
     }
@@ -992,7 +1048,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let pre = window.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow());
         let (guide, others, auto) = self.snap_guide(window, &output, self.locked_slot_of(window))?;
         let own = if !auto && (before.tile.is_some() || before.zoomed) { pre.map_or(before.frame.size, |k| k.size) } else { before.frame.size };
-        Some(Snap { window: window.clone(), output, guide, others, picked: None, own, before, pre, shown_for: (0.0, 0), auto, by_keys: true })
+        Some(Snap { window: window.clone(), output, guide, others, picked: None, own, before, pre, shown_for: (0.0, 0), auto, by_keys: true, hidden: false })
     }
 
     /// The guide its shortcut put up goes, and nothing else changes. A
@@ -1046,7 +1102,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             && output != snap.output
         {
             let locked_tile = self.locked_slot_of(window);
-            if let Some((guide, others, auto)) = self.snap_guide(window, &output, locked_tile) {
+            if let Some((guide, others, auto)) = self.snap_parts(window, &output, locked_tile, snap.hidden) {
                 let snap = self.snap.as_mut().unwrap();
                 (snap.output, snap.guide, snap.others, snap.auto) = (output, guide, others, auto);
                 self.snap_show();
@@ -1180,7 +1236,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         // it was held): this press's release is whoever gets the press.
         self.snap_keys_up.retain(|k| *k != key);
         self.snap_check_window();
-        let Some(snap) = self.snap.as_ref() else { return false };
+        // (A guide not shown takes no letters: they're typed.)
+        let Some(snap) = self.snap.as_ref().filter(|s| !s.hidden) else { return false };
         // A translated chord can lift the Ctrl sent to the window while
         // the person is still holding Command.
         let chord = self.keymap.chord_now(key);
@@ -1213,13 +1270,19 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.snap.as_mut().unwrap().picked = Some(place);
         // Swallow the key release so nothing is typed into the focused window.
         self.snap_keys_up.push(key);
-        // End the move grab so `snap_end` applies `picked` cleanly.
+        // End the move grab so `snap_end` applies `picked` cleanly: the
+        // grab of this guide's move, not another, nor one whose window was
+        // put away since it began, whose press or touch stays in hand till
+        // it's let go (`grabs.rs`, `put_away`).
+        let window = self.snap.as_ref().unwrap().window.clone();
         let pointer = self.pointer.clone();
-        if pointer.is_grabbed() {
+        let pointer_move = pointer.with_grab(|_, g| g.downcast_ref::<super::PointerMoveSurfaceGrab<B>>().is_some_and(|m| m.window == window && !m.away(self)));
+        if pointer_move == Some(true) {
             pointer.unset_grab(self, smithay::utils::SERIAL_COUNTER.next_serial(), smithay::backend::input::InputTime::now());
         }
         if self.snap.is_some()
             && let Some(touch) = self.seat.get_touch()
+            && touch.with_grab(|_, g| g.downcast_ref::<super::TouchMoveSurfaceGrab<B>>().is_some_and(|m| m.window == window && !m.away(self))) == Some(true)
         {
             touch.unset_grab(self);
         }
@@ -1229,7 +1292,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// What agents and tools read of the active drag guide (`Request::Snap`).
     pub fn snap_info(&self) -> olo_protocol::SnapInfo {
         let (pictures_made, elements_placed) = counts();
-        let Some(snap) = &self.snap else {
+        let Some(snap) = self.snap.as_ref().filter(|s| !s.hidden) else {
             return olo_protocol::SnapInfo { pictures_made, elements_placed, ..Default::default() };
         };
         let g = snap.guide.rect;
