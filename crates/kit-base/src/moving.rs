@@ -54,6 +54,9 @@ impl Moved {
 /// any other program does, through olo-wlproxy.
 pub const NOT_KIT: &str = "it isn't an app on Olo's kit";
 
+/// The move request did not receive a reply from the command socket.
+pub const NO_ANSWER: &str = "it didn't answer (not an app on Olo's kit, or one from before it could move)";
+
 /// Whether a window that program `pid` opens now opens on this display:
 /// whether its own connection, which olo-wlproxy holds, is to this
 /// display's app_server. It can have windows on agent screens while it
@@ -168,7 +171,7 @@ pub fn screen_gone() -> bool {
 pub fn ask(pid: u32, to: &MoveTo) -> Moved {
     match crate::commands::ask_move(pid, to) {
         Some(m) => m,
-        None => Moved::failed("it didn't answer (not an app on Olo's kit, or one from before it could move)"),
+        None => Moved::failed(NO_ANSWER),
     }
 }
 

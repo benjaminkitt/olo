@@ -22,7 +22,7 @@
 
 use std::{
     cell::OnceCell,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -157,13 +157,20 @@ fn proxy_of(pid: u32) -> Option<PathBuf> {
     proxies().into_iter().find(|p| tell(p, "list").is_ok_and(|lines| lines.iter().any(|l| l.split(' ').next() == Some(&pid.to_string()))))
 }
 
-/// Program `pid`'s windows on `from` to `to`, by the proxy that has its
-/// connection: the ones whose surfaces are `surfaces` (as `from`'s
-/// app_server knows them, `WindowInfo::surface`), each alone, or (None)
-/// all of it that is on `from`.
-fn proxy_move(pid: u32, from: &Place, to: &Place, surfaces: Option<&[u32]>, missing: Refusal) -> Result<(), Refusal> {
+/// Finds the proxy and its protocol version once. Each call moves the
+/// named surface, or all of the program on `from` if no surface is named.
+fn proxy_mover(pid: u32, from: &Place, to: &Place, missing: Refusal) -> Result<impl Fn(Option<u32>) -> Result<(), Refusal>, Refusal> {
     let proxy = proxy_of(pid).ok_or(missing)?;
-    let ask = |line: String| -> Result<(), Refusal> {
+    let (from, to) = (from.proxied().display().to_string(), to.proxied().display().to_string());
+    // Older proxies only know how to move the whole program.
+    let one_by_one = tell(&proxy, "version")?.first().and_then(|v| v.strip_prefix("ok ")).and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 2);
+    Ok(move |surface| {
+        let line = match (surface, one_by_one) {
+            (None, true) => format!("move {pid} {to} * {from}"),
+            (None, false) => format!("move {pid} {to}"),
+            (Some(_), false) => return Err(Refusal::OldProxy),
+            (Some(surface), true) => format!("move {pid} {to} {surface} {from}"),
+        };
         match tell(&proxy, &line)?.first().map(String::as_str) {
             Some("ok") => Ok(()),
             Some(e) => {
@@ -172,17 +179,7 @@ fn proxy_move(pid: u32, from: &Place, to: &Place, surfaces: Option<&[u32]>, miss
             }
             None => Err(Refusal::ProxySilent),
         }
-    };
-    let (from, to) = (from.proxied().display().to_string(), to.proxied().display().to_string());
-    // (A proxy from before one window could go alone has the program in
-    // one place, and moves it whole.)
-    let one_by_one = tell(&proxy, "version")?.first().and_then(|v| v.strip_prefix("ok ")).and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 2);
-    match (surfaces, one_by_one) {
-        (None, true) => ask(format!("move {pid} {to} * {from}")),
-        (None, false) => ask(format!("move {pid} {to}")),
-        (Some(_), false) => Err(Refusal::OldProxy),
-        (Some(surfaces), true) => surfaces.iter().try_for_each(|s| ask(format!("move {pid} {to} {s} {from}"))),
-    }
+    })
 }
 
 // ---- Moving ----------------------------------------------------------------
@@ -297,7 +294,8 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
     // Look up desktop entries only for a refusal from a program outside Olo.
     let entries = OnceCell::new();
     let stayed = |w: &WindowInfo, reason: Refusal| reason.report(w.id, &w.app_id, to, &entries);
-    for id in ids {
+    let mut seen = HashSet::new();
+    for id in ids.iter().filter(|&&id| seen.insert(id)) {
         let Some(w) = all.iter().find(|w| w.id == *id) else { return Err(format!("{} has no window {id}", from.describe())) };
         match w.pid {
             Some(pid) if w.kept => by_pid.entry(pid as u32).or_default().push(w),
@@ -313,11 +311,22 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
         let app_id = going[0].app_id.clone();
         // The whole app if all of it goes (unless it's part of the desktop
         // there, as Tracker is), else window by window.
-        let asks: Vec<(Option<&WindowInfo>, MoveTo)> =
-            whole.then(|| (None, MoveTo { surface: None, ..to.env.clone() })).into_iter().chain(going.iter().map(|g| (Some(*g), MoveTo { surface: g.surface, ..to.env.clone() }))).collect();
+        let asks: Vec<_> = whole.then_some(None).into_iter().chain(going.iter().copied().map(Some)).collect();
         let mut by_proxy = None;
-        for (k, (window, ask)) in asks.iter().enumerate() {
-            let answer = moving::ask(pid, ask);
+        let mut first_probe = true;
+        for (k, &window) in asks.iter().enumerate() {
+            let surface = match window {
+                Some(w) => {
+                    let Some(surface) = w.surface else {
+                        out.stayed.push(stayed(w, Refusal::OneWindow));
+                        continue;
+                    };
+                    Some(surface)
+                }
+                None => None,
+            };
+            let first = std::mem::replace(&mut first_probe, false);
+            let answer = moving::ask(pid, &MoveTo { surface, ..to.env.clone() });
             if answer.ok {
                 let now = answer.pid.unwrap_or(pid);
                 let how = if now == pid { "kit" } else { "copy" };
@@ -328,11 +337,16 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
                 }
                 continue;
             }
-            let socket = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock")).exists();
-            let silent = answer.error.as_deref().is_some_and(|e| e.starts_with("it didn't answer"));
-            if !socket || answer.error.as_deref() == Some(moving::NOT_KIT) || silent {
-                if k == 0 {
-                    by_proxy = Some(if socket && silent { Refusal::NoAnswer } else { Refusal::NotThroughOlo });
+            let silent = answer.error.as_deref() == Some(moving::NO_ANSWER);
+            if answer.error.as_deref() == Some(moving::NOT_KIT) || silent {
+                if first {
+                    let socket = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock")).exists();
+                    by_proxy = Some((k, if socket && silent { Refusal::NoAnswer } else { Refusal::NotThroughOlo }));
+                } else {
+                    // The app already answered us. Keep its previous replies and
+                    // report each request left when its command socket stopped answering.
+                    let why = if silent { Refusal::NoAnswer } else { Refusal::NotThroughOlo };
+                    out.stayed.extend(asks[k..].iter().flatten().map(|w| stayed(w, if w.surface.is_some() { why.clone() } else { Refusal::OneWindow })));
                 }
                 break;
             }
@@ -342,16 +356,36 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
                 out.stayed.push(stayed(w, why));
             }
         }
-        if let Some(missing) = by_proxy {
-            // All of it that is here, or each window alone.
-            let surfaces: Option<Vec<u32>> = if whole { None } else { Some(going.iter().filter_map(|w| w.surface).collect()) };
-            let moved = match &surfaces {
-                Some(s) if s.len() < going.len() => Err(Refusal::OneWindow),
-                _ => proxy_move(pid, from, to, surfaces.as_deref(), missing),
+        if let Some((first, missing)) = by_proxy {
+            // Windows without a surface before this probe already have a report.
+            let going = &going[first..];
+            let proxy = OnceCell::new();
+            let move_one = |surface| match proxy.get_or_init(|| proxy_mover(pid, from, to, missing.clone())) {
+                Ok(send) => send(surface),
+                Err(why) => Err(why.clone()),
             };
-            match moved {
-                Ok(()) => waiting.push((Went { pid, now: pid, app_id, windows: Vec::new(), how: "proxy", note: None }, going.len())),
-                Err(why) => out.stayed.extend(going.iter().map(|w| stayed(w, why.clone()))),
+            let mut moved_app = &app_id;
+            let mut moved = 0;
+            if whole {
+                match move_one(None) {
+                    Ok(()) => moved = going.len(),
+                    Err(why) => out.stayed.extend(going.iter().map(|w| stayed(w, why.clone()))),
+                }
+            } else {
+                for &w in going {
+                    match w.surface.ok_or(Refusal::OneWindow).and_then(|surface| move_one(Some(surface))) {
+                        Ok(()) => {
+                            if moved == 0 {
+                                moved_app = &w.app_id;
+                            }
+                            moved += 1;
+                        }
+                        Err(why) => out.stayed.push(stayed(w, why)),
+                    }
+                }
+            }
+            if moved > 0 {
+                waiting.push((Went { pid, now: pid, app_id: moved_app.clone(), windows: Vec::new(), how: "proxy", note: None }, moved));
             }
         }
     }
@@ -490,6 +524,309 @@ fn home_of(pid: u32) -> Option<MoveTo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+    use std::{
+        os::unix::net::UnixListener,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        thread::{self, JoinHandle},
+    };
+
+    fn isolated_move(name: &str, test: impl FnOnce(PathBuf) + Send + 'static) {
+        const CHILD: &str = "OLO_MOVE_TEST_CHILD";
+        const SCREEN_DIR: &str = "screens";
+        if std::env::var_os(CHILD).is_some() {
+            crate::screens::keep_in_test_folders(SCREEN_DIR.into());
+            crate::test_wait::guarded(move || test(PathBuf::from(".")));
+            return;
+        }
+        // The sockets use paths relative to the private working directory,
+        // so their Unix address length does not depend on TMPDIR.
+        let dir = crate::test_dir::new("mv-");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .current_dir(dir.path())
+            .env_clear()
+            .env(CHILD, "1")
+            .env("XDG_RUNTIME_DIR", Path::new(SCREEN_DIR).join("runtime"))
+            .env("HOME", dir.path())
+            .env("TMPDIR", dir.path())
+            .spawn()
+            .unwrap();
+        let until = Instant::now() + crate::test_wait::HANG_GUARD;
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "move fixture failed: {name}");
+                return;
+            }
+            if Instant::now() >= until {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("move fixture hung: {name}");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn serve(path: &Path, mut answer: impl FnMut(&str) -> String + Send + 'static) -> JoinHandle<()> {
+        let listener = UnixListener::bind(path).unwrap();
+        thread::spawn(move || {
+            loop {
+                let (mut peer, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                if BufReader::new(&peer).read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                peer.write_all(answer(line.trim_end()).as_bytes()).unwrap();
+            }
+        })
+    }
+
+    fn window(id: u64, pid: u32, surface: Option<u32>) -> Value {
+        json!({"id": id, "app_id": "olo.tracker", "title": "Project", "pid": pid, "surface": surface, "workspace": 0, "minimized": false, "focused": false, "kept": true})
+    }
+
+    fn list_windows(dir: &Path, name: &str, mut windows: impl FnMut() -> Vec<Value> + Send + 'static) -> (Place, JoinHandle<()>) {
+        let place = Place { screen: Some(name.into()), wayland_display: name.into(), olo_socket: dir.join(name), env: MoveTo::default() };
+        let worker = serve(&place.olo_socket, move |line| {
+            assert_eq!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows);
+            format!("{}\n", json!({"type": "windows", "windows": windows()}))
+        });
+        (place, worker)
+    }
+
+    fn stop_server(path: &Path, worker: JoinHandle<()>) {
+        drop(UnixStream::connect(path).unwrap());
+        worker.join().unwrap();
+    }
+
+    fn kit_surface(line: &str) -> Option<u64> {
+        let request: Value = serde_json::from_str(line).unwrap();
+        request.get("move").unwrap()["surface"].as_u64()
+    }
+
+    #[test]
+    fn a_missing_selected_surface_never_asks_kit_to_move_the_whole_app() {
+        isolated_move("moving::tests::a_missing_selected_surface_never_asks_kit_to_move_the_whole_app", |dir| {
+            use std::sync::atomic::AtomicU32;
+
+            let pid = std::process::id();
+            let copy = pid + 1;
+            let runtime = crate::screens::xdg_runtime_dir();
+            let kit_path = runtime.join(format!("olo-menus-{pid}.sock"));
+            let proxy_path = runtime.join(format!("olo-wlproxy-{pid}.sock"));
+            let mut results = Vec::new();
+            for proxy_owns_window in [false, true] {
+                let name = if proxy_owns_window { "proxy" } else { "kit" };
+                let (from, source) = list_windows(&dir, &format!("missing-from-{name}"), move || vec![window(1, pid, None), window(2, pid, Some(42)), window(3, pid, Some(43))]);
+                let arrived = Arc::new(AtomicU32::new(0));
+                let sees_move = arrived.clone();
+                let (to, target) = list_windows(&dir, &format!("missing-to-{name}"), move || match sees_move.load(Ordering::Relaxed) {
+                    0 => vec![],
+                    1 => vec![window(102, if proxy_owns_window { pid } else { copy }, Some(42))],
+                    _ => (101..=103).map(|id| window(id, pid, Some(id as u32 - 60))).collect(),
+                });
+                let (record, calls) = std::sync::mpsc::channel();
+                let accepts_kit = arrived.clone();
+                let kit = serve(&kit_path, move |line| {
+                    let surface = kit_surface(line);
+                    record.send(surface).unwrap();
+                    let reply = if proxy_owns_window {
+                        json!({"ok": false, "error": moving::NOT_KIT})
+                    } else if surface == Some(42) {
+                        accepts_kit.store(1, Ordering::Relaxed);
+                        json!({"ok": true, "pid": copy})
+                    } else {
+                        accepts_kit.store(3, Ordering::Relaxed);
+                        json!({"ok": true, "pid": pid})
+                    };
+                    format!("{reply}\n")
+                });
+                let proxy = proxy_owns_window.then(|| {
+                    serve(&proxy_path, move |line| match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+                        ["list"] => format!("{pid} -\n\n"),
+                        ["version"] => "ok 2\n".into(),
+                        ["move", who, _, "42", _] if who.parse() == Ok(pid) => {
+                            arrived.store(1, Ordering::Relaxed);
+                            "ok\n".into()
+                        }
+                        _ => panic!("unexpected proxy request {line}"),
+                    })
+                });
+
+                let outcome = move_windows(&from, &[1, 2], &to).unwrap();
+                stop_server(&from.olo_socket, source);
+                stop_server(&to.olo_socket, target);
+                stop_server(&kit_path, kit);
+                std::fs::remove_file(&kit_path).unwrap();
+                if let Some(proxy) = proxy {
+                    stop_server(&proxy_path, proxy);
+                }
+                let went: Vec<_> = outcome.went.into_iter().map(|w| (w.now, w.how, w.windows)).collect();
+                let stayed: Vec<_> = outcome.stayed.into_iter().map(|w| (w.window, w.code)).collect();
+                results.push((calls.into_iter().collect::<Vec<_>>(), went, stayed));
+            }
+            let expected = |now, how| (vec![Some(42)], vec![(now, how, vec![102])], vec![(1, Some("one_window"))]);
+            assert_eq!(results, [expected(copy, "copy"), expected(pid, "proxy")]);
+        });
+    }
+
+    #[test]
+    fn a_kit_refusal_that_starts_like_a_timeout_keeps_its_reason_and_the_next_move() {
+        isolated_move("moving::tests::a_kit_refusal_that_starts_like_a_timeout_keeps_its_reason_and_the_next_move", |dir| {
+            let reason = "it didn't answer the save request";
+            let pid = std::process::id();
+            let copy = pid + 1;
+            let (from, source) = list_windows(&dir, "refused-from", move || (1..=3).map(|id| window(id, pid, Some(id as u32 + 40))).collect());
+            let arrived = Arc::new(AtomicBool::new(false));
+            let sees_copy = arrived.clone();
+            let (to, target) = list_windows(&dir, "refused-to", move || if sees_copy.load(Ordering::Relaxed) { vec![window(102, copy, Some(42))] } else { vec![] });
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+            let (record, calls) = std::sync::mpsc::channel();
+            let kit = serve(&path, move |line| {
+                let surface = kit_surface(line);
+                record.send(surface).unwrap();
+                let reply = match surface {
+                    Some(41) => json!({"ok": false, "error": reason}),
+                    Some(42) => {
+                        arrived.store(true, Ordering::Relaxed);
+                        json!({"ok": true, "pid": copy})
+                    }
+                    _ => panic!("unexpected kit request {line}"),
+                };
+                format!("{reply}\n")
+            });
+
+            let outcome = move_windows(&from, &[1, 2], &to).unwrap();
+            stop_server(&from.olo_socket, source);
+            stop_server(&to.olo_socket, target);
+            stop_server(&path, kit);
+            let went: Vec<_> = outcome.went.into_iter().map(|w| (w.now, w.how, w.windows)).collect();
+            let stayed: Vec<_> = outcome.stayed.iter().map(|w| (w.window, w.code, w.why.as_str())).collect();
+            assert_eq!((went, stayed, calls.into_iter().collect::<Vec<_>>()), (vec![(copy, "copy", vec![102])], vec![(1, None, reason)], vec![Some(41), Some(42)]));
+        });
+    }
+
+    #[test]
+    fn kit_disconnect_reports_each_unanswered_window() {
+        isolated_move("moving::tests::kit_disconnect_reports_each_unanswered_window", |dir| {
+            let pid = std::process::id();
+            let copy = pid + 1;
+            let mut results = Vec::new();
+            for (index, (copied, closes_after_refusal)) in [(false, false), (true, false), (true, true)].into_iter().enumerate() {
+                let (from, source) = list_windows(&dir, &format!("from-{index}"), move || (1..=4).map(|id| window(id, pid, Some(id as u32 + 40))).collect());
+                let arrived = Arc::new(AtomicBool::new(false));
+                let sees_copy = arrived.clone();
+                let (to, target) = list_windows(&dir, &format!("to-{index}"), move || if sees_copy.load(Ordering::Relaxed) { vec![window(101, copy, Some(63))] } else { vec![] });
+                let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+                let listener = UnixListener::bind(&path).unwrap();
+                let socket = path.clone();
+                let kit = thread::spawn(move || {
+                    let answer = |surface: Value, result: Option<Value>| {
+                        let (mut peer, _) = listener.accept().unwrap();
+                        let mut line = String::new();
+                        BufReader::new(&peer).read_line(&mut line).unwrap();
+                        let request: Value = serde_json::from_str(&line).unwrap();
+                        assert_eq!(request["move"]["surface"], surface);
+                        if !copied && result.is_none() || closes_after_refusal && surface == json!(42) {
+                            std::fs::remove_file(&socket).unwrap();
+                        }
+                        if let Some(result) = result {
+                            if result["ok"] == true {
+                                arrived.store(true, Ordering::Relaxed);
+                            }
+                            writeln!(peer, "{result}").unwrap();
+                        }
+                    };
+                    answer(Value::Null, Some(json!({"ok": false, "error": "whole move refused"})));
+                    if copied {
+                        answer(json!(41), Some(json!({"ok": true, "pid": copy})));
+                        answer(json!(42), Some(json!({"ok": false, "error": "keep the second window"})));
+                        if !closes_after_refusal {
+                            answer(json!(43), None);
+                        }
+                    } else {
+                        answer(json!(41), None);
+                    }
+                });
+
+                let outcome = move_windows(&from, &[1, 2, 3, 4], &to).unwrap();
+                kit.join().unwrap();
+                if path.exists() {
+                    std::fs::remove_file(path).unwrap();
+                }
+                stop_server(&from.olo_socket, source);
+                stop_server(&to.olo_socket, target);
+                let went: Vec<_> = outcome.went.into_iter().map(|w| (w.pid, w.now, w.how, w.windows)).collect();
+                let stayed: Vec<_> = outcome.stayed.iter().map(|w| (w.window, w.code)).collect();
+                let refusal = outcome.stayed.into_iter().find(|w| w.code.is_none()).map(|w| w.why);
+                results.push((went, stayed, refusal));
+            }
+            let after_copy = || (vec![(pid, copy, "copy", vec![101])], vec![(2, None), (3, Some("no_answer")), (4, Some("no_answer"))], Some("keep the second window".into()));
+            let unanswered = (1..=4).map(|id| (id, Some("no_answer"))).collect();
+            assert_eq!(results, [(vec![], unanswered, None), after_copy(), after_copy()]);
+        });
+    }
+
+    #[test]
+    fn a_partial_proxy_move_reports_each_surface_once() {
+        isolated_move("moving::tests::a_partial_proxy_move_reports_each_surface_once", |dir| {
+            let pid = std::process::id();
+            let mut results = Vec::new();
+            for (index, requested) in [vec![1, 2], vec![2, 1, 1], vec![4, 1, 2]].into_iter().enumerate() {
+                let (from, source) = list_windows(&dir, &format!("proxy-from-{index}"), move || {
+                    let mut refused = window(2, pid, Some(42));
+                    refused["app_id"] = json!("olo.chrome");
+                    vec![window(1, pid, Some(41)), refused, window(3, pid, Some(43)), window(4, pid, None)]
+                });
+                let arrived = Arc::new(AtomicBool::new(false));
+                let sees_move = arrived.clone();
+                let (to, target) = list_windows(&dir, &format!("proxy-to-{index}"), move || {
+                    let mut windows = vec![window(100, pid, Some(64))];
+                    if sees_move.load(Ordering::Relaxed) {
+                        windows.push(window(101, pid, Some(41)));
+                    }
+                    windows
+                });
+                let path = crate::screens::xdg_runtime_dir().join(format!("olo-wlproxy-{pid}.sock"));
+                let (record, calls) = std::sync::mpsc::channel();
+                let proxy = serve(&path, move |line| match line.split_whitespace().collect::<Vec<_>>().as_slice() {
+                    ["list"] => format!("{pid} -\n\n"),
+                    ["version"] => "ok 2\n".into(),
+                    ["move", who, _to, surface, _from] => {
+                        assert_eq!(who.parse::<u32>().unwrap(), pid);
+                        let surface = surface.parse::<u32>().unwrap();
+                        record.send(surface).unwrap();
+                        match surface {
+                            41 => {
+                                arrived.store(true, Ordering::Relaxed);
+                                "ok\n".into()
+                            }
+                            42 => "error: the second surface refused\n".into(),
+                            _ => panic!("unexpected surface {surface}"),
+                        }
+                    }
+                    _ => panic!("unexpected proxy request {line}"),
+                });
+
+                let outcome = move_windows(&from, &requested, &to).unwrap();
+                stop_server(&from.olo_socket, source);
+                stop_server(&to.olo_socket, target);
+                stop_server(&path, proxy);
+                std::fs::remove_file(path).unwrap();
+                let went: Vec<_> = outcome.went.into_iter().map(|w| (w.pid, w.now, w.how, w.app_id, w.windows)).collect();
+                let stayed: Vec<_> = outcome.stayed.into_iter().map(|w| (w.window, w.code, w.code.is_none().then_some(w.why))).collect();
+                results.push((went, stayed, calls.into_iter().collect::<Vec<_>>()));
+            }
+            let expected = |surfaces, mut stayed: Vec<_>| {
+                stayed.push((2, None, Some("the second surface refused".into())));
+                (vec![(pid, pid, "proxy", "olo.tracker".into(), vec![101])], stayed, surfaces)
+            };
+            assert_eq!(results, [expected(vec![41, 42], vec![]), expected(vec![42, 41], vec![]), expected(vec![41, 42], vec![(4, Some("one_window"), None)])]);
+        });
+    }
 
     #[test]
     fn movable_leaves_out_what_cannot_move() {

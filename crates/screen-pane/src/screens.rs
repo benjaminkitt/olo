@@ -169,6 +169,14 @@ pub fn keep_in_own_folders() -> PathBuf {
     OWN_FOLDERS.get_or_init(fresh_folders).clone()
 }
 
+/// Use paths relative to the isolated test process's private working directory.
+#[cfg(test)]
+pub(crate) fn keep_in_test_folders(root: PathBuf) {
+    std::fs::create_dir_all(root.join("runtime")).unwrap();
+    std::fs::create_dir_all(root.join("state/screens")).unwrap();
+    OWN_FOLDERS.set(root).expect("a fresh test process");
+}
+
 /// Where screens are listed (and their logs and settings kept).
 pub fn dir() -> PathBuf {
     olo_xdg::legacy::runtime_file(&runtime_dir(), "olo-screens")
