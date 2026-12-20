@@ -1,9 +1,9 @@
-//! Search paths for spelling dictionaries and PCI names, and bounded text reads.
+//! Search paths for spelling dictionaries and PCI names, and bounded file reads.
 //! Icon themes have their own search order.
 
 use std::ffi::OsString;
-use std::fs::OpenOptions;
-use std::io::Read;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -47,18 +47,46 @@ fn directories_for(privileged: bool, var: impl Fn(&str) -> Option<OsString>) -> 
 }
 
 /// Read bounded UTF-8 text, following symlinks to regular files.
-/// O_PATH pins the inode without starting a device or waiting for a FIFO.
 pub fn read_text(path: &Path, limit: u64) -> Option<String> {
-    let pinned = OpenOptions::new().read(true).custom_flags(libc::O_PATH).open(path).ok()?;
-    let meta = pinned.metadata().ok()?;
-    if !meta.is_file() || meta.len() > limit {
-        return None;
+    try_read_text(path, limit).ok()
+}
+
+pub(crate) fn try_read_text(path: &Path, limit: u64) -> io::Result<String> {
+    String::from_utf8(try_read_bytes(path, limit)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.utf8_error()))
+}
+
+fn open_with_limit(path: &Path, limit: u64) -> io::Result<(File, u64)> {
+    // O_PATH pins the inode without starting a device or waiting for a FIFO.
+    let pinned = OpenOptions::new().read(true).custom_flags(libc::O_PATH).open(path)?;
+    let meta = pinned.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a regular file"));
     }
-    let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(format!("/proc/self/fd/{}", pinned.as_raw_fd())).ok()?;
+    if meta.len() > limit {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))?;
     drop(pinned);
-    let mut text = String::new();
-    file.take(limit.saturating_add(1)).read_to_string(&mut text).ok()?;
-    (text.len() as u64 <= limit).then_some(text)
+    Ok((file, meta.len()))
+}
+
+pub(crate) fn read_bytes(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    try_read_bytes(path, limit).ok()
+}
+
+fn try_read_bytes(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    let (file, _) = open_with_limit(path, limit)?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(bytes)
+}
+
+/// Open the regular file and report its length when checked.
+pub(crate) fn open_regular(path: &Path) -> Option<(File, u64)> {
+    open_with_limit(path, u64::MAX).ok()
 }
 
 #[cfg(test)]

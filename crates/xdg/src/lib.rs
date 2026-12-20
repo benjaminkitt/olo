@@ -5,9 +5,13 @@
 //! its pre-scaled pictures; then freedesktop icon themes) and decoding.
 
 use std::{
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
+
+#[cfg(test)]
+mod open_tests;
 
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
@@ -54,7 +58,7 @@ pub fn own_icon(theme: &str, name: &str) -> Option<PathBuf> {
 /// of its own (the icon theme other programs read, a web page).
 pub fn render_own_icon(theme: &str, name: &str, px: u32) -> Option<Image> {
     let path = own_icon(theme, name)?;
-    let drawing = std::fs::read(&path).ok()?;
+    let drawing = icon_bytes(&path, ICON_LIMIT)?;
     match themes::recolour(theme).filter(|_| !themes::is_its_own(theme, &path)) {
         Some(rules) => svg::render(rules.apply(name, std::str::from_utf8(&drawing).ok()?).as_bytes(), px, true),
         None => svg::render(&drawing, px, true),
@@ -332,22 +336,41 @@ impl Image {
 const ICON_LIMIT: usize = 4 * 1024 * 1024;
 
 fn icon_bytes(path: &Path, limit: usize) -> Option<Vec<u8>> {
-    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
-    if !path.is_file() {
-        return None;
-    }
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > limit as u64 {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() <= limit).then_some(bytes)
+    #[cfg(test)]
+    open_tests::before_read(path);
+    reference::read_bytes(path, limit as u64)
 }
 
 pub fn decode_png(path: &Path) -> Option<Image> {
-    decode_pixels(std::io::BufReader::new(std::fs::File::open(path).ok()?), usize::MAX)
+    let (file, length) = reference::open_regular(path)?;
+    decode_pixels(io::BufReader::new(PngInput { file, length, position: 0 }), usize::MAX)
+}
+
+// Stream the PNG with a fixed end even if the opened file keeps growing.
+struct PngInput {
+    file: std::fs::File,
+    length: u64,
+    position: u64,
+}
+
+impl Read for PngInput {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let available = self.length.saturating_sub(self.position).min(bytes.len() as u64) as usize;
+        let read = self.file.read(&mut bytes[..available])?;
+        self.position += read as u64;
+        Ok(read)
+    }
+}
+
+impl Seek for PngInput {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        let position = match position {
+            SeekFrom::End(offset) => SeekFrom::Start(self.length.checked_add_signed(offset).ok_or(io::ErrorKind::InvalidInput)?),
+            other => other,
+        };
+        self.position = self.file.seek(position)?;
+        Ok(self.position)
+    }
 }
 
 fn decode_pixels(input: impl std::io::BufRead + std::io::Seek, max_pixels: usize) -> Option<Image> {
@@ -488,14 +511,11 @@ pub fn exec_self(cmd: &std::process::Command) -> std::io::Error {
 /// Check the installed replacement before passing it a reader at exec.
 /// The reader still has to authenticate every packet.
 pub fn supports_reader(program: &Path, marker: &[u8]) -> bool {
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
     if marker.is_empty() || marker.len() > 32768 {
         return false;
     }
-    let Ok(mut file) = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(program) else { return false };
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return false;
-    }
+    let Some((file, length)) = reference::open_regular(program) else { return false };
+    let mut file = file.take(length);
     let mut buf = [0u8; 32768];
     let mut kept = 0;
     while let Ok(n) = file.read(&mut buf[kept..]) {

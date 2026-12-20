@@ -4,10 +4,14 @@
 
 use std::{
     collections::HashMap,
-    io::Read,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
+
+use crate::reference;
+
+const TABLE_LIMIT: u64 = 4 * 1024 * 1024;
 
 struct Glob {
     weight: u32,
@@ -44,7 +48,7 @@ fn globs() -> &'static Globs {
     GLOBS.get_or_init(|| {
         let mut all = Vec::new();
         for dir in mime_dirs() {
-            let Ok(text) = std::fs::read_to_string(dir.join("globs2")) else { continue };
+            let Some(text) = reference::read_text(&dir.join("globs2"), TABLE_LIMIT) else { continue };
             for line in text.lines().filter(|l| !l.starts_with('#')) {
                 // weight:type:pattern[:flags]
                 let mut parts = line.splitn(4, ':');
@@ -70,7 +74,7 @@ fn globs() -> &'static Globs {
 fn table(file: &str) -> HashMap<String, Vec<String>> {
     let mut t = HashMap::<String, Vec<String>>::new();
     for dir in mime_dirs() {
-        let Ok(text) = std::fs::read_to_string(dir.join(file)) else { continue };
+        let Some(text) = reference::read_text(&dir.join(file), TABLE_LIMIT) else { continue };
         for (a, b) in text.lines().filter_map(|l| l.split_once(' ')) {
             t.entry(a.to_owned()).or_default().push(b.to_owned());
         }
@@ -118,7 +122,7 @@ pub fn is_a(mime: &str, of: &str) -> bool {
 pub fn known() -> Vec<String> {
     let mut v: Vec<String> = mime_dirs()
         .iter()
-        .filter_map(|d| std::fs::read_to_string(d.join("types")).ok())
+        .filter_map(|d| reference::read_text(&d.join("types"), TABLE_LIMIT))
         .flat_map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect::<Vec<_>>())
         .collect();
     v.sort();
@@ -227,7 +231,7 @@ fn subclasses() -> &'static [(String, String)] {
         let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
         let mut v = Vec::new();
         for dir in sys.split(':').filter(|s| !s.is_empty()) {
-            let Ok(text) = std::fs::read_to_string(Path::new(dir).join("mime/subclasses")) else { continue };
+            let Some(text) = reference::read_text(&Path::new(dir).join("mime/subclasses"), TABLE_LIMIT) else { continue };
             v.extend(text.lines().filter_map(|l| l.split_once(' ')).map(|(c, p)| (c.to_owned(), p.to_owned())));
         }
         v
@@ -245,25 +249,8 @@ pub fn for_path(path: &Path) -> String {
         return m;
     }
     let mut head = [0u8; 512];
-    let n = open_regular_nonblock(path).and_then(|mut f| f.read(&mut head)).unwrap_or(0);
+    let n = reference::open_regular(path).and_then(|(mut file, _)| file.read(&mut head).ok()).unwrap_or(0);
     sniff(&head[..n]).into()
-}
-
-/// Open a regular file without blocking on FIFOs or special devices, and verify
-/// the opened descriptor is a regular file before reading.
-fn open_regular_nonblock(path: &Path) -> std::io::Result<std::fs::File> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY);
-    }
-    let f = opts.open(path)?;
-    if !f.metadata()?.is_file() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"));
-    }
-    Ok(f)
 }
 
 fn sniff(head: &[u8]) -> &'static str {
@@ -430,19 +417,33 @@ pub fn own_kinds() -> std::sync::Arc<Vec<OwnKind>> {
         *k = Some((std::time::Instant::now(), stamp, kinds.clone()));
         return kinds;
     }
-    let kinds = std::sync::Arc::new(std::fs::read_to_string(&path).map(|t| parse_kinds(&t)).unwrap_or_default());
+    let kinds = std::sync::Arc::new(reference::read_text(&path, TABLE_LIMIT).map(|t| parse_kinds(&t)).unwrap_or_default());
     *k = Some((std::time::Instant::now(), stamp, kinds.clone()));
     kinds
 }
 
+/// Read the current list before an edit. A missing list starts empty.
+pub fn own_kinds_for_edit() -> io::Result<Vec<OwnKind>> {
+    let path = own_kinds_file();
+    match reference::try_read_text(&path, TABLE_LIMIT) {
+        Ok(text) => Ok(parse_kinds(&text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 /// Keep `kinds` as the person's own.
-pub fn set_own_kinds(kinds: &[OwnKind]) -> std::io::Result<()> {
+pub fn set_own_kinds(kinds: &[OwnKind]) -> io::Result<()> {
+    let text = write_kinds(kinds);
+    if text.len() as u64 > TABLE_LIMIT {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
     let path = own_kinds_file();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("new");
-    std::fs::write(&tmp, write_kinds(kinds))?;
+    std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, &path)?;
     // (Read again at once in this process.)
     if let Some(k) = KEPT_KINDS.get() {
@@ -478,6 +479,32 @@ fn own_kind_of(name: &str) -> Option<String> {
 #[cfg(test)]
 mod own_kinds_tests {
     use super::*;
+
+    #[test]
+    fn an_oversized_write_preserves_the_current_kinds() {
+        const CHILD: &str = "OLO_TEST_OVERSIZED_KINDS_WRITE";
+        if std::env::var_os(CHILD).is_some() {
+            let path = own_kinds_file();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let original = b"Existing|kept|application/x-olo-kind-kept\n";
+            std::fs::write(&path, original).unwrap();
+            let kind = OwnKind { name: "x".repeat(TABLE_LIMIT as usize), extensions: vec!["newkind".into()], mime: "application/x-olo-kind-newkind".into() };
+            let result = set_own_kinds(&[kind]);
+            let preserved = std::fs::read(&path).unwrap() == original;
+            assert!(result.is_err() && preserved, "write returned {result:?}, original bytes preserved: {preserved}");
+            return;
+        }
+        let dir = crate::test_dir::new("kinds-write-");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env_clear()
+            .env(CHILD, "1")
+            .env("HOME", dir.path().join("home"))
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+    }
 
     #[test]
     fn own_kinds_read_and_written() {
