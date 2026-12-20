@@ -397,16 +397,24 @@ are universal and non-negotiable:
   experimental and ours: where it gets in the way, fix it in `~/src/jato`
   and build it again ("nobody else is working on it so it's yours to own
   too"), never work around it.
-- **One release when the work in hand is done, published in the
-  background.** Ben, 2026-12-08: "stop even building releases after
-  each thing lands just wait until everything is done before you run
-  the full release stuff". No release, and no release build for one,
-  after a single landing: the lead releases once, when every request in
-  hand is done and pushed, and keeps the next release's notes as a
-  draft meanwhile. A push is not a release (the lead's reading, told to
-  him the same day). This replaced a release after each feature (Ben,
-  2026-11-24: "after each major piece of functionality/feature
-  implemented please make a new release on github"). A release is made
+- **Nightly release goal (~6:00 PM Seattle time), published in the
+  background.** Ben, 2026-12-20: "lets have a standing goal to do a
+  release every night, so at like 6pm seattle time each day we should
+  draw a line at what's in main and start the release qa and steps for
+  it. we can release more than that too if needed, and it's ok if
+  sometimes we don't do a release, but that should be our goal and
+  plan." Around 6:00 PM Seattle time (`America/Los_Angeles`) each day,
+  the lead draws a line at what has landed on `main`, starts
+  independent pre-release QA on `qa-opus` and `qa-neon`, and publishes
+  once both confirm the exact release build is solid (with zero open
+  P0/P1 findings). We can cut additional releases earlier or more than
+  once a day whenever needed, and skipping a night is fine when a line
+  isn't ready or nothing meaningful landed. No release, and no release
+  build for one, after every single landing (Ben, 2026-12-08: "stop
+  even building releases after each thing lands"): keep the next
+  release's notes as a draft meanwhile. A push is not a release. This
+  replaced releasing after each feature (2026-11-24) and releasing only
+  after every open request finished (2026-12-08). A release is made
   with `tools/publish-release.sh NOTES.md`, always run in the background
   ("make sure you always run it in the background so you can move on
   with work instead of waiting for a slow upload"): it builds in a
@@ -709,13 +717,17 @@ are universal and non-negotiable:
     working on bugs". At 21:23 UTC he set the effort of every Fable
     agent: "let's also change it so all our fable agents for whatever we
     use them run on high reasoning level instead of xhigh or max".
+    On 2026-12-20 he raised both builder lane caps to 4 ("please
+    increase the limit for opus builders lane to 4 and bug builders
+    lane to 4").
     New work follows these lane caps:
     - Up to **1 Fable lane** (`claude-fable-5-2` at `high`) for design
       spikes, UX mocks, designs, and design reviews.
-    - Up to **3 Opus builder lanes** (`claude-opus-5-5` at `xhigh`): 1
-      for features and 2 for bugs (most severe first).
-    - Up to **3 Sol builder lanes** (`gpt-6.2-sol` at `xhigh`, on
-      Codex), for bugs only (most severe first).
+    - Up to **4 Opus builder lanes** (`claude-opus-5-5` at `xhigh`),
+      for features and bugs (most severe first).
+    - Up to **4 bug builder lanes** (`gpt-6.2-sol` at `xhigh` on Codex,
+      or `claude-fable-5-2` at `high` after repeated Codex false
+      content notices), for bugs only (most severe first).
     - Up to **1 Astra code-review lane** (`gpt-6.3-astra` at `xhigh`,
       `olo/code-review`).
     - **2 dedicated live QA lanes**, each on an Agent Screen of its own:
@@ -771,14 +783,16 @@ are universal and non-negotiable:
       never `xhigh` or `max`, whatever it is used for: a designer, a
       Codex agent moved to Fable after a false content notice (below),
       or anything else.
-    - *Builders* (up to 3 lanes: 1 features, 2 bugs) run Claude Code
+    - *Builders* (up to 4 lanes: features and bugs) run Claude Code
       with Claude Opus 5.5 at `xhigh` (`--cli claude --model
       claude-opus-5-5 --effort xhigh`). Their commits end with
       `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-    - *Bug-fix builders on Codex* (up to 3 more lanes, bugs only) run
-      Codex with GPT 6.2 Sol at `xhigh` (`--cli codex --model
-      gpt-6.2-sol --effort xhigh`). Their commits end with
-      `Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>`.
+    - *Bug-fix builders* (up to 4 more lanes, bugs only) run Codex with
+      GPT 6.2 Sol at `xhigh` (`--cli codex --model gpt-6.2-sol --effort
+      xhigh`), moving to Claude Fable 5.2 at `high` if repeated Codex
+      false content notices hit. Their commits end with
+      `Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>` (or
+      `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`).
     - *The code reviewer* (up to 1 lane) runs Codex with GPT 6.3 Astra
       at `xhigh` (`--cli codex --model gpt-6.3-astra --effort xhigh`).
     - *Live visual QA* (2 extra lanes, each on its own Agent Screen):
@@ -975,13 +989,13 @@ are universal and non-negotiable:
     release's own settings change only after a trial: raising its
     processors from 24 to 64 on reasoning alone failed a release that
     night.
-  - *One release, and its two exceptions.* No release after a single
-    landing ("One release when the work in hand is done", below). Ask
-    Ben once, on the decisions pin, for an interim release only when a
-    fix on `main` is for something that hurts him daily (2026-12-10: a
-    crash on every paste) or for a fault that blocks another project
-    on this host (2026-12-11: the Vault's fill refusing Chrome's
-    fields).
+  - *Nightly release cadence and extra cuts.* The standing goal is a
+    nightly release starting around 6:00 PM Seattle time from what is
+    on `main` ("Nightly release goal (~6:00 PM Seattle time)", above).
+    Do not cut a release after every single landing, but we can release
+    more than once a day whenever needed (for example, an urgent fix
+    for a daily crash or a fault blocking another project on this host),
+    and skipping a night is fine when a line is not ready.
   - *Ben reads the pins and the board.* Ben, 2026-12-08: "also don't
     forget to keep the board up to date", and of decisions: "make it a
     table with code/decision/recommendation/alternatives and buttons i
