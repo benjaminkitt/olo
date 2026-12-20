@@ -18,6 +18,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    io::Read,
     path::PathBuf,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -29,6 +30,11 @@ use olo_images::{
 };
 use olo_kit::{Proxy, RenderImage};
 use olo_tg::{ChatId, MsgId};
+use olo_xdg::file;
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 pub type Key = (ChatId, MsgId);
 
@@ -42,8 +48,21 @@ pub enum Anim {
 impl Anim {
     /// From a file's bytes: a WebM (EBML's magic), else Lottie.
     fn read(path: &std::path::Path) -> Result<Anim, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) { Webm::read(&bytes).map(|v| Anim::Video(Arc::new(v))) } else { Lottie::read(&bytes).map(|l| Anim::Lottie(Arc::new(l))) }
+        let mut file = file::open_regular(path).map_err(|e| e.to_string())?;
+        let mut header = [0; 4];
+        file.read_exact(&mut header).map_err(|e| e.to_string())?;
+
+        let video = header == [0x1a, 0x45, 0xdf, 0xa3];
+        let limit = if video {
+            webm::MOST_BYTES as u64
+        } else if header.starts_with(&[0x1f, 0x8b]) {
+            // Leave room for gzip's overhead. The Lottie decoder bounds the unpacked JSON.
+            lottie::MOST_BYTES + (1 << 20)
+        } else {
+            lottie::MOST_BYTES
+        };
+        let bytes = file::read_bounded(file, limit).map_err(|e| e.to_string())?;
+        if video { Webm::read(&bytes).map(|v| Anim::Video(Arc::new(v))) } else { Lottie::read(&bytes).map(|l| Anim::Lottie(Arc::new(l))) }
     }
 
     fn duration(&self) -> Duration {
@@ -344,4 +363,100 @@ impl Stickers {
 /// Playing: how long till its next frame's time.
 fn next_frame(s: &Sticker) -> Option<Duration> {
     Some(s.anim.as_ref()?.next_in(s.since?.elapsed()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{ffi::CString, fs, process::Command, thread};
+
+    #[test]
+    fn opening_a_sticker_does_not_wait_for_a_fifo_writer() {
+        const PIPE: &str = "OLO_TEST_STICKER_PIPE";
+        if let Some(path) = std::env::var_os(PIPE) {
+            assert!(Anim::read(std::path::Path::new(&path)).is_err());
+            return;
+        }
+        let dir = test_dir::new("sticker-pipe-");
+        let path = dir.path().join("sticker");
+        let name = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: The name is NUL-terminated and inside the fixture directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "stickers::tests::opening_a_sticker_does_not_wait_for_a_fifo_writer"])
+            .env_clear()
+            .env(PIPE, &path)
+            .env("TMPDIR", dir.path())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("opening the sticker pipe did not return");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn reading_a_plain_lottie_sticker_checks_its_byte_limit() {
+        let dir = test_dir::new("sticker-size-");
+        let path = dir.path().join("sticker");
+        let mut json = lottie::HEART.as_bytes().to_vec();
+        json.resize(lottie::MOST_BYTES as usize, b' ');
+        fs::write(&path, &json).unwrap();
+        assert!(matches!(Anim::read(&path), Ok(Anim::Lottie(l)) if l.size() == (512, 512)));
+        json.push(b' ');
+        fs::write(&path, &json).unwrap();
+        assert!(Anim::read(&path).is_err());
+    }
+
+    #[test]
+    fn reading_a_gzip_lottie_sticker_checks_its_packed_limit() {
+        let dir = test_dir::new("sticker-gzip-size-");
+        let path = dir.path().join("sticker");
+        fs::write(&path, lottie::heart_tgs()).unwrap();
+        assert!(matches!(Anim::read(&path), Ok(Anim::Lottie(l)) if l.size() == (512, 512)));
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_len(lottie::MOST_BYTES + (1 << 20) + 1).unwrap();
+        assert!(Anim::read(&path).is_err());
+    }
+
+    #[test]
+    fn the_webm_signature_selects_the_video_reader() {
+        fn element(id: &[u8], data: &[u8]) -> Vec<u8> {
+            let size = (0x1000_0000 | data.len() as u32).to_be_bytes();
+            [id, &size, data].concat()
+        }
+
+        // Wrap the first VP9 frame from the video tests in a one-track WebM.
+        let ivf = include_bytes!("../../../crates/vaapi/tests/data/vp9-25fps.ivf");
+        let frame_size = u32::from_le_bytes(ivf[32..36].try_into().unwrap()) as usize;
+        let frame = &ivf[44..44 + frame_size];
+        let block = element(b"\xa3", &[b"\x81\0\0\x80".as_slice(), frame].concat());
+        let cluster = element(b"\x1f\x43\xb6\x75", &[b"\xe7\x81\0".as_slice(), &block].concat());
+        let info = element(b"\x15\x49\xa9\x66", b"\x4d\x80\x83Olo\x57\x41\x83Olo");
+        let video = element(b"\xe0", b"\xb0\x82\x01\x40\xba\x81\xf0");
+        let track = element(b"\xae", &[b"\xd7\x81\x01\x73\xc5\x81\x01\x83\x81\x01\x86\x85V_VP9".as_slice(), &video].concat());
+        let tracks = element(b"\x16\x54\xae\x6b", &track);
+        let segment = element(b"\x18\x53\x80\x67", &[info, tracks, cluster].concat());
+        let header = element(b"\x1a\x45\xdf\xa3", b"\x42\x82\x84webm\x42\x87\x81\x04\x42\x85\x81\x02");
+
+        let dir = test_dir::new("sticker-webm-");
+        let path = dir.path().join("sticker");
+        fs::write(&path, [header, segment].concat()).unwrap();
+        match Anim::read(&path) {
+            Ok(Anim::Video(video)) => assert_eq!((video.width, video.height, video.len()), (320, 240, 1)),
+            Ok(Anim::Lottie(_)) => panic!("the WebM was read as Lottie"),
+            Err(e) => panic!("{e}"),
+        }
+        fs::File::options().write(true).open(&path).unwrap().set_len(webm::MOST_BYTES as u64 + 1).unwrap();
+        assert!(Anim::read(&path).is_err());
+    }
 }

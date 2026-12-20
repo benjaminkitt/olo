@@ -11,11 +11,13 @@
 
 use std::{
     collections::HashMap,
+    io::{BufReader, Read},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
 
 use olo_kit::RenderImage;
+use olo_xdg::file;
 
 /// A picture decoded on a worker (sent to the app).
 pub struct Loaded(pub PathBuf, pub Result<Arc<RenderImage>, String>);
@@ -72,6 +74,8 @@ impl Pasted {
 
 /// The largest picture fetched from the web.
 const MOST_FETCHED: u64 = 40 << 20;
+/// The largest local picture read into memory for dimensions or export.
+const MOST_LOCAL_BYTES: u64 = 128 << 20;
 /// Pictures fetched are kept this long after they were last fetched.
 const KEEP_FETCHED: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
 
@@ -232,14 +236,13 @@ pub fn fit(px: (u32, u32), room: f32, tall: f32) -> (f32, f32) {
 /// holds up no worker (the Save panel's note, a save's, a read's). On a
 /// worker.
 pub fn pixels(path: &Path) -> Option<(u32, u32)> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let header = image::ImageReader::new(std::io::BufReader::new(file)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    let mut file = file::open_regular(path).ok()?;
+    let len = file.metadata().ok()?.len().min(MOST_LOCAL_BYTES);
+    let header = image::ImageReader::new(BufReader::new((&mut file).take(len))).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    #[cfg(test)]
+    tests::after_dimension_probe(path);
     header.or_else(|| {
-        let data = plain_bytes(path)?;
+        let data = file::read_bounded(file, MOST_LOCAL_BYTES).ok()?;
         olo_images::open_bytes(&data, path).ok().map(|(i, _)| (i.width(), i.height()))
     })
 }
@@ -294,15 +297,7 @@ pub fn export_bytes(path: &Path, any: bool) -> Option<Vec<u8>> {
 /// there in a picture's place holds up no worker (a save's, which Close
 /// and Quit wait for). On a worker.
 fn plain_bytes(path: &Path) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut data = Vec::new();
-    file.read_to_end(&mut data).ok()?;
-    Some(data)
+    file::read_bounded(file::open_regular(path).ok()?, MOST_LOCAL_BYTES).ok()
 }
 
 /// `bytes`' SHA-256, in hex.
@@ -683,6 +678,43 @@ pub fn absolute(runs: &mut [crate::doc::Run], doc: &Path) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        static DIMENSION_SWAP: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub(super) fn after_dimension_probe(path: &Path) {
+        if let Some(replacement) = DIMENSION_SWAP.take() {
+            std::fs::rename(replacement, path).unwrap();
+        }
+    }
+
+    #[test]
+    fn fallback_dimensions_are_from_the_picture_already_opened() {
+        let dir = crate::test_dir::new("se-picture-dimensions-");
+        let original = dir.path().join("original.tgs");
+        let alias = dir.path().join("picture.tgs");
+        let replacement = dir.path().join("replacement.tgs");
+        let drawing = olo_images::lottie::HEART;
+        std::fs::write(&original, drawing).unwrap();
+        std::os::unix::fs::symlink(&original, &alias).unwrap();
+        std::fs::write(&replacement, drawing.replace("\"w\":512,\"h\":512", "\"w\":128,\"h\":96")).unwrap();
+        DIMENSION_SWAP.replace(Some(replacement));
+        assert_eq!(pixels(&alias), Some((512, 512)));
+        assert_eq!(pixels(&alias), Some((128, 96)));
+    }
+
+    #[test]
+    fn exporting_an_oversized_local_picture_refuses_it() {
+        let dir = crate::test_dir::new("se-picture-limit-");
+        let path = dir.path().join("large.png");
+        let mut file = std::fs::File::create(&path).unwrap();
+        std::io::Write::write_all(&mut file, include_bytes!("../../../crates/richtext/testdata/printer.png")).unwrap();
+        drop(file);
+        assert!(export_bytes(&path, false).is_some());
+        std::fs::File::options().write(true).open(&path).unwrap().set_len((128 << 20) + 1).unwrap();
+        assert!(export_bytes(&path, false).is_none());
+    }
 
     #[test]
     fn fitting() {

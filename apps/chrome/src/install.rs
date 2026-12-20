@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use olo_xdg::file;
 use sha2::{Digest, Sha256};
 
 /// Google's repository (the one its own Fedora package adds).
@@ -296,7 +297,6 @@ fn put_in(package: Package, cancel: &AtomicBool, tell: &dyn Fn(Progress)) -> Res
         return Ok(None);
     };
     tell(Progress::Unpacking { version: package.version.clone() });
-    let dest = root.join(&package.version);
     let staging = root.join(format!(".{}.new", package.version));
     let _ = fs::remove_dir_all(&staging);
     let unpacked = fs::File::open(&rpm).map_err(|e| e.to_string()).and_then(|f| unpack_rpm(io::BufReader::new(f), &staging, cancel));
@@ -312,28 +312,36 @@ fn put_in(package: Package, cancel: &AtomicBool, tell: &dyn Fn(Progress)) -> Res
             return Err(e);
         }
     }
+    finish_install(&root, &package.version, &staging).map(Some)
+}
+
+fn finish_install(root: &Path, version: &str, staging: &Path) -> Result<PathBuf, String> {
     if !staging.join("google-chrome").is_file() {
-        let _ = fs::remove_dir_all(&staging);
+        let _ = fs::remove_dir_all(staging);
         return Err("The package didn't hold Chrome.".into());
     }
+    let desktop = DesktopFiles::prepare(staging).inspect_err(|_| {
+        let _ = fs::remove_dir_all(staging);
+    })?;
+    let dest = root.join(version);
     let before = current_version();
     let _ = fs::remove_dir_all(&dest);
-    fs::rename(&staging, &dest).map_err(|e| e.to_string())?;
+    fs::rename(staging, &dest).map_err(|e| e.to_string())?;
     // `current` switches over in one step.
     let link = root.join(".current.new");
     let _ = fs::remove_file(&link);
-    symlink(&package.version, &link).and_then(|_| fs::rename(&link, root.join("current"))).map_err(|e| e.to_string())?;
+    symlink(version, &link).and_then(|_| fs::rename(&link, root.join("current"))).map_err(|e| e.to_string())?;
     // Older versions go, but not the one just replaced: it may still be
     // running, and Chrome reads its files as it goes.
-    for e in fs::read_dir(&root).into_iter().flatten().flatten() {
+    for e in fs::read_dir(root).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        let keep = n == package.version || n == "current" || n.starts_with('.') || before.as_deref() == Some(n.as_str());
+        let keep = n == version || n == "current" || n.starts_with('.') || before.as_deref() == Some(n.as_str());
         if !keep && e.path().is_dir() {
             let _ = fs::remove_dir_all(e.path());
         }
     }
-    set_up(&dest)?;
-    Ok(Some(dest.join("google-chrome")))
+    desktop.publish()?;
+    Ok(dest.join("google-chrome"))
 }
 
 /// Into `to`, checking the sha256; None if cancelled. Across a network
@@ -636,27 +644,58 @@ fn skip(r: &mut impl Read, n: u64) -> Result<(), String> {
 /// Chrome's icons into the hicolor theme and a desktop entry that starts
 /// it through this program (so it can be set up and updated here).
 pub fn set_up(dir: &Path) -> Result<(), String> {
-    let icons = data_home().join("icons/hicolor");
-    for px in [16, 24, 32, 48, 64, 128, 256] {
-        let from = dir.join(format!("product_logo_{px}.png"));
-        if from.is_file() {
-            let to = icons.join(format!("{px}x{px}/apps"));
-            fs::create_dir_all(&to).map_err(|e| e.to_string())?;
-            fs::copy(&from, to.join("google-chrome.png")).map_err(|e| e.to_string())?;
+    DesktopFiles::prepare(dir)?.publish()
+}
+
+struct DesktopFiles {
+    icons: Vec<(u16, Vec<u8>)>,
+    entry: String,
+}
+
+impl DesktopFiles {
+    fn prepare(dir: &Path) -> Result<Self, String> {
+        const MOST_ICON_BYTES: u64 = 4 << 20;
+        let mut icons = Vec::new();
+        for px in [16, 24, 32, 48, 64, 128, 256] {
+            let from = dir.join(format!("product_logo_{px}.png"));
+            let icon = match file::open_regular(&from) {
+                Ok(icon) => icon,
+                Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidInput) => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            let bytes = file::read_bounded(icon, MOST_ICON_BYTES).map_err(|e| e.to_string())?;
+            icons.push((px, bytes));
         }
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Ok(Self { icons, entry: desktop_entry(&exe) })
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let apps = data_home().join("applications");
-    fs::create_dir_all(&apps).map_err(|e| e.to_string())?;
-    let tmp = apps.join(".google-chrome.desktop.new");
-    fs::write(&tmp, desktop_entry(&exe)).and_then(|_| fs::rename(&tmp, apps.join(olo_xdg::open::CHROME_ENTRY))).map_err(|e| e.to_string())?;
-    // The default browser, unless the person chose another.
-    olo_xdg::open::offer_browser(&apps).map(drop).map_err(|e| e.to_string())
+
+    fn publish(self) -> Result<(), String> {
+        let data = data_home();
+        let icons = data.join("icons/hicolor");
+        for (px, bytes) in self.icons {
+            let to = icons.join(format!("{px}x{px}/apps"));
+            publish(&to, "google-chrome.png", &bytes).map_err(|e| e.to_string())?;
+        }
+        let apps = data.join("applications");
+        publish(&apps, olo_xdg::open::CHROME_ENTRY, self.entry.as_bytes()).map_err(|e| e.to_string())?;
+        // The default browser, unless the person chose another.
+        olo_xdg::open::offer_browser(&apps).map(drop).map_err(|e| e.to_string())
+    }
+}
+
+fn publish(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut staging = tempfile::Builder::new().prefix(".olo-chrome-").permissions(fs::Permissions::from_mode(0o666)).tempfile_in(dir)?;
+    staging.write_all(bytes)?;
+    staging.persist(dir.join(name)).map_err(|e| e.error)?;
+    Ok(())
 }
 
 /// Whether the desktop entry is ours (starts Chrome through `exe`).
 pub fn entry_is_current(exe: &Path) -> bool {
-    fs::read_to_string(data_home().join("applications/google-chrome.desktop")).is_ok_and(|t| t == desktop_entry(exe))
+    let path = data_home().join("applications").join(olo_xdg::open::CHROME_ENTRY);
+    olo_xdg::reference::read_text(&path, olo_xdg::desktop_entry::LARGEST).is_some_and(|t| t == desktop_entry(exe))
 }
 
 fn desktop_entry(exe: &Path) -> String {
@@ -693,6 +732,165 @@ Exec={exe} --incognito
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn in_private_data(run: impl FnOnce(&Path)) {
+        const CHILD: &str = "OLO_TEST_CHROME_INSTALL_DATA";
+        if let Some(root) = std::env::var_os(CHILD) {
+            run(Path::new(&root));
+            return;
+        }
+        let dir = crate::test_dir::new("chrome-install-data-");
+        let root = dir.path();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env_clear()
+            .env(CHILD, root)
+            .env("HOME", root.join("home"))
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("TMPDIR", root)
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("Chrome file setup did not return");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn fifo(path: &Path) {
+        let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: The name is NUL-terminated and inside the fixture directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    #[test]
+    fn setup_leaves_the_old_desktop_temporary_file_in_place() {
+        in_private_data(|root| {
+            let apps = root.join("data/applications");
+            fs::create_dir_all(&apps).unwrap();
+            let temporary = apps.join(".google-chrome.desktop.new");
+            fs::write(&temporary, b"keep these bytes").unwrap();
+            set_up(&root.join("package")).unwrap();
+            assert_eq!(fs::read(&temporary).unwrap(), b"keep these bytes");
+            assert!(entry_is_current(&std::env::current_exe().unwrap()));
+            let entry = apps.join(olo_xdg::open::CHROME_ENTRY);
+            assert_eq!(fs::metadata(&entry).unwrap().permissions().mode() & 0o777, fs::metadata(&temporary).unwrap().permissions().mode() & 0o777);
+        });
+    }
+
+    #[test]
+    fn setup_does_not_open_the_old_desktop_temporary_fifo() {
+        use std::os::unix::fs::FileTypeExt;
+
+        in_private_data(|root| {
+            let apps = root.join("data/applications");
+            fs::create_dir_all(&apps).unwrap();
+            let temporary = apps.join(".google-chrome.desktop.new");
+            fifo(&temporary);
+            set_up(&root.join("package")).unwrap();
+            assert!(temporary.symlink_metadata().unwrap().file_type().is_fifo());
+            assert!(entry_is_current(&std::env::current_exe().unwrap()));
+        });
+    }
+
+    #[test]
+    fn the_entry_check_rejects_a_fifo_without_waiting() {
+        in_private_data(|root| {
+            let apps = root.join("data/applications");
+            fs::create_dir_all(&apps).unwrap();
+            fifo(&apps.join(olo_xdg::open::CHROME_ENTRY));
+            assert!(!entry_is_current(&std::env::current_exe().unwrap()));
+        });
+    }
+
+    #[test]
+    fn setup_publishes_the_whole_icon_without_opening_the_old_fifo() {
+        in_private_data(|root| {
+            let png = include_bytes!("../../../crates/richtext/testdata/printer.png");
+            let package = root.join("package");
+            fs::create_dir(&package).unwrap();
+            let from = package.join("product_logo_32.png");
+            fs::write(&from, png).unwrap();
+            let icons = root.join("data/icons/hicolor/32x32/apps");
+            fs::create_dir_all(&icons).unwrap();
+            let icon = icons.join("google-chrome.png");
+            fifo(&icon);
+            set_up(&package).unwrap();
+            assert!(icon.symlink_metadata().unwrap().is_file());
+            assert_eq!(fs::read(&icon).unwrap(), png);
+            assert_eq!(fs::metadata(&icon).unwrap().permissions().mode() & 0o777, fs::metadata(&from).unwrap().permissions().mode() & 0o777);
+        });
+    }
+
+    fn bad_icon_package(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("product_logo_16.png"), include_bytes!("../../../crates/richtext/testdata/printer.png")).unwrap();
+        fs::File::create(dir.join("product_logo_32.png")).unwrap().set_len((4 << 20) + 1).unwrap();
+    }
+
+    fn seed_published_files(data: &Path) -> [(PathBuf, &'static [u8]); 3] {
+        let files = [
+            (data.join("icons/hicolor/16x16/apps/google-chrome.png"), b"previous small icon".as_slice()),
+            (data.join("icons/hicolor/32x32/apps/google-chrome.png"), b"previous larger icon".as_slice()),
+            (data.join("applications").join(olo_xdg::open::CHROME_ENTRY), b"previous desktop entry".as_slice()),
+        ];
+        for (path, bytes) in &files {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        files
+    }
+
+    #[test]
+    fn setup_refuses_an_oversized_icon_before_replacing_any_installed_file() {
+        in_private_data(|root| {
+            let package = root.join("package");
+            bad_icon_package(&package);
+            let published = seed_published_files(&root.join("data"));
+            assert!(set_up(&package).is_err());
+            for (path, bytes) in published {
+                assert!(fs::read(&path).unwrap() == bytes, "{} was replaced", path.display());
+            }
+        });
+    }
+
+    #[test]
+    fn a_package_with_an_oversized_icon_leaves_the_previous_chrome_active() {
+        in_private_data(|root| {
+            let install_root = super::root();
+            let previous = install_root.join("147.0");
+            let existing = install_root.join("148.0");
+            let staging = install_root.join(".148.0.new");
+            let launcher = b"#!/bin/sh\nexit 0\n";
+            fs::create_dir_all(&previous).unwrap();
+            fs::create_dir(&existing).unwrap();
+            fs::write(existing.join("kept"), b"the existing 148.0 directory").unwrap();
+            fs::write(previous.join("google-chrome"), launcher).unwrap();
+            fs::set_permissions(previous.join("google-chrome"), fs::Permissions::from_mode(0o755)).unwrap();
+            symlink("147.0", install_root.join("current")).unwrap();
+            let published = seed_published_files(&root.join("data"));
+            bad_icon_package(&staging);
+            fs::write(staging.join("google-chrome"), b"#!/bin/sh\nexit 1\n").unwrap();
+            fs::set_permissions(staging.join("google-chrome"), fs::Permissions::from_mode(0o755)).unwrap();
+
+            assert!(finish_install(&install_root, "148.0", &staging).is_err());
+            assert_eq!(current_version().as_deref(), Some("147.0"));
+            assert_eq!(fs::read(installed().unwrap()).unwrap(), launcher);
+            assert_eq!(fs::read(existing.join("kept")).unwrap(), b"the existing 148.0 directory");
+            assert!(!staging.exists());
+            for (path, bytes) in published {
+                assert!(fs::read(&path).unwrap() == bytes, "{} was replaced", path.display());
+            }
+        });
+    }
 
     /// Which Chrome Olo starts: with only the computer's installed, none
     /// (the person is asked) until they choose it; chosen, it even with a

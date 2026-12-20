@@ -9811,6 +9811,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "image",
+ "libc",
  "olo-crash",
  "olo-emoji",
  "olo-images",
