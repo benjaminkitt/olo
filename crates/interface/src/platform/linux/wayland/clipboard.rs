@@ -6,7 +6,10 @@ use std::{
 
 use calloop::{LoopHandle, PostAction};
 use filedescriptor::Pipe;
-use wayland_client::{Connection, protocol::wl_data_offer::WlDataOffer};
+use wayland_client::{
+    Connection,
+    protocol::{wl_data_offer::WlDataOffer, wl_data_source::WlDataSource},
+};
 
 use crate::{ClipboardItem, WaylandClientStatePtr, clipboard::ReadError};
 
@@ -20,11 +23,16 @@ pub(crate) struct Clipboard {
     self_mime: String,
 
     // Internal clipboard
-    contents: Option<ClipboardItem>,
+    selection: Option<Selection>,
 
     // External clipboard
     cached_read: Option<ClipboardItem>,
     current_offer: Option<DataOffer<WlDataOffer>>,
+}
+
+struct Selection {
+    source: WlDataSource,
+    item: ClipboardItem,
 }
 
 pub(crate) trait ReceiveData {
@@ -65,11 +73,19 @@ impl<T: ReceiveData> DataOffer<T> {
 
 impl Clipboard {
     pub fn new(connection: Connection, loop_handle: LoopHandle<'static, WaylandClientStatePtr>) -> Self {
-        Self { connection, loop_handle, self_mime: format!("pid/{}", std::process::id()), contents: None, cached_read: None, current_offer: None }
+        Self { connection, loop_handle, self_mime: format!("pid/{}", std::process::id()), selection: None, cached_read: None, current_offer: None }
     }
 
-    pub fn set(&mut self, item: ClipboardItem) {
-        self.contents = Some(item);
+    pub fn set(&mut self, source: WlDataSource, item: ClipboardItem) {
+        self.selection = Some(Selection { source, item });
+    }
+
+    pub fn has_source(&self) -> bool {
+        self.selection.is_some()
+    }
+
+    fn item(&self) -> Option<&ClipboardItem> {
+        self.selection.as_ref().map(|selection| &selection.item)
     }
 
     pub fn set_offer(&mut self, data_offer: Option<DataOffer<WlDataOffer>>) {
@@ -83,29 +99,43 @@ impl Clipboard {
 
     /// Olo: what's on the clipboard if it's ours (as `read` gives it then).
     pub fn own(&self) -> Option<ClipboardItem> {
-        self.current_offer.as_ref().filter(|o| o.has_mime_type(&self.self_mime)).and(self.contents.clone())
+        self.current_offer.as_ref().filter(|o| o.has_mime_type(&self.self_mime)).and_then(|_| self.item().cloned())
     }
 
     /// Olo: whether the clipboard is still ours, holding `item`.
     pub fn holds(&self, item: &ClipboardItem) -> bool {
-        self.current_offer.as_ref().is_some_and(|o| o.has_mime_type(&self.self_mime)) && self.contents.as_ref() == Some(item)
+        self.current_offer.as_ref().is_some_and(|o| o.has_mime_type(&self.self_mime)) && self.contents_are(item)
     }
 
-    /// Olo: ours no longer (taken off).
     /// Olo: whether what we last put on the clipboard is `item` (with no
     /// window, no offer of our own comes back to say it's still there).
     pub fn contents_are(&self, item: &ClipboardItem) -> bool {
-        self.contents.as_ref() == Some(item)
+        self.item() == Some(item)
     }
 
+    /// Takes away this program's current copy and destroys its source.
     pub fn forget(&mut self) {
-        self.contents = None;
+        if let Some(selection) = self.selection.take() {
+            selection.source.destroy();
+        }
         self.cached_read = None;
     }
 
-    pub fn send(&self, mime_type: String, fd: OwnedFd) {
-        // Olo: the form asked for (an image, files), else the text.
-        if let Some(bytes) = self.contents.as_ref().and_then(|contents| contents.bytes_for(&mime_type)) {
+    /// Retires the cancelled source and says whether it was the current copy.
+    pub fn cancelled(&mut self, source: &WlDataSource) -> bool {
+        if self.selection.as_ref().is_some_and(|selection| &selection.source == source) {
+            self.forget();
+            true
+        } else {
+            source.destroy();
+            false
+        }
+    }
+
+    pub fn send(&self, source: &WlDataSource, mime_type: String, fd: OwnedFd) {
+        // After a replacement, a pending Send for the old source closes its pipe.
+        let selection = self.selection.as_ref().filter(|selection| &selection.source == source);
+        if let Some(bytes) = selection.and_then(|selection| selection.item.bytes_for(&mime_type)) {
             self.send_internal(fd, bytes);
         }
     }
@@ -117,7 +147,7 @@ impl Clipboard {
             return Vec::new();
         };
         if offer.has_mime_type(&self.self_mime) {
-            return self.contents.as_ref().map(|c| c.mime_types(&TEXT_MIME_TYPES)).unwrap_or_default();
+            return self.item().map(|c| c.mime_types(&TEXT_MIME_TYPES)).unwrap_or_default();
         }
         offer.mime_types().iter().filter(|t| !t.starts_with("pid/")).cloned().collect()
     }
@@ -129,7 +159,7 @@ impl Clipboard {
     pub fn receive(&self, mime: &str, max_bytes: usize) -> Option<crate::ClipboardReceipt> {
         let offer = self.current_offer.as_ref()?;
         if offer.has_mime_type(&self.self_mime) {
-            return Some(crate::ClipboardReceipt::Ready(self.contents.as_ref()?.bytes_for_at_most(mime, max_bytes)));
+            return Some(crate::ClipboardReceipt::Ready(self.item()?.bytes_for_at_most(mime, max_bytes)));
         }
         if !offer.has_mime_type(mime) {
             return None;
@@ -196,6 +226,85 @@ fn read_within(mut fd: filedescriptor::FileDescriptor, limit: std::time::Duratio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{io::Read as _, os::unix::net::UnixStream, time::Duration};
+    use wayland_client::{Proxy as _, protocol::wl_data_device_manager::WlDataDeviceManager};
+
+    struct Fixture {
+        clipboard: Clipboard,
+        event_loop: calloop::EventLoop<'static, WaylandClientStatePtr>,
+        sources: [WlDataSource; 2],
+        _peer: UnixStream,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let (socket, peer) = UnixStream::pair().unwrap();
+            let connection = Connection::from_socket(socket).unwrap();
+            let queue = connection.new_event_queue::<WaylandClientStatePtr>();
+            let handle = queue.handle();
+            let registry = connection.display().get_registry(&handle, ());
+            let manager: WlDataDeviceManager = registry.bind(1, 3, &handle, ());
+            let sources = [manager.create_data_source(&handle, ()), manager.create_data_source(&handle, ())];
+            let event_loop = calloop::EventLoop::try_new().unwrap();
+            let clipboard = Clipboard::new(connection, event_loop.handle());
+            Self { clipboard, event_loop, sources, _peer: peer }
+        }
+
+        fn ask(&self, source: &WlDataSource) -> UnixStream {
+            let (reader, writer) = UnixStream::pair().unwrap();
+            reader.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            self.clipboard.send(source, "text/plain".into(), writer.into());
+            reader
+        }
+
+        fn dispatch(&mut self) {
+            self.event_loop.dispatch(Duration::from_secs(1), &mut WaylandClientStatePtr::detached()).unwrap();
+        }
+    }
+
+    fn read(mut reader: UnixStream) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn a_late_send_closes_while_the_original_write_and_current_source_keep_their_bytes() {
+        let mut fixture = Fixture::new();
+        let [first, second] = fixture.sources.clone();
+
+        fixture.clipboard.set(first.clone(), ClipboardItem::new_string("first copy".into()));
+        let queued = fixture.ask(&first);
+        fixture.clipboard.set(second.clone(), ClipboardItem::new_string("second copy".into()));
+        let late = fixture.ask(&first);
+        assert!(!fixture.clipboard.cancelled(&first));
+        assert!(fixture.clipboard.has_source());
+        let current = fixture.ask(&second);
+        fixture.dispatch();
+
+        assert_eq!(read(queued), b"first copy");
+        assert_eq!(read(current), b"second copy");
+        assert_eq!(read(late), b"", "the old source served a different copy");
+        assert!(fixture.clipboard.cancelled(&second));
+        assert!(!fixture.clipboard.has_source());
+        assert!(read(fixture.ask(&second)).is_empty());
+    }
+
+    #[test]
+    fn withdrawal_retires_the_source_and_drops_its_payload() {
+        let mut fixture = Fixture::new();
+        let source = fixture.sources[0].clone();
+        let item = ClipboardItem::new_string("copy to withdraw".into());
+        fixture.clipboard.set(source.clone(), item.clone());
+        assert!(fixture.clipboard.contents_are(&item));
+
+        fixture.clipboard.forget();
+
+        assert!(!source.is_alive());
+        assert!(!fixture.clipboard.has_source());
+        assert!(!fixture.clipboard.contents_are(&item));
+        assert!(read(fixture.ask(&source)).is_empty());
+    }
 
     #[test]
     fn an_offer_larger_than_the_ceiling_is_rejected() {

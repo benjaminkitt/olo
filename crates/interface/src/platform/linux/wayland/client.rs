@@ -464,8 +464,6 @@ pub(crate) struct WaylandClientState {
     export_requests: FxHashMap<ObjectId, Vec<Box<dyn FnOnce(Option<String>)>>>,
     event_loop: Option<EventLoop<'static, WaylandClientStatePtr>>,
     common: LinuxCommon,
-    /// Olo: the clipboard's source while what's on it is ours.
-    selection_source: Option<wl_data_source::WlDataSource>,
     /// Olo: quit while holding the clipboard: running on, windowless,
     /// until something else is copied (or ours is taken off).
     lingering: bool,
@@ -1269,7 +1267,6 @@ impl WaylandClient {
             next_token_request: 0,
             export_requests: FxHashMap::default(),
             event_loop: Some(event_loop),
-            selection_source: None,
             lingering: false,
             lost: false,
         }));
@@ -1586,7 +1583,6 @@ impl LinuxClient for WaylandClient {
             // Olo: each form under its own types (text, an image's
             // format, data's MIME type).
             let types = item.mime_types(&TEXT_MIME_TYPES);
-            state.clipboard.set(item);
             let serial = state.serial_tracker.get(SerialKind::KeyPress);
             let data_source = data_device_manager.create_data_source(&state.globals.qh, ());
             for mime_type in types {
@@ -1594,7 +1590,7 @@ impl LinuxClient for WaylandClient {
             }
             data_source.offer(state.clipboard.self_mime());
             data_device.set_selection(Some(&data_source), serial);
-            state.selection_source = Some(data_source);
+            state.clipboard.set(data_source, item);
         }
     }
 
@@ -1608,9 +1604,6 @@ impl LinuxClient for WaylandClient {
             let serial = state.serial_tracker.get(SerialKind::KeyPress);
             data_device.set_selection(None, serial);
             state.clipboard.forget();
-            if let Some(source) = state.selection_source.take() {
-                source.destroy();
-            }
             if state.lingering {
                 state.common.signal.stop();
             }
@@ -1619,7 +1612,7 @@ impl LinuxClient for WaylandClient {
 
     fn linger_for_clipboard(&self) -> bool {
         let mut state = self.0.borrow_mut();
-        state.lingering = state.selection_source.is_some();
+        state.lingering = state.clipboard.has_source();
         state.lingering
     }
 
@@ -3177,17 +3170,13 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WaylandClientStatePtr {
         }
         match event {
             wl_data_source::Event::Send { mime_type, fd } => {
-                state.clipboard.send(mime_type, fd);
+                state.clipboard.send(data_source, mime_type, fd);
             }
             wl_data_source::Event::Cancelled => {
-                data_source.destroy();
                 // Olo: something else was copied; quit and waiting for
                 // that, the app ends.
-                if state.selection_source.as_ref() == Some(data_source) {
-                    state.selection_source = None;
-                    if state.lingering {
-                        state.common.signal.stop();
-                    }
+                if state.clipboard.cancelled(data_source) && state.lingering {
+                    state.common.signal.stop();
                 }
             }
             _ => {}
