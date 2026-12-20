@@ -10,8 +10,11 @@
 use std::{
     collections::HashMap,
     fs,
-    io::{self, Read, Write},
-    os::unix::fs::{PermissionsExt, symlink},
+    io::{self, Read, Seek, Write},
+    os::{
+        fd::AsRawFd as _,
+        unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt, symlink},
+    },
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -25,6 +28,16 @@ const REPO: &str = "https://dl.google.com/linux/chrome/rpm/stable";
 const PACKAGE: &str = "google-chrome-stable";
 /// Where in the package Chrome lives.
 const PREFIX: &str = "./opt/google/chrome/";
+/// The most the repository's index may hold, packed and unpacked.
+const INDEX_LIMIT: u64 = 64 << 20;
+/// The longest name or link target an archive entry may declare.
+const CPIO_PATH_LIMIT: u64 = 4096;
+/// The most the names of a package's files may add up to.
+const NAMES_LIMIT: u64 = 16 << 20;
+/// An unpacked package waits in a private folder with this prefix.
+const UNPACK_PREFIX: &str = ".olo-chrome-unpack-";
+/// The replacement `current` link waits in a private folder with this prefix.
+const SWITCH_PREFIX: &str = ".olo-chrome-current-";
 
 /// How far an install has got.
 #[derive(Clone, Debug, PartialEq)]
@@ -106,19 +119,26 @@ fn read_all(body: ureq::Body, limit: u64) -> Result<Vec<u8>, String> {
 }
 
 /// `data` unpacked by its file name's extension.
-fn decompress(name: &str, data: &[u8]) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let r = if name.ends_with(".gz") {
-        flate2::read::GzDecoder::new(data).read_to_end(&mut out)
+fn decompress(name: &str, data: &[u8], limit: u64) -> Result<Vec<u8>, String> {
+    let damaged = |e: io::Error| format!("The repository's index is damaged: {e}.");
+    let reader: Box<dyn Read + '_> = if name.ends_with(".gz") {
+        Box::new(flate2::read::GzDecoder::new(data))
     } else if name.ends_with(".zst") {
-        zstd::stream::read::Decoder::new(data).and_then(|mut d| d.read_to_end(&mut out))
+        let mut decoder = zstd::stream::read::Decoder::new(data).map_err(damaged)?;
+        decoder.window_log_max(26).map_err(damaged)?;
+        Box::new(decoder)
     } else if name.ends_with(".xz") {
-        liblzma::read::XzDecoder::new(data).read_to_end(&mut out)
+        let stream = liblzma::stream::Stream::new_stream_decoder(INDEX_LIMIT, 0).map_err(io::Error::other).map_err(damaged)?;
+        Box::new(liblzma::read::XzDecoder::new_stream(data, stream))
     } else {
-        out.extend_from_slice(data);
-        Ok(0)
+        Box::new(data)
     };
-    r.map(|_| out).map_err(|e| format!("The repository's index is damaged: {e}."))
+    let mut out = Vec::new();
+    reader.take(limit.saturating_add(1)).read_to_end(&mut out).map_err(damaged)?;
+    if out.len() as u64 > limit {
+        return Err(damaged(io::ErrorKind::FileTooLarge.into()));
+    }
+    Ok(out)
 }
 
 /// Elements and text, in order (what reading a repository's XML needs).
@@ -176,6 +196,15 @@ fn primary_href(repomd: &str) -> Option<String> {
     None
 }
 
+/// A version's numbers, for a version of digits and dots only (`148.0.7778.96`).
+/// A version names its folder, so nothing else is accepted.
+fn version_key(version: &str) -> Option<Vec<u64>> {
+    if version.len() > 128 {
+        return None;
+    }
+    version.split('.').map(|part| if part.bytes().all(|b| b.is_ascii_digit()) { part.parse().ok() } else { None }).collect()
+}
+
 /// The newest `google-chrome-stable` in a primary index.
 fn newest(primary: &str) -> Option<Package> {
     let mut best: Option<(Vec<u64>, Package)> = None;
@@ -203,11 +232,13 @@ fn newest(primary: &str) -> Option<Package> {
                 _ => {}
             },
             X::End(n) if n == "package" => {
-                if name == PACKAGE && !href.is_empty() && sha256.len() == 64 {
-                    let key: Vec<u64> = version.split('.').map(|p| p.parse().unwrap_or(0)).collect();
-                    if best.as_ref().is_none_or(|(k, _)| key > *k) {
-                        best = Some((key, Package { version: version.clone(), href: href.clone(), sha256: sha256.clone(), size }));
-                    }
+                if name == PACKAGE
+                    && !href.is_empty()
+                    && sha256.len() == 64
+                    && let Some(key) = version_key(&version)
+                    && best.as_ref().is_none_or(|(k, _)| key > *k)
+                {
+                    best = Some((key, Package { version: version.clone(), href: href.clone(), sha256: sha256.clone(), size }));
                 }
             }
             X::End(_) => field.clear(),
@@ -222,8 +253,8 @@ pub fn latest() -> Result<Package, String> {
     let base = format!("{REPO}/{}", arch()?);
     let repomd = read_all(get(&agent, &format!("{base}/repodata/repomd.xml"))?, 1 << 20)?;
     let href = primary_href(&String::from_utf8_lossy(&repomd)).ok_or("The repository has no package index.")?;
-    let packed = read_all(get(&agent, &format!("{base}/{href}"))?, 64 << 20)?;
-    let primary = decompress(&href, &packed)?;
+    let packed = read_all(get(&agent, &format!("{base}/{href}"))?, INDEX_LIMIT)?;
+    let primary = decompress(&href, &packed, INDEX_LIMIT)?;
     newest(&String::from_utf8_lossy(&primary)).ok_or_else(|| format!("The repository has no {PACKAGE}."))
 }
 
@@ -238,7 +269,15 @@ pub fn install(cancel: &AtomicBool, tell: &dyn Fn(Progress)) {
 }
 
 fn run(cancel: &AtomicBool, tell: &dyn Fn(Progress)) -> Result<Option<PathBuf>, String> {
+    run_with(cancel, tell, latest)
+}
+
+fn run_with(cancel: &AtomicBool, tell: &dyn Fn(Progress), latest: impl FnOnce() -> Result<Package, String>) -> Result<Option<PathBuf>, String> {
     tell(Progress::Looking);
+    let _lock = lock_install(&root()).map_err(|e| match e.kind() {
+        io::ErrorKind::WouldBlock => "Chrome is already being installed or updated. Try again when that has finished.".into(),
+        _ => e.to_string(),
+    })?;
     let package = latest()?;
     put_in(package, cancel, tell)
 }
@@ -254,89 +293,142 @@ const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// Whether it's time to look for a newer Chrome (not looked for a day).
 pub fn update_due() -> bool {
     let stamp = root().join(".checked");
-    fs::metadata(&stamp).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_none_or(|age| age >= CHECK_EVERY)
+    stamp.symlink_metadata().ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_none_or(|age| age >= CHECK_EVERY)
+}
+
+/// Foreground installs and the quiet updater hold this descriptor throughout
+/// an update. The lock file stays in place so both paths lock the same inode.
+/// Scratch folders found once the lock is held belong to an installer that
+/// was killed, so they are removed.
+fn lock_install(root: &Path) -> io::Result<fs::File> {
+    fs::create_dir_all(root)?;
+    let path = root.join(".install.lock");
+    let file = match fs::File::options().write(true).create_new(true).mode(0o600).open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let pinned = fs::File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(&path)?;
+            if !pinned.metadata()?.is_file() {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            fs::File::options().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(format!("/proc/self/fd/{}", pinned.as_raw_fd()))?
+        }
+        Err(e) => return Err(e),
+    };
+    file.try_lock()?;
+    let current = path.symlink_metadata()?;
+    let held = file.metadata()?;
+    if !current.is_file() || (current.dev(), current.ino()) != (held.dev(), held.ino()) {
+        return Err(io::ErrorKind::WouldBlock.into());
+    }
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if (name.starts_with(UNPACK_PREFIX) || name.starts_with(SWITCH_PREFIX)) && entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    Ok(file)
 }
 
 /// Look for a newer Chrome and put it in beside the one in use (which
 /// keeps running; the next start is the new one). Quiet: what happened
 /// goes to the log. One at a time.
 pub fn update_quietly() {
-    let root = root();
-    let _ = fs::write(root.join(".checked"), b"");
-    let lock = root.join(".updating");
-    // A lock left by an update that died an hour ago doesn't count.
-    if fs::metadata(&lock).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(3600)) {
-        let _ = fs::remove_file(&lock);
-    }
-    if fs::OpenOptions::new().write(true).create_new(true).open(&lock).is_err() {
-        return;
-    }
-    olo_net::http::wait_for_network();
-    let outcome = latest().and_then(|package| {
+    update_with(|| {
+        olo_net::http::wait_for_network();
+        let package = latest()?;
         if current_version().as_deref() == Some(package.version.as_str()) {
             return Ok(None);
         }
         eprintln!("olo-chrome: updating Chrome to {}", package.version);
         put_in(package, &AtomicBool::new(false), &|_| {})
     });
-    match outcome {
+}
+
+fn update_with(update: impl FnOnce() -> Result<Option<PathBuf>, String>) {
+    let root = root();
+    let Ok(_lock) = lock_install(&root) else { return };
+    let _ = publish(&root, ".checked", b"");
+    match update() {
         Ok(Some(p)) => eprintln!("olo-chrome: Chrome updated: {}", p.display()),
         Ok(None) => {}
         Err(e) => eprintln!("olo-chrome: couldn't update Chrome: {e}"),
     }
-    let _ = fs::remove_file(&lock);
 }
 
 /// Download, check and unpack `package`, and make it the current one.
 fn put_in(package: Package, cancel: &AtomicBool, tell: &dyn Fn(Progress)) -> Result<Option<PathBuf>, String> {
-    let root = root();
-    fs::create_dir_all(&root).map_err(|e| format!("Couldn't make {}: {e}.", root.display()))?;
-    let rpm = root.join(format!(".{PACKAGE}-{}.rpm.part", package.version));
-    let Some(()) = download(&package, &rpm, cancel, tell)? else {
-        let _ = fs::remove_file(&rpm);
+    put_in_with(package, cancel, tell, download)
+}
+
+fn put_in_with(
+    package: Package,
+    cancel: &AtomicBool,
+    tell: &dyn Fn(Progress),
+    download: impl FnOnce(&Package, &mut fs::File, &AtomicBool, &dyn Fn(Progress)) -> Result<Option<()>, String>,
+) -> Result<Option<PathBuf>, String> {
+    version_key(&package.version).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData).to_string())?;
+    if cancel.load(Ordering::Relaxed) {
         return Ok(None);
-    };
-    tell(Progress::Unpacking { version: package.version.clone() });
-    let staging = root.join(format!(".{}.new", package.version));
-    let _ = fs::remove_dir_all(&staging);
-    let unpacked = fs::File::open(&rpm).map_err(|e| e.to_string()).and_then(|f| unpack_rpm(io::BufReader::new(f), &staging, cancel));
-    let _ = fs::remove_file(&rpm);
-    match unpacked {
-        Ok(true) => {}
-        Ok(false) => {
-            let _ = fs::remove_dir_all(&staging);
+    }
+    let root = root();
+    // Another installer put this version in while this one waited. Its
+    // files are left alone, since Chrome may be running from them, and
+    // its icons and desktop entry are written again in case that failed.
+    if current_version().as_deref() == Some(package.version.as_str())
+        && let Some(path) = installed()
+    {
+        set_up(&root.join(&package.version))?;
+        if cancel.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        Err(e) => {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(e);
-        }
+        return Ok(Some(path));
+    }
+    fs::create_dir_all(&root).map_err(|e| format!("Couldn't make {}: {e}.", root.display()))?;
+    let mut rpm = tempfile::tempfile_in(&root).map_err(|e| e.to_string())?;
+    if download(&package, &mut rpm, cancel, tell)?.is_none() {
+        return Ok(None);
+    }
+    tell(Progress::Unpacking { version: package.version.clone() });
+    rpm.rewind().map_err(|e| e.to_string())?;
+    let scratch = tempfile::Builder::new().prefix(UNPACK_PREFIX).permissions(fs::Permissions::from_mode(0o700)).tempdir_in(&root).map_err(|e| e.to_string())?;
+    let staging = scratch.path().join("payload");
+    if !unpack_rpm(io::BufReader::new(rpm), &staging, cancel)? {
+        return Ok(None);
     }
     finish_install(&root, &package.version, &staging).map(Some)
 }
 
 fn finish_install(root: &Path, version: &str, staging: &Path) -> Result<PathBuf, String> {
-    if !staging.join("google-chrome").is_file() {
+    version_key(version).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData).to_string())?;
+    // A link could stop resolving once the folder moves to its version's name.
+    let launcher = staging.join("google-chrome");
+    if !launcher.symlink_metadata().is_ok_and(|m| m.is_file()) || olo_xdg::chrome::runnable(launcher).is_none() {
         let _ = fs::remove_dir_all(staging);
         return Err("The package didn't hold Chrome.".into());
     }
     let desktop = DesktopFiles::prepare(staging).inspect_err(|_| {
         let _ = fs::remove_dir_all(staging);
     })?;
+    let switch = tempfile::Builder::new().prefix(SWITCH_PREFIX).permissions(fs::Permissions::from_mode(0o700)).tempdir_in(root).map_err(|e| e.to_string())?;
+    let link = switch.path().join("current");
+    symlink(version, &link).map_err(|e| e.to_string())?;
     let dest = root.join(version);
-    let before = current_version();
+    let before = fs::read_link(root.join("current")).ok();
     let _ = fs::remove_dir_all(&dest);
     fs::rename(staging, &dest).map_err(|e| e.to_string())?;
     // `current` switches over in one step.
-    let link = root.join(".current.new");
-    let _ = fs::remove_file(&link);
-    symlink(version, &link).and_then(|_| fs::rename(&link, root.join("current"))).map_err(|e| e.to_string())?;
+    fs::rename(&link, root.join("current")).map_err(|e| e.to_string())?;
     // Older versions go, but not the one just replaced: it may still be
     // running, and Chrome reads its files as it goes.
     for e in fs::read_dir(root).into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        let keep = n == version || n == "current" || n.starts_with('.') || before.as_deref() == Some(n.as_str());
-        if !keep && e.path().is_dir() {
+        let name = e.file_name();
+        if let Some(n) = name.to_str()
+            && n != version
+            && before.as_deref() != Some(Path::new(n))
+            && version_key(n).is_some()
+            && e.file_type().is_ok_and(|ty| ty.is_dir())
+        {
             let _ = fs::remove_dir_all(e.path());
         }
     }
@@ -347,12 +439,11 @@ fn finish_install(root: &Path, version: &str, staging: &Path) -> Result<PathBuf,
 /// Into `to`, checking the sha256; None if cancelled. Across a network
 /// change (a cable pulled, Wi-Fi left) it goes on where it broke off, on
 /// the new one (`olo_net::http::Download`; Cancel ends a wait for one).
-fn download(package: &Package, to: &Path, cancel: &AtomicBool, tell: &dyn Fn(Progress)) -> Result<Option<()>, String> {
+fn download(package: &Package, file: &mut fs::File, cancel: &AtomicBool, tell: &dyn Fn(Progress)) -> Result<Option<()>, String> {
     let agent = agent();
     let url = format!("{REPO}/{}/{}", arch()?, package.href);
     let mut body = olo_net::http::Download::start(&agent, &url, None, Some(cancel)).map_err(|e| format!("Couldn't download Chrome: {e}."))?;
     let total = body.total().unwrap_or(package.size);
-    let mut file = fs::File::create(to).map_err(|e| e.to_string())?;
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     let (mut got, mut told) = (0u64, Instant::now() - Duration::from_secs(1));
@@ -441,8 +532,11 @@ impl Header {
     /// The package's files, in the header's order: names from the
     /// folders' and the files' own (DIRNAMES, DIRINDEXES, BASENAMES),
     /// sizes (LONGFILESIZES, else FILESIZES), modes, and inodes (and
-    /// link counts, where given) for hard links.
-    fn files(&self) -> Vec<PackageFile> {
+    /// link counts, where given) for hard links. A name longer than an
+    /// archive entry's may be, or names that add up past [`NAMES_LIMIT`],
+    /// are refused before any of them is built: many files can share one
+    /// long folder name.
+    fn files(&self) -> Result<Vec<PackageFile>, String> {
         const FILESIZES: u32 = 1028;
         const FILEMODES: u32 = 1030;
         const FILEINODES: u32 = 1096;
@@ -461,15 +555,25 @@ impl Header {
             (None, Some(inode)) if modes.get(i).is_some_and(|m| m & 0o170000 == 0o100000) => inodes.iter().zip(&modes).filter(|(other, m)| *other == inode && *m & 0o170000 == 0o100000).count() as u64,
             _ => 1,
         };
+        let mut left = NAMES_LIMIT;
         bases
             .iter()
             .enumerate()
-            .map(|(i, base)| PackageFile {
-                name: format!(".{}{base}", at.get(i).and_then(|d| dirs.get(*d as usize)).map_or("/", String::as_str)),
-                mode: modes.get(i).copied().unwrap_or(0) as u32,
-                size: sizes.get(i).copied().unwrap_or(0),
-                inode: inodes.get(i).copied().unwrap_or(0),
-                links: sharing(i),
+            .map(|(i, base)| {
+                let dir = at.get(i).and_then(|d| dirs.get(*d as usize)).map_or("/", String::as_str);
+                // The leading dot, the folder, the name and its terminator.
+                let len = dir.len() as u64 + base.len() as u64 + 2;
+                if len > CPIO_PATH_LIMIT.min(left) {
+                    return Err("The package's header is damaged.".to_owned());
+                }
+                left -= len;
+                Ok(PackageFile {
+                    name: format!(".{dir}{base}"),
+                    mode: modes.get(i).copied().unwrap_or(0) as u32,
+                    size: sizes.get(i).copied().unwrap_or(0),
+                    inode: inodes.get(i).copied().unwrap_or(0),
+                    links: sharing(i),
+                })
             })
             .collect()
     }
@@ -518,13 +622,14 @@ fn unpack_rpm(mut r: impl Read, dest: &Path, cancel: &AtomicBool) -> Result<bool
     }
     read_header(&mut r, true)?; // the signature
     let header = read_header(&mut r, false)?;
+    let files = header.files()?;
     let payload: Box<dyn Read> = match header.strings.get(&PAYLOAD_COMPRESSOR).map(String::as_str).unwrap_or("gzip") {
         "xz" | "lzma" => Box::new(liblzma::read::XzDecoder::new(r)),
         "zstd" => Box::new(zstd::stream::read::Decoder::new(r).map_err(|e| e.to_string())?),
         "gzip" => Box::new(flate2::read::GzDecoder::new(r)),
         other => return Err(format!("The package is compressed with {other}, which Olo can't unpack.")),
     };
-    unpack_cpio(payload, dest, cancel, &header.files())
+    unpack_cpio(payload, dest, cancel, &files)
 }
 
 /// The files under [`PREFIX`] in a cpio archive, into `dest`: "newc"
@@ -555,7 +660,11 @@ fn unpack_cpio(mut r: impl Read, dest: &Path, cancel: &AtomicBool, files: &[Pack
                 let mut head = [0u8; 104];
                 r.read_exact(&mut head).map_err(damaged)?;
                 let field = |i: usize| u64::from_str_radix(std::str::from_utf8(&head[i * 8..8 + i * 8]).unwrap_or("0"), 16).unwrap_or(0);
-                let (ino, mode, nlink, size, namesize) = (field(0), field(1) as u32, field(4), field(6), field(11) as usize);
+                let (ino, mode, nlink, size, namesize) = (field(0), field(1) as u32, field(4), field(6), field(11));
+                if !(1..=CPIO_PATH_LIMIT).contains(&namesize) {
+                    return Err(damaged(io::ErrorKind::InvalidData.into()));
+                }
+                let namesize = namesize as usize;
                 let mut name = vec![0u8; namesize];
                 r.read_exact(&mut name).map_err(damaged)?;
                 at += 110 + namesize as u64;
@@ -588,6 +697,9 @@ fn unpack_cpio(mut r: impl Read, dest: &Path, cancel: &AtomicBool, files: &[Pack
         at += pad4(at);
         if name == "TRAILER!!!" {
             return Ok(true);
+        }
+        if mode & 0o170000 == 0o120000 && size > CPIO_PATH_LIMIT {
+            return Err(damaged(io::ErrorKind::InvalidData.into()));
         }
         let rel = name.strip_prefix(PREFIX).filter(|r| !r.is_empty() && !r.split('/').any(|c| c == ".." || c.is_empty()));
         let path = rel.map(|r| dest.join(r));
@@ -698,8 +810,40 @@ pub fn entry_is_current(exe: &Path) -> bool {
     olo_xdg::reference::read_text(&path, olo_xdg::desktop_entry::LARGEST).is_some_and(|t| t == desktop_entry(exe))
 }
 
+/// `exe` as the first word of an `Exec` line, with a percent sign doubled.
+/// A path with white space or a character the Desktop Entry specification
+/// reserves is quoted, and escaped as a string value and then as a quoted
+/// argument. Any other path is written as it is, which every reader of the
+/// entry takes as one word.
+fn exec_word(exe: &Path) -> String {
+    const RESERVED: &str = "\"'\\><~|&;$*?#()`";
+    let path = exe.to_string_lossy();
+    if !path.contains(|ch: char| ch.is_whitespace() || ch.is_control() || RESERVED.contains(ch)) {
+        return path.replace('%', "%%");
+    }
+    let mut word = String::with_capacity(path.len() + 2);
+    word.push('"');
+    // The desktop-entry value is unescaped before the quoted word is split.
+    for ch in path.chars() {
+        match ch {
+            '\\' => word.push_str(r"\\\\"),
+            '"' | '$' | '`' => {
+                word.push_str(r"\\");
+                word.push(ch);
+            }
+            '%' => word.push_str("%%"),
+            '\n' => word.push_str(r"\n"),
+            '\r' => word.push_str(r"\r"),
+            '\t' => word.push_str(r"\t"),
+            _ => word.push(ch),
+        }
+    }
+    word.push('"');
+    word
+}
+
 fn desktop_entry(exe: &Path) -> String {
-    let exe = exe.display();
+    let exe = exec_word(exe);
     format!(
         "[Desktop Entry]
 Version=1.0
@@ -939,6 +1083,264 @@ mod tests {
         assert_eq!((p.version.as_str(), p.href.as_str(), p.size), ("10.0.0.1", "x/new.rpm", 20));
     }
 
+    #[test]
+    fn the_repository_requires_a_dotted_numeric_version() {
+        let record = |version: &str| format!("<package><name>google-chrome-stable</name>{version}<location href=\"stable.rpm\"/><checksum type=\"sha256\">{}</checksum></package>", "a".repeat(64));
+        let records = ["", "<version/>", "<version ver=\"\"/>", "<version ver=\".\"/>", "<version ver=\"..\"/>", "<version ver=\"99..0\"/>", "<version ver=\"99/b\"/>"];
+        assert!(records.into_iter().all(|version| newest(&format!("<metadata>{}</metadata>", record(version))).is_none()));
+        let valid = record("<version ver=\"10.0.0.1\"/>");
+        let invalid = record("<version ver=\"9999..0\"/>");
+        assert_eq!(newest(&format!("<metadata>{invalid}{valid}</metadata>")).unwrap().version, "10.0.0.1");
+    }
+
+    #[test]
+    fn repository_index_reads_stop_at_the_decoded_limit() {
+        let index = b"<metadata/>";
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gzip.write_all(index).unwrap();
+        let mut xz = liblzma::write::XzEncoder::new(Vec::new(), 1);
+        xz.write_all(index).unwrap();
+        let cases = [
+            ("index.xml", index.to_vec()),
+            ("index.xml.gz", gzip.finish().unwrap()),
+            ("index.xml.zst", zstd::stream::encode_all(index.as_slice(), 1).unwrap()),
+            ("index.xml.xz", xz.finish().unwrap()),
+        ];
+        let mut accepted = Vec::new();
+        for (kind, bytes) in cases {
+            assert_eq!(decompress(kind, &bytes, index.len() as u64).unwrap(), index);
+            if decompress(kind, &bytes, index.len() as u64 - 1).is_ok() {
+                accepted.push(kind);
+            }
+        }
+        assert!(accepted.is_empty(), "accepted above the decoded limit: {accepted:?}");
+    }
+
+    #[test]
+    fn a_foreground_install_stays_out_while_the_quiet_update_holds_the_lock() {
+        in_private_data(|_| {
+            fs::create_dir_all(root()).unwrap();
+            let cancel = AtomicBool::new(false);
+            let attempted = std::cell::Cell::new(0);
+            let latest = || {
+                attempted.set(attempted.get() + 1);
+                Err("end the fixture here".into())
+            };
+            update_with(|| {
+                let busy = run_with(&cancel, &|_| {}, latest).unwrap_err();
+                assert_eq!(busy, "Chrome is already being installed or updated. Try again when that has finished.");
+                assert_eq!(attempted.get(), 0);
+                Ok(None)
+            });
+            assert!(run_with(&cancel, &|_| {}, latest).is_err());
+            assert_eq!(attempted.get(), 1);
+        });
+    }
+
+    #[test]
+    fn the_install_lock_refuses_special_files() {
+        in_private_data(|_| {
+            let dir = root();
+            fs::create_dir_all(&dir).unwrap();
+            let lock = dir.join(".install.lock");
+            fifo(&lock);
+            assert_eq!(lock_install(&dir).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+            fs::remove_file(&lock).unwrap();
+            let target = dir.join("other");
+            fs::write(&target, b"keep these bytes").unwrap();
+            symlink(&target, &lock).unwrap();
+            assert_eq!(lock_install(&dir).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+            assert_eq!(fs::read(&target).unwrap(), b"keep these bytes");
+        });
+    }
+
+    #[test]
+    fn the_next_installer_removes_what_a_killed_one_left() {
+        in_private_data(|_| {
+            let root = root();
+            let left = [root.join(".olo-chrome-unpack-killed/payload/locales"), root.join(".olo-chrome-current-killed")];
+            let kept = [root.join(".148.0.new"), root.join("147.0")];
+            for dir in left.iter().chain(&kept) {
+                fs::create_dir_all(dir).unwrap();
+            }
+            update_with(|| {
+                assert!(left.iter().all(|dir| !dir.exists()));
+                Ok(None)
+            });
+            assert!(kept.iter().all(|dir| dir.is_dir()));
+        });
+    }
+
+    #[test]
+    fn an_update_replaces_a_fifo_check_stamp_without_opening_it() {
+        in_private_data(|_| {
+            let root = root();
+            fs::create_dir_all(&root).unwrap();
+            let stamp = root.join(".checked");
+            fifo(&stamp);
+            update_with(|| Ok(None));
+            assert!(stamp.symlink_metadata().unwrap().is_file());
+        });
+    }
+
+    #[test]
+    fn an_interrupted_download_leaves_no_rpm_partial() {
+        in_private_data(|_| {
+            let package = Package { version: "148.0".into(), href: String::new(), sha256: String::new(), size: 0 };
+            let cancel = AtomicBool::new(false);
+            let options = [Err("fixture download stopped".into()), Ok(None)];
+            for outcome in options {
+                let result = put_in_with(package.clone(), &cancel, &|_| {}, |_, to, _, _| {
+                    to.write_all(b"part of a download").unwrap();
+                    outcome.clone()
+                });
+                assert_eq!(result, outcome.map(|_| None));
+                assert_eq!(fs::read_dir(root()).unwrap().count(), 0);
+            }
+        });
+    }
+
+    /// 147.0 stays current when 148.0 is staged with the launcher `stage` makes.
+    fn refuses_the_launcher(stage: impl FnOnce(&Path)) {
+        let root = root();
+        let staging = root.join("staged");
+        fs::create_dir_all(&staging).unwrap();
+        stage(&staging);
+        symlink("147.0", root.join("current")).unwrap();
+        assert!(finish_install(&root, "148.0", &staging).is_err());
+        assert_eq!(current_version().as_deref(), Some("147.0"));
+        assert!(!root.join("148.0").exists());
+    }
+
+    fn script(path: &Path, mode: u32) {
+        fs::write(path, b"#!/bin/sh\n").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn an_unrunnable_launcher_leaves_the_previous_version_active() {
+        in_private_data(|_| refuses_the_launcher(|staging| script(&staging.join("google-chrome"), 0o644)));
+    }
+
+    #[test]
+    fn a_launcher_its_owner_cannot_run_leaves_the_previous_version_active() {
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root runs a file with any execute bit
+        }
+        in_private_data(|_| refuses_the_launcher(|staging| script(&staging.join("google-chrome"), 0o655)));
+    }
+
+    #[test]
+    fn a_linked_launcher_leaves_the_previous_version_active() {
+        in_private_data(|_| {
+            refuses_the_launcher(|staging| {
+                script(&staging.join("chrome-wrapper"), 0o755);
+                symlink("../staged/chrome-wrapper", staging.join("google-chrome")).unwrap();
+            });
+        });
+    }
+
+    #[test]
+    fn an_invalid_version_leaves_the_install_root_intact() {
+        in_private_data(|_| {
+            let dir = root();
+            let previous = dir.join("147.0");
+            let staging = dir.join(".stage");
+            fs::create_dir_all(&previous).unwrap();
+            fs::create_dir(&staging).unwrap();
+            fs::write(staging.join("google-chrome"), b"#!/bin/sh\n").unwrap();
+            fs::set_permissions(staging.join("google-chrome"), fs::Permissions::from_mode(0o755)).unwrap();
+            symlink("147.0", dir.join("current")).unwrap();
+            let cancel = AtomicBool::new(false);
+            let intact = || fs::read_link(dir.join("current")).is_ok_and(|to| to == Path::new("147.0")) && previous.is_dir() && staging.is_dir();
+            for version in ["", ".", "..", ".148", "148/0", "148\\0", "148.\0", "148.\n"] {
+                assert!(finish_install(&dir, version, &staging).is_err());
+                assert!(intact(), "activating {version:?} changed the install folder");
+                let package = Package { version: version.into(), href: String::new(), sha256: String::new(), size: 0 };
+                assert!(put_in_with(package, &cancel, &|_| {}, |_, _, _, _| panic!("started a download")).is_err());
+                assert!(intact(), "installing {version:?} changed the install folder");
+            }
+        });
+    }
+
+    /// Asks for 148.0 while it is installed, current and runnable.
+    fn put_in_the_current_version(cancel: bool) -> Result<Option<PathBuf>, String> {
+        let root = root();
+        if !root.join("current").exists() {
+            fs::create_dir_all(root.join("148.0")).unwrap();
+            script(&root.join("148.0/google-chrome"), 0o755);
+            symlink("148.0", root.join("current")).unwrap();
+        }
+        let package = Package { version: "148.0".into(), href: String::new(), sha256: String::new(), size: 0 };
+        put_in_with(package, &AtomicBool::new(cancel), &|_| {}, |_, _, _, _| panic!("started a download"))
+    }
+
+    #[test]
+    fn the_current_runnable_version_is_not_downloaded_again() {
+        in_private_data(|_| assert_eq!(put_in_the_current_version(false), Ok(Some(root().join("current/google-chrome")))));
+    }
+
+    #[test]
+    fn a_cancelled_install_does_not_answer_with_the_current_version() {
+        in_private_data(|_| assert_eq!(put_in_the_current_version(true), Ok(None)));
+    }
+
+    #[test]
+    fn a_retry_of_the_current_version_finishes_its_desktop_files() {
+        in_private_data(|_| {
+            let apps = data_home().join("applications");
+            fs::create_dir_all(data_home()).unwrap();
+            fs::write(&apps, b"in the way").unwrap();
+            assert!(put_in_the_current_version(false).is_err());
+            fs::remove_file(&apps).unwrap();
+            assert_eq!(put_in_the_current_version(false), Ok(Some(root().join("current/google-chrome"))));
+            assert!(entry_is_current(&std::env::current_exe().unwrap()));
+        });
+    }
+
+    #[test]
+    fn activation_leaves_the_legacy_symlink_temporary_name_alone() {
+        in_private_data(|_| {
+            let root = root();
+            let staging = root.join(".stage");
+            fs::create_dir_all(&staging).unwrap();
+            fs::write(staging.join("google-chrome"), b"#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(staging.join("google-chrome"), fs::Permissions::from_mode(0o755)).unwrap();
+            let old_temporary = root.join(".current.new");
+            fs::write(&old_temporary, b"keep these bytes").unwrap();
+            assert_eq!(finish_install(&root, "148.0", &staging).unwrap(), root.join("148.0/google-chrome"));
+            assert_eq!(fs::read_link(root.join("current")).unwrap(), Path::new("148.0"));
+            assert_eq!(fs::read(&old_temporary).unwrap(), b"keep these bytes");
+        });
+    }
+
+    #[test]
+    fn the_desktop_entry_keeps_the_executable_path_in_one_word() {
+        let dir = crate::test_dir::new("chrome-exec-");
+        let exe = Path::new("/opt/Olo Tools 100%/olo-chrome");
+        let file = dir.path().join(olo_xdg::open::CHROME_ENTRY);
+        fs::write(&file, desktop_entry(exe)).unwrap();
+        let entry = olo_xdg::desktop_entry::parse_file(&file).unwrap();
+        let url = "https://example.invalid/notes";
+        let words = olo_xdg::open::command_line(&entry, &olo_xdg::open::Target::Url(url.into())).unwrap();
+        assert_eq!(words, [exe.as_os_str(), url.as_ref()]);
+        assert_eq!(entry.actions.len(), 2);
+        for (action, flag) in entry.actions.iter().zip(["--new-window", "--incognito"]) {
+            let cmd = olo_xdg::desktop_entry::DesktopEntry { exec: action.exec.clone(), ..entry.clone() };
+            assert_eq!(olo_xdg::open::launch_line(&cmd).unwrap(), [exe.as_os_str(), flag.as_ref()]);
+        }
+    }
+
+    #[test]
+    fn the_desktop_entry_escapes_the_value_and_the_quoted_word() {
+        assert_eq!(exec_word(Path::new("/opt/olo-1.2_x+y/bin/olo-chrome")), "/opt/olo-1.2_x+y/bin/olo-chrome");
+        assert_eq!(exec_word(Path::new("/opt/100%/olo-chrome")), "/opt/100%%/olo-chrome");
+        assert_eq!(exec_word(Path::new("/opt/Olo Tools/olo-chrome")), r#""/opt/Olo Tools/olo-chrome""#);
+        let path = Path::new("/opt/a\\b\"$\n\t\r/olo-chrome");
+        assert_eq!(exec_word(path), r#""/opt/a\\\\b\\"\\$\n\t\r/olo-chrome""#);
+    }
+
     /// A newc archive entry.
     fn entry(out: &mut Vec<u8>, name: &str, mode: u32, data: &[u8]) {
         let fields = [1, mode, 0, 0, 1, 0, data.len() as u32, 0, 0, 0, 0, name.len() as u32 + 1, 0];
@@ -955,6 +1357,77 @@ mod tests {
         while !out.len().is_multiple_of(4) {
             out.push(0);
         }
+    }
+
+    #[test]
+    fn an_overlong_cpio_name_is_refused_at_the_header() {
+        let scratch = crate::test_dir::new("chrome-cpio-name-");
+        let mut bytes = Vec::new();
+        entry(&mut bytes, &"n".repeat(4096), 0o100644, b"");
+        entry(&mut bytes, "TRAILER!!!", 0, b"");
+        let mut input = io::Cursor::new(bytes);
+        let result = unpack_cpio(&mut input, scratch.path(), &AtomicBool::new(false), &[]);
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(input.position(), 110);
+    }
+
+    #[test]
+    fn an_overlong_cpio_symlink_is_refused_before_its_payload() {
+        let scratch = crate::test_dir::new("chrome-cpio-link-");
+        let name = "./opt/google/chrome/link";
+        let target = vec![b'a'; 4097];
+        let mut bytes = Vec::new();
+        entry(&mut bytes, name, 0o120777, &target);
+        let mut input = io::Cursor::new(bytes);
+        assert!(unpack_cpio(&mut input, scratch.path(), &AtomicBool::new(false), &[]).is_err());
+        assert_eq!(input.position(), (110 + name.len() + 1).next_multiple_of(4) as u64);
+
+        let file = PackageFile { name: name.into(), mode: 0o120777, size: target.len() as u64, inode: 1, links: 1 };
+        let mut bytes = b"07070X00000000\0\0".to_vec();
+        bytes.extend(target);
+        let mut input = io::Cursor::new(bytes);
+        assert!(unpack_cpio(&mut input, scratch.path(), &AtomicBool::new(false), &[file]).is_err());
+        assert_eq!(input.position(), 16);
+    }
+
+    /// An rpm whose header lists `names` files in the folder `dir`, with an
+    /// empty archive.
+    fn package_listing(dir: &str, names: usize) -> Vec<u8> {
+        let (mut index, mut data) = (Vec::new(), Vec::<u8>::new());
+        let mut add = |tag: u32, kind: u32, count: usize, bytes: &[u8]| {
+            for word in [tag, kind, data.len() as u32, count as u32] {
+                index.extend(word.to_be_bytes());
+            }
+            data.extend(bytes);
+        };
+        add(1118, 8, 1, format!("{dir}\0").as_bytes());
+        add(1117, 8, names, "f\0".repeat(names).as_bytes());
+        add(1116, 4, names, &vec![0; names * 4]);
+        let mut rpm = vec![0u8; 96];
+        rpm[..4].copy_from_slice(&[0xed, 0xab, 0xee, 0xdb]);
+        rpm.extend([0x8e, 0xad, 0xe8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        rpm.extend([0x8e, 0xad, 0xe8, 1, 0, 0, 0, 0]);
+        rpm.extend(3u32.to_be_bytes());
+        rpm.extend((data.len() as u32).to_be_bytes());
+        rpm.extend(index);
+        rpm.extend(data);
+        let mut archive = Vec::new();
+        entry(&mut archive, "TRAILER!!!", 0, b"");
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gzip.write_all(&archive).unwrap();
+        rpm.extend(gzip.finish().unwrap());
+        rpm
+    }
+
+    #[test]
+    fn a_header_whose_file_names_are_too_long_is_refused() {
+        let scratch = crate::test_dir::new("chrome-rpm-names-");
+        let unpack = |dir: String, names| unpack_rpm(package_listing(&dir, names).as_slice(), &scratch.path().join("payload"), &AtomicBool::new(false));
+        assert_eq!(unpack("/opt/google/chrome/".into(), 3), Ok(true));
+        // One name past the limit, and many names that add up past it.
+        let cases = [(4998, 1), (3998, 5000)];
+        let accepted: Vec<_> = cases.into_iter().filter(|(folder, names)| unpack(format!("/{}/", "d".repeat(*folder)), *names).is_ok()).collect();
+        assert!(accepted.is_empty(), "accepted (folder bytes, names): {accepted:?}");
     }
 
     #[test]
@@ -1068,7 +1541,7 @@ mod tests {
         add(5008, 5, 2, &[0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9]);
         add(1028, 4, 2, &[0, 0, 0, 7, 0, 0, 0, 7]);
         add(1096, 4, 2, &[0, 0, 0, 5, 0, 0, 0, 6]);
-        let files = h.files();
+        let files = h.files().unwrap();
         assert_eq!(files.len(), 2);
         assert_eq!((files[0].name.as_str(), files[0].mode, files[0].size, files[0].links), ("./opt/google/chrome/chrome", 0o100755, 1 << 32, 1));
         assert_eq!((files[1].name.as_str(), files[1].mode, files[1].size), ("./usr/share/icons/icon.png", 0o100644, 9));

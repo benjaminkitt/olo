@@ -32848,8 +32848,31 @@ as Olo lists it itself; rewritten when it isn't ours). Nothing needs
 root. Once a day (`.checked`), a start also runs `olo-chrome
 --olo-update` in the background: a newer version is put in beside the
 running one and becomes `current` for the next start (the one it
-replaced is kept, as Chrome reads its files as it runs; older ones go;
-`.updating` keeps it to one at a time). Test it with a fixture HOME (`tsession run NAME HOME=… XDG_DATA_HOME=…
+replaced is kept, as Chrome reads its files as it runs; older ones go).
+An install and an update each hold an exclusive lock on `.install.lock`
+from start to finish, so one runs at a time: an update that finds the
+lock held exits, and an install says that Chrome is already being
+installed or updated. The package is downloaded into an unnamed
+temporary file and unpacked in a private `.olo-chrome-unpack-*` folder,
+and the next holder of the lock removes any such folder a killed
+installer left. A version is digits and dots only, since it names its
+folder: the index's other records are passed over. The unpacked index
+is held to 64 MiB, and an archive entry's name or link target to 4 KiB.
+The names in an rpm 6 header are held to the same 4 KiB each and to
+16 MiB together, before any is built. The staged `google-chrome` must
+be a regular file, not a link, that this user can run
+(`olo_xdg::chrome::runnable` asks `access`, not the mode's bits) before
+`current` moves. A version that is already current and runnable is not
+downloaded again: its icons and desktop entry are written again, so a
+Try Again after they failed finishes them. When Cancel is pressed
+before an install succeeds, the window goes back to its offer and
+doesn't start Chrome. The desktop entry writes an
+ordinary path bare in its `Exec` lines, as every reader takes it. A
+path with a space or a character the Desktop Entry specification
+reserves is quoted and escaped, and a percent sign is doubled, so the
+path stays in one word. Deskbar reads the program from the parsed words
+(`exec_words`), never from the raw line. Test
+it with a fixture HOME (`tsession run NAME HOME=… XDG_DATA_HOME=…
 target/debug/olo-chrome`), never Ben's profile.
 
 If Google's Chrome package is installed at
