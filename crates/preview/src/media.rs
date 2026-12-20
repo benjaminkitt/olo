@@ -4,7 +4,8 @@
 //! Playback lives in `audio.rs`.
 
 use std::{
-    io::BufReader,
+    fs::File,
+    io::{BufReader, Seek},
     path::Path,
     sync::{
         Arc,
@@ -16,7 +17,7 @@ use crate::Bitmap;
 use lofty::prelude::*;
 use openh264::formats::YUVSource;
 
-use super::load::{Body, Image, Update, color_image};
+use super::load::{Body, Image, Update, color_image, open_regular_file, reopen_regular_file};
 
 #[derive(Clone)]
 pub struct Media {
@@ -41,9 +42,14 @@ pub fn format_duration(secs: f64) -> String {
 }
 
 pub fn audio(path: &Path) -> Result<Update, String> {
+    let (file, _) = open_regular_file(path)?;
+    let mut probe = lofty::probe::Probe::new(BufReader::new(file));
+    if let Some(kind) = lofty::file::FileType::from_path(path) {
+        probe = probe.set_file_type(kind);
+    }
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: true, video: false, note: "Audio".into(), chapters: Vec::new() };
-    if let Ok(f) = lofty::read_from_path(path) {
+    if let Ok(f) = probe.read() {
         let p = f.properties();
         let d = p.duration().as_secs_f64();
         if d > 0.0 {
@@ -98,10 +104,11 @@ pub fn audio(path: &Path) -> Result<Update, String> {
 }
 
 pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
+    let (file, metadata) = open_regular_file(path)?;
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: false, video: true, note: "Video".into(), chapters: Vec::new() };
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let res = if matches!(ext.as_str(), "mkv" | "webm") { mkv(path, &mut m, cancel) } else { mp4(path, &mut m, cancel) };
+    let res = if matches!(ext.as_str(), "mkv" | "webm") { mkv(file, &mut m, cancel) } else { mp4(&file, metadata.len(), &mut m, cancel) };
     if let Err(e) = res {
         tracing::debug!("video {}: {e}", path.display());
     }
@@ -111,13 +118,11 @@ pub fn video(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
     Ok(Update::Body(Body::Media(m)))
 }
 
-fn mp4(path: &Path, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String> {
-    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let size = f.metadata().map_err(|e| e.to_string())?.len();
-    if let Ok(mut r) = std::fs::File::open(path) {
-        m.chapters = mp4_chapters(&mut r, size);
-    }
-    let mut r = mp4::Mp4Reader::read_header(BufReader::new(f), size).map_err(|e| e.to_string())?;
+fn mp4(file: &File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+    let mut reader = file;
+    m.chapters = mp4_chapters(&mut reader, size);
+    reader.rewind().map_err(|e| e.to_string())?;
+    let mut r = mp4::Mp4Reader::read_header(BufReader::new(reader), size).map_err(|e| e.to_string())?;
     let mut video = None;
     let mut audio = None;
     for (id, t) in r.tracks() {
@@ -134,12 +139,12 @@ fn mp4(path: &Path, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), Strin
         m.duration = Some(d);
     }
     // AV1, which the mp4 crate doesn't know.
-    let av1 = if video.is_none() { std::fs::File::open(path).ok().and_then(|mut f| mp4_av1(&mut f, size)) } else { None };
+    let av1 = if video.is_none() { reopen_regular_file(file).ok().and_then(|mut f| mp4_av1(&mut f, size)) } else { None };
     if let Some(a) = &av1 {
         video = Some((a.id, "AV1"));
     }
     // HEVC: `hvc1` the crate doesn't know, `hev1` whose `hvcC` it skips.
-    let hevc = if video.is_none_or(|v| v.1 == "HEVC") { std::fs::File::open(path).ok().and_then(|mut f| mp4_hevc(&mut f, size)) } else { None };
+    let hevc = if video.is_none_or(|v| v.1 == "HEVC") { reopen_regular_file(file).ok().and_then(|mut f| mp4_hevc(&mut f, size)) } else { None };
     if let Some(hv) = &hevc {
         video = Some((hv.id, "HEVC"));
     }
@@ -268,9 +273,8 @@ fn mp4(path: &Path, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), Strin
     Ok(())
 }
 
-fn mkv(path: &Path, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String> {
-    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut mk = matroska_demuxer::MatroskaFile::open(BufReader::new(f)).map_err(|e| e.to_string())?;
+fn mkv(file: File, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+    let mut mk = matroska_demuxer::MatroskaFile::open(BufReader::new(file)).map_err(|e| e.to_string())?;
     let scale = mk.info().timestamp_scale().get() as f64;
     if let Some(d) = mk.info().duration() {
         m.duration = Some(d * scale / 1e9);

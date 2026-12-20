@@ -958,14 +958,25 @@ pub fn open_wide(path: &Path) -> Result<(DynamicImage, String, bool), String> {
 /// Decode an open file positioned at its start, with the wide-colour
 /// handling of [`open_wide`]. Use `name` for formats identified by extension.
 pub fn open_wide_file(file: &std::fs::File, name: &Path) -> Result<(DynamicImage, String, bool), String> {
+    let (img, format, icc) = decode_file(file, name)?;
+    let (img, p3) = convert(img, icc.as_deref(), true);
+    Ok((img, format, p3))
+}
+
+/// Decode an open file positioned at its start to sRGB, as [`open`] does.
+/// Use `name` to identify formats that need an extension.
+pub fn open_file(file: &std::fs::File, name: &Path) -> Result<(DynamicImage, String), String> {
+    let (img, format, icc) = decode_file(file, name)?;
+    Ok((to_srgb(img, icc.as_deref()), format))
+}
+
+fn decode_file(file: &std::fs::File, name: &Path) -> Result<(DynamicImage, String, Option<Vec<u8>>), String> {
     let mut reader = std::io::BufReader::new(file);
     let mut head = [0; 12];
     let buffered = reader.fill_buf().map_err(|e| e.to_string())?;
     let n = buffered.len().min(head.len());
     head[..n].copy_from_slice(&buffered[..n]);
-    let (img, format, icc) = decode_from(&head[..n], reader, name)?;
-    let (img, p3) = convert(img, icc.as_deref(), true);
-    Ok((img, format, p3))
+    decode_from(&head[..n], reader, name)
 }
 
 /// Decode `path`, returning the picture (in sRGB: one with a colour

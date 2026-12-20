@@ -38,6 +38,7 @@ mod zipfmt;
 use std::{
     fs::File,
     io::{self, Read},
+    os::fd::AsRawFd,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -131,11 +132,21 @@ impl Kind {
 /// What a file is, by its first bytes (and inside a compression, the
 /// first bytes of what it holds), then its name; None for anything else.
 pub fn kind(path: &Path) -> Option<Kind> {
-    let mut f = File::open(path).ok()?;
+    kind_at(path, path)
+}
+
+/// Detect the format from a regular file that the caller already opened.
+/// Use `name` for compressed formats whose suffix distinguishes them.
+pub fn kind_of_file(file: &File, name: &Path) -> Option<Kind> {
+    kind_at(&regular_file_path(file).ok()?, name)
+}
+
+fn kind_at(input: &Path, name: &Path) -> Option<Kind> {
+    let mut f = File::open(input).ok()?;
     let mut m = [0u8; 8];
     let n = read_up_to(&mut f, &mut m).ok()?;
     let m = &m[..n];
-    let name = path.file_name()?.to_string_lossy().to_lowercase();
+    let name = name.file_name()?.to_string_lossy().to_lowercase();
     if m.starts_with(b"PK\x03\x04") || m.starts_with(b"PK\x05\x06") {
         return Some(Kind::Zip);
     }
@@ -148,18 +159,18 @@ pub fn kind(path: &Path) -> Option<Kind> {
     if let Some(c) = Codec::of_magic(m) {
         // What's inside the compression: a tar, a cpio, or one file.
         let mut head = [0u8; 512];
-        let inner = File::open(path).ok().and_then(|f| c.reader(f).ok()).and_then(|mut r| read_up_to(&mut r, &mut head).ok()).unwrap_or(0);
+        let inner = File::open(input).ok().and_then(|f| c.reader(f).ok()).and_then(|mut r| read_up_to(&mut r, &mut head).ok()).unwrap_or(0);
         return Some(inner_kind(&head[..inner], c, &name));
     }
     let mut head = [0u8; 512];
-    let n = File::open(path).ok().and_then(|mut f| read_up_to(&mut f, &mut head).ok()).unwrap_or(0);
+    let n = File::open(input).ok().and_then(|mut f| read_up_to(&mut f, &mut head).ok()).unwrap_or(0);
     if is_tar(&head[..n]) {
         return Some(Kind::Tar(Codec::None));
     }
     if cpio::is_cpio(&head[..n]) {
         return Some(Kind::Cpio(Codec::None));
     }
-    if iso::is_iso(path) {
+    if iso::is_iso(input) {
         return Some(Kind::Iso);
     }
     None
@@ -384,6 +395,28 @@ pub fn safe_path(name: &str) -> Option<PathBuf> {
 /// What's in the archive at `path`.
 pub fn list(path: &Path, password: Option<&str>, cancel: &AtomicBool) -> Result<Vec<Entry>> {
     let kind = kind(path).ok_or_else(|| Error::Unsupported("This isn't an archive Olo can read.".into()))?;
+    list_at(path, kind, password, cancel)
+}
+
+/// List an already opened regular file. RAR listing is limited to a
+/// single volume because the reader would open later volumes by name.
+pub fn list_file(file: &File, name: &Path, kind: Kind, password: Option<&str>, cancel: &AtomicBool) -> Result<Vec<Entry>> {
+    let input = regular_file_path(file)?;
+    match kind {
+        Kind::Rar => rar::list_single_volume(&input, password),
+        Kind::Single(codec) => Ok(vec![single_entry(name, codec)]),
+        _ => list_at(&input, kind, password, cancel),
+    }
+}
+
+fn regular_file_path(file: &File) -> io::Result<PathBuf> {
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Expected an open regular file."));
+    }
+    Ok(PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd())))
+}
+
+fn list_at(path: &Path, kind: Kind, password: Option<&str>, cancel: &AtomicBool) -> Result<Vec<Entry>> {
     match kind {
         Kind::Zip => zipfmt::list(path),
         Kind::SevenZip => sevenz::list(path, password),

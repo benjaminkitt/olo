@@ -4,11 +4,15 @@
 //! Word, OpenDocument text and RTF, zip + XML for slides, calamine,
 //! pulldown-cmark.
 
-use std::{io::Read, path::Path};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Read},
+    path::Path,
+};
 
 use olo_theme::Syntax;
 
-use super::load::{Body, Image, Update};
+use super::load::{Body, Image, Update, open_regular_file, read_regular_file, reopen_regular_file};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Span {
@@ -113,7 +117,8 @@ pub fn markdown(path: &Path) -> Result<Update, String> {
 
 fn read_text(path: &Path) -> Result<String, String> {
     let mut data = Vec::new();
-    std::fs::File::open(path).and_then(|f| f.take(4 << 20).read_to_end(&mut data)).map_err(|e| e.to_string())?;
+    let (file, _) = open_regular_file(path)?;
+    file.take(4 << 20).read_to_end(&mut data).map_err(|e| e.to_string())?;
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
@@ -259,13 +264,13 @@ fn local(dir: &Path, url: &str) -> Option<std::path::PathBuf> {
     let url = url.trim_start_matches("file://");
     let url = url.split(['?', '#']).next().unwrap_or(url);
     let path = Path::new(url);
-    let path = if path.is_absolute() { path.to_owned() } else { dir.join(path) };
-    path.is_file().then_some(path)
+    Some(if path.is_absolute() { path.to_owned() } else { dir.join(path) })
 }
 
 /// A picture from `path`, at most `MAX_PICTURE` wide.
 fn picture(path: &Path) -> Option<Image> {
-    let (img, _) = olo_images::open(path).ok()?;
+    let (file, _) = open_regular_file(path).ok()?;
+    let (img, _) = olo_images::open_file(&file, path).ok()?;
     let img = if img.width() > MAX_PICTURE {
         let h = (img.height() as u64 * MAX_PICTURE as u64 / img.width() as u64).max(1) as u32;
         img.resize_exact(MAX_PICTURE, h, image::imageops::FilterType::Lanczos3)
@@ -518,10 +523,11 @@ pub fn office(path: &Path, ext: &str) -> Result<Update, String> {
         "rtf" => Some("Rich Text document"),
         _ => None,
     } {
-        let doc = olo_richtext::read(path).map_err(|_| unreadable())?;
+        let bytes = read_regular_file(path).map_err(|_| unreadable())?;
+        let doc = olo_richtext::read_bytes(path, &bytes).map_err(|_| unreadable())?;
         return Ok(Update::Body(Body::Rich { blocks: rich(doc), note: kind.into() }));
     }
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let (file, _) = open_regular_file(path)?;
     let mut z = zip::ZipArchive::new(file).map_err(|_| unreadable())?;
     // (A PowerPoint presentation is drawn, slide by slide: `pptx`.)
     let (blocks, kind) = (odf(&zip_text(&mut z, "content.xml").ok_or_else(unreadable)?, true), "OpenDocument presentation");
@@ -727,8 +733,11 @@ fn odf(xml: &str, slides: bool) -> Vec<Block> {
 // ---- Spreadsheets ---------------------------------------------------------
 
 pub fn table(path: &Path, ext: &str) -> Result<Update, String> {
+    let (file, _) = open_regular_file(path)?;
     if ext == "csv" || ext == "tsv" {
-        let mut rdr = csv::ReaderBuilder::new().has_headers(false).flexible(true).delimiter(if ext == "tsv" { b'\t' } else { sniff_delimiter(path) }).from_path(path).map_err(|e| e.to_string())?;
+        let mut file = BufReader::with_capacity(4096, file);
+        let delimiter = if ext == "tsv" { b'\t' } else { sniff_delimiter(file.fill_buf().unwrap_or_default()) };
+        let mut rdr = csv::ReaderBuilder::new().has_headers(false).flexible(true).delimiter(delimiter).from_reader(file);
         let mut rows = Vec::new();
         let mut total = 0;
         for r in rdr.records() {
@@ -744,8 +753,8 @@ pub fn table(path: &Path, ext: &str) -> Result<Update, String> {
         let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         return Ok(Update::Body(Body::Table { sheets: vec![(name, std::sync::Arc::new(rows))], note }));
     }
-    use calamine::{Data, Reader, open_workbook_auto};
-    let mut wb = open_workbook_auto(path).map_err(|e| format!("This spreadsheet can't be read ({e})."))?;
+    use calamine::{Data, Reader};
+    let mut wb = workbook(path, file).map_err(|e| format!("This spreadsheet can't be read ({e})."))?;
     let mut sheets = Vec::new();
     for name in wb.sheet_names() {
         let Ok(range) = wb.worksheet_range(&name) else { continue };
@@ -773,11 +782,30 @@ pub fn table(path: &Path, ext: &str) -> Result<Update, String> {
     Ok(Update::Body(Body::Table { sheets, note: format!("{kind}, {n} sheet{}", if n == 1 { "" } else { "s" }) }))
 }
 
+/// Follow Calamine's extension rules and try its usual formats for an unknown suffix.
+fn workbook(path: &Path, file: File) -> Result<calamine::Sheets<BufReader<File>>, calamine::Error> {
+    use calamine::{Error, Ods, Reader, Sheets, Xls, Xlsb, Xlsx};
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("xls" | "xla") => Xls::new(BufReader::new(file)).map(Sheets::Xls).map_err(Error::Xls),
+        Some("xlsx" | "xlsm" | "xlam") => Xlsx::new(BufReader::new(file)).map(Sheets::Xlsx).map_err(Error::Xlsx),
+        Some("xlsb") => Xlsb::new(BufReader::new(file)).map(Sheets::Xlsb).map_err(Error::Xlsb),
+        Some("ods") => Ods::new(BufReader::new(file)).map(Sheets::Ods).map_err(Error::Ods),
+        _ => {
+            let reader = || reopen_regular_file(&file).ok().map(BufReader::new);
+            reader()
+                .and_then(|r| Xls::new(r).ok())
+                .map(Sheets::Xls)
+                .or_else(|| reader().and_then(|r| Xlsx::new(r).ok()).map(Sheets::Xlsx))
+                .or_else(|| reader().and_then(|r| Xlsb::new(r).ok()).map(Sheets::Xlsb))
+                .or_else(|| Ods::new(BufReader::new(file)).ok().map(Sheets::Ods))
+                .ok_or(Error::Msg("Cannot detect file format"))
+        }
+    }
+}
+
 /// Comma unless the first line has more semicolons or tabs.
-fn sniff_delimiter(path: &Path) -> u8 {
-    let mut buf = [0u8; 4096];
-    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut buf)).unwrap_or(0);
-    let line = buf[..n].split(|&b| b == b'\n').next().unwrap_or(&[]);
+fn sniff_delimiter(bytes: &[u8]) -> u8 {
+    let line = bytes.split(|&b| b == b'\n').next().unwrap_or(&[]);
     let count = |c: u8| line.iter().filter(|&&b| b == c).count();
     b",;\t".iter().copied().max_by_key(|&c| count(c)).filter(|&c| count(c) > 0).unwrap_or(b',')
 }
@@ -785,6 +813,51 @@ fn sniff_delimiter(path: &Path) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delimited_previews_keep_the_sniffed_rows_and_allow_empty_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("names.csv");
+        let link = dir.path().join("linked.csv");
+        std::fs::write(&path, b"Name;Count\n\"From; outside\";2\n").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let Update::Body(Body::Table { sheets, .. }) = table(&link, "csv").unwrap() else { panic!("expected a table") };
+        assert_eq!(sheets[0].1.as_slice(), [["Name", "Count"], ["From; outside", "2"]]);
+        File::create(&path).unwrap();
+        let Update::Body(Body::Table { sheets, .. }) = table(&link, "csv").unwrap() else { panic!("expected an empty table") };
+        assert!(sheets[0].1.is_empty());
+    }
+
+    #[test]
+    fn the_spreadsheet_probe_starts_each_format_at_the_beginning() {
+        use std::io::Write;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("table.ods");
+        let link = dir.path().join("table.ODS");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("mimetype", options).unwrap();
+        zip.write_all(b"application/vnd.oasis.opendocument.spreadsheet").unwrap();
+        zip.start_file("META-INF/manifest.xml", options).unwrap();
+        zip.write_all(
+            br#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">
+<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
+<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#,
+        )
+        .unwrap();
+        zip.start_file("content.xml", options).unwrap();
+        zip.write_all(br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+<office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="string"><text:p>Entry</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#).unwrap();
+        zip.finish().unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+
+        for path in [path, link] {
+            let Update::Body(Body::Table { sheets, .. }) = table(&path, "ods").unwrap() else { panic!("expected a spreadsheet") };
+            assert_eq!(sheets[0].0, "Sheet1");
+            assert_eq!(sheets[0].1.as_slice(), [["Entry"]]);
+        }
+    }
 
     fn plain(s: &[Span]) -> String {
         s.iter().map(|s| s.text.as_str()).collect()

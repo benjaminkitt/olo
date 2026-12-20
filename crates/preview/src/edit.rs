@@ -376,12 +376,12 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
             }
         }
         if source.is_none() {
-            match olo_images::open(&path) {
+            match load::open_regular_file(&path).and_then(|(file, _)| olo_images::open_file(&file, &path)) {
                 Ok((img, _)) => source = Some(img),
                 Err(e) => {
                     match job {
-                        Job::Copy(_, reply) => reply.send(Err(CopyError::Picture(e.to_string()))),
-                        Job::Save { id, from, to, .. } => send(EditEvent::SaveFailed { id, from, to, reason: e.to_string() }),
+                        Job::Copy(_, reply) => reply.send(Err(CopyError::Picture(e))),
+                        Job::Save { id, from, to, .. } => send(EditEvent::SaveFailed { id, from, to, reason: e }),
                         Job::Show(_) => send(EditEvent::Failed(format!("This picture can't be edited ({e})."))),
                     }
                     continue;

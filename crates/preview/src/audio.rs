@@ -416,7 +416,7 @@ fn write_auth(w: &mut UnixStream, path: Option<&std::path::Path>) -> Result<(), 
     const SIZE: usize = 256;
     let mut cookie = Vec::with_capacity(SIZE + 1);
     // One extra byte distinguishes an oversized file from a valid cookie.
-    let n = path.and_then(|p| std::fs::File::open(p).ok()).and_then(|f| f.take((SIZE + 1) as u64).read_to_end(&mut cookie).ok());
+    let n = path.and_then(|p| crate::load::open_regular_file_io(p).ok()).and_then(|(f, _)| f.take((SIZE + 1) as u64).read_to_end(&mut cookie).ok());
     if n != Some(SIZE) {
         cookie.clear();
         cookie.resize(SIZE, 0);

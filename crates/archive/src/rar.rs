@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use unrar::{Archive, error::Code};
+use unrar::{Archive, CursorBeforeHeader, List, OpenArchive, VolumeInfo, error::Code};
 
 use crate::{Control, Entry, EntryKind, Error, Result, safe_path, sink::Sink};
 
@@ -35,7 +35,18 @@ fn open<'a>(path: &'a Path, pw: Option<&'a str>) -> Archive<'a> {
 }
 
 pub fn list(path: &Path, pw: Option<&str>) -> Result<Vec<Entry>> {
-    let mut a = open(path, pw).open_for_listing().map_err(rar_error)?;
+    entries(open(path, pw).open_for_listing().map_err(rar_error)?)
+}
+
+pub fn list_single_volume(path: &Path, pw: Option<&str>) -> Result<Vec<Entry>> {
+    let a = open(path, pw).open_for_listing().map_err(rar_error)?;
+    if a.volume_info() != VolumeInfo::None {
+        return Err(Error::Unsupported("This RAR archive has more than one volume.".into()));
+    }
+    entries(a)
+}
+
+fn entries(mut a: OpenArchive<List, CursorBeforeHeader>) -> Result<Vec<Entry>> {
     let mut out = Vec::new();
     while let Some(h) = a.read_header().map_err(rar_error)? {
         let e = h.entry();

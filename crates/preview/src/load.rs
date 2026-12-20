@@ -3,8 +3,11 @@
 
 use std::{
     fs::{File, Metadata},
-    io::{BufRead, BufReader, Read},
-    os::unix::fs::MetadataExt,
+    io::{self, BufRead, BufReader, Read},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt},
+    },
     path::Path,
     sync::{
         Arc, Mutex,
@@ -188,11 +191,6 @@ pub fn color_image(rgba: image::RgbaImage) -> Image {
     Arc::new(Bitmap::from_rgba_unmultiplied(size, rgba.as_raw()))
 }
 
-/// Opening without waiting (`O_NONBLOCK`, Linux's on every Olo machine):
-/// a FIFO put where a picture was opens at once, and is refused for not
-/// being a file, rather than waiting for a writer.
-const O_NONBLOCK: i32 = 0o4000;
-
 /// The most of a drawing's XML (an SVGZ's as it unpacks too) or a font
 /// read to show it: past this it's too big to show, said so, rather than
 /// held whole by the window showing it (review, 2026-11-28).
@@ -201,14 +199,30 @@ const FONT_LIMIT: u64 = 64 << 20;
 
 /// Open `path` and check that the resulting descriptor is a regular file.
 pub(crate) fn open_regular_file(path: &Path) -> Result<(File, Metadata), String> {
-    use olo_kit_base::words::tr;
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path).map_err(|e| io_failure(path, &e))?;
-    let metadata = file.metadata().map_err(|e| io_failure(path, &e))?;
+    open_regular_file_io(path).map_err(|e| if e.kind() == io::ErrorKind::Unsupported { e.to_string() } else { io_failure(path, &e) })
+}
+
+pub(crate) fn open_regular_file_io(path: &Path) -> io::Result<(File, Metadata)> {
+    // O_PATH resolves the name without invoking a device's open routine.
+    // Keep it alive until we have a readable handle to that same inode.
+    let entry = File::options().read(true).custom_flags(libc::O_PATH).open(path)?;
+    let metadata = entry.metadata()?;
     if !metadata.is_file() {
-        return Err(tr("This isn’t a file that can be shown.").to_owned());
+        return Err(io::Error::new(io::ErrorKind::Unsupported, olo_kit_base::words::tr("This isn’t a file that can be shown.")));
     }
-    Ok((file, metadata))
+    Ok((reopen_regular_file(&entry)?, metadata))
+}
+
+/// Open a verified, still-held regular file with a fresh read position.
+pub(crate) fn reopen_regular_file(file: &File) -> io::Result<File> {
+    File::options().read(true).custom_flags(libc::O_NONBLOCK).open(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+pub(crate) fn read_regular_file(path: &Path) -> Result<Vec<u8>, String> {
+    let (mut file, _) = open_regular_file(path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| io_failure(path, &e))?;
+    Ok(bytes)
 }
 
 /// The opened, nonempty file expected by image, drawing and font decoders.
@@ -478,7 +492,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_text_probe_and_loader_return_for_named_pipes_without_writers() {
+    fn preview_workers_return_for_named_pipes_without_writers() {
         use std::{
             ffi::CString,
             process::Command,
@@ -495,21 +509,69 @@ mod tests {
             assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
             let cancel = Arc::new(AtomicBool::new(false));
             let mut updates = Vec::new();
-            if case == "direct.txt" {
-                text::load(&path, &cancel, &mut |u| updates.push(u));
-                assert!(matches!(updates.as_slice(), [Update::Failed(_)]));
-            } else {
-                let item = Item::stat(&path).unwrap();
-                load(&item, Want { max_image: 256 }, &cancel, &mut |u| updates.push(u));
-                assert!(matches!(updates.as_slice(), [Update::Body(Body::Card { .. })]));
+            match case.as_str() {
+                "direct.txt" => {
+                    text::load(&path, &cancel, &mut |u| updates.push(u));
+                    assert!(matches!(updates.as_slice(), [Update::Failed(_)]));
+                }
+                "playback.mp4" => assert!(crate::input::Input::file(&path).open().is_err()),
+                "edit.png" => {
+                    let (send, recv) = std::sync::mpsc::channel();
+                    let mut editor = crate::edit::Editor::new(path, (8, 8), move |event| send.send(event).unwrap());
+                    editor.push(crate::edit::Op::Resize { w: 4, h: 4 });
+                    assert!(matches!(recv.recv().unwrap(), crate::edit::EditEvent::Failed(_)));
+                }
+                "archive.part2.rar" => {
+                    let first = path.with_file_name("archive.part1.rar");
+                    archive::tests::write_first_rar_volume(&first);
+                    let item = Item::stat(&first).unwrap();
+                    assert_eq!(item.kind, Kind::Archive);
+                    load(&item, Want { max_image: 256 }, &cancel, &mut |u| updates.push(u));
+                    assert!(matches!(updates.as_slice(), [Update::Body(Body::Card { note })] if note.starts_with("Archive (")));
+                }
+                _ => {
+                    let mut item = Item::stat(&path).unwrap();
+                    item.kind = match case.as_str() {
+                        "preview.mp3" => Kind::Audio,
+                        "preview.mp4" | "preview.mkv" => Kind::Video,
+                        "preview.zip" => Kind::Archive,
+                        _ => item.kind,
+                    };
+                    load(&item, Want { max_image: 256 }, &cancel, &mut |u| updates.push(u));
+                    if matches!(case.as_str(), "preview.txt" | "extensionless" | "preview.zip") {
+                        assert!(matches!(updates.as_slice(), [Update::Body(Body::Card { .. })]));
+                    } else {
+                        assert!(matches!(updates.as_slice(), [Update::Failed(_)]));
+                    }
+                }
             }
             return;
         }
 
         let scratch = tempfile::tempdir().unwrap();
-        let mut children = ["preview.txt", "extensionless", "direct.txt"].map(|case| {
+        let cases = [
+            "preview.txt",
+            "extensionless",
+            "direct.txt",
+            "preview.pdf",
+            "preview.pptx",
+            "preview.md",
+            "preview.docx",
+            "preview.odp",
+            "preview.csv",
+            "preview.tsv",
+            "preview.xlsx",
+            "preview.zip",
+            "preview.mp3",
+            "preview.mp4",
+            "preview.mkv",
+            "playback.mp4",
+            "edit.png",
+            "archive.part2.rar",
+        ];
+        let mut children = cases.map(|case| {
             let child = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "load::tests::the_text_probe_and_loader_return_for_named_pipes_without_writers", "--nocapture"])
+                .args(["--exact", "load::tests::preview_workers_return_for_named_pipes_without_writers", "--nocapture"])
                 .env(ROOT, scratch.path())
                 .env(CASE, case)
                 .spawn()
@@ -536,6 +598,38 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{}", failures.join(", "));
+    }
+
+    #[test]
+    fn the_open_reader_survives_unlink_and_reports_path_errors() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("table.csv");
+        let link = dir.path().join("link.csv");
+        std::fs::write(&path, b"a,b\n1,2\n").unwrap();
+        symlink(&path, &link).unwrap();
+        let (mut file, metadata) = open_regular_file_io(&link).unwrap();
+        let mut first = [0];
+        file.read_exact(&mut first).unwrap();
+        assert_eq!(first, [b'a']);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(open_regular_file_io(&link).unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(open_regular_file_io(&path).unwrap_err().kind(), io::ErrorKind::NotFound);
+        std::fs::write(&path, b"replacement").unwrap();
+        let mut again = String::new();
+        reopen_regular_file(&file).unwrap().read_to_string(&mut again).unwrap();
+        assert_eq!(again, "a,b\n1,2\n");
+        assert_eq!(metadata.len(), again.len() as u64);
+        let mut rest = String::new();
+        file.read_to_string(&mut rest).unwrap();
+        assert_eq!(rest, ",b\n1,2\n");
+
+        // SAFETY: geteuid takes no arguments and only reports our user ID.
+        if unsafe { libc::geteuid() } != 0 {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            assert_eq!(open_regular_file_io(&link).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
     }
 
     #[test]
