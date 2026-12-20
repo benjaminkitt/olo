@@ -141,8 +141,7 @@ pub fn compress(walked: &[Walked], file: File, codec: Codec, ctl: &Control) -> R
                 b.append_link(&mut h, &w.name, target).map_err(|e| stopped_or(e, ctl))?;
             }
             WalkKind::File => {
-                let r = ctl.counted(w.open()?);
-                b.append_data(&mut h, &w.name, r).map_err(|e| stopped_or(e, ctl))?;
+                w.with_source(ctl, |r| b.append_data(&mut h, &w.name, r).map_err(|e| stopped_or(e, ctl)))?;
             }
         }
     }

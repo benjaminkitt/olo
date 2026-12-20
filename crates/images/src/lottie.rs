@@ -21,6 +21,9 @@ use vello_cpu::{Pixmap, RenderContext, Resources};
 
 /// The most a file may unpack to (Telegram's stickers are 64 KB packed).
 pub const MOST_BYTES: u64 = 16 << 20;
+// Limit the bytes read by the gzip decoder, including read-ahead.
+// A complete member can leave trailing bytes unread.
+const MOST_PACKED_BYTES: u64 = MOST_BYTES + (1 << 20);
 
 /// A Lottie animation, read.
 pub struct Lottie {
@@ -30,17 +33,14 @@ pub struct Lottie {
 impl Lottie {
     /// From a file's bytes: gzipped (a `.tgs`) or not.
     pub fn read(bytes: &[u8]) -> Result<Lottie, String> {
-        let json = if bytes.starts_with(&[0x1f, 0x8b]) {
-            let mut out = Vec::new();
-            flate2::read::GzDecoder::new(bytes).take(MOST_BYTES + 1).read_to_end(&mut out).map_err(|e| format!("Lottie: {e}"))?;
-            if out.len() as u64 > MOST_BYTES {
-                return Err("Lottie: too large".into());
-            }
-            out
-        } else {
-            bytes.to_vec()
-        };
-        let comp = std::panic::catch_unwind(|| Composition::from_slice(&json)).map_err(|_| "Lottie: velato couldn’t read it".to_owned())?.map_err(|e| format!("Lottie: {e}"))?;
+        if bytes.starts_with(&[0x1f, 0x8b]) { Self::read_gzip(bytes) } else { Self::read_json(bytes) }
+    }
+
+    fn read_json(json: &[u8]) -> Result<Lottie, String> {
+        if json.len() as u64 > MOST_BYTES {
+            return Err("Lottie: too large".into());
+        }
+        let comp = std::panic::catch_unwind(|| Composition::from_slice(json)).map_err(|_| "Lottie: velato couldn’t read it".to_owned())?.map_err(|e| format!("Lottie: {e}"))?;
         // (NaN rates and spans count as none.)
         let frames = comp.frames.end - comp.frames.start;
         if comp.width == 0 || comp.height == 0 || comp.frame_rate.is_nan() || comp.frame_rate <= 0.0 || frames.is_nan() || frames <= 0.0 {
@@ -49,11 +49,29 @@ impl Lottie {
         Ok(Lottie { comp })
     }
 
+    fn read_gzip(from: impl Read) -> Result<Lottie, String> {
+        let mut packed = from.take(MOST_PACKED_BYTES + 1);
+        let json = crate::read_capped(flate2::read::GzDecoder::new(&mut packed), MOST_BYTES);
+        if packed.limit() == 0 {
+            return Err("Lottie: too large".into());
+        }
+        Self::read_json(&json.map_err(|e| format!("Lottie: {e}"))?.ok_or("Lottie: too large")?)
+    }
+
+    fn read_from(mut from: impl Read) -> Result<Lottie, String> {
+        let mut head = [0; 2];
+        from.read_exact(&mut head).map_err(|e| format!("Lottie: {e}"))?;
+        let input = head.as_slice().chain(from);
+        if head == [0x1f, 0x8b] {
+            Self::read_gzip(input)
+        } else {
+            let json = crate::read_capped(input, MOST_BYTES).map_err(|e| format!("Lottie: {e}"))?.ok_or("Lottie: too large")?;
+            Self::read_json(&json)
+        }
+    }
+
     pub fn open(path: &std::path::Path) -> Result<Lottie, String> {
-        let mut file = crate::regular_file::open(path).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        Lottie::read(&bytes)
+        Self::read_from(crate::regular_file::open(path).map_err(|e| e.to_string())?)
     }
 
     /// Its own size, in its units (a sticker's 512 × 512).
@@ -159,12 +177,19 @@ pub fn to_straight_bgra(px: &mut [u8]) {
 /// own size (up to 1024 on its longer side), as a picture: for
 /// [`crate::open`] and [`crate::open_bytes`].
 pub fn first_frame(bytes: &[u8]) -> Result<image::DynamicImage, String> {
-    let l = Lottie::read(bytes)?;
+    render_first_frame(&Lottie::read(bytes)?)
+}
+
+pub(crate) fn first_frame_from(from: impl Read) -> Result<image::DynamicImage, String> {
+    render_first_frame(&Lottie::read_from(from)?)
+}
+
+fn render_first_frame(l: &Lottie) -> Result<image::DynamicImage, String> {
     let (w, h) = l.size();
     let k = (1024.0 / f64::from(w.max(h))).min(1.0);
     let (w, h) = (((f64::from(w) * k).round() as u16).max(1), ((f64::from(h) * k).round() as u16).max(1));
     let mut p = Painter::new(w, h);
-    let mut px = p.paint(&l, l.frames().start)?.to_vec();
+    let mut px = p.paint(l, l.frames().start)?.to_vec();
     unpremultiply(&mut px);
     image::RgbaImage::from_raw(u32::from(w), u32::from(h), px).map(image::DynamicImage::ImageRgba8).ok_or_else(|| "Lottie: no picture".to_owned())
 }
@@ -260,9 +285,29 @@ mod tests {
 
     #[test]
     fn gzipped_as_a_tgs() {
-        let l = Lottie::read(&heart_tgs()).unwrap();
+        let dir = crate::test_dir::new("lottie-gzip-");
+        let path = dir.path().join("heart.tgs");
+        let bytes = heart_tgs();
+        std::fs::write(&path, &bytes).unwrap();
+        let l = Lottie::read(&bytes).unwrap();
         assert_eq!(l.frame_rate(), 60.0);
         assert_eq!(l.frame_at(Duration::from_millis(2500)), 30.0);
+        assert_eq!(Lottie::open(&path).unwrap().size(), l.size());
+        assert_eq!(crate::open(&path).unwrap().0.to_rgba8().as_raw(), first_frame(&bytes).unwrap().to_rgba8().as_raw());
+    }
+
+    #[test]
+    fn plain_lottie_has_the_same_byte_limit_from_files_and_slices() {
+        let dir = crate::test_dir::new("lottie-limit-");
+        let path = dir.path().join("heart.tgs");
+        let mut json = HEART.as_bytes().to_vec();
+        let mut accepted = Vec::new();
+        for len in [MOST_BYTES as usize, MOST_BYTES as usize + 1] {
+            json.resize(len, b' ');
+            std::fs::write(&path, &json).unwrap();
+            accepted.push([Lottie::read(&json).is_ok(), Lottie::open(&path).is_ok(), crate::open(&path).is_ok(), crate::open_bytes(&json, &path).is_ok()]);
+        }
+        assert_eq!(accepted, [[true; 4], [false; 4]]);
     }
 
     #[test]

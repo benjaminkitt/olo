@@ -130,8 +130,7 @@ pub fn compress(walked: &[Walked], file: File, password: Option<&str>, ctl: &Con
             WalkKind::Symlink(target) => z.add_symlink(&w.name, target, o).map_err(zip_error)?,
             WalkKind::File => {
                 z.start_file(&w.name, o).map_err(zip_error)?;
-                let mut r = ctl.counted(w.open()?);
-                io::copy(&mut r, &mut z).map_err(|e| stopped_or(e, ctl))?;
+                w.with_source(ctl, |r| io::copy(r, &mut z).map(|_| ()).map_err(|e| stopped_or(e, ctl)))?;
             }
         }
     }

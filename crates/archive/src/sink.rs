@@ -18,7 +18,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use crate::{Error, Result, unique};
+use crate::{Control, Error, Result, unique};
 
 pub struct Sink {
     root: PathBuf,
@@ -315,14 +315,30 @@ pub struct Walked {
 }
 
 impl Walked {
-    pub(crate) fn open(&self) -> io::Result<File> {
+    fn changed(&self) -> io::Error {
+        io::Error::other(format!("{} changed during compression", self.path.display()))
+    }
+
+    fn check_file(&self, file: &File) -> io::Result<()> {
+        let opened = file.metadata()?;
+        let stamp = |m: &Metadata| (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec(), m.mtime(), m.mtime_nsec());
+        if opened.is_file() && stamp(&opened) == stamp(&self.metadata) { Ok(()) } else { Err(self.changed()) }
+    }
+
+    pub(crate) fn with_source(&self, ctl: &Control, write: impl FnOnce(&mut dyn Read) -> Result<()>) -> Result<()> {
         let pinned = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(&self.path)?;
-        let opened = pinned.metadata()?;
-        let identity = |m: &Metadata| (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
-        if !opened.is_file() || identity(&opened) != identity(&self.metadata) {
-            return Err(io::Error::other(format!("{} changed during compression", self.path.display())));
+        self.check_file(&pinned)?;
+        let mut file = crate::reopen_regular(&pinned)?;
+        drop(pinned);
+
+        let mut input = Read::by_ref(&mut file).take(self.size);
+        write(&mut ctl.counted(&mut input))?;
+        ctl.check()?;
+        if input.limit() != 0 || crate::read_up_to(&mut file, &mut [0])? != 0 {
+            return Err(self.changed().into());
         }
-        crate::reopen_regular(&pinned)
+        self.check_file(&file)?;
+        Ok(())
     }
 }
 
@@ -350,7 +366,10 @@ fn walk_one(path: &Path, name: String, out: &mut Vec<Walked>, cancel: &AtomicBoo
         out.push(base(WalkKind::Symlink(target), 0));
     } else if ft.is_dir() {
         out.push(base(WalkKind::Dir, 0));
-        let mut children: Vec<_> = fs::read_dir(path)?.flatten().collect();
+        let children = fs::read_dir(path)?;
+        #[cfg(test)]
+        let children = crate::tests::walk_entries(path, children);
+        let mut children = children.collect::<io::Result<Vec<_>>>()?;
         children.sort_by_key(|e| e.file_name());
         for c in children {
             let child = format!("{name}/{}", c.file_name().to_string_lossy());

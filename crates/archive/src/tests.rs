@@ -14,6 +14,12 @@ use super::*;
 
 thread_local! {
     static REPLACEMENT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    static UNREADABLE_ENTRIES: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn walk_entries(path: &Path, entries: fs::ReadDir) -> impl Iterator<Item = io::Result<fs::DirEntry>> {
+    let fails = UNREADABLE_ENTRIES.with_borrow(|dir| dir.as_deref() == Some(path));
+    entries.enumerate().map(move |(i, entry)| if fails && i == 1 { Err(io::Error::from_raw_os_error(libc::EIO)) } else { entry })
 }
 
 pub(super) fn after_probe(path: &Path) {
@@ -49,7 +55,11 @@ fn pathname_archive_operations_return_without_a_fifo_peer() {
             fs::write(&file, b"source").unwrap();
             let partial = root.join(".output.7z.olo-partial");
             fifo(&partial);
-            assert!(compress(&[file], Format::SevenZip, &root.join("output.7z"), None, &ctl).is_err());
+            std::env::set_current_dir(root).unwrap();
+            let output = Path::new("output.7z");
+            compress(std::slice::from_ref(&file), Format::SevenZip, output, None, &ctl).unwrap();
+            assert_eq!(list(output, None, &stop).unwrap()[0].name, "file.txt");
+            assert_eq!(fs::metadata(output).unwrap().mode() & 0o777, fs::metadata(file).unwrap().mode() & 0o777);
             use std::os::unix::fs::FileTypeExt;
             assert!(partial.symlink_metadata().unwrap().file_type().is_fifo());
         } else if case == "rar-list" || case == "rar-extract" {
@@ -174,7 +184,140 @@ fn compression_refuses_a_file_replaced_after_the_walk() {
     let ctl = Control::new(&stop, &mut progress);
     assert!(compress(std::slice::from_ref(&file), Format::Zip, &output, None, &ctl).is_err());
     assert!(!output.exists());
-    assert!(!dir.path().join(".output.zip.olo-partial").exists());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn compression_rejects_invalid_leaves_and_keeps_raw_names_in_symlinked_folders() {
+    let dir = crate::test_dir::new("archive-publish-");
+    let file = dir.path().join("notes.txt");
+    let target = dir.path().join("target");
+    let alias = dir.path().join("alias");
+    fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, &alias).unwrap();
+    let name = OsStr::from_bytes(b"notes-\xff.zip");
+    let output = alias.join(name);
+    fs::write(&file, b"notes").unwrap();
+    let (stop, mut progress) = quiet();
+    let ctl = Control::new(&stop, &mut progress);
+    for invalid in [output.join(""), alias.join("."), alias.join("..")] {
+        let result = compress(std::slice::from_ref(&file), Format::Zip, &invalid, None, &ctl);
+        assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::InvalidInput), "{invalid:?}");
+    }
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+    compress(&[file], Format::Zip, &output, None, &ctl).unwrap();
+    assert_eq!(list(&target.join(name), None, &stop).unwrap()[0].name, "notes.txt");
+}
+
+#[test]
+fn moving_the_output_folder_leaves_no_stage_on_cancel_or_publish_failure() {
+    let leftovers = [true, false].map(|cancel| {
+        let dir = crate::test_dir::new("archive-moved-parent-");
+        let source = dir.path().join("notes.txt");
+        let out = dir.path().join("out");
+        let moved = dir.path().join("moved");
+        fs::write(&source, b"notes").unwrap();
+        fs::create_dir(&out).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut progress = |p: &Progress| {
+            if p.item == "notes.txt" && !moved.exists() {
+                fs::rename(&out, &moved).unwrap();
+                stop.store(cancel, Ordering::Relaxed);
+            }
+        };
+        let ctl = Control::new(&stop, &mut progress);
+        let result = compress(&[source], Format::Zip, &out.join("notes.zip"), None, &ctl);
+        if cancel {
+            assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+        } else {
+            assert!(matches!(&result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::NotFound), "{result:?}");
+        }
+        assert!(!out.exists());
+        fs::read_dir(&moved).unwrap().count()
+    });
+    assert_eq!(leftovers, [0, 0], "stage entries after Stop and after a failed publish");
+}
+
+#[test]
+fn replacing_the_output_folder_does_not_redirect_publication() {
+    let dir = crate::test_dir::new("archive-replaced-parent-");
+    let source = dir.path().join("notes.txt");
+    let out = dir.path().join("out");
+    let moved = dir.path().join("moved");
+    fs::write(&source, b"notes").unwrap();
+    fs::create_dir(&out).unwrap();
+    let stop = AtomicBool::new(false);
+    let mut progress = |p: &Progress| {
+        if p.item == "notes.txt" && !moved.exists() {
+            fs::rename(&out, &moved).unwrap();
+            fs::create_dir(&out).unwrap();
+        }
+    };
+    let ctl = Control::new(&stop, &mut progress);
+    let result = compress(&[source], Format::Zip, &out.join("notes.zip"), None, &ctl);
+    let moved_entries = fs::read_dir(&moved).unwrap().count();
+    let replacement_entries = fs::read_dir(&out).unwrap().count();
+    assert_eq!((matches!(&result, Err(Error::Io(_))), moved_entries, replacement_entries), (true, 0, 0), "{result:?}");
+}
+
+#[test]
+fn a_destination_created_during_compression_keeps_its_contents() {
+    let dir = crate::test_dir::new("archive-destination-");
+    let file = dir.path().join("notes.txt");
+    let output = dir.path().join("notes.zip");
+    fs::write(&file, b"notes").unwrap();
+    let stop = AtomicBool::new(false);
+    let mut progress = |p: &Progress| {
+        if p.done > 0 && p.done == p.total && !output.exists() {
+            fs::write(&output, b"somebody else's file").unwrap();
+        }
+    };
+    let result = compress(&[file], Format::Zip, &output, None, &Control::new(&stop, &mut progress));
+    assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::AlreadyExists));
+    assert_eq!(fs::read(&output).unwrap(), b"somebody else's file");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn an_archive_source_truncated_after_the_first_read_prevents_publication() {
+    let dir = crate::test_dir::new("archive-truncated-");
+    let file = dir.path().join("notes.txt");
+    let mut results = Vec::new();
+    for format in [Format::Zip, Format::Tar, Format::SevenZip] {
+        let output = dir.path().join(format!("notes{}", format.extension()));
+        fs::write(&file, vec![b'a'; 256 << 10]).unwrap();
+        let stop = AtomicBool::new(false);
+        let mut changed = false;
+        let mut progress = |p: &Progress| {
+            if !changed && p.done > 0 && p.done < p.total {
+                File::options().write(true).open(&file).unwrap().set_len(p.done).unwrap();
+                changed = true;
+            }
+        };
+        let mut ctl = Control::new(&stop, &mut progress);
+        ctl.report_each_read = true;
+        let result = compress(std::slice::from_ref(&file), format, &output, None, &ctl);
+        assert!(changed, "{format:?} must report a partial read");
+        results.push((format, result, output.exists()));
+    }
+    assert!(results.iter().all(|(_, r, published)| r.is_err() && !published), "{results:?}");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_failed_directory_entry_prevents_publication() {
+    let dir = crate::test_dir::new("archive-unreadable-");
+    let input = dir.path().join("input");
+    fs::create_dir(&input).unwrap();
+    fs::write(input.join("one"), b"one").unwrap();
+    fs::write(input.join("two"), b"two").unwrap();
+    let output = dir.path().join("output.zip");
+    let (stop, mut progress) = quiet();
+    UNREADABLE_ENTRIES.replace(Some(input.clone()));
+    let result = compress(&[input], Format::Zip, &output, None, &Control::new(&stop, &mut progress));
+    UNREADABLE_ENTRIES.replace(None);
+    assert!(matches!(result, Err(Error::Io(e)) if e.raw_os_error() == Some(libc::EIO)));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
 
 /// photos/ (a.jpg, sub/b.txt, an executable, a link), and notes.txt.

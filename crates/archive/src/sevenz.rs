@@ -2,7 +2,7 @@
 //! AES-256 and its names hidden with a password). 7-Zip keeps no
 //! symbolic links: they're left out of an archive made here.
 
-use std::{fs::File, os::unix::fs::MetadataExt};
+use std::{fs::File, io::Read, os::unix::fs::MetadataExt};
 
 use sevenz_rust2::{Archive, ArchiveEntry, ArchiveReader, ArchiveWriter, EncoderMethod, NtTime, Password, encoder_options::AesEncoderOptions};
 
@@ -97,9 +97,9 @@ pub fn compress(walked: &[Walked], file: File, pw: Option<&str>, ctl: &Control) 
     }
     for item in walked {
         ctl.item(&item.name)?;
-        let (mut e, source, file_type) = match &item.kind {
-            WalkKind::Dir => (ArchiveEntry::new_directory(&item.name), None, libc::S_IFDIR),
-            WalkKind::File => (ArchiveEntry::new_file(&item.name), Some(ctl.counted(item.open()?)), libc::S_IFREG),
+        let (mut e, file_type) = match &item.kind {
+            WalkKind::Dir => (ArchiveEntry::new_directory(&item.name), libc::S_IFDIR),
+            WalkKind::File => (ArchiveEntry::new_file(&item.name), libc::S_IFREG),
             WalkKind::Symlink(_) => continue,
         };
         // (Unix permissions in the attributes' high half, as p7zip keeps them.)
@@ -119,10 +119,17 @@ pub fn compress(walked: &[Walked], file: File, pw: Option<&str>, ctl: &Control) 
             e.has_access_date = true;
             e.access_date = time;
         }
-        w.push_archive_entry(e, source).map_err(|err| match err {
-            sevenz_rust2::Error::Io(io, _) => stopped_or(io, ctl),
-            other => seven_error(other),
-        })?;
+        let push = |source: Option<&mut dyn Read>| {
+            w.push_archive_entry(e, source).map(|_| ()).map_err(|err| match err {
+                sevenz_rust2::Error::Io(io, _) => stopped_or(io, ctl),
+                other => seven_error(other),
+            })
+        };
+        if matches!(&item.kind, WalkKind::File) {
+            item.with_source(ctl, |source| push(Some(source)))?;
+        } else {
+            push(None)?;
+        }
     }
     w.finish().map_err(Error::Io)?;
     Ok(())

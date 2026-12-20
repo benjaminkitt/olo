@@ -36,10 +36,14 @@ mod udf;
 mod zipfmt;
 
 use std::{
-    fs::File,
+    ffi::OsStr,
+    fs::{File, Permissions},
     io::{self, Read, Seek},
     os::fd::AsRawFd,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -294,6 +298,8 @@ pub struct Progress {
 pub struct Control<'a> {
     pub cancel: &'a AtomicBool,
     inner: std::cell::RefCell<Inner<'a>>,
+    #[cfg(test)]
+    report_each_read: bool,
 }
 
 struct Inner<'a> {
@@ -304,7 +310,12 @@ struct Inner<'a> {
 
 impl<'a> Control<'a> {
     pub fn new(cancel: &'a AtomicBool, progress: &'a mut dyn FnMut(&Progress)) -> Control<'a> {
-        Control { cancel, inner: std::cell::RefCell::new(Inner { progress, at: Progress::default(), last: std::time::Instant::now() - std::time::Duration::from_secs(1) }) }
+        Control {
+            cancel,
+            inner: std::cell::RefCell::new(Inner { progress, at: Progress::default(), last: std::time::Instant::now() - std::time::Duration::from_secs(1) }),
+            #[cfg(test)]
+            report_each_read: false,
+        }
     }
 
     fn check(&self) -> Result<()> {
@@ -329,6 +340,8 @@ impl<'a> Control<'a> {
 
     /// Said at most twenty times a second (always when `now`).
     fn report(&self, now: bool) {
+        #[cfg(test)]
+        let now = now || self.report_each_read;
         let mut i = self.inner.borrow_mut();
         if now || i.last.elapsed() >= std::time::Duration::from_millis(50) {
             i.last = std::time::Instant::now();
@@ -418,7 +431,11 @@ fn regular_file_path(file: &File) -> io::Result<PathBuf> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Expected an open regular file."));
     }
-    Ok(PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd())))
+    Ok(descriptor_path(file))
+}
+
+fn descriptor_path(file: &File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
 fn open_archive(path: &Path) -> Result<(File, Kind)> {
@@ -602,10 +619,24 @@ pub fn archive_name(sources: &[PathBuf], format: Format) -> String {
 /// name, then put in place) of `sources`, each under its own name with
 /// what's in it.
 pub fn compress(sources: &[PathBuf], format: Format, dest: &Path, password: Option<&str>, ctl: &Control) -> Result<()> {
+    let leaf = dest.as_os_str().as_bytes().rsplit(|&byte| byte == b'/').next().unwrap_or_default();
+    if matches!(leaf, b"" | b"." | b"..") {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+    }
+    let leaf = OsStr::from_bytes(leaf);
+    let exists = || io::Error::new(io::ErrorKind::AlreadyExists, format!("{} is there already", dest.display()));
+    if dest.symlink_metadata().is_ok() {
+        return Err(exists().into());
+    }
     let walked = sink::walk(sources, ctl.cancel)?;
     ctl.total(walked.iter().map(|w| w.size).sum());
-    let parent = dest.parent().unwrap_or(Path::new("."));
-    let partial = parent.join(format!(".{}.olo-partial", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    // Each temporary path drops before the descriptor it uses is closed.
+    let parent_dir = File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(parent)?;
+    let pinned_parent = descriptor_path(&parent_dir);
+    let stage = tempfile::Builder::new().prefix(".olo-compress-").permissions(Permissions::from_mode(0o700)).tempdir_in(&pinned_parent)?;
+    let stage_dir = File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW).open(stage.path())?;
+    let partial = tempfile::TempPath::try_from_path(descriptor_path(&stage_dir).join("archive"))?;
     let file = File::create_new(&partial)?;
     let made = match format {
         Format::Zip => zipfmt::compress(&walked, file, password, ctl),
@@ -617,20 +648,15 @@ pub fn compress(sources: &[PathBuf], format: Format, dest: &Path, password: Opti
         Format::TarZst => tarfmt::compress(&walked, file, Codec::Zstd, ctl),
     };
     ctl.done();
-    match made {
-        Ok(()) => {
-            if dest.symlink_metadata().is_ok() {
-                let _ = std::fs::remove_file(&partial);
-                return Err(Error::Io(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} is there already", dest.display()))));
-            }
-            std::fs::rename(&partial, dest)?;
-            Ok(())
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&partial);
-            Err(e)
-        }
+    made?;
+    ctl.check()?;
+    let current = parent.metadata()?;
+    let pinned = parent_dir.metadata()?;
+    if (current.dev(), current.ino()) != (pinned.dev(), pinned.ino()) {
+        return Err(io::Error::other(format!("{} changed during compression", parent.display())).into());
     }
+    partial.persist_noclobber(pinned_parent.join(leaf)).map_err(|e| if e.error.kind() == io::ErrorKind::AlreadyExists { exists() } else { e.error })?;
+    Ok(())
 }
 
 #[cfg(test)]

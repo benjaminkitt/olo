@@ -6,7 +6,7 @@
 //! limit.
 
 use std::{
-    io::{BufRead, Seek},
+    io::{self, BufRead, Read, Seek},
     path::Path,
 };
 
@@ -46,6 +46,26 @@ pub enum Heif {
 
 /// Largest picture decoded (pixels), as for other formats.
 const MAX_PIXELS: u64 = (1 << 30) / 4;
+
+/// Most encoded bytes held for the HEIF metadata and picture decoders.
+const MAX_HEIF_BYTES: u64 = 128 << 20;
+
+fn read_capped(mut from: impl Read, limit: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    from.by_ref().take(limit).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 == limit {
+        let mut next = [0];
+        loop {
+            match from.read(&mut next) {
+                Ok(0) => break,
+                Ok(_) => return Ok(None),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(Some(bytes))
+}
 
 fn avif(data: &[u8]) -> Result<DynamicImage, String> {
     let parsed = avif_parse::read_avif(&mut &data[..]).map_err(|e| format!("{e:?}"))?;
@@ -987,7 +1007,7 @@ fn decode_file(file: &std::fs::File, name: &Path) -> Result<(DynamicImage, Strin
     head[..n].copy_from_slice(&buffered[..n]);
     #[cfg(test)]
     path_tests::after_probe(name);
-    decode_from(&head[..n], reader, name)
+    decode_from(probe_format(&head[..n], name), reader, name)
 }
 
 /// Decode `path`, returning the picture (in sRGB: one with a colour
@@ -1002,7 +1022,11 @@ pub fn open(path: &Path) -> Result<(DynamicImage, String), String> {
 /// (a Telegram sticker) and the formats with no signature. Nothing is
 /// opened by that name.
 pub fn open_bytes(data: &[u8], name: &Path) -> Result<(DynamicImage, String), String> {
-    let (img, format, icc) = decode_from(&data[..data.len().min(12)], std::io::Cursor::new(data), name)?;
+    let (img, format, icc) = match probe_format(data, name) {
+        PictureFormat::Heif(kind) => decode_heif(data, kind)?,
+        PictureFormat::Lottie => (lottie::first_frame(data)?, "Lottie".into(), None),
+        format => decode_from(format, std::io::Cursor::new(data), name)?,
+    };
     Ok((to_srgb(img, icc.as_deref()), format))
 }
 
@@ -1013,31 +1037,54 @@ fn decode(path: &Path) -> Result<(DynamicImage, String, Option<Vec<u8>>), String
     decode_file(&file, path)
 }
 
-/// The picture `r` reads from its start, whose first bytes are `head`, as
-/// [`decode`] gives it: `name` is the file's.
-fn decode_from<R: BufRead + Seek>(head: &[u8], mut r: R, name: &Path) -> Result<(DynamicImage, String, Option<Vec<u8>>), String> {
+fn decode_heif(data: &[u8], kind: Heif) -> Result<(DynamicImage, String, Option<Vec<u8>>), String> {
+    if data.len() as u64 > MAX_HEIF_BYTES {
+        return Err("HEIF: too large".into());
+    }
+    // An iPhone's pictures can embed a Display P3 profile.
+    let icc = heifer::read_metadata(data).ok().and_then(|m| m.icc_profile);
+    match kind {
+        Heif::Avif => avif(data).map(|i| (i, "AVIF".into(), icc)),
+        // Some HEIF files hold AV1 under a generic brand.
+        Heif::Hevc => heic(data).map(|i| (i, "HEIC".into(), icc.clone())).or_else(|e| avif(data).map(|i| (i, "AVIF".into(), icc)).map_err(|_| e)),
+    }
+}
+
+enum PictureFormat {
+    Jxl,
+    Heif(Heif),
+    Lottie,
+    Other,
+}
+
+fn probe_format(head: &[u8], name: &Path) -> PictureFormat {
     if is_jxl(head) {
-        let mut decoder = jxl_oxide::integration::JxlDecoder::new(r).map_err(|e| e.to_string())?;
-        let icc = image::ImageDecoder::icc_profile(&mut decoder).ok().flatten();
-        let img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-        return Ok((img, "JPEG XL".into(), icc));
+        PictureFormat::Jxl
+    } else if let Some(kind) = heif_brand(head) {
+        PictureFormat::Heif(kind)
+    } else if name.extension().is_some_and(|e| e.eq_ignore_ascii_case("tgs")) {
+        PictureFormat::Lottie
+    } else {
+        PictureFormat::Other
     }
-    if let Some(kind) = heif_brand(head) {
-        let mut data = Vec::new();
-        r.read_to_end(&mut data).map_err(|e| e.to_string())?;
-        // (An iPhone's photos: Display P3, its profile embedded.)
-        let icc = heifer::read_metadata(&data).ok().and_then(|m| m.icc_profile);
-        return match kind {
-            Heif::Avif => avif(&data).map(|i| (i, "AVIF".into(), icc)),
-            // Some HEIF files hold AV1 under a generic brand.
-            Heif::Hevc => heic(&data).map(|i| (i, "HEIC".into(), icc.clone())).or_else(|e| avif(&data).map(|i| (i, "AVIF".into(), icc)).map_err(|_| e)),
-        };
-    }
-    // A Telegram sticker (or a Lottie animation, gzipped): its first frame.
-    if name.extension().is_some_and(|e| e.eq_ignore_ascii_case("tgs")) {
-        let mut data = Vec::new();
-        r.read_to_end(&mut data).map_err(|e| e.to_string())?;
-        return lottie::first_frame(&data).map(|i| (i, "Lottie".into(), None));
+}
+
+/// Decode `r` from its start. For other formats the reader also uses
+/// the file's name and its own format probe.
+fn decode_from<R: BufRead + Seek>(format: PictureFormat, r: R, name: &Path) -> Result<(DynamicImage, String, Option<Vec<u8>>), String> {
+    match format {
+        PictureFormat::Jxl => {
+            let mut decoder = jxl_oxide::integration::JxlDecoder::new(r).map_err(|e| e.to_string())?;
+            let icc = image::ImageDecoder::icc_profile(&mut decoder).ok().flatten();
+            let img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+            return Ok((img, "JPEG XL".into(), icc));
+        }
+        PictureFormat::Heif(kind) => {
+            let data = read_capped(r, MAX_HEIF_BYTES).map_err(|e| e.to_string())?.ok_or("HEIF: too large")?;
+            return decode_heif(&data, kind);
+        }
+        PictureFormat::Lottie => return lottie::first_frame_from(r).map(|i| (i, "Lottie".into(), None)),
+        PictureFormat::Other => {}
     }
     // (By its name first, as `ImageReader::open` takes it, then by what
     // it holds.)
@@ -1267,6 +1314,72 @@ mod tests {
         assert_eq!(heif_brand(&ftyp(b"mif1")), Some(Heif::Hevc));
         assert_eq!(heif_brand(&ftyp(b"isom")), None);
         assert_eq!(heif_brand(b"\x89PNG\r\n\x1a\n\0\0\0\0"), None);
+    }
+
+    #[test]
+    fn file_and_slice_decoding_agree_on_an_overlapping_header() {
+        let bytes = b"\xff\x0a\0\x18ftypavif";
+        let dir = crate::test_dir::new("image-probe-order-");
+        let path = dir.path().join("picture.tgs");
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(open_bytes(bytes, &path).unwrap_err(), open(&path).unwrap_err());
+    }
+
+    #[test]
+    fn the_heif_reader_stops_after_the_first_byte_over_its_limit() {
+        use std::{
+            cell::Cell,
+            io::{self, Read},
+        };
+
+        const LIMIT: u64 = 128 << 20;
+
+        struct Container<'a> {
+            head: &'a [u8],
+            read: &'a Cell<u64>,
+        }
+
+        impl Read for Container<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let position = self.read.get();
+                let n = (LIMIT + 2 - position).min(buf.len() as u64) as usize;
+                let start = position.min(self.head.len() as u64) as usize;
+                let head = &self.head[start..];
+                let header_bytes = n.min(head.len());
+                buf[..header_bytes].copy_from_slice(&head[..header_bytes]);
+                buf[header_bytes..n].fill(0);
+                self.read.set(position + n as u64);
+                Ok(n)
+            }
+        }
+
+        impl Seek for Container<'_> {
+            fn seek(&mut self, _: io::SeekFrom) -> io::Result<u64> {
+                Err(io::Error::from(io::ErrorKind::Unsupported))
+            }
+        }
+
+        let read = [b"\0\0\0\x18ftypavif", b"\0\0\0\x18ftypheic"].map(|head| {
+            let read = Cell::new(0);
+            let reader = io::BufReader::with_capacity(1, Container { head, read: &read });
+            let name = Path::new("picture");
+            let result = decode_from(probe_format(head, name), reader, name);
+            (result.is_err(), read.get())
+        });
+        assert_eq!(read, [(true, LIMIT + 1); 2]);
+
+        let dir = crate::test_dir::new("heif-limit-");
+        let path = dir.path().join("picture.avif");
+        let mut data = vec![0; LIMIT as usize + 1];
+        data[..12].copy_from_slice(b"\0\0\0\x18ftypavif");
+        assert!(open_bytes(&data, &path).unwrap_err().contains("too large"));
+        {
+            use std::io::Write;
+            let mut file = std::fs::File::create(&path).unwrap();
+            file.write_all(&data[..12]).unwrap();
+            file.set_len(LIMIT + 1).unwrap();
+        }
+        assert!(open(&path).unwrap_err().contains("too large"));
     }
 
     /// `OLO_SAMPLES=dir cargo test -p olo-images samples -- --ignored`
