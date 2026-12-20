@@ -58,6 +58,8 @@ pub struct Entry {
 pub struct Shown(std::sync::OnceLock<std::sync::Arc<ShownTexts>>, std::sync::OnceLock<u64>);
 
 pub struct ShownTexts {
+    /// Its label on one line (a line break a space), as every view draws
+    /// it.
     pub name: SharedString,
     pub size: SharedString,
     modified: olo_sync::Mutex<Option<Modified>>,
@@ -121,7 +123,7 @@ impl Entry {
         })
     }
 
-    /// Its texts in a list, made the first time they're asked for.
+    /// Its texts as shown, made the first time they're asked for.
     pub fn shown(&self) -> &ShownTexts {
         self.shown.0.get_or_init(|| {
             let kind = match (self.downloading, self.broken) {
@@ -149,7 +151,8 @@ impl Entry {
     }
 
     /// Downloads show the final name. Launchers keep their file name
-    /// until the main command has permission to run.
+    /// until the main command has permission to run. (Drawn on one line,
+    /// as `shown().name`.)
     pub fn label(&self) -> &str {
         if let Some(l) = &self.launcher {
             return &l.label;

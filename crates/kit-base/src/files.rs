@@ -547,7 +547,7 @@ pub fn file_uri(path: &std::path::Path) -> String {
 }
 
 /// The paths in a `text/uri-list`: one URI a line (`file://` or `rex://`),
-/// `#` comments.
+/// `#` comments. A `file://` URI of another computer names none.
 pub fn uri_list_paths(list: &str) -> Vec<std::path::PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     let decode = |raw: &str| -> Option<Vec<u8>> {
@@ -576,8 +576,13 @@ pub fn uri_list_paths(list: &str) -> Vec<std::path::PathBuf> {
                 return crate::tracker::RexPath::parse(l).map(|r| r.to_path_buf());
             }
             let rest = l.strip_prefix("file://")?;
-            // file://host/path: only this computer's.
-            let path = if rest.starts_with('/') { rest } else { &rest[rest.find('/')?..] };
+            // file://host/path: only this computer's (no host, `localhost`
+            // or its hostname).
+            let at = rest.find('/')?;
+            if !olo_xdg::open::is_this_computer(&rest[..at]) {
+                return None;
+            }
+            let path = &rest[at..];
             Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(decode(path)?)))
         })
         .collect()

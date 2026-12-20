@@ -1710,12 +1710,19 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   cut mark, `text/uri-list` and the paths as text (the kit's clipboard
   offers each form under its own MIME type);
   `copied_files(mime, data)` reads one of `FILES` back (paths, and
-  whether they were cut). `offers(types)` says whether the clipboard has
+  whether they were cut), and `copied_uris` its entries as written. A
+  list that isn't UTF-8 names nothing, nor does GNOME's without its
+  `copy` or `cut` line, and a `file://` URI of another computer names
+  no path (`uri_list_paths`, by XDG's `is_this_computer`: no host,
+  `localhost` or this computer's hostname). `offers(types)` says whether the clipboard has
   any of them, as the app last heard (its windows hear while they have
-  the keyboard): for enabling Paste. Tracker copies files so, and its
+  the keyboard): for enabling Paste. Tracker copies files so (its
+  `copy_clip` holds the paths as text, so its own fields paste them as
+  another program's do), and its
   Paste takes files (moving cut ones, then holding them copied where they
   went), a picture (`Pasted Picture.png`, of its kind) or text (a
-  clipping). `hold_then(clip, ready)` calls `ready` once the display has
+  clipping). A list of files that names none here pastes nothing, not
+  its text. `hold_then(clip, ready)` calls `ready` once the display has
   it; `read(types)` is what's copied, in the first of `types` offered.
   For another display (a socket's name in `XDG_RUNTIME_DIR` or its path;
   None, the environment's): `read_all(display)` is what's copied, every
@@ -31151,8 +31158,13 @@ deferred so the Tracker can update the window back):
   lists and changes it): the kit's window (`olo_kit::go_to`, shared
   with the file panels, "File panels" above) with Tracker's own names
   in its list (`goto::Names`: its icons, marks and a link's slant),
-  a dialog over the folder's window: the field holds a path copied
-  (absolute, `~/…` as written, a `file://` URI's:
+  a dialog over the folder's window: the field holds a file copied,
+  read from its list (`text/uri-list` or GNOME's) so that it names
+  exactly that file, a trailing space, a line break or a byte that
+  isn't UTF-8 kept (a list of several entries, or of one that isn't a
+  file on this computer, puts none in; a `rex://` entry counts only as
+  `rex://local`), else a path
+  copied as text (absolute, `~/…` as written, a `file://` URI's:
   `olo_kit_base::files::written_path`, which takes quotes and a
   trailing newline too, as the palette's Go to does), selected, so Return goes; the
   names its folder has that what's typed could be listed under it,

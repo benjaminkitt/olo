@@ -178,9 +178,23 @@ pub fn places_changed() {
     ask(FolderAsk::Refresh);
 }
 
-/// Copies `clip` (each form's type and data) to the clipboard.
+/// Copies `clip` (each form's type and data) to the clipboard. Its first
+/// text form, with the others that share its data, goes as one text,
+/// offered as those types again, so a field of Tracker's own pastes it as
+/// another program's does.
 pub fn copy_clip(clip: olo_kit_base::clipboard::Clip) {
-    let entries = clip.into_iter().map(|(mime, bytes)| ClipboardEntry::Data(ClipboardData { mime, bytes })).collect();
+    let mut text: Option<(std::sync::Arc<[u8]>, Option<String>)> = None;
+    let mut entries = Vec::new();
+    for (mime, bytes) in clip {
+        if olo_kit::clipboard::TEXT_TYPES.contains(&mime.as_str()) {
+            let (first, utf8) = text.get_or_insert_with(|| (bytes.clone(), std::str::from_utf8(&bytes).ok().map(str::to_owned)));
+            if utf8.is_some() && std::sync::Arc::ptr_eq(first, &bytes) {
+                continue;
+            }
+        }
+        entries.push(ClipboardEntry::Data(ClipboardData { mime, bytes }));
+    }
+    entries.extend(text.and_then(|(_, t)| t).map(|t| ClipboardEntry::String(olo_kit::ClipboardString::new(t))));
     olo_kit::clipboard::write(ClipboardItem::from_entries(entries));
 }
 

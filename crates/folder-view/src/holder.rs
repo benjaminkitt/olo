@@ -167,6 +167,48 @@ pub fn ask(ask: FolderAsk) {
     holder().ask(ask);
 }
 
+/// What views ask of the app in tests, by path: each job's destination,
+/// each remote save's folder and each thing made.
+#[cfg(test)]
+pub(crate) mod asked {
+    use std::{
+        path::{Path, PathBuf},
+        sync::Mutex,
+    };
+
+    use super::{FolderAsk, Holder, SavedFolder};
+
+    static ASKED: Mutex<Vec<(&str, PathBuf)>> = Mutex::new(Vec::new());
+
+    struct Recorder;
+
+    impl Holder for Recorder {
+        fn ask(&self, ask: FolderAsk) {
+            let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+            match ask {
+                FolderAsk::Job { dest: Some(dest), .. } => asked.push(("job", dest)),
+                FolderAsk::RemoteSave { dir, .. } => asked.push(("remote save", dir)),
+                FolderAsk::Made(_, paths) => asked.extend(paths.into_iter().map(|p| ("made", p))),
+                _ => {}
+            }
+        }
+
+        fn saved(&self, _: SavedFolder) -> Option<String> {
+            None
+        }
+    }
+
+    /// Records what views ask from now on (the holder in every test after).
+    pub fn record() {
+        super::set_holder(Recorder);
+    }
+
+    /// What has been asked for in or into `dir`.
+    pub fn into(dir: &Path) -> Vec<&'static str> {
+        ASKED.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, p)| p.starts_with(dir)).map(|(what, _)| *what).collect()
+    }
+}
+
 /// What of the app's the views show, by the names they had in Tracker.
 pub(crate) mod backups {
     use std::path::Path;

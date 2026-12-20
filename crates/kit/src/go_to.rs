@@ -159,6 +159,40 @@ fn clipboard_path(text: &str) -> Option<String> {
     Some(shown)
 }
 
+/// The most of one form of the clipboard read for a path: a list of one
+/// file, or one path as text, is far smaller.
+const COPIED_MOST: usize = 64 << 10;
+
+/// The path one form of the clipboard (`form`) names, as the field shows
+/// it: a list of files' one entry exactly, if it's a file here (a Rex
+/// path only as `rex://local`), else a path written whole in its text. `Some(None)` names none and stops
+/// there (a list of several entries, of one that isn't a file here, or
+/// one that can't be read); None goes on to the next form (an empty
+/// list, or one not given).
+fn copied_path(form: &str, data: crate::clipboard::Transfer) -> Option<Option<String>> {
+    let list = olo_kit_base::clipboard::FILES.contains(&form);
+    let data = match data {
+        Ok(data) => data,
+        Err(crate::clipboard::ReadError::TooLarge) if list => return Some(None),
+        Err(_) => return None,
+    };
+    if !list {
+        return Some(clipboard_path(std::str::from_utf8(&data).ok()?));
+    }
+    let Some((uris, _)) = olo_kit_base::clipboard::copied_uris(form, &data) else {
+        return Some(None);
+    };
+    match &uris[..] {
+        [] => None,
+        [uri] => Some(match &files::uri_list_paths(uri)[..] {
+            [path] if RexPath::is_rex(path) => RexPath::from_path(path).and_then(|r| r.local_path()).and_then(|p| clipboard_path(&files::file_uri(&p))),
+            [path] => clipboard_path(&files::file_uri(path)),
+            _ => None,
+        }),
+        _ => Some(None),
+    }
+}
+
 fn local_file_uri(path: &Path) -> Option<String> {
     if path.is_absolute() { Some(files::file_uri(path)) } else { Some(files::file_uri(&std::path::absolute(path).ok()?)) }
 }
@@ -274,8 +308,9 @@ pub fn open<N: Names>(base: PathBuf, text: impl Into<String>, on_go: impl Fn(Pat
 
 /// What the window is told by its workers.
 pub enum GoMsg<E> {
-    /// A path in the clipboard, as the window opened.
-    Copied(String),
+    /// What the clipboard held as the window opened: a path to put in, if
+    /// it held one.
+    Copied(Option<String>),
     /// A folder read.
     Read(PathBuf, Vec<E>),
 }
@@ -293,6 +328,8 @@ pub struct GoTo<N: Names> {
     reading: HashSet<PathBuf>,
     /// A row chosen with ↑↓, which Return takes.
     chosen: bool,
+    /// The clipboard has been looked at for a path (put in, if any).
+    clipboard_read: bool,
     error: Option<String>,
     on_go: Box<dyn Fn(PathBuf) + Send>,
     names: PhantomData<N>,
@@ -306,13 +343,19 @@ impl<N: Names> GoTo<N> {
             field.update(cx, |f, cx| f.caret_to_end(cx));
         } else {
             // A path copied, ready to go to (read off the looper; put in
-            // unless something's been typed by then).
+            // unless something's been typed by then): a copied file by its
+            // list's URI, which names it exactly, else the text.
             let to = cx.messenger();
-            crate::clipboard::paste_item(move |item| {
-                if let Some(p) = item.and_then(|c| c.text()).as_deref().and_then(clipboard_path) {
-                    to.send(GoMsg::Copied(p));
-                }
-            });
+            crate::clipboard::paste_bounded_first(
+                |offered| {
+                    let forms = olo_kit_base::clipboard::FILES.into_iter().chain(crate::clipboard::TEXT_TYPES);
+                    forms.filter(|form| offered.iter().any(|t| t == form)).map(|form| (form, COPIED_MOST)).collect()
+                },
+                copied_path,
+                move |found| {
+                    to.send(GoMsg::Copied(found.flatten()));
+                },
+            );
         }
         field.focus(cx);
         cx.subscribe(&field, |g: &mut GoTo<N>, e: &TextFieldEvent, cx| match e {
@@ -324,7 +367,19 @@ impl<N: Names> GoTo<N> {
             TextFieldEvent::Entered => g.go(cx),
             TextFieldEvent::Typed(_) => {}
         });
-        let mut g = GoTo { field, base, list: ListModel::new(false), matches: Vec::new(), read: HashMap::new(), reading: HashSet::new(), chosen: false, error: None, on_go, names: PhantomData };
+        let mut g = GoTo {
+            field,
+            base,
+            list: ListModel::new(false),
+            matches: Vec::new(),
+            read: HashMap::new(),
+            reading: HashSet::new(),
+            chosen: false,
+            clipboard_read: false,
+            error: None,
+            on_go,
+            names: PhantomData,
+        };
         g.update_matches(cx);
         g
     }
@@ -336,6 +391,9 @@ impl<N: Names> GoTo<N> {
     /// The names the typed path could go on to, from its folder as read
     /// (read now, on a worker, if it hasn't been).
     fn update_matches(&mut self, cx: &mut Cx<Self>) {
+        // (Its rows are new: a press held on an old one does nothing when
+        // it's let go.)
+        self.list.rows_replaced();
         let Some((dir, prefix)) = split(self.field.read(cx).text(), &self.base) else {
             self.matches.clear();
             cx.invalidate();
@@ -436,7 +494,7 @@ impl<N: Names> GoTo<N> {
         }
         let Some(path) = parse(&text, &self.base) else { return };
         if !RexPath::is_rex(&path) && std::fs::symlink_metadata(&path).is_err() {
-            self.error = Some(format!("There's nothing at {}.", shown(&path)));
+            self.error = Some(format!("There's nothing at {}.", files::display_basename(OsStr::new(&shown(&path)))));
             cx.invalidate();
             return;
         }
@@ -452,7 +510,10 @@ impl<N: Names> View for GoTo<N> {
     fn message(&mut self, message: GoMsg<N::Entry>, cx: &mut Cx<Self>) {
         match message {
             GoMsg::Copied(p) => {
-                if self.text(cx).is_empty() {
+                self.clipboard_read = true;
+                if let Some(p) = p
+                    && self.text(cx).is_empty()
+                {
                     self.field.update(cx, |f, cx| {
                         f.set_text(p, cx);
                         f.select_all_text(cx);
@@ -462,8 +523,14 @@ impl<N: Names> View for GoTo<N> {
             }
             GoMsg::Read(dir, entries) => {
                 self.reading.remove(&dir);
+                // (The rows are made again only for the folder the typed
+                // path is in now: one read for a path typed before is kept
+                // for later, and the name chosen stays chosen.)
+                let now = split(self.field.read(cx).text(), &self.base).is_some_and(|(d, _)| d == dir);
                 self.read.insert(dir, Arc::new(entries));
-                self.update_matches(cx);
+                if now {
+                    self.update_matches(cx);
+                }
             }
         }
     }
@@ -747,6 +814,138 @@ mod tests {
             crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
             assert_eq!(replies.recv_timeout(guard).unwrap(), file);
         }
+    }
+
+    /// A copy offering `forms` (each a type and its data as written), with
+    /// `text` as its text.
+    fn copied(forms: Vec<(&str, Vec<u8>)>, text: &str) -> olo_interface::ClipboardItem {
+        use olo_interface::{ClipboardData, ClipboardEntry, ClipboardItem, ClipboardString};
+        let mut entries: Vec<_> = forms.into_iter().map(|(mime, bytes)| ClipboardEntry::Data(ClipboardData { mime: mime.into(), bytes: bytes.into() })).collect();
+        entries.push(ClipboardEntry::String(ClipboardString::new(text.to_owned())));
+        ClipboardItem::from_entries(entries)
+    }
+
+    /// A file manager's lists of files (GNOME's, then `text/uri-list`)
+    /// holding `uris` as written.
+    fn lists(uris: &[Vec<u8>]) -> Vec<(&'static str, Vec<u8>)> {
+        let gnome = [b"copy".to_vec()].iter().chain(uris).map(Vec::as_slice).collect::<Vec<_>>().join(&b'\n');
+        let list: Vec<u8> = uris.iter().flat_map(|u| [u.as_slice(), b"\r\n"].concat()).collect();
+        olo_kit_base::clipboard::FILES.into_iter().zip([gnome, list]).collect()
+    }
+
+    /// A copied list of files puts a path in only when it names one file
+    /// on this computer, whatever its text says: not for several entries,
+    /// one of another computer or another Rex host, one that isn't UTF-8,
+    /// GNOME's list without its `copy` line, or a list too long to read.
+    /// Another computer's URI as text puts none in either.
+    #[test]
+    fn a_copied_list_fills_the_field_only_when_it_names_one_file_here() {
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-lists-");
+        let one = dir.path().join("one");
+        std::fs::write(&one, "file").unwrap();
+        let here = one.to_string_lossy().into_owned();
+        let uri = |path: &Path| files::file_uri(path).into_bytes();
+        let one_uri = files::file_uri(&one);
+        let at = one_uri.strip_prefix("file://").unwrap();
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+        let foreign = format!("not-{}", host.trim());
+        assert!(!olo_xdg::open::is_this_computer(&foreign), "{foreign} is this computer");
+        let elsewhere = format!("file://{foreign}{at}");
+        let raw = [b"file://".as_slice(), dir.path().to_string_lossy().as_bytes(), b"/notes-\xff"].concat();
+        let headless = [uri(&dir.path().join("two")), b"\n".to_vec(), uri(&one)].concat();
+        let many: Vec<Vec<u8>> = (0..700).map(|i| uri(&dir.path().join(format!("{i:0>90}")))).collect();
+        // A case's name, what's copied (the forms and the text) and the
+        // file the field names after (none: nothing put in).
+        type Case<'a> = (&'a str, Vec<(&'a str, Vec<u8>)>, &'a str, Option<&'a Path>);
+        let mut cases: Vec<Case> = vec![
+            ("two files", lists(&[uri(&one), uri(&dir.path().join("two"))]), &here, None),
+            ("a file and a share", lists(&[uri(&one), b"smb://server/share/two".to_vec()]), &here, None),
+            ("two shares", lists(&[b"smb://server/share/one".to_vec(), b"smb://server/share/two".to_vec()]), &here, None),
+            ("another computer's file", lists(&[elsewhere.clone().into_bytes()]), &elsewhere, None),
+            ("another computer's file as text", vec![], &elsewhere, None),
+            ("another host's Rex file", lists(&[b"rex://dev-box/home/dev/report".to_vec()]), &here, None),
+            ("a name that isn't UTF-8", lists(&[raw]), &here, None),
+            ("GNOME's list without its copy line", vec![(olo_kit_base::clipboard::FILES[0], headless)], &here, None),
+            ("a list too long to read", lists(&many), &here, None),
+            ("this computer's file by localhost", lists(&[format!("file://localhost{at}").into_bytes()]), "", Some(&one)),
+        ];
+        let local_rex = one.to_str().map(|p| files::file_uri(&RexPath::new(olo_kit_base::tracker::LOCAL_HOST, p).to_path_buf()).into_bytes());
+        if let Some(local_rex) = local_rex {
+            cases.push(("this computer's file by rex://local", lists(&[local_rex]), "", Some(&one)));
+        }
+        let mut wrong = Vec::new();
+        for (case, forms, text, want) in cases {
+            crate::clipboard::write(copied(forms, text));
+            let window = open::<Plain>(dir.path().to_owned(), "", |_| {});
+            crate::lint::until_drawn(&window, "the clipboard read", |v, _| v.clipboard_read);
+            let field = crate::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.text(cx)).unwrap());
+            let named = (!field.is_empty()).then(|| parse(&field, dir.path()));
+            if named != want.map(|p| Some(p.to_owned())) {
+                wrong.push(format!("{case}: {field:?}"));
+            }
+            window.close();
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A path with a line break in it that names nothing is said on one
+    /// line.
+    #[test]
+    fn a_missing_path_with_a_line_break_is_said_on_one_line() {
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-line-break-");
+        let typed = format!("{}/First%0ASecond", files::file_uri(dir.path()));
+        let window = open::<Plain>(dir.path().to_owned(), typed, |_| {});
+        crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(crate::lint::DRAWN_GUARD).unwrap();
+        let said: Vec<String> = crate::lint::drawn(&window, |cx| cx.agent_nodes().iter().filter_map(|n| n.name.as_ref()).filter(|n| n.contains("nothing at")).map(|n| n.to_string()).collect());
+        assert!(matches!(&said[..], [one] if one.ends_with("/First Second.")), "{said:?}");
+    }
+
+    /// The names of a folder read for a path typed before, come after the
+    /// typed path's folder is listed, leave the name chosen there chosen.
+    #[test]
+    fn a_late_reply_for_another_folder_keeps_the_chosen_name() {
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-late-");
+        for name in ["a1", "a2"] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+        }
+        let window = open::<Plain>(dir.path().to_owned(), "a", |_| {});
+        crate::lint::until_drawn(&window, "the two names", |v, _| v.matches.len() == 2);
+        let guard = crate::lint::DRAWN_GUARD;
+        crate::lint::drawn(&window, |cx| cx.headless_key("down")).recv_timeout(guard).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        crate::lint::drawn(&window, move |cx| {
+            cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.message(GoMsg::Read(elsewhere, Vec::new()), cx));
+        });
+        crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
+        let field = crate::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.text(cx)).unwrap());
+        assert_eq!(field, "a1");
+    }
+
+    /// A double click held on a folder while Tab puts it in opens none of
+    /// the names in it when it is let go.
+    #[test]
+    fn a_double_click_held_through_tab_opens_nothing_in_the_folder() {
+        use olo_interface::{Modifiers, MouseButton};
+
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-held-");
+        std::fs::create_dir(dir.path().join("Sub")).unwrap();
+        std::fs::write(dir.path().join("Sub/inside"), "file").unwrap();
+        let window = open::<Plain>(dir.path().to_owned(), "Su", |_| {});
+        crate::lint::until_drawn(&window, "the folder", |v, _| v.matches.len() == 1);
+        let guard = crate::lint::DRAWN_GUARD;
+        let at = crate::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut GoTo<Plain>, _| v.list.row_bounds(0).center()).unwrap());
+        for (down, clicks) in [(true, 1), (false, 1), (true, 2)] {
+            crate::lint::drawn(&window, move |cx| cx.headless_clicks(at, MouseButton::Left, down, Modifiers::default(), clicks)).recv_timeout(guard).unwrap();
+        }
+        crate::lint::drawn(&window, |cx| cx.headless_key("tab")).recv_timeout(guard).unwrap();
+        crate::lint::until_drawn(&window, "the folder's names", |v, _| v.matches.first().is_some_and(|e| e.name == "inside"));
+        crate::lint::drawn(&window, move |cx| cx.headless_clicks(at, MouseButton::Left, false, Modifiers::default(), 2)).recv_timeout(guard).unwrap();
+        let field = crate::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.text(cx)).unwrap());
+        assert_eq!(field, "Sub/");
     }
 
     #[test]

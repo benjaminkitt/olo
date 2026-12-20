@@ -22,6 +22,7 @@ pub mod clipboard;
 #[cfg(not(target_os = "linux"))]
 #[path = "clipboard_nonlinux.rs"]
 pub mod clipboard;
+mod clipboard_files;
 pub mod clock;
 pub mod commands;
 pub mod files;

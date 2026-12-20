@@ -499,7 +499,7 @@ impl FolderWin {
         }
         olo_kit::agent::record(
             g,
-            olo_kit::agent::Node { role: "ListItem", name: Some(e.label().to_owned().into()), bounds: r, enabled: true, clickable: true, selected: Some(selected), ..Default::default() },
+            olo_kit::agent::Node { role: "ListItem", name: Some(e.shown().name.clone()), bounds: r, enabled: true, clickable: true, selected: Some(selected), ..Default::default() },
         );
         let icon = Bounds { origin: point(r.left() + px(m::CELL_INSET), r.center().y - px(items::MINI / 2.0)), size: size(px(items::MINI), px(items::MINI)) };
         let name = items::icon_of(e);
@@ -513,14 +513,14 @@ impl FolderWin {
             icons::paint(g, icon, name);
         }
         if crate::backups::backed_up(&e.path) {
-            items::paint_mark(g, icon, e.label(), &p);
+            items::paint_mark(g, icon, &e.shown().name, &p);
         }
         let x = icon.right() + px(m::MARK_GAP);
         let right = r.right() - px(if e.is_dir { DISCLOSURE_ROOM } else { m::CELL_INSET });
         if !(active && self.editing.as_ref().is_some_and(|r| r.path == e.path)) {
             // (Cut in its middle: the number and the extension that tell
             // two long names apart stay.)
-            style::label_fit_middle(g, x, r.center().y, Align::Left, e.label().to_owned(), style::PLAIN_SIZE, items::name_font(e.is_link), text_color, (right - x).max(px(0.0)));
+            style::label_fit_middle(g, x, r.center().y, Align::Left, e.shown().name.clone(), style::PLAIN_SIZE, items::name_font(e.is_link), text_color, (right - x).max(px(0.0)));
         }
         // Something dragged over it that would go into it.
         if self.dropping == Some((k, Some(i))) {
@@ -609,7 +609,7 @@ impl FolderWin {
                     size: items::MINI,
                     hotspot: point((at.x - left).clamp(px(0.0), px(items::MINI)), (at.y - icon_top).clamp(px(0.0), px(items::MINI))),
                     ask,
-                    name: entry.label().to_owned(),
+                    name: entry.shown().name.to_string(),
                 };
                 items::start(cx, self.id, d, || FolderMsg::DragOver);
                 cx.invalidate();
@@ -852,7 +852,7 @@ impl FolderWin {
             (Some(row), Some(r)) => {
                 let e = self.column(k).1[row].clone();
                 let cell = Bounds { origin: point(px(m::CELL_INSET - m::TIGHT), px(m::TIGHT + row as f32 * m::LIST_ROW)), size: size(px(shown - m::CELL_INSET), px(m::LIST_ROW)) };
-                let l = items::layout_item(cell, e.label(), items::Look::Mini, e.is_link);
+                let l = items::layout_item(cell, &e.shown().name, items::Look::Mini, e.is_link);
                 Some(r.element(cx, &l, Point::default()))
             }
             _ => None,
@@ -966,7 +966,7 @@ fn draw_preview(g: &mut Painter, e: &Entry, rect: Bounds<Pixels>) {
     // meeting at the centre, keys right-aligned.
     let mut y = image_box.bottom() + px(m::SPACING);
     let bold = style::ui_font(FontWeight::BOLD);
-    for line in items::wrap_lines(e.label(), &bold, area.size.width, 3) {
+    for line in items::wrap_lines(&e.shown().name, &bold, area.size.width, 3) {
         let at = style::label(g, area.center().x, y + px(m::LABEL_ROW / 2.0), Align::Center, line.clone(), style::PLAIN_SIZE, bold.clone(), style::c(p.document_text));
         olo_kit::agent::record(g, olo_kit::agent::Node::label(line, at));
         y += px(style::PLAIN_SIZE * style::LINE_HEIGHT);

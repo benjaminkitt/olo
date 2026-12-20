@@ -1737,7 +1737,7 @@ impl FolderWin {
             let e = &self.entries[i];
             let c = Bounds { origin: point(b.left() + px(inset + (i % cols) as f32 * cell.0), b.top()), size: size(px(cell.0), px(cell.1)) };
             let selected = self.list.selected.contains(&i);
-            let l = items::layout_item(c, e.label(), look, e.is_link);
+            let l = items::layout_item(c, &e.shown().name, look, e.is_link);
             let editing = self.editing.as_ref().is_some_and(|r| r.path == e.path);
             // (A picture's icon is the picture, a video's a frame of it:
             // the big icons; the small ones are their kinds'.)
@@ -1775,7 +1775,7 @@ impl FolderWin {
     /// Item `i` of the icon view, laid out where it is in the window.
     fn icon_layout(&self, i: usize) -> Option<items::ItemLayout> {
         let e = self.entries.get(i)?;
-        Some(items::layout_item(self.icon_geo().cell_at(i), e.label(), self.icon_look(), e.is_link))
+        Some(items::layout_item(self.icon_geo().cell_at(i), &e.shown().name, self.icon_look(), e.is_link))
     }
 
     /// The item of the icon view at `p` (on its icon or its label).
@@ -1855,7 +1855,7 @@ impl FolderWin {
                     size: f32::from(icon.size.width).max(items::MINI),
                     hotspot: point((at.x - icon.left()).clamp(px(0.0), icon.size.width), (at.y - icon.top()).clamp(px(0.0), icon.size.height)),
                     ask,
-                    name: entry.label().to_owned(),
+                    name: entry.shown().name.to_string(),
                 };
                 items::start(cx, self.id, d, || FolderMsg::DragOver);
                 cx.invalidate();
@@ -1885,7 +1885,7 @@ impl FolderWin {
         let mut covered = Vec::new();
         for i in range {
             let e = &self.entries[i];
-            if items::layout_item(g.cell_at(i), e.label(), look, e.is_link).hit().intersects(&r) {
+            if items::layout_item(g.cell_at(i), &e.shown().name, look, e.is_link).hit().intersects(&r) {
                 covered.push(i);
             }
         }
@@ -1999,7 +1999,7 @@ impl FolderWin {
             let i = self.entries.iter().position(|e| e.path == r.path)?;
             let e = &self.entries[i];
             let c = Bounds { origin: point(px(inset_x + (i % cols) as f32 * cell.0), px(inset + (i / cols) as f32 * cell.1)), size: size(px(cell.0), px(cell.1)) };
-            let l = items::layout_item(c, e.label(), look, e.is_link);
+            let l = items::layout_item(c, &e.shown().name, look, e.is_link);
             Some(r.element(cx, &l, Point::default()))
         });
         let ground = theme::palette().document_background;
@@ -2103,7 +2103,7 @@ impl FolderWin {
             let cell = self.list_model.cell_bounds(&cols, row, 0);
             let inset = px(m::CELL_INSET - m::TIGHT);
             let name = Bounds { origin: point(inset, px(0.0)), size: size(cell.size.width - inset, cell.size.height) };
-            let l = items::layout_item(name, e.label(), items::Look::Mini, e.is_link);
+            let l = items::layout_item(name, &e.shown().name, items::Look::Mini, e.is_link);
             Some((row, r.element_within(cx, &l, Point::default(), Some(cell.size.width - px(1.0)))))
         });
         // What something dragged over it would go into: a folder's row
@@ -2163,8 +2163,14 @@ impl FolderWin {
             list.on_drag(cx.listener(|f: &mut FolderWin, row: &usize, cx| {
                 let paths: Vec<PathBuf> = f.list_model.state().selected.iter().filter_map(|&i| f.entries.get(i)).map(|e| e.path.clone()).collect();
                 let Some(e) = f.entries.get(*row).cloned() else { return };
-                let d =
-                    items::Drag { paths, icon: items::icon_of(&e).to_owned(), size: items::MINI, hotspot: point(px(items::MINI / 2.0), px(items::MINI / 2.0)), ask: false, name: e.label().to_owned() };
+                let d = items::Drag {
+                    paths,
+                    icon: items::icon_of(&e).to_owned(),
+                    size: items::MINI,
+                    hotspot: point(px(items::MINI / 2.0), px(items::MINI / 2.0)),
+                    ask: false,
+                    name: e.shown().name.to_string(),
+                };
                 items::start(cx, f.id, d, || FolderMsg::DragOver);
             }))
         } else {
@@ -3272,10 +3278,12 @@ impl FolderWin {
     /// text makes).
     fn pasted(&mut self, dir: &Path, mime: &str, data: Vec<u8>, cx: &mut Cx<Self>) {
         // Check MIME BEFORE calling `copied_files` so large binary/image pastes
-        // never incur a lossy UTF-8 allocation on Tracker's UI thread.
-        if matches!(mime, "x-special/gnome-copied-files" | "text/uri-list")
-            && let Some((paths, cut)) = olo_kit_base::clipboard::copied_files(mime, &data)
-        {
+        // are never read as a list on Tracker's UI thread.
+        if matches!(mime, "x-special/gnome-copied-files" | "text/uri-list") {
+            // A list that names no file here pastes nothing, not its text.
+            let Some((paths, cut)) = olo_kit_base::clipboard::copied_files(mime, &data) else {
+                return;
+            };
             // Nothing goes into itself.
             if let Some(p) = paths.iter().find(|p| (fs::is_remote(p) || p.is_dir()) && fs::starts_with_dir(dir, p)) {
                 let name = fs::leaf_name(p);
@@ -3402,7 +3410,7 @@ pub fn name_cell(cell: &mut Cell, g: &mut Painter, e: &Entry, text: bool) {
         olo_kit::icons::paint(g, icon, name);
     }
     if crate::backups::backed_up(&e.path) {
-        items::paint_mark(g, icon, e.label(), &theme::palette());
+        items::paint_mark(g, icon, &e.shown().name, &theme::palette());
     }
     let rest = Bounds::from_corners(point(icon.right() + px(m::MARK_GAP - m::CELL_INSET), b.top()), b.bottom_right());
     let saved = cell.bounds;
@@ -4271,6 +4279,58 @@ mod tests {
         assert_eq!(resolve_address_input("sub", local), Some(PathBuf::from("/var/tmp/sub")));
         assert_eq!(resolve_address_input("\"report \"", local), Some(PathBuf::from("/var/tmp/report ")));
         assert_eq!(resolve_address_input("rex://dev-box/home/dev", local), Some(PathBuf::from("rex://dev-box/home/dev")));
+    }
+
+    /// A Paste that takes a list of files naming none here (another
+    /// computer's, or one that isn't UTF-8) pastes nothing: no copy, and
+    /// not its text as a clipping or a save in a Rex folder.
+    #[test]
+    fn a_list_naming_no_file_here_pastes_nothing() {
+        use std::path::PathBuf;
+
+        use super::{FolderMsg, FolderWin};
+
+        /// Gives a window on `dests[0]` each of `pastes` (a type and its
+        /// data, as Paste takes them) for each of `dests`.
+        fn paste(lint: &mut olo_kit::lint::Lint, dests: &[PathBuf], pastes: Vec<(&'static str, Vec<u8>)>) {
+            let (built, dests) = (dests[0].clone(), dests.to_vec());
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                move |cx| FolderWin::new(7, built.clone(), crate::ViewMode::List, false, cx),
+                move |v, cx| {
+                    for dest in dests {
+                        for (mime, data) in &pastes {
+                            olo_kit::View::message(v, FolderMsg::Pasted(dest.clone(), Some(((*mime).to_owned(), data.clone()))), cx);
+                        }
+                    }
+                },
+            );
+        }
+
+        crate::test_language::in_language("en", || {
+            crate::holder::asked::record();
+            let mut lint = olo_kit::lint::Lint::new();
+            let scratch = crate::test_dir::new("paste-none-");
+            let here = scratch.path().to_owned();
+            let notes = here.join("notes");
+            std::fs::write(&notes, "x").unwrap();
+            let remote = PathBuf::from(format!("rex://dev-box/home/dev/{}", here.file_name().unwrap().to_string_lossy()));
+            let dests = [here.clone(), remote.clone()];
+            let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+            let foreign = format!("not-{}", host.trim());
+            assert!(!olo_xdg::open::is_this_computer(&foreign), "{foreign} is this computer");
+            let notes_uri = olo_kit_base::files::file_uri(&notes);
+            let elsewhere = format!("file://{foreign}{}\r\n", notes_uri.strip_prefix("file://").unwrap()).into_bytes();
+            let raw = [notes_uri.as_bytes(), b"-\xff\r\n"].concat();
+            let names = || std::fs::read_dir(&here).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+            let asked = || (crate::holder::asked::into(&here), crate::holder::asked::into(&remote));
+            paste(&mut lint, &dests, vec![("text/uri-list", elsewhere), ("text/uri-list", raw)]);
+            assert_eq!((names(), asked()), (vec!["notes".to_owned()], (vec![], vec![])), "what was pasted, and asked of the app");
+            // Text, pasted as text, is seen: a clipping, and a save in the
+            // Rex folder.
+            paste(&mut lint, &dests, vec![("text/plain", b"hello".to_vec())]);
+            assert_eq!((names().len(), asked()), (2, (vec!["made"], vec!["remote save"])), "a clipping of text, and what was asked of the app");
+        });
     }
 
     /// A folder's own menu pastes into that folder, a file's (or several

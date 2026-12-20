@@ -85,6 +85,41 @@ mod tests {
         assert_eq!(entry.shown().name.as_ref(), "Draft-\u{fffd} page.txt");
     }
 
+    /// Tracker's Copy of a file pastes as its path in a text field, and
+    /// Go to File or Folder opened then goes to that file exactly: a
+    /// trailing space and a byte that isn't UTF-8 kept, beside the names
+    /// the text alone would give.
+    #[test]
+    fn a_copied_file_pastes_as_text_and_goes_to_that_file() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = crate::test_dir::new("goto-copied-");
+        let dir = scratch.path();
+        let guard = olo_kit::lint::DRAWN_GUARD;
+        for (name, namesake) in [(OsStr::new("Draft "), OsStr::new("Draft")), (OsStr::from_bytes(b"notes-\xff"), OsStr::new("notes-\u{fffd}"))] {
+            let file = dir.join(name);
+            for path in [&file, &dir.join(namesake)] {
+                std::fs::write(path, "file").unwrap();
+            }
+            crate::copy_clip(olo_kit_base::clipboard::files(std::slice::from_ref(&file), false));
+            let (send, pasted) = std::sync::mpsc::channel();
+            olo_kit::clipboard::paste_item(move |item| send.send(item.and_then(|i| i.text())).unwrap());
+            assert_eq!(pasted.recv_timeout(guard).unwrap(), Some(file.to_string_lossy().into_owned()), "pasted as text");
+            // (Every form offered, each once.)
+            let mut offered = olo_kit::clipboard::types();
+            offered.sort();
+            let mut forms: Vec<_> = olo_kit_base::clipboard::FILES.iter().chain(&olo_kit::clipboard::TEXT_TYPES).map(|t| t.to_string()).collect();
+            forms.sort();
+            assert_eq!(offered, forms);
+            let (send, went) = std::sync::mpsc::channel();
+            let window = go_to::open::<Names>(dir.to_owned(), String::new(), move |path| send.send(path).unwrap());
+            olo_kit::lint::until_drawn(&window, "the copied file's name", |v, _| !v.matches.is_empty());
+            olo_kit::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
+            assert_eq!(went.recv_timeout(guard).unwrap(), file);
+        }
+    }
+
     /// The names Go to File or Folder offers for a folder come by name, as
     /// a person scans them, whatever order the disk keeps them in (they
     /// came as `ls -U` gives them: QA 002).

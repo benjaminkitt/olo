@@ -61,6 +61,20 @@ fn is_valid_local_file_authority(auth: &str) -> bool {
     !norm.is_empty() && !norm.bytes().all(|b| b == b'.')
 }
 
+/// Whether a `file:` URI's authority names this computer (RFC 8089):
+/// none, `localhost` or this computer's hostname, in any case, with a
+/// trailing dot or without.
+pub fn is_this_computer(authority: &str) -> bool {
+    if authority.is_empty() {
+        return true;
+    }
+    if !is_valid_local_file_authority(authority) {
+        return false;
+    }
+    let norm = authority.strip_suffix('.').unwrap_or(authority);
+    norm.eq_ignore_ascii_case("localhost") || local_hostname().is_some_and(|h| norm.eq_ignore_ascii_case(h.strip_suffix('.').unwrap_or(&h)))
+}
+
 fn local_hostname() -> Option<String> {
     #[cfg(unix)]
     {
@@ -94,13 +108,7 @@ pub(crate) fn parse_local_file_url(s: &str) -> Option<PathBuf> {
             after
         } else {
             let slash = after.find('/')?;
-            let authority = &after[..slash];
-            if !is_valid_local_file_authority(authority) {
-                return None;
-            }
-            let norm = authority.strip_suffix('.').unwrap_or(authority);
-            let is_this_host = norm.eq_ignore_ascii_case("localhost") || local_hostname().is_some_and(|h| norm.eq_ignore_ascii_case(h.strip_suffix('.').unwrap_or(&h)));
-            if !is_this_host {
+            if !is_this_computer(&after[..slash]) {
                 return None;
             }
             &after[slash..]

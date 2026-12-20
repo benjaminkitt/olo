@@ -752,6 +752,31 @@ mod tests {
         });
     }
 
+    /// A name with a line break in it is drawn on one line in each view.
+    #[test]
+    fn a_name_with_a_line_break_is_drawn_on_one_line_in_each_view() {
+        crate::test_language::in_language("en", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::new("line-break-");
+            for view in [ViewMode::List, ViewMode::Icons, ViewMode::MiniIcons, ViewMode::Columns] {
+                let path = dir.path().to_owned();
+                let entries = vec![Entry { path: path.join("First\nSecond"), ..item("First\nSecond", false, 1) }];
+                let nodes = lint.tree_after(
+                    &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                    move |cx| FolderWin::new(1, path.clone(), view, false, cx),
+                    move |v, cx| {
+                        v.root_generation += 1;
+                        v.loading = false;
+                        v.entries = entries;
+                        cx.invalidate();
+                    },
+                );
+                let names: Vec<_> = nodes.iter().filter_map(|n| n.name.clone()).filter(|n| n.contains("First")).collect();
+                assert!(!names.is_empty() && names.iter().all(|n| !n.contains('\n')), "{view:?}: {names:?}");
+            }
+        });
+    }
+
     #[test]
     fn a_replacement_listing_restores_selection_waiting_for_missing_rows() {
         crate::test_language::in_language("en", || {
