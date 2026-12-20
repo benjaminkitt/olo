@@ -146,9 +146,48 @@ pub struct Pane {
     last: RefCell<Option<Frame>>,
     /// The scrollback scrolled by the point, and stretched past its ends.
     smooth: RefCell<Smooth>,
-    /// How far the rows were drawn below their places (part of the row
-    /// above showing, or stretched past an end), for the mouse's cells.
-    pub shift: StdCell<f32>,
+    /// The rows as drawn, for link hit testing.
+    pub rows_drawn: StdCell<PaintedRows>,
+    /// The last scrollbar position and extent read from this tab's grid.
+    scrollbar: StdCell<Option<(f32, f32, f32)>>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct PaintedRows {
+    shift: f32,
+    extra_top: bool,
+    offset: Option<usize>,
+}
+
+impl PaintedRows {
+    pub(crate) fn unshift(self, pos: olo_kit::Point<Pixels>) -> olo_kit::Point<Pixels> {
+        point(pos.x, pos.y - px(self.shift))
+    }
+}
+
+impl Pane {
+    pub(crate) fn scrollbar_metrics(&self, s: &Session) -> Option<(f32, f32, f32)> {
+        let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+        if let Some(term) = term {
+            let history = term.grid().history_size() as f32;
+            let rows = term.screen_lines() as f32;
+            self.scrollbar.set(Some((history - term.grid().display_offset() as f32, rows, history + rows)));
+        }
+        self.scrollbar.get()
+    }
+}
+
+pub(crate) fn scrollbar_scroll(s: &Source, top: f32) -> bool {
+    let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+    let Some(mut term) = term else { return false };
+    let history = term.grid().history_size();
+    let want = history.saturating_sub(top.round().max(0.0) as usize);
+    let offset = term.grid().display_offset();
+    if want == offset {
+        return false;
+    }
+    s.shared.scroll_display(&mut term, Scroll::Delta(want as i32 - offset as i32));
+    true
 }
 
 /// The normal screen's scrollback scrolled by the point, as everything
@@ -508,10 +547,11 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) -> bo
     if moving {
         g.paint_again_within(0.0);
     }
-    if pane.shift.replace(slide) != slide {
+    let painted = PaintedRows { shift: slide, extra_top: slide > 0.0 && (offset as usize) < history, offset: Some(offset as usize) };
+    if pane.rows_drawn.replace(painted) != painted {
         s.shared.link_generation.fetch_add(1, Ordering::Relaxed);
     }
-    let extra = usize::from(slide > 0.0 && (offset as usize) < history);
+    let extra = usize::from(painted.extra_top);
     origin.1 += slide - extra as f32 * ch;
     // The lines drawn: from `first`, `drawn` of them.
     let first = -offset - extra as i32;
@@ -1535,11 +1575,31 @@ impl Mouse {
         self.link_press = None;
     }
 
-    fn link_point(s: &Session, term: &alacritty_terminal::Term<crate::session::Listener>, m: &Metrics, rect: Bounds<Pixels>, pos: olo_kit::Point<Pixels>) -> LinkPoint {
+    fn link_point(
+        s: &Session,
+        term: &alacritty_terminal::Term<crate::session::Listener>,
+        m: &Metrics,
+        rect: Bounds<Pixels>,
+        (pos, painted): (olo_kit::Point<Pixels>, PaintedRows),
+    ) -> Option<LinkPoint> {
         let offset = term.grid().display_offset();
+        if painted.offset.is_some_and(|drawn| drawn != offset) {
+            return None;
+        }
         let size = Size { cols: term.columns(), rows: term.screen_lines() };
-        let (at, _) = cell_at(pos, rect, m, size, offset);
-        LinkPoint { at, generation: s.shared.link_generation.load(Ordering::Relaxed), offset }
+        let pos = painted.unshift(pos);
+        let (mut at, _) = cell_at(pos, rect, m, size, offset);
+        if painted.shift != 0.0 {
+            // Keep the signed row for the exposed history line and the blank
+            // space at either end of an elastic scroll.
+            let row = ((f32::from(pos.y - rect.top()) - PAD.1) / m.cell.1).floor() as i32;
+            let line = row - offset as i32;
+            if row < -i32::from(painted.extra_top) || row >= size.rows as i32 || line < -(term.grid().history_size() as i32) {
+                return None;
+            }
+            at.line = Line(line);
+        }
+        Some(LinkPoint { at, generation: s.shared.link_generation.load(Ordering::Relaxed), offset })
     }
 
     fn link_is_current(s: &Session, point: LinkPoint) -> bool {
@@ -1548,11 +1608,13 @@ impl Mouse {
     }
 
     /// The link under the pointer while ⌘ is held.
-    pub fn hover_at(&mut self, s: &Session, m: &Metrics, rect: Bounds<Pixels>, pos: Option<olo_kit::Point<Pixels>>, command: bool) -> bool {
-        let Some(pos) = pos.filter(|p| command && !self.selecting && rect.contains(p)) else { return self.clear_hover() };
+    pub(crate) fn hover_at(&mut self, s: &Session, m: &Metrics, rect: Bounds<Pixels>, pos: (olo_kit::Point<Pixels>, PaintedRows), command: bool) -> bool {
+        if !command || self.selecting || !rect.contains(&pos.0) {
+            return self.clear_hover();
+        }
         let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
         let Some(term) = term else { return false };
-        let point = Self::link_point(s, &term, m, rect, pos);
+        let Some(point) = Self::link_point(s, &term, m, rect, pos) else { return self.clear_hover() };
         if self.hover.as_ref().is_some_and(|h| h.point == point) {
             return false;
         }
@@ -1620,7 +1682,7 @@ impl Mouse {
         let mut out = Output { paste: false, context_menu: None, open: None };
         let button = olo_kit::MouseButton::Left;
         let mods = Mods { command: false, ..press.mods };
-        self.press(s, (&press.metrics, press.rect, press.position), button, press.count, mods, &mut out);
+        self.press(s, (&press.metrics, press.rect, (press.position, PaintedRows::default())), button, press.count, mods, &mut out);
         if let Some((pos, mods)) = press.moved {
             self.moved(s, &press.metrics, press.rect, pos, true, mods);
         }
@@ -1681,20 +1743,21 @@ impl Mouse {
     }
 
     /// A button went down on the screen.
-    pub fn down(&mut self, s: &Session, m: &Metrics, rect: Bounds<Pixels>, pos: olo_kit::Point<Pixels>, button: olo_kit::MouseButton, count: usize, mods: Mods, out: &mut Output) {
+    pub(crate) fn down(&mut self, s: &Session, hit: (&Metrics, Bounds<Pixels>, (olo_kit::Point<Pixels>, PaintedRows)), button: olo_kit::MouseButton, count: usize, mods: Mods, out: &mut Output) {
         self.cancel_link_press();
         if !mods.command {
             self.clear_hover();
         }
-        self.press(s, (m, rect, pos), button, count, mods, out);
+        self.press(s, hit, button, count, mods, out);
     }
 
-    fn press(&mut self, s: &Session, (m, rect, pos): (&Metrics, Bounds<Pixels>, olo_kit::Point<Pixels>), button: olo_kit::MouseButton, count: usize, mods: Mods, out: &mut Output) {
-        let opening = button == olo_kit::MouseButton::Left && mods.command && rect.contains(&pos);
+    fn press(&mut self, s: &Session, (m, rect, raw): (&Metrics, Bounds<Pixels>, (olo_kit::Point<Pixels>, PaintedRows)), button: olo_kit::MouseButton, count: usize, mods: Mods, out: &mut Output) {
+        let opening = button == olo_kit::MouseButton::Left && mods.command && rect.contains(&raw.0);
+        let pos = raw.1.unshift(raw.0);
         let (mode, offset, link) = {
             let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
             let Some(term) = term else { return };
-            let link = opening.then(|| find_link(&term, Self::link_point(s, &term, m, rect, pos)));
+            let link = if opening { Self::link_point(s, &term, m, rect, raw).map(|point| find_link(&term, point)) } else { None };
             (*term.mode(), term.grid().display_offset(), link)
         };
         let (point, side) = cell_at(pos, rect, m, s.size, offset);
@@ -1771,12 +1834,14 @@ impl Mouse {
             press.moved = Some((pos, mods));
             return false;
         }
-        let (mode, offset) = {
-            let t = s.term.lock();
-            (*t.mode(), t.grid().display_offset())
-        };
-        let (point, side) = cell_at(pos, rect, m, s.size, offset);
+        let term = if s.reflowing() { s.term.try_lock_unfair() } else { Some(s.term.lock()) };
+        let Some(mut term) = term else { return false };
+        let mode = *term.mode();
+        let offset = term.grid().display_offset();
+        let size = Size { cols: term.columns(), rows: term.screen_lines() };
+        let (point, side) = cell_at(pos, rect, m, size, offset);
         if mode.intersects(TermMode::MOUSE_MODE) && !mods.shift {
+            drop(term);
             if self.last_cell != Some(point) {
                 if let Some(b) = self.reporting.filter(|_| mode.intersects(TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION)) {
                     report(s, 32 + b, point, offset, true, mods);
@@ -1791,8 +1856,7 @@ impl Mouse {
         if !(self.selecting && held) {
             return false;
         }
-        let mut t = s.term.lock();
-        if let Some(sel) = t.selection.as_mut() {
+        if let Some(sel) = term.selection.as_mut() {
             sel.update(point, side);
         }
         // Past the top or bottom: a line scrolled.
@@ -1804,7 +1868,7 @@ impl Mouse {
             0
         };
         if past != 0 {
-            s.shared.scroll_display(&mut t, Scroll::Delta(past));
+            s.shared.scroll_display(&mut term, Scroll::Delta(past));
         }
         true
     }
@@ -1817,9 +1881,9 @@ impl Mouse {
             press.released = Some((pos, mods));
             return;
         }
-        let offset = s.term.lock().grid().display_offset();
-        let (point, _) = cell_at(pos, rect, m, s.size, offset);
         if let Some(b) = self.reporting.filter(|&b| Some(b) == button_code(button)) {
+            let offset = s.term.lock().grid().display_offset();
+            let (point, _) = cell_at(pos, rect, m, s.size, offset);
             self.reporting = None;
             report(s, b, point, offset, false, mods);
             return;
@@ -1888,6 +1952,144 @@ mod tests {
     }
 
     #[test]
+    fn terminal_link_hit_test_follows_the_rows_drawn_during_smooth_scroll() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let links = ["https://example.org/history", "https://example.org/first", "https://example.org/second", "https://example.org/third", "https://example.org/last"];
+        print_link_row(&session, &link, &drawn, &links.join("\r\n"));
+        assert_eq!(session.term.lock().grid().history_size(), 1);
+        let mut hits = Vec::new();
+        for (offset, shift, y, expected) in
+            [(0, 10.0, 3.0, Some(links[0])), (0, 10.0, 8.0, Some(links[0])), (0, 10.0, 13.0, Some(links[1])), (0, -10.0, 11.0, Some(links[2])), (0, -10.0, 59.0, None), (1, 10.0, 8.0, None)]
+        {
+            let mut term = session.term.lock();
+            let old = term.grid().display_offset();
+            session.shared.scroll_display(&mut term, Scroll::Delta(offset - old as i32));
+            drop(term);
+            let expected = expected.map(|url| links::Target::Url(url.into()));
+            let mut mouse = Mouse::default();
+            let mut out = Output { paste: false, context_menu: None, open: None };
+            let command = Mods { command: true, ..Mods::default() };
+            let pos = point(position.x, px(PAD.1 + y));
+            let painted = PaintedRows { shift, extra_top: shift > 0.0 && offset == 0, offset: Some(offset as usize) };
+            mouse.hover_at(&session, &metrics, bounds, (pos, painted), true);
+            let hovered = mouse.hover.as_ref().and_then(|h| h.target.clone());
+            mouse.down(&session, (&metrics, bounds, (pos, painted)), olo_kit::MouseButton::Left, 1, command, &mut out);
+            if hovered != expected || out.open != expected {
+                hits.push((offset, shift, y, expected, hovered, out.open));
+            }
+        }
+        assert!(hits.is_empty(), "the hit test disagreed with the painted rows: {hits:?}");
+    }
+
+    #[test]
+    fn terminal_link_refuses_a_mismatched_painted_scroll_offset() {
+        let (session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        let position = point(position.x, px(PAD.1 + 8.0));
+        let shown = links::Target::Url("https://example.org/shown".into());
+        print_link_row(&session, &link, &drawn, "https://example.org/older\r\nhttps://example.org/shown\r\nhttps://example.org/live\r\n\r\n\r\nlast");
+        assert_eq!(session.term.lock().grid().history_size(), 2);
+        let pane = Pane::default();
+        let mut wheel = Mouse::default();
+        let scroll = (olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Moved);
+        let command = Mods { command: true, ..Mods::default() };
+        let hit = |painted| {
+            let mut mouse = Mouse::default();
+            let mut out = Output { paste: false, context_menu: None, open: None };
+            mouse.hover_at(&session, &metrics, bounds, (position, painted), true);
+            let hover = mouse.hover.as_ref().and_then(|hover| hover.target.clone());
+            mouse.down(&session, (&metrics, bounds, (position, painted)), olo_kit::MouseButton::Left, 1, command, &mut out);
+            (hover, out.open)
+        };
+
+        let unshifted = PaintedRows { offset: Some(0), ..PaintedRows::default() };
+        wheel.wheel(&session, &pane, &metrics, bounds, position, 12.0, scroll, Mods::default());
+        assert_eq!((pane.smooth.borrow().pos, session.term.lock().grid().display_offset()), (12.0, 0));
+        let painted = PaintedRows { shift: 12.0, extra_top: true, offset: Some(0) };
+        assert_eq!(hit(painted), (Some(shown.clone()), Some(shown.clone())));
+
+        wheel.wheel(&session, &pane, &metrics, bounds, position, 6.0, scroll, Mods::default());
+        assert_eq!((pane.smooth.borrow().pos, session.term.lock().grid().display_offset()), (18.0, 1));
+        let stale = [hit(painted), hit(unshifted)];
+        assert_eq!(stale, [(None, None), (None, None)], "mixed painted and live offsets opened a link");
+        let repainted = PaintedRows { shift: 2.0, extra_top: true, offset: Some(1) };
+        assert_eq!(hit(repainted), (Some(shown.clone()), Some(shown)));
+    }
+
+    fn during_locked_reflow<T: Send>(s: &mut Session, drawn: &mpsc::Receiver<()>, action: impl FnOnce(&Session) -> T + Send) -> (bool, T) {
+        let grid = s.term.clone();
+        let held = grid.lock();
+        s.resize(Size { cols: 72, rows: 3 }, (8, 16));
+        assert!(s.reflowing());
+        let s = &*s;
+        let result = std::thread::scope(|scope| {
+            let (started, starting) = mpsc::channel();
+            let (done, finished) = mpsc::channel();
+            scope.spawn(move || {
+                started.send(()).unwrap();
+                done.send(action(s)).unwrap();
+            });
+            starting.recv_timeout(Duration::from_secs(5)).unwrap();
+            let early = finished.recv_timeout(Duration::from_millis(400)).ok();
+            drop(held);
+            let completed_before_release = early.is_some();
+            (completed_before_release, early.unwrap_or_else(|| finished.recv_timeout(Duration::from_secs(5)).unwrap()))
+        });
+        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        s.woke();
+        assert!(!s.reflowing());
+        result
+    }
+
+    #[test]
+    fn terminal_mouse_motion_returns_while_reflow_holds_the_grid() {
+        let (mut session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        print_link_row(&session, &link, &drawn, "https://example.org/a");
+        let (early, _) = during_locked_reflow(&mut session, &drawn, |s| {
+            let mut mouse = Mouse::default();
+            assert!(!mouse.hover_at(s, &metrics, bounds, (position, PaintedRows::default()), true));
+            mouse.moved(s, &metrics, bounds, position, false, Mods::default());
+        });
+        assert!(early, "mouse motion waited for the reflowing grid");
+    }
+
+    #[test]
+    fn terminal_unowned_mouse_up_returns_while_reflow_holds_the_grid() {
+        let (mut session, link, drawn) = mouse_link_session();
+        let (metrics, bounds, position) = mouse_link_point();
+        print_link_row(&session, &link, &drawn, "scrollbar release");
+        let (early, _) = during_locked_reflow(&mut session, &drawn, |s| {
+            let mut mouse = Mouse::default();
+            assert!(!mouse.held());
+            mouse.up(s, &metrics, bounds, position, olo_kit::MouseButton::Left, Mods::default());
+        });
+        assert!(early, "an unowned mouse release waited for the reflowing grid");
+    }
+
+    #[test]
+    fn terminal_scrollbar_uses_its_own_pane_metrics_during_reflow() {
+        let (mut session, link, drawn) = mouse_link_session();
+        print_link_row(&session, &link, &drawn, "history\r\nfirst\r\nsecond\r\nthird\r\nlast");
+        let pane = Pane::default();
+        let before = pane.scrollbar_metrics(&session);
+        let (early, (cached, uncached, scrolled, pane)) = during_locked_reflow(&mut session, &drawn, move |s| {
+            let cached = pane.scrollbar_metrics(s);
+            let uncached = Pane::default().scrollbar_metrics(s);
+            let scrolled = scrollbar_scroll(&s.source(), 0.0);
+            (cached, uncached, scrolled, pane)
+        });
+        assert!(early, "scrollbar construction or input waited for the reflowing grid");
+        assert_eq!(cached, before);
+        assert!(uncached.is_none());
+        assert!(!scrolled);
+        assert_eq!(pane.scrollbar_metrics(&session).unwrap().1, 3.0);
+        assert!(scrollbar_scroll(&session.source(), 0.0));
+        assert_eq!(pane.scrollbar_metrics(&session).unwrap().0, 0.0);
+    }
+
+    #[test]
     fn terminal_link_click_reads_the_cell_after_redraw() {
         let (session, link, drawn) = mouse_link_session();
         let (metrics, bounds, position) = mouse_link_point();
@@ -1896,10 +2098,10 @@ mod tests {
         for text in ["https://example.org/b", "plain text"] {
             let mut mouse = Mouse::default();
             print_link_row(&session, &link, &drawn, "https://example.org/a");
-            assert!(mouse.hover_at(&session, &metrics, bounds, Some(position), true));
+            assert!(mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true));
             print_link_row(&session, &link, &drawn, text);
             let mut out = Output { paste: false, context_menu: None, open: None };
-            mouse.down(&session, &metrics, bounds, position, olo_kit::MouseButton::Left, 1, mods, &mut out);
+            mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), olo_kit::MouseButton::Left, 1, mods, &mut out);
             found.push(out.open);
         }
         assert_eq!(found, [Some(links::Target::Url("https://example.org/b".into())), None], "a press reused the link from before the redraw");
@@ -1911,11 +2113,11 @@ mod tests {
         let (metrics, bounds, position) = mouse_link_point();
         let mut mouse = Mouse::default();
         print_link_row(&session, &link, &drawn, "https://example.org/a");
-        assert!(mouse.hover_at(&session, &metrics, bounds, Some(position), true));
+        assert!(mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true));
         let before = mouse.hover.as_ref().unwrap().point;
         print_link_row(&session, &link, &drawn, "https://example.org/b");
         assert!(!Mouse::link_is_current(&session, before));
-        assert!(mouse.hover_at(&session, &metrics, bounds, Some(position), true), "a current replacement at the same span did not request a redraw");
+        assert!(mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true), "a current replacement at the same span did not request a redraw");
         print_link_row(&session, &link, &drawn, "plain text");
         let generation = session.shared.link_generation.load(Ordering::Relaxed);
         assert!(mouse.hover.as_ref().unwrap().visible_cells(generation, 0).is_none(), "plain text left a current underline and hand cursor");
@@ -1927,12 +2129,12 @@ mod tests {
         let (metrics, bounds, position) = mouse_link_point();
         let mut mouse = Mouse::default();
         print_link_row(&session, &link, &drawn, "src/example.rs");
-        mouse.hover_at(&session, &metrics, bounds, Some(position), true);
+        mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true);
         let active = mouse.next_link_lookup(&session).unwrap();
         let other = point(position.x + px(metrics.cell.0), position.y);
-        mouse.hover_at(&session, &metrics, bounds, Some(other), true);
+        mouse.hover_at(&session, &metrics, bounds, (other, PaintedRows::default()), true);
         let mut out = Output { paste: false, context_menu: None, open: None };
-        mouse.down(&session, &metrics, bounds, other, olo_kit::MouseButton::Left, 1, Mods::default(), &mut out);
+        mouse.down(&session, (&metrics, bounds, (other, PaintedRows::default())), olo_kit::MouseButton::Left, 1, Mods::default(), &mut out);
         mouse.link_resolved(&session, active.resolve(|| Some("/work".into()), |_| true));
         assert!(mouse.next_link_lookup(&session).is_none(), "a plain press left a hover probe queued");
         assert!(mouse.hover.is_none(), "a late file lookup restored Command-hover after a plain press");
@@ -1945,7 +2147,7 @@ mod tests {
         print_link_row(&session, &link, &drawn, text);
         assert!(!session.reflowing());
         let (metrics, bounds, position) = mouse_link_point();
-        let point = Mouse::link_point(&session, &session.term.lock(), &metrics, bounds, position);
+        let point = Mouse::link_point(&session, &session.term.lock(), &metrics, bounds, (position, PaintedRows::default())).unwrap();
         let (target, current) = std::thread::scope(|scope| {
             let guard = session.term.lock();
             let (starting, ready) = mpsc::channel();
@@ -1957,7 +2159,7 @@ mod tests {
                 starting.send(()).unwrap();
                 let mut mouse = Mouse::default();
                 let mut out = Output { paste: false, context_menu: None, open: None };
-                mouse.down(session, &metrics, bounds, position, olo_kit::MouseButton::Left, 1, Mods { command: true, ..Default::default() }, &mut out);
+                mouse.down(session, (&metrics, bounds, (position, PaintedRows::default())), olo_kit::MouseButton::Left, 1, Mods { command: true, ..Default::default() }, &mut out);
                 clicked.send(out.open).unwrap();
             });
             scope.spawn(move || {
@@ -1984,7 +2186,7 @@ mod tests {
             let term = session.term.lock();
             assert!(term.grid().history_size() > 0);
             assert_eq!(term.grid().display_offset(), 0);
-            Mouse::link_point(&session, &term, &metrics, bounds, position)
+            Mouse::link_point(&session, &term, &metrics, bounds, (position, PaintedRows::default())).unwrap()
         };
         assert!(Mouse::link_is_current(&session, point));
         session.clear_history();
@@ -1998,7 +2200,7 @@ mod tests {
         let (metrics, bounds, position) = mouse_link_point();
         print_link_row(&session, &link, &drawn, "src/example.rs");
         let mut mouse = Mouse::default();
-        mouse.hover_at(&session, &metrics, bounds, Some(position), true);
+        mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true);
         let lookup = mouse.next_link_lookup(&session).unwrap();
         let (started, probe) = mpsc::channel();
         let (release, released) = mpsc::channel();
@@ -2014,7 +2216,7 @@ mod tests {
         });
         probe.recv_timeout(Duration::from_secs(5)).unwrap();
         print_link_row(&session, &link, &drawn, "src/replacement.rs");
-        mouse.hover_at(&session, &metrics, bounds, Some(position), true);
+        mouse.hover_at(&session, &metrics, bounds, (position, PaintedRows::default()), true);
         assert!(mouse.next_link_lookup(&session).is_none(), "started another probe while the first was blocked");
         release.send(()).unwrap();
         assert!(mouse.link_resolved(&session, handle.join().unwrap()).is_none());
@@ -2035,7 +2237,7 @@ mod tests {
         print_link_row(&session, &link, &drawn, "\r\n\r\n\r\n\r\n\x1b[Hsrc/example.rs");
         for invalidated in ["redraw", "scroll", "scroll round trip", "new press", "none"] {
             print_link_row(&session, &link, &drawn, "src/example.rs");
-            mouse.down(&session, &metrics, bounds, position, left, 1, command, &mut out);
+            mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
             let lookup = mouse.next_link_lookup(&session).unwrap();
             mouse.up(&session, &metrics, bounds, position, left, command);
             match invalidated {
@@ -2048,7 +2250,7 @@ mod tests {
                         session.shared.scroll_display(&mut term, Scroll::Bottom);
                     }
                 }
-                "new press" => mouse.down(&session, &metrics, bounds, position, left, 1, Mods::default(), &mut out),
+                "new press" => mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, Mods::default(), &mut out),
                 _ => {}
             }
             assert!(out.open.is_none());
@@ -2068,10 +2270,10 @@ mod tests {
         let mut mouse = Mouse::default();
         let mut out = Output { paste: false, context_menu: None, open: None };
         print_link_row(&session, &link, &drawn, "src/example.rs");
-        mouse.down(&session, &metrics, bounds, position, left, 1, command, &mut out);
+        mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
         let first = mouse.next_link_lookup(&session).unwrap();
         mouse.up(&session, &metrics, bounds, position, left, command);
-        mouse.down(&session, &metrics, bounds, position, left, 1, command, &mut out);
+        mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
         mouse.up(&session, &metrics, bounds, position, left, command);
         assert!(mouse.next_link_lookup(&session).is_none());
         let earlier = first.resolve(|| Some("/earlier".into()), |_| true);
@@ -2093,7 +2295,7 @@ mod tests {
             window.tiled = tiled;
             let tab = &mut window.tabs[0];
             let mut out = Output { paste: false, context_menu: None, open: None };
-            tab.mouse.down(&tab.session, &metrics, bounds, position, left, 1, command, &mut out);
+            tab.mouse.down(&tab.session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
             let lookup = tab.mouse.next_link_lookup(&tab.session).unwrap();
             tab.mouse.up(&tab.session, &metrics, bounds, position, left, command);
             window.select(1);
@@ -2196,7 +2398,7 @@ mod tests {
         let command = Mods { command: true, ..Default::default() };
         let left = olo_kit::MouseButton::Left;
         let mut out = Output { paste: false, context_menu: None, open: None };
-        tab.mouse.down(&tab.session, &metrics, bounds, position, left, 1, command, &mut out);
+        tab.mouse.down(&tab.session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
         let lookup = tab.mouse.next_link_lookup(&tab.session).unwrap();
         tab.mouse.up(&tab.session, &metrics, bounds, position, left, command);
 
@@ -2248,10 +2450,10 @@ mod tests {
             print_link_row(&session, &link, &drawn, &format!("src/missing.rs\r\n\x1b[2K{next}"));
             let mut mouse = Mouse::default();
             let mut out = Output { paste: false, context_menu: None, open: None };
-            mouse.down(&session, &metrics, bounds, position, left, 1, command, &mut out);
+            mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
             let miss = mouse.next_link_lookup(&session).unwrap().resolve(|| Some("/work".into()), |_| false);
             mouse.up(&session, &metrics, bounds, position, left, command);
-            mouse.hover_at(&session, &metrics, bounds, Some(next_row), true);
+            mouse.hover_at(&session, &metrics, bounds, (next_row, PaintedRows::default()), true);
             assert!(mouse.link_resolved(&session, miss).is_none());
             assert!(mouse.last_click.is_some(), "a miss stopped delivering the original press");
             if let Some(probe) = mouse.next_link_lookup(&session) {
@@ -2279,7 +2481,7 @@ mod tests {
             let mut mouse = Mouse::default();
             let pane = Pane::default();
             let mut out = Output { paste: false, context_menu: None, open: None };
-            mouse.down(&session, &metrics, bounds, position, left, 1, command, &mut out);
+            mouse.down(&session, (&metrics, bounds, (position, PaintedRows::default())), left, 1, command, &mut out);
             let lookup = mouse.next_link_lookup(&session).unwrap();
             mouse.up(&session, &metrics, bounds, position, left, command);
             let scroll = (olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Moved);

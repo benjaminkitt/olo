@@ -1405,27 +1405,16 @@ impl Terminal {
             // Its scrollback: a slim bar over the screen's right edge, there
             // when the pointer comes near or it scrolls; its thumb drags the
             // view, a click in its track pages (Ben, 2026-11-03).
-            let (top, shown, total) = {
-                use alacritty_terminal::grid::Dimensions as _;
-                let term = tab.session.term.lock();
-                let history = term.grid().history_size() as f32;
-                let rows = term.screen_lines() as f32;
-                (history - term.grid().display_offset() as f32, rows, history + rows)
-            };
-            let term = tab.session.term.clone();
-            let shared = tab.session.shared.clone();
-            let bar = widgets::SlimScrollBar::new(SharedString::from(format!("terminal-scroll-{shell}")), top, shown, total).on_scroll(move |to: &f32, _| {
-                use alacritty_terminal::grid::{Dimensions as _, Scroll};
-                let mut t = term.lock();
-                let history = t.grid().history_size();
-                let (want, now) = (history.saturating_sub(to.round().max(0.0) as usize), t.grid().display_offset());
-                if want != now {
-                    shared.scroll_display(&mut t, Scroll::Delta(want as i32 - now as i32));
-                    drop(t);
-                    Cx.redraw_screens(id);
-                }
-            });
-            root = root.child(div().absolute().left(screen.left()).top(screen.top()).w(screen.size.width).h(screen.size.height).child(bar));
+            let scroll = tab.pane.lock().unwrap_or_else(|e| e.into_inner()).scrollbar_metrics(&tab.session);
+            if let Some((top, shown, total)) = scroll {
+                let source = tab.session.source();
+                let bar = widgets::SlimScrollBar::new(SharedString::from(format!("terminal-scroll-{shell}")), top, shown, total).on_scroll(move |to: &f32, _| {
+                    if view::scrollbar_scroll(&source, *to) {
+                        Cx.redraw_screens(id);
+                    }
+                });
+                root = root.child(div().absolute().left(screen.left()).top(screen.top()).w(screen.size.width).h(screen.size.height).child(bar));
+            }
             // Auto Approve waiting on a question: its countdown, in the
             // pane's corner, with Stop.
             if let Some(p) = tab.auto_approve.as_ref().and_then(|a| a.pending.as_ref()).filter(|p| !p.stopped) {
@@ -1583,11 +1572,10 @@ impl Terminal {
         // Where the pointer is over the rows as drawn (scrolled by the
         // point, or stretched: below their places).
         let pane = tab.pane.clone();
-        let shift = px(pane.lock().unwrap_or_else(|e| e.into_inner()).shift.get());
-        let on_rows = |p: Point<Pixels>| point(p.x, p.y - shift);
+        let painted = pane.lock().unwrap_or_else(|e| e.into_inner()).rows_drawn.get();
         match e {
             PaneEvent::Down(e) => {
-                tab.mouse.down(&tab.session, &m, rect, on_rows(e.position), e.button, e.click_count, mods, &mut out);
+                tab.mouse.down(&tab.session, (&m, rect, (e.position, painted)), e.button, e.click_count, mods, &mut out);
                 redraw = true;
                 // A press on a pane not typed into picks it.
                 if several && i != t.active {
@@ -1599,21 +1587,21 @@ impl Terminal {
                 if !rect.contains(&e.position) && e.pressed_button.is_none() && tab.mouse.hover.is_none() {
                     return;
                 }
-                redraw |= tab.mouse.hover_at(&tab.session, &m, rect, Some(on_rows(e.position)), mods.command);
-                redraw |= tab.mouse.moved(&tab.session, &m, rect, on_rows(e.position), e.pressed_button == Some(MouseButton::Left), mods);
+                redraw |= tab.mouse.hover_at(&tab.session, &m, rect, (e.position, painted), mods.command);
+                redraw |= tab.mouse.moved(&tab.session, &m, rect, painted.unshift(e.position), e.pressed_button == Some(MouseButton::Left), mods);
             }
             PaneEvent::Up(e) => {
                 // (Only what was pressed here, or is over it.)
                 if !rect.contains(&e.position) && !tab.mouse.held() {
                     return;
                 }
-                tab.mouse.up(&tab.session, &m, rect, on_rows(e.position), e.button, mods);
+                tab.mouse.up(&tab.session, &m, rect, painted.unshift(e.position), e.button, mods);
                 redraw = true;
             }
             PaneEvent::Wheel(e) => {
                 let dy = f32::from(e.delta.pixel_delta(px(m.cell.1)).y);
                 let cache = pane.lock().unwrap_or_else(|e| e.into_inner());
-                tab.mouse.wheel(&tab.session, &cache, &m, rect, on_rows(e.position), dy, (e.kind, e.touch_phase), mods);
+                tab.mouse.wheel(&tab.session, &cache, &m, rect, painted.unshift(e.position), dy, (e.kind, e.touch_phase), mods);
                 redraw = true;
             }
         }
