@@ -19,6 +19,7 @@ use olo_sync::RwLock;
 use olo_theme::{Palette, ThemeMode};
 
 static PALETTE: RwLock<Option<Arc<Palette>>> = RwLock::new(None);
+static INITIAL_SETTINGS: olo_sync::Mutex<()> = olo_sync::Mutex::new(());
 
 /// Where windows go on each display, as app_server last said
 /// (`Request::UsableAreas`, `Event::UsableAreasChanged`): empty until it
@@ -98,7 +99,13 @@ pub fn palette() -> Arc<Palette> {
     }
     // (Asked before the program has started following the look: the
     // look it starts with.)
-    let palette = Arc::new(initial(olo_kit_base::settings::current()).palette());
+    let settings = olo_kit_base::settings::current();
+    let _initial = INITIAL_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+    // Init can publish while the one-shot query is in flight.
+    if let Some(palette) = PALETTE.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return palette.clone();
+    }
+    let palette = Arc::new(initial(settings).palette());
     PALETTE.write().unwrap_or_else(|e| e.into_inner()).get_or_insert(palette).clone()
 }
 
@@ -195,9 +202,12 @@ fn feed() -> Option<(Client, Snapshot)> {
 pub(crate) fn init() {
     let follows = olo_protocol::socket_path().is_some();
     let (mut first, snapshot) = if follows { feed() } else { None }.map(|(client, snapshot)| (Some(client), snapshot)).unwrap_or_default();
-    let appearance = initial(snapshot.settings);
-    olo_xdg::themes::set(appearance.icons());
-    set_palette(Arc::new(appearance.palette()));
+    {
+        let _initial = INITIAL_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+        let appearance = initial(snapshot.settings);
+        olo_xdg::themes::set(appearance.icons());
+        set_palette(Arc::new(appearance.palette()));
+    }
     apply_outputs(&snapshot.outputs);
     apply_usable(snapshot.usable);
     if !follows {
@@ -417,6 +427,52 @@ mod tests {
                 Reply::Event { event: Event::UsableAreasChanged { areas: area(width + 1) } },
             ],
         );
+    }
+
+    #[test]
+    fn a_late_cold_palette_read_keeps_the_settings_installed_at_startup() {
+        in_private_session(&["cold palette"], |_, socket| {
+            let listener = UnixListener::bind(socket).unwrap();
+            let (pending, pending_rx) = mpsc::channel();
+            let (release, release_rx) = mpsc::channel();
+            let (checked, checked_rx) = mpsc::channel();
+            let server = std::thread::spawn(move || {
+                let mut cold = connect(&listener);
+                assert!(matches!(heard(&mut cold), Request::GetSettings));
+                pending.send(()).unwrap();
+
+                let mut startup = connect(&listener);
+                expect_subscription(&mut startup);
+                answer(&mut startup, [Reply::Ok]);
+                assert!(matches!(heard(&mut startup), Request::GetSettings));
+                let mut newer = tell_settings("fr", ThemeMode::Dark);
+                newer.clock.twenty_four_hour = true;
+                newer.keyboard.profile.command_key = olo_protocol::CommandKey::Alt;
+                answer(&mut startup, [Reply::Settings { settings: newer }]);
+                assert!(matches!(heard(&mut startup), Request::UsableAreas));
+                answer(&mut startup, [Reply::UsableAreas { areas: Vec::new() }]);
+                assert!(matches!(heard(&mut startup), Request::Outputs));
+                answer(&mut startup, [Reply::Outputs { outputs: Vec::new() }]);
+
+                release_rx.recv_timeout(TEST_GUARD).unwrap();
+                answer(&mut cold, [Reply::Settings { settings: tell_settings("de", ThemeMode::Light) }]);
+                checked_rx.recv_timeout(TEST_GUARD).unwrap();
+            });
+            let cold = std::thread::spawn(palette);
+            pending_rx.recv_timeout(TEST_GUARD).unwrap();
+            init();
+            let settings_now = || (olo_kit_base::words::current().code, crate::when::twenty_four_hour(), olo_kit_base::keys::profile().command_key);
+            let startup = settings_now();
+            release.send(()).unwrap();
+            let mode = cold.join().unwrap().mode;
+            let after = settings_now();
+            checked.send(()).unwrap();
+            server.join().unwrap();
+
+            assert_eq!(startup, ("fr", true, olo_protocol::CommandKey::Alt));
+            assert_eq!(mode, ThemeMode::Dark);
+            assert_eq!(after, startup, "the cold palette reply restored older settings");
+        });
     }
 
     #[test]
