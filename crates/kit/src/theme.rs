@@ -9,9 +9,12 @@
 //! the one `$OLO_LOOK` (a theme's id) and `$OLO_THEME` (`light`, `dark`)
 //! name.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use olo_protocol::{Appearance, Client, Event, EventKind, OutputInfo, Reply, Request, UsableArea};
+use olo_protocol::{Appearance, Client, ClientError, Event, EventKind, OutputInfo, Reply, Request, Settings, UsableArea};
 use olo_sync::RwLock;
 use olo_theme::{Palette, ThemeMode};
 
@@ -66,15 +69,6 @@ pub fn on_free_areas_changed(f: impl Fn() + Send + Sync + 'static) {
     }
 }
 
-/// Where windows go, asked on `client` (None: an app_server that doesn't
-/// say).
-fn usable_areas(client: &mut Client) -> Option<Vec<UsableArea>> {
-    match client.request(&Request::UsableAreas).ok()? {
-        Reply::UsableAreas { areas } => Some(areas),
-        _ => None,
-    }
-}
-
 /// Where windows go now, kept: if it changed, the windows that fit what
 /// they show fit it again (their frames, each on its looper).
 fn apply_usable(areas: Vec<UsableArea>) {
@@ -104,7 +98,7 @@ pub fn palette() -> Arc<Palette> {
     }
     // (Asked before the program has started following the look: the
     // look it starts with.)
-    let palette = Arc::new(initial().palette());
+    let palette = Arc::new(initial(olo_kit_base::settings::current()).palette());
     PALETTE.write().unwrap_or_else(|e| e.into_inner()).get_or_insert(palette).clone()
 }
 
@@ -117,18 +111,10 @@ pub(crate) fn set_palette(palette: Arc<Palette>) -> bool {
     true
 }
 
-fn settings() -> Option<olo_protocol::Settings> {
-    let mut client = Client::connect().ok()?;
-    match client.request(&Request::GetSettings).ok()? {
-        Reply::Settings { settings } => Some(settings),
-        _ => None,
-    }
-}
-
 /// Services and glance providers refresh the clock and the language
 /// together. Keep both if the server is between runs.
 pub(crate) fn choose_language() {
-    let setting = settings().map(|s| {
+    let setting = olo_kit_base::settings::current().map(|s| {
         crate::when::set_twenty_four_hour(s.clock.twenty_four_hour);
         s.language
     });
@@ -137,22 +123,14 @@ pub(crate) fn choose_language() {
     }
 }
 
-fn outputs() -> Option<Vec<OutputInfo>> {
-    let mut client = Client::connect().ok()?;
-    match client.request(&Request::Outputs).ok()? {
-        Reply::Outputs { outputs } => Some(outputs),
-        _ => None,
-    }
-}
-
-fn initial() -> Appearance {
+fn initial(settings: Option<Settings>) -> Appearance {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    let settings = olo_protocol::socket_path().and_then(|_| settings());
     if let Some(s) = &settings {
         olo_kit_base::keys::set(&s.keyboard.profile);
         crate::tip::set_delay(s.tip_delay_ms);
         crate::when::set_twenty_four_hour(s.clock.twenty_four_hour);
         olo_interface::set_natural_swiping(s.touchpad.natural_swiping());
+        crate::widgets::strip::set_dot_fade(s.unread_dot_fade());
     }
     // (The words' language with the look: before any window is made.)
     olo_kit_base::words::start(settings.as_ref().map_or("", |s| s.language.as_str()));
@@ -164,60 +142,87 @@ fn initial() -> Appearance {
     a
 }
 
+#[derive(Default)]
+struct Snapshot {
+    settings: Option<Settings>,
+    outputs: Vec<OutputInfo>,
+    usable: Vec<UsableArea>,
+}
+
+fn subscribe(client: &mut Client) -> Option<()> {
+    let kinds: &[EventKind] = &[EventKind::Settings, EventKind::Outputs, EventKind::UsableAreas];
+    for kinds in [kinds, &kinds[..2]] {
+        match client.subscribe_to(kinds) {
+            Ok(()) => return Some(()),
+            Err(ClientError::Server(_)) => {}
+            Err(_) => return None,
+        }
+    }
+    client.subscribe().ok()
+}
+
+fn feed() -> Option<(Client, Snapshot)> {
+    let mut client = Client::connect_until(Instant::now() + Duration::from_secs(3)).ok()?;
+    subscribe(&mut client)?;
+    let mut snapshot = Snapshot::default();
+    // The server writes replies and events in order on this socket. Each
+    // reply replaces earlier events of its kind. Updates to other kinds
+    // still count while we wait for the remaining replies.
+    for request in [Request::GetSettings, Request::UsableAreas, Request::Outputs] {
+        client.send(&request).ok()?;
+        let reply = loop {
+            match client.read().ok()? {
+                Reply::Event { event: Event::SettingsChanged { settings } } => snapshot.settings = Some(settings),
+                Reply::Event { event: Event::OutputsChanged { outputs } } => snapshot.outputs = outputs,
+                Reply::Event { event: Event::UsableAreasChanged { areas } } => snapshot.usable = areas,
+                Reply::Event { .. } => {}
+                reply => break reply,
+            }
+        };
+        match (request, reply) {
+            (Request::GetSettings, Reply::Settings { settings }) => snapshot.settings = Some(settings),
+            (Request::Outputs, Reply::Outputs { outputs }) => snapshot.outputs = outputs,
+            (Request::UsableAreas, Reply::UsableAreas { areas }) => snapshot.usable = areas,
+            (Request::UsableAreas, Reply::Error { .. }) => {}
+            _ => return None,
+        }
+    }
+    client.clear_deadline().ok()?;
+    Some((client, snapshot))
+}
+
 /// Sets the look up and follows app_server's.
 pub(crate) fn init() {
-    let appearance = initial();
+    let follows = olo_protocol::socket_path().is_some();
+    let (mut first, snapshot) = if follows { feed() } else { None }.map(|(client, snapshot)| (Some(client), snapshot)).unwrap_or_default();
+    let appearance = initial(snapshot.settings);
     olo_xdg::themes::set(appearance.icons());
     set_palette(Arc::new(appearance.palette()));
-    if let Some(outputs) = olo_protocol::socket_path().and_then(|_| outputs()) {
-        apply_outputs(&outputs);
-    }
-    if olo_protocol::socket_path().is_none() {
+    apply_outputs(&snapshot.outputs);
+    apply_usable(snapshot.usable);
+    if !follows {
         return;
     }
     std::thread::Builder::new()
         .name("theme-watch".into())
         .spawn(move || {
             loop {
-                // (Re)connected, perhaps to a restarted app_server: catch
-                // up, then follow.
-                if let Some(s) = settings() {
-                    look(s);
-                }
-                if let Some(o) = outputs()
-                    && apply_outputs(&o)
-                {
-                    olo_interface::refresh_all_windows();
-                }
-                // (Where windows go, followed only where app_server says:
-                // one from before it would refuse the kind, and the look
-                // would go unfollowed.)
-                // (From one that doesn't say, none: a restarted older one's
-                // displays aren't the last one's.)
-                // (Asked and followed on one connection: asked of an
-                // app_server that went and followed on its replacement,
-                // the kind went unasked and where windows go stayed
-                // unknown: Astra's review, 2026-11-29.)
-                if let Ok(mut client) = Client::connect() {
-                    let usable = usable_areas(&mut client);
-                    let follows_usable = usable.is_some();
-                    apply_usable(usable.unwrap_or_default());
-                    let kinds: &[EventKind] = if follows_usable { &[EventKind::Settings, EventKind::Outputs, EventKind::UsableAreas] } else { &[EventKind::Settings, EventKind::Outputs] };
-                    if let Ok(events) = client.into_events_of(kinds) {
-                        for event in events {
-                            match event {
-                                Ok(Event::SettingsChanged { settings }) => look(settings),
-                                // (Displays come, go and move often: drawn
-                                // again, everything afresh, only when text is
-                                // to be drawn otherwise.)
-                                Ok(Event::OutputsChanged { outputs }) => {
-                                    if apply_outputs(&outputs) {
-                                        olo_interface::refresh_all_windows();
-                                    }
-                                }
-                                Ok(Event::UsableAreasChanged { areas }) => apply_usable(areas),
-                                _ => continue,
-                            }
+                let client = first.take().or_else(|| {
+                    let (client, snapshot) = feed()?;
+                    if let Some(settings) = snapshot.settings {
+                        look(settings);
+                    }
+                    follow_outputs(&snapshot.outputs);
+                    apply_usable(snapshot.usable);
+                    Some(client)
+                });
+                if let Some(client) = client {
+                    for event in client.into_subscribed_events() {
+                        match event {
+                            Ok(Event::SettingsChanged { settings }) => look(settings),
+                            Ok(Event::OutputsChanged { outputs }) => follow_outputs(&outputs),
+                            Ok(Event::UsableAreasChanged { areas }) => apply_usable(areas),
+                            _ => continue,
                         }
                     }
                 }
@@ -227,9 +232,15 @@ pub(crate) fn init() {
         .ok();
 }
 
+fn follow_outputs(outputs: &[OutputInfo]) {
+    if apply_outputs(outputs) {
+        olo_interface::refresh_all_windows();
+    }
+}
+
 /// The settings as they are now: the windows draw again if the look
 /// changed.
-fn look(settings: olo_protocol::Settings) {
+fn look(settings: Settings) {
     olo_kit_base::keys::set(&settings.keyboard.profile);
     // (How long a tip waits: the desktop's, for every program at once.)
     crate::tip::set_delay(settings.tip_delay_ms);
@@ -298,6 +309,251 @@ pub fn is_standalone() -> bool {
 mod tests {
     use super::*;
     use olo_interface::{Bounds, point, px, size};
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        os::{
+            fd::AsRawFd,
+            unix::net::{UnixListener, UnixStream},
+        },
+        path::PathBuf,
+        sync::mpsc,
+    };
+
+    const TEST_GUARD: Duration = Duration::from_secs(30);
+
+    fn in_private_session(cases: &[&str], body: impl FnOnce(&str, PathBuf)) {
+        const CHILD: &str = "OLO_TEST_THEME_WATCH";
+        let Ok(case) = std::env::var(CHILD) else {
+            for case in cases {
+                let dir = tempfile::tempdir().unwrap();
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                    .current_dir(dir.path())
+                    .env_clear()
+                    .env(CHILD, case)
+                    .env("HOME", dir.path())
+                    .env("TMPDIR", dir.path())
+                    .env("XDG_RUNTIME_DIR", dir.path())
+                    .env("OLO_SOCKET", "theme.sock")
+                    .output()
+                    .unwrap();
+                let report = String::from_utf8_lossy(&output.stdout);
+                assert!(output.status.success() && report.contains("test result: ok. 1 passed;"), "{case}: {report}{}", String::from_utf8_lossy(&output.stderr));
+            }
+            return;
+        };
+        std::thread::spawn(|| {
+            std::thread::sleep(TEST_GUARD);
+            std::process::exit(2);
+        });
+        body(&case, olo_protocol::socket_path().unwrap());
+    }
+
+    fn connect(listener: &UnixListener) -> BufReader<UnixStream> {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(TEST_GUARD)).unwrap();
+        BufReader::new(stream)
+    }
+
+    fn heard(conn: &mut BufReader<UnixStream>) -> Request {
+        let mut line = String::new();
+        conn.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn answer(conn: &mut BufReader<UnixStream>, replies: impl IntoIterator<Item = Reply>) {
+        let mut bytes = Vec::new();
+        for reply in replies {
+            serde_json::to_writer(&mut bytes, &reply).unwrap();
+            bytes.push(b'\n');
+        }
+        conn.get_mut().write_all(&bytes).unwrap();
+    }
+
+    fn tell_settings(language: &str, mode: ThemeMode) -> olo_protocol::Settings {
+        olo_protocol::Settings { language: language.into(), appearance: Appearance { effective_theme: mode, ..Appearance::default() }, ..Default::default() }
+    }
+
+    fn area(width: i32) -> Vec<UsableArea> {
+        let area = olo_protocol::Frame { x: 0, y: 0, width, height: 800 };
+        vec![UsableArea { output: "test-output".into(), area, free: Some(area) }]
+    }
+
+    fn output(hdr: bool) -> Vec<OutputInfo> {
+        vec![
+            serde_json::from_value(serde_json::json!({
+                "name": "test-output", "make": "", "model": "", "physical_size_mm": [0, 0],
+                "modes": [], "current_mode": null, "scale": 1.0, "position": [0, 0], "hdr": hdr,
+            }))
+            .unwrap(),
+        ]
+    }
+
+    fn expect_subscription(conn: &mut BufReader<UnixStream>) {
+        let req = heard(conn);
+        assert!(
+            matches!(&req, Request::SubscribeTo { events } if [EventKind::Settings, EventKind::Outputs, EventKind::UsableAreas].iter().all(|kind| events.contains(kind))),
+            "the theme must subscribe before taking its snapshot, got {req:?}",
+        );
+    }
+
+    fn theme_cycle(listener: &UnixListener, width: i32, language: &str, mode: ThemeMode) {
+        let mut conn = connect(listener);
+        expect_subscription(&mut conn);
+        answer(&mut conn, [Reply::Ok, Reply::Event { event: Event::UsableAreasChanged { areas: area(width - 20) } }]);
+        assert!(matches!(heard(&mut conn), Request::GetSettings));
+        answer(&mut conn, [Reply::Event { event: Event::SettingsChanged { settings: tell_settings("de", ThemeMode::Light) } }, Reply::Settings { settings: tell_settings("en", ThemeMode::Light) }]);
+        assert!(matches!(heard(&mut conn), Request::UsableAreas));
+        answer(&mut conn, [Reply::UsableAreas { areas: area(width - 10) }]);
+        assert!(matches!(heard(&mut conn), Request::Outputs));
+        answer(
+            &mut conn,
+            [
+                Reply::Event { event: Event::SettingsChanged { settings: tell_settings(language, mode) } },
+                Reply::Event { event: Event::UsableAreasChanged { areas: area(width) } },
+                Reply::Event { event: Event::OutputsChanged { outputs: output(true) } },
+                Reply::Outputs { outputs: output(false) },
+                Reply::Event { event: Event::OutputsChanged { outputs: output(true) } },
+                Reply::Event { event: Event::UsableAreasChanged { areas: area(width + 1) } },
+            ],
+        );
+    }
+
+    #[test]
+    fn the_theme_follows_changes_during_startup_and_reconnect() {
+        in_private_session(&["reconnect"], |_, socket| {
+            let listener = UnixListener::bind(socket).unwrap();
+            let server = std::thread::spawn(move || {
+                theme_cycle(&listener, 600, "fr", ThemeMode::Dark);
+                theme_cycle(&listener, 700, "ja", ThemeMode::Light);
+            });
+            let (tx, rx) = mpsc::channel();
+            on_free_areas_changed(move || {
+                let display = Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)));
+                let width = usable_area_in(display).unwrap().width;
+                let correct_hdr = !olo_interface::set_display_hdr("test-output", width % 2 == 1);
+                let _ = tx.send((width, olo_kit_base::words::current().code, palette().mode, correct_hdr));
+            });
+            init();
+            server.join().unwrap();
+            for expected in [(600, "fr", ThemeMode::Dark, true), (601, "fr", ThemeMode::Dark, true), (700, "ja", ThemeMode::Light, true), (701, "ja", ThemeMode::Light, true)] {
+                assert_eq!(rx.recv_timeout(TEST_GUARD).unwrap(), expected);
+            }
+        });
+    }
+
+    #[test]
+    fn the_theme_recovers_after_a_failed_startup_handshake() {
+        in_private_session(&["timeout", "eof", "missing socket"], |case, socket| {
+            let listener = (case != "missing socket").then(|| UnixListener::bind(&socket).unwrap());
+            let eof = case == "eof";
+            let typed = case != "timeout";
+            let (resume, resume_rx) = mpsc::channel();
+            let server = std::thread::spawn(move || {
+                if let Some(listener) = &listener {
+                    let mut stalled = connect(listener);
+                    expect_subscription(&mut stalled);
+                    answer(&mut stalled, [Reply::Ok]);
+                    assert!(matches!(heard(&mut stalled), Request::GetSettings));
+                    if eof {
+                        stalled.get_ref().shutdown(std::net::Shutdown::Write).unwrap();
+                    }
+                    assert_eq!(stalled.read(&mut [0]).unwrap(), 0);
+                }
+                resume_rx.recv_timeout(TEST_GUARD).unwrap();
+
+                let listener = listener.unwrap_or_else(|| UnixListener::bind(socket).unwrap());
+                let mut older = connect(&listener);
+                expect_subscription(&mut older);
+                answer(&mut older, [Reply::Error { message: "unknown usable areas".into() }]);
+                assert!(matches!(heard(&mut older), Request::SubscribeTo { events } if events == [EventKind::Settings, EventKind::Outputs]));
+                if !typed {
+                    answer(&mut older, [Reply::Error { message: "unknown subscribe_to".into() }]);
+                    assert!(matches!(heard(&mut older), Request::Subscribe));
+                }
+                answer(&mut older, [Reply::Ok]);
+                assert!(matches!(heard(&mut older), Request::GetSettings));
+                answer(&mut older, [Reply::Settings { settings: tell_settings("fr", ThemeMode::Dark) }]);
+                assert!(matches!(heard(&mut older), Request::UsableAreas));
+                answer(&mut older, [Reply::Error { message: "unknown usable_areas".into() }]);
+                assert!(matches!(heard(&mut older), Request::Outputs));
+                answer(&mut older, [Reply::Outputs { outputs: Vec::new() }, Reply::Event { event: Event::SettingsChanged { settings: tell_settings("de", ThemeMode::Dark) } }]);
+            });
+            init();
+            assert_eq!(olo_kit_base::words::current().code, "en");
+            resume.send(()).unwrap();
+            server.join().unwrap();
+            wait_for_language("de");
+            assert!(USABLE.read().unwrap().is_empty());
+        });
+    }
+
+    fn wait_for_language(language: &str) {
+        let until = Instant::now() + TEST_GUARD;
+        while olo_kit_base::words::current().code != language && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(olo_kit_base::words::current().code, language);
+    }
+
+    #[test]
+    fn the_theme_starts_and_retries_when_the_socket_queue_is_full() {
+        in_private_session(&["full queue"], |_, socket| {
+            let listener = UnixListener::bind(&socket).unwrap();
+            // SAFETY: listener owns a live Unix socket. Linux allows one
+            // connection to wait to be accepted with this backlog.
+            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+            let queued = UnixStream::connect(socket).unwrap();
+            let (started, startup) = mpsc::channel();
+            std::thread::spawn(move || {
+                init();
+                started.send(()).unwrap();
+            });
+            startup.recv_timeout(Duration::from_secs(7)).expect("theme startup blocked on a full accept queue");
+            assert_eq!(olo_kit_base::words::current().code, "en");
+            drop(queued);
+            drop(listener.accept().unwrap());
+            theme_cycle(&listener, 600, "fr", ThemeMode::Dark);
+            wait_for_language("fr");
+        });
+    }
+
+    #[test]
+    fn the_theme_times_out_a_snapshot_with_a_trickling_reply() {
+        in_private_session(&["partial reply"], |_, socket| {
+            let listener = UnixListener::bind(socket).unwrap();
+            let (resume, resume_rx) = mpsc::channel();
+            let server = std::thread::spawn(move || {
+                let mut slow = connect(&listener);
+                expect_subscription(&mut slow);
+                answer(&mut slow, [Reply::Ok]);
+                assert!(matches!(heard(&mut slow), Request::GetSettings));
+                answer(&mut slow, [Reply::Settings { settings: tell_settings("de", ThemeMode::Dark) }]);
+                assert!(matches!(heard(&mut slow), Request::UsableAreas));
+                answer(&mut slow, [Reply::UsableAreas { areas: area(600) }]);
+                assert!(matches!(heard(&mut slow), Request::Outputs));
+
+                let mut reply = serde_json::to_vec(&Reply::Outputs { outputs: Vec::new() }).unwrap();
+                reply.push(b'\n');
+                for byte in &reply[..6] {
+                    if slow.get_mut().write_all(&[*byte]).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(650));
+                }
+                let _ = slow.get_mut().write_all(&reply[6..]);
+                drop(slow);
+
+                resume_rx.recv_timeout(TEST_GUARD).unwrap();
+                theme_cycle(&listener, 700, "fr", ThemeMode::Dark);
+            });
+            init();
+            assert_eq!(olo_kit_base::words::current().code, "en", "theme startup accepted a reply completed after the handshake deadline");
+            resume.send(()).unwrap();
+            server.join().unwrap();
+            wait_for_language("fr");
+        });
+    }
 
     /// A window's display (its bounds, in the desktop's points) finds its
     /// own room for windows among what app_server said: the area whose

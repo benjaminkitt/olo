@@ -1,9 +1,9 @@
 //! app_server's settings (what Preferences changes) for apps that follow
 //! some of them. Outside Olo (no `$OLO_SOCKET`) there are none.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use olo_protocol::{Client, Event, EventKind, PowerStatus, Reply, Request, Settings};
+use olo_protocol::{Client, ClientError, Event, EventKind, PowerStatus, Reply, Request, Settings};
 
 pub mod light_sites;
 
@@ -79,15 +79,9 @@ pub fn watch_power(f: impl Fn(PowerStatus) + Send + 'static) {
         .name("power-watch".into())
         .spawn(move || {
             loop {
-                if let Ok(mut c) = Client::connect()
-                    && let Ok(Reply::Power { status }) = c.request(&Request::PowerStatus)
-                {
+                if let Some((client, status)) = power_feed() {
                     f(status);
-                }
-                if let Ok(client) = Client::connect()
-                    && let Ok(events) = client.into_events_of(&[EventKind::Power])
-                {
-                    for event in events {
+                    for event in client.into_subscribed_events() {
                         if let Ok(Event::PowerChanged { status }) = event {
                             f(status);
                         }
@@ -97,6 +91,22 @@ pub fn watch_power(f: impl Fn(PowerStatus) + Send + 'static) {
             }
         })
         .ok();
+}
+
+fn power_feed() -> Option<(Client, PowerStatus)> {
+    let mut client = Client::connect_until(Instant::now() + Duration::from_secs(3)).ok()?;
+    match client.subscribe_to(&[EventKind::Power]) {
+        Ok(()) => {}
+        Err(ClientError::Server(_)) => client.subscribe().ok()?,
+        Err(_) => return None,
+    }
+    // On this socket the reply covers power events that precede it.
+    // Later events stay in the same reader for the watch loop.
+    let Reply::Power { status } = client.request(&Request::PowerStatus).ok()? else {
+        return None;
+    };
+    client.clear_deadline().ok()?;
+    Some((client, status))
 }
 
 /// Change the settings: `edit` is given the current ones and app_server
@@ -141,7 +151,10 @@ pub fn update(edit: impl FnOnce(&mut Settings) + Send + 'static) -> bool {
 mod tests {
     use std::{
         io::{BufRead, BufReader, Read, Write},
-        os::unix::net::{UnixListener, UnixStream},
+        os::{
+            fd::AsRawFd,
+            unix::net::{UnixListener, UnixStream},
+        },
         sync::mpsc,
         time::Duration,
     };
@@ -173,15 +186,15 @@ mod tests {
     fn run_in_child(child_env: &str, test_name: &str, body: impl FnOnce(&std::path::Path)) {
         if std::env::var_os(child_env).is_none() {
             let dir = tempfile::tempdir().unwrap();
-            let sock = dir.path().join("o");
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test_name, "--nocapture"])
+                .current_dir(dir.path())
                 .env_clear()
                 .env(child_env, "1")
                 .env("HOME", dir.path())
                 .env("TMPDIR", dir.path())
                 .env("XDG_RUNTIME_DIR", dir.path())
-                .env("OLO_SOCKET", &sock)
+                .env("OLO_SOCKET", "settings.sock")
                 .output()
                 .unwrap();
             let report = String::from_utf8_lossy(&output.stdout);
@@ -336,6 +349,124 @@ mod tests {
                     }
                 }
             }
+        });
+    }
+
+    fn power_subscription(listener: &UnixListener) -> BufReader<UnixStream> {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        assert!(matches!(read_request(&stream), Some(Request::SubscribeTo { events }) if events == [EventKind::Power]));
+        send_reply(&mut stream, &Reply::Ok).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(matches!(serde_json::from_str(&line).unwrap(), Request::PowerStatus));
+        reader
+    }
+
+    #[test]
+    fn power_watch_keeps_a_change_queued_after_the_snapshot() {
+        run_in_child("OLO_TEST_POWER_WATCH_ORDER", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut conn = power_subscription(&listener);
+                let sample = |idle_seconds| PowerStatus { idle_seconds, ..PowerStatus::default() };
+                for reply in [Reply::Event { event: Event::PowerChanged { status: sample(4) } }, Reply::Power { status: sample(5) }, Reply::Event { event: Event::PowerChanged { status: sample(6) } }]
+                {
+                    send_reply(conn.get_mut(), &reply).unwrap();
+                }
+            });
+            let (tx, rx) = mpsc::channel();
+            watch_power(move |status| {
+                let _ = tx.send(status.idle_seconds);
+            });
+            server.join().unwrap();
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), 5);
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), 6);
+        });
+    }
+
+    #[test]
+    fn power_watch_drops_failed_snapshots_and_retries() {
+        run_in_child("OLO_TEST_POWER_WATCH_RETRY", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut wrong = power_subscription(&listener);
+                send_reply(wrong.get_mut(), &Reply::Ok).unwrap();
+                assert_eq!(wrong.read(&mut [0]).unwrap(), 0);
+
+                let mut closed = power_subscription(&listener);
+                closed.get_ref().shutdown(std::net::Shutdown::Write).unwrap();
+                assert_eq!(closed.read(&mut [0]).unwrap(), 0);
+
+                let mut silent = power_subscription(&listener);
+                assert_eq!(silent.read(&mut [0]).unwrap(), 0);
+
+                let mut recovered = power_subscription(&listener);
+                let status = PowerStatus { locked: true, ..PowerStatus::default() };
+                send_reply(recovered.get_mut(), &Reply::Power { status }).unwrap();
+            });
+            let (tx, rx) = mpsc::channel();
+            watch_power(move |status| {
+                let _ = tx.send(status);
+            });
+            server.join().unwrap();
+            assert!(rx.recv_timeout(HANG_GUARD).unwrap().locked);
+        });
+    }
+
+    #[test]
+    fn power_watch_connecting_to_a_full_socket_queue_times_out() {
+        run_in_child("OLO_TEST_POWER_WATCH_QUEUE", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            // SAFETY: listener owns a live Unix socket. Linux allows one
+            // connection to wait to be accepted with this backlog.
+            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+            let queued = UnixStream::connect(sock).unwrap();
+            let (sent, result) = mpsc::channel();
+            std::thread::spawn(move || {
+                sent.send(power_feed().is_none()).unwrap();
+            });
+            assert!(result.recv_timeout(Duration::from_secs(7)).expect("power watch blocked on a full accept queue"));
+
+            let (tx, rx) = mpsc::channel();
+            watch_power(move |status| {
+                let _ = tx.send(status);
+            });
+            drop(queued);
+            drop(listener.accept().unwrap());
+            let mut recovered = power_subscription(&listener);
+            let status = PowerStatus { locked: true, ..PowerStatus::default() };
+            send_reply(recovered.get_mut(), &Reply::Power { status }).unwrap();
+            assert!(rx.recv_timeout(HANG_GUARD).unwrap().locked);
+        });
+    }
+
+    #[test]
+    fn power_watch_times_out_when_only_events_arrive() {
+        run_in_child("OLO_TEST_POWER_WATCH_EVENTS", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut flooding = power_subscription(&listener);
+                let event = Reply::Event { event: Event::PowerChanged { status: PowerStatus::default() } };
+                let closed = (0..7).any(|_| {
+                    if send_reply(flooding.get_mut(), &event).is_err() {
+                        return true;
+                    }
+                    std::thread::sleep(Duration::from_millis(650));
+                    false
+                });
+                assert!(closed, "the power watch kept reading events after its snapshot deadline");
+                let mut recovered = power_subscription(&listener);
+                let status = PowerStatus { locked: true, ..PowerStatus::default() };
+                send_reply(recovered.get_mut(), &Reply::Power { status }).unwrap();
+            });
+            let (tx, rx) = mpsc::channel();
+            watch_power(move |status| {
+                let _ = tx.send(status);
+            });
+            server.join().unwrap();
+            assert!(rx.recv_timeout(HANG_GUARD).unwrap().locked);
         });
     }
 }
