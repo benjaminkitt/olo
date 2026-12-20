@@ -10763,10 +10763,14 @@ checks passed ("Connection to github.com closed by remote host", exit
 parts from the remote's and the checks' own hash
 (`.git/olo-prepush-passed`), and the hook passes it at once; a plain
 `git push` checks in the hook, as before. One run at a time uses a
-checkout: a second run on the same `OLO_PREPUSH_TREE` is refused before
-it touches it (its mark is `TREE.in-use`, the first run's PID), since it
-would move the checkout to another commit under the first run's lints.
-Wait for the first, or give the second a checkout of its own. Then, when what keeps a desktop at rest is
+checkout. The script resolves `OLO_PREPUSH_TREE` from the repository root
+and holds an exclusive lock on the sibling file `TREE.in-use` through
+checkout, build, and lint. The lock releases when the checks exit and
+the file stays in place for the next run. Choose a checkout separate
+from the repository's other worktrees. A new checkout can go inside
+the invoking worktree if it is separate from any others. If another
+run holds the lock, wait for it to finish or give the second run a
+checkout of its own. Then, when what keeps a desktop at rest is
 among what's pushed (the kits, Terminal, Deskbar, the widgets'
 providers), `tools/dev/rest-check` on those release builds: a spinner
 in a tab's title and what waits in an app changing, each ten times a

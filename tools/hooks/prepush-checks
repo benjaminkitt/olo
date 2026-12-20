@@ -114,91 +114,181 @@ fi
 # The build and the lint read the commit, in a checkout of its own (once
 # they read the working tree: it had to be what was pushed, and nothing
 # could be edited while they ran, seven minutes a push).
-prepush_tree=${OLO_PREPUSH_TREE:-/var/tmp/olo-prepush/tree}
-# One run at a time in a checkout. A second run moved it to another commit
-# under the first one's lints and built over the programs they were
-# running, and neither result could be trusted (2026-12-17). The second
-# run is refused before it touches the checkout. Its mark is this run's
-# PID in a file beside the checkout, written under a short flock. An open
-# descriptor would be inherited by the daemons a build leaves behind,
-# which would hold the checkout for good.
-mkdir -p "$(dirname "$prepush_tree")"
+prepush_tree=$(realpath -m -- "${OLO_PREPUSH_TREE:-/var/tmp/olo-prepush/tree}")
+repo=$(pwd -P)
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+bad_tree() {
+    printf 'pre-push: choose an unused directory or a detached worktree of this repository for OLO_PREPUSH_TREE (%s).\n' "$prepush_tree" >&2
+    exit 1
+}
+case "$prepush_tree" in
+    /|"$repo"|"$common"|"$common"/*|*/.git|*/.git/*) bad_tree ;;
+esac
+if [ -e "$prepush_tree" ] && [ ! -d "$prepush_tree" ]; then
+    bad_tree
+fi
+
+lock_path() {
+    if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then
+        printf 'pre-push: the lock needs a regular file at %s.\n' "$1" >&2
+        exit 1
+    fi
+}
+busy_tree() {
+    printf 'pre-push: another run is using %s. Wait for it to finish or set OLO_PREPUSH_TREE to a different checkout.\n' "$prepush_tree" >&2
+    exit 1
+}
+
+# Check for overlapping worktrees and register the checkout under the same
+# lock. Without it, two runs could both check before either registers.
+registry_lock="$common/olo-prepush-worktrees.lock"
+lock_path "$registry_lock"
+exec 8>> "$registry_lock"
+flock 8
+git worktree list --porcelain -z | while IFS= read -r -d '' field; do
+    [[ "$field" == "worktree "* ]] || continue
+    worktree=$(realpath -m -- "${field#worktree }")
+    if [[ "$worktree" == "$prepush_tree/"* ||
+        ( "$worktree" != "$repo" && "$prepush_tree" == "$worktree/"* ) ]]; then
+        printf 'pre-push: %s overlaps the worktree at %s. Choose a separate OLO_PREPUSH_TREE.\n' "$prepush_tree" "$worktree" >&2
+        exit 1
+    fi
+done
+
+validate_checkout() {
+    local gitdir backlink
+    if [ ! -e "$prepush_tree/.git" ] && [ ! -L "$prepush_tree/.git" ]; then
+        return
+    fi
+    if [ ! -f "$prepush_tree/.git" ] || [ -L "$prepush_tree/.git" ] ||
+        [ "$(git -C "$prepush_tree" rev-parse --show-toplevel 2> /dev/null)" != "$prepush_tree" ] ||
+        [ "$(git -C "$prepush_tree" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)" != "$common" ] ||
+        git -C "$prepush_tree" symbolic-ref -q HEAD > /dev/null 2>&1; then
+        bad_tree
+    fi
+    gitdir=$(git -C "$prepush_tree" rev-parse --path-format=absolute --git-dir)
+    [ -f "$gitdir/gitdir" ] || bad_tree
+    backlink=$(cat -- "$gitdir/gitdir") || bad_tree
+    [[ "$backlink" == /* ]] || backlink="$gitdir/$backlink"
+    [ "$(realpath -m -- "$backlink")" = "$prepush_tree/.git" ] || bad_tree
+}
+validate_checkout
+
+# Keep the sibling lock file in place so every contender locks the same
+# inode. Older hooks release the flock during checks and unlink on exit.
+mkdir -p -- "$(dirname -- "$prepush_tree")"
 in_use="$prepush_tree.in-use"
-exec 9>> "$in_use"
-flock 9
-holder=$(cat "$in_use")
-if [ -n "$holder" ] && [ "$holder" != "$$" ] && grep -qs prepush-checks "/proc/$holder/cmdline"; then
-    echo "pre-push: another run (pid $holder) is using $prepush_tree. One run at a time in a checkout: wait for it, or give this run a checkout of its own (OLO_PREPUSH_TREE)." >&2
+lock_checkout() {
+    local sample holder result fd="/proc/$$/fd/9"
+    for _ in {1..5}; do
+        lock_path "$in_use"
+        exec 9<> "$in_use"
+        result=0
+        flock -n -E 75 9 || result=$?
+        [ "$result" -ne 75 ] || busy_tree
+        [ "$result" -eq 0 ] || exit "$result"
+        if [ ! -f "$fd" ]; then
+            printf 'pre-push: the lock needs a regular file at %s.\n' "$in_use" >&2
+            exit 1
+        fi
+        # Accept EOF after an empty file or one decimal PID line. A
+        # successful read reached either a NUL byte or the byte limit.
+        if LC_ALL=C IFS= read -r -d '' -n 24 sample <&9 ||
+            [[ -n "$sample" && ! "$sample" =~ ^[0-9]+$'\n'$ ]]; then
+            printf 'pre-push: unfamiliar lock contents at %s. Choose a separate OLO_PREPUSH_TREE.\n' "$in_use" >&2
+            exit 1
+        fi
+        holder=${sample%$'\n'}
+        if [ -n "$holder" ] && [ "$holder" != "$$" ] &&
+            grep -aqs prepush-checks "/proc/$holder/cmdline"; then
+            busy_tree
+        fi
+        # Read the legacy marker before this check. If its owner was
+        # finishing, its EXIT trap may have removed the inode we opened.
+        if [ ! -L "$in_use" ] && [ "$in_use" -ef "$fd" ]; then
+            return
+        fi
+        exec 9>&-
+    done
+    printf 'pre-push: %s kept changing while it was being locked. Try again.\n' "$in_use" >&2
     exit 1
-fi
-echo "$$" > "$in_use"
-flock -u 9
-exec 9>&-
-trap '[ "$(cat "$in_use" 2> /dev/null)" = "$$" ] && rm -f "$in_use"' EXIT
-tree=$(tools/hooks/checkout-at "$sha" "$prepush_tree")
-cd "$tree"
-if "$carried"; then
-    echo "pre-push: checking the host programs…" >&2
-    env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/carried-build-check >&2
-    if ! "$ui_code" && ! "$german_catalog"; then
-        passed
-        exit 0
+}
+lock_checkout
+# An older hook can register its checkout while we acquire the lock.
+validate_checkout
+
+# The repository lock covers checkout registration. The per-checkout
+# lock stays with this shell until the checks finish.
+tree=$(tools/hooks/checkout-at "$sha" "$prepush_tree" 8>&- 9>&-)
+exec 8>&-
+# Close the lock descriptor during the checks so a daemon they start
+# cannot keep the lock after the hook exits.
+checks() {
+    cd "$tree"
+    if "$carried"; then
+        echo "pre-push: checking the host programs…" >&2
+        env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/carried-build-check >&2
+        if ! "$ui_code" && ! "$german_catalog"; then
+            passed
+            exit 0
+        fi
     fi
-fi
-echo "pre-push: release build, then the live layout lint…" >&2
-began=$SECONDS
-# (Through Jato where it's there: it keeps the builds it has made.)
-build=cargo
-command -v jato > /dev/null 2>&1 && build=jato
-env -u WAYLAND_DISPLAY -u OLO_SOCKET "$build" build --release --workspace >&2
-echo "pre-push: the release build took $((SECONDS - began)) s" >&2
-began=$SECONDS
-if "$ui_code"; then
-    if ! env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/ui-lint "${picked[@]}" >&2; then
-        echo "pre-push: the live layout lint found the above; fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
+    echo "pre-push: release build, then the live layout lint…" >&2
+    began=$SECONDS
+    # (Through Jato where it's there: it keeps the builds it has made.)
+    build=cargo
+    command -v jato > /dev/null 2>&1 && build=jato
+    env -u WAYLAND_DISPLAY -u OLO_SOCKET "$build" build --release --workspace >&2
+    echo "pre-push: the release build took $((SECONDS - began)) s" >&2
+    began=$SECONDS
+    if "$ui_code"; then
+        if ! env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/ui-lint "${picked[@]}" >&2; then
+            echo "pre-push: the live layout lint found the above; fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
+            exit 1
+        fi
+        # Tiled: zoomed, in halves, a quarter and thirds, on the smallest screen
+        # (1280 × 800 points) and each of the person's, their sizes and scales
+        # read from their session (only those; the lint runs in its own).
+        screens=2560x1600@2
+        person=$(/usr/bin/python3 tools/dev/ui-lint --person-screens 2> /dev/null || true)
+        [ -n "$person" ] && screens="$screens,$person"
+        if ! env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/ui-lint --tiles --screens "$screens" "${picked[@]}" >&2; then
+            echo "pre-push: the live layout lint, tiled, found the above; fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
+            exit 1
+        fi
+        # And the narrow layouts on that smallest screen at 1.5× (1920 × 1200 pixels): where a
+        # width or a cached size rounds otherwise than at 2×, and a tile is tightest. (Why
+        # those three, and what each screen's run finds: docs/HACKING.md, "Tiling layouts".)
+        if ! env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/ui-lint --tiles --layouts "a vertical half,a quarter,a vertical third" --screens 1920x1200@1.5 "${picked[@]}" >&2; then
+            echo "pre-push: the live layout lint, tiled at 1.5×, found the above; fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
+            exit 1
+        fi
+    fi
+    # One German run on the smallest screen at a fractional scale. Long
+    # labels need their room in short tiles as well as narrow ones.
+    if ! env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/ui-lint --language de --check-words --tiles --screens 1920x1200@1.5 "${german_picked[@]}" >&2; then
+        echo "pre-push: the German live layout lint found the above; fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
         exit 1
     fi
-    # Tiled: zoomed, in halves, a quarter and thirds, on the smallest screen
-    # (1280 × 800 points) and each of the person's, their sizes and scales
-    # read from their session (only those; the lint runs in its own).
-    screens=2560x1600@2
-    person=$(/usr/bin/python3 tools/dev/ui-lint --person-screens 2> /dev/null || true)
-    [ -n "$person" ] && screens="$screens,$person"
-    if ! env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/ui-lint --tiles --screens "$screens" "${picked[@]}" >&2; then
-        echo "pre-push: the live layout lint, tiled, found the above; fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
-        exit 1
+    echo "pre-push: the live layout lint took $((SECONDS - began)) s" >&2
+    # At rest: a spinner in a tab's title, and what waits in an app changing,
+    # on the release builds just made (2026-11-21: each had kept three
+    # displays drawing and five programs busy, with nobody at the computer).
+    if grep -qE '^(crates/(kit|interface|kit-base)/|apps/(terminal|deskbar|calendar|notifications|todo|weather)/|tools/dev/rest-check$)' <<< "$changed"; then
+        rest=$SECONDS
+        said=0
+        env -u WAYLAND_DISPLAY -u OLO_SOCKET TSESSION_PROFILE=release /usr/bin/python3 tools/dev/rest-check >&2 || said=$?
+        case $said in
+            0) ;;
+            # (Nothing measured: its own words are above. Said as a desktop that didn't stay
+            # at rest, a test desktop that never started was taken for one, 2026-12-08.)
+            2) echo "pre-push: the rest check couldn't run, so nothing was measured (above); mend that (or OLO_SKIP_UI_LINT=1, saying why)." >&2
+               exit 1 ;;
+            *) echo "pre-push: the desktop didn't stay at rest (above); fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
+               exit 1 ;;
+        esac
+        echo "pre-push: the rest check took $((SECONDS - rest)) s" >&2
     fi
-    # And the narrow layouts on that smallest screen at 1.5× (1920 × 1200 pixels): where a
-    # width or a cached size rounds otherwise than at 2×, and a tile is tightest. (Why
-    # those three, and what each screen's run finds: docs/HACKING.md, "Tiling layouts".)
-    if ! env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/ui-lint --tiles --layouts "a vertical half,a quarter,a vertical third" --screens 1920x1200@1.5 "${picked[@]}" >&2; then
-        echo "pre-push: the live layout lint, tiled at 1.5×, found the above; fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
-        exit 1
-    fi
-fi
-# One German run on the smallest screen at a fractional scale. Long
-# labels need their room in short tiles as well as narrow ones.
-if ! env -u WAYLAND_DISPLAY -u OLO_SOCKET /usr/bin/python3 tools/dev/ui-lint --language de --check-words --tiles --screens 1920x1200@1.5 "${german_picked[@]}" >&2; then
-    echo "pre-push: the German live layout lint found the above; fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
-    exit 1
-fi
-echo "pre-push: the live layout lint took $((SECONDS - began)) s" >&2
-# At rest: a spinner in a tab's title, and what waits in an app changing,
-# on the release builds just made (2026-11-21: each had kept three
-# displays drawing and five programs busy, with nobody at the computer).
-if grep -qE '^(crates/(kit|interface|kit-base)/|apps/(terminal|deskbar|calendar|notifications|todo|weather)/|tools/dev/rest-check$)' <<< "$changed"; then
-    rest=$SECONDS
-    said=0
-    env -u WAYLAND_DISPLAY -u OLO_SOCKET TSESSION_PROFILE=release /usr/bin/python3 tools/dev/rest-check >&2 || said=$?
-    case $said in
-        0) ;;
-        # (Nothing measured: its own words are above. Said as a desktop that didn't stay
-        # at rest, a test desktop that never started was taken for one, 2026-12-08.)
-        2) echo "pre-push: the rest check couldn't run, so nothing was measured (above); mend that (or OLO_SKIP_UI_LINT=1, saying why)." >&2
-           exit 1 ;;
-        *) echo "pre-push: the desktop didn't stay at rest (above); fix it (or OLO_SKIP_UI_LINT=1, saying why)." >&2
-           exit 1 ;;
-    esac
-    echo "pre-push: the rest check took $((SECONDS - rest)) s" >&2
-fi
-passed
+    passed
+}
+checks 9>&-
