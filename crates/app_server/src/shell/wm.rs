@@ -285,7 +285,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.begin_pointer_move(&pointer, window, start_data, serial, None, true);
         } else {
             let edges = nearest_edges(geometry, location);
-            self.glide_finish(&window);
             self.begin_pointer_resize(&pointer, window, start_data, serial, edges);
         }
     }

@@ -1270,21 +1270,23 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.snap.as_mut().unwrap().picked = Some(place);
         // Swallow the key release so nothing is typed into the focused window.
         self.snap_keys_up.push(key);
-        // End the move grab so `snap_end` applies `picked` cleanly: the
-        // grab of this guide's move, not another, nor one whose window was
-        // put away since it began, whose press or touch stays in hand till
-        // it's let go (`grabs.rs`, `put_away`).
+        // End the move so `snap_end` applies `picked` cleanly: the move of
+        // this guide's window, not another, nor one whose window was put
+        // away since it began, whose press or touch stays in hand till
+        // it's let go (`grabs.rs`, `put_away`). The button or finger still
+        // down is held till it's let go (`hold_press`, `hold_touch`), so
+        // its release reaches no window.
         let window = self.snap.as_ref().unwrap().window.clone();
         let pointer = self.pointer.clone();
         let pointer_move = pointer.with_grab(|_, g| g.downcast_ref::<super::PointerMoveSurfaceGrab<B>>().is_some_and(|m| m.window == window && !m.away(self)));
         if pointer_move == Some(true) {
-            pointer.unset_grab(self, smithay::utils::SERIAL_COUNTER.next_serial(), smithay::backend::input::InputTime::now());
+            self.hold_press();
         }
         if self.snap.is_some()
             && let Some(touch) = self.seat.get_touch()
             && touch.with_grab(|_, g| g.downcast_ref::<super::TouchMoveSurfaceGrab<B>>().is_some_and(|m| m.window == window && !m.away(self))) == Some(true)
         {
-            touch.unset_grab(self);
+            self.hold_touch();
         }
         true
     }

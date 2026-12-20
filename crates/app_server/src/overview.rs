@@ -92,6 +92,9 @@ const NEW_MOST: f64 = 240.0;
 
 pub type Rect = Rectangle<f64, Logical>;
 
+/// The left button: the one that holds a window down on.
+const BTN_LEFT: u32 = 0x110;
+
 /// A workspace on a display.
 #[derive(Debug, Clone)]
 pub struct Pane {
@@ -133,9 +136,11 @@ pub struct Cell {
 /// A window being dragged: which, where the press was, the point of its
 /// picture held (where the press was on it, moved with the picture when
 /// the overview is laid out again), where the pointer is, and whether it
-/// has moved enough to be a drag (not a click).
+/// has moved enough to be a drag (not a click). It is the device's whose
+/// left press made it: only that device's release lets go of it.
 #[derive(Debug, Clone)]
 struct Drag {
+    device: String,
     id: u64,
     press: Point<f64, Logical>,
     grab: Point<f64, Logical>,
@@ -166,7 +171,7 @@ pub struct Overview {
     pub selected: Option<u64>,
     /// Keys and buttons it took, whose releases are its too.
     swallowed: Vec<u32>,
-    buttons: Vec<u32>,
+    buttons: Vec<(String, u32)>,
     /// Something else chose a window or workspace: it leaves next frame.
     interrupted: bool,
     /// A window held down on, maybe being dragged to another workspace.
@@ -1136,16 +1141,30 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
+    /// The presses it took that `gone` names are let go of with no
+    /// release to take (`overlay_presses_gone`). When the left press
+    /// holding a window down is gone, the window goes back to its place,
+    /// as one let go of on nothing does, and nothing is picked.
+    pub(crate) fn overview_presses_gone(&mut self, gone: &dyn Fn(&str, u32) -> bool) {
+        let Some(o) = self.overview.as_mut() else { return };
+        o.buttons.retain(|(by, b)| !gone(by, *b));
+        let Some(d) = o.drag.take_if(|d| gone(&d.device, BTN_LEFT)) else { return };
+        let Some(cell) = o.cells.iter().find(|c| c.window.id() == d.id).cloned() else { return };
+        if d.moved {
+            let dropped = Rectangle::new(cell.to.loc + (d.at - d.grab), cell.to.size);
+            self.overview_relayout(Some((d.id, dropped)));
+        }
+    }
+
     /// A button, while it may be out: true if it was its. A click on a
     /// window picks it; on nothing, leaves.
-    pub fn overview_button(&mut self, button: u32, pressed: bool) -> bool {
-        const LEFT: u32 = 0x110;
+    pub fn overview_button(&mut self, device: &str, button: u32, pressed: bool) -> bool {
         let Some(o) = self.overview.as_mut() else { return false };
         if !pressed {
-            let Some(i) = o.buttons.iter().position(|b| *b == button) else { return false };
+            let Some(i) = o.buttons.iter().position(|(by, b)| by == device && *b == button) else { return false };
             o.buttons.swap_remove(i);
-            if button == LEFT
-                && let Some(d) = o.drag.take()
+            if button == BTN_LEFT
+                && let Some(d) = o.drag.take_if(|d| d.device == device)
             {
                 self.overview_drop(d);
             }
@@ -1160,13 +1179,16 @@ impl<B: Backend + 'static> AnvilState<B> {
             return false;
         }
         let Some(o) = self.overview.as_mut() else { return false };
-        o.buttons.push(button);
+        o.buttons.push((device.to_owned(), button));
         // The left button on a window: picked as it's let go, or dragged
-        // to another workspace.
-        if button == LEFT
+        // to another workspace. (Another device's, while one is held down
+        // on, does nothing.)
+        if button == BTN_LEFT
             && let Some(id) = o.cell_at(pos).map(|c| c.window.id())
         {
-            o.drag = Some(Drag { id, press: pos, grab: pos, at: pos, moved: false });
+            if o.drag.is_none() {
+                o.drag = Some(Drag { device: device.to_owned(), id, press: pos, grab: pos, at: pos, moved: false });
+            }
             return true;
         }
         // New Workspace: an empty one shown, and out.
@@ -1538,7 +1560,7 @@ mod tests {
             let (x, y) = (first.loc.x + first.size.w / 3.0, first.loc.y + first.size.h / 3.0);
             rig.state.warp_pointer((x, y).into());
             rig.state.overview_pointer();
-            assert!(rig.state.overview_button(0x110, true));
+            assert!(rig.state.overview_button(crate::input_handler::SYNTHETIC_DEVICE, 0x110, true));
             others[0].accept_close(&mut rig);
             // (The rig's first tick: one runs at most each `TICK`.)
             rig.state.tick();

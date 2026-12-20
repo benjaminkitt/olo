@@ -2537,7 +2537,10 @@ nothing dropped: app_server's for a drag-and-drop (its source told it
 was cancelled, the window under it that it left: `escape_drag`) and
 for a window being moved (back where it was, zoomed again if it was,
 an auto-tiled one in its tile), the kit's Frame for a drag inside a
-window; the Escape reaches nobody. As in BeOS (the Be
+window; the Escape reaches nobody. A button still down is then held
+till every button is let go (`hold_press`), so its release reaches no
+window, and a finger moving a window is held till it lifts
+(`hold_touch`). As in BeOS (the Be
 Book's `DragAndDrop.md`), a drag carries the same data in several types
 and offers actions; where it is dropped picks the type and the action.
 
@@ -15295,12 +15298,21 @@ all it does with the guide on: the guide isn't laid out or drawn, and its
 letters are typed into the window (`Snap::hidden`).
 
 A window put away while it is moved or resized (minimized, or its
-workspace left) is moved or resized no more. `park` ends the move or
-resize at once (`put_down`): its guide goes, placing nothing, and a
-resize leaves the window the size it was last asked for, where it is,
-anchored to no edge, so where it's put next holds. Its app is told the
-resize ended, and its own tiled neighbours are let go. A move or resize
-its press asked for but that hadn't begun yet doesn't begin. `park`
+workspace left) is moved or resized no more, and neither is one its app
+takes from the screen (a null buffer, once it had drawn) or closes.
+`park`, the commit with the null buffer, or the toplevel's destruction
+ends the move or resize at once (`put_down`): its guide goes, placing
+nothing, and a resize leaves the window the size it was last asked
+for, where it is, anchored to no edge, so where it's put next holds.
+Its app is told the resize ended, and its own tiled neighbours are let
+go. A round of sizes waits for no window put away, closed, or taken
+off the screen by its app: the round on its way stops waiting for it
+(`round_skips`, `round_gone`), and a round to come sends a parked
+window, or one taken off the screen (`WindowMeta::taken_off`), its
+size without waiting for it to draw (`round_send`). A new window that
+hasn't drawn yet is still waited for, so it lands with the rest.
+A move or resize
+its press asked for but that hadn't begun yet doesn't begin. Each
 counts the put-away (`WindowMeta::parkings`), and a grab from before
 the count changed touches nothing more, not the guide, the resize or
 the neighbours of a newer move or resize of the window, even when the
@@ -15308,19 +15320,35 @@ window is back and the pointer or finger never moved. The press or
 touch stays in hand, doing nothing, until it is let go. Its release
 reaches no other window, the hidden app hears no more touch motion (its
 touch still ends with an up), a window restored before then stays where
-it is, and a bundle tab pressed opens nothing. Escape over a pointer
-move whose window is away ends nothing early and reaches no window, and
-a guide's letter ends only its own move. The grab holds the press
+it is, and a bundle tab pressed opens nothing. Escape over a move or
+resize whose window is away, by the pointer or a finger, ends nothing
+early and reaches no window, and a guide's letter ends only its own
+move. A move or resize its app asks for again with that press or touch
+begins nothing (`spent_serial`), though the other device may begin
+one, and a window gliding somewhere finishes its glide only once a
+resize of it has begun. The grab holds the press
 itself (`grabs.rs`, `put_away`), because `park` can run inside the
 pointer's own dispatch, where the pointer can't be asked which grab it
-holds.
+holds. For the same reason the move and resize grabs hold no window as
+their start focus (`begin_pointer_move`, `begin_pointer_resize`):
+Smithay drops a grab whose start focus dies, and the release would
+reach the window underneath. A window whose app closes it mid-move or
+mid-resize, with no Escape, is put down at its toplevel's destruction,
+and its grab holds the press or finger till it is let go.
 
-A window has one resize state, so one device at a time resizes it
-(`WindowMeta::resize_in_hand`). The pointer on its edge does nothing
-while a finger resizes it. The mark is cleared in the grab's `unset`,
-however the resize ends, or by `park`. A grab from before the window
-was last put away leaves it alone, since another resize may hold it by
-then.
+One window at a time is moved by hand, and one at a time is resized,
+on the whole desktop (`may_move`, `may_resize`). A window has one
+resize state, and the tiled neighbours following a resize belong to
+that one drag (`tile_drag`), so while a finger resizes a window the
+pointer on any window's edge does nothing, and the other way round
+(`WindowMeta::resize_in_hand`). A move asked for while another window
+is moved, by the pointer or a finger, doesn't begin, and neither does a
+move of a window being resized or a resize of a window being moved.
+What was refused does what it would have done with nothing asked: a
+press with the drag key held reaches the app. The resize mark is
+cleared in the grab's `unset`, however the resize ends, or by `park`. A
+grab from before the window was last put away leaves it alone, since
+another resize may hold it by then.
 
 
 For a resize from the top or left, `place_resized_window` holds the
@@ -15395,11 +15423,55 @@ the same app is omitted because dropping on it groups tabs via
 
 **Keys during a move** (`snap_key`): pressing any letter listed on the
 guide places, zooms, unlocks, or swaps the window immediately and ends the
-move (`pointer.unset_grab` / `touch.unset_grab`; the key release is
-swallowed; chords with ⌃, ⌥ or ⌘ pass through as shortcuts). Pressing
-Escape puts everything back as it was before the drag began (floating
-frame, tile, zoom, or auto-tiled slot). Pressing a letter is the only way
-to place a window into a slot during a drag.
+move (the key release is swallowed; chords with ⌃, ⌥ or ⌘ pass through
+as shortcuts). Pressing Escape puts everything back as it was before the
+drag began (floating frame, tile, zoom, or auto-tiled slot), whether the
+pointer or a finger moved it. Pressing a letter is the only way to place
+a window into a slot during a drag. After a letter or Escape, a button
+still down is held till every button is let go (`hold_press`,
+`HeldPress`): the pointer shows the arrow and moves without any window
+under it hearing it, further presses and a second Escape go nowhere, and
+once every button is up the window under the pointer has it at once,
+with no motion needed. Every button means every device's: the hold
+goes by app_server's own record of each device's buttons
+(`corner_buttons`). While held, a button reaches no overlay either
+(the switcher, the Overview, accents).
+
+The seat hears the buttons of every pointer as one pointer's
+(`seat_button`, by the rule Weston follows with libinput's seat button
+count). A press reaches Smithay only when no device's press of that
+button has, and a release only when its own press did and no other
+device's still holds that button (`seat_buttons`). Smithay keeps one
+list of the buttons down for all devices and takes a button off it at
+any release, so a second mouse's click of a button the first held
+used to end the first's click, move, resize, tab drag or
+drag-and-drop, and the first's release then reached the window under
+the pointer. Apps now hear one press and one release of a button
+however many devices press it. When a device goes or the session loses
+its input, each button whose press it brought to the seat, and that no
+other device holds there, is let go of (`buttons_gone`), as its release
+would be: the window's app hears it, a click, move, resize or
+drag-and-drop it held ends, and a held press is over once no button is
+left down. A release that comes after that, from a backend, reaches
+nothing (`pointer_button` drops a release with no press of its device
+to let go of). A finger acting as the pointer is let go of too,
+whether or not it had begun to drag: its late lift, cancel or panel
+removal does nothing, and the next finger on its slot works as any
+other does. Twitcher, the Overview and accents each take the release
+only of a press they took, from the same device, and forget that press
+when its device's input is lost or a held press takes its release
+(`overlay_presses_gone`). A window held down on in the Overview then
+goes back to its place.
+
+After a letter or Escape, a finger still down is held as a press is,
+till it lifts (`hold_touch`, `HeldTouch`): its motion reaches no
+window, and the window it moved is told it lifted, as at the end of
+any move. While a
+finger moves or resizes a window, or is held, a new finger reaches no
+window, one that takes touch or one worked by the pointer
+(`touch_in_hand`), and a finger already on another window lifts for
+that window as usual. Neither hold is tied to the window it came from,
+so it lasts if that window closes.
 
 **Showing it from the keyboard** (issue #127). The shortcut "Show the
 places the window can go" (`Shortcut::ShowPlaces`, id `show-places`) is
@@ -18327,8 +18399,10 @@ on another panel cannot join that gesture. A surface that takes native
 Wayland touch on the other panel can still get its own touches. Each
 Wayland touch keeps the surface under its down through motion and up.
 Olo's single emulated pointer stays with the first panel until its gesture
-ends. If a device or display goes away, an emulated drag lets go without
-making a tap. A native cancellation ends the seat's Wayland touches.
+ends. If a device or display goes away, or the system cancels the touch,
+an emulated drag lets go as lost input does (`buttons_gone`), without
+making a tap, and a window it held down on in the Overview goes back to
+its place. A native cancellation ends the seat's Wayland touches.
 
 A finger on a client that has `wl_touch` (Chrome, GTK) sends native
 touch. In Olo apps and on the compositor's frames, tabs and menus the

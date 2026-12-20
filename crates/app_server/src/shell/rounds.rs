@@ -33,7 +33,7 @@ use crate::{
 
 /// The longest a round waits for its slowest window: one that hasn't
 /// drawn by then lands when it does, and the rest don't wait for it.
-const LIMIT: Duration = Duration::from_millis(50);
+pub(crate) const LIMIT: Duration = Duration::from_millis(50);
 
 /// One step of a drag on its way to the screen.
 pub struct Round {
@@ -147,6 +147,30 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         self.round.as_ref().is_some_and(|r| r.members.iter().any(|m| m.surface == *surface)) || self.round_then.iter().any(|o| o == w)
     }
 
+    /// `w`'s app closed it: the round on its way waits no longer for it
+    /// to draw (`round_skips`), and the next leaves it out, so its
+    /// neighbours land at once, not after `LIMIT`.
+    pub fn round_gone(&mut self, w: &WindowElement) {
+        self.round_then.retain(|o| o != w);
+        self.round_moves.retain(|(m, _)| m != w);
+        self.round_skips(w);
+    }
+
+    /// `w` is put away (`park`), taken off the screen by its app or gone:
+    /// the round on its way doesn't wait for it to draw, nor move it. (A
+    /// round to come still sends it its size, unless it's gone, and
+    /// doesn't wait for it either: `round_send`.)
+    pub fn round_skips(&mut self, w: &WindowElement) {
+        let Some(surface) = w.wl_surface() else { return };
+        if let Some(round) = self.round.as_mut() {
+            round.members.retain(|m| m.surface != *surface);
+            round.moves.retain(|(m, _)| m != w);
+            // (Shown once what took it away is done, as a commit's is:
+            // `round_commit`.)
+            self.handle.insert_idle(|state| state.round_try_show());
+        }
+    }
+
     /// A window can wait to move with a tiling round even at its final size.
     pub(crate) fn round_moving(&self, w: &WindowElement) -> bool {
         self.round_moves.iter().any(|(window, _)| window == w)
@@ -199,7 +223,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         let mut members = Vec::new();
         for w in windows {
             let WindowSurface::Wayland(t) = w.0.underlying_surface();
-            if !t.is_initial_configure_sent() {
+            // (Closed by its app, it draws nothing more: `round_gone`.)
+            if !t.alive() || !t.is_initial_configure_sent() {
                 continue;
             }
             let was = drawn_part(t.wl_surface(), false);
@@ -207,8 +232,12 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             // the round: sent, but not waited for.)
             let asked = t.with_pending_state(|s| s.size);
             let had = with_states(t.wl_surface(), |states| states.data_map.get::<XdgToplevelSurfaceData>().and_then(|d| d.lock().ok()?.last_acked.as_ref().map(|c| c.state.size)));
+            // (Put away, or taken off the screen by its app, it's sent its
+            // size but not waited for: nobody sees it draw, `round_skips`.)
+            let away = w.meta().taken_off.get() || self.parked.0.borrow().contains(w);
             if let Some(serial) = t.send_pending_configure()
                 && had != Some(asked)
+                && !away
             {
                 members.push(Member { surface: t.wl_surface().clone(), serial, asked, was, drawn: false, waits: 0 });
             }
@@ -222,7 +251,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         let number = self.rounds;
         debug!(target: "olo::rounds", number, members = ?members.iter().map(|m| (self.window_for_surface(&m.surface).map(|w| w.id()), m.surface.id(), m.asked.map(|a| (a.w, a.h)))).collect::<Vec<_>>(), moves = moves.len(), "round sent");
         self.round = Some(Round { number, members, moves, gate: Gate::default(), began: Instant::now() });
-        let _ = self.handle.insert_source(Timer::from_duration(LIMIT), move |_, _, state| {
+        let _ = self.handle.insert_source(Timer::from_duration(self.round_limit), move |_, _, state| {
             if state.round.as_ref().is_some_and(|r| r.number == number) {
                 state.round_shown();
             }

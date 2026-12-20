@@ -322,8 +322,9 @@ pub struct Accents {
     /// The held letter's key, let up for its program as the strip came:
     /// its real release goes to no one.
     letter_up: Option<u32>,
-    /// A button pressed on the strip: its release goes to no one.
-    button: Option<u32>,
+    /// A button pressed on the strip, with its device: that release goes
+    /// to no one.
+    button: Option<(String, u32)>,
 }
 
 /// The strip's picture on a display, where (its pixels), its size and
@@ -732,6 +733,14 @@ impl<B: Backend> AnvilState<B> {
         self.accents.button = None;
     }
 
+    /// The strip's press, if `gone` names it, is let go of with no
+    /// release to take (`overlay_presses_gone`).
+    pub(crate) fn accents_presses_gone(&mut self, gone: &dyn Fn(&str, u32) -> bool) {
+        if self.accents.button.as_ref().is_some_and(|(by, b)| gone(by, *b)) {
+            self.accents.button = None;
+        }
+    }
+
     /// Whether the strip shows at `at` (global logical): a touch there
     /// picks as a click does (`touch_down`).
     pub(crate) fn accents_under(&self, at: Point<f64, Logical>) -> bool {
@@ -853,9 +862,9 @@ impl<B: Backend> AnvilState<B> {
     /// press picks the choice under the pointer (the strip's either way,
     /// and its release); elsewhere a press puts the strip away and goes
     /// on to what's there.
-    pub(crate) fn accents_button(&mut self, button: u32, pressed: bool) -> bool {
+    pub(crate) fn accents_button(&mut self, device: &str, button: u32, pressed: bool) -> bool {
         if !pressed {
-            if self.accents.button == Some(button) {
+            if self.accents.button.as_ref().is_some_and(|(by, b)| by == device && *b == button) {
                 self.accents.button = None;
                 return true;
             }
@@ -868,12 +877,12 @@ impl<B: Backend> AnvilState<B> {
         let Some(strip) = self.accents.strip.as_ref() else { return false };
         let at = self.pointer.current_location();
         if let Some(i) = strip.cells.iter().position(|c| c.contains(at)) {
-            self.accents.button = Some(button);
+            self.accents.button = Some((device.to_owned(), button));
             self.accents_pick(i);
             return true;
         }
         if strip.frame.contains(at) {
-            self.accents.button = Some(button);
+            self.accents.button = Some((device.to_owned(), button));
             return true;
         }
         self.accents_close();

@@ -426,32 +426,41 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// Escape, with something dragged: a drag-and-drop ends with nothing
     /// dropped (its source told it was cancelled, the window it was over
-    /// that it left), a window being moved goes back where it was. False
-    /// when nothing is.
+    /// that it left), a window being moved, by the pointer or a finger,
+    /// goes back where it was. A button or finger still down is held till
+    /// it's let go (`hold_press`, `hold_touch`), so its release reaches no
+    /// window. False when nothing is.
     ///
-    /// A move whose window was put away is over already (`grabs.rs`,
-    /// `put_away`): its press stays in hand till it's let go, so its
-    /// release reaches no other window, and the Escape goes nowhere.
+    /// A move or resize whose window was put away is over already
+    /// (`grabs.rs`, `put_away`), and so is a press held after its move
+    /// ended (`HeldPress`): Escape goes nowhere. Over a resize still going
+    /// on, it reaches the window's app.
     fn escape_drag(&mut self) -> bool {
+        use crate::shell::Hold;
         if self.cancel_bundle_drag() {
             return true;
         }
-        let pointer = self.pointer.clone();
-        let (moving, away) = pointer
-            .with_grab(|_, g| g.downcast_ref::<crate::shell::PointerMoveSurfaceGrab<BackendData>>().map(|m| (m.started || m.bundle_tab.is_some(), m.away(self))))
-            .flatten()
-            .unwrap_or((false, false));
-        if away {
-            info!("Escape: the window moved is away, its press held till let go");
+        let (pointer, finger) = (self.pointer_hold(), self.touch_hold());
+        // A move going on, by either device, ends before what is over
+        // takes the key.
+        if pointer == Hold::Moving || (self.dragging && pointer != Hold::Over) {
+            info!(moving = pointer == Hold::Moving, "Escape: the drag ends");
+            self.move_cancelled = pointer == Hold::Moving;
+            self.hold_press();
             return true;
         }
-        if !(moving || self.dragging) {
-            return false;
+        if finger == Hold::Moving {
+            info!("Escape: the finger's move ends");
+            self.move_cancelled = true;
+            self.hold_touch();
+            self.move_cancelled = false;
+            return true;
         }
-        info!(moving, "Escape: the drag ends");
-        self.move_cancelled = moving;
-        pointer.unset_grab(self, SCOUNTER.next_serial(), InputTime::now());
-        true
+        if pointer == Hold::Over || finger == Hold::Over {
+            info!("Escape: what was held is over, its press or finger held till let go");
+            return true;
+        }
+        false
     }
 
     fn keymap_action(&mut self, action: crate::keymap::Action) {
@@ -1178,6 +1187,103 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.finish_hot_corner(action);
     }
 
+    /// The buttons `device` held, or every device's (`None`: the session
+    /// lost its input), lift no more, and their releases, if they still
+    /// come, reach nothing (`pointer_button`). A button whose press reached
+    /// the seat, and that no other device's press holds there, is let go
+    /// of now, as its release would be: its window's app hears it, and a
+    /// click, move, resize or drag-and-drop it held ends. A press held
+    /// after its move ended (`HeldPress`) is over once no button is left
+    /// down; the window under the pointer has it then. The overlays forget
+    /// the presses of `device` they took (`overlay_presses_gone`). A finger
+    /// acting as the pointer (`touch_pointer`) goes with the session's
+    /// input, whether or not it dragged: it moves and lifts with nothing.
+    pub(crate) fn buttons_gone(&mut self, device: Option<&str>) {
+        let gone = |by: &String| device.is_none_or(|d| by == d);
+        self.corner_buttons.retain(|(by, _)| !gone(by));
+        let mut lost: Vec<u32> = Vec::new();
+        self.seat_buttons.retain(|(by, button)| {
+            if gone(by) && !lost.contains(button) {
+                lost.push(*button);
+            }
+            !gone(by)
+        });
+        lost.retain(|button| !self.seat_buttons.iter().any(|(_, held)| held == button));
+        let pointer = self.pointer.clone();
+        for &button in &lost {
+            pointer.button(self, &ButtonEvent { button, state: smithay::backend::input::ButtonState::Released, serial: SCOUNTER.next_serial(), time: InputTime::now() });
+        }
+        if !lost.is_empty() {
+            pointer.frame(self);
+        }
+        self.overlay_presses_gone(&|by, _| device.is_none_or(|d| by == d));
+        // A finger acting as the pointer goes too, a tap not yet made as
+        // well: its late lift, cancel or panel removal finds nothing, and
+        // its slot is free for the next finger. (Its press, if it dragged,
+        // was let go of above, once; a scroll or pinch begun ends called
+        // off.) Native touch is left to its own cancel.
+        if device.is_none_or(|d| d == TOUCH_POINTER_DEVICE) {
+            if let Some(tp) = self.touch_pointer.take()
+                && !tp.lifting
+            {
+                self.end_touch_gesture(tp.two, InputTime::now(), true);
+            }
+            self.touch_screens.forget(|contact| contact.route == Route::Pointer);
+        }
+        self.held_press_free();
+    }
+
+    /// The presses Twitcher, the Overview and accents took that `gone`
+    /// names (by device and button) are let go of with no release to
+    /// take: their device's input was lost (`buttons_gone`), or a held
+    /// press took the release (`pointer_button`). Each overlay takes only
+    /// the release of a press it took from that device.
+    fn overlay_presses_gone(&mut self, gone: &dyn Fn(&str, u32) -> bool) {
+        self.twitch_presses_gone(gone);
+        self.overview_presses_gone(gone);
+        self.accents_presses_gone(gone);
+    }
+
+    /// A press held after its move ended (`HeldPress`) is over once no
+    /// device holds a button: the window under the pointer has it.
+    fn held_press_free(&mut self) {
+        let pointer = self.pointer.clone();
+        if self.corner_buttons.is_empty() && pointer.with_grab(|_, g| g.is::<crate::shell::HeldPress<BackendData>>()) == Some(true) {
+            pointer.unset_grab(self, SCOUNTER.next_serial(), InputTime::now());
+        }
+    }
+
+    /// Hands `button` to the seat (Smithay) as one pointer would: a press
+    /// only when no device's press of it has reached the seat, a release
+    /// only when its own press did and no other device's still holds it
+    /// there (Weston's rule, from libinput's seat button count). Smithay
+    /// keeps one list of the buttons down for every device and takes a
+    /// button off it at any release: a second mouse's click of a button
+    /// the first held ended the first's click, move, resize or
+    /// drag-and-drop, and the first's release then reached the window
+    /// under the pointer. Whether it went to the seat.
+    fn seat_button(&mut self, device: &str, button: u32, state: wl_pointer::ButtonState, serial: Serial, time: InputTime) -> bool {
+        let mine = |(by, held): &(String, u32)| by == device && *held == button;
+        if state == wl_pointer::ButtonState::Pressed {
+            let first = !self.seat_buttons.iter().any(|(_, held)| *held == button);
+            if !self.seat_buttons.iter().any(mine) {
+                self.seat_buttons.push((device.to_owned(), button));
+            }
+            if !first {
+                return false;
+            }
+        } else {
+            let Some(at) = self.seat_buttons.iter().position(mine) else { return false };
+            self.seat_buttons.remove(at);
+            if self.seat_buttons.iter().any(|(_, held)| *held == button) {
+                return false;
+            }
+        }
+        let pointer = self.pointer.clone();
+        pointer.button(self, &ButtonEvent { button, state: state.try_into().unwrap(), serial, time });
+        true
+    }
+
     fn on_pointer_button<B: InputBackend>(&mut self, evt: B::PointerButtonEvent) {
         self.pointer_button(&evt.device().id(), evt.button_code(), wl_pointer::ButtonState::from(evt.state()), evt.time());
     }
@@ -1186,29 +1292,51 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// id, `SYNTHETIC_DEVICE` for synthetic input, or `TOUCH_POINTER_DEVICE`
     /// for a finger acting as the pointer on the touch screen.
     fn pointer_button(&mut self, device: &str, button: u32, state: wl_pointer::ButtonState, time: InputTime) {
-        self.stop_glide();
         // Escape can end a grab before the physical release. Overview and
         // Twitcher can take either event before it reaches the seat. A
         // release lets go of its own device's press only: two pointers
-        // can hold the same button.
+        // can hold the same button. A release with no press to let go of
+        // reaches nothing: its press was let go of already, when its
+        // device's input was lost (`buttons_gone`), or came before
+        // app_server did.
         if state == wl_pointer::ButtonState::Pressed {
             if !self.corner_buttons.iter().any(|(by, held)| by == device && *held == button) {
                 self.corner_buttons.push((device.to_owned(), button));
             }
-            self.chord_let_go();
         } else {
-            self.corner_buttons.retain(|(by, held)| !(by == device && *held == button));
+            let Some(at) = self.corner_buttons.iter().position(|(by, held)| by == device && *held == button) else { return };
+            self.corner_buttons.remove(at);
+        }
+        self.stop_glide();
+        if state == wl_pointer::ButtonState::Pressed {
+            self.chord_let_go();
         }
         let serial = SCOUNTER.next_serial();
+        // A press held after its move ended (`HeldPress`) takes every
+        // button till all are up: no overlay, window or click has one.
+        // An overlay that took a press before the hold forgets it when
+        // the hold takes its release. (That last release doesn't reach
+        // the seat: `held_press_free` ends the hold.)
+        let pointer = self.pointer.clone();
+        if pointer.with_grab(|_, g| g.is::<crate::shell::HeldPress<BackendData>>()) == Some(true) {
+            if self.seat_button(device, button, state, serial, time) {
+                pointer.frame(self);
+            }
+            if state == wl_pointer::ButtonState::Released {
+                self.overlay_presses_gone(&|by, b| by == device && b == button);
+            }
+            self.held_press_free();
+            return;
+        }
         // (A workspace sliding or the Overview held by a swipe goes back as
         // it was: the press is the person's next move.)
         if state == wl_pointer::ButtonState::Pressed {
             self.swipe_gives_way();
         }
 
-        if self.accents_button(button, state == wl_pointer::ButtonState::Pressed)
-            || self.overview_button(button, state == wl_pointer::ButtonState::Pressed)
-            || self.twitch_button(button, state == wl_pointer::ButtonState::Pressed)
+        if self.accents_button(device, button, state == wl_pointer::ButtonState::Pressed)
+            || self.overview_button(device, button, state == wl_pointer::ButtonState::Pressed)
+            || self.twitch_button(device, button, state == wl_pointer::ButtonState::Pressed)
         {
             return;
         }
@@ -1227,8 +1355,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.update_keyboard_focus(self.pointer.current_location(), serial);
             self.begin_press_drag(button, serial);
         };
-        let pointer = self.pointer.clone();
-        pointer.button(self, &ButtonEvent { button, state: state.try_into().unwrap(), serial, time });
+        if !self.seat_button(device, button, state, serial, time) {
+            return;
+        }
         pointer.frame(self);
         // Handed to the window under the pointer: it is in use, and the
         // press is followed to the display.
@@ -1827,6 +1956,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.touch_screens.contact(source, raw).is_some() {
             return;
         }
+        // A finger moving or resizing a window, or held after its move
+        // ended: another reaches nothing, a window that takes touch or one
+        // worked by the pointer. Never begun, its motion and lift go
+        // nowhere too, while the fingers already down keep theirs.
+        if self.touch_in_hand() {
+            return;
+        }
         // (As a press does: `pointer_button`.)
         self.swipe_gives_way();
         self.snap_put_away();
@@ -2091,26 +2227,21 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn on_touch_cancel<B: InputBackend>(&mut self, device: &str, evt: B::TouchCancelEvent) {
         if let Some((source, _)) = self.touch_screens.device(device) {
             let raw = evt.slot();
-            self.cancel_touch_contacts(|contact| contact.source == source && contact.raw == raw, evt.time());
+            self.cancel_touch_contacts(|contact| contact.source == source && contact.raw == raw);
         }
     }
 
-    fn cancel_touch_contacts(&mut self, mut affected: impl FnMut(&Contact) -> bool, time: InputTime) {
+    fn cancel_touch_contacts(&mut self, mut affected: impl FnMut(&Contact) -> bool) {
         let pointer = self.touch_screens.has_contact(|contact| contact.route == Route::Pointer && affected(contact));
         let native = self.touch_screens.has_contact(|contact| contact.route == Route::Native && affected(contact));
         // A native cancel ends the Wayland seat's touch sequence.
-        // A pointer-only cancel leaves native touch running.
-        self.touch_screens.forget(|contact| match contact.route {
-            Route::Native => native,
-            Route::Pointer => pointer,
-        });
-        if pointer && let Some(tp) = self.touch_pointer.take() {
-            if tp.pressed {
-                self.pointer_button(TOUCH_POINTER_DEVICE, BTN_LEFT, wl_pointer::ButtonState::Released, time);
-            }
-            if !tp.lifting {
-                self.end_touch_gesture(tp.two, time, true);
-            }
+        // A pointer-only cancel leaves native touch running. The finger
+        // acting as the pointer goes as lost input does (`buttons_gone`):
+        // its press is let go of, and a window it held down on in the
+        // Overview goes back rather than being dropped.
+        self.touch_screens.forget(|contact| contact.route == Route::Native && native);
+        if pointer {
+            self.buttons_gone(Some(TOUCH_POINTER_DEVICE));
         }
         if native && let Some(handle) = self.seat.get_touch() {
             self.touch_sent = false;
@@ -2120,7 +2251,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     pub(crate) fn refresh_touch_outputs(&mut self) {
         let outputs: Vec<_> = self.space.outputs().cloned().collect();
-        self.cancel_touch_contacts(|contact| contact.output.as_ref().is_some_and(|out| !outputs.contains(out)), InputTime::now());
+        self.cancel_touch_contacts(|contact| contact.output.as_ref().is_some_and(|out| !outputs.contains(out)));
         self.touch_screens.resolve_outputs(&outputs);
     }
 
@@ -2136,14 +2267,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     pub(crate) fn touch_screen_removed(&mut self, id: &str) {
         if let Some(source) = self.touch_screens.remove(id) {
-            self.cancel_touch_contacts(|contact| contact.source == source, InputTime::now());
+            self.cancel_touch_contacts(|contact| contact.source == source);
             self.ipc.broadcast(olo_protocol::Event::OutputsChanged { outputs: self.output_infos() });
         }
     }
 
     #[cfg(feature = "udev")]
     pub(crate) fn touch_input_restarted(&mut self) {
-        self.cancel_touch_contacts(|contact| matches!(contact.source, Source::Device(_)), InputTime::now());
+        self.cancel_touch_contacts(|contact| matches!(contact.source, Source::Device(_)));
         if self.touch_screens.clear_devices() {
             self.ipc.broadcast(olo_protocol::Event::OutputsChanged { outputs: self.output_infos() });
         }
@@ -2183,7 +2314,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.apple_rows.remove(|| device.id());
         // (A button it held down lifts no more: the device has gone.)
         let gone = device.id();
-        self.corner_buttons.retain(|(by, _)| *by != gone);
+        self.buttons_gone(Some(&gone));
         for sent in self.asus_rows.remove(|| device.id()) {
             self.keymap.command_used();
             let _ = self.physical_key(sent, false, InputTime::now());

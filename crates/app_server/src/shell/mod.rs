@@ -359,6 +359,20 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     // placing it can sync the groups; code review,
                     // 2026-12-19, FIX 5's finding 2.)
                     let (appeared, unmapped) = shown_transition(surface, &window);
+                    // Gone from the screen by its app's own doing (a null
+                    // buffer, once it had drawn): a move or resize of it in
+                    // hand is over, as when it is put away (`park`). Its
+                    // guide goes, placing nothing, its neighbours are let
+                    // go, and the press or finger does nothing more till
+                    // it's let go (`grabs.rs`, `put_away`).
+                    // Nor does a round of sizes wait for it to draw, the one
+                    // on its way or one to come (`round_skips`,
+                    // `WindowMeta::taken_off`).
+                    if unmapped {
+                        window.meta().parkings.set(window.meta().parkings.get() + 1);
+                        self.put_down(&window);
+                        self.round_skips(&window);
+                    }
                     place_resized_window(&mut self.space, surface, &window);
                     // Drawn since it came to the front of its group: it
                     // shows (`Decoration::fronting`), if at its group's
@@ -918,6 +932,9 @@ fn shown_transition(surface: &WlSurface, window: &WindowElement) -> (bool, bool)
         let shown = buffer_in(states);
         window.meta().no_buffer.set(!shown);
         let was = states.data_map.get_or_insert(|| WindowShown(std::cell::Cell::new(false))).0.replace(shown);
+        if shown || was {
+            window.meta().taken_off.set(!shown);
+        }
         (shown && !was, !shown && was)
     })
 }

@@ -172,6 +172,8 @@ struct Client {
     /// The size the last configure that settled it floating gave it
     /// (`own_size`).
     own: Option<(i32, i32)>,
+    /// Answers no configure: it draws nothing more (`unmap_for_good`).
+    stopped: bool,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -321,6 +323,9 @@ impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
 impl Dispatch<xdg_surface::XdgSurface, wl_surface::WlSurface> for Client {
     fn event(c: &mut Self, xdg: &xdg_surface::XdgSurface, event: xdg_surface::Event, surface: &wl_surface::WlSurface, _: &Connection, qh: &QueueHandle<Self>) {
         if let xdg_surface::Event::Configure { serial } = event {
+            if c.stopped {
+                return;
+            }
             xdg.ack_configure(serial);
             let (w, h) = c.asked.filter(|&(w, h)| c.follows && w > 0 && h > 0).unwrap_or((WIDTH, HEIGHT));
             let file = tempfile::tempfile().unwrap();
@@ -604,6 +609,21 @@ impl Window {
     pub(super) fn own_size(&mut self, rig: &mut Rig) -> Option<(i32, i32)> {
         self.sync(rig);
         self.client.own
+    }
+
+    /// Its app takes it from the screen, keeping its toplevel (a null
+    /// buffer). It draws again at its next configure.
+    pub(super) fn unmap(&mut self, rig: &mut Rig) {
+        self._surface.attach(None, 0, 0);
+        self._surface.commit();
+        self.sync(rig);
+    }
+
+    /// Its app takes it from the screen (a null buffer) and draws nothing
+    /// more, answering no configure.
+    pub(super) fn unmap_for_good(&mut self, rig: &mut Rig) {
+        self.client.stopped = true;
+        self.unmap(rig);
     }
 
     pub(super) fn resize(&mut self, rig: &mut Rig, width: i32, height: i32) {
@@ -1002,7 +1022,7 @@ fn screen_lock_cancels_an_overview_drag_before_release() {
                     state.warp_pointer(((frame.x + frame.width / 2) as f64, (frame.y + frame.height / 2) as f64).into());
                     state.overview_pointer();
                     if press {
-                        assert!(state.overview_button(BTN_LEFT, true));
+                        assert!(state.overview_button(super::SYNTHETIC_DEVICE, BTN_LEFT, true));
                     }
                 }
                 state.lock_screen();

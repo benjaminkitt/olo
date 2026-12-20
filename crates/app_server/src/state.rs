@@ -349,6 +349,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Buttons still down, each with the device that pressed it, including
     /// presses taken by Overview or Twitcher (`pointer_button`).
     pub(crate) corner_buttons: Vec<(String, u32)>,
+    /// The presses of those that reached the seat (Smithay), each with its
+    /// device: what Smithay holds down, one device's press of a button for
+    /// all of them (`seat_button`).
+    pub(crate) seat_buttons: Vec<(String, u32)>,
     /// The lock screen (see `lock`).
     pub lock: crate::lock::Lock,
     /// Approving requests without asking, for a while (see `approve`).
@@ -365,6 +369,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// there have been.
     pub round: Option<crate::shell::rounds::Round>,
     pub rounds: u64,
+    /// How long a round waits for its slowest window (`rounds::LIMIT`). A
+    /// test of what a round waits for holds it longer, so no round of its
+    /// ends by the clock.
+    pub(crate) round_limit: std::time::Duration,
     /// The windows of a drag's last round, once the one on its way shows,
     /// and the ones a layout puts in it as it's made (`tile_drag_end`).
     pub round_then: Vec<crate::shell::WindowElement>,
@@ -472,9 +480,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// clipboard, with the window that had the keyboard before
     /// (`clipboard_helper`).
     pub clipboard_helpers: Vec<(crate::shell::WindowElement, Option<crate::shell::WindowElement>)>,
-    /// Buttons pressed on a Twitcher cell (choosing it), whose releases
-    /// go nowhere.
-    pub twitch_buttons: Vec<u32>,
+    /// Buttons pressed on a Twitcher cell (choosing it), each with its
+    /// device: those releases go nowhere.
+    pub twitch_buttons: Vec<(String, u32)>,
     pub settings: olo_protocol::Settings,
     /// This run on the DRM backend is the first on settings saved before
     /// Olo fitted new displays (`keep_displays_from_before`): every display
@@ -1945,6 +1953,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             power: crate::power::Power::new(BackendData::IS_SESSION),
             saver: Default::default(),
             corner_buttons: Vec::new(),
+            seat_buttons: Vec::new(),
             lock,
             auto_approve: None,
             approving: None,
@@ -1954,6 +1963,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             tile_drag: None,
             round: None,
             rounds: 0,
+            round_limit: crate::shell::rounds::LIMIT,
             round_then: Vec::new(),
             round_collecting: None,
             round_moves: Vec::new(),
