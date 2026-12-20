@@ -1633,6 +1633,12 @@ impl ActiveScreenState {
     fn matches_generation(&self, item: &crate::activity_screens::ActivityScreenItem) -> bool {
         self.bound_started == item.started && self.bound_local_launch == item.local_launch
     }
+
+    fn matches_stop(&self, id: &olo_screen_pane::ScreenId, started: Option<u64>, launch: Option<olo_screen_pane::screens::LaunchIdentity>, host_instance: u64, connection: u64) -> bool {
+        self.id == *id
+            && self.bound_host_instance_id == host_instance
+            && if id.is_local() { launch.is_some() && self.bound_local_launch == launch } else { self.bound_started == started && connection != 0 && self.bound_host_conn == connection }
+    }
 }
 
 /// One window of Olo Rex (either a main Workspace window or a secondary dialog panel).
@@ -2417,6 +2423,12 @@ impl RexWindow {
             return;
         }
         let is_local = item.id.is_local();
+        let expected_launch = item.local_launch.filter(|_| is_local);
+        let demo = crate::server::demo_mode();
+        if is_local && expected_launch.is_none() && !demo {
+            olo_kit::widgets::open_alert(cx, "Stop Screen", "stop", "The screen or its connection changed. Try again.", &["OK"], |_, _| {});
+            return;
+        }
         // Astra #6 / Neon #2: fail closed immediately when local history could not
         // be verified (`last_used_ms == None && actions == None`); reserve `Some(0)`
         // strictly for verified-empty history (`actions == Some(0)`).
@@ -2457,12 +2469,14 @@ impl RexWindow {
             if *choice != Some(1) {
                 return;
             }
-            if crate::server::demo_mode() {
+            if demo {
                 let hub = the_hub().clone();
                 let mut st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
                 match &id.location {
                     olo_screen_pane::ScreenLocation::Local => {
-                        if let Some(sc) = st.desktop_screens.iter_mut().find(|s| s.name == name) {
+                        if let Some(sc) =
+                            st.desktop_screens.iter_mut().find(|s| s.name == name && s.local_launch_identity() == expected_launch && (expected_launch.is_some() || s.started == expected_started))
+                        {
                             sc.state = olo_rex_link::screen_wire::HostScreenState::Stopped;
                         }
                     }
@@ -2479,11 +2493,7 @@ impl RexWindow {
                 broadcast_to_role(WinRole::Workspace, || WinMsg::ScreensMetaChanged);
                 return;
             }
-            // Astra #15 / Neon #4 / Astra #9: detach control synchronously ONLY
-            // when the active pane still matches `(id, expected_started,
-            // host_instance_id, pinned_conn_u64)` so a stale sidebar Stop dialog
-            // never detaches control on a newer connection! And propagate any
-            // `release_control_and_wait` timeout error before stopping (Astra #3).
+            // Release only the launch and connection the dialog confirmed.
             let id_c = id.clone();
             let host_key_c = host_key.clone();
             let name_c = name.clone();
@@ -2491,32 +2501,26 @@ impl RexWindow {
                 let mut ctrl_release: Option<(Arc<dyn olo_screen_pane::ScreenSource>, Vec<olo_protocol::SyntheticEvent>)> = None;
                 let mut fallback_src: Option<Arc<dyn olo_screen_pane::ScreenSource>> = None;
                 if let Some(st) = &mut w.active_screen
-                    && st.id == id_c
-                    && st.bound_started == expected_started
-                    && st.bound_host_instance_id == host_instance_id
-                    && (id_c.is_local() || (pinned_conn_u64 != 0 && st.bound_host_conn == pinned_conn_u64))
+                    && st.matches_stop(&id_c, expected_started, expected_launch, host_instance_id, pinned_conn_u64)
                 {
                     st.controlling = false;
                     st.pending_take_control = false;
                     fallback_src = st.source.as_ref().map(BoundScreenSource::as_dyn);
                     if let Some(pane) = &w.screen_pane {
-                        ctrl_release = pane.update(cx, |p, cx| p.detach_control_for_stop(&id_c, expected_started, cx));
+                        ctrl_release = pane.update(cx, |p, cx| p.detach_control_for_stop(&id_c, expected_started, expected_launch, cx));
                     }
                     cx.invalidate();
                 }
                 let hub = the_hub().clone();
                 std::thread::spawn(move || {
-                    let release_res = if let Some((src, up)) = ctrl_release {
-                        src.release_control_and_wait(up)
-                    } else if let Some(src) = fallback_src {
-                        src.release_control_and_wait(Vec::new())
-                    } else {
-                        Ok(())
-                    };
-                    let res = match release_res {
-                        Err(err) => Err(err),
-                        Ok(()) if id_c.is_local() => olo_screen_pane::screens::stop_if_expected(&name_c, expected_started, expected_last_used),
-                        Ok(()) => hub.rt_handle().block_on(hub.screens_service().stop_screen_for_host_instance_expected_pinned(
+                    let release_res = ctrl_release.or_else(|| fallback_src.map(|src| (src, Vec::new()))).map_or(Ok(()), |(src, up)| match expected_launch {
+                        Some(launch) => src.release_control_for_launch(launch, up),
+                        None => src.release_control_and_wait(up),
+                    });
+                    let res = match (release_res, expected_launch) {
+                        (Err(err), _) => Err(err),
+                        (Ok(()), Some(launch)) => olo_screen_pane::screens::stop_if_launch_expected(&name_c, launch, expected_last_used),
+                        (Ok(()), None) => hub.rt_handle().block_on(hub.screens_service().stop_screen_for_host_instance_expected_pinned(
                             &host_key_c,
                             host_instance_id,
                             conn_id,
@@ -11504,6 +11508,29 @@ mod workspace_tests {
 #[cfg(test)]
 mod activity_tests {
     use super::*;
+
+    #[test]
+    fn deadlines_stop_confirmation_matches_the_local_launch() {
+        use olo_screen_pane::{ScreenId, Tab, screens::LaunchIdentity};
+
+        let id = ScreenId::local("qa");
+        let shown = LaunchIdentity { pid: 123, started: 1000, token: Some([2; 16]) };
+        let st = ActiveScreenState {
+            id: id.clone(),
+            tab: Tab::Live,
+            controlling: true,
+            pending_take_control: false,
+            bound_started: Some(1000),
+            bound_local_launch: Some(shown),
+            bound_host_conn: 0,
+            bound_host_instance_id: 0,
+            bound_caps: None,
+            source: None,
+        };
+        assert!(!st.matches_stop(&id, Some(1000), Some(LaunchIdentity { token: Some([1; 16]), ..shown }), 0, 0));
+        assert!(!st.matches_stop(&id, Some(1000), None, 0, 0));
+        assert!(st.matches_stop(&id, Some(1000), Some(shown), 0, 0));
+    }
 
     #[test]
     fn a_stale_activity_menu_cannot_open_a_replacement_local_launch() {

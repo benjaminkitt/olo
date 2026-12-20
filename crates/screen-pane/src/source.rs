@@ -413,16 +413,36 @@ pub enum LiveStatus {
 
 /// Events emitted from a live screen stream worker to [`crate::ScreenPane`].
 pub enum LiveEvent {
-    /// Zero-copy GPU dmabuf frame (local screens when compositor supports it).
-    Dmabuf(ExternalBuffer),
-    /// Decoded RGBA frame (local fallback or remote tile stream).
+    /// A local capture result scoped to the visible interval that produced it.
+    Capture { generation: CaptureGeneration, event: CaptureEvent },
+    /// Decoded RGBA frame from a stream.
     Rgba(Arc<Shot>),
     /// Connection state or host status line change.
     Status(LiveStatus),
     /// Asynchronous control state update from the host (e.g. control refused
     /// because another viewer holds it, or released on stream disconnect).
     Control { held: bool, reason: Option<String> },
-    /// Stream failure message.
+    /// Failure that applies to the whole watch.
+    Failed(String),
+}
+
+/// Each visible interval has a fresh generation that is cancelled on pause.
+#[derive(Clone, Default)]
+pub struct CaptureGeneration(pub(crate) Arc<AtomicBool>);
+
+impl CaptureGeneration {
+    pub(crate) fn is_current(&self) -> bool {
+        !self.0.load(AtomicOrdering::Acquire)
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.0.store(true, AtomicOrdering::Release);
+    }
+}
+
+pub enum CaptureEvent {
+    Dmabuf(ExternalBuffer),
+    Rgba(Arc<Shot>),
     Failed(String),
 }
 
@@ -601,6 +621,11 @@ pub trait ScreenSource: Send + Sync {
         self.release_control(final_events)
     }
 
+    /// Release control for the local launch captured before a Stop confirmation.
+    fn release_control_for_launch(&self, _launch: crate::screens::LaunchIdentity, _final_events: Vec<SyntheticEvent>) -> Result<(), String> {
+        Err("this screen backend doesn't support guarded local control release".into())
+    }
+
     /// Enqueue synthetic pointer/keyboard/scroll events for delivery in order.
     /// Must never block the UI thread.
     fn send_input(&self, events: Vec<SyntheticEvent>);
@@ -702,6 +727,11 @@ pub trait ScreenSource: Send + Sync {
             return Err("this screen backend doesn't support guarded stop with last-used check".into());
         }
         self.stop_if_generation(expected_started)
+    }
+
+    /// Stop the exact local launch captured before confirmation.
+    fn stop_if_launch(&self, _launch: crate::screens::LaunchIdentity, _expected_last_used: Option<u64>) -> Result<(), String> {
+        Err("this screen backend doesn't support guarded local stop".into())
     }
 
     /// Clear this screen's recorded actions and frames.

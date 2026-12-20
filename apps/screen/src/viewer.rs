@@ -2238,7 +2238,15 @@ impl Viewer {
     /// verifies bound session generation before releasing Take Control
     /// (Final pass B.2 / B.3 / Astra #2–#5, #7, #24).
     fn ask_stop(&mut self, cx: &mut Cx<Self>) {
-        type StopTarget = (ScreenId, Option<u64>, Option<u64>, String, Option<bool>);
+        #[derive(Clone)]
+        struct StopTarget {
+            id: ScreenId,
+            started: Option<u64>,
+            last_used: Option<u64>,
+            shown: String,
+            supported: Option<bool>,
+            launch: Option<screens::LaunchIdentity>,
+        }
         let pane_latest = self.pane.read(cx).latest_used(cx);
         let mut missing_gen = Vec::new();
         let targets: Vec<StopTarget> = self
@@ -2252,7 +2260,7 @@ impl Viewer {
                         let row = self.rows.iter().find(|r| r.name == id.name);
                         let shown = row.map_or(id.name.as_str(), Row::shown).to_owned();
                         let (exp_s, exp_lu) = capture_stop_expectations(true, Some(s.started), replay_lu, row.and_then(|r| r.last_used), None).ok()?;
-                        Some((id, exp_s, exp_lu, shown, None))
+                        Some(StopTarget { id, started: exp_s, last_used: exp_lu, shown, supported: None, launch: Some(s.launch_identity()) })
                     }),
                     ScreenLocation::Host { host_id, .. } => self.find_remote(host_id, &id.name).filter(|(_, s)| s.is_running()).and_then(|(h, s)| {
                         let shown = s.display_name().to_owned();
@@ -2261,7 +2269,7 @@ impl Viewer {
                             return None;
                         };
                         let has_stop_expected = if h.capabilities.is_empty() { None } else { Some(h.capabilities.iter().any(|c| c == "stop-expected" || c == "stop_expected")) };
-                        Some((id, exp_s, exp_lu, shown, has_stop_expected))
+                        Some(StopTarget { id, started: exp_s, last_used: exp_lu, shown, supported: has_stop_expected, launch: None })
                     }),
                 }
             })
@@ -2273,8 +2281,8 @@ impl Viewer {
         let skipped_note = format_stop_missing_gen_note(&missing_gen);
         let (message, button) = match targets.as_slice() {
             [] => return,
-            [(id, _, _, shown, _)] => {
-                let target = self.single_screen_target_label(id, shown);
+            [only] => {
+                let target = self.single_screen_target_label(&only.id, &only.shown);
                 (
                     format!(
                         "Stop the screen {target}? The agent’s programs on it are closed, and anything it hasn’t saved is lost. The screen is kept, with its history: Start Screen starts it again.{skipped_note}"
@@ -2297,16 +2305,18 @@ impl Viewer {
             }
             let targets = targets.clone();
             me.update(cx, move |v, cx| {
-                // B.2 (#5/#24): only release Take Control if the currently bound
-                // source still matches BOTH screen ID AND captured `expected_started`
-                // (never drop control on a replacement session under the same name!).
-                let bound_started = match &v.source {
-                    Some(BoundSource::Local { launch, .. }) => launch.map(|running| running.started),
-                    Some(BoundSource::Remote { started, .. }) => *started,
-                    None => None,
-                };
-                let matches_bound = v.selected_screen().is_some_and(|sel| targets.iter().any(|(id, exp_s, _, _, _)| id == sel && *exp_s == bound_started));
-                let controlled_src = if matches_bound {
+                // Only release control for the session the dialog confirmed.
+                let bound = v.selected_screen().and_then(|sel| {
+                    targets.iter().position(|target| {
+                        target.id == *sel
+                            && match &v.source {
+                                Some(BoundSource::Local { launch, .. }) => target.launch.is_some() && target.launch == *launch,
+                                Some(BoundSource::Remote { started, .. }) => target.launch.is_none() && target.started == *started,
+                                None => false,
+                            }
+                    })
+                });
+                let controlled_src = if bound.is_some() {
                     v.pane.update(cx, |p, cx| p.stop_controlling(cx));
                     v.source.as_ref().map(BoundSource::as_dyn)
                 } else {
@@ -2315,24 +2325,33 @@ impl Viewer {
                 let client = v.rex_client();
                 let (proxy, targets) = (v.proxy.clone(), targets.clone());
                 std::thread::spawn(move || {
-                    if let Some(src) = controlled_src {
-                        let _ = src.release_control_and_wait(Vec::new());
-                    }
+                    let release_failed = controlled_src.zip(bound).and_then(|(src, i)| {
+                        let release = match targets[i].launch {
+                            Some(launch) => src.release_control_for_launch(launch, Vec::new()),
+                            None => src.release_control_and_wait(Vec::new()),
+                        };
+                        release.err().map(|err| (i, err))
+                    });
                     let mut failed = Vec::new();
-                    for (id, expected_started, expected_last_used, _, has_stop_expected) in &targets {
-                        let res = match &id.location {
-                            ScreenLocation::Local => screens::stop_if_expected(&id.name, *expected_started, *expected_last_used),
-                            ScreenLocation::Host { host_id, host_label } => {
+                    for (i, target) in targets.iter().enumerate() {
+                        if let Some((_, err)) = release_failed.as_ref().filter(|(released, _)| *released == i) {
+                            failed.push(err.clone());
+                            continue;
+                        }
+                        let res = match (&target.id.location, target.launch) {
+                            (ScreenLocation::Local, Some(launch)) => screens::stop_if_launch_expected(&target.id.name, launch, target.last_used),
+                            (ScreenLocation::Local, None) => Err("The screen or its connection changed. Try again.".into()),
+                            (ScreenLocation::Host { host_id, host_label }, _) => {
                                 // B.3 (#2–#4): guarded Stop requires `"stop-expected"` (not
                                 // `"stop-expected-started"` alone).
-                                let supported = match has_stop_expected {
-                                    Some(v) => *v,
+                                let supported = match target.supported {
+                                    Some(v) => v,
                                     None => client.protocol(host_id).is_ok_and(|(_, _, caps)| caps.iter().any(|c| c == "stop-expected" || c == "stop_expected")),
                                 };
                                 if !supported {
                                     Err(format!("Update Olo on “{host_label}” to stop a screen from here."))
                                 } else {
-                                    client.stop_screen(host_id, &id.name, *expected_started, *expected_last_used)
+                                    client.stop_screen(host_id, &target.id.name, target.started, target.last_used)
                                 }
                             }
                         };

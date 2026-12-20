@@ -43,6 +43,8 @@ use wire::Conn;
 /// How long a program waits for app_server to come back.
 const PATIENCE: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_millis(100);
+/// Leave the proxy's dispatch loop time for all the other clients.
+const CONNECT_WAIT: Duration = Duration::from_millis(2);
 /// Requests a program may send while it waits.
 const MAX_BACKLOG: usize = 64 << 20;
 
@@ -302,6 +304,10 @@ fn heard(c: &mut Client, up: i16) -> Result<(), String> {
 /// A connection with no app_server looks for one (its own, or the one it
 /// was moved to); one with an app_server is sent what waits for it.
 fn tend(c: &mut Client, upstream: &std::path::Path) -> Result<(), String> {
+    tend_with(c, upstream, |path| olo_protocol::UnixDeadlineStream::connect_until(path, Instant::now() + CONNECT_WAIT).map(|stream| stream.into_stream()))
+}
+
+fn tend_with(c: &mut Client, upstream: &std::path::Path, connect: impl FnOnce(&std::path::Path) -> std::io::Result<UnixStream>) -> Result<(), String> {
     if c.phase == Phase::Down {
         let since = c.down_since.unwrap_or_else(Instant::now);
         if since.elapsed() > PATIENCE {
@@ -310,13 +316,14 @@ fn tend(c: &mut Client, upstream: &std::path::Path) -> Result<(), String> {
         if c.last_try.is_none_or(|t| t.elapsed() >= RETRY) {
             c.last_try = Some(Instant::now());
             let to = c.away.clone().unwrap_or_else(|| upstream.to_path_buf());
-            match UnixStream::connect(&to) {
+            match connect(&to) {
                 Ok(s) => {
                     c.away_gone = None;
                     if let Ok(conn) = Conn::new(s) {
                         c.connected(conn);
                     }
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::TimedOut => c.away_gone = None,
                 // Nobody there at all (a restart keeps the socket, with
                 // its session): the screen it was moved to has stopped,
                 // so back to ours.
@@ -340,6 +347,17 @@ fn tend(c: &mut Client, upstream: &std::path::Path) -> Result<(), String> {
         return Err("app_server ended the connection".into());
     }
     Ok(())
+}
+
+#[test]
+fn deadlines_reconnect_keeps_a_temporarily_unavailable_destination() {
+    let (down, _client) = UnixStream::pair().unwrap();
+    let mut proxy = Client::new(Conn::new(down).unwrap(), 0, 0);
+    let away = std::path::PathBuf::from("/test-destination");
+    proxy.away = Some(away.clone());
+    proxy.away_gone = Some(Instant::now() - AWAY_GONE - Duration::from_millis(10));
+    tend_with(&mut proxy, std::path::Path::new("/test-home"), |_| Err(std::io::ErrorKind::TimedOut.into())).unwrap();
+    assert_eq!(proxy.away, Some(away), "a delayed connection was treated as a disappeared compositor");
 }
 
 fn peer(s: &UnixStream) -> (i32, u32) {

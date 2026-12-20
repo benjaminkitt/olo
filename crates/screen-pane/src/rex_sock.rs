@@ -1265,6 +1265,10 @@ pub(crate) fn connect_compositor_verified(path: &Path, deadline: Instant) -> io:
     connect_unix_peer_verified(path, deadline, None, None, "compositor")
 }
 
+pub(crate) fn connect_compositor_cancellable(path: &Path, deadline: Instant, cancelled: &AtomicBool) -> io::Result<UnixStream> {
+    connect_unix_peer_verified(path, deadline, None, Some(cancelled), "compositor")
+}
+
 fn connect_unix_peer_verified(path: &Path, deadline: Instant, wake_fd: Option<RawFd>, cancelled: Option<&AtomicBool>, label: &str) -> io::Result<UnixStream> {
     if cancelled.is_some_and(|c| c.load(Ordering::Acquire)) {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));

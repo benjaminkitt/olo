@@ -43,7 +43,7 @@ use crate::{
     replay::{self, Replay, ReplayUpdated},
     screens,
     shares::Shares,
-    source::{ExportCancel, LiveEvent, LiveHandle, LiveStatus, PasswordsMode, ScreenId, ScreenInfo, ScreenLocation, ScreenSource, ScreenState},
+    source::{CaptureEvent, CaptureGeneration, ExportCancel, LiveEvent, LiveHandle, LiveStatus, PasswordsMode, ScreenId, ScreenInfo, ScreenLocation, ScreenSource, ScreenState},
     stats,
 };
 
@@ -1001,6 +1001,13 @@ impl PaneState {
         self.screen_id() == Some(id) && self.source.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, source) && (expected_started.is_none() || cur.session_started() == expected_started))
     }
 
+    fn matches_captured_stop(&self, id: &ScreenId, source: &Arc<dyn ScreenSource>, started: Option<u64>, launch: Option<screens::LaunchIdentity>) -> bool {
+        match launch {
+            Some(launch) => self.matches_captured_session(id, source, None) && source.launch_identity() == Some(launch),
+            None => source.local_control_source().is_none() && self.matches_captured_session(id, source, started),
+        }
+    }
+
     /// Drain held keys/buttons and detach the controlled source so a worker
     /// thread (such as `ask_stop`) can run `release_control_and_wait` before
     /// executing a command that requires `.control` to be gone.
@@ -1388,6 +1395,7 @@ pub enum PaneMsg {
     LiveDmabuf {
         watch: u64,
         conn_gen: u64,
+        capture: CaptureGeneration,
         buffer: ExternalBuffer,
     },
     LiveStatus {
@@ -1410,10 +1418,18 @@ pub enum PaneMsg {
     LiveFailed {
         watch: u64,
         conn_gen: u64,
+        capture: Option<CaptureGeneration>,
         message: String,
     },
     Started(ScreenId, Box<Result<ScreenInfo, String>>),
-    Stopped(ScreenId, Arc<dyn ScreenSource>, Option<u64>, Result<(), String>),
+    Stopped {
+        id: ScreenId,
+        source: Arc<dyn ScreenSource>,
+        started: Option<u64>,
+        launch: Option<screens::LaunchIdentity>,
+        binding: u64,
+        result: Result<(), String>,
+    },
     Cleared(ScreenId, Arc<dyn ScreenSource>, Result<(), String>),
     Renamed(ScreenId, Arc<dyn ScreenSource>, u64, Option<String>, Result<(), String>),
     /// The person's display-workspaces (display, index, name), where a
@@ -1449,8 +1465,15 @@ pub enum PaneMsg {
     Shot(u64, Result<PathBuf, String>),
 }
 
-/// Single-slot mailbox holding only the newest RGBA frame `(watch, conn_gen, shot)` from `watch_live`.
-type PendingLiveFrame = Arc<Mutex<Option<(u64, u64, Arc<Shot>)>>>;
+struct QueuedPicture {
+    watch: u64,
+    conn_gen: u64,
+    capture: Option<CaptureGeneration>,
+    shot: Arc<Shot>,
+}
+
+/// Single-slot mailbox holding the newest RGBA frame from `watch_live`.
+type PendingLiveFrame = Arc<Mutex<Option<QueuedPicture>>>;
 
 /// Tracks displayed vs retired `(watch, conn_gen)` so an asynchronous
 /// `Reconnecting` status for a retired generation never wipes a newer
@@ -1472,7 +1495,7 @@ impl LiveGenTracker {
     fn retire(&mut self, pending_live: &PendingLiveFrame, watch: u64, retired_gen: u64) -> (bool, bool) {
         {
             let mut slot = pending_live.lock().unwrap_or_else(|e| e.into_inner());
-            if slot.as_ref().is_some_and(|(w, g, _)| *w == watch && *g <= retired_gen) {
+            if slot.as_ref().is_some_and(|picture| picture.watch == watch && picture.conn_gen <= retired_gen) {
                 *slot = None;
             }
         }
@@ -1739,9 +1762,15 @@ impl ScreenPane {
     /// returns `Some((source, Vec::new()))` when bound to that session even if an
     /// alert already triggered an async release on deactivation, so the worker's
     /// `release_control_and_wait` awaits any in-flight `pending_release`.
-    pub fn detach_control_for_stop(&mut self, id: &ScreenId, expected_started: Option<u64>, cx: &mut Cx<Self>) -> Option<(Arc<dyn ScreenSource>, Vec<SyntheticEvent>)> {
+    pub fn detach_control_for_stop(
+        &mut self,
+        id: &ScreenId,
+        expected_started: Option<u64>,
+        expected_launch: Option<screens::LaunchIdentity>,
+        cx: &mut Cx<Self>,
+    ) -> Option<(Arc<dyn ScreenSource>, Vec<SyntheticEvent>)> {
         let cur_src = self.state.source().cloned()?;
-        if !self.state.matches_captured_session(id, &cur_src, expected_started) {
+        if !self.state.matches_captured_stop(id, &cur_src, expected_started, expected_launch) {
             return None;
         }
         self.pending_take_control = false;
@@ -2159,28 +2188,39 @@ impl ScreenPane {
         let conn_gen = Arc::new(AtomicU64::new(1));
         let handle = source.watch_live(
             self.modifiers.clone(),
-            Box::new(move |ev| match ev {
-                LiveEvent::Dmabuf(buffer) => {
-                    let cg = conn_gen.load(Ordering::Acquire);
-                    me.send(PaneMsg::LiveDmabuf { watch, conn_gen: cg, buffer });
-                }
-                LiveEvent::Rgba(shot) => {
-                    let cg = conn_gen.load(Ordering::Acquire);
-                    *pending_live.lock().unwrap_or_else(|e| e.into_inner()) = Some((watch, cg, shot));
+            Box::new(move |ev| {
+                let queue_picture = |shot, capture: Option<CaptureGeneration>| {
+                    {
+                        let mut slot = pending_live.lock().unwrap_or_else(|e| e.into_inner());
+                        if capture.as_ref().is_some_and(|capture| !capture.is_current()) {
+                            return;
+                        }
+                        *slot = Some(QueuedPicture { watch, conn_gen: conn_gen.load(Ordering::Acquire), capture, shot });
+                    }
                     if !live_frame_queued.swap(true, Ordering::AcqRel) {
                         me.send(PaneMsg::LiveFrameReady);
                     }
-                }
-                LiveEvent::Status(status) => {
-                    let cg = if matches!(status, LiveStatus::Reconnecting | LiveStatus::Disconnected(_)) { conn_gen.fetch_add(1, Ordering::AcqRel) } else { conn_gen.load(Ordering::Acquire) };
-                    me.send(PaneMsg::LiveStatus { watch, conn_gen: cg, status });
-                }
-                LiveEvent::Control { held, reason } => {
-                    me.send(PaneMsg::LiveControl { watch, held, reason });
-                }
-                LiveEvent::Failed(message) => {
-                    let cg = conn_gen.fetch_add(1, Ordering::AcqRel);
-                    me.send(PaneMsg::LiveFailed { watch, conn_gen: cg, message });
+                };
+                let queue_failure = |message, capture| {
+                    me.send(PaneMsg::LiveFailed { watch, conn_gen: conn_gen.fetch_add(1, Ordering::AcqRel), capture, message });
+                };
+                match ev {
+                    LiveEvent::Capture { generation, event } => match event {
+                        CaptureEvent::Dmabuf(buffer) => {
+                            me.send(PaneMsg::LiveDmabuf { watch, conn_gen: conn_gen.load(Ordering::Acquire), capture: generation, buffer });
+                        }
+                        CaptureEvent::Rgba(shot) => queue_picture(shot, Some(generation)),
+                        CaptureEvent::Failed(message) => queue_failure(message, Some(generation)),
+                    },
+                    LiveEvent::Rgba(shot) => queue_picture(shot, None),
+                    LiveEvent::Status(status) => {
+                        let cg = if matches!(status, LiveStatus::Reconnecting | LiveStatus::Disconnected(_)) { conn_gen.fetch_add(1, Ordering::AcqRel) } else { conn_gen.load(Ordering::Acquire) };
+                        me.send(PaneMsg::LiveStatus { watch, conn_gen: cg, status });
+                    }
+                    LiveEvent::Control { held, reason } => {
+                        me.send(PaneMsg::LiveControl { watch, held, reason });
+                    }
+                    LiveEvent::Failed(message) => queue_failure(message, None),
                 }
             }),
         );
@@ -2338,6 +2378,11 @@ impl ScreenPane {
     fn ask_stop(&mut self, cx: &mut Cx<Self>) {
         let Some(info) = self.state.info().filter(|i| i.is_running()).cloned() else { return };
         let Some(source) = self.state.source().cloned() else { return };
+        let expected_launch = source.launch_identity().filter(|_| info.id.is_local());
+        if source.local_control_source().is_some() && expected_launch.is_none() {
+            self.alert(tr!("The screen or its connection changed. Try again."), cx);
+            return;
+        }
         // Capture BOTH `started` and `last_used` BY VALUE via the strict helper
         // (sends `Some(0)` ONLY for verified-empty history and fails closed on
         // unreadable/unverified local history or unknown remote `started` — Astra #6 / Neon #2).
@@ -2382,7 +2427,7 @@ impl ScreenPane {
             me.update(cx, move |p, cx| {
                 // Astra #1: expire confirmation if the source/connection was
                 // replaced while the confirmation dialog was open.
-                if p.source_binding_gen != captured_gen || !p.state.matches_captured_session(&id, &source, expected_started) {
+                if p.source_binding_gen != captured_gen || !p.state.matches_captured_stop(&id, &source, expected_started, expected_launch) {
                     p.alert(tr!("The screen or its connection changed. Try again."), cx);
                     return;
                 }
@@ -2399,14 +2444,16 @@ impl ScreenPane {
                     // Astra #3: propagate control-release timeout as an error
                     // instead of proceeding with Stop while keys or ControlLock
                     // are still held.
-                    let res = match release_first {
-                        Some((ctrl_src, up)) => match ctrl_src.release_control_and_wait(up) {
-                            Ok(()) => source.stop_if_expected(expected_started, expected_last_used),
-                            Err(err) => Err(err),
-                        },
-                        None => source.stop_if_expected(expected_started, expected_last_used),
+                    let released = release_first.map_or(Ok(()), |(ctrl_src, up)| match expected_launch {
+                        Some(launch) => ctrl_src.release_control_for_launch(launch, up),
+                        None => ctrl_src.release_control_and_wait(up),
+                    });
+                    let result = match (released, expected_launch) {
+                        (Err(err), _) => Err(err),
+                        (Ok(()), Some(launch)) => source.stop_if_launch(launch, expected_last_used),
+                        (Ok(()), None) => source.stop_if_expected(expected_started, expected_last_used),
                     };
-                    messenger.send(PaneMsg::Stopped(id, source, expected_started, res));
+                    messenger.send(PaneMsg::Stopped { id, source, started: expected_started, launch: expected_launch, binding: captured_gen, result });
                 });
                 cx.invalidate();
             });
@@ -3605,8 +3652,9 @@ impl ScreenPane {
             PaneMsg::LiveFrameReady => {
                 self.live_frame_queued.store(false, Ordering::Release);
                 let pending = self.pending_live.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some((watch, conn_gen, shot)) = pending
+                if let Some(QueuedPicture { watch, conn_gen, capture, shot }) = pending
                     && self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch)
+                    && capture.as_ref().is_none_or(CaptureGeneration::is_current)
                     && self.live_gen.accept_frame(watch, conn_gen)
                 {
                     let had_shot = self.live.read(cx).has_shot();
@@ -3633,8 +3681,8 @@ impl ScreenPane {
                 }
                 return;
             }
-            PaneMsg::LiveDmabuf { watch, conn_gen, buffer } => {
-                if !self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) || !self.live_gen.accept_frame(watch, conn_gen) {
+            PaneMsg::LiveDmabuf { watch, conn_gen, capture, buffer } => {
+                if !self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) || !capture.is_current() || !self.live_gen.accept_frame(watch, conn_gen) {
                     return (buffer.released)(buffer.id);
                 }
                 let had_shot = self.live.read(cx).has_shot();
@@ -3746,8 +3794,8 @@ impl ScreenPane {
                 });
                 self.apply_control_result(id, prev_tab, result, cx);
             }
-            PaneMsg::LiveFailed { watch, conn_gen, message } => {
-                if self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) {
+            PaneMsg::LiveFailed { watch, conn_gen, capture, message } => {
+                if self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) && capture.as_ref().is_none_or(CaptureGeneration::is_current) {
                     let stale = self.forget_live_retired(watch, conn_gen, cx);
                     if !stale {
                         self.live.update(cx, |w, cx| w.clear(Some(SharedString::from(message.clone())), cx));
@@ -3856,11 +3904,14 @@ impl ScreenPane {
                     self.alert(&tr!("The screen couldn’t be started: {}", e), cx);
                 }
             },
-            PaneMsg::Stopped(id, source, expected_started, r) => {
-                if let Err(e) = r {
+            PaneMsg::Stopped { id, source, started, launch, binding, result } => {
+                if let Err(e) = result {
                     self.alert(&e, cx);
                 } else {
-                    if self.state.on_stopped_reply(&id, &source, expected_started) {
+                    if self.source_binding_gen == binding
+                        && launch.is_none_or(|launch| source.launch_identity().is_none_or(|current| current == launch))
+                        && self.state.on_stopped_reply(&id, &source, started.filter(|_| launch.is_none()))
+                    {
                         cx.emit(ScreenPaneEvent::Controlling(id.clone(), false));
                     }
                     cx.emit(ScreenPaneEvent::Stopped(id));
@@ -4552,6 +4603,68 @@ mod tests {
     }
 
     #[test]
+    fn deadlines_fix1_the_pane_discards_capture_events_queued_before_resume() {
+        struct FixtureCaptureHandle(CaptureGeneration);
+
+        impl LiveHandle for FixtureCaptureHandle {
+            fn set_paused(&mut self, paused: bool) {
+                if paused {
+                    self.0.cancel();
+                }
+            }
+        }
+
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Capture test", 800.0, 600.0), |cx| ScreenPane::new(Tab::Live, cx));
+        let (send, result) = mpsc::channel();
+        change_pane(&window, move |pane, cx| {
+            let source: Arc<dyn ScreenSource> = MockSource::local_running("capturing");
+            pane.set_source(Some(source.clone()), cx);
+            pane.ensure_live_watch_open();
+            let generation = CaptureGeneration::default();
+            let (_, watch, _, handle) = pane.watching.as_mut().unwrap();
+            let watch = *watch;
+            *handle = Box::new(FixtureCaptureHandle(generation.clone()));
+            let earlier = Arc::new(Shot { size: [1, 1], rgba: vec![1, 2, 3, 255] });
+            *pane.pending_live.lock().unwrap() = Some(QueuedPicture { watch, conn_gen: 1, capture: Some(generation.clone()), shot: earlier });
+            let delayed_failure = PaneMsg::LiveFailed { watch, conn_gen: 2, capture: Some(generation.clone()), message: "earlier capture failed".into() };
+            let released = Arc::new(AtomicBool::new(false));
+            let released_by_pane = released.clone();
+            let delayed_dmabuf = PaneMsg::LiveDmabuf {
+                watch,
+                conn_gen: 3,
+                capture: generation,
+                buffer: ExternalBuffer { id: 9, width: 2, height: 2, fourcc: 0, modifier: 0, planes: Vec::new(), released: Arc::new(move |_| released_by_pane.store(true, Ordering::Release)) },
+            };
+            pane.set_tab(Tab::History, cx);
+            pane.set_tab(Tab::Live, cx);
+            pane.state.failure = Some("current capture is still recovering".into());
+            pane.told(PaneMsg::LiveFrameReady, cx);
+            let rgba_ignored = pane.state.failure.is_some() && pane.state.live_pixel_size.is_none();
+            pane.state.failure = None;
+            pane.state.grant_control(source);
+            pane.told(delayed_failure, cx);
+            let failure_ignored = pane.controlling() && pane.state.failure.is_none();
+            pane.told(delayed_dmabuf, cx);
+            let dmabuf_ignored = pane.state.live_pixel_size.is_none() && released.load(Ordering::Acquire);
+            let current = CaptureGeneration::default();
+            let shot = Arc::new(Shot { size: [3, 1], rgba: vec![4; 12] });
+            *pane.pending_live.lock().unwrap() = Some(QueuedPicture { watch, conn_gen: 4, capture: Some(current.clone()), shot });
+            pane.told(PaneMsg::LiveFrameReady, cx);
+            let rgba_accepted = pane.state.live_pixel_size == Some((3, 1));
+            pane.told(PaneMsg::LiveFailed { watch, conn_gen: 5, capture: Some(current), message: "current capture failed".into() }, cx);
+            let failure_accepted = !pane.controlling() && pane.state.failure.as_deref() == Some("current capture failed");
+            pane.set_tab(Tab::History, cx);
+            pane.told(PaneMsg::LiveFailed { watch, conn_gen: 6, capture: None, message: "watch retired".into() }, cx);
+            let terminal_accepted = pane.state.failure.as_deref() == Some("watch retired");
+            send.send([rgba_ignored, failure_ignored, dmabuf_ignored, rgba_accepted, failure_accepted, terminal_accepted]).unwrap();
+            pane.stop_all(cx);
+        });
+        window.close();
+        assert_eq!(result.recv().unwrap(), [true; 6], "the pane mishandled a stale, current or terminal capture event");
+    }
+
+    #[test]
     fn local_watch_failure_reports_a_pending_take_from_history_once() {
         let _lint = olo_kit::lint::Lint::new();
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("Take test", 800.0, 600.0), |cx| ScreenPane::new(Tab::History, cx));
@@ -4569,7 +4682,7 @@ mod tests {
                 if cancelled {
                     pane.stop_controlling(cx);
                 }
-                pane.told(PaneMsg::LiveFailed { watch, conn_gen: 1, message: "fixture launch was replaced".into() }, cx);
+                pane.told(PaneMsg::LiveFailed { watch, conn_gen: 1, capture: None, message: "fixture launch was replaced".into() }, cx);
                 pane.told(PaneMsg::LocalControl { attempt, binding: pane.source_binding_gen, revision: 0, source, result: Err("fixture late take refusal".into()) }, cx);
                 assert_eq!(pane.shown_tab(), Tab::History);
                 assert!(!pane.state.control_pending);
@@ -5278,14 +5391,14 @@ mod tests {
 
         assert!(tracker.accept_frame(7, 1));
         // Delivery worker queued Reconnecting(gen=1), then new conn put (watch=7, gen=2, shot2) in pending_live.
-        *pending.lock().unwrap() = Some((7, 2, shot2.clone()));
+        *pending.lock().unwrap() = Some(QueuedPicture { watch: 7, conn_gen: 2, capture: None, shot: shot2.clone() });
         let (clear_displayed, newer_shown) = tracker.retire(&pending, 7, 1);
         assert!(clear_displayed, "old gen-1 displayed picture must be cleared");
         assert!(!newer_shown);
         // Gen-2 keyframe in pending_live MUST still be present!
         let taken = pending.lock().unwrap().take().expect("gen-2 keyframe must survive gen-1 Reconnecting");
-        assert_eq!((taken.0, taken.1), (7, 2));
-        assert!(tracker.accept_frame(taken.0, taken.1), "gen-2 keyframe must be accepted");
+        assert_eq!((taken.watch, taken.conn_gen), (7, 2));
+        assert!(tracker.accept_frame(taken.watch, taken.conn_gen), "gen-2 keyframe must be accepted");
         assert!(!tracker.accept_frame(7, 1), "stale gen-1 frame must be rejected after gen-1 retired");
 
         // If gen-2 was ALREADY shown before a late gen-1 status arrives, do not clear displayed or revert status!
@@ -5311,10 +5424,10 @@ mod tests {
 
         // B.2 (#5/#24): Stop confirmation verifies exact captured source + generation before releasing control.
         let captured: Arc<dyn ScreenSource> = local.clone();
-        assert!(pane.matches_captured_session(local.id(), &captured, local.session_started()));
+        assert!(pane.matches_captured_stop(local.id(), &captured, local.session_started(), None));
         let replacement = MockSource::local_running("local-hidden");
         pane.set_source(Some(replacement.clone()));
-        assert!(!pane.matches_captured_session(local.id(), &captured, local.session_started()), "stale Stop dialog must not match replacement source under same ScreenId");
+        assert!(!pane.matches_captured_stop(local.id(), &captured, local.session_started(), None), "stale Stop dialog must not match replacement source under same ScreenId");
 
         // B.3 (#4) & Astra #10: shared `capture_stop_expectations` sends Some(0)
         // for verified-empty screens (`Some(0)`), fails closed on local unknown

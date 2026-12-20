@@ -26,8 +26,8 @@ png = "0.18"
 zstd = "0.14"
 ab_glyph = "0.2"
 fontdb = "0.23"
+tempfile = "3"
 
 [dev-dependencies]
 olo-kit = { workspace = true, features = ["lint"] }
 olo-preview.workspace = true
-tempfile = "3"

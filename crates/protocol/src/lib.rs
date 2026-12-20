@@ -5146,7 +5146,24 @@ impl Client {
     /// until [`Self::clear_deadline`] is called.
     pub fn connect_until(deadline: Instant) -> Result<Self, ClientError> {
         let path = socket_path().ok_or(ClientError::NoSocket)?;
-        Ok(Self { reader: BufReader::new(UnixDeadlineStream::connect_until(&path, deadline)?) })
+        Self::connect_to_until(&path, deadline)
+    }
+
+    /// Use the same deadline to connect to an explicit socket and exchange requests.
+    pub fn connect_to_until(path: &Path, deadline: Instant) -> Result<Self, ClientError> {
+        Ok(Self { reader: BufReader::new(UnixDeadlineStream::connect_until(path, deadline)?) })
+    }
+
+    /// Continue a bounded request on a socket connected and verified by the caller.
+    pub fn from_connected_until(socket: UnixStream, deadline: Instant) -> io::Result<Self> {
+        time_left(deadline)?;
+        socket.set_nonblocking(false)?;
+        Ok(Self::from_stream(socket, Some(deadline)))
+    }
+
+    /// Start a new request budget on an existing connection.
+    pub fn set_deadline(&mut self, deadline: Instant) {
+        self.reader.get_mut().deadline = Some(deadline);
     }
 
     fn from_stream(socket: UnixStream, deadline: Option<Instant>) -> Self {

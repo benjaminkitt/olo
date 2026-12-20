@@ -93,7 +93,7 @@ fn serve_request(s: UnixStream, deadline: Instant, clients: &mut [Client], home:
         return;
     }
     let mut s = stream.into_inner().into_stream();
-    let answer = answer(line.trim(), clients, home);
+    let answer = answer(line.trim(), clients, home, deadline);
     let _ = s.write_all(answer.as_bytes());
 }
 
@@ -101,7 +101,7 @@ fn same(a: &Path, b: &Path) -> bool {
     a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
 }
 
-fn answer(line: &str, clients: &mut [Client], home: &Path) -> String {
+fn answer(line: &str, clients: &mut [Client], home: &Path, deadline: Instant) -> String {
     let words: Vec<&str> = line.split(' ').collect();
     // An app_server by its socket; None, the proxy's own (`-`).
     let place = |path: &str| -> Option<PathBuf> {
@@ -109,6 +109,7 @@ fn answer(line: &str, clients: &mut [Client], home: &Path) -> String {
         (path.as_os_str() != "-" && !same(&path, home)).then_some(path)
     };
     let said = |away: &Option<PathBuf>| away.as_ref().map_or("-".to_owned(), |p| p.display().to_string());
+    let connect = |path: &Path| UnixDeadlineStream::connect_until(path, deadline).map(drop);
     match words.as_slice() {
         ["list"] => {
             let mut out = String::new();
@@ -128,8 +129,11 @@ fn answer(line: &str, clients: &mut [Client], home: &Path) -> String {
                 return "error: invalid launch token\n".into();
             }
             let path = PathBuf::from(path.join(" "));
-            if !path.is_absolute() || UnixStream::connect(&path).is_err() {
+            if !path.is_absolute() {
                 return "error: the launch's compositor is unavailable\n".into();
+            }
+            if let Err(e) = connect(&path) {
+                return if e.kind() == std::io::ErrorKind::TimedOut { "error: timed out reaching the launch's compositor\n" } else { "error: the launch's compositor is unavailable\n" }.into();
             }
             let Some(browser) = clients.iter_mut().find(|c| c.pid == pid && c.has_any_window()) else { return "error: no such program\n".into() };
             match browser.register_launch(token.as_bytes().to_vec(), place(&path.to_string_lossy())) {
@@ -149,8 +153,11 @@ fn answer(line: &str, clients: &mut [Client], home: &Path) -> String {
             let Ok(pid) = pid.parse::<i32>() else { return "error: no such program\n".into() };
             let to = place(to);
             if let Some(t) = &to
-                && UnixStream::connect(t).is_err()
+                && let Err(e) = connect(t)
             {
+                if e.kind() == std::io::ErrorKind::TimedOut {
+                    return "error: timed out reaching the destination compositor\n".into();
+                }
                 return format!("error: nothing is listening at {}\n", t.display());
             }
             let mut found = false;
@@ -242,6 +249,18 @@ fn answer(line: &str, clients: &mut [Client], home: &Path) -> String {
 mod tests {
     use super::*;
     use std::{io::Read as _, os::linux::net::SocketAddrExt as _, os::unix::net::SocketAddr, sync::mpsc, thread};
+
+    #[test]
+    fn deadlines_destination_checks_stop_when_the_request_budget_has_expired() {
+        let home = Path::new("/unused");
+        let target = Path::new("/olo-wlproxy-fixture.sock");
+        let expired = Instant::now() - Duration::from_millis(10);
+        for request in [format!("move 0 {}", target.display()), format!("launch 0 fixture {}", target.display())] {
+            let result = answer(&request, &mut [], home, expired);
+            assert!(result.contains("timed out"), "destination validation ran after its deadline: {result}");
+        }
+        assert_eq!(answer("version", &mut [], home, Instant::now() + REQUEST_TIMEOUT), format!("ok {VERSION}\n"));
+    }
 
     #[test]
     fn control_requires_a_terminated_request_line() {

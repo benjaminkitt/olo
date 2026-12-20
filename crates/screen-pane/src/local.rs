@@ -37,7 +37,7 @@ use crate::{
     picture::Shot,
     record, replay,
     screens::{self, ControlLock, Screen},
-    source::{HistoryEvent, HistoryHandle, LiveEvent, LiveHandle, PaneCapabilities, ScreenId, ScreenInfo, ScreenLocation, ScreenSource, ScreenState},
+    source::{CaptureEvent, CaptureGeneration, HistoryEvent, HistoryHandle, LiveEvent, LiveHandle, PaneCapabilities, ScreenId, ScreenInfo, ScreenLocation, ScreenSource, ScreenState},
 };
 
 /// Pictures a second, at most, where frames can't be shown live.
@@ -58,13 +58,6 @@ const SHOT_IPC_TIMEOUT: Duration = Duration::from_secs(5);
 /// screen before `.control` is unlinked without ever wedging teardown.
 const RELEASE_WAIT: Duration = Duration::from_millis(500);
 static CONTROL_ATTEMPT: AtomicU64 = AtomicU64::new(1);
-/// Per-process sequence giving every local fallback watch its own capture file.
-static CAPTURE_SEQ: AtomicU64 = AtomicU64::new(1);
-
-fn next_capture_path(views: &Path) -> PathBuf {
-    let seq = CAPTURE_SEQ.fetch_add(1, Ordering::Relaxed);
-    views.join(format!("view-{}-{seq}.rgba", std::process::id()))
-}
 
 /// Moves one after another: only the last counts.
 pub(crate) fn run_together(events: &mut Vec<SyntheticEvent>) {
@@ -165,11 +158,11 @@ impl PinnedSession {
     /// Connect to `olo_socket` and verify via `SO_PEERCRED` and `pidfd` that
     /// the peer belongs to this exact pinned session (same UID and in the
     /// pinned session's process tree/group, never a replacement session).
-    fn connect_verified(&self, timeout: Duration) -> Option<Client> {
+    fn connect_verified(&self, deadline: Instant) -> Option<Client> {
         if !self.is_alive() {
             return None;
         }
-        let client = Client::connect_to(&self.olo_socket).ok()?.answers_within(timeout);
+        let client = Client::connect_to_until(&self.olo_socket, deadline).ok()?;
         let sock = client.closer().ok()?;
         let cred = peer_cred(&sock)?;
         if cred.uid != self.uid || !peer_belongs_to_session(cred.pid, self.pid) || !self.is_alive() {
@@ -299,13 +292,14 @@ fn send_input_batch_to(client: &mut Option<Client>, pinned: &PinnedSession, name
         return true;
     }
     let max_attempts = if is_retry_safe(&events) { 2 } else { 1 };
+    let deadline = Instant::now() + timeout;
     for _ in 0..max_attempts {
-        if !pinned.is_alive() {
+        if Instant::now() >= deadline || !pinned.is_alive() {
             *client = None;
             return false;
         }
         if client.is_none() {
-            *client = pinned.connect_verified(timeout);
+            *client = pinned.connect_verified(deadline);
             // What this connection presses is its own: the screen's
             // compositor lets go of whatever is still down when the
             // connection ends, however it ends (`Request::OwnInput`: a
@@ -323,9 +317,10 @@ fn send_input_batch_to(client: &mut Option<Client>, pinned: &PinnedSession, name
             }
         }
         let Some(c) = client.as_mut() else { return false };
+        c.set_deadline(deadline);
         match c.request(&Request::Synthetic { events: events.clone() }) {
             Ok(Reply::Ok) => return true,
-            Ok(Reply::Error { message }) => {
+            Err(olo_protocol::ClientError::Server(message)) => {
                 // Explicit server refusal: never retry.
                 tracing::warn!("input to screen {name} refused: {message}");
                 return false;
@@ -480,11 +475,15 @@ impl LocalScreenSource {
     /// complete. When `wait == true` (worker-thread Stop / tests), waits up to
     /// `timeout` for the worker to finish unlocking and returns an error on timeout.
     fn finish_control_session_with_timeout(&self, final_events: Vec<SyntheticEvent>, wait: bool, timeout: Duration) -> Result<(), String> {
-        self.finish_control_attempt(final_events, wait, timeout, None)
+        self.finish_control_attempt(final_events, wait, timeout, None, None)
     }
 
-    fn finish_control_attempt(&self, final_events: Vec<SyntheticEvent>, wait: bool, timeout: Duration, attempt: Option<u64>) -> Result<(), String> {
+    fn finish_control_attempt(&self, final_events: Vec<SyntheticEvent>, wait: bool, timeout: Duration, attempt: Option<u64>, launch: Option<screens::LaunchIdentity>) -> Result<(), String> {
         let (session, in_flight) = {
+            let binding = launch.map(|_| self.session.lock().unwrap_or_else(|e| e.into_inner()));
+            if launch.is_some() && binding.as_ref().and_then(|binding| binding.launch) != launch {
+                return Err(replaced_message(&self.id.name));
+            }
             let mut slot = self.control.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(attempt) = attempt {
                 if slot.acquiring.is_some_and(|(ticket, _)| ticket == attempt) {
@@ -547,8 +546,7 @@ struct LiveWatch {
     stop: AtomicBool,
     /// Publish fallback frames and terminal failures in order.
     delivery: Mutex<()>,
-    /// True while the Live tab is hidden: dmabuf capture stops and picture
-    /// fallback sleeps without capturing until resumed.
+    /// True while hidden or stopped.
     paused: AtomicBool,
     /// What wakes the live view's worker to end.
     live: Mutex<Option<olo_capture::live::Waker>>,
@@ -557,18 +555,50 @@ struct LiveWatch {
     /// Closer for an in-flight fallback `Request::Screenshot` IPC socket.
     shot_closer: Mutex<Option<UnixStream>>,
     /// Something new to take a picture of.
-    dirty: (Mutex<bool>, Condvar),
+    dirty: (Mutex<CaptureWake>, Condvar),
+}
+
+#[derive(Default)]
+struct CaptureWake {
+    dirty: bool,
+    generation: CaptureGeneration,
 }
 
 impl LiveWatch {
+    fn connect(&self, screen: &Screen, generation: &CaptureGeneration) -> Result<Client, String> {
+        let deadline = Instant::now() + SHOT_IPC_TIMEOUT;
+        #[cfg(test)]
+        if let Some(error) = tests::pending_connection(&screen.olo_socket, &generation.0) {
+            return Err(error.to_string());
+        }
+        crate::rex_sock::connect_compositor_cancellable(&screen.olo_socket, deadline, &generation.0)
+            .and_then(|socket| Client::from_connected_until(socket, deadline))
+            .map_err(|e| format!("can't reach screen {}: {e}", screen.name))
+    }
+
+    fn generation(&self) -> CaptureGeneration {
+        self.dirty.0.lock().unwrap_or_else(|e| e.into_inner()).generation.clone()
+    }
+
+    fn install_closer(&self, client: &Client, slot: &Mutex<Option<UnixStream>>, generation: &CaptureGeneration) -> std::io::Result<()> {
+        let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if !generation.is_current() {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "capture paused or stopped"));
+        }
+        *slot = Some(client.closer()?);
+        Ok(())
+    }
+
     fn shutdown(&self) -> bool {
         // Update `stop` and notify under `dirty.0` so the worker can never miss
         // a wakeup between checking the predicate and entering `wait`.
         {
-            let _g = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
+            let dirty = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
             if self.stop.swap(true, Ordering::AcqRel) {
                 return false;
             }
+            self.paused.store(true, Ordering::Release);
+            dirty.generation.cancel();
             self.dirty.1.notify_all();
         }
         if let Some(w) = self.live.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -583,46 +613,65 @@ impl LiveWatch {
         true
     }
 
-    fn retire(&self, name: &str, on_event: &(dyn Fn(LiveEvent) + Send + Sync)) {
+    fn fail_closed(&self, message: String, on_event: &(dyn Fn(LiveEvent) + Send + Sync)) {
         let _delivery = self.delivery.lock().unwrap_or_else(|e| e.into_inner());
         if self.shutdown() {
-            on_event(LiveEvent::Failed(replaced_message(name)));
+            on_event(LiveEvent::Failed(message));
         }
     }
 
-    fn publish(&self, event: LiveEvent, on_event: &(dyn Fn(LiveEvent) + Send + Sync)) {
+    fn retire(&self, name: &str, on_event: &(dyn Fn(LiveEvent) + Send + Sync)) {
+        self.fail_closed(replaced_message(name), on_event);
+    }
+
+    fn publish(&self, event: CaptureEvent, on_event: &(dyn Fn(LiveEvent) + Send + Sync), generation: &CaptureGeneration) -> bool {
         let _delivery = self.delivery.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.stop.load(Ordering::Acquire) {
-            on_event(event);
+        if self.stop.load(Ordering::Acquire) || !generation.is_current() {
+            if let CaptureEvent::Dmabuf(buffer) = event {
+                (buffer.released)(buffer.id);
+            }
+            return false;
+        }
+        on_event(LiveEvent::Capture { generation: generation.clone(), event });
+        true
+    }
+
+    fn report_failure(&self, message: String, on_event: &(dyn Fn(LiveEvent) + Send + Sync), generation: &CaptureGeneration, reported: &mut Option<CaptureGeneration>) {
+        if !reported.as_ref().is_some_and(CaptureGeneration::is_current) && self.publish(CaptureEvent::Failed(message), on_event, generation) {
+            *reported = Some(generation.clone());
         }
     }
 
-    fn wait_for_events(&self, delay: Duration) -> bool {
+    fn wait_for_events(&self, delay: Duration, previous: Option<&CaptureGeneration>) -> bool {
         let dirty = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
-        let (mut dirty, _) = self.dirty.1.wait_timeout_while(dirty, delay, |_| !self.paused.load(Ordering::Acquire) && !self.stop.load(Ordering::Acquire)).unwrap_or_else(|e| e.into_inner());
+        let (mut dirty, _) = self
+            .dirty
+            .1
+            .wait_timeout_while(dirty, delay, |_| !self.paused.load(Ordering::Acquire) && !self.stop.load(Ordering::Acquire) && previous.is_none_or(CaptureGeneration::is_current))
+            .unwrap_or_else(|e| e.into_inner());
         while self.paused.load(Ordering::Acquire) && !self.stop.load(Ordering::Acquire) {
             dirty = self.dirty.1.wait(dirty).unwrap_or_else(|e| e.into_inner());
         }
         !self.stop.load(Ordering::Acquire)
     }
 
-    fn wait_for_capture(&self, retry: bool) -> bool {
+    fn wait_for_capture(&self, retry: bool) -> Option<CaptureGeneration> {
         let mut dirty = self.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if self.stop.load(Ordering::Acquire) {
-                return false;
+                return None;
             }
-            if self.paused.load(Ordering::Acquire) || (!retry && !*dirty) {
+            if self.paused.load(Ordering::Acquire) || (!retry && !dirty.dirty) {
                 dirty = self.dirty.1.wait(dirty).unwrap_or_else(|e| e.into_inner());
-            } else if *dirty {
-                *dirty = false;
-                return true;
+            } else if dirty.dirty {
+                dirty.dirty = false;
+                return Some(dirty.generation.clone());
             } else {
                 let (next, timeout) = self.dirty.1.wait_timeout(dirty, LIVE_RETRY).unwrap_or_else(|e| e.into_inner());
                 dirty = next;
                 if timeout.timed_out() && !self.paused.load(Ordering::Acquire) && !self.stop.load(Ordering::Acquire) {
-                    *dirty = false;
-                    return true;
+                    dirty.dirty = false;
+                    return Some(dirty.generation.clone());
                 }
             }
         }
@@ -636,9 +685,18 @@ impl LiveHandle for LocalLiveHandle {
 
     fn set_paused(&mut self, paused: bool) {
         let watch = &self.0;
-        let was = watch.paused.swap(paused, Ordering::AcqRel);
-        if was == paused {
-            return;
+        {
+            let mut dirty = watch.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
+            if watch.stop.load(Ordering::Acquire) || watch.paused.swap(paused, Ordering::AcqRel) == paused {
+                return;
+            }
+            if paused {
+                dirty.generation.cancel();
+            } else {
+                dirty.generation = CaptureGeneration::default();
+                dirty.dirty = true;
+            }
+            watch.dirty.1.notify_all();
         }
         if paused {
             // Drop any active GPU dmabuf screencopy session while hidden so
@@ -649,11 +707,9 @@ impl LiveHandle for LocalLiveHandle {
             if let Some(events) = watch.events.lock().unwrap_or_else(|e| e.into_inner()).take() {
                 let _ = events.shutdown(std::net::Shutdown::Both);
             }
-            let _g = watch.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
-            watch.dirty.1.notify_all();
-        } else {
-            // Capture a fresh frame immediately on resume.
-            mark(&watch.dirty);
+            if let Some(shot) = watch.shot_closer.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = shot.shutdown(std::net::Shutdown::Both);
+            }
         }
     }
 }
@@ -664,8 +720,16 @@ impl Drop for LocalLiveHandle {
     }
 }
 
-fn mark(dirty: &(Mutex<bool>, Condvar)) {
-    *dirty.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+fn spawn_live_worker(name: &str, worker: impl FnOnce() + Send + 'static) -> std::io::Result<JoinHandle<()>> {
+    #[cfg(test)]
+    if tests::refuse_live_worker(name) {
+        return Err(std::io::Error::other("fixture refused the live worker"));
+    }
+    std::thread::Builder::new().name(name.into()).spawn(worker)
+}
+
+fn mark(dirty: &(Mutex<CaptureWake>, Condvar)) {
+    dirty.0.lock().unwrap_or_else(|e| e.into_inner()).dirty = true;
     dirty.1.notify_all();
 }
 
@@ -722,20 +786,22 @@ impl WatchedScreen {
 /// A view that ends (the screen's app_server restarting) starts again.
 fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sync), modifiers: &[u64], watch: &LiveWatch) -> bool {
     let name = &screen.name;
-    let (stop, paused, dirty, slot) = (&watch.stop, &watch.paused, &watch.dirty, &watch.live);
+    let (stop, slot) = (&watch.stop, &watch.live);
+    #[cfg(not(test))]
     let mut streamed = false;
+    #[cfg(test)]
+    let mut streamed = tests::LIVE_PREVIOUSLY_STREAMED.swap(false, Ordering::AcqRel);
+    let mut reported = None;
     loop {
         if stop.load(Ordering::Acquire) {
             return true;
         }
-        if paused.load(Ordering::Acquire) {
-            let mut d = dirty.0.lock().unwrap_or_else(|e| e.into_inner());
-            while paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
-                d = dirty.1.wait(d).unwrap_or_else(|e| e.into_inner());
-            }
-            if stop.load(Ordering::Acquire) {
+        let generation = watch.generation();
+        if !generation.is_current() {
+            if !watch.wait_for_events(Duration::ZERO, Some(&generation)) {
                 return true;
             }
+            continue;
         }
         let mut live = match screen.while_current(|s| Live::start(Some(&s.wayland_display), &olo_capture::Source::Output(None), true, modifiers)) {
             Ok(live) => live,
@@ -743,12 +809,16 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
                 watch.retire(name, on_event);
                 return true;
             }
+            Err(WatchError::Unavailable(_)) if !generation.is_current() => continue,
             Err(WatchError::Unavailable(e)) if !streamed => {
                 tracing::info!("screen {name}: no live view ({e}); taking pictures");
                 return false;
             }
-            Err(_) => {
-                std::thread::sleep(LIVE_RETRY);
+            Err(WatchError::Unavailable(message)) => {
+                watch.report_failure(message, on_event, &generation, &mut reported);
+                if !watch.wait_for_events(LIVE_RETRY, Some(&generation)) {
+                    return true;
+                }
                 continue;
             }
         };
@@ -758,7 +828,7 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
         if stop.load(Ordering::Acquire) {
             return true;
         }
-        if paused.load(Ordering::Acquire) {
+        if !generation.is_current() {
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
             continue;
         }
@@ -768,9 +838,12 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
             match live.next() {
                 Ok(Some(f)) => {
                     streamed = true;
+                    reported = None;
                     let planes = f.planes.into_iter().map(|(fd, offset, stride)| ExternalPlane { fd, offset, stride }).collect();
                     let buffer = ExternalBuffer { id: f.id, width: f.width, height: f.height, fourcc: f.fourcc, modifier: f.modifier, planes, released: released.clone() };
-                    on_event(LiveEvent::Dmabuf(buffer));
+                    if !watch.publish(CaptureEvent::Dmabuf(buffer), on_event, &generation) {
+                        break;
+                    }
                 }
                 Ok(None) => {
                     // Treat a Waker stop as termination ONLY when `stop` is set:
@@ -783,14 +856,15 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
                 }
                 Err(e) => {
                     tracing::info!("screen {name}: the live view ended ({e}); starting it again");
+                    watch.report_failure(e, on_event, &generation, &mut reported);
                     retry_sleep = true;
                     break;
                 }
             }
         }
         *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        if retry_sleep && !paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
-            std::thread::sleep(LIVE_RETRY);
+        if retry_sleep && !watch.wait_for_events(LIVE_RETRY, Some(&generation)) {
+            return true;
         }
     }
 }
@@ -798,56 +872,50 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
 /// Mark `dirty` each time screen `name` draws something new, until
 /// `stop` (sleeping silently while `paused` even on older compositors without
 /// `EventKind::Painted`).
-fn follow_paints(screen: WatchedScreen, watch: Arc<LiveWatch>, on_event: Arc<dyn Fn(LiveEvent) + Send + Sync>, period: Duration) {
-    let _ = std::thread::Builder::new().name("screen-events".into()).spawn(move || {
-        let (stop, paused, dirty) = (&watch.stop, &watch.paused, &watch.dirty);
-        let mut delay = Duration::ZERO;
-        while watch.wait_for_events(delay) {
-            if !delay.is_zero() && !paused.load(Ordering::Acquire) && !stop.load(Ordering::Acquire) {
+fn follow_paints(screen: WatchedScreen, watch: Arc<LiveWatch>, on_event: Arc<dyn Fn(LiveEvent) + Send + Sync>, period: Duration) -> std::io::Result<JoinHandle<()>> {
+    spawn_live_worker("screen-events", move || {
+        let mut previous = None;
+        while watch.wait_for_events(previous.as_ref().map_or(Duration::ZERO, |_| LIVE_RETRY), previous.as_ref()) {
+            if previous.as_ref().is_some_and(CaptureGeneration::is_current) {
                 // Keep pictures current between subscription attempts.
-                mark(dirty);
+                mark(&watch.dirty);
             }
-            delay = LIVE_RETRY;
-            let mut client = match screen.while_current(|s| Client::connect_to(&s.olo_socket).map_err(|e| e.to_string())) {
-                Ok(client) => client.answers_within(SHOT_IPC_TIMEOUT),
+            let generation = watch.generation();
+            previous = Some(generation.clone());
+            let mut client = match screen.while_current(|s| watch.connect(s, &generation)) {
+                Ok(client) => client,
                 Err(WatchError::Replaced) => return watch.retire(&screen.name, on_event.as_ref()),
                 Err(WatchError::Unavailable(_)) => continue,
             };
-            {
-                let mut events = watch.events.lock().unwrap_or_else(|e| e.into_inner());
-                if stop.load(Ordering::Acquire) || paused.load(Ordering::Acquire) {
-                    continue;
-                }
-                match client.closer() {
-                    Ok(closer) => *events = Some(closer),
-                    Err(_) => continue,
-                }
+            if watch.install_closer(&client, &watch.events, &generation).is_err() {
+                continue;
             }
             match client.request(&Request::SubscribeTo { events: vec![EventKind::Painted] }) {
-                Ok(Reply::Ok) if client.clear_deadline().is_ok() => {
+                Ok(Reply::Ok) if generation.is_current() && client.clear_deadline().is_ok() => {
                     // A frame may have changed while we had no subscription.
-                    mark(dirty);
+                    mark(&watch.dirty);
                     while let Ok(reply) = client.read() {
-                        if stop.load(Ordering::Acquire) || paused.load(Ordering::Acquire) {
+                        if !generation.is_current() {
                             break;
                         }
                         if let Reply::Event { event: Event::Painted { .. } } = reply {
-                            mark(dirty);
+                            mark(&watch.dirty);
                         }
                     }
                 }
-                Err(olo_protocol::ClientError::Server(_)) => {
+                Err(olo_protocol::ClientError::Server(_)) if generation.is_current() => {
+                    watch.events.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    drop(client);
                     // Older compositors explicitly reject the subscription.
-                    while watch.wait_for_events(period) {
-                        mark(dirty);
+                    while watch.wait_for_events(period, Some(&generation)) && generation.is_current() {
+                        mark(&watch.dirty);
                     }
-                    return;
                 }
                 _ => {}
             }
             watch.events.lock().unwrap_or_else(|e| e.into_inner()).take();
         }
-    });
+    })
 }
 
 struct LocalHistoryHandle {
@@ -870,15 +938,26 @@ impl Drop for LocalHistoryHandle {
     }
 }
 
-fn take_picture_bounded(screen: &Screen, path: &Path, closer: &Mutex<Option<UnixStream>>) -> Result<Shot, String> {
-    let mut client = Client::connect_to(&screen.olo_socket).map_err(|e| format!("can't reach screen {}: {e}", screen.name))?.answers_within(SHOT_IPC_TIMEOUT);
-    *closer.lock().unwrap_or_else(|e| e.into_inner()) = client.closer().ok();
+fn capture_folder(views: &Path) -> std::io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt as _;
+    tempfile::Builder::new().prefix("view-").permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(views)
+}
+
+fn take_picture_bounded(screen: &Screen, views: &Path, watch: &LiveWatch, generation: &CaptureGeneration) -> Result<Shot, String> {
+    let mut client = watch.connect(screen, generation)?;
+    // The compositor can finish saving after its socket is closed. Each
+    // request owns the folder for both its picture and its .part file.
+    let folder = capture_folder(views).map_err(|e| e.to_string())?;
+    // Keep a relative runtime path relative when TempDir returns an absolute path.
+    let name = folder.path().file_name().ok_or("the screenshot directory has no name")?;
+    let path = views.join(name).join("picture.rgba");
+    watch.install_closer(&client, &watch.shot_closer, generation).map_err(|e| e.to_string())?;
     let res = client.request(&Request::Screenshot { path: path.display().to_string(), output: None, window: None, border: true, pointer: true, format: ImageFormat::Rgba, as_shown: false });
-    *closer.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    watch.shot_closer.lock().unwrap_or_else(|e| e.into_inner()).take();
     match res {
         Ok(Reply::Ok) => {
             // Validate 8-byte header & exact file size before allocating/reading pixels.
-            let frame = record::read_rgba_frame_bounded(path)?;
+            let frame = record::read_rgba_frame_bounded(&path)?;
             Ok(Shot { size: [frame.width, frame.height], rgba: frame.rgba })
         }
         Ok(Reply::Error { message }) => Err(message),
@@ -944,7 +1023,7 @@ impl LocalScreenSource {
     }
 
     pub(crate) fn cancel_control_attempt(&self, attempt: u64) {
-        let _ = self.finish_control_attempt(Vec::new(), false, RELEASE_WAIT, Some(attempt));
+        let _ = self.finish_control_attempt(Vec::new(), false, RELEASE_WAIT, Some(attempt), None);
     }
 
     fn has_control_attempt(&self, attempt: u64) -> bool {
@@ -1014,46 +1093,44 @@ impl ScreenSource for LocalScreenSource {
     /// app_server before those, every frame's time), the other takes the
     /// picture then.
     fn watch_live(&self, modifiers: Vec<u64>, on_event: Box<dyn Fn(LiveEvent) + Send + Sync>) -> Box<dyn LiveHandle> {
-        let watch = Arc::new(LiveWatch { dirty: (Mutex::new(true), Condvar::new()), ..LiveWatch::default() });
+        let watch = Arc::new(LiveWatch { dirty: (Mutex::new(CaptureWake { dirty: true, ..CaptureWake::default() }), Condvar::new()), ..LiveWatch::default() });
         let handle = LocalLiveHandle(watch.clone());
         let period = Duration::from_secs_f64(1.0 / FPS);
         let screen = WatchedScreen::new(self.id.name.clone(), self.session.clone());
         let on_event: Arc<dyn Fn(LiveEvent) + Send + Sync> = on_event.into();
-        let _ = std::thread::Builder::new().name("screen-picture".into()).spawn(move || {
-            let mut reported = false;
+        let report_failure = on_event.clone();
+        let name = screen.name.clone();
+        let spawned = spawn_live_worker("screen-picture", move || {
+            let mut reported = None;
             loop {
-                if !watch.wait_for_capture(true) {
-                    return;
-                }
+                let Some(generation) = watch.wait_for_capture(true) else { return };
                 match screen.resolve() {
                     Ok(_) => break,
-                    Err(WatchError::Unavailable(message)) => {
-                        if !reported {
-                            watch.publish(LiveEvent::Failed(message), on_event.as_ref());
-                            reported = true;
-                        }
-                    }
+                    Err(WatchError::Unavailable(message)) => watch.report_failure(message, on_event.as_ref(), &generation, &mut reported),
                     Err(WatchError::Replaced) => return watch.retire(&screen.name, on_event.as_ref()),
                 }
             }
             if !modifiers.is_empty() && stream_live(&screen, on_event.as_ref(), &modifiers, &watch) {
                 return;
             }
-            follow_paints(screen.clone(), watch.clone(), on_event.clone(), period);
-            // In a folder of their own: the screens' folder is followed for
-            // screens coming and going, not for frames. Each watch uses its
-            // own file so concurrent panes or overlapping teardowns never clash.
+            let mut events_error = follow_paints(screen.clone(), watch.clone(), on_event.clone(), period).err().map(|e| format!("couldn't follow screen {}: {e}", screen.name));
+            let poll_for_pictures = events_error.is_some();
+            // Keep capture activity out of the directory watched by screen inventory.
             let views = screens::dir().join("views");
-            let path = next_capture_path(&views);
-            let _capture = screens::Removed(path.clone());
             let _ = std::fs::create_dir_all(&views);
             mark(&watch.dirty);
             let mut retry = false;
-            while watch.wait_for_capture(retry) {
+            while let Some(generation) = watch.wait_for_capture(retry || poll_for_pictures) {
                 let began = Instant::now();
-                let shot = screen.while_current(|s| take_picture_bounded(s, &path, &watch.shot_closer));
+                if let Some(message) = &events_error {
+                    watch.report_failure(message.clone(), on_event.as_ref(), &generation, &mut reported);
+                }
+                let shot = screen.while_current(|s| take_picture_bounded(s, &views, &watch, &generation));
                 if watch.stop.load(Ordering::Acquire) {
                     break;
+                }
+                if !generation.is_current() {
+                    continue;
                 }
                 match shot {
                     Ok(shot) => {
@@ -1064,19 +1141,23 @@ impl ScreenSource for LocalScreenSource {
                                 watch.retire(&screen.name, on_event.as_ref());
                             }
                         });
-                        watch.publish(LiveEvent::Rgba(Arc::new(shot)), on_event.as_ref());
+                        if watch.publish(CaptureEvent::Rgba(Arc::new(shot)), on_event.as_ref(), &generation) {
+                            events_error = None;
+                            reported = None;
+                        }
                     }
                     Err(WatchError::Unavailable(message)) => {
-                        if !retry {
-                            watch.publish(LiveEvent::Failed(message), on_event.as_ref());
-                        }
                         retry = true;
+                        watch.report_failure(message, on_event.as_ref(), &generation, &mut reported);
                     }
                     Err(WatchError::Replaced) => return watch.retire(&screen.name, on_event.as_ref()),
                 }
                 std::thread::sleep(period.saturating_sub(began.elapsed()));
             }
         });
+        if let Err(e) = spawned {
+            handle.0.fail_closed(format!("couldn't watch screen {name}: {e}"), report_failure.as_ref());
+        }
         Box::new(handle)
     }
 
@@ -1255,15 +1336,29 @@ impl ScreenSource for LocalScreenSource {
     }
 
     fn stop_if_expected(&self, expected_started: Option<u64>, expected_last_used: Option<u64>) -> Result<(), String> {
-        // Ensure any in-flight local release completes before stopping (propagating
-        // timeout errors instead of stopping while keys or ControlLock are held — Astra #3).
-        self.finish_control_session(Vec::new(), true)?;
-        screens::stop_if_expected(&self.id.name, expected_started, expected_last_used)?;
-        self.set_launch_identity(None);
-        let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
-        info.state = ScreenState::Stopped;
-        info.controlled = false;
+        screens::require_valid_name(&self.id.name)?;
+        let launch = self.launch_identity().ok_or_else(|| unverified_message(&self.id.name))?;
+        if expected_started.is_some_and(|started| started != launch.started) {
+            return Err(replaced_message(&self.id.name));
+        }
+        self.stop_if_launch(launch, expected_last_used)
+    }
+
+    fn stop_if_launch(&self, launch: screens::LaunchIdentity, expected_last_used: Option<u64>) -> Result<(), String> {
+        self.release_control_for_launch(launch, Vec::new())?;
+        screens::stop_if_launch_expected(&self.id.name, launch, expected_last_used)?;
+        let mut binding = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if binding.launch == Some(launch) {
+            *binding = SessionBinding { revision: binding.revision.wrapping_add(1), ..SessionBinding::default() };
+            let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
+            info.state = ScreenState::Stopped;
+            info.controlled = false;
+        }
         Ok(())
+    }
+
+    fn release_control_for_launch(&self, launch: screens::LaunchIdentity, final_events: Vec<SyntheticEvent>) -> Result<(), String> {
+        self.finish_control_attempt(final_events, true, RELEASE_WAIT, None, Some(launch))
     }
 
     fn clear_history(&self) -> Result<(), String> {
@@ -1351,6 +1446,26 @@ mod tests {
         static REFUSE_INPUT_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
+    static REFUSE_LIVE_WORKER: Mutex<Option<&'static str>> = Mutex::new(None);
+    pub(super) static LIVE_PREVIOUSLY_STREAMED: AtomicBool = AtomicBool::new(false);
+    type PendingConnection = dyn Fn(&Path, &AtomicBool) -> Option<std::io::Error> + Send + Sync;
+    static PENDING_CONNECTION: Mutex<Option<Arc<PendingConnection>>> = Mutex::new(None);
+
+    pub(super) fn pending_connection(path: &Path, cancelled: &AtomicBool) -> Option<std::io::Error> {
+        let fixture = PENDING_CONNECTION.lock().unwrap().clone()?;
+        fixture(path, cancelled)
+    }
+
+    pub(super) fn refuse_live_worker(name: &str) -> bool {
+        let mut refuse = REFUSE_LIVE_WORKER.lock().unwrap();
+        if refuse.as_ref().is_some_and(|wanted| *wanted == name) {
+            refuse.take();
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn spawn_input_for_test(builder: std::thread::Builder, worker: impl FnOnce() + Send + 'static) -> std::io::Result<JoinHandle<()>> {
         if REFUSE_INPUT_SPAWN.with(|next| next.replace(false)) {
             return Err(std::io::Error::other("fixture refused the input worker"));
@@ -1423,6 +1538,232 @@ mod tests {
         }
     }
 
+    #[test]
+    fn deadlines_local_input_connect_refuses_an_expired_budget() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_input_connect_refuses_an_expired_budget")) {
+            return;
+        }
+        let listener = UnixListener::bind("input.sock").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let pinned = PinnedSession::pin(std::process::id() as i32, "input.sock".into());
+        assert!(pinned.connect_verified(Instant::now()).is_none(), "input connected after its deadline");
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    #[test]
+    fn deadlines_local_input_request_keeps_the_connect_budget() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_input_request_keeps_the_connect_budget")) {
+            return;
+        }
+        let listener = UnixListener::bind("reply.sock").unwrap();
+        let pinned = PinnedSession::pin(std::process::id() as i32, "reply.sock".into());
+        let budget = Duration::from_millis(200);
+        let mut client = pinned.connect_verified(Instant::now() + budget).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        writeln!(peer, "{{\"type\":\"ok\"}}").unwrap();
+        std::thread::sleep(budget);
+        assert!(matches!(client.request(&Request::OwnInput), Err(olo_protocol::ClientError::Io(e)) if e.kind() == std::io::ErrorKind::TimedOut), "input request got a new deadline after connect");
+    }
+
+    #[test]
+    fn deadlines_local_reports_picture_worker_spawn_failure() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_reports_picture_worker_spawn_failure")) {
+            return;
+        }
+        let fixture = WatchFixture::new("picture-worker", "unused");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        *REFUSE_LIVE_WORKER.lock().unwrap() = Some("screen-picture");
+        let (_watch, rx) = watch_events(&source, Vec::new());
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(LiveEvent::Failed(_))), "no failure followed a refused picture worker");
+    }
+
+    #[test]
+    fn deadlines_local_reports_subscription_worker_failure_and_keeps_pictures() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_reports_subscription_worker_failure_and_keeps_pictures")) {
+            return;
+        }
+        let fixture = WatchFixture::new("events-worker", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        *REFUSE_LIVE_WORKER.lock().unwrap() = Some("screen-events");
+        let (_watch, rx) = watch_events(&source, Vec::new());
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(LiveEvent::Capture { event: CaptureEvent::Failed(_), .. })), "no failure followed a refused subscription worker");
+        for _ in 0..2 {
+            assert!(answer_view_picture(&listener));
+            assert!(matches!(rx.recv_timeout(LONG_ENOUGH), Ok(LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. })));
+        }
+    }
+
+    #[test]
+    fn deadlines_local_reports_an_outage_when_live_cannot_reopen() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_reports_an_outage_when_live_cannot_reopen")) {
+            return;
+        }
+        let fixture = WatchFixture::new("live-reopen", "absent");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        LIVE_PREVIOUSLY_STREAMED.store(true, Ordering::Release);
+        let (_watch, rx) = watch_events(&source, vec![0]);
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(LiveEvent::Capture { event: CaptureEvent::Failed(_), .. })), "lost live capture never reported its outage");
+    }
+
+    #[test]
+    fn deadlines_local_stop_refuses_a_same_second_replacement() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_stop_refuses_a_same_second_replacement")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("stop-launch", "unused");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let first = fixture.screen.launch_identity();
+        fixture.screen.launch_token = Some([2; 16]);
+        fixture.publish();
+        assert!(source.stop().is_err(), "Stop accepted the replacement launch");
+        assert!(fixture.session.try_wait().unwrap().is_none());
+        assert_eq!(screens::get(&fixture.screen.name).unwrap().launch_identity(), fixture.screen.launch_identity());
+        source.set_launch_identity(Some(fixture.screen.launch_identity()));
+        source.set_controlled(true).unwrap();
+        assert!(source.release_control_for_launch(first, Vec::new()).is_err());
+        assert!(screens::dir().join("stop-launch.control").exists(), "a stale Stop released the replacement launch");
+        source.stop_if_launch(fixture.screen.launch_identity(), None).unwrap();
+        assert!(fixture.session.try_wait().unwrap().is_some(), "a confirmed Stop did not end the current launch");
+    }
+
+    #[test]
+    fn deadlines_local_discards_a_picture_from_before_resume() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_local_discards_a_picture_from_before_resume")) {
+            return;
+        }
+        let fixture = WatchFixture::new("watch-pause-generation", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (verified, shot_verified) = channel();
+        let (resume, resumed) = channel();
+        *HOLD_FRAME.lock().unwrap() = Some(HeldFrame { verified, replaced: resumed });
+        let (mut watch, rx) = watch_events(&source, Vec::new());
+        assert!(answer_view_picture(&listener));
+        shot_verified.recv_timeout(LONG_ENOUGH).unwrap();
+        watch.set_paused(true);
+        watch.set_paused(false);
+        resume.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while let Some((mut peer, request)) = next_view_request(&listener, deadline) {
+            if let Request::Screenshot { path, .. } = request {
+                let rgba = [1u32.to_le_bytes(), 1u32.to_le_bytes(), [90, 30, 40, 255]].concat();
+                std::fs::write(path, rgba).unwrap();
+                writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+                let LiveEvent::Capture { event: CaptureEvent::Rgba(shot), .. } = rx.recv_timeout(LONG_ENOUGH).unwrap() else { panic!("the resumed watch did not deliver a picture") };
+                assert_eq!(shot.rgba[0], 90, "the watch delivered a picture captured before resuming");
+                return;
+            }
+        }
+        panic!("the resumed watch did not request a picture");
+    }
+
+    fn take_fixture_screenshot(listener: &UnixListener) -> (BufReader<UnixStream>, PathBuf) {
+        let deadline = Instant::now() + LONG_ENOUGH;
+        while let Some((mut peer, request)) = next_view_request(listener, deadline) {
+            match request {
+                Request::Screenshot { path, .. } => return (peer, path.into()),
+                Request::SubscribeTo { .. } => acknowledge_fixture_subscription(peer.get_mut()),
+                other => panic!("unexpected fixture request: {other:?}"),
+            }
+        }
+        panic!("the watch did not request a screenshot");
+    }
+
+    fn publish_fixture_screenshot(path: &Path, pixel: u8) -> std::io::Result<()> {
+        let mut part = path.as_os_str().to_owned();
+        part.push(".part");
+        let rgba = [1u32.to_le_bytes(), 1u32.to_le_bytes(), [pixel, 30, 40, 255]].concat();
+        std::fs::write(&part, rgba)?;
+        std::fs::rename(&part, path)
+    }
+
+    #[test]
+    fn deadlines_fix1_late_screenshot_cannot_replace_the_resumed_picture() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_fix1_late_screenshot_cannot_replace_the_resumed_picture")) {
+            return;
+        }
+        let fixture = WatchFixture::new("watch-screenshot-path", "screen");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (mut watch, rx) = watch_events(&source, Vec::new());
+        let (mut earlier, earlier_path) = take_fixture_screenshot(&listener);
+        watch.set_paused(true);
+        watch.set_paused(false);
+        let (mut current, current_path) = take_fixture_screenshot(&listener);
+        publish_fixture_screenshot(&current_path, 90).unwrap();
+        let late_save = publish_fixture_screenshot(&earlier_path, 20);
+        let _ = writeln!(earlier.get_mut(), "{{\"type\":\"ok\"}}");
+        writeln!(current.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        let LiveEvent::Capture { event: CaptureEvent::Rgba(shot), .. } = rx.recv_timeout(LONG_ENOUGH).unwrap() else { panic!("no resumed picture arrived") };
+        assert_eq!(shot.rgba[0], 90, "the late save replaced the resumed picture");
+        assert_eq!(late_save.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        assert!(!earlier_path.parent().unwrap().exists() && !current_path.parent().unwrap().exists(), "a screenshot left its request directory behind");
+    }
+
+    #[test]
+    fn deadlines_fix1_pending_connects_are_cancelled_across_resume() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::deadlines_fix1_pending_connects_are_cancelled_across_resume")) {
+            return;
+        }
+        let mut fixture = WatchFixture::new("watch-pending-connect", "original");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let old_path = fixture.screen.olo_socket.clone();
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_gate = gate.clone();
+        let (entered, entering) = channel();
+        let (cancelled, outcomes) = channel();
+        *PENDING_CONNECTION.lock().unwrap() = Some(Arc::new(move |path, flag| {
+            if path != old_path {
+                return None;
+            }
+            entered.send(()).unwrap();
+            let hold = worker_gate.0.lock().unwrap();
+            let (_hold, wait) = worker_gate.1.wait_timeout_while(hold, LONG_ENOUGH, |ready| !*ready).unwrap();
+            assert!(!wait.timed_out(), "the fixture did not resume the pending connect");
+            let was_cancelled = flag.load(Ordering::Acquire);
+            cancelled.send(was_cancelled).unwrap();
+            Some(if was_cancelled { std::io::ErrorKind::Interrupted } else { std::io::ErrorKind::TimedOut }.into())
+        }));
+        let (mut watch, rx) = watch_events(&source, Vec::new());
+        entering.recv_timeout(LONG_ENOUGH).unwrap();
+        entering.recv_timeout(LONG_ENOUGH).unwrap();
+        watch.set_paused(true);
+        fixture.screen.olo_socket = "resumed.sock".into();
+        let resumed = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        watch.set_paused(false);
+        *gate.0.lock().unwrap() = true;
+        gate.1.notify_all();
+        let result = [outcomes.recv_timeout(LONG_ENOUGH).unwrap(), outcomes.recv_timeout(LONG_ENOUGH).unwrap()];
+        assert_eq!(result, [true, true], "a pending connection lost its cancellation after resume");
+        let deadline = Instant::now() + LONG_ENOUGH;
+        let (mut saw_picture, mut saw_subscription) = (false, false);
+        while !(saw_picture && saw_subscription) {
+            let (mut peer, request) = next_view_request(&resumed, deadline).expect("both workers should reconnect");
+            match request {
+                Request::SubscribeTo { events } => {
+                    assert_eq!(events, [EventKind::Painted]);
+                    saw_subscription = true;
+                }
+                Request::Screenshot { path, .. } => {
+                    fixture_pixels(Path::new(&path));
+                    saw_picture = true;
+                }
+                other => panic!("unexpected fixture request: {other:?}"),
+            }
+            writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        }
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+    }
+
     fn watch_events(source: &LocalScreenSource, modifiers: Vec<u64>) -> (Box<dyn LiveHandle>, std::sync::mpsc::Receiver<LiveEvent>) {
         let (tx, rx) = channel();
         let callback = move |event| {
@@ -1439,8 +1780,11 @@ mod tests {
                     peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
                     let mut peer = BufReader::new(peer);
                     let mut line = String::new();
-                    if peer.read_line(&mut line).unwrap() != 0 {
-                        return Some((peer, serde_json::from_str(&line).unwrap()));
+                    match peer.read_line(&mut line) {
+                        Ok(0) => {}
+                        Ok(_) => return Some((peer, serde_json::from_str(&line).unwrap())),
+                        Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+                        Err(error) => panic!("fixture read: {error}"),
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1463,7 +1807,7 @@ mod tests {
                     writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
                     return true;
                 }
-                Request::SubscribeTo { .. } => writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap(),
+                Request::SubscribeTo { .. } => acknowledge_fixture_subscription(peer.get_mut()),
                 other => panic!("unexpected fixture request: {other:?}"),
             }
         }
@@ -1471,9 +1815,16 @@ mod tests {
     }
 
     fn fixture_pixels(path: &Path) {
-        assert!(path.starts_with(screens::dir().join("views")));
+        let parent = path.parent().unwrap().canonicalize().unwrap();
+        assert!(parent.starts_with(screens::dir().join("views").canonicalize().unwrap()));
         let pixels = [1u32.to_le_bytes(), 1u32.to_le_bytes(), [20, 30, 40, 255]].concat();
         std::fs::write(path, pixels).unwrap();
+    }
+
+    fn acknowledge_fixture_subscription(peer: &mut UnixStream) {
+        if let Err(e) = writeln!(peer, "{{\"type\":\"ok\"}}") {
+            assert!(matches!(e.kind(), std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset), "{e}");
+        }
     }
 
     fn recovered_subscription(listener: &UnixListener, absent: &str) -> BufReader<UnixStream> {
@@ -1501,11 +1852,11 @@ mod tests {
             let Request::Screenshot { path, .. } = request else { panic!("unexpected fixture request: {request:?}") };
             fixture_pixels(Path::new(&path));
             writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
-            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Rgba(_)));
+            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
         }
         writeln!(painted.get_mut(), "{}", serde_json::to_string(&Reply::Event { event: Event::Painted { output: "fixture".into() } }).unwrap()).unwrap();
         assert!(answer_view_picture(listener), "a paint on the recovered subscription did not request a picture");
-        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Rgba(_)));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
     }
 
     #[test]
@@ -1517,14 +1868,14 @@ mod tests {
         fixture.publish();
         let source = LocalScreenSource::from_running(&fixture.screen, None, None);
         let (_watch, rx) = watch_events(&source, Vec::new());
-        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Failed(_)));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Failed(_), .. }));
         std::thread::sleep(2 * LIVE_RETRY);
 
         let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
         let mut painted = recovered_subscription(&listener, "the event worker never connected once the socket appeared");
         writeln!(painted.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
         assert!(answer_view_picture(&listener));
-        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Rgba(_)));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
         draw_through_subscription(&listener, &mut painted, &rx);
     }
 
@@ -1545,7 +1896,7 @@ mod tests {
         let mut painted = recovered_subscription(&listener, "the event worker never reconnected after EOF");
         writeln!(painted.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
         assert!(answer_view_picture(&listener));
-        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Rgba(_)));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
         draw_through_subscription(&listener, &mut painted, &rx);
         watch.set_paused(true);
         assert_eq!(painted.read(&mut [0; 1]).unwrap(), 0);
@@ -1579,7 +1930,7 @@ mod tests {
                     let rgba = [1u32.to_le_bytes(), 1u32.to_le_bytes(), [px, 30, 40, 255]].concat();
                     std::fs::write(path, rgba).unwrap();
                     writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
-                    let LiveEvent::Rgba(shot) = rx.recv_timeout(LONG_ENOUGH).unwrap() else { panic!("the watch did not deliver the picture") };
+                    let LiveEvent::Capture { event: CaptureEvent::Rgba(shot), .. } = rx.recv_timeout(LONG_ENOUGH).unwrap() else { panic!("the watch did not deliver the picture") };
                     pixels.push(shot.rgba[0]);
                 }
                 other => panic!("unexpected fixture request: {other:?}"),
@@ -1593,10 +1944,9 @@ mod tests {
         assert_eq!(painted.read(&mut [0; 1]).unwrap(), 0);
         let deadline = Instant::now() + 2 * LIVE_RETRY;
         // The last visible retry may already have started a picture.
-        if let Some((mut peer, request)) = next_view_request(&listener, deadline) {
-            let Request::Screenshot { path, .. } = request else { panic!("the paused watch retried its subscription") };
-            fixture_pixels(Path::new(&path));
-            writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        if let Some((peer, request)) = next_view_request(&listener, deadline) {
+            assert!(matches!(request, Request::Screenshot { .. }), "the paused watch retried its subscription");
+            drop(peer);
             assert!(next_view_request(&listener, deadline).is_none(), "the paused watch kept requesting pictures");
         }
         watch.set_paused(false);
@@ -1640,7 +1990,7 @@ mod tests {
         fixture.publish();
         let (_watch, rx) = watch_events(&source, Vec::new());
         assert!(answer_view_picture(&listener));
-        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Rgba(_)));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
         assert!(reserved.and_then(|(ticket, _)| source.acquire_reserved_control(ticket)).is_err(), "an unidentified take acquired the replacement launch");
         assert!(!screens::dir().join("watch-control-unidentified.control").exists());
     }
@@ -1655,7 +2005,7 @@ mod tests {
             let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
             let source = LocalScreenSource::from_running(&fixture.screen, None, None);
             let (mut watch, rx) = watch_events(&source, Vec::new());
-            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Failed(_)));
+            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Failed(_), .. }));
             if pause {
                 watch.set_paused(true);
             }
@@ -1664,7 +2014,7 @@ mod tests {
                 assert!(next_view_request(&listener, Instant::now() + LIVE_RETRY + Duration::from_millis(50)).is_none());
                 watch.set_paused(false);
             }
-            answer_view_picture(&listener) && matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Rgba(_))
+            answer_view_picture(&listener) && matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. })
         });
         assert_eq!(recovered, [true, true], "the original launch did not recover on its existing watch");
     }
@@ -1681,7 +2031,7 @@ mod tests {
         source.set_session_started(Some(fixture.screen.started));
         let (_watch, rx) = watch_events(&source, Vec::new());
         assert!(answer_view_picture(&listener));
-        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Rgba(_)));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
         fixture.screen.launch_token = Some([2; 16]);
         fixture.publish();
         let attempt = source.reserve_control().unwrap().0;
@@ -1702,7 +2052,7 @@ mod tests {
         let (attempt, revision) = source.reserve_control().unwrap();
         let (_watch, rx) = watch_events(&source, Vec::new());
         assert!(answer_view_picture(&listener));
-        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Rgba(_)));
+        assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
         let launch = source.acquire_reserved_control(attempt).unwrap();
         assert_eq!(launch, fixture.screen.launch_identity());
         assert!(source.accepts_control_result(attempt, revision, Some(launch)));
@@ -1852,7 +2202,7 @@ mod tests {
             let source = LocalScreenSource::from_running(&fixture.screen, None, None);
             let (watch, rx) = watch_events(&source, Vec::new());
             assert!(answer_view_picture(&listener));
-            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Rgba(shot) if shot.rgba == [20, 30, 40, 255]));
+            assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(shot), .. } if shot.rgba == [20, 30, 40, 255]));
             drop(watch);
         });
     }
@@ -2170,10 +2520,10 @@ mod tests {
     fn astra_f11_fallback_capture_paths_are_unique() {
         let folder = crate::test_dir::new("olo-local-f11-");
         let dir = folder.path();
-        let a = next_capture_path(dir);
-        let b = next_capture_path(dir);
-        assert!(a.starts_with(dir) && b.starts_with(dir));
-        assert_ne!(a, b, "each fallback watch must use its own capture file");
+        let a = capture_folder(dir).unwrap();
+        let b = capture_folder(dir).unwrap();
+        assert!(a.path().starts_with(dir) && b.path().starts_with(dir));
+        assert_ne!(a.path(), b.path(), "each fallback request must use its own directory");
     }
 
     #[test]
@@ -2224,7 +2574,7 @@ mod tests {
         let child_pid = child.id() as i32;
         let pinned_dead = PinnedSession::pin(child_pid, sock_path.clone());
         let _ = child.wait();
-        assert!(pinned_dead.connect_verified(Duration::from_millis(200)).is_none(), "exited pinned session must never connect to replacement socket");
+        assert!(pinned_dead.connect_verified(Instant::now() + Duration::from_millis(200)).is_none(), "exited pinned session must never connect to replacement socket");
 
         // 2. Explicit `Reply::Error` and lost reply on a click press must NOT retry
         //    (each sends exactly 1 request).
