@@ -415,6 +415,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wallpaper_finishes_while_its_display_is_unplugged() {
+        use std::os::fd::AsRawFd as _;
+
+        crate::test_panels::isolated(std::thread::current().name().unwrap(), || {
+            let mut rig = crate::test_panels::Rig::start();
+            let output = rig.panels[0].clone();
+            let dir = test_dir::new("wallpaper-unplugged-");
+            let path = dir.path().join("picture.png");
+            let rgba = [213, 33, 97, 255];
+            RgbaImage::from_pixel(8, 8, image::Rgba(rgba)).save(&path).unwrap();
+            let picture = std::fs::File::open(&path).unwrap();
+            rig.state.settings.wallpaper = Some(format!("/proc/self/fd/{}", picture.as_raw_fd()));
+
+            let (jobs, queued) = mpsc::channel();
+            let (done, completions) = channel::channel();
+            rig.state.wallpaper.jobs = Some(jobs);
+            rig.state.update_wallpaper(&output);
+            rig.state.plug_display(&output.name(), false).unwrap();
+            assert!(rig.state.space.output_geometry(&output).is_none());
+
+            // Close the queue so the worker finishes after handling the load.
+            drop(rig.state.wallpaper.jobs.take());
+            let worker = std::thread::spawn(move || work(queued, done));
+            let (display, key, result) = completions.recv().unwrap();
+            worker.join().unwrap();
+            assert_eq!(display.upgrade(), Some(output.clone()));
+            rig.state.wallpaper_arrived(display, key, result);
+            rig.state.plug_display(&output.name(), true).unwrap();
+            rig.state.update_wallpaper(&output);
+
+            let mut slot = slot(&output).lock().unwrap();
+            let (strips, uploaded) = slot.coming.as_mut().expect("the returning display has its wallpaper ready");
+            assert_eq!(*uploaded, 0);
+            strips.0[0]
+                .2
+                .render()
+                .draw(|pixels| {
+                    assert_eq!(&pixels[..4], &rgba);
+                    Ok::<_, ()>(Vec::new())
+                })
+                .unwrap();
+        });
+    }
+
+    #[test]
     fn covers_and_crops() {
         let dir = test_dir::new("wallpaper-");
         // A wide picture: left half red, right half blue, a green stripe in the middle.

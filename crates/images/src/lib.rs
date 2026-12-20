@@ -6,11 +6,20 @@
 //! limit.
 
 use std::{
-    io::{BufRead, Read, Seek},
+    io::{BufRead, Seek},
     path::Path,
 };
 
 use image::{DynamicImage, ImageDecoder, ImageReader};
+
+mod regular_file;
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
+mod path_tests;
 
 /// JPEG XL by its signature: a bare codestream or the ISO container.
 pub fn is_jxl(head: &[u8]) -> bool {
@@ -976,6 +985,8 @@ fn decode_file(file: &std::fs::File, name: &Path) -> Result<(DynamicImage, Strin
     let buffered = reader.fill_buf().map_err(|e| e.to_string())?;
     let n = buffered.len().min(head.len());
     head[..n].copy_from_slice(&buffered[..n]);
+    #[cfg(test)]
+    path_tests::after_probe(name);
     decode_from(&head[..n], reader, name)
 }
 
@@ -996,14 +1007,10 @@ pub fn open_bytes(data: &[u8], name: &Path) -> Result<(DynamicImage, String), St
 }
 
 /// The picture as its file has it, its format's name, and the colour
-/// profile it embeds. Its first bytes are read, then the file is opened
-/// again from its start. (app_server's wallpaper test holds the first
-/// read on a pipe at the name, then puts the picture there.)
+/// profile it embeds.
 fn decode(path: &Path) -> Result<(DynamicImage, String, Option<Vec<u8>>), String> {
-    let mut head = [0u8; 12];
-    let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).map_err(|e| e.to_string())?;
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    decode_from(&head[..n], std::io::BufReader::new(file), path)
+    let file = regular_file::open(path).map_err(|e| e.to_string())?;
+    decode_file(&file, path)
 }
 
 /// The picture `r` reads from its start, whose first bytes are `head`, as

@@ -2,7 +2,7 @@
 //! every RAR there is and makes none), a password asked for when one is
 //! needed. Its entries go where `Sink` says, through the same checks.
 
-use std::path::Path;
+use std::{fs::File, path::Path};
 
 use unrar::{Archive, CursorBeforeHeader, List, OpenArchive, VolumeInfo, error::Code};
 
@@ -34,15 +34,17 @@ fn open<'a>(path: &'a Path, pw: Option<&'a str>) -> Archive<'a> {
     }
 }
 
-pub fn list(path: &Path, pw: Option<&str>) -> Result<Vec<Entry>> {
-    entries(open(path, pw).open_for_listing().map_err(rar_error)?)
-}
-
-pub fn list_single_volume(path: &Path, pw: Option<&str>) -> Result<Vec<Entry>> {
-    let a = open(path, pw).open_for_listing().map_err(rar_error)?;
-    if a.volume_info() != VolumeInfo::None {
+fn require_single_volume(volume: VolumeInfo) -> Result<()> {
+    if volume != VolumeInfo::None {
         return Err(Error::Unsupported("This RAR archive has more than one volume.".into()));
     }
+    Ok(())
+}
+
+pub fn list(file: &File, pw: Option<&str>) -> Result<Vec<Entry>> {
+    let path = crate::regular_file_path(file)?;
+    let a = open(&path, pw).open_for_listing().map_err(rar_error)?;
+    require_single_volume(a.volume_info())?;
     entries(a)
 }
 
@@ -65,10 +67,12 @@ fn entries(mut a: OpenArchive<List, CursorBeforeHeader>) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
-pub fn extract(path: &Path, sink: &mut Sink, pw: Option<&str>, ctl: &Control) -> Result<()> {
-    let entries = list(path, pw)?;
+pub fn extract(file: &File, sink: &mut Sink, pw: Option<&str>, ctl: &Control) -> Result<()> {
+    let entries = list(file, pw)?;
     ctl.total(entries.iter().map(|e| e.size).sum());
-    let mut a = open(path, pw).open_for_processing().map_err(rar_error)?;
+    let path = crate::regular_file_path(file)?;
+    let mut a = open(&path, pw).open_for_processing().map_err(rar_error)?;
+    require_single_volume(a.volume_info())?;
     while let Some(h) = a.read_header().map_err(rar_error)? {
         let e = h.entry();
         let name = e.filename.to_string_lossy().into_owned();

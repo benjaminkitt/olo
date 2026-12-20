@@ -11,9 +11,9 @@
 
 use std::{
     collections::HashSet,
-    fs::{self, File, OpenOptions},
+    fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
@@ -311,8 +311,19 @@ pub struct Walked {
     pub name: String,
     pub kind: WalkKind,
     pub size: u64,
-    pub mode: u32,
-    pub mtime: i64,
+    pub metadata: Metadata,
+}
+
+impl Walked {
+    pub(crate) fn open(&self) -> io::Result<File> {
+        let pinned = File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(&self.path)?;
+        let opened = pinned.metadata()?;
+        let identity = |m: &Metadata| (m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec());
+        if !opened.is_file() || identity(&opened) != identity(&self.metadata) {
+            return Err(io::Error::other(format!("{} changed during compression", self.path.display())));
+        }
+        crate::reopen_regular(&pinned)
+    }
 }
 
 /// Everything under `sources`, each under its own name (links not
@@ -332,8 +343,7 @@ fn walk_one(path: &Path, name: String, out: &mut Vec<Walked>, cancel: &AtomicBoo
         return Err(Error::Cancelled);
     }
     let m = path.symlink_metadata()?;
-    use std::os::unix::fs::MetadataExt;
-    let base = |kind, size| Walked { path: path.to_owned(), name: name.clone(), kind, size, mode: m.mode() & 0o7777, mtime: m.mtime() };
+    let base = |kind, size| Walked { path: path.to_owned(), name: name.clone(), kind, size, metadata: m.clone() };
     let ft = m.file_type();
     if ft.is_symlink() {
         let target = fs::read_link(path)?.to_string_lossy().into_owned();
@@ -350,11 +360,6 @@ fn walk_one(path: &Path, name: String, out: &mut Vec<Walked>, cancel: &AtomicBoo
         out.push(base(WalkKind::File, m.len()));
     }
     Ok(())
-}
-
-/// `path`, opened to read (for an archive's entry).
-pub(crate) fn open(path: &Path) -> io::Result<File> {
-    File::open(path)
 }
 
 #[cfg(test)]

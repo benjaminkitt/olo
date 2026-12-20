@@ -12,6 +12,171 @@ use std::{
 
 use super::*;
 
+thread_local! {
+    static REPLACEMENT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn after_probe(path: &Path) {
+    if let Some(replacement) = REPLACEMENT.take() {
+        fs::rename(replacement, path).unwrap();
+    }
+}
+
+fn fifo(path: &Path) {
+    let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: The name is NUL-terminated and belongs to the fixture.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+}
+
+#[test]
+fn pathname_archive_operations_return_without_a_fifo_peer() {
+    use std::{
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    const CASE: &str = "OLO_ARCHIVE_FIFO_CASE";
+    if let Ok(case) = std::env::var(CASE) {
+        let dir = crate::test_dir::new("archive-fifo-");
+        let root = dir.path();
+        let path = root.join("input.zip");
+        let into = root.join("output");
+        fs::create_dir(&into).unwrap();
+        let (stop, mut progress) = quiet();
+        let ctl = Control::new(&stop, &mut progress);
+        if case == "partial" {
+            let file = root.join("file.txt");
+            fs::write(&file, b"source").unwrap();
+            let partial = root.join(".output.7z.olo-partial");
+            fifo(&partial);
+            assert!(compress(&[file], Format::SevenZip, &root.join("output.7z"), None, &ctl).is_err());
+            use std::os::unix::fs::FileTypeExt;
+            assert!(partial.symlink_metadata().unwrap().file_type().is_fifo());
+        } else if case == "rar-list" || case == "rar-extract" {
+            let first = root.join("archive.part1.rar");
+            write_first_rar_volume(&first);
+            fifo(&root.join("archive.part2.rar"));
+            let error = if case == "rar-list" { list(&first, None, &stop).unwrap_err() } else { extract(&first, &into, None, &ctl).unwrap_err() };
+            assert!(matches!(error, Error::Unsupported(ref why) if why == "This RAR archive has more than one volume."), "{error:?}");
+        } else {
+            fifo(&path);
+            match case.as_str() {
+                "kind" => assert_eq!(kind(&path), None),
+                "list" => assert!(list(&path, None, &stop).is_err()),
+                "extract" => assert!(extract(&path, &into, None, &ctl).is_err()),
+                "extract-some" => assert!(extract_some(&path, &["entry".into()], "", &into, None, &ctl).is_err()),
+                _ => panic!("unknown fixture {case}"),
+            }
+        }
+        assert_eq!(fs::read_dir(&into).unwrap().count(), 0);
+        return;
+    }
+
+    let mut children = ["kind", "list", "extract", "extract-some", "partial", "rar-list", "rar-extract"].map(|case| {
+        let child = Command::new(std::env::current_exe().unwrap()).args(["--exact", std::thread::current().name().unwrap(), "--nocapture"]).env(CASE, case).spawn().unwrap();
+        (case, child)
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut failures = Vec::new();
+    for (case, child) in &mut children {
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                if !status.success() {
+                    failures.push(format!("{case}: {status}"));
+                }
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                failures.push(format!("{case}: blocked opening the input"));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join(", "));
+}
+
+fn write_first_rar_volume(path: &Path) {
+    let mut data = b"Rar!\x1a\x07\x00".to_vec();
+    let mut header = |bytes: &[u8]| {
+        let mut crc = flate2::Crc::new();
+        crc.update(bytes);
+        data.extend((crc.sum() as u16).to_le_bytes());
+        data.extend(bytes);
+    };
+    // The main header names the first volume. The file continues in part 2.
+    header(&[0x73, 0x11, 0x01, 13, 0, 0, 0, 0, 0, 0, 0]);
+    header(&[0x74, 0x02, 0x80, 33, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 20, 0x30, 1, 0, 0xa4, 0x81, 0, 0, b'a']);
+    data.push(b'a');
+    fs::write(path, data).unwrap();
+}
+
+#[test]
+fn listing_and_extracting_keep_the_archive_that_was_probed() {
+    let dir = crate::test_dir::new("archive-probed-");
+    let root = dir.path();
+    let disk = root.join("disk.zip");
+    let path = root.join("archive.zip");
+    let replacement = root.join("replacement.zip");
+    let into = root.join("output");
+    fs::create_dir(&into).unwrap();
+    let zip = |path: &Path, entry: &str| {
+        let mut writer = zip::ZipWriter::new(File::create(path).unwrap());
+        writer.start_file(entry, zip::write::SimpleFileOptions::default()).unwrap();
+        writer.write_all(entry.as_bytes()).unwrap();
+        writer.finish().unwrap();
+    };
+    zip(&disk, "original.txt");
+    let (stop, mut said) = quiet();
+    let mut listed = None;
+    let mut extracted = None;
+    for listing in [true, false] {
+        std::os::unix::fs::symlink(&disk, &path).unwrap();
+        zip(&replacement, "replacement.txt");
+        REPLACEMENT.replace(Some(replacement.clone()));
+        if listing {
+            listed = Some(list(&path, None, &stop).unwrap().remove(0).name);
+        } else {
+            let made = extract(&path, &into, None, &Control::new(&stop, &mut said)).unwrap();
+            extracted = Some(fs::read_to_string(&made[0]).unwrap());
+        }
+        fs::remove_file(&path).unwrap();
+    }
+    assert_eq!((listed.as_deref(), extracted.as_deref()), (Some("original.txt"), Some("original.txt")));
+
+    let mut file = File::open(&disk).unwrap();
+    file.seek(io::SeekFrom::Start(10)).unwrap();
+    let kind = kind_of_file(&file, &disk).unwrap();
+    assert_eq!(list_file(&file, &disk, kind, None, &stop).unwrap()[0].name, "original.txt");
+    assert_eq!(file.stream_position().unwrap(), 10);
+
+    File::create(&path).unwrap();
+    assert_eq!(super::kind(&path), None);
+    assert!(matches!(list(&path, None, &stop), Err(Error::Unsupported(_))));
+}
+
+#[test]
+fn compression_refuses_a_file_replaced_after_the_walk() {
+    let dir = crate::test_dir::new("archive-source-");
+    let file = dir.path().join("input.txt");
+    let replacement = dir.path().join("replacement.txt");
+    let output = dir.path().join("output.zip");
+    fs::write(&file, b"original").unwrap();
+    fs::write(&replacement, b"replaced").unwrap();
+    let stop = AtomicBool::new(false);
+    let mut progress = |p: &Progress| {
+        if p.item == "input.txt" && replacement.exists() {
+            fs::rename(&replacement, &file).unwrap();
+        }
+    };
+    let ctl = Control::new(&stop, &mut progress);
+    assert!(compress(std::slice::from_ref(&file), Format::Zip, &output, None, &ctl).is_err());
+    assert!(!output.exists());
+    assert!(!dir.path().join(".output.zip.olo-partial").exists());
+}
+
 /// photos/ (a.jpg, sub/b.txt, an executable, a link), and notes.txt.
 fn tree(root: &Path) -> Vec<PathBuf> {
     let p = root.join("photos");
@@ -320,7 +485,7 @@ fn a_udf_image_is_read() {
     // partition).
     for (name, maps) in [("u102.img", &["physical"][..]), ("u201.img", &["physical"]), ("u201s.img", &["physical"]), ("u250.img", &["physical", "virtual"])] {
         let img = udf_image(d, name);
-        assert_eq!(udf::Udf::open(&img).unwrap().map_kinds(), maps, "{name}");
+        assert_eq!(udf::Udf::open(File::open(&img).unwrap()).unwrap().map_kinds(), maps, "{name}");
         assert_eq!(kind(&img), Some(Kind::Iso), "{name}");
         assert_eq!(list(&img, None, &stop).map(|l| l.len()).map_err(|e| e.to_string()), Ok(0), "{name}");
     }
@@ -376,7 +541,7 @@ fn a_udf_image_is_read() {
     l[184..188].copy_from_slice(&(((plen - 4) * bs) as u32).to_le_bytes());
     checksum(l);
     fs::write(&img, &b).unwrap();
-    assert_eq!(udf::Udf::open(&img).unwrap().map_kinds(), ["physical", "metadata"]);
+    assert_eq!(udf::Udf::open(File::open(&img).unwrap()).unwrap().map_kinds(), ["physical", "metadata"]);
     assert_eq!(list(&img, None, &stop).map(|l| l.len()).map_err(|e| e.to_string()), Ok(0));
 }
 

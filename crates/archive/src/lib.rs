@@ -37,8 +37,9 @@ mod zipfmt;
 
 use std::{
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Seek},
     os::fd::AsRawFd,
+    os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -132,20 +133,19 @@ impl Kind {
 /// What a file is, by its first bytes (and inside a compression, the
 /// first bytes of what it holds), then its name; None for anything else.
 pub fn kind(path: &Path) -> Option<Kind> {
-    kind_at(path, path)
+    kind_at(&mut open_regular(path).ok()?, path)
 }
 
 /// Detect the format from a regular file that the caller already opened.
 /// Use `name` for compressed formats whose suffix distinguishes them.
 pub fn kind_of_file(file: &File, name: &Path) -> Option<Kind> {
-    kind_at(&regular_file_path(file).ok()?, name)
+    kind_at(&mut reopen_regular(file).ok()?, name)
 }
 
-fn kind_at(input: &Path, name: &Path) -> Option<Kind> {
-    let mut f = File::open(input).ok()?;
-    let mut m = [0u8; 8];
-    let n = read_up_to(&mut f, &mut m).ok()?;
-    let m = &m[..n];
+fn kind_at(mut file: &mut File, name: &Path) -> Option<Kind> {
+    let mut head = [0u8; 512];
+    let n = read_up_to(&mut file, &mut head[..8]).ok()?;
+    let m = &head[..n];
     let name = name.file_name()?.to_string_lossy().to_lowercase();
     if m.starts_with(b"PK\x03\x04") || m.starts_with(b"PK\x05\x06") {
         return Some(Kind::Zip);
@@ -158,19 +158,17 @@ fn kind_at(input: &Path, name: &Path) -> Option<Kind> {
     }
     if let Some(c) = Codec::of_magic(m) {
         // What's inside the compression: a tar, a cpio, or one file.
-        let mut head = [0u8; 512];
-        let inner = File::open(input).ok().and_then(|f| c.reader(f).ok()).and_then(|mut r| read_up_to(&mut r, &mut head).ok()).unwrap_or(0);
+        let inner = file.rewind().ok().and_then(|_| c.reader(&mut *file).ok()).and_then(|mut r| read_up_to(&mut r, &mut head).ok()).unwrap_or(0);
         return Some(inner_kind(&head[..inner], c, &name));
     }
-    let mut head = [0u8; 512];
-    let n = File::open(input).ok().and_then(|mut f| read_up_to(&mut f, &mut head).ok()).unwrap_or(0);
+    let n = n + read_up_to(&mut file, &mut head[n..]).unwrap_or(0);
     if is_tar(&head[..n]) {
         return Some(Kind::Tar(Codec::None));
     }
     if cpio::is_cpio(&head[..n]) {
         return Some(Kind::Cpio(Codec::None));
     }
-    if iso::is_iso(input) {
+    if iso::is_iso(file) {
         return Some(Kind::Iso);
     }
     None
@@ -394,19 +392,26 @@ pub fn safe_path(name: &str) -> Option<PathBuf> {
 
 /// What's in the archive at `path`.
 pub fn list(path: &Path, password: Option<&str>, cancel: &AtomicBool) -> Result<Vec<Entry>> {
-    let kind = kind(path).ok_or_else(|| Error::Unsupported("This isn't an archive Olo can read.".into()))?;
-    list_at(path, kind, password, cancel)
+    let (file, kind) = open_archive(path)?;
+    #[cfg(test)]
+    tests::after_probe(path);
+    list_at(file, path, kind, password, cancel)
 }
 
 /// List an already opened regular file. RAR listing is limited to a
 /// single volume because the reader would open later volumes by name.
 pub fn list_file(file: &File, name: &Path, kind: Kind, password: Option<&str>, cancel: &AtomicBool) -> Result<Vec<Entry>> {
-    let input = regular_file_path(file)?;
-    match kind {
-        Kind::Rar => rar::list_single_volume(&input, password),
-        Kind::Single(codec) => Ok(vec![single_entry(name, codec)]),
-        _ => list_at(&input, kind, password, cancel),
-    }
+    list_at(reopen_regular(file)?, name, kind, password, cancel)
+}
+
+fn open_regular(path: &Path) -> io::Result<File> {
+    // O_PATH resolves the name before a readable open can reach a device.
+    let pinned = File::options().read(true).custom_flags(libc::O_PATH).open(path)?;
+    reopen_regular(&pinned)
+}
+
+fn reopen_regular(file: &File) -> io::Result<File> {
+    File::options().read(true).custom_flags(libc::O_NONBLOCK).open(regular_file_path(file)?)
 }
 
 fn regular_file_path(file: &File) -> io::Result<PathBuf> {
@@ -416,15 +421,23 @@ fn regular_file_path(file: &File) -> io::Result<PathBuf> {
     Ok(PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd())))
 }
 
-fn list_at(path: &Path, kind: Kind, password: Option<&str>, cancel: &AtomicBool) -> Result<Vec<Entry>> {
+fn open_archive(path: &Path) -> Result<(File, Kind)> {
+    let unsupported = || Error::Unsupported("This isn't an archive Olo can read.".into());
+    let mut file = open_regular(path).map_err(|_| unsupported())?;
+    let kind = kind_at(&mut file, path).ok_or_else(unsupported)?;
+    file.rewind()?;
+    Ok((file, kind))
+}
+
+fn list_at(file: File, name: &Path, kind: Kind, password: Option<&str>, cancel: &AtomicBool) -> Result<Vec<Entry>> {
     match kind {
-        Kind::Zip => zipfmt::list(path),
-        Kind::SevenZip => sevenz::list(path, password),
-        Kind::Rar => rar::list(path, password),
-        Kind::Iso => iso::list(path),
-        Kind::Tar(c) => tarfmt::list(path, c, cancel),
-        Kind::Cpio(c) => cpio::list(path, c, cancel),
-        Kind::Single(c) => Ok(vec![single_entry(path, c)]),
+        Kind::Zip => zipfmt::list(file),
+        Kind::SevenZip => sevenz::list(file, password),
+        Kind::Rar => rar::list(&file, password),
+        Kind::Iso => iso::list(&file),
+        Kind::Tar(c) => tarfmt::list(file, c, cancel),
+        Kind::Cpio(c) => cpio::list(file, c, cancel),
+        Kind::Single(c) => Ok(vec![single_entry(name, c)]),
     }
 }
 
@@ -486,7 +499,9 @@ pub fn extract_some(path: &Path, names: &[String], strip: &str, into: &Path, pas
 }
 
 fn extract_with(path: &Path, into: &Path, password: Option<&str>, ctl: &Control, only: Option<(Vec<PathBuf>, PathBuf)>) -> Result<Vec<PathBuf>> {
-    let kind = kind(path).ok_or_else(|| Error::Unsupported("This isn't an archive Olo can read.".into()))?;
+    let (mut file, kind) = open_archive(path)?;
+    #[cfg(test)]
+    tests::after_probe(path);
     // Into a hidden folder of its own beside where it goes, so nothing
     // half made is ever seen, and nothing there is overwritten.
     let stage = sink::stage_dir(into)?;
@@ -497,19 +512,19 @@ fn extract_with(path: &Path, into: &Path, password: Option<&str>, ctl: &Control,
             sink = sink.only(names, strip);
         }
         match kind {
-            Kind::Zip => zipfmt::extract(path, &mut sink, password, ctl)?,
-            Kind::SevenZip => sevenz::extract(path, &mut sink, password, ctl)?,
-            Kind::Rar => rar::extract(path, &mut sink, password, ctl)?,
-            Kind::Iso => iso::extract(path, &mut sink, ctl)?,
-            Kind::Tar(c) => tarfmt::extract(path, c, &mut sink, ctl)?,
-            Kind::Cpio(c) => cpio::extract(path, c, &mut sink, ctl)?,
+            Kind::Zip => zipfmt::extract(file, &mut sink, password, ctl)?,
+            Kind::SevenZip => sevenz::extract(file, &mut sink, password, ctl)?,
+            Kind::Rar => rar::extract(&file, &mut sink, password, ctl)?,
+            Kind::Iso => iso::extract(&mut file, &mut sink, ctl)?,
+            Kind::Tar(c) => tarfmt::extract(file, c, &mut sink, ctl)?,
+            Kind::Cpio(c) => cpio::extract(file, c, &mut sink, ctl)?,
             Kind::Single(c) => {
                 let name = base_name(path, kind);
                 // (Counted in what's read of the compressed file: its size is known.)
-                ctl.total(std::fs::metadata(path)?.len());
+                ctl.total(file.metadata()?.len());
                 ctl.item(&name)?;
                 let rel = safe_path(&name).ok_or_else(|| Error::Bad("it has no name".into()))?;
-                let mut src = c.reader(ctl.counted(File::open(path)?))?;
+                let mut src = c.reader(ctl.counted(file))?;
                 sink.file(&rel, &mut src, None, None).map_err(|e| stopped_or(e, ctl))?;
             }
         }
@@ -591,14 +606,15 @@ pub fn compress(sources: &[PathBuf], format: Format, dest: &Path, password: Opti
     ctl.total(walked.iter().map(|w| w.size).sum());
     let parent = dest.parent().unwrap_or(Path::new("."));
     let partial = parent.join(format!(".{}.olo-partial", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+    let file = File::create_new(&partial)?;
     let made = match format {
-        Format::Zip => zipfmt::compress(&walked, &partial, password, ctl),
-        Format::SevenZip => sevenz::compress(&walked, &partial, password, ctl),
-        Format::Tar => tarfmt::compress(&walked, &partial, Codec::None, ctl),
-        Format::TarGz => tarfmt::compress(&walked, &partial, Codec::Gzip, ctl),
-        Format::TarBz2 => tarfmt::compress(&walked, &partial, Codec::Bzip2, ctl),
-        Format::TarXz => tarfmt::compress(&walked, &partial, Codec::Xz, ctl),
-        Format::TarZst => tarfmt::compress(&walked, &partial, Codec::Zstd, ctl),
+        Format::Zip => zipfmt::compress(&walked, file, password, ctl),
+        Format::SevenZip => sevenz::compress(&walked, file, password, ctl),
+        Format::Tar => tarfmt::compress(&walked, file, Codec::None, ctl),
+        Format::TarGz => tarfmt::compress(&walked, file, Codec::Gzip, ctl),
+        Format::TarBz2 => tarfmt::compress(&walked, file, Codec::Bzip2, ctl),
+        Format::TarXz => tarfmt::compress(&walked, file, Codec::Xz, ctl),
+        Format::TarZst => tarfmt::compress(&walked, file, Codec::Zstd, ctl),
     };
     ctl.done();
     match made {

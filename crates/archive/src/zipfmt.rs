@@ -5,7 +5,7 @@
 use std::{
     fs::File,
     io::{self, Read},
-    path::Path,
+    os::unix::fs::MetadataExt,
 };
 
 use zip::{AesMode, CompressionMethod, DateTime, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
@@ -57,8 +57,8 @@ fn zip_error(e: ZipError) -> Error {
     }
 }
 
-pub fn list(path: &Path) -> Result<Vec<Entry>> {
-    let mut z = ZipArchive::new(File::open(path)?).map_err(zip_error)?;
+pub fn list(file: File) -> Result<Vec<Entry>> {
+    let mut z = ZipArchive::new(file).map_err(zip_error)?;
     let mut out = Vec::with_capacity(z.len());
     for i in 0..z.len() {
         let f = z.by_index_raw(i).map_err(zip_error)?;
@@ -75,8 +75,8 @@ pub fn list(path: &Path) -> Result<Vec<Entry>> {
     Ok(out)
 }
 
-pub fn extract(path: &Path, sink: &mut Sink, password: Option<&str>, ctl: &Control) -> Result<()> {
-    let mut z = ZipArchive::new(File::open(path)?).map_err(zip_error)?;
+pub fn extract(file: File, sink: &mut Sink, password: Option<&str>, ctl: &Control) -> Result<()> {
+    let mut z = ZipArchive::new(file).map_err(zip_error)?;
     let total: u64 = (0..z.len()).filter_map(|i| z.by_index_raw(i).ok().map(|f| f.size())).sum();
     ctl.total(total);
     for i in 0..z.len() {
@@ -113,13 +113,15 @@ fn zip_io(e: &io::Error) -> Option<Error> {
     (s.contains("password") || s.contains("invalid checksum") || s.contains("hmac")).then_some(Error::Password(true))
 }
 
-pub fn compress(walked: &[Walked], partial: &Path, password: Option<&str>, ctl: &Control) -> Result<()> {
-    let file = File::create_new(partial)?;
+pub fn compress(walked: &[Walked], file: File, password: Option<&str>, ctl: &Control) -> Result<()> {
     let mut z = ZipWriter::new(io::BufWriter::new(file));
     for w in walked {
         ctl.item(&w.name)?;
-        let mut o =
-            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).unix_permissions(w.mode).last_modified_time(datetime_of(w.mtime)).large_file(w.size >= u32::MAX as u64);
+        let mut o = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .unix_permissions(w.metadata.mode())
+            .last_modified_time(datetime_of(w.metadata.mtime()))
+            .large_file(w.size >= u32::MAX as u64);
         if let Some(pw) = password {
             o = o.with_aes_encryption(AesMode::Aes256, pw);
         }
@@ -128,7 +130,7 @@ pub fn compress(walked: &[Walked], partial: &Path, password: Option<&str>, ctl: 
             WalkKind::Symlink(target) => z.add_symlink(&w.name, target, o).map_err(zip_error)?,
             WalkKind::File => {
                 z.start_file(&w.name, o).map_err(zip_error)?;
-                let mut r = ctl.counted(crate::sink::open(&w.path)?);
+                let mut r = ctl.counted(w.open()?);
                 io::copy(&mut r, &mut z).map_err(|e| stopped_or(e, ctl))?;
             }
         }

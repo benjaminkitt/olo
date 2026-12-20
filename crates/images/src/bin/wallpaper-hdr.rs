@@ -10,7 +10,13 @@
 //! picture with what shines tinted (red at the most), to look at.
 //! (Not an `olo-` program: the session doesn't install it.)
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::BufReader,
+    path::{Path, PathBuf},
+};
+
+#[path = "../regular_file.rs"]
+mod regular_file;
 
 fn pictures(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -55,7 +61,12 @@ fn main() {
             continue;
         }
         let start = std::time::Instant::now();
-        let img = match image::open(&picture) {
+        let read = || -> image::ImageResult<_> {
+            let file = regular_file::open(&picture)?;
+            let format = image::ImageFormat::from_path(&picture)?;
+            image::ImageReader::with_format(BufReader::new(file), format).decode()
+        };
+        let img = match read() {
             Ok(i) => i.into_rgba8(),
             Err(e) => {
                 eprintln!("{}: {e}", picture.display());

@@ -4,7 +4,6 @@
 use std::{
     fs::File,
     io::{self, Write},
-    path::Path,
 };
 
 use tar::{Archive, Builder, EntryType, Header, HeaderMode};
@@ -19,8 +18,8 @@ fn bad(e: io::Error) -> Error {
     if e.kind() == io::ErrorKind::Other || e.kind() == io::ErrorKind::InvalidData || e.kind() == io::ErrorKind::UnexpectedEof { Error::Bad(e.to_string()) } else { Error::Io(e) }
 }
 
-pub fn list(path: &Path, codec: Codec, cancel: &std::sync::atomic::AtomicBool) -> Result<Vec<Entry>> {
-    let mut a = Archive::new(codec.reader(File::open(path)?)?);
+pub fn list(file: File, codec: Codec, cancel: &std::sync::atomic::AtomicBool) -> Result<Vec<Entry>> {
+    let mut a = Archive::new(codec.reader(file)?);
     let mut out = Vec::new();
     for e in a.entries().map_err(bad)? {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
@@ -42,10 +41,10 @@ pub fn list(path: &Path, codec: Codec, cancel: &std::sync::atomic::AtomicBool) -
     Ok(out)
 }
 
-pub fn extract(path: &Path, codec: Codec, sink: &mut Sink, ctl: &Control) -> Result<()> {
+pub fn extract(file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> Result<()> {
     // (How far is how much of the file has been read: its size is known.)
-    ctl.total(std::fs::metadata(path)?.len());
-    let mut a = Archive::new(codec.reader(ctl.counted(File::open(path)?))?);
+    ctl.total(file.metadata()?.len());
+    let mut a = Archive::new(codec.reader(ctl.counted(file))?);
     for e in a.entries().map_err(|e| stopped_or(e, ctl))? {
         let mut e = e.map_err(|e| stopped_or(e, ctl))?;
         let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
@@ -124,15 +123,14 @@ impl Out {
     }
 }
 
-pub fn compress(walked: &[Walked], partial: &Path, codec: Codec, ctl: &Control) -> Result<()> {
-    let mut b = Builder::new(Out::new(File::create_new(partial)?, codec)?);
+pub fn compress(walked: &[Walked], file: File, codec: Codec, ctl: &Control) -> Result<()> {
+    let mut b = Builder::new(Out::new(file, codec)?);
     b.follow_symlinks(false);
     b.mode(HeaderMode::Complete);
     for w in walked {
         ctl.item(&w.name)?;
-        let meta = w.path.symlink_metadata()?;
         let mut h = Header::new_gnu();
-        h.set_metadata_in_mode(&meta, HeaderMode::Complete);
+        h.set_metadata_in_mode(&w.metadata, HeaderMode::Complete);
         match &w.kind {
             WalkKind::Dir => {
                 h.set_size(0);
@@ -143,7 +141,7 @@ pub fn compress(walked: &[Walked], partial: &Path, codec: Codec, ctl: &Control) 
                 b.append_link(&mut h, &w.name, target).map_err(|e| stopped_or(e, ctl))?;
             }
             WalkKind::File => {
-                let r = ctl.counted(crate::sink::open(&w.path)?);
+                let r = ctl.counted(w.open()?);
                 b.append_data(&mut h, &w.name, r).map_err(|e| stopped_or(e, ctl))?;
             }
         }

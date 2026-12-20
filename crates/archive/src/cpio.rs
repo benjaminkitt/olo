@@ -5,7 +5,6 @@
 use std::{
     fs::File,
     io::{self, Read},
-    path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -81,8 +80,8 @@ fn kind_of(mode: u32) -> Option<EntryKind> {
     }
 }
 
-pub fn list(path: &Path, codec: Codec, cancel: &AtomicBool) -> Result<Vec<Entry>> {
-    let mut r = codec.reader(File::open(path)?)?;
+pub fn list(file: File, codec: Codec, cancel: &AtomicBool) -> Result<Vec<Entry>> {
+    let mut r = codec.reader(file)?;
     let mut out = Vec::new();
     while let Some(h) = next(&mut r).map_err(|e| Error::Bad(e.to_string()))? {
         if cancel.load(Ordering::Relaxed) {
@@ -107,9 +106,9 @@ pub fn list(path: &Path, codec: Codec, cancel: &AtomicBool) -> Result<Vec<Entry>
     Ok(out)
 }
 
-pub fn extract(path: &Path, codec: Codec, sink: &mut Sink, ctl: &Control) -> Result<()> {
-    ctl.total(std::fs::metadata(path)?.len());
-    let mut r = codec.reader(ctl.counted(File::open(path)?))?;
+pub fn extract(file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> Result<()> {
+    ctl.total(file.metadata()?.len());
+    let mut r = codec.reader(ctl.counted(file))?;
     while let Some(h) = next(&mut r).map_err(|e| stopped_or(e, ctl))? {
         let name = h.name.trim_start_matches("./").to_owned();
         let rel = safe_path(&name).and_then(|r| sink.map(r));

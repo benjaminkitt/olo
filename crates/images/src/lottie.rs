@@ -50,7 +50,9 @@ impl Lottie {
     }
 
     pub fn open(path: &std::path::Path) -> Result<Lottie, String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let mut file = crate::regular_file::open(path).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         Lottie::read(&bytes)
     }
 
