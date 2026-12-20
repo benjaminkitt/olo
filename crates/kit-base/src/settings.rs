@@ -1,7 +1,11 @@
 //! app_server's settings (what Preferences changes) for apps that follow
 //! some of them. Outside Olo (no `$OLO_SOCKET`) there are none.
 
-use std::time::{Duration, Instant};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Mutex, mpsc},
+    time::{Duration, Instant},
+};
 
 use olo_protocol::{Client, ClientError, Event, EventKind, PowerStatus, Reply, Request, Settings};
 
@@ -114,9 +118,6 @@ fn subscribed_snapshot<T>(kind: EventKind, read: impl FnOnce(&mut Client) -> Opt
     Some((client, snapshot))
 }
 
-/// Change the settings: `edit` is given the current ones and app_server
-/// gets the result (and tells every app that follows them). On a thread,
-/// so it never holds up the UI; false outside Olo.
 /// Whether `app_id`'s windows are grouped (share one frame, a tab each:
 /// the default) in `settings`.
 pub fn groups_windows(settings: &Settings, app_id: &str) -> bool {
@@ -135,21 +136,41 @@ pub fn set_groups_windows(app_id: &str, on: bool) -> bool {
     })
 }
 
+type Edit = Box<dyn FnOnce(&mut Settings) + Send>;
+
+/// Queue a settings edit on this process's worker. Each edit reads fresh
+/// settings after the previous write has replied or failed. Outside Olo,
+/// the edit cannot be queued and this returns false.
 pub fn update(edit: impl FnOnce(&mut Settings) + Send + 'static) -> bool {
     if olo_protocol::socket_path().is_none() {
         return false;
     }
-    std::thread::Builder::new()
-        .name("settings-update".into())
-        .spawn(move || {
-            if let Some(mut s) = current() {
-                edit(&mut s);
-                if let Ok(mut c) = Client::connect() {
-                    let _ = c.request(&Request::SetSettings { settings: s });
-                }
-            }
-        })
-        .is_ok()
+    static WORKER: Mutex<Option<mpsc::Sender<Edit>>> = Mutex::new(None);
+    let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+    let mut edit: Edit = Box::new(edit);
+    if let Some(queue) = worker.as_ref() {
+        match queue.send(edit) {
+            Ok(()) => return true,
+            Err(mpsc::SendError(pending)) => edit = pending,
+        }
+    }
+
+    let (queue, pending) = mpsc::channel();
+    if std::thread::Builder::new().name("settings-update".into()).spawn(move || pending.into_iter().for_each(write_edit)).is_err() {
+        return false;
+    }
+    let queued = queue.send(edit).is_ok();
+    *worker = Some(queue);
+    queued
+}
+
+fn write_edit(edit: Edit) {
+    let Some(mut client) = connect_for_snapshot() else { return };
+    let Some(mut settings) = read_settings(&mut client) else { return };
+    // A panicking edit used to end only its own thread. Leave queued edits intact.
+    if catch_unwind(AssertUnwindSafe(|| edit(&mut settings))).is_ok() {
+        let _ = client.request(&Request::SetSettings { settings });
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +235,100 @@ mod tests {
         body(&sock);
     }
 
+    fn accept_settings_client(listener: &UnixListener) -> UnixStream {
+        let (client, _) = listener.accept().unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(7))).unwrap();
+        client
+    }
+
+    fn snapshot_for_edit(client: &mut UnixStream, settings: Settings) {
+        assert!(matches!(read_request(client), Some(Request::GetSettings)));
+        send_reply(client, &Reply::Settings { settings }).unwrap();
+    }
+
+    // Also accept the old two-connection flow so the controls can reach its write.
+    fn landed_edit(client: UnixStream, listener: &UnixListener) -> (UnixStream, Settings) {
+        if let Some(Request::SetSettings { settings }) = read_request(&client) {
+            return (client, settings);
+        }
+        let client = accept_settings_client(listener);
+        let Some(Request::SetSettings { settings }) = read_request(&client) else { panic!("expected a settings write") };
+        (client, settings)
+    }
+
+    #[test]
+    fn settings_edits_wait_for_the_previous_write_before_taking_a_snapshot() {
+        run_in_child("OLO_TEST_SETTINGS_EDIT_ORDER", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let initial = Settings { tip_delay_ms: 300, ..Settings::default() };
+            assert!(update(|s| s.tip_delay_ms = 321));
+            let mut first = accept_settings_client(&listener);
+            snapshot_for_edit(&mut first, initial.clone());
+            let (mut first, changed) = landed_edit(first, &listener);
+            assert_eq!(changed.tip_delay_ms, 321);
+            assert!(update(|s| s.clock.twenty_four_hour = true));
+
+            let mut pending = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: The listener stays open and `pending` is initialized.
+            let ready = unsafe { libc::poll(&mut pending, 1, 1000) };
+            assert!(ready >= 0);
+            let overlapping = if ready == 0 {
+                None
+            } else {
+                let mut client = accept_settings_client(&listener);
+                snapshot_for_edit(&mut client, initial);
+                Some(client)
+            };
+            send_reply(&mut first, &Reply::Ok).unwrap();
+            let second = overlapping.unwrap_or_else(|| {
+                let mut client = accept_settings_client(&listener);
+                snapshot_for_edit(&mut client, changed);
+                client
+            });
+            let (mut second, final_settings) = landed_edit(second, &listener);
+            send_reply(&mut second, &Reply::Ok).unwrap();
+            assert_eq!(final_settings.tip_delay_ms, 321, "the second edit replaced the first with an older snapshot");
+            assert!(final_settings.clock.twenty_four_hour);
+        });
+    }
+
+    #[test]
+    fn a_settings_edit_can_write_when_the_accept_queue_fills_after_its_read() {
+        run_in_child("OLO_TEST_SETTINGS_EDIT_FULL_QUEUE", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            // SAFETY: The listener owns a live socket. Linux queues one connection with this backlog.
+            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+            assert!(update(|s| s.tip_delay_ms = 321));
+            let mut client = accept_settings_client(&listener);
+            assert!(matches!(read_request(&client), Some(Request::GetSettings)));
+            let _queued = UnixStream::connect(sock).unwrap();
+            send_reply(&mut client, &Reply::Settings { settings: Settings::default() }).unwrap();
+            assert!(matches!(read_request(&client), Some(Request::SetSettings { settings }) if settings.tip_delay_ms == 321), "the edit left the accepted socket before writing");
+            send_reply(&mut client, &Reply::Ok).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_silent_settings_write_releases_the_next_edit() {
+        run_in_child("OLO_TEST_SETTINGS_EDIT_TIMEOUT", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            assert!(update(|s| s.tip_delay_ms = 321));
+            let mut first = accept_settings_client(&listener);
+            snapshot_for_edit(&mut first, Settings::default());
+            let (mut first, changed) = landed_edit(first, &listener);
+            assert_eq!(changed.tip_delay_ms, 321);
+            assert!(update(|s| s.clock.twenty_four_hour = true));
+            assert_eq!(first.read(&mut [0]).expect("the settings writer waited forever for its reply"), 0);
+
+            let mut second = accept_settings_client(&listener);
+            snapshot_for_edit(&mut second, Settings { tip_delay_ms: 432, ..Settings::default() });
+            let (mut second, recovered) = landed_edit(second, &listener);
+            send_reply(&mut second, &Reply::Ok).unwrap();
+            assert_eq!(recovered.tip_delay_ms, 432);
+            assert!(recovered.clock.twenty_four_hour);
+        });
+    }
+
     #[test]
     fn settings_and_power_reads_report_a_full_socket_queue() {
         run_in_child("OLO_TEST_SETTINGS_QUEUE", std::thread::current().name().unwrap(), |sock| {
@@ -234,8 +349,14 @@ mod tests {
                 let _ = tx.send(("watch_status", s.is_none()));
             });
 
-            let mut seen = (0..3).map(|_| rx.recv_timeout(Duration::from_secs(7)).expect("a settings read blocked on a full accept queue")).collect::<Vec<_>>();
-            seen.sort_unstable();
+            let deadline = Instant::now() + Duration::from_secs(7);
+            let mut first = std::collections::BTreeMap::new();
+            while first.len() < 3 {
+                let remaining = deadline.checked_duration_since(Instant::now()).expect("a settings read blocked on a full accept queue");
+                let (name, absent) = rx.recv_timeout(remaining).expect("a settings read blocked on a full accept queue");
+                first.entry(name).or_insert(absent);
+            }
+            let seen = first.into_iter().collect::<Vec<_>>();
             assert_eq!(seen, [("current", true), ("power_now", true), ("watch_status", true)]);
         });
     }

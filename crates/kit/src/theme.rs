@@ -14,6 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use olo_kit_base::words::{self, PreparedLanguage, StartupLanguage};
 use olo_protocol::{Appearance, Client, ClientError, Event, EventKind, OutputInfo, Reply, Request, Settings, UsableArea};
 use olo_sync::RwLock;
 use olo_theme::{Palette, ThemeMode};
@@ -94,19 +95,28 @@ fn apply_usable(areas: Vec<UsableArea>) {
 /// The palette windows draw in. From any thread: a looper reads it as it
 /// draws, and is told to draw again when it changes.
 pub fn palette() -> Arc<Palette> {
-    if let Some(palette) = PALETTE.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        return palette.clone();
+    if let Some(palette) = kept_palette() {
+        return palette;
     }
     // (Asked before the program has started following the look: the
     // look it starts with.)
+    let startup = StartupLanguage::capture();
     let settings = olo_kit_base::settings::current();
-    let _initial = INITIAL_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
-    // Init can publish while the one-shot query is in flight.
-    if let Some(palette) = PALETTE.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        return palette.clone();
+    if let Some(palette) = kept_palette() {
+        return palette;
     }
-    let palette = Arc::new(initial(settings).palette());
+    let language = startup_words(startup, settings.as_ref());
+    let _initial = INITIAL_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+    // Init can publish while the catalog is being prepared.
+    if let Some(palette) = kept_palette() {
+        return palette;
+    }
+    let palette = Arc::new(initial(settings, language).palette());
     PALETTE.write().unwrap_or_else(|e| e.into_inner()).get_or_insert(palette).clone()
+}
+
+fn kept_palette() -> Option<Arc<Palette>> {
+    PALETTE.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 pub(crate) fn set_palette(palette: Arc<Palette>) -> bool {
@@ -126,11 +136,15 @@ pub(crate) fn choose_language() {
         s.language
     });
     if setting.is_some() || std::env::var_os("OLO_LANGUAGE").is_some_and(|v| !v.is_empty()) {
-        olo_kit_base::words::start(setting.as_deref().unwrap_or(""));
+        words::start(setting.as_deref().unwrap_or(""));
     }
 }
 
-fn initial(settings: Option<Settings>) -> Appearance {
+fn startup_words(startup: StartupLanguage, settings: Option<&Settings>) -> PreparedLanguage {
+    startup.prepare(settings.map_or("", |s| s.language.as_str()))
+}
+
+fn initial(settings: Option<Settings>, language: PreparedLanguage) -> Appearance {
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     if let Some(s) = &settings {
         olo_kit_base::keys::set(&s.keyboard.profile);
@@ -140,7 +154,7 @@ fn initial(settings: Option<Settings>) -> Appearance {
         crate::widgets::strip::set_dot_fade(s.unread_dot_fade());
     }
     // (The words' language with the look: before any window is made.)
-    olo_kit_base::words::start(settings.as_ref().map_or("", |s| s.language.as_str()));
+    language.apply();
     // (Outside Olo, for tests and screenshots: `$OLO_LOOK` names the theme.)
     let mut a = settings.map(|s| s.appearance).unwrap_or_else(|| Appearance { look: env("OLO_LOOK").unwrap_or_else(|| olo_theme::looks::DEFAULT.into()), ..Appearance::default() });
     if let Some(mode) = env("OLO_THEME") {
@@ -200,11 +214,13 @@ fn feed() -> Option<(Client, Snapshot)> {
 
 /// Sets the look up and follows app_server's.
 pub(crate) fn init() {
+    let startup = StartupLanguage::capture();
     let follows = olo_protocol::socket_path().is_some();
     let (mut first, snapshot) = if follows { feed() } else { None }.map(|(client, snapshot)| (Some(client), snapshot)).unwrap_or_default();
+    let language = startup_words(startup, snapshot.settings.as_ref());
     {
         let _initial = INITIAL_SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
-        let appearance = initial(snapshot.settings);
+        let appearance = initial(snapshot.settings, language);
         olo_xdg::themes::set(appearance.icons());
         set_palette(Arc::new(appearance.palette()));
     }
@@ -344,6 +360,7 @@ mod tests {
                     .env("HOME", dir.path())
                     .env("TMPDIR", dir.path())
                     .env("XDG_RUNTIME_DIR", dir.path())
+                    .env("OLO_DATA", dir.path())
                     .env("OLO_SOCKET", "theme.sock")
                     .output()
                     .unwrap();
@@ -427,6 +444,43 @@ mod tests {
                 Reply::Event { event: Event::UsableAreasChanged { areas: area(width + 1) } },
             ],
         );
+    }
+
+    #[test]
+    fn theme_startup_skips_a_named_pipe_in_the_catalog_search_path() {
+        in_private_session(&["French catalog"], |_, socket| {
+            // The launcher gives this child a private HOME and working directory.
+            std::fs::create_dir_all(".local/share/olo/words").unwrap();
+            std::fs::write(".local/share/olo/words/fr.txt", "Save\nEnregistrer\n").unwrap();
+            std::fs::create_dir("words").unwrap();
+            let pipe = c"words/fr.txt";
+            // SAFETY: This is a NUL-terminated name in the child's private directory.
+            assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+            let listener = UnixListener::bind(socket).unwrap();
+            let server = std::thread::spawn(move || theme_cycle(&listener, 1280, "fr", ThemeMode::Dark));
+            init();
+            server.join().unwrap();
+            assert_eq!(palette().mode, ThemeMode::Dark);
+            assert_eq!(olo_kit_base::words::current().code, "fr");
+            assert_eq!(olo_kit_base::words::tr("Save"), "Enregistrer");
+        });
+    }
+
+    #[test]
+    fn a_cold_palette_keeps_the_language_chosen_while_waiting_for_settings() {
+        in_private_session(&["explicit choice during startup"], |_, socket| {
+            std::fs::create_dir("words").unwrap();
+            std::fs::write("words/de.txt", "Save\nSichern\n").unwrap();
+            std::fs::write("words/fr.txt", "Save\nEnregistrer\n").unwrap();
+            let listener = UnixListener::bind(socket).unwrap();
+            let cold = std::thread::spawn(palette);
+            let mut client = connect(&listener);
+            assert!(matches!(heard(&mut client), Request::GetSettings));
+            assert!(words::set("de"));
+            answer(&mut client, [Reply::Settings { settings: tell_settings("fr", ThemeMode::Dark) }]);
+            assert_eq!(cold.join().unwrap().mode, ThemeMode::Dark);
+            assert_eq!(words::tr("Save"), "Sichern");
+        });
     }
 
     #[test]
