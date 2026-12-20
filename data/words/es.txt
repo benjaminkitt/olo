@@ -24138,6 +24138,9 @@ Se quedaron en la papelera: {} y {} más.
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {} respondió con otra clave distinta de la que este ordenador conoce para él (ahora {}; la conocida está en la línea {} de {}). Puede que alguien esté entre tú y el host, o que el host se haya reinstalado. No se le envió nada. Si se reinstaló, olvida la clave antigua con: ssh-keygen -R {}
 
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} respondió con una clave revocada en este equipo ({}, revocada en la línea {} de {}). No se envió nada al equipo remoto. Mientras exista esa línea, se rechazará la clave.
+
 {} answered {} (not a speed test server?)
 {} respondió {} (¿no es un servidor de pruebas de velocidad?)
 

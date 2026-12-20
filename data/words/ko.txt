@@ -23899,6 +23899,9 @@ other: {n}개 작업 중
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {}이(가) 이 컴퓨터가 알고 있는 키와 다른 키로 응답했습니다(현재 {}; 알려진 키는 {}번째 줄, {}). 누군가 나와 호스트 사이에 있거나, 호스트가 다시 설치되었을 수 있습니다. 아무것도 보내지 않았습니다. 다시 설치되었다면 다음 명령으로 이전 키를 지우세요: ssh-keygen -R {}
 
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{}이(가) 이 컴퓨터에서 폐기된 키로 응답했습니다({}, 폐기 기록은 {}번째 줄, 파일은 {}). 호스트에 아무것도 보내지 않았습니다. 이 줄이 남아 있는 동안에는 키가 거부됩니다.
+
 {} answered {} (not a speed test server?)
 {} 응답: {} (속도 측정 서버인지 확인하세요)
 

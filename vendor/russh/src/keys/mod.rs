@@ -117,6 +117,9 @@ pub enum Error {
     /// The server key has changed
     #[error("The server key changed at line {}", line)]
     KeyChanged { line: usize },
+    /// The server key or its certificate signer is revoked.
+    #[error("The server key is revoked at line {line}")]
+    KeyRevoked { line: usize },
     /// The key uses an unsupported algorithm
     #[error("Unknown key algorithm: {0}")]
     UnknownAlgorithm(::pkcs8::ObjectIdentifier),

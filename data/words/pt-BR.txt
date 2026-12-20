@@ -24138,6 +24138,9 @@ Ficaram na lixeira: {} e mais {}.
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {} respondeu com uma chave diferente da que este computador conhece para ele (agora {}; a conhecida está na linha {} de {}). Alguém pode estar entre você e o host, ou o host foi reinstalado. Nada foi enviado a ele. Se foi reinstalado, esqueça a chave antiga com: ssh-keygen -R {}
 
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} respondeu com uma chave revogada neste computador ({}, revogada na linha {} de {}). Nada foi enviado ao host. A chave será recusada enquanto essa linha existir.
+
 {} answered {} (not a speed test server?)
 {} respondeu {} (não é um servidor de teste de velocidade?)
 

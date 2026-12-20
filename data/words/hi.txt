@@ -24136,6 +24136,9 @@ other: {n} कार्यरत
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {0} ने उस कुंजी से अलग कुंजी से जवाब दिया जो यह कंप्यूटर उसके लिए जानता है (अब {1}; जानी हुई कुंजी {3} की पंक्ति {2} पर है)। हो सकता है कोई आपके और होस्ट के बीच हो, या होस्ट फिर से इंस्टॉल हुआ हो। उसे कुछ नहीं भेजा गया। अगर वह फिर से इंस्टॉल हुआ है, तो पुरानी कुंजी इससे भूलें: ssh-keygen -R {4}
 
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} ने ऐसी कुंजी से जवाब दिया जो इस कंप्यूटर पर निरस्त है ({}, निरस्तीकरण पंक्ति {} में है, फ़ाइल {})। होस्ट को कुछ नहीं भेजा गया। जब तक यह पंक्ति मौजूद है, कुंजी स्वीकार नहीं की जाएगी।
+
 {} answered {} (not a speed test server?)
 {} का जवाब {} था (शायद यह गति परीक्षण सर्वर नहीं है?)
 

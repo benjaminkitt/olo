@@ -23899,6 +23899,9 @@ other: {n} 个工作中
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {0} 用一把与此电脑所知不同的密钥作了回答（现在是 {1}；已知的那把在 {3} 的第 {2} 行）。可能有人在你和主机之间，或者主机已重新安装。没有向它发送任何内容。如果它已重新安装，请用以下命令忘掉旧密钥：ssh-keygen -R {4}
 
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} 使用在此计算机上已撤销的密钥响应（{}，撤销记录在第 {} 行，文件为 {}）。未向该主机发送任何内容。只要该行仍在，就会拒绝此密钥。
+
 {} answered {} (not a speed test server?)
 {} 响应：{}（可能不是测速服务器）
 

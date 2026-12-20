@@ -23899,6 +23899,9 @@ other: {n} 作業中
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {} は、このコンピュータが知っている鍵とは別の鍵で応答しました（現在 {}、既知の鍵は {} 行目、{} 内）。あなたとホストの間に誰かがいるか、ホストが再インストールされた可能性があります。何も送っていません。再インストールされた場合は、次のコマンドで古い鍵を消してください: ssh-keygen -R {}
 
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} が、このコンピューターで失効している鍵で応答しました（{}、失効の記録は {} 行目、ファイルは {}）。ホストには何も送信していません。この行が残っている間は鍵が拒否されます。
+
 {} answered {} (not a speed test server?)
 {}の応答：{}（速度測定サーバーか確認してください）
 

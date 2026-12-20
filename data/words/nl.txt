@@ -24138,6 +24138,9 @@ In de prullenbak gebleven: {} en {} meer.
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {} antwoordde met een andere sleutel dan deze computer van hem kent (nu {}; de bekende staat op regel {} van {}). Misschien zit iemand tussen jou en de host, of is de host opnieuw geïnstalleerd. Er is niets naar hem gestuurd. Als hij opnieuw is geïnstalleerd, vergeet dan de oude sleutel met: ssh-keygen -R {}
 
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} antwoordde met een sleutel die op deze computer is ingetrokken ({}, ingetrokken op regel {} van {}). Er is niets naar de host gestuurd. Zolang die regel er staat, wordt de sleutel geweigerd.
+
 {} answered {} (not a speed test server?)
 {} antwoordde {} (geen snelheidstestserver?)
 

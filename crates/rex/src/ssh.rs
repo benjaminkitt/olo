@@ -32,7 +32,7 @@ use russh::{
     keys::{
         PublicKeyOrCertificate,
         agent::{AgentIdentity, client::AgentClient},
-        known_hosts::{check_known_hosts, learn_known_hosts},
+        known_hosts::{check_known_hosts_identity_path, known_hosts_path, learn_known_hosts_path},
         load_secret_key,
     },
 };
@@ -378,6 +378,7 @@ struct SshClientHandler {
     port: u16,
     user: String,
     askpass: Option<Prompts>,
+    known_hosts: Option<std::path::PathBuf>,
     /// How long the host's TCP connection took to open: a round trip
     /// of its link, near enough ([`next_window`]). Not known through a
     /// `ProxyCommand`.
@@ -499,10 +500,9 @@ impl client::Handler for SshClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(&mut self, server_public_key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
-        let pubkey = match server_public_key {
-            PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
-            PublicKeyOrCertificate::Certificate(cert) => russh::keys::PublicKey::from(cert.public_key().clone()),
-        };
+        let known_hosts = self.known_hosts.as_deref().ok_or(russh::keys::Error::NoHomeDir)?;
+        let host_is_known = check_known_hosts_identity_path(&self.host, self.port, server_public_key, known_hosts)?;
+        let pubkey = server_public_key.public_key();
 
         let openssh_key = pubkey.to_openssh().ok().map(|key| key.split_whitespace().take(2).collect::<Vec<_>>().join(" "));
         let verified = |openssh_key: Option<&str>| {
@@ -518,8 +518,8 @@ impl client::Handler for SshClientHandler {
             tracing::warn!("rejecting secondary SSH connection to {}:{}: host key does not match primary connection", self.host, self.port);
             return Ok(false);
         }
-        match check_known_hosts(&self.host, self.port, &pubkey) {
-            Ok(true) => {
+        match host_is_known {
+            true => {
                 verified(openssh_key.as_deref());
                 if let Some(alg) = weak_public_key_label(&pubkey) {
                     emit_weak_crypto(WeakCryptoNotice {
@@ -530,14 +530,14 @@ impl client::Handler for SshClientHandler {
                 }
                 Ok(true)
             }
-            Ok(false) => {
+            false => {
                 let fp = pubkey.fingerprint(russh::keys::HashAlg::Sha256).to_string();
                 let kt = pubkey.algorithm().to_string();
                 if let Some(ask) = &self.askpass {
                     let (host, port) = (self.host.clone(), self.port);
                     let ok = ask.ask(move |ui| ui.confirm_host_key(&host, port, &fp, &kt, false)).await.map_err(io::Error::other)?;
                     if ok {
-                        learn_known_hosts(&self.host, self.port, &pubkey)?;
+                        learn_known_hosts_path(&self.host, self.port, &pubkey, known_hosts)?;
                         verified(openssh_key.as_deref());
                         if let Some(alg) = weak_public_key_label(&pubkey) {
                             emit_weak_crypto(WeakCryptoNotice {
@@ -553,7 +553,6 @@ impl client::Handler for SshClientHandler {
                     Ok(false)
                 }
             }
-            Err(error) => Err(error.into()),
         }
     }
 
@@ -3998,11 +3997,13 @@ async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn Ss
     // Keep Verified identity private to this attempt until user authentication
     // actually succeeds so failed auth attempts never poison the pool's cell.
     let attempt_verified: KeyCell = Arc::new(std::sync::Mutex::new(None));
+    let known_hosts = known_hosts_path().ok();
     let mut handler = SshClientHandler {
         host: resolved.hostname.clone(),
         port: resolved.port,
         user: resolved.user.clone(),
         askpass: askpass.clone(),
+        known_hosts: known_hosts.clone(),
         round_trip: None,
         came: (std::time::Instant::now(), 0),
         fixed: window_knob.is_some(),
@@ -4013,9 +4014,13 @@ async fn connect_and_authenticate(target: &SshTarget, askpass: Option<Arc<dyn Ss
     // (A key nobody could be asked about is its own error: what to do
     // about it is another thing than for a host that can't be reached.)
     let unasked = askpass.is_none();
+    let host = || format!("{}:{}", resolved.hostname, resolved.port);
+    let path = || known_hosts.clone().unwrap_or_else(|| "~/.ssh/known_hosts".into());
     let failed_at = |how: &str, e: russh::Error| match e {
-        russh::Error::UnknownKey if unasked => RexError::SshHostUnknown(format!("{}:{}", resolved.hostname, resolved.port)),
-        russh::Error::Keys(russh::keys::Error::KeyChanged { .. }) => RexError::SshHostUnknown(format!("host key changed for {}:{}", resolved.hostname, resolved.port)),
+        russh::Error::UnknownKey if unasked => RexError::SshHostUnknown(host()),
+        russh::Error::Keys(russh::keys::Error::KeyChanged { line }) => RexError::SshHostChanged { host: host(), line, path: path() },
+        russh::Error::Keys(russh::keys::Error::KeyRevoked { line }) => RexError::SshHostRevoked { host: host(), line, path: path() },
+        russh::Error::Keys(russh::keys::Error::IO(e)) => RexError::Ssh(format!("the key of {}:{} couldn’t be checked ({e})", resolved.hostname, resolved.port)),
         e => RexError::Ssh(format!("{how} failed: {e}")),
     };
     let connected_addr: Arc<std::sync::Mutex<Option<std::net::SocketAddr>>> = Arc::new(std::sync::Mutex::new(pinned_addr));
@@ -4417,6 +4422,61 @@ pub fn screen_command(helper: Option<&str>, args: &[String]) -> String {
 #[cfg(test)]
 mod dial_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn known_hosts_policy_applies_before_the_primary_key_pin() {
+        use russh::keys::{
+            PrivateKey,
+            ssh_key::{certificate, private::Ed25519Keypair},
+        };
+
+        let scratch = crate::test_dir::new("rex-host-policy-");
+        let host = "ssh.example";
+        let signer = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let leaf = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        let other = PrivateKey::from(Ed25519Keypair::from_seed(&[4; 32]));
+        let mut cert = certificate::Builder::new(vec![3; 32], leaf.public_key(), 0, u64::MAX).unwrap();
+        cert.cert_type(certificate::CertType::Host).unwrap();
+        cert.valid_principal(host).unwrap();
+        let cert = PublicKeyOrCertificate::from(cert.sign(&signer).unwrap());
+        let leaf = leaf.public_key().to_openssh().unwrap();
+        let signer = signer.public_key().to_openssh().unwrap();
+        let other = other.public_key().to_openssh().unwrap();
+        let known = scratch.path().join("known_hosts");
+        let pin = |key: &str| Some(key.split_whitespace().take(2).collect::<Vec<_>>().join(" "));
+        let revoked_signer = format!("{host} {leaf}\n@revoked {host} {signer}\n");
+        let revoked_leaf = format!("{host} {other}\n@revoked {host} {leaf}\n");
+        let mut verdicts = Vec::new();
+        for (expected_key, entries) in [
+            // Signer revocation applies to primary and secondary connections.
+            (None, revoked_signer.clone()),
+            (pin(&leaf), revoked_signer),
+            // File errors take precedence when the presented key differs from the primary.
+            (pin(&other), revoked_leaf),
+            (pin(&other), format!("{host} {other}\n")),
+            // A different key fails the primary's pin even if known_hosts accepts it.
+            (pin(&other), format!("{host} {leaf}\n")),
+        ] {
+            std::fs::write(&known, entries).unwrap();
+            let mut handler = SshClientHandler {
+                host: host.into(),
+                port: 22,
+                user: "fixture".into(),
+                askpass: None,
+                known_hosts: Some(known.clone()),
+                round_trip: None,
+                came: (std::time::Instant::now(), 0),
+                fixed: false,
+                agent: Default::default(),
+                verified: Default::default(),
+                expected_key,
+            };
+            let checked = client::Handler::check_server_key(&mut handler, &cert).await.map_err(|e| e.to_string());
+            verdicts.push((checked, handler.verified.lock().unwrap().is_some()));
+        }
+        let rejected = || (Err("The server key is revoked at line 2".to_owned()), false);
+        assert_eq!(verdicts, [rejected(), rejected(), rejected(), (Err("The server key changed at line 1".into()), false), (Ok(false), false)]);
+    }
 
     /// Another program of Olo's that gives an account the keys (Olo Agent Armada) keeps
     /// them beside Rex's, not in their place: each its own link to its own connection's
@@ -5956,11 +6016,13 @@ mod round3_mock_server_tests {
             None => addr,
         };
         let tcp = tokio::net::TcpStream::connect(dial).await.unwrap();
+        let scratch = crate::test_dir::new("rex-mock-ssh-");
         let handler = SshClientHandler {
             host: "127.0.0.1".into(),
             port: addr.port(),
             user: "tester".into(),
             askpass: None,
+            known_hosts: Some(scratch.path().join("known_hosts")),
             round_trip: Some(Duration::from_millis(1)),
             came: (std::time::Instant::now(), 0),
             fixed: false,

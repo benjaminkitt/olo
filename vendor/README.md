@@ -76,21 +76,28 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
     `Reply::ChannelOpenFailure` onto `Handle::receiver`.
   - Adds `Handle::open_channel_count` and hidden test helpers so tests
     verify zero leaked channels, replies, and wraparound collisions.
-  A third patch (`src/keys/known_hosts.rs`, three places marked "Olo:",
-  2026-12-19): a `known_hosts` line of a key type russh can't read (the
-  `ssh-mldsa44-ed25519` key a newer `ssh-keyscan` writes beside a host's
-  other keys) failed the check of every key of that host, so Armada and
-  Rex refused a host that `ssh` reached. Such a line is now skipped when
-  its type and its key's own bytes name the same type, one russh doesn't
-  know, and that type is what couldn't be read. The host's other keys
-  are then compared, as OpenSSH skips a line it can't parse. A damaged
-  key of a type russh reads is still an error, whichever of its fields
-  is damaged, and so is a key that can't be read whose type column and
-  bytes name different types. Comment lines are counted, so a changed
-  key is reported by its own line. Its test is Armada's
-  `a_key_type_we_cannot_read_does_not_hide_the_hosts_other_keys`
-  (`apps/armada/src/transport.rs`). Drop it once upstream skips such a
-  line.
+  The host key patch lives in `src/keys/known_hosts.rs` and
+  `src/keys/mod.rs`. The `Olo:` comments mark unsupported key handling.
+  A line for an unsupported type, such as `ssh-mldsa44-ed25519`, is
+  skipped only when its type column and blob name the type the parser
+  rejected. A matching key record with a missing blob or a key parsing
+  error fails the check. A missing file gives an empty set of pins.
+  Other open errors and all read errors stop verification.
+
+  An `@revoked` record takes precedence over an ordinary pin and can
+  match the presented key or the signer of a host certificate. A
+  revoked certificate record supplies its public key after decoding
+  with the same nesting limit used for certificates received over
+  SSH. A hashed name matches the lowercased host, as OpenSSH writes
+  it, and the host as typed, including bracketed names with a port.
+  Rex and Armada skip `@cert-authority` records when looking for
+  ordinary pins. Changed and revoked errors carry the physical line
+  number, including comments and blank lines.
+  [OpenSSH host file format](https://man.openbsd.org/sshd#SSH_KNOWN_HOSTS_FILE_FORMAT)
+
+  To replace this patch, upstream needs equivalent certificate-aware
+  revocation and error results for callers, plus the same file and
+  parsing behavior. The russh, Rex, and Armada tests cover those cases.
 - **hayro 0.8.0** (Apache-2.0 OR MIT), the PDF renderer (Viewer, Quick
   Look, thumbnails): a picture drawn smaller than it is came out with a
   column and a row of it missing somewhere across, and softer than other

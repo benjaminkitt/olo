@@ -51551,17 +51551,22 @@ in it is a fixture, a demo or a painted stand-in):
   account is the person's own: their sign-ins start with the limit from
   the next one. Where Set Up can't be root (login mode, no sudo) there is
   no step, and Confirm and the last page say what isn't raised.
-  Host keys are checked against `known_hosts`; an unknown
-  one is shown to trust, a changed one refused. A line whose key type
-  russh can't read, such as the `ssh-mldsa44-ed25519` key a newer
+  Armada and Rex check host keys against `known_hosts`. A missing file
+  starts with no pins. Other open failures and read failures stop the
+  connection before the trust prompt. A matching `@revoked` entry takes precedence
+  over an ordinary pin. For certificates, either the host key or the
+  signing key can be revoked. A `@cert-authority` entry gives no ordinary
+  host pin. Unknown keys can be offered for trust. Rex and Armada refuse
+  changed or revoked keys and give the line number, counting comments
+  and blank lines. A line whose key type russh can't read, such as the
+  `ssh-mldsa44-ed25519` key a newer
   `ssh-keyscan` writes beside a host's other keys, is skipped, and the
   host's other keys are compared (`vendor/russh`, a patch to
   `keys/known_hosts.rs`; Rex reads the file the same way). A host
   whose only line is of such a type is shown to trust as a new one, as
   OpenSSH does with a line it can't parse. A damaged key of a type
   russh reads is still an error, and so is an ECDSA key whose curve
-  can't be read. A changed key is reported by its line in the file,
-  and comment lines count toward that line. A key file is typed or
+  can't be read. A key file is typed or
   chosen in the kit's file panel (`host_setup::choose_key_file`).
   **Root does nothing in an account's home** (ARMADA-HOST-9 S,
   2026-12-09: root followed the links its agents can put there; one at

@@ -7964,6 +7964,7 @@ your own picture
 {} and {} more stayed in the Trash.
 {} and {} others
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
 {} answered {} (not a speed test server?)
 {} answering now
 {} applications are keeping the display awake.

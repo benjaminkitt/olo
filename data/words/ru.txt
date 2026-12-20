@@ -24619,6 +24619,9 @@ Armada удалён: {}
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {} ответил другим ключом, не тем, что этот компьютер знает для него (сейчас {}; известный записан в строке {} файла {}). Возможно, кто-то стоит между вами и хостом, или хост переустановили. Ему ничего не отправлено. Если его переустановили, забудьте старый ключ командой: ssh-keygen -R {}
 
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} ответил ключом, отозванным на этом компьютере ({}, запись об отзыве в строке {} файла {}). Узлу ничего не отправлено. Пока эта строка есть в файле, ключ будет отклоняться.
+
 {} answered {} (not a speed test server?)
 {} отвечает {} (возможно, это не сервер проверки скорости)
 

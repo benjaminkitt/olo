@@ -27,103 +27,156 @@ pub fn check_known_hosts_path<P: AsRef<Path>>(
     pubkey: &ssh_key::PublicKey,
     path: P,
 ) -> Result<bool, Error> {
-    let check = known_host_keys_path(host, port, path)?
-        .into_iter()
-        .map(|(line, recorded)| {
-            match (
-                pubkey.algorithm() == recorded.algorithm(),
-                *pubkey == recorded,
-            ) {
-                (true, true) => Ok(true),
-                (true, false) => Err(Error::KeyChanged { line }),
-                _ => Ok(false),
-            }
-        })
-        // If any Err was returned, we stop here
-        .collect::<Result<Vec<bool>, Error>>()?
-        .into_iter()
-        // Now we check the results for a match
-        .any(|x| x);
-
-    Ok(check)
+    check_host_key(host, port, pubkey, None, path.as_ref())
 }
 
-fn known_hosts_path() -> Result<PathBuf, Error> {
+/// Check a server identity in `path`. A certificate's public key can match an
+/// ordinary pin. A revoked public key or signing key always refuses the identity.
+pub fn check_known_hosts_identity_path(
+    host: &str,
+    port: u16,
+    identity: &crate::keys::PublicKeyOrCertificate,
+    path: impl AsRef<Path>,
+) -> Result<bool, Error> {
+    let signer = identity.certificate().map(ssh_key::Certificate::signature_key);
+    check_host_key(host, port, &identity.public_key(), signer, path.as_ref())
+}
+
+fn check_host_key(
+    host: &str,
+    port: u16,
+    pubkey: &ssh_key::PublicKey,
+    signer: Option<&ssh_key::public::KeyData>,
+    path: &Path,
+) -> Result<bool, Error> {
+    let keys = read_host_keys(host, port, path)?;
+    if let Some((line, _)) = keys.revoked.iter().find(|(_, revoked)| {
+        revoked.key_data() == pubkey.key_data() || signer == Some(revoked.key_data())
+    }) {
+        return Err(Error::KeyRevoked { line: *line });
+    }
+    let mut matched = false;
+    for (line, recorded) in keys.ordinary {
+        if pubkey.algorithm() == recorded.algorithm() {
+            if *pubkey != recorded {
+                return Err(Error::KeyChanged { line });
+            }
+            matched = true;
+        }
+    }
+    Ok(matched)
+}
+
+/// The known_hosts file used by the default host key checks.
+pub fn known_hosts_path() -> Result<PathBuf, Error> {
     env::home_dir()
         .map(|home_dir| home_dir.join(".ssh").join("known_hosts"))
         .ok_or(Error::NoHomeDir)
 }
 
-/// Get the server key that matches the one recorded in the user's known_hosts file.
+/// Get the ordinary host pins recorded in the user's known_hosts file.
 pub fn known_host_keys(host: &str, port: u16) -> Result<Vec<(usize, ssh_key::PublicKey)>, Error> {
     known_host_keys_path(host, port, known_hosts_path()?)
 }
 
-/// Get the server key that matches the one recorded in `path`.
+/// Get the ordinary, unrevoked host pins in `path`. Use `check_known_hosts_path`
+/// when deciding whether to trust a particular key.
 pub fn known_host_keys_path<P: AsRef<Path>>(
     host: &str,
     port: u16,
     path: P,
 ) -> Result<Vec<(usize, ssh_key::PublicKey)>, Error> {
+    let mut keys = read_host_keys(host, port, path.as_ref())?;
+    keys.ordinary.retain(|(_, key)| {
+        !keys.revoked.iter().any(|(_, revoked)| revoked.key_data() == key.key_data())
+    });
+    Ok(keys.ordinary)
+}
+
+#[derive(Default)]
+struct HostKeys {
+    ordinary: Vec<(usize, ssh_key::PublicKey)>,
+    revoked: Vec<(usize, ssh_key::PublicKey)>,
+}
+
+fn read_host_keys(host: &str, port: u16, path: &Path) -> Result<HostKeys, Error> {
     use crate::keys::parse_public_key_base64;
 
-    let mut f = if let Ok(f) = File::open(path) {
-        BufReader::new(f)
-    } else {
-        return Ok(vec![]);
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HostKeys::default()),
+        Err(e) => return Err(e.into()),
     };
-    let mut buffer = String::new();
-
     let host_port = if port == 22 {
         Cow::Borrowed(host)
     } else {
         Cow::Owned(format!("[{host}]:{port}"))
     };
+    let lower_host = if host.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        Cow::Owned(host_port.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(host_port.as_ref())
+    };
     debug!("host_port = {host_port:?}");
-    let mut line = 1;
-    let mut matches = vec![];
-    while f.read_line(&mut buffer)? > 0 {
-        {
-            if buffer.as_bytes().first() == Some(&b'#') {
-                buffer.clear();
-                // Olo: a comment is a line of the file too, so a changed key names its own.
-                line += 1;
-                continue;
-            }
-            debug!("line = {buffer:?}");
-            let mut s = buffer.split(' ');
-            let hosts = s.next();
-            let kind = s.next();
-            let key = s.next();
-            if let (Some(h), Some(kind), Some(k)) = (hosts, kind, key) {
-                debug!("{h:?} {k:?}");
-                if match_hostname(&host_port, h) {
-                    match parse_public_key_base64(k) {
-                        Ok(key) => matches.push((line, key)),
-                        // Olo: `ssh-keyscan` writes every key a host has, including types this
-                        // library can't read (`ssh-mldsa44-ed25519`). Such a key can't be
-                        // the one the host answered with here, so it is skipped. A key is
-                        // skipped only when its line and its own bytes name the same type,
-                        // one this library doesn't know, and that type is what couldn't be
-                        // read. A damaged key of a type this library reads is still an
-                        // error, whichever of its fields is damaged, and so is a key that
-                        // can't be read whose line names another type than its bytes do.
-                        Err(Error::SshKey(ssh_key::Error::Encoding(ssh_encoding::Error::Label(e))))
-                            if e.label() == kind
-                                && blob_type(k).as_deref() == Some(kind)
-                                && kind.parse::<ssh_key::Algorithm>().is_err() =>
-                        {
-                            debug!("known_hosts line {line}: key type {kind:?} not supported, skipped")
-                        }
-                        Err(e) => return Err(e),
-                    }
-                }
-            }
+    let mut keys = HostKeys::default();
+    let mut reader = BufReader::new(file);
+    let mut text = String::new();
+    let mut line = 0;
+    loop {
+        text.clear();
+        if reader.read_line(&mut text)? == 0 {
+            break;
         }
-        buffer.clear();
         line += 1;
+        let mut fields = text.split_ascii_whitespace();
+        let Some(first) = fields.next() else { continue };
+        let (hosts, revoked) = match first {
+            "@revoked" => (fields.next().ok_or(Error::CouldNotReadKey)?, true),
+            // A CA record cannot authorize an ordinary host key.
+            marker if marker.starts_with(['@', '#']) => continue,
+            hosts => (hosts, false),
+        };
+        if !match_hostname(&host_port, &lower_host, hosts, revoked) {
+            continue;
+        }
+        let kind = match fields.next() {
+            Some(kind) => kind,
+            None if revoked => return Err(Error::CouldNotReadKey),
+            None => continue,
+        };
+        let encoded = fields.next().ok_or(Error::CouldNotReadKey)?;
+        let key = if revoked && kind.ends_with("-cert-v01@openssh.com") {
+            parse_revoked_certificate(kind, encoded)
+        } else {
+            parse_public_key_base64(encoded)
+        };
+        match key {
+            Ok(key) if revoked => keys.revoked.push((line, key)),
+            Ok(key) => keys.ordinary.push((line, key)),
+            // Olo: ssh-keyscan can write key types this library doesn't read.
+            // Skip only when the line and the key bytes name the same
+            // unsupported type. A damaged supported key is still an error.
+            Err(Error::SshKey(ssh_key::Error::Encoding(ssh_encoding::Error::Label(e))))
+                if e.label() == kind
+                    && blob_type(encoded).as_deref() == Some(kind)
+                    && kind.parse::<ssh_key::Algorithm>().is_err() =>
+            {
+                debug!("known_hosts line {line}: key type {kind:?} not supported, skipped");
+            }
+            Err(e) => return Err(e),
+        }
     }
-    Ok(matches)
+    Ok(keys)
+}
+
+fn parse_revoked_certificate(kind: &str, encoded: &str) -> Result<ssh_key::PublicKey, Error> {
+    let blob = BASE64_MIME.decode(encoded.as_bytes())?;
+    super::key::check_cert_nesting(&blob)?;
+    let certificate = ssh_key::Certificate::from_bytes(&blob)?;
+    if certificate.algorithm().to_certificate_type() != kind {
+        return Err(ssh_key::Error::AlgorithmUnknown.into());
+    }
+    Ok(certificate.public_key().clone().into())
 }
 
 /// Olo: the key type a `known_hosts` key names first in its own bytes (an SSH string, after
@@ -135,26 +188,71 @@ fn blob_type(key: &str) -> Option<String> {
     String::from_utf8(name.to_vec()).ok()
 }
 
-fn match_hostname(host: &str, pattern: &str) -> bool {
-    for entry in pattern.split(',') {
-        if entry.starts_with("|1|") {
-            let mut parts = entry.split('|').skip(2);
+fn match_hostname(host: &str, lower_host: &str, patterns: &str, allow_patterns: bool) -> bool {
+    let mut matched = false;
+    for entry in patterns.split(',') {
+        let (negated, entry) = if allow_patterns {
+            entry.strip_prefix('!').map_or((false, entry), |entry| (true, entry))
+        } else {
+            (false, entry)
+        };
+        let matches = if let Some(encoded) = entry.strip_prefix("|1|") {
+            let mut parts = encoded.split('|');
             let Some(Ok(salt)) = parts.next().map(|p| BASE64_MIME.decode(p.as_bytes())) else {
                 continue;
             };
             let Some(Ok(hash)) = parts.next().map(|p| BASE64_MIME.decode(p.as_bytes())) else {
                 continue;
             };
-            if let Ok(hmac) = Hmac::<Sha1>::new_from_slice(&salt)
-                && hmac.chain_update(host).verify_slice(&hash).is_ok()
-            {
+            // OpenSSH hashes the lowercase name. A record hashed from the name as
+            // typed matches too.
+            let hashed_from = |name: &str| {
+                Hmac::<Sha1>::new_from_slice(&salt)
+                    .is_ok_and(|hmac| hmac.chain_update(name).verify_slice(&hash).is_ok())
+            };
+            hashed_from(lower_host) || (lower_host != host && hashed_from(host))
+        } else if allow_patterns {
+            match_host_pattern(host.as_bytes(), entry.as_bytes())
+        } else {
+            host == entry
+        };
+        if matches {
+            if negated {
+                return false;
+            }
+            if !allow_patterns {
                 return true;
             }
-        } else if host == entry {
-            return true;
+            matched = true;
         }
     }
-    false
+    matched
+}
+
+/// OpenSSH hostname wildcards used by revocation records. When a literal
+/// fails, let the most recent '*' consume one more byte and try its suffix.
+fn match_host_pattern(mut host: &[u8], mut pattern: &[u8]) -> bool {
+    let mut star = None;
+    while let Some((first, rest)) = host.split_first() {
+        match pattern.split_first() {
+            Some((b'*', suffix)) => {
+                star = Some((host, suffix));
+                pattern = suffix;
+            }
+            Some((c, suffix)) if *c == b'?' || c.eq_ignore_ascii_case(first) => {
+                host = rest;
+                pattern = suffix;
+            }
+            _ => {
+                let Some((from, suffix)) = star else { return false };
+                let Some((_, more)) = from.split_first() else { return false };
+                star = Some((more, suffix));
+                host = more;
+                pattern = suffix;
+            }
+        }
+    }
+    pattern.iter().all(|c| *c == b'*')
 }
 
 /// Record a host's public key into the user's known_hosts file.
@@ -208,6 +306,178 @@ mod test {
 
     use super::*;
     use crate::keys::parse_public_key_base64;
+
+    const HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
+
+    #[test]
+    fn revoked_host_key_takes_precedence_over_ordinary_entries() -> Result<(), Error> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("known_hosts");
+        let key = ssh_key::PublicKey::from_openssh(HOST_KEY)?;
+        let mut outcomes = Vec::new();
+        let mut expected = Vec::new();
+        for (entries, line) in [
+            (format!("@revoked example.com {HOST_KEY}\n"), 3),
+            (format!("example.com {HOST_KEY}\n@revoked example.com {HOST_KEY}\n"), 4),
+            (format!("@revoked example.com {HOST_KEY}\nexample.com {HOST_KEY}\n"), 3),
+        ] {
+            std::fs::write(&path, format!("# comment\n\n{entries}"))?;
+            outcomes.push(check_known_hosts_path("example.com", 22, &key, &path).map_err(|e| e.to_string()));
+            expected.push(Err(format!("The server key is revoked at line {line}")));
+            assert!(known_host_keys_path("example.com", 22, &path)?.is_empty());
+        }
+        assert_eq!(outcomes, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn revocations_follow_the_marked_host_patterns() -> Result<(), Error> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("known_hosts");
+        let key = ssh_key::PublicKey::from_openssh(HOST_KEY)?;
+        std::fs::write(
+            &path,
+            format!(
+                "@revoked\t*.example,!safe.example\t{HOST_KEY}\n\
+                 @revoked [other.example]:2200 {HOST_KEY}\n\
+                 @revoked |1|O33ESRMWPVkMYIwJ1Uw+n877jTo=|nuuC5vEqXlEZ/8BXQR7m619W6Ak= {HOST_KEY}\n\
+                 @cert-authority ca.invalid {HOST_KEY}\n\
+                 safe.example {HOST_KEY}\n"
+            ),
+        )?;
+        let checked = |name, port| check_known_hosts_path(name, port, &key, &path).map_err(|e| e.to_string());
+        let revoked = |line| Err(format!("The server key is revoked at line {line}"));
+        assert_eq!(
+            [checked("sub.example", 22), checked("safe.example", 22), checked("other.example", 2200), checked("example.com", 22), checked("ca.invalid", 22), checked("@revoked", 22)],
+            [revoked(1), Ok(true), revoked(2), revoked(3), Ok(false), Ok(false)]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn hashed_records_match_the_lowercase_and_the_typed_spelling() -> Result<(), Error> {
+        use ssh_key::{PrivateKey, private::Ed25519Keypair};
+
+        const SALT: &str = "|1|O33ESRMWPVkMYIwJ1Uw+n877jTo=";
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("known_hosts");
+        let key = ssh_key::PublicKey::from_openssh(HOST_KEY)?;
+        let other = PrivateKey::from(Ed25519Keypair::from_seed(&[5; 32]));
+        let other = other.public_key().to_openssh()?;
+        let checked = |port, entries: String| {
+            std::fs::write(&path, entries).map_err(|e| e.to_string())?;
+            check_known_hosts_path("Example.COM", port, &key, &path).map_err(|e| e.to_string())
+        };
+        let mut results = Vec::new();
+        // Each hash is the HMAC-SHA1 of the name beside it, keyed by SALT.
+        for (port, plain, hash) in [
+            (22, "Example.COM", "nuuC5vEqXlEZ/8BXQR7m619W6Ak="), // example.com
+            (22, "Example.COM", "U/D/b2FeL4pqqhAPu+Krhhilq2Y="), // Example.COM
+            (2200, "[Example.COM]:2200", "CCuFKsUmADl/0oF+UOrctPcSaZI="), // [example.com]:2200
+            (2200, "[Example.COM]:2200", "4DcaipBFsL7cE7hDORfDnJKSqlE="), // [Example.COM]:2200
+        ] {
+            let changed = format!("# Another key\n{SALT}|{hash} {other}\n");
+            let revoked = format!("{plain} {HOST_KEY}\n\n@revoked {SALT}|{hash} {HOST_KEY}\n");
+            results.push([
+                checked(port, changed),
+                checked(port, revoked.clone()),
+                checked(2201, revoked),
+            ]);
+        }
+        let expected = [
+            Err("The server key changed at line 2".to_owned()),
+            Err("The server key is revoked at line 3".to_owned()),
+            Ok(false),
+        ];
+        assert_eq!(results, vec![expected; 4]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_matching_pin_without_its_key_is_an_error() -> Result<(), Error> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("known_hosts");
+        let key = ssh_key::PublicKey::from_openssh(HOST_KEY)?;
+        std::fs::write(&path, "example.com ssh-ed25519 \n")?;
+        assert!(check_known_hosts_path("example.com", 22, &key, &path).is_err());
+        assert!(!check_known_hosts_path("other.example", 22, &key, &path)?);
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn only_a_missing_known_hosts_file_is_empty() -> Result<(), Error> {
+        use std::io::ErrorKind;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("known_hosts");
+        let keys = |path: &Path| known_host_keys_path("example.com", 22, path);
+        assert!(keys(&path)?.is_empty());
+        assert!(matches!(keys(dir.path()), Err(Error::IO(_))), "a directory must fail to read");
+        std::fs::write(&path, format!("example.com {HOST_KEY}\n"))?;
+        let bad_parent = keys(&path.join("child"));
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))?;
+        let probe = File::open(&path);
+        let unreadable = keys(&path);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        assert!(matches!(bad_parent, Err(Error::IO(e)) if e.kind() == ErrorKind::NotADirectory));
+        if let Err(e) = probe {
+            assert_eq!(e.kind(), ErrorKind::PermissionDenied);
+            assert!(matches!(unreadable, Err(Error::IO(e)) if e.kind() == ErrorKind::PermissionDenied));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn revoking_a_certificate_revokes_its_public_key() -> Result<(), Error> {
+        use ssh_key::{PrivateKey, certificate, private::Ed25519Keypair};
+
+        let host = "example.com";
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("known_hosts");
+        let signer = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let leaf = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        let mut cert = certificate::Builder::new(vec![3; 32], leaf.public_key(), 0, u64::MAX)?;
+        cert.cert_type(certificate::CertType::Host)?;
+        cert.valid_principal(host)?;
+        let cert = cert.sign(&signer)?;
+        std::fs::write(
+            &path,
+            format!("{host} {}\n@revoked {host} {}\n", leaf.public_key().to_openssh()?, cert.to_openssh()?),
+        )?;
+        assert!(matches!(check_known_hosts_path(host, 22, leaf.public_key(), &path), Err(Error::KeyRevoked { line: 2 })));
+        Ok(())
+    }
+
+    #[test]
+    fn revoked_certificate_records_obey_the_certificate_marker_limit() -> Result<(), Error> {
+        use ssh_key::{PrivateKey, certificate, private::Ed25519Keypair};
+
+        let host = "example.com";
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("known_hosts");
+        let signer = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let leaf = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        // A flat certificate with opaque nonce bytes exercises the marker limit.
+        let nonce = b"-cert-v01@".repeat(9);
+        let mut cert = certificate::Builder::new(nonce, leaf.public_key(), 0, u64::MAX)?;
+        cert.cert_type(certificate::CertType::Host)?;
+        cert.valid_principal(host)?;
+        let cert = cert.sign(&signer)?;
+        std::fs::write(&path, format!("@revoked {host} {}\n", cert.to_openssh()?))?;
+        let result = check_known_hosts_path(host, 22, leaf.public_key(), &path);
+        assert!(
+            matches!(
+                result,
+                Err(Error::SshKey(ssh_key::Error::CertificateFieldInvalid(
+                    certificate::Field::SignatureKey
+                )))
+            ),
+            "{result:?}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn test_check_known_hosts() {
