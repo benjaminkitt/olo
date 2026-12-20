@@ -489,13 +489,26 @@ fn missed_key(what: &str) -> String {
     olo_kit::tr!("{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.", part_name(what))
 }
 
-fn uncertain_key(what: &str, replaced: bool, undo: Option<&Path>) -> String {
-    let what = part_name(what);
+/// What to do about a keyring write that couldn't be confirmed. Where a
+/// value was replaced, the whole undo backup is named only if `full_undo`
+/// says its import is safe. Otherwise the note names the item's part, to
+/// import alone.
+fn uncertain_key(what: &str, replaced: bool, undo: Option<&Path>, full_undo: bool) -> String {
+    let name = part_name(what);
     if !replaced {
-        return olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.", what);
+        return olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.", name);
     }
     let undo = undo.expect("a replacement has an undo backup");
-    olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.", what, undo.display())
+    if full_undo {
+        return olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.", name, undo.display());
+    }
+    let part = part_of_secret(what);
+    olo_kit::tr!(
+        "{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.",
+        name,
+        undo.display(),
+        part_name(&part)
+    )
 }
 
 fn find_key(keyring: &dyn Keyring, attrs: &[(&str, &str)], what: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
@@ -2429,7 +2442,16 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                 part_name(what),
                 olo_kit::words::tr("this computer's key couldn't be saved first")
             )),
-            Err(InstallError::Uncertain { replaced }) => notes.push(uncertain_key(what, replaced, before.as_deref())),
+            // The import has finished, so the whole undo backup is never
+            // named here: it can put an old Token Manager vault back beside
+            // the key this import brought. Items that share a name
+            // (DiskBackup's two) are said once.
+            Err(InstallError::Uncertain { replaced }) => {
+                let note = uncertain_key(what, replaced, before.as_deref(), false);
+                if !notes.contains(&note) {
+                    notes.push(note);
+                }
+            }
         }
     }
     // The saved Wi-Fi networks this computer hasn't saved (one it has
@@ -2682,19 +2704,7 @@ impl FailureMessage {
         match self {
             Self::Text(text) => text,
             Self::PasswordsKey { replaced, rollback } => {
-                let what = secrets::PASSWORDS_KEY.what;
-                let mut text = if replaced && !full_undo {
-                    let undo = undo.expect("a replacement has an undo backup");
-                    let part = part_name(what);
-                    olo_kit::tr!(
-                        "{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.",
-                        part,
-                        undo.display(),
-                        part
-                    )
-                } else {
-                    uncertain_key(what, replaced, undo)
-                };
+                let mut text = uncertain_key(secrets::PASSWORDS_KEY.what, replaced, undo, full_undo);
                 text.push_str(&rollback);
                 text
             }
@@ -5248,6 +5258,9 @@ mod tests {
         unavailable: Mutex<Option<usize>>,
         error_after_store: AtomicBool,
         fail_readback: AtomicBool,
+        /// Items whose next write is stored and then reported as failed,
+        /// with the read after it failing too.
+        unconfirmed: Mutex<Vec<secrets::Kept>>,
         /// Token Manager's key: the next write of it refused, unwritten
         /// (and with `fail_readback`, the read after it failing too).
         refuse_pool_put: AtomicBool,
@@ -5325,6 +5338,13 @@ mod tests {
                 return Err(self.err("the matching keyring item changed"));
             }
             self.items.lock().unwrap().insert(key_of(attributes), (label.into(), secret.to_vec()));
+            let mut unconfirmed = self.unconfirmed.lock().unwrap();
+            if let Some(i) = unconfirmed.iter().position(|k| k.attributes == attributes) {
+                unconfirmed.remove(i);
+                *self.unavailable.lock().unwrap() = Some(0);
+                return Err(self.err("refused"));
+            }
+            drop(unconfirmed);
             if (attributes == secrets::POOL_KEY.attributes || attributes == secrets::GITHUB.attributes || attributes == secrets::PASSWORDS_KEY.attributes)
                 && self.error_after_store.swap(false, Ordering::Relaxed)
             {
@@ -8081,6 +8101,62 @@ mod tests {
         assert_eq!(p.read("pool.vault").as_deref(), Some(b"pool, key P".as_slice()));
         assert_eq!(p.read("pool-later.vault").as_deref(), Some(b"agy, key P".as_slice()));
         assert_eq!(p.key(), b"key P");
+    }
+
+    /// A finished import that couldn't confirm a keyring write names the
+    /// import of its undo backup with only that item's part checked. The
+    /// whole undo backup can put an old Token Manager vault back beside the
+    /// key the import brought.
+    #[test]
+    fn an_unconfirmed_keyring_write_names_an_undo_of_its_part_alone() {
+        let cases: [(&str, &[secrets::Kept], &str, &str, bool); 4] = [
+            ("github", &[secrets::GITHUB], "GitHub", "GitHub", false),
+            ("github-with-pool-key", &[secrets::GITHUB], "GitHub", "GitHub", true),
+            ("telegram", &[secrets::TELEGRAM_SESSION], "Telegram sign-in", "Telegram", false),
+            ("diskbackup", &[secrets::DISKBACKUP_KEY, secrets::DISKBACKUP_GOOGLE], "DiskBackup", "DiskBackup", false),
+        ];
+        let (mut advised, mut expected) = (Vec::new(), Vec::new());
+        for (tag, items, name, part, pool_key_here) in cases {
+            let (base, roots) = dirs(&format!("unconfirmed-{tag}"));
+            let (_src, source) = dirs(&format!("unconfirmed-{tag}-source"));
+            let keys = Memory::default();
+            let me = on(&keys, &here("/home/local", "local"));
+            let no = AtomicBool::new(false);
+            let input = base.path().join("input.olo-backup");
+            keys.put(secrets::POOL_KEY, b"new key");
+            write_atomic(&source[0].1.join("pool.vault"), b"new vault", 0o600).unwrap();
+            for k in items {
+                keys.put(*k, b"incoming");
+            }
+            export(&source, &input, &words("pw"), &me, &|_, _| {}, &no).unwrap();
+            let vault = roots[0].1.join("pool.vault");
+            write_atomic(&vault, b"old vault", 0o600).unwrap();
+            if pool_key_here {
+                keys.put(secrets::POOL_KEY, b"old key");
+            } else {
+                keys.delete(secrets::POOL_KEY.attributes).unwrap();
+            }
+            for k in items {
+                keys.put(*k, b"local");
+            }
+            *keys.unconfirmed.lock().unwrap() = items.to_vec();
+            let imported = import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).unwrap_or_else(|e| panic!("{tag}: {e}"));
+            let undo = imported.before.expect("an undo backup");
+            // (Every note that names the undo backup, its path as UNDO.)
+            let named = undo.display().to_string();
+            advised.push(imported.notes.iter().filter(|n| n.contains(&named)).map(|n| n.replace(&named, "UNDO")).collect::<Vec<_>>());
+            expected.push(vec![format!(
+                "{name}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “UNDO” with only {part} checked."
+            )]);
+            assert!(items.iter().all(|k| keys.get(*k).as_deref() == Some(b"incoming".as_slice())), "{tag}");
+            let parts: Vec<String> = inspect(&undo).unwrap().parts().into_iter().map(|p| p.0).collect();
+            let choice = Choice::only(&[part.into()], &parts).unwrap_or_else(|e| panic!("{tag}: {e}"));
+            import_only(&roots, &undo, None, &me, &choice, &|_, _| {}, &no).unwrap_or_else(|e| panic!("{tag}: {e}"));
+            assert!(items.iter().all(|k| keys.get(*k).as_deref() == Some(b"local".as_slice())), "{tag}");
+            assert_eq!(std::fs::read(&vault).unwrap(), b"new vault", "{tag}");
+            assert_eq!(keys.get(secrets::POOL_KEY).as_deref(), Some(b"new key".as_slice()), "{tag}");
+        }
+        assert_eq!(advised, expected);
     }
 
     /// A member named another way to the same file (`config//pool.vault`)
