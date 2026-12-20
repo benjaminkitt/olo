@@ -2695,6 +2695,7 @@ impl ArmadaApp {
         self.other_live.clear();
         self.board = snap.board;
         self.jobs = snap.jobs;
+        self.jobs_listed();
         if host_too {
             self.slots = snap.slots;
             self.locks = snap.locks;
@@ -6833,6 +6834,7 @@ impl ArmadaApp {
                 self.say(said, false, cx);
                 self.clear_vault_filter(cx);
                 self.selected_vault_items = vec![item.item_id.clone()];
+                self.keep_vault_question();
                 self.vault.items.retain(|i| i.item_id != item.item_id);
                 self.vault.items.push(item);
                 self.vault_changed();
@@ -7808,6 +7810,7 @@ impl ArmadaApp {
                 if self.active_tree.as_deref() == Some(tree_id.as_str()) {
                     if let Some(jobs) = jobs {
                         self.jobs = jobs;
+                        self.jobs_listed();
                     }
                     if let Some(slots) = slots {
                         self.slots = slots;
@@ -7862,11 +7865,24 @@ impl ArmadaApp {
                         }
                     }
                     ConfirmAction::RemoveVaultItems { tree_id, item_ids } => {
+                        // (Asked about the items selected then: with others selected since,
+                        // it removes nothing.)
+                        if !self.vault_selection_is(&item_ids) {
+                            cx.invalidate();
+                            return;
+                        }
                         let said = olo_kit::words::tr("Removed the selected Vault items.");
                         self.run_daemon_action(Request::VaultRemoveMany { tree_id, item_ids }, said, cx);
                     }
                     ConfirmAction::DeleteScreens { targets } => self.screens_delete(targets, cx),
                     ConfirmAction::CancelJobs { jobs } => {
+                        // (Those of them still running or waiting, over the selection asked
+                        // about.)
+                        let jobs = self.jobs_to_cancel(jobs);
+                        if jobs.is_empty() {
+                            cx.invalidate();
+                            return;
+                        }
                         let said = match jobs.as_slice() {
                             [(_, name)] => olo_kit::tr!("Cancelled the job {}.", name),
                             many => olo_kit::words::count(many.len() as u64, "Cancelled 1 job.", "Cancelled {n} jobs."),
@@ -10874,14 +10890,21 @@ mod tree_rows {
     /// The app on a stand-in host whose project `t` is in front, and what the host is asked
     /// from then on: every request answered, none acted on.
     fn app_on_a_host(width: f32, height: f32) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, crate::test_dir::TestDir) {
+        app_on_a_host_with_jobs(width, height, Vec::new())
+    }
+
+    /// As [`app_on_a_host`], with `jobs` the project's: in the window, and listed by the host
+    /// whenever it is asked.
+    fn app_on_a_host_with_jobs(width: f32, height: f32, jobs: Vec<JobRecord>) -> (WindowHandle<ArmadaApp>, mpsc::Receiver<Request>, crate::test_dir::TestDir) {
         let dir = crate::test_dir::TestDir::new("questions-test");
         let sock = dir.join("d.sock");
-        let asked = crate::projects::test_host::serve(&sock, |request| {
+        let listed = jobs.clone();
+        let asked = crate::projects::test_host::serve(&sock, move |request| {
             Ok(match request {
                 Request::DaemonStatus => ResponseData::DaemonStatus(ordered_status()),
                 Request::TreeList => ResponseData::Trees(vec![crate::projects::test_host::project("t", "t", 0)]),
                 Request::AgentList { .. } => ResponseData::Agents(Vec::new()),
-                Request::JobList { .. } => ResponseData::Jobs(Vec::new()),
+                Request::JobList { .. } => ResponseData::Jobs(listed.clone()),
                 _ => ResponseData::Ok,
             })
         });
@@ -10894,6 +10917,7 @@ mod tree_rows {
             app.conn = Some(conn);
             app.status = Some(ordered_status());
             app.active_tree = Some("t".into());
+            app.jobs = jobs;
             cx.invalidate();
         });
         (window, asked, dir)
@@ -11113,7 +11137,11 @@ mod tree_rows {
     fn a_question_that_removes_keeps_at_return_and_at_escape() {
         use crate::projects::test_host::{alert_buttons, alert_says, drained, press_key};
         let _lint = olo_kit::lint::Lint::new();
-        let (window, asked, _dir) = app_on_a_host(1060.0, 680.0);
+        // (The job Cancel Job asks about runs on the host: a question about a job that has
+        // ended is put away.)
+        let build: JobRecord =
+            serde_json::from_value(serde_json::json!({ "job_id": "j1", "tree_id": "t", "name": "build", "command": ["make"], "cwd": "/var/tmp", "status": "running", "created_at": 1 })).unwrap();
+        let (window, asked, _dir) = app_on_a_host_with_jobs(1060.0, 680.0, vec![build]);
         let removes = |asked: &mpsc::Receiver<Request>| drained(asked).into_iter().filter(|r| matches!(r, Request::VaultRemove { .. } | Request::DeliveryRemove { .. } | Request::JobCancel { .. } | Request::BoardRemove { .. })).count();
         // (Each question as its page asks it: the tab, the question put, its title, and its
         // buttons as they stand, left to right.)

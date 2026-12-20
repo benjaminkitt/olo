@@ -696,7 +696,7 @@ impl ArmadaApp {
             self.board_pane.view = BoardView::from_index(view);
             self.selected_board_entries = p.entries.into_iter().filter(|id| self.board.iter().any(|e| e.id == *id)).collect();
             if self.board_pane.view == BoardView::Jobs {
-                self.jobs_pane.visit(d.job, p.job_filter, job, cx);
+                self.visit_jobs(d.job, p.job_filter, job, cx);
             }
         }
         self.navigation.pin = None;
