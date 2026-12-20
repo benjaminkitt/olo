@@ -386,13 +386,14 @@ fn keyfile_key(file: &std::path::Path) -> Result<Zeroizing<[u8; 32]>, String> {
     }
 }
 
-/// GNOME Keyring's items copied in: each new or changed there since it
-/// was last copied (`Data::imported`); a newer copy here (changed while
-/// Olo answered) is kept. How many came.
+/// Copy new or changed items from GNOME Keyring, keeping newer items here
+/// and protecting local items in the login collection. How many came.
 fn import(store: &mut Store, found: Vec<gnome::Found>) -> usize {
     let mut n = 0;
     let found = newest(found);
     let ids = store.data.import_ids(&found.iter().map(|f| (f.collection.as_str(), &f.item)).collect::<Vec<_>>());
+    let login_spellings = store.data.login_spellings(found.iter().map(|f| f.collection.as_str()));
+    let protected_login = store.data.protected_login_attributes(&login_spellings);
     for mut f in found {
         let kept = store.data.kept_for(&f.collection);
         if let Some(id) = ids.get(&f.collection) {
@@ -408,21 +409,34 @@ fn import(store: &mut Store, found: Vec<gnome::Found>) -> usize {
             store.data.imported.insert(identity, f.item.modified);
             continue;
         }
-        // (GNOME Keyring's second login keyring, "Login", is ours: one.)
-        if f.collection != store::LOGIN && f.collection.eq_ignore_ascii_case(store::LOGIN) {
-            f.collection = store::LOGIN.to_owned();
+        let login = f.collection.eq_ignore_ascii_case(store::LOGIN);
+        if login {
+            if protected_login.contains(&store::core(&f.item.attributes)) {
+                continue;
+            }
+            store::LOGIN.clone_into(&mut f.collection);
         }
         if store.collection(&f.collection).is_none() {
             store.data.collections.push(store::Collection::new(&f.collection, &f.collection_label));
         }
-        let wanted = store::core(&f.item.attributes);
-        let ours = store.collection(&f.collection).and_then(|c| c.items.iter().find(|i| i.label == f.item.label && store::core(&i.attributes) == wanted)).map(|i| i.modified);
+        let schema = login.then(|| store::effective_schema(&f.item.attributes));
+        let ours = store.collection(&f.collection).and_then(|c| {
+            let mut matching = c
+                .items
+                .iter()
+                .filter(|i| (i.label == f.item.label || schema.is_some_and(|schema| schema == store::effective_schema(&i.attributes))) && store::same_core(&i.attributes, &f.item.attributes))
+                .map(|i| i.modified);
+            if login { matching.max() } else { matching.next() }
+        });
         let modified = f.item.modified;
         if ours.is_none_or(|m| m <= modified) {
             tracing::debug!("secrets: copying “{}” of {} (modified {modified}; copied before at {:?})", f.item.label, f.collection, store.data.imported.get(&identity));
             store.data.copied(&f.collection, &f.item);
             store.put_copy(&f.collection, f.item);
             n += 1;
+        } else if login {
+            // Keep the record for the copy here when the file offers an older one.
+            continue;
         }
         store.data.imported.insert(identity, modified);
     }
@@ -431,19 +445,30 @@ fn import(store: &mut Store, found: Vec<gnome::Found>) -> usize {
 }
 
 /// Keeps each item of a file once, in file order: among copies with the
-/// same label and attributes, keeps the first at the latest time. An
-/// older copy read after a newer one would set the record back, and the
-/// next read would restore an item deleted here.
+/// same label and attributes, keeps the first at the latest time. Login
+/// files share a destination, so choose their newest copy by full
+/// attributes (including the effective schema) across labels.
 fn newest(found: Vec<gnome::Found>) -> Vec<gnome::Found> {
     let mut first = BTreeMap::new();
     for (n, f) in found.iter().enumerate() {
-        let at = first.entry((f.collection.as_str(), f.item.label.as_str(), store::core(&f.item.attributes))).or_insert((f.item.modified, n));
-        if f.item.modified > at.0 {
-            *at = (f.item.modified, n);
+        let login = f.collection.eq_ignore_ascii_case(store::LOGIN);
+        let (collection, label) = if login { (store::LOGIN, "") } else { (f.collection.as_str(), f.item.label.as_str()) };
+        let schema = login.then(|| store::effective_schema(&f.item.attributes));
+        let at = first.entry((collection, label, schema, store::core(&f.item.attributes))).or_insert(n);
+        let previous = &found[*at];
+        if *at != n && (f.item.modified > previous.item.modified || login && f.item.modified == previous.item.modified && login_tie_break(f) > login_tie_break(previous)) {
+            *at = n;
         }
     }
-    let kept: BTreeSet<usize> = first.into_values().map(|(_, n)| n).collect();
+    let kept: BTreeSet<usize> = first.into_values().collect();
     found.into_iter().enumerate().filter(|(n, _)| kept.contains(n)).map(|(_, f)| f).collect()
+}
+
+/// Prefer labels that have unambiguous import records. The remaining
+/// fields settle ties regardless of file or row order.
+fn login_tie_break(f: &gnome::Found) -> impl Ord + '_ {
+    let item = &f.item;
+    (!item.label.contains('\n'), item.created, f.collection.as_str(), item.label.as_str(), &item.attributes, item.content_type.as_str(), item.secret.as_slice())
 }
 
 /// Whether one of the `kept` collections recorded a copy of `item` at its
@@ -511,11 +536,12 @@ fn take_over(status: &mut Status) -> Result<Serving, String> {
         seal_if_unsealed(&key);
     }
     let mut store = Store::open(&store_path(), key)?;
+    let mut healed = store.heal_legacy_login();
     if let Some(password) = typed {
         import_keyrings(&mut store, status, &legacy::folder(), &password);
     }
     // What earlier versions left, mended (an upgrade starts it again).
-    let healed = store.heal();
+    healed.merge(store.heal());
     if !healed.is_empty() {
         tracing::info!("secrets: mended the store: {healed:?}");
         status.healed = Some(healed);

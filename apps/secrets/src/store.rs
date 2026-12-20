@@ -51,6 +51,12 @@ impl Healed {
     pub fn is_empty(&self) -> bool {
         self.merged.is_empty() && self.duplicates == 0 && self.schemas == 0
     }
+
+    pub fn merge(&mut self, later: Healed) {
+        self.merged.extend(later.merged);
+        self.duplicates += later.duplicates;
+        self.schemas += later.schemas;
+    }
 }
 
 pub fn path() -> PathBuf {
@@ -77,6 +83,13 @@ mod b64 {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum LoginProvenance {
+    Local,
+    Imported,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Item {
     /// Its number in its collection (its object path's last part).
@@ -88,6 +101,9 @@ pub struct Item {
     pub content_type: String,
     pub created: u64,
     pub modified: u64,
+    /// Login rows with different schemas can share an import history key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login_provenance: Option<LoginProvenance>,
 }
 
 impl Item {
@@ -128,7 +144,19 @@ impl Collection {
 /// `xdg:schema`, which GNOME Keyring adds to an item that had none once
 /// it has read it back from its file.
 pub fn core(attributes: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    attributes.iter().filter(|(k, _)| *k != "xdg:schema").map(|(k, v)| (k.clone(), v.clone())).collect()
+    core_entries(attributes).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+fn core_entries(attributes: &BTreeMap<String, String>) -> impl Iterator<Item = (&String, &String)> {
+    attributes.iter().filter(|(key, _)| *key != "xdg:schema")
+}
+
+pub fn same_core(left: &BTreeMap<String, String>, right: &BTreeMap<String, String>) -> bool {
+    core_entries(left).eq(core_entries(right))
+}
+
+pub fn effective_schema(attributes: &BTreeMap<String, String>) -> &str {
+    attributes.get("xdg:schema").map_or(GENERIC, String::as_str)
 }
 
 /// An item's identity across stores (here and GNOME Keyring), for copying
@@ -260,19 +288,82 @@ impl Data {
         markers(&self.imported, SOURCE).find(|(h, ..)| *h == hex).map(|(_, id, _)| id.to_owned())
     }
 
-    /// Whether `item` of collection `id` is unchanged since import: its
-    /// record has its time, and no item with its identity was made, changed
-    /// or deleted here since.
-    fn as_brought(&self, id: &str, item: &Item) -> bool {
-        let key = identity(id, &item.label, &item.attributes);
-        self.imported.get(&key) == Some(&item.modified) && !self.changed.contains(&key) && !self.deleted.contains(&key)
+    /// An unchanged import has its recorded time and no local change or deletion.
+    fn as_brought<'a>(&self, ids: impl Iterator<Item = &'a str>, item: &Item) -> bool {
+        let mut recorded = false;
+        for id in ids {
+            let key = identity(id, &item.label, &item.attributes);
+            if self.changed.contains(&key) || self.deleted.contains(&key) {
+                return false;
+            }
+            recorded |= self.imported.get(&key) == Some(&item.modified);
+        }
+        recorded
     }
 
     /// Whether `item` shows that collection `id` is a file's: unchanged
     /// since import, with no newline in its label, since such a record can
     /// read as another collection's.
     fn proves(&self, id: &str, item: &Item) -> bool {
-        !item.label.contains('\n') && self.as_brought(id, item)
+        !item.label.contains('\n') && self.as_brought(std::iter::once(id), item)
+    }
+
+    /// Login imports used the original file name for the record and
+    /// the login collection's id for local changes.
+    pub fn login_spellings<'a>(&self, names: impl Iterator<Item = &'a str>) -> BTreeSet<String> {
+        let mut login: BTreeSet<String> = names.filter(|name| name.eq_ignore_ascii_case(LOGIN)).map(str::to_owned).collect();
+        if !login.is_empty() {
+            login.insert(LOGIN.to_owned());
+            let records = self.imported.keys().chain(&self.changed).chain(&self.deleted);
+            login.extend(records.filter_map(|key| record_collection(key)).filter(|id| id.eq_ignore_ascii_case(LOGIN)).map(str::to_owned));
+        }
+        login
+    }
+
+    fn unchanged_login_import(&self, id: &str, spellings: &BTreeSet<String>, item: &Item) -> bool {
+        if let Some(provenance) = item.login_provenance {
+            return provenance == LoginProvenance::Imported;
+        }
+        if item.label.contains('\n') {
+            return false;
+        }
+        let here = identity(id, &item.label, &item.attributes);
+        if self.changed.contains(&here) || self.deleted.contains(&here) {
+            return false;
+        }
+        if self.imported.get(&here) == Some(&item.modified) {
+            return true;
+        }
+        // Some imports recorded the file's spelling even when written to login.
+        // A live row with that identity in the legacy collection owns the record.
+        id == LOGIN
+            && spellings.iter().filter(|name| name.as_str() != LOGIN).any(|source| {
+                self.as_brought(std::iter::once(source.as_str()), item)
+                    && !self.collections.iter().filter(|c| &c.id == source).flat_map(|c| &c.items).any(|other| other.label == item.label && same_core(&other.attributes, &item.attributes))
+            })
+    }
+
+    /// Local login items and deletions reserve their attributes for the
+    /// whole scan. A different label can still match the same app lookup.
+    pub fn protected_login_attributes(&self, spellings: &BTreeSet<String>) -> BTreeSet<BTreeMap<String, String>> {
+        if spellings.is_empty() {
+            return BTreeSet::new();
+        }
+        let local = self
+            .collections
+            .iter()
+            .filter(|c| c.id.eq_ignore_ascii_case(LOGIN))
+            .flat_map(|c| c.items.iter().filter(|item| !self.unchanged_login_import(&c.id, spellings, item)).map(|item| core(&item.attributes)));
+        let deleted = self.deleted.iter().filter_map(|record| {
+            let (id, rest) = record.split_once('\n')?;
+            if !spellings.contains(id) {
+                return None;
+            }
+            // The label can contain newlines. The final field is JSON.
+            let (_, attributes) = rest.rsplit_once('\n')?;
+            serde_json::from_str(attributes).ok()
+        });
+        local.chain(deleted).collect()
     }
 
     /// An item copied into collection `id` by an import: a deletion here of
@@ -291,7 +382,7 @@ impl Data {
         if self.imported.get(&format!("{SOURCE}{hex}:{}", c.id)) != Some(&claim(c)) {
             return false;
         }
-        let local: Vec<_> = c.items.iter().filter(|i| !self.as_brought(&c.id, i)).map(|i| core(&i.attributes)).collect();
+        let local: Vec<_> = c.items.iter().filter(|i| !self.as_brought(std::iter::once(c.id.as_str()), i)).map(|i| core(&i.attributes)).collect();
         local.is_empty() || !incoming.any(|item| local.contains(&core(&item.attributes)))
     }
 
@@ -594,15 +685,24 @@ impl Store {
         id
     }
 
-    /// While serving: item `id` of `collection` made or changed here.
+    /// Mark a changed login item local. Record changes in the history while serving.
     pub fn note_changed(&mut self, collection: &str, id: u64) {
-        if self.data.serving_since.is_none() || collection == SESSION {
-            return;
-        }
-        if let Some(i) = self.collection(collection).and_then(|c| c.item(id)) {
-            let k = identity(collection, &i.label, &i.attributes);
-            self.data.deleted.remove(&k);
-            self.data.changed.insert(k);
+        self.record_change(collection, id, self.data.serving_since.is_some() && collection != SESSION);
+    }
+
+    fn record_change(&mut self, collection: &str, id: u64, record_history: bool) {
+        let login = collection.eq_ignore_ascii_case(LOGIN);
+        if (login || record_history)
+            && let Some(item) = self.collection_mut(collection).and_then(|c| c.item_mut(id))
+        {
+            if login {
+                item.login_provenance = Some(LoginProvenance::Local);
+            }
+            if record_history {
+                let key = identity(collection, &item.label, &item.attributes);
+                self.data.deleted.remove(&key);
+                self.data.changed.insert(key);
+            }
         }
     }
 
@@ -635,9 +735,11 @@ impl Store {
     /// that is it (by label and attributes but `xdg:schema`), else new.
     pub fn put_copy(&mut self, collection: &str, mut item: Item) {
         let Some(c) = self.collection_mut(collection) else { return };
-        let wanted = core(&item.attributes);
-        if let Some(old) = c.items.iter_mut().find(|i| i.label == item.label && core(&i.attributes) == wanted) {
+        if let Some(old) = c.items.iter_mut().find(|i| i.label == item.label && same_core(&i.attributes, &item.attributes)) {
             item.id = old.id;
+            if old.login_provenance == Some(LoginProvenance::Imported) {
+                item.login_provenance = old.login_provenance;
+            }
             *old = item;
             return;
         }
@@ -659,6 +761,9 @@ impl Store {
     /// 2026-11-06.)
     pub fn put(&mut self, collection: &str, mut item: Item, replace: bool) -> Option<u64> {
         item.attributes.entry("xdg:schema".into()).or_insert_with(|| GENERIC.into());
+        if collection.eq_ignore_ascii_case(LOGIN) {
+            item.login_provenance = Some(LoginProvenance::Local);
+        }
         let c = self.collection_mut(collection)?;
         let t = now();
         c.modified = t;
@@ -666,6 +771,7 @@ impl Store {
             old.label = item.label;
             old.secret = item.secret;
             old.content_type = item.content_type;
+            old.login_provenance = item.login_provenance;
             // (A client's change is stamped now by the caller; a copy from
             // GNOME Keyring keeps its own time.)
             old.modified = item.modified;
@@ -685,33 +791,49 @@ impl Store {
     /// `xdg:schema`; a second login collection (GNOME Keyring's "Login",
     /// which Olo's own client made beside its `login` on a computer with no
     /// default alias, 2026-11-04) merged into `login`, aliases following;
-    /// and in each collection, items that are copies of one another (the
-    /// same attributes) kept once, the newest, and first, as a program
-    /// taking the first found gets the newest. What it did.
+    /// and each set of matching attributes kept once. Login items brought
+    /// in by an import follow local items. Each group is newest first for
+    /// programs that take the first match.
     pub fn heal(&mut self) -> Healed {
+        self.heal_collections(false)
+    }
+
+    /// Settle legacy login collections before an import updates their records.
+    pub fn heal_legacy_login(&mut self) -> Healed {
+        if self.data.collections.iter().any(|c| c.id != LOGIN && c.id.eq_ignore_ascii_case(LOGIN)) { self.heal_collections(true) } else { Healed::default() }
+    }
+
+    fn heal_collections(&mut self, login_only: bool) -> Healed {
         let mut h = Healed::default();
-        for i in self.data.collections.iter_mut().flat_map(|c| c.items.iter_mut()) {
+        for i in self.data.collections.iter_mut().filter(|c| !login_only || c.id.eq_ignore_ascii_case(LOGIN)).flat_map(|c| &mut c.items) {
             if !i.attributes.contains_key("xdg:schema") {
                 i.attributes.insert("xdg:schema".into(), GENERIC.into());
                 h.schemas += 1;
             }
         }
+        let spellings = self.data.login_spellings(std::iter::once(LOGIN));
+        let mut imports_by_collection = BTreeMap::<String, BTreeSet<u64>>::new();
+        for c in self.data.collections.iter().filter(|c| c.id.eq_ignore_ascii_case(LOGIN)) {
+            let ids = c.items.iter().filter(|item| self.data.unchanged_login_import(&c.id, &spellings, item)).map(|item| item.id).collect();
+            imports_by_collection.insert(c.id.clone(), ids);
+        }
+        let mut login_imports = imports_by_collection.remove(LOGIN).unwrap_or_default();
         let others: Vec<String> = self.data.collections.iter().filter(|c| c.id != LOGIN && c.id.eq_ignore_ascii_case(LOGIN)).map(|c| c.id.clone()).collect();
         for id in others {
             let Some(at) = self.data.collections.iter().position(|c| c.id == id) else { continue };
             let gone = self.data.collections.remove(at);
-            let mut moved = Vec::new();
+            let imports = imports_by_collection.remove(&id).unwrap_or_default();
             if let Some(login) = self.collection_mut(LOGIN) {
                 for mut item in gone.items {
+                    let imported = imports.contains(&item.id);
                     item.id = login.next;
                     login.next += 1;
-                    moved.push(item.id);
+                    if imported {
+                        login_imports.insert(item.id);
+                    }
                     login.items.push(item);
                 }
                 login.modified = now();
-            }
-            for n in moved {
-                self.note_changed(LOGIN, n);
             }
             for target in self.data.aliases.values_mut() {
                 if *target == id {
@@ -720,28 +842,51 @@ impl Store {
             }
             h.merged.push(id);
         }
-        let mut kept: Vec<(String, u64)> = Vec::new();
-        for c in &mut self.data.collections {
-            // Newest first, then the first of each kept.
-            c.items.sort_by_key(|i| std::cmp::Reverse((i.modified, i.created, i.id)));
-            let mut seen: std::collections::BTreeMap<BTreeMap<String, String>, (u64, bool)> = Default::default();
+        let merged_login = !h.merged.is_empty();
+        struct Kept {
+            id: u64,
+            imports_only: bool,
+            changed: bool,
+        }
+
+        let mut kept = Vec::new();
+        let mut collections = std::mem::take(&mut self.data.collections);
+        for c in collections.iter_mut().filter(|c| !login_only || c.id == LOGIN) {
+            let login = c.id == LOGIN;
+            c.items.sort_by_key(|item| (login && login_imports.contains(&item.id), std::cmp::Reverse((item.modified, item.created, item.id))));
+            let mut seen = BTreeMap::<_, Kept>::new();
             let before = c.items.len();
-            c.items.retain(|i| match seen.get_mut(&i.attributes) {
-                Some((_, copies)) => {
-                    *copies = true;
-                    false
-                }
-                None => {
-                    seen.insert(i.attributes.clone(), (i.id, false));
-                    true
+            c.items.retain_mut(|item| {
+                let imported = if login { login_imports.contains(&item.id) } else { self.data.as_brought(std::iter::once(c.id.as_str()), item) };
+                match seen.entry(item.attributes.clone()) {
+                    std::collections::btree_map::Entry::Occupied(mut duplicate) => {
+                        let first = duplicate.get_mut();
+                        first.imports_only &= imported;
+                        first.changed |= !first.imports_only;
+                        false
+                    }
+                    std::collections::btree_map::Entry::Vacant(first) => {
+                        if login && merged_login {
+                            // Keep the classification from before the rows moved to login.
+                            item.login_provenance = Some(if imported { LoginProvenance::Imported } else { LoginProvenance::Local });
+                        }
+                        first.insert(Kept { id: item.id, imports_only: imported, changed: login && merged_login && !imported });
+                        true
+                    }
                 }
             });
             h.duplicates += before - c.items.len();
-            kept.extend(seen.into_values().filter(|(_, copies)| *copies).map(|(id, _)| (c.id.clone(), id)));
+            kept.extend(seen.into_values().filter(|first| first.changed).map(|first| (c.id.clone(), first.id)));
         }
-        // (What was kept goes back to GNOME Keyring as the one to keep.)
+        self.data.collections = collections;
+        // After a legacy merge, its file's old records can also match local
+        // survivors. Retain their local status even if their ids stayed put.
         for (c, id) in kept {
-            self.note_changed(&c, id);
+            if c == LOGIN && merged_login && !login_imports.contains(&id) {
+                self.record_change(&c, id, true);
+            } else {
+                self.note_changed(&c, id);
+            }
         }
         h
     }
@@ -803,6 +948,7 @@ mod tests {
             content_type: "text/plain".into(),
             created: 1,
             modified: 1,
+            login_provenance: None,
         }
     }
 
@@ -855,6 +1001,489 @@ mod tests {
     /// The bytes of the item labelled `label` in collection `id`.
     fn secret<'a>(store: &'a Store, id: &str, label: &str) -> Option<&'a [u8]> {
         store.collection(id)?.items.iter().find(|i| i.label == label).map(|i| i.secret.as_slice())
+    }
+
+    fn login_matches<'a>(store: &'a Store, wanted: &BTreeMap<String, String>) -> Vec<(u64, &'a [u8])> {
+        let login = store.alias("default").unwrap();
+        store.collection(login).unwrap().items.iter().filter(|item| item.matches(wanted)).map(|item| (item.id, item.secret.as_slice())).collect()
+    }
+
+    #[test]
+    fn login_import_keeps_local_items_for_apps_after_reopening() {
+        let mut replaced = Vec::new();
+        for name in ["login", "Login", "lOgIn"] {
+            for time in [10, 11] {
+                for label in ["Note", "Other label"] {
+                    let temp = crate::test_dir::new("login-local-");
+                    let path = temp.path().join("secrets.store");
+                    let key = new_key();
+                    let mut store = Store::open(&path, key.clone()).unwrap();
+                    let local = found(LOGIN, "Note", b"local fixture", 10).item;
+                    let wanted = local.attributes.clone();
+                    let id = store.put(LOGIN, local, false).unwrap();
+                    let mut incoming = found(name, label, b"import fixture", time);
+                    incoming.item.attributes.clone_from(&wanted);
+                    if label == "Note" {
+                        incoming.item.attributes.insert("xdg:schema".into(), "fixture.Legacy".into());
+                    }
+                    let expected = [(id, b"local fixture".as_slice())];
+                    let copied = crate::import(&mut store, vec![incoming]);
+                    let kept_in_memory = login_matches(&store, &wanted) == expected;
+                    heal_and_save(&mut store);
+                    let reopened = Store::open(&path, key).unwrap();
+                    if copied != 0 || !kept_in_memory || login_matches(&reopened, &wanted) != expected {
+                        replaced.push((name, time, label));
+                    }
+                }
+            }
+        }
+        assert!(replaced.is_empty(), "login imports replaced or shadowed a local item: {replaced:?}");
+    }
+
+    #[test]
+    fn login_import_checks_a_local_case_variant_before_startup_heals_it() {
+        let temp = crate::test_dir::new("login-legacy-local-");
+        let path = temp.path().join("secrets.store");
+        let key = new_key();
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        store.data.collections.push(Collection::new("Login", "Login"));
+        let local = found("Login", "Note", b"legacy local fixture", 10).item;
+        let wanted = local.attributes.clone();
+        store.put("Login", local, false).unwrap();
+        let copied = crate::import(&mut store, vec![found("lOgIn", "Note", b"import fixture", 11)]);
+        heal_and_save(&mut store);
+        let reopened = Store::open(&path, key).unwrap();
+        let found = login_matches(&reopened, &wanted);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].1, b"legacy local fixture");
+        assert_eq!(copied, 0);
+    }
+
+    #[test]
+    fn login_import_refreshes_legacy_copies_and_keeps_a_same_second_local_edit() {
+        for (recorded, incoming) in [("login", "Login"), ("Login", "lOgIn"), ("lOgIn", "login")] {
+            let temp = crate::test_dir::new("login-refresh-");
+            let path = temp.path().join("secrets.store");
+            let key = new_key();
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            // Earlier imports put the item in login and recorded the original spelling.
+            let old = found(recorded, "Note", b"first fixture", 10).item;
+            let wanted = old.attributes.clone();
+            store.data.imported.insert(identity(recorded, &old.label, &old.attributes), old.modified);
+            store.put_copy(LOGIN, old);
+            let id = login_matches(&store, &wanted)[0].0;
+            assert_eq!(crate::import(&mut store, vec![found(recorded, "Note", b"older fixture", 9)]), 0);
+            heal_and_save(&mut store);
+
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            assert_eq!(crate::import(&mut store, vec![found(incoming, "Note", b"new fixture", 11)]), 1, "{recorded} -> {incoming}");
+            assert_eq!(login_matches(&store, &wanted), [(id, b"new fixture".as_slice())]);
+            store.heal();
+            let local = found(LOGIN, "Note", b"edited fixture", 11).item;
+            store.data.serving_since = Some(1);
+            assert_eq!(store.put(LOGIN, local, true), Some(id));
+            store.note_changed(LOGIN, id);
+            heal_and_save(&mut store);
+
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            assert_eq!(crate::import(&mut store, vec![found(recorded, "Note", b"another fixture", 12)]), 0, "{incoming} -> {recorded}");
+            heal_and_save(&mut store);
+            let reopened = Store::open(&path, key).unwrap();
+            assert_eq!(login_matches(&reopened, &wanted), [(id, b"edited fixture".as_slice())]);
+        }
+    }
+
+    #[test]
+    fn login_import_does_not_restore_deleted_items_under_another_spelling() {
+        let mut restored = Vec::new();
+        for (original, next) in [("login", "Login"), ("Login", "lOgIn"), ("lOgIn", "login")] {
+            let temp = crate::test_dir::new("login-deleted-");
+            let path = temp.path().join("secrets.store");
+            let key = new_key();
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            let from_file = |name| found(name, "Note", b"deleted fixture", 10);
+            assert_eq!(crate::import(&mut store, vec![from_file(original)]), 1);
+            store.data.serving_since = Some(1);
+            let deleted = store.collection_mut(LOGIN).unwrap().items.pop().unwrap();
+            store.note_gone(LOGIN, &deleted.label, &deleted.attributes);
+            heal_and_save(&mut store);
+            let mut store = Store::open(&path, key.clone()).unwrap();
+
+            assert_eq!(crate::import(&mut store, vec![from_file(original)]), 0);
+            assert!(login_matches(&store, &deleted.attributes).is_empty());
+            let copied = crate::import(&mut store, vec![from_file(next)]);
+            heal_and_save(&mut store);
+            let reopened = Store::open(&path, key).unwrap();
+            if copied != 0 || !login_matches(&reopened, &deleted.attributes).is_empty() {
+                restored.push((original, next));
+            }
+        }
+        assert!(restored.is_empty(), "rescanning under a case variant restored a deleted item: {restored:?}");
+    }
+
+    #[test]
+    fn login_import_keeps_a_collision_skipped_after_the_local_item_is_deleted() {
+        let temp = crate::test_dir::new("login-deleted-core-");
+        let path = temp.path().join("secrets.store");
+        let key = new_key();
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        let local_item = found(LOGIN, "Local\nnote", b"local fixture", 10).item;
+        let wanted = local_item.attributes.clone();
+        local(&mut store, LOGIN, local_item);
+        let imported = |spelling| {
+            let mut incoming = found(spelling, "Other label", b"import fixture", 11);
+            incoming.item.attributes.clone_from(&wanted);
+            incoming
+        };
+        assert_eq!(crate::import(&mut store, vec![imported("Login")]), 0);
+        assert_eq!(login_matches(&store, &wanted)[0].1, b"local fixture");
+        let deleted = store.collection_mut(LOGIN).unwrap().items.pop().unwrap();
+        store.note_gone(LOGIN, &deleted.label, &deleted.attributes);
+        heal_and_save(&mut store);
+
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        let copied = crate::import(&mut store, vec![imported("lOgIn")]);
+        heal_and_save(&mut store);
+        let reopened = Store::open(&path, key).unwrap();
+        assert_eq!((copied, login_matches(&reopened, &wanted).len()), (0, 0), "the deleted item's attributes still block the file's other label");
+    }
+
+    #[test]
+    fn login_import_refreshes_after_healing_matching_imported_labels() {
+        let mut outcomes = Vec::new();
+        for alternate_time in [9, 11] {
+            let temp = crate::test_dir::new("login-heal-imports-");
+            let path = temp.path().join("secrets.store");
+            let key = new_key();
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            let first = found("login", "Note", b"first fixture", 10);
+            let wanted = first.item.attributes.clone();
+            assert_eq!(crate::import(&mut store, vec![first]), 1);
+            store.heal();
+            store.data.serving_since = Some(1);
+            store.save().unwrap();
+
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            let mut alternate = found("Login", "Other label", b"alternate fixture", alternate_time);
+            alternate.item.attributes.clone_from(&wanted);
+            let copied = crate::import(&mut store, vec![alternate]);
+            heal_and_save(&mut store);
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            let winner = store.collection(LOGIN).unwrap().items.iter().find(|item| item.matches(&wanted)).unwrap();
+            let winner_label = winner.label.clone();
+            let winner_id = winner.id;
+            let mut next = found("lOgIn", &winner_label, b"refresh fixture", 12);
+            next.item.attributes.clone_from(&wanted);
+            let refreshed = crate::import(&mut store, vec![next]);
+            heal_and_save(&mut store);
+            let reopened = Store::open(&path, key).unwrap();
+            let refreshed_in_place = login_matches(&reopened, &wanted) == [(winner_id, b"refresh fixture".as_slice())];
+            outcomes.push((copied, winner_label, refreshed, refreshed_in_place));
+        }
+        assert_eq!(outcomes, [(0, "Note".into(), 1, true), (1, "Other label".into(), 1, true)]);
+    }
+
+    #[test]
+    fn login_healing_keeps_a_legacy_local_item_over_a_newer_import() {
+        let mut outcomes = Vec::new();
+        let mut edited_first = false;
+        for schema in [GENERIC, "fixture.Legacy"] {
+            let temp = crate::test_dir::new("login-heal-local-");
+            let path = temp.path().join("secrets.store");
+            let key = new_key();
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            let mut imported = found("login", "Note", b"import fixture", 11);
+            let wanted = imported.item.attributes.clone();
+            imported.item.attributes.insert("xdg:schema".into(), schema.into());
+            assert_eq!(crate::import(&mut store, vec![imported]), 1);
+            store.data.collections.push(Collection::new("Login", "Login"));
+            let mut local_item = found("Login", "Note", b"local fixture", 10).item;
+            local_item.attributes.clone_from(&wanted);
+            local(&mut store, "Login", local_item);
+            store.data.aliases.insert("old_login".into(), "Login".into());
+            store.save().unwrap();
+
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            store.heal_legacy_login();
+            heal_and_save(&mut store);
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            let local_attrs = BTreeMap::from([("xdg:schema".into(), GENERIC.into())]);
+            let schema_attrs = BTreeMap::from([("xdg:schema".into(), schema.into())]);
+            let check = |store: &Store| {
+                let kept = login_matches(store, &wanted);
+                let local = login_matches(store, &local_attrs);
+                let import_kept = login_matches(store, &schema_attrs).iter().any(|&(_, bytes)| bytes == b"import fixture");
+                assert_eq!(local.len(), 1);
+                assert_eq!(local[0].1, b"local fixture");
+                assert_eq!(store.alias("old_login"), Some(LOGIN));
+                (kept.len(), kept.first().is_some_and(|&(_, bytes)| bytes == b"local fixture"), import_kept)
+            };
+            let initial = check(&store);
+            heal_and_save(&mut store);
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            outcomes.push([initial, check(&store)]);
+
+            if schema != GENERIC {
+                let id = login_matches(&store, &schema_attrs)[0].0;
+                // A change in the same second still makes this item local.
+                store.data.serving_since = None;
+                store.collection_mut(LOGIN).unwrap().item_mut(id).unwrap().secret = Zeroizing::new(b"edited fixture".to_vec());
+                store.note_changed(LOGIN, id);
+                heal_and_save(&mut store);
+                let reopened = Store::open(&path, key).unwrap();
+                let kept = login_matches(&reopened, &wanted);
+                edited_first = kept.len() == 2 && kept[0] == (id, b"edited fixture");
+            }
+        }
+        assert_eq!(outcomes, [[(1, true, false); 2], [(2, true, true); 2]], "startup and later healing keep the local match first and preserve the distinct schema");
+        assert!(edited_first, "editing the newer import gives it local lookup priority");
+    }
+
+    #[test]
+    fn login_healing_keeps_the_newer_legacy_import_refreshable() {
+        let mut outcomes = Vec::new();
+        for (canonical_time, legacy_time) in [(11, 10), (10, 11)] {
+            let temp = crate::test_dir::new("login-heal-known-");
+            let path = temp.path().join("secrets.store");
+            let key = new_key();
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            let canonical = found("login", "Note", b"canonical fixture", canonical_time);
+            let wanted = canonical.item.attributes.clone();
+            old_import(&mut store, canonical);
+            old_import(&mut store, found("Login", "Note", b"legacy fixture", legacy_time));
+            store.data.serving_since = Some(1);
+            store.save().unwrap();
+
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            heal_and_save(&mut store);
+            let mut store = Store::open(&path, key.clone()).unwrap();
+            let before = login_matches(&store, &wanted);
+            let (id, bytes) = before[0];
+            let expected = if canonical_time > legacy_time { b"canonical fixture".as_slice() } else { b"legacy fixture".as_slice() };
+            let newer_kept = before.len() == 1 && bytes == expected;
+            let refreshed = crate::import(&mut store, vec![found("Login", "Note", b"refresh fixture", 12)]);
+            heal_and_save(&mut store);
+            let reopened = Store::open(&path, key).unwrap();
+            outcomes.push((newer_kept, refreshed, login_matches(&reopened, &wanted) == [(id, b"refresh fixture".as_slice())]));
+        }
+        assert_eq!(outcomes, [(true, 1, true), (true, 1, true)], "the newer import remains refreshable whichever collection held it");
+    }
+
+    #[test]
+    fn login_healing_keeps_canonical_local_provenance_through_the_next_import() {
+        let temp = crate::test_dir::new("login-heal-provenance-");
+        let path = temp.path().join("secrets.store");
+        let key = new_key();
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        let local = found(LOGIN, "Note", b"local fixture", 10).item;
+        let wanted = local.attributes.clone();
+        let id = store.put(LOGIN, local, false).unwrap();
+        old_import(&mut store, found("Login", "Note", b"legacy fixture", 10));
+        store.save().unwrap();
+
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        assert!(store.data.changed.is_empty());
+        assert_eq!(store.heal_legacy_login().merged, ["Login"]);
+        assert_eq!(login_matches(&store, &wanted), [(id, b"local fixture".as_slice())]);
+        let copied = crate::import(&mut store, vec![found("Login", "Note", b"new import fixture", 11)]);
+        heal_and_save(&mut store);
+        let reopened = Store::open(&path, key).unwrap();
+        assert_eq!(login_matches(&reopened, &wanted), [(id, b"local fixture".as_slice())]);
+        assert_eq!(copied, 0);
+    }
+
+    #[test]
+    fn login_import_keeps_distinct_schema_items_in_either_scan_order() {
+        const NOTE_SCHEMA: &str = "org.gnome.keyring.Note";
+        let mut outcomes = Vec::new();
+        for explicit_generic in [false, true] {
+            for reverse in [false, true] {
+                let temp = crate::test_dir::new("login-import-schemas-");
+                let path = temp.path().join("secrets.store");
+                let key = new_key();
+                let mut store = Store::open(&path, key.clone()).unwrap();
+                let mut generic = found("login", "Generic", b"generic fixture", 10);
+                generic.item.attributes.clear();
+                if explicit_generic {
+                    generic.item.attributes.insert("xdg:schema".into(), GENERIC.into());
+                }
+                let mut note = found("login", "Note", b"note fixture", 11);
+                note.item.attributes = BTreeMap::from([("xdg:schema".into(), NOTE_SCHEMA.into())]);
+                let incoming = if reverse { vec![note, generic] } else { vec![generic, note] };
+                let copied = crate::import(&mut store, incoming);
+                heal_and_save(&mut store);
+
+                let reopened = Store::open(&path, key).unwrap();
+                let finds = |schema, bytes: &[u8]| {
+                    let attrs = BTreeMap::from([("xdg:schema".into(), String::from(schema))]);
+                    let items = login_matches(&reopened, &attrs);
+                    items.len() == 1 && items[0].1 == bytes
+                };
+                outcomes.push((copied, finds(GENERIC, b"generic fixture"), finds(NOTE_SCHEMA, b"note fixture")));
+            }
+        }
+        assert_eq!(outcomes, [(2, true, true); 4], "schema-specific lookups find both imported items");
+    }
+
+    const NOTE_SCHEMA: &str = "org.gnome.keyring.Note";
+
+    fn login_schema_pair(generic_label: &str) -> Vec<crate::gnome::Found> {
+        let mut generic = found(LOGIN, generic_label, b"generic fixture", 10);
+        generic.item.attributes.clear();
+        let mut note = found("Login", "Note", b"note fixture", 11);
+        note.item.attributes = BTreeMap::from([("xdg:schema".into(), NOTE_SCHEMA.into())]);
+        vec![generic, note]
+    }
+
+    fn assert_login_schemas_with_local_first(store: &Store, generic_secret: &[u8]) {
+        let generic = BTreeMap::from([("xdg:schema".into(), GENERIC.into())]);
+        let note = BTreeMap::from([("xdg:schema".into(), NOTE_SCHEMA.into())]);
+        let generic_matches = login_matches(store, &generic);
+        let note_matches = login_matches(store, &note);
+        let all = login_matches(store, &BTreeMap::new());
+        assert_eq!(generic_matches.len(), 1);
+        assert_eq!(generic_matches[0].1, generic_secret);
+        assert_eq!(note_matches.len(), 1, "the separately searchable Note survives healing");
+        assert_eq!(note_matches[0].1, b"note fixture");
+        assert_eq!(all, [generic_matches[0], note_matches[0]], "the local match comes first even though the import is newer");
+    }
+
+    #[test]
+    fn login_healing_keeps_other_schemas_beside_a_multiline_import() {
+        let temp = crate::test_dir::new("login-heal-multiline-schema-");
+        let path = temp.path().join("secrets.store");
+        let key = new_key();
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        assert_eq!(crate::import(&mut store, login_schema_pair("Generic\nentry")), 2);
+        heal_and_save(&mut store);
+
+        let reopened = Store::open(&path, key).unwrap();
+        assert_login_schemas_with_local_first(&reopened, b"generic fixture");
+    }
+
+    #[test]
+    fn login_healing_keeps_other_schemas_after_a_local_edit() {
+        let temp = crate::test_dir::new("login-heal-edited-schema-");
+        let path = temp.path().join("secrets.store");
+        let key = new_key();
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        assert_eq!(crate::import(&mut store, login_schema_pair("Generic")), 2);
+        heal_and_save(&mut store);
+
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        let generic = BTreeMap::from([("xdg:schema".into(), GENERIC.into())]);
+        let id = login_matches(&store, &generic)[0].0;
+        store.data.serving_since = Some(1);
+        // A same-second edit leaves Generic older than the imported Note.
+        store.collection_mut(LOGIN).unwrap().item_mut(id).unwrap().secret = Zeroizing::new(b"edited fixture".to_vec());
+        store.note_changed(LOGIN, id);
+        store.save().unwrap();
+
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        heal_and_save(&mut store);
+        let reopened = Store::open(&path, key).unwrap();
+        assert_login_schemas_with_local_first(&reopened, b"edited fixture");
+    }
+
+    #[test]
+    fn login_import_selects_the_newest_copy_before_copying_ambiguous_labels() {
+        let mut outcomes = Vec::new();
+        for multiline_time in [10, 11] {
+            for reverse in [false, true] {
+                let temp = crate::test_dir::new("login-newest-label-");
+                let path = temp.path().join("secrets.store");
+                let key = new_key();
+                let mut store = Store::open(&path, key.clone()).unwrap();
+                let mut plain = found("Login", "Note", b"plain fixture", 11);
+                let wanted = plain.item.attributes.clone();
+                plain.item.attributes.insert("xdg:schema".into(), GENERIC.into());
+                let mut multiline = found("login", "Note\nother label", b"multiline fixture", multiline_time);
+                multiline.item.attributes.clone_from(&wanted);
+                let copies = if reverse { vec![plain, multiline] } else { vec![multiline, plain] };
+                let copied = crate::import(&mut store, copies);
+                store.data.serving_since = Some(1);
+                heal_and_save(&mut store);
+                let mut store = Store::open(&path, key.clone()).unwrap();
+                let before = login_matches(&store, &wanted);
+                let (id, bytes) = before[0];
+                let plain_kept = before.len() == 1 && bytes == b"plain fixture";
+                let refreshed = crate::import(&mut store, vec![found("Login", "Note", b"refresh fixture", 12)]);
+                heal_and_save(&mut store);
+                let reopened = Store::open(&path, key).unwrap();
+                outcomes.push((copied, plain_kept, refreshed, login_matches(&reopened, &wanted) == [(id, b"refresh fixture".as_slice())]));
+            }
+        }
+        assert_eq!(outcomes, [(1, true, 1, true); 4], "login collisions select the plain newer or tied item in either scan order");
+    }
+
+    #[test]
+    fn login_import_subset_rename_records_the_full_old_identity() {
+        use std::{collections::HashMap, process::Command, time::Duration};
+        use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+
+        let Some(dir) = std::env::var_os("SECRETS_RENAME_TEST_CHILD") else {
+            let folder = crate::test_dir::with_limit("rename-", 102);
+            let dir = folder.path();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "store::tests::login_import_subset_rename_records_the_full_old_identity", "--nocapture"])
+                .env_clear()
+                .env("SECRETS_RENAME_TEST_CHILD", dir)
+                .env("HOME", dir)
+                .env("TMPDIR", dir)
+                .env("XDG_CONFIG_HOME", dir)
+                .env("XDG_RUNTIME_DIR", dir)
+                .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent")
+                .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/bus", dir.display()))
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        };
+        let (_done, guard) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if matches!(guard.recv_timeout(Duration::from_secs(60)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                eprintln!("private login Rename test stalled");
+                std::process::exit(1);
+            }
+        });
+        let dir = PathBuf::from(dir);
+        let address = format!("unix:path={}/bus", dir.display());
+        let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
+        let _bus = smol::spawn(async move { bus.run().await.unwrap() });
+        let path = dir.join("secrets.store");
+        let key = new_key();
+        let mut store = Store::open(&path, key.clone()).unwrap();
+        let mut original = item(&[("application", "fixture"), ("scope", "full")], b"original fixture");
+        original.label = "Before".into();
+        let old_identity = identity(LOGIN, &original.label, &original.attributes);
+        store.data.serving_since = Some(1);
+        let id = store.put(LOGIN, original, false).unwrap();
+        let state = crate::service::State::new(store);
+        let connect = || zbus::blocking::connection::Builder::address(address.as_str()).unwrap().build().unwrap();
+        let server = connect();
+        smol::block_on(state.export(server.inner().object_server())).unwrap();
+        let owner = server.unique_name().unwrap().to_string();
+        let client = connect();
+        let service = zbus::blocking::Proxy::new(&client, owner.clone(), crate::service::ROOT, "org.freedesktop.Secret.Service").unwrap();
+        let (_, session): (OwnedValue, OwnedObjectPath) = service.call("OpenSession", &("plain", Value::from(""))).unwrap();
+        let collection = zbus::blocking::Proxy::new(&client, owner, crate::service::collection_path(LOGIN), "org.freedesktop.Secret.Collection").unwrap();
+        let props = HashMap::from([("org.freedesktop.Secret.Item.Label", Value::from("After")), ("org.freedesktop.Secret.Item.Attributes", Value::from(HashMap::from([("application", "fixture")])))]);
+        let secret = (session, Vec::<u8>::new(), b"replacement fixture".to_vec(), "text/plain");
+        let (item_path, _): (OwnedObjectPath, OwnedObjectPath) = collection.call("CreateItem", &(props, secret, true)).unwrap();
+        assert_eq!(item_path, crate::service::item_path(LOGIN, id));
+
+        let mut reopened = Store::open(&path, key).unwrap();
+        let mut incoming = found("Login", "Before", b"unrelated fixture", 10);
+        incoming.item.attributes = BTreeMap::from([("application".into(), "fixture".into())]);
+        let subset_identity = identity(LOGIN, &incoming.item.label, &incoming.item.attributes);
+        let recorded_old = reopened.data.deleted.contains(&old_identity);
+        let recorded_subset = reopened.data.deleted.contains(&subset_identity);
+        let imported = crate::import(&mut reopened, vec![incoming]);
+        assert_eq!((recorded_old, recorded_subset, imported), (true, false, 1));
+        reopened.heal();
+        let login = reopened.collection(LOGIN).unwrap();
+        assert_eq!(login.item(id).unwrap().attributes["scope"], "full");
+        assert!(login.items.iter().any(|item| item.label == "Before" && item.secret.as_slice() == b"unrelated fixture"));
     }
 
     #[test]

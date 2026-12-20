@@ -28627,6 +28627,30 @@ the switch that once handed them back to GNOME Keyring is gone.
     collection ID until it was split off (below). No other file takes
     that id or copies its records.
 
+  In the login collection, a local item wins a collision on the core
+  attributes, including when the imported label or `xdg:schema` differs.
+  The same check covers older login collections that startup will merge.
+  A later import can refresh a copy in place when the store knows it
+  came from an import and has no local edits. Startup merges legacy
+  login collections before importing and saves each surviving item's
+  local or imported status. Items with different schemas can share a
+  history key, so later heals use the saved status of each item.
+  For older rows without that status, the item's time must match its
+  import record and there must be no local change or deletion record.
+  A login file's import record can still use its original spelling.
+  Among incoming login items with the same attributes and schema, the
+  newest is copied once. An omitted schema counts as Generic, as it
+  does during healing. If times match, a single-line label takes
+  precedence over a multiline label. Local deletions reserve the core
+  attributes even if the file uses another label. A rename through
+  `CreateItem` records the old label with the
+  stored item's full attributes. Startup healing orders local login
+  items before untouched imports so they are found first. It deduplicates
+  items by their full attributes, so distinct schemas can still be
+  searched separately. It keeps the import records when it removes
+  duplicates made only by imports.
+  Skipped items leave the prior import records in place.
+
   An id is taken when a collection has it, a marker names it, or a
   record in `imported`, `changed` or `deleted` names it as its
   collection. New ids for imports and for `CreateCollection` skip every
@@ -28670,9 +28694,9 @@ the switch that once handed them back to GNOME Keyring is gone.
   item with its identity is no longer pending, and later updates write
   into that item as usual.
 
-  A file can hold one item twice, with the same label and attributes. An
-  import counts only the first copy at the latest time, so an older copy
-  can't set the item's record back and restore an item deleted here.
+  For other keyring files, the import keeps the first copy at the
+  latest time among items with the same label and attributes. An older
+  copy cannot set the record back and restore an item deleted here.
 
   At startup, a collection stored under an id that no D-Bus path can
   hold gets the id its file owns. If an older version imported the file
