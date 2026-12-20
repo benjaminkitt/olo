@@ -7537,9 +7537,6 @@ Hold duration:
 Hold it there…
 請保持不動…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-按住該鍵，在有 Olo 邊框的視窗內拖曳。滑鼠左鍵移動視窗，右鍵調整視窗大小。按住該鍵時，應用程式不會收到滑鼠左鍵或右鍵的點擊。
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 說話時按住麥克風按鈕，也可以點一下開始錄製，錄完後點「傳送」。
 

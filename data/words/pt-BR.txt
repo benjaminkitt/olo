@@ -7579,9 +7579,6 @@ Tempo de pressão:
 Hold it there…
 Mantenha nessa posição…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-Mantenha a tecla pressionada e arraste dentro de uma janela com moldura do Olo. O botão esquerdo move a janela e o direito altera seu tamanho. Enquanto a tecla estiver pressionada, o aplicativo não recebe cliques com o botão esquerdo nem com o direito.
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 Mantenha o botão do microfone pressionado enquanto fala ou clique nele para gravar até clicar em Enviar.
 

@@ -7579,9 +7579,6 @@ Duur van indrukken:
 Hold it there…
 Houd zo vast…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-Houd de toets ingedrukt en sleep binnen een venster met een Olo-kader. Met de linkerknop verplaats je het venster en met de rechterknop wijzig je de grootte. Zolang je de toets ingedrukt houdt, krijgt de app geen klikken met de linker- of rechterknop.
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 Houd de microfoonknop ingedrukt terwijl u spreekt. U kunt ook eenmaal klikken om op te nemen en daarna op Verzenden klikken.
 

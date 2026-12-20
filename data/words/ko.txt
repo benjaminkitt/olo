@@ -7537,9 +7537,6 @@ Hold duration:
 Hold it there…
 그대로 대고 계세요…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-키를 누른 채 Olo 테두리가 있는 창 안쪽을 드래그하세요. 왼쪽 버튼으로 창을 이동하고 오른쪽 버튼으로 크기를 조절합니다. 키를 누르는 동안 앱에는 왼쪽이나 오른쪽 버튼의 클릭이 전달되지 않습니다.
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 말하는 동안 마이크 버튼을 길게 누르세요. 한 번 클릭해 녹음을 시작하고 ‘보내기’를 클릭해 마칠 수도 있습니다.
 

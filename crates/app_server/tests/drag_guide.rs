@@ -779,22 +779,6 @@ fn modifier_drag_moves_and_resizes_a_window_without_a_frame() {
 }
 
 #[test]
-fn modifier_drag_leaves_a_fullscreen_window_without_a_frame_alone() {
-    let server = TestServer::start("1280x800");
-    let mut full = DragWindow::open_frameless(&server, "Plain", "olo.test.plain", 420, 300);
-    full.toplevel.set_fullscreen(None);
-    let before = wait_until(&server, &mut [&mut full], "fullscreen window", |s| {
-        s.list_windows().into_iter().find(|w| w.title == "Plain" && w.fullscreen && !w.settling && w.content.is_some_and(|c| c.width > 420))
-    });
-    set_drag_key(&server, DragKey::Alt);
-    modifier_drag(&server, KEY_LEFT_ALT, BTN_LEFT, (200, 150), (260, 210));
-    modifier_drag(&server, KEY_LEFT_ALT, BTN_RIGHT, (200, 150), (260, 210));
-    full.sync("fullscreen receives its presses");
-    assert_eq!(full.app.pressed_buttons, [BTN_LEFT, BTN_RIGHT]);
-    assert_eq!(find_win(&server, before.id).frame, before.frame);
-}
-
-#[test]
 fn upper_left_resize_anchors_each_commit_without_raising_the_window() {
     let server = TestServer::start("2560x1600");
     let (mut a, mut b, id, other, _) = open_pair(&server);
@@ -923,8 +907,9 @@ fn modifier_press_outside_a_dialog_reaches_the_fullscreen_window() {
     assert!(point.0 < before.x || point.0 >= before.x + before.width || point.1 < before.y || point.1 >= before.y + before.height);
     set_drag_key(&server, DragKey::Alt);
     modifier_drag(&server, KEY_LEFT_ALT, BTN_LEFT, point, (point.0 + 60, point.1 + 60));
-    sync_client(&full.conn, &mut full.queue, &mut full.app, "fullscreen receives its press");
-    assert_eq!(full.app.pressed_buttons, [BTN_LEFT]);
+    modifier_drag(&server, KEY_LEFT_ALT, BTN_RIGHT, point, (point.0 + 60, point.1 + 60));
+    sync_client(&full.conn, &mut full.queue, &mut full.app, "fullscreen receives its presses");
+    assert_eq!(full.app.pressed_buttons, [BTN_LEFT, BTN_RIGHT]);
     assert_eq!(server.list_windows().into_iter().find(|w| w.title == "Notes").unwrap().frame, Some(before));
 }
 

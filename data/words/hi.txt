@@ -7579,9 +7579,6 @@ Hold duration:
 Hold it there…
 वहीं रखें…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-कुंजी दबाए रखें और Olo फ़्रेम वाली विंडो के अंदर खींचें। बायाँ बटन विंडो को खिसकाता है और दायाँ बटन उसका आकार बदलता है। कुंजी दबाए रखने पर ऐप को बाएँ या दाएँ बटन के क्लिक नहीं मिलते।
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 बोलते समय माइक्रोफ़ोन बटन दबाए रखें। या एक बार क्लिक करके रिकॉर्ड करें और पूरा होने पर “भेजें” पर क्लिक करें।
 

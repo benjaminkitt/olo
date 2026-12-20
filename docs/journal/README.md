@@ -4,6 +4,20 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-20
+
+### A key-held drag moves a window with its own title bar
+
+*07:36* — With Dragging a Window set to Left Alt or Super, a left drag inside a window that draws its own title bar moves it, and a right drag resizes it, as in a window with an Olo frame. The app gets neither press.
+
+![A key-held drag moves a window with its own title bar](2026-12-20/073650-a-key-held-drag-moves-a-window-with-its-own-titl.png)
+
+### A key-held drag left a window with its own title bar in place
+
+*07:36* — With Dragging a Window set to Super, a drag inside a GTK window with a header bar went to the app as a click, and the window stayed where it was. Only windows with an Olo frame moved.
+
+![A key-held drag left a window with its own title bar in place](2026-12-20/073644-a-key-held-drag-left-a-window-with-its-own-title.png)
+
 ## 2026-12-19
 
 ### StyledEdit shows an export in progress

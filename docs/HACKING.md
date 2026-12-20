@@ -15196,7 +15196,7 @@ and Windows key swap. Right Alt remains available for AltGr.
 
 Physical and synthetic buttons use `pointer_button`. A press marks Super
 used so its release cannot open the command palette as a standalone tap.
-`begin_content_drag` uses the current pointer target after repointing
+`begin_press_drag` uses the current pointer target after repointing
 and starts the existing move or resize grab with that press's serial.
 The grab clears pointer focus before dispatch. The app receives neither
 the press nor the release. The frame, tab, popups, fullscreen windows and
