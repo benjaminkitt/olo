@@ -1936,6 +1936,14 @@ given it after (`the_status_line_at`); a connection it never answers on is to
 sockets at `/nonexistent/…`, in six tests and a helper, and two tests' folders of their own;
 two more in Armada's German test went there with them).
 
+A test window's person is zoe on every computer: under `cfg(test)`,
+`LocalUserConfig::default()` names zoe instead of reading `$USER`. It used to
+take the account running the tests. On 2026-12-19 the release dry run in a
+Fedora VM, as the account `sam`, failed: Armada hides the window's own person
+from Who's Here, so it hid the sam a test had put in another project. A
+presence test names its other people anything but zoe, or sets
+`config.user.handle` itself.
+
 In the German Out of Quota fixture at 2×, six new decisions took the Status
 badge from 4 to 10 and added an Activity badge. The 618 × 357-content quarter
 folded its tabs into Bereich while Agent Screens was selected. The old Activity

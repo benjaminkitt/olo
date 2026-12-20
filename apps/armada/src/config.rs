@@ -189,7 +189,15 @@ pub struct LocalUserConfig {
 }
 
 impl Default for LocalUserConfig {
+    /// The account's name, until the person gives a handle of their own. Under test the
+    /// person is zoe, a made-up one, on every computer. (Test windows used to take the
+    /// account running the tests for their person. Where that account was sam, a window
+    /// took the sam a test had put in another project for its own person and hid them from
+    /// Who's Here, 2026-12-19.)
     fn default() -> Self {
+        #[cfg(test)]
+        let user = String::from("zoe");
+        #[cfg(not(test))]
         let user = std::env::var("USER").unwrap_or_else(|_| "operator".into());
         Self { handle: user.clone(), email: String::new(), display_name: user }
     }

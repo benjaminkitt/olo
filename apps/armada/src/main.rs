@@ -12464,12 +12464,17 @@ mod tree_rows {
         .unwrap();
         ask(&window, move |app, cx| {
             app.status = Some(status);
+            cx.invalidate();
+        });
+        // (The window's person is zoe, wherever the test runs: `LocalUserConfig`'s default.)
+        assert!(shows(&window, "zoe · 5 live · v0.1.0"), "the count and version, connected, {width} wide");
+        ask(&window, |app, cx| {
             app.connecting = true;
             app.reconnect_try = 2;
             cx.invalidate();
         });
         assert!(shows(&window, "Connecting to build-box again…"), "{width} wide");
-        assert!(!shows(&window, "olo-agent-armada · 5 live · v0.1.0"), "the last count and version, while connecting again");
+        assert!(!shows(&window, "zoe · 5 live · v0.1.0"), "the last count and version, while connecting again");
         window.close();
     }
 
