@@ -15,6 +15,7 @@ use olo_armada_proto::files::{Delivery, DeliveryKind, DeliveryOwner, NOTE_MAX, s
 use olo_kit::widgets::{SMALL_BUTTON_HEIGHT, button_width};
 
 use super::*;
+use crate::activity_tab::{SavedKey, SavedReceipt};
 use crate::saving::{self, Progress};
 
 /// The least a file's name keeps beside its buttons: less, and they go on the line under it.
@@ -36,8 +37,6 @@ pub(crate) struct PinFiles {
 /// Files of a pin being saved: whose, where they are filed, how far, and the way to stop.
 pub(crate) struct PinSaving {
     pin: String,
-    host: String,
-    tree: String,
     stop: Arc<AtomicBool>,
     progress: Progress,
 }
@@ -51,8 +50,8 @@ pub(crate) enum FilesMsg {
     Show(String),
     Stop,
     Progress(Progress),
-    /// One saved (its item, where), as the rest go on.
-    Saved(String, std::path::PathBuf),
+    /// One file saved and recorded, as the rest go on.
+    Saved(SavedReceipt),
     /// Saving ended: why it stopped short, if it did, and whether the person stopped it.
     Ended(Option<String>, bool),
 }
@@ -221,7 +220,9 @@ impl ArmadaApp {
                 let Some(first) = files.first() else { return };
                 let stop = Arc::new(AtomicBool::new(false));
                 let progress = Progress { name: first.name.clone(), index: 1, count: files.len(), done: 0, total: files.iter().map(|f| f.size).sum() };
-                self.pins_pane.files.saving = Some(PinSaving { pin, host: self.host_key(), tree, stop: stop.clone(), progress });
+                let host = self.host_key();
+                let writer = self.activity.saved.writer();
+                self.pins_pane.files.saving = Some(PinSaving { pin, stop: stop.clone(), progress });
                 let folder = saving::save_folder(&self.saves_under());
                 let to = cx.messenger();
                 let _ = std::thread::Builder::new().name("armada-pin-save".into()).spawn(move || {
@@ -232,7 +233,8 @@ impl ArmadaApp {
                         &folder,
                         &stop,
                         &mut |file, path| {
-                            saved_to.send(Msg::Pins(PinsMsg::Files(FilesMsg::Saved(file.item_id.clone(), path))));
+                            let key = SavedKey { host: host.clone(), tree: file.tree_id.clone(), item: file.item_id.clone() };
+                            saved_to.send(Msg::Pins(PinsMsg::Files(FilesMsg::Saved(writer.record(key, path)))));
                         },
                         &mut |p| {
                             told.send(Msg::Pins(PinsMsg::Files(FilesMsg::Progress(p))));
@@ -265,10 +267,8 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             }
-            FilesMsg::Saved(item, path) => {
-                if let Some(saving) = &self.pins_pane.files.saving {
-                    self.activity.saved.put(&saving.host, &saving.tree, &item, path);
-                }
+            FilesMsg::Saved(receipt) => {
+                self.activity.saved.recorded(receipt);
                 self.pin_files_known();
                 cx.invalidate();
             }

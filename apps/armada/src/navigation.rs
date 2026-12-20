@@ -709,7 +709,7 @@ impl ArmadaApp {
                 self.activity.filter = p.activity_filter;
                 self.activity_took(page, false, cx);
             } else {
-                self.activity_message(crate::activity_tab::ActivityMsg::Filter(p.activity_filter as usize), cx);
+                self.activity_set_filter(p.activity_filter, cx);
             }
             self.activity.want = None;
             self.activity.selected.clear();
@@ -741,4 +741,68 @@ impl ArmadaApp {
         }
         cx.invalidate();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn activity_history_restores_its_filter_during_a_save_check() {
+    use crate::{
+        activity_tab::tests::file_control_conn,
+        projects::test_host::{WAIT, ask, serve, status},
+    };
+    use olo_armada_proto::activity::{ActivityKind, ActivityPage};
+
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("activity-history-filter");
+    let sock = dir.join("host.sock");
+    let asked = serve(&sock, |request| match request {
+        Request::ActivityList { .. } => Ok(ResponseData::Activity(ActivityPage::default())),
+        _ => Ok(ResponseData::Ok),
+    });
+    let conn = file_control_conn(sock);
+    let app = olo_kit::open_window(WindowOptions::new("Armada", 1060., 680.), move |cx| {
+        let mut app = ArmadaApp::with_config(None, Default::default(), cx);
+        let mut host = status(true);
+        host.activity = true;
+        app.status = Some(host);
+        app.conn = Some(conn);
+        app.active_tree = Some("t".into());
+        app.activity.tree_id = Some("t".into());
+        app
+    });
+    let filters = ask(&app, |app, cx| {
+        let mut visit = app.here(
+            Destination {
+                host: String::new(),
+                address: String::new(),
+                socket: None,
+                account: String::new(),
+                tree: Some("t".into()),
+                agent: None,
+                tab: MainTab::Activity,
+                status: None,
+                pin: None,
+                job: None,
+                activity: None,
+            },
+            cx,
+        );
+        visit.activity_filter = Filter::Files;
+        assert!(app.reserve_activity_save(None, cx).is_some());
+        app.restore_visit(visit.clone(), None, None, cx);
+        let without_page = app.activity.filter;
+        app.activity.filter = Filter::All;
+        app.restore_visit(visit, Some(ActivityPage::default()), None, cx);
+        (without_page, app.activity.filter)
+    });
+    assert_eq!(filters, (Filter::Files, Filter::Files));
+    let kinds = loop {
+        if let Request::ActivityList { kinds, .. } = asked.recv_timeout(WAIT).expect("history should request the Files list")
+            && !kinds.is_empty()
+        {
+            break kinds;
+        }
+    };
+    assert_eq!(kinds, [ActivityKind::File]);
+    app.close();
 }

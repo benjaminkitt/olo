@@ -190,13 +190,44 @@ pub fn open_saved(path: &Path, name: &str) -> Result<(), String> {
     if runs_code(path) {
         return Err(olo_kit::tr!("{} is a program, and Olo Agent Armada doesn’t open programs: Show in Folder, and open it yourself if you trust it.", name));
     }
+    #[cfg(test)]
+    if test_open::record(path, false) {
+        return Ok(());
+    }
     olo_xdg::open::open(&olo_xdg::open::Target::Path(path.to_owned())).map_err(|e| olo_kit::tr!("Couldn’t open {}: {}.", name, e))
 }
 
 /// `path` shown in its folder: in Tracker, selected, on Olo; its folder opened elsewhere.
 pub fn show_in_folder(path: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    if test_open::record(path, true) {
+        return Ok(());
+    }
     let shown = if olo_kit::theme::is_standalone() { path.parent().map_or(Ok(()), |dir| olo_xdg::open::open(&olo_xdg::open::Target::Path(dir.to_owned()))) } else { olo_kit::tracker::open(path) };
     shown.map_err(|e| olo_kit::tr!("Couldn’t show it: {}.", e))
+}
+
+#[cfg(test)]
+pub(crate) mod test_open {
+    use std::{
+        collections::HashMap,
+        path::{Path, PathBuf},
+        sync::{LazyLock, Mutex, mpsc},
+    };
+
+    static WATCHES: LazyLock<Mutex<HashMap<PathBuf, mpsc::Sender<bool>>>> = LazyLock::new(Mutex::default);
+
+    pub(crate) fn watch(path: PathBuf) -> mpsc::Receiver<bool> {
+        let (sent, received) = mpsc::channel();
+        assert!(WATCHES.lock().unwrap().insert(path, sent).is_none());
+        received
+    }
+
+    pub(super) fn record(path: &Path, reveal: bool) -> bool {
+        let Some(watch) = WATCHES.lock().unwrap().remove(path) else { return false };
+        let _ = watch.send(reveal);
+        true
+    }
 }
 
 #[cfg(test)]
