@@ -747,6 +747,8 @@ struct DesktopRuntimeScreen {
     #[serde(default)]
     started: u64,
     #[serde(default)]
+    launch_token: Option<[u8; 16]>,
+    #[serde(default)]
     start_ticks: Option<u64>,
     #[serde(default)]
     width: i32,
@@ -1221,7 +1223,7 @@ fn load_single_desktop_screen(
     };
     let owner_pane = owner_rec.map(|o| OwnerPane { host_key: o.host_key.clone(), session_id: o.session_id.clone(), block_id: o.block_id.clone() });
     let started_by = owner_rec.and_then(|o| o.started_by.clone());
-    let (state, width, height, scale, sound, pid, started, controlled) = match running {
+    let (state, width, height, scale, sound, pid, started, launch_token, controlled) = match running {
         Some(rt) => (
             HostScreenState::Running,
             rt.width,
@@ -1230,11 +1232,12 @@ fn load_single_desktop_screen(
             rt.sound,
             Some(rt.pid),
             (rt.started > 0).then_some(rt.started),
+            rt.launch_token,
             olo_screen_pane::screens::controlled_in(rt_dir, name),
         ),
         None => {
             let (kw, kh, ks, ksound) = kept_meta.unwrap_or((0, 0, 1.0, false));
-            (if archived { HostScreenState::Archived } else { HostScreenState::Stopped }, kw, kh, ks, ksound, None, None, false)
+            (if archived { HostScreenState::Archived } else { HostScreenState::Stopped }, kw, kh, ks, ksound, None, None, None, false)
         }
     };
     Some(RexScreen {
@@ -1247,6 +1250,7 @@ fn load_single_desktop_screen(
         sound,
         pid,
         started,
+        launch_token,
         last_used,
         actions,
         controlled,
@@ -8539,6 +8543,7 @@ mod tests {
             sound: false,
             pid: (state == HostScreenState::Running).then_some(100),
             started: (state == HostScreenState::Running).then_some(500),
+            launch_token: None,
             last_used: None,
             actions: Some(0),
             controlled: false,

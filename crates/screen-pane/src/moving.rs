@@ -32,7 +32,7 @@ use olo_kit::moving::{self, MoveTo};
 use olo_kit::{tr, words};
 use olo_protocol::{Client, Reply, Request, UnixDeadlineStream, WindowInfo};
 
-use crate::screens::{CompositorClient, Screen};
+use crate::screens::{CompositorClient, INVENTORY_TIMEOUT, Screen};
 
 /// A display's session: the person's, or an agent screen's.
 #[derive(Debug, Clone)]
@@ -87,10 +87,7 @@ impl Place {
     }
 
     pub fn windows(&self) -> Result<Vec<WindowInfo>, String> {
-        match self.client()?.request(&Request::ListWindows).map_err(|e| e.to_string())? {
-            Reply::Windows { windows } => Ok(windows),
-            other => Err(format!("unexpected reply {other:?}")),
-        }
+        self.windows_within(INVENTORY_TIMEOUT)
     }
 
     /// Query this place's windows within a strict monotonic deadline (never
@@ -542,12 +539,15 @@ fn place_on_workspace(person: &Place, index: u32, output: Option<String>, arriva
 /// index: where windows can be given.
 pub fn person_workspaces() -> Result<Vec<(String, u32, String)>, String> {
     let person = Place::person()?;
-    let count = match person.request(&Request::Workspaces)? {
+    let mut compositor = CompositorClient::connect_until(&person.olo_socket, Instant::now() + INVENTORY_TIMEOUT)?;
+    let count = match compositor.request(&Request::Workspaces)? {
         Reply::Workspaces { count, .. } => count,
+        Reply::Error { message } => return Err(message),
         _ => 1,
     };
-    let outputs = match person.request(&Request::Outputs)? {
+    let outputs = match compositor.request(&Request::Outputs)? {
         Reply::Outputs { outputs } => outputs,
+        Reply::Error { message } => return Err(message),
         _ => Vec::new(),
     };
     let mut displays: Vec<&olo_protocol::OutputInfo> = outputs.iter().filter(|o| o.in_desktop()).collect();
@@ -734,9 +734,56 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 0,
+            launch_token: None,
             bus: None,
             a11y: None,
         }
+    }
+
+    #[test]
+    fn screen_and_place_listings_bound_a_silent_compositor() {
+        isolated_move("moving::tests::screen_and_place_listings_bound_a_silent_compositor", |dir| {
+            let mut outcomes = Vec::new();
+            for direct in [true, false] {
+                let from = Place { screen: Some("source".into()), wayland_display: "source".into(), olo_socket: dir.join(if direct { "direct" } else { "place" }), env: MoveTo::default() };
+                let listener = UnixListener::bind(&from.olo_socket).unwrap();
+                let server = thread::spawn(move || {
+                    let (peer, _) = listener.accept().unwrap();
+                    peer.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+                    let mut peer = BufReader::new(peer);
+                    let mut line = String::new();
+                    peer.read_line(&mut line).unwrap();
+                    assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ListWindows);
+                    peer.get_mut().read(&mut [0]).ok() == Some(0)
+                });
+                let result = if direct { fixture_screen(&from).windows() } else { from.windows() };
+                outcomes.push((direct, server.join().unwrap(), result.unwrap_err()));
+            }
+            assert!(outcomes.iter().all(|(_, closed, error)| *closed && error.contains("compositor request timed out")), "{outcomes:?}");
+        });
+    }
+
+    #[test]
+    fn workspace_inventory_shares_one_compositor_deadline() {
+        isolated_move("moving::tests::workspace_inventory_shares_one_compositor_deadline", |_| {
+            let person = Place::person().unwrap();
+            let (_release, hold) = std::sync::mpsc::channel::<()>();
+            let (sent, requests) = std::sync::mpsc::channel();
+            let worker = serve_requests(&person.olo_socket, move |_, line| {
+                let request = serde_json::from_str::<Request>(line).unwrap();
+                sent.send(request.clone()).unwrap();
+                let _ = hold.recv_timeout(Duration::from_millis(1300));
+                match request {
+                    Request::Workspaces => Some(format!("{}\n", json!({"type": "workspaces", "current": 0, "count": 2}))),
+                    Request::Outputs => None,
+                    other => panic!("unexpected request {other:?}"),
+                }
+            });
+            let result = person_workspaces();
+            stop_server(&person.olo_socket, worker);
+            assert_eq!(requests.into_iter().collect::<Vec<_>>(), [Request::Workspaces, Request::Outputs]);
+            assert!(result.unwrap_err().contains("compositor request timed out"));
+        });
     }
 
     fn give_with_destination(dir: &Path, count: u64, mut reply: impl FnMut(&Request) -> Option<Value> + Send + 'static) -> (Outcome, Vec<Request>) {
@@ -870,20 +917,21 @@ mod tests {
                 record.send(()).unwrap();
                 Vec::new()
             });
+            let mut replacement = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("25").env("OLO_SCREEN", "test").spawn().unwrap();
             let mut screen = fixture_screen(&from);
             screen.started = 1000;
-            let source = LocalScreenSource::from_running(&screen, None, None);
-            let selected = source.session_started();
-            assert_eq!(selected, Some(1000));
-
-            let mut replacement = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("25").env("OLO_SCREEN", &screen.name).spawn().unwrap();
             screen.pid = replacement.id() as i32;
-            screen.started = 2000;
+            screen.launch_token = Some([1; 16]);
+            let source = LocalScreenSource::from_running(&screen, None, None);
+            let selected = source.launch_identity();
+            assert_eq!(selected, Some(screen.launch_identity()));
+
+            screen.launch_token = Some([2; 16]);
             let folder = crate::screens::dir();
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(folder.join("test.json"), serde_json::to_vec(&screen).unwrap()).unwrap();
-            source.set_session_started(Some(screen.started));
-            assert_eq!(crate::screens::get(&screen.name).unwrap().started, 2000);
+            source.set_launch_identity(Some(screen.launch_identity()));
+            assert_eq!(crate::screens::get(&screen.name).unwrap().launch_identity(), screen.launch_identity());
 
             assert!(source.give_windows(None, None).unwrap_err().contains("could not be verified"));
             let why = source.give_windows(selected, None).unwrap_err();
@@ -1539,8 +1587,20 @@ mod tests {
         let dir = folder.path();
         let sock = dir.join("stalled-comp.sock");
         let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        let scr =
-            Screen { name: "qa".into(), wayland_display: "wayland-stalled".into(), olo_socket: sock, pid: 0, width: 800, height: 600, scale: 1.0, sound: false, started: 1000, bus: None, a11y: None };
+        let scr = Screen {
+            name: "qa".into(),
+            wayland_display: "wayland-stalled".into(),
+            olo_socket: sock,
+            pid: 0,
+            width: 800,
+            height: 600,
+            scale: 1.0,
+            sound: false,
+            started: 1000,
+            launch_token: None,
+            bus: None,
+            a11y: None,
+        };
         crate::test_wait::silent(listener, Request::ListWindows, move || send_home(&scr));
     }
 }

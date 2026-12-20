@@ -351,14 +351,17 @@ struct ControlSlot {
 pub struct LocalScreenSource {
     id: ScreenId,
     info: Mutex<ScreenInfo>,
-    /// Running session's `started` timestamp (seconds since epoch) kept separate
-    /// from `info.started_ms` (which stays `None` on local screens so the header
-    /// derives "up …" from history's start action) so Stop confirms generation.
-    expected_started: Mutex<Option<u64>>,
+    session: Mutex<SessionBinding>,
     control: Mutex<ControlSlot>,
     player: Arc<Mutex<OwnedPlayer>>,
     seg_cache: Arc<Mutex<SegmentCache>>,
     history_following: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct SessionBinding {
+    started: Option<u64>,
+    launch: Option<screens::LaunchIdentity>,
 }
 
 impl LocalScreenSource {
@@ -368,7 +371,7 @@ impl LocalScreenSource {
         LocalScreenSource {
             id: info.id.clone(),
             info: Mutex::new(info),
-            expected_started: Mutex::new(None),
+            session: Mutex::new(SessionBinding::default()),
             control: Mutex::new(ControlSlot::default()),
             player: Arc::new(Mutex::new(OwnedPlayer::new(Vec::new()))),
             seg_cache: Arc::new(Mutex::new(SegmentCache::new())),
@@ -379,7 +382,7 @@ impl LocalScreenSource {
     /// Create a source for a running local screen.
     pub fn from_running(screen: &Screen, title: Option<String>, last_used_ms: Option<u64>) -> LocalScreenSource {
         let src = Self::new(screen_info_for(&screen.name, Some(screen), title, false, last_used_ms));
-        *src.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = Some(screen.started);
+        src.set_launch_identity(Some(screen.launch_identity()));
         src
     }
 
@@ -391,7 +394,11 @@ impl LocalScreenSource {
 
     /// Update the expected running session's `started` generation (seconds).
     pub fn set_session_started(&self, started: Option<u64>) {
-        *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = started;
+        *self.session.lock().unwrap_or_else(|e| e.into_inner()) = SessionBinding { started, launch: None };
+    }
+
+    pub fn set_launch_identity(&self, launch: Option<screens::LaunchIdentity>) {
+        *self.session.lock().unwrap_or_else(|e| e.into_inner()) = SessionBinding { started: launch.map(|running| running.started), launch };
     }
 
     /// Replace the cached metadata snapshot (called by the host when its
@@ -762,9 +769,8 @@ impl LocalScreenSource {
             // Final pass B.2 (#5/#24): verify the session we are about to
             // control still matches the start token this source was created for
             // so a replacement session under the same name is never controlled.
-            if let Some(expected) = *self.expected_started.lock().unwrap_or_else(|e| e.into_inner())
-                && screen.started != expected
-            {
+            let expected = *self.session.lock().unwrap_or_else(|e| e.into_inner());
+            if expected.launch.map_or_else(|| expected.started.is_some_and(|started| screen.started != started), |launch| screen.launch_identity() != launch) {
                 return Err(format!("screen {} was replaced by a newer session; refusing to take control", self.id.name));
             }
             let lock = screens::try_acquire_control_in(rt_dir, &self.id.name)?;
@@ -984,13 +990,17 @@ impl ScreenSource for LocalScreenSource {
     }
 
     fn session_started(&self) -> Option<u64> {
-        *self.expected_started.lock().unwrap_or_else(|e| e.into_inner())
+        self.session.lock().unwrap_or_else(|e| e.into_inner()).started
+    }
+
+    fn launch_identity(&self) -> Option<screens::LaunchIdentity> {
+        self.session.lock().unwrap_or_else(|e| e.into_inner()).launch
     }
 
     fn start(&self) -> Result<ScreenInfo, String> {
         let opts = screens::kept(&self.id.name).unwrap_or_default();
         let screen = screens::start(&self.id.name, &opts)?;
-        *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = Some(screen.started);
+        self.set_launch_identity(Some(screen.launch_identity()));
         let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
         info.state = ScreenState::Running;
         info.size = Some((screen.width, screen.height));
@@ -1000,7 +1010,7 @@ impl ScreenSource for LocalScreenSource {
     }
 
     fn stop(&self) -> Result<(), String> {
-        let expected_started = *self.expected_started.lock().unwrap_or_else(|e| e.into_inner());
+        let expected_started = self.session_started();
         self.stop_if_expected(expected_started, None)
     }
 
@@ -1013,7 +1023,7 @@ impl ScreenSource for LocalScreenSource {
         // timeout errors instead of stopping while keys or ControlLock are held — Astra #3).
         self.finish_control_session(Vec::new(), true)?;
         screens::stop_if_expected(&self.id.name, expected_started, expected_last_used)?;
-        *self.expected_started.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.set_launch_identity(None);
         let mut info = self.info.lock().unwrap_or_else(|e| e.into_inner());
         info.state = ScreenState::Stopped;
         info.controlled = false;
@@ -1054,10 +1064,10 @@ impl ScreenSource for LocalScreenSource {
         screens::delete_if_stopped_expected(&self.id.name, expected_started, expected_last_used)
     }
 
-    fn give_windows(&self, expected_started: Option<u64>, to: Option<(u32, String)>) -> Result<moving::Outcome, String> {
-        let expected_started = expected_started.ok_or_else(|| format!("the session for screen {} could not be verified", self.id.name))?;
+    fn give_windows(&self, expected_launch: Option<screens::LaunchIdentity>, to: Option<(u32, String)>) -> Result<moving::Outcome, String> {
+        let expected_launch = expected_launch.ok_or_else(|| format!("the session for screen {} could not be verified", self.id.name))?;
         let screen = screens::get(&self.id.name)?;
-        if screen.started != expected_started {
+        if screen.launch_identity() != expected_launch {
             return Err(format!("screen {} was replaced by a newer session; refusing to move its windows", self.id.name));
         }
         let (index, output) = to.map_or((None, None), |(i, o)| (Some(i), Some(o)));
@@ -1379,6 +1389,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 2000,
+            launch_token: Some([2; 16]),
             bus: None,
             a11y: None,
         };
@@ -1394,8 +1405,12 @@ mod tests {
         assert!(err.contains("replaced"), "expected replacement refusal, got: {err}");
         assert!(!rt.join("qa.control").exists(), "refused control must not create .control lock");
 
-        // Matching generation 2000 acquires and releases cleanly.
-        src.set_session_started(Some(2000));
+        src.set_launch_identity(Some(screens::LaunchIdentity { token: Some([1; 16]), ..scr.launch_identity() }));
+        let err = src.set_controlled_in(&rt, true).unwrap_err();
+        assert!(err.contains("replaced"), "expected same-second replacement refusal, got: {err}");
+        assert!(!rt.join("qa.control").exists(), "refused control must not create .control lock");
+
+        src.set_launch_identity(Some(scr.launch_identity()));
         src.set_controlled_in(&rt, true).expect("matching session must take control");
         assert!(rt.join("qa.control").exists());
         src.release_control_and_wait(Vec::new()).expect("release control");

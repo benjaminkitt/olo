@@ -35,13 +35,16 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+use olo_protocol::UnixDeadlineStream;
 
 use crate::client::Client;
 
 /// Version 2 moves one window, version 3 also routes a new launch.
 const VERSION: u32 = 3;
+const REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub struct Control {
     pub listener: UnixListener,
@@ -76,16 +79,22 @@ pub fn remove(control: &Option<Control>) {
 /// Answer whoever is waiting.
 pub fn serve(control: &Control, clients: &mut [Client], home: &Path) {
     while let Ok((s, _)) = control.listener.accept() {
-        let _ = s.set_nonblocking(false);
-        let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
-        let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
-        let mut line = String::new();
-        if BufReader::new(&s).read_line(&mut line).is_err() {
-            continue;
-        }
-        let answer = answer(line.trim(), clients, home);
-        let _ = (&s).write_all(answer.as_bytes());
+        serve_request(s, Instant::now() + REQUEST_TIMEOUT, clients, home);
     }
+}
+
+fn serve_request(s: UnixStream, deadline: Instant, clients: &mut [Client], home: &Path) {
+    if s.set_nonblocking(false).and_then(|()| s.set_write_timeout(Some(REQUEST_TIMEOUT))).is_err() {
+        return;
+    }
+    let mut stream = BufReader::new(UnixDeadlineStream::from_stream_until(s, deadline));
+    let mut line = String::new();
+    if stream.read_line(&mut line).and_then(|_| stream.get_ref().check_deadline()).is_err() {
+        return;
+    }
+    let mut s = stream.into_inner().into_stream();
+    let answer = answer(line.trim(), clients, home);
+    let _ = s.write_all(answer.as_bytes());
 }
 
 fn same(a: &Path, b: &Path) -> bool {
@@ -226,5 +235,51 @@ fn answer(line: &str, clients: &mut [Client], home: &Path) -> String {
             format!("ok {n}\n")
         }
         _ => "error: unknown request\n".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{io::Read as _, os::linux::net::SocketAddrExt as _, os::unix::net::SocketAddr, sync::mpsc, thread};
+
+    #[test]
+    fn a_control_request_has_one_deadline_for_its_whole_line() {
+        let name = format!("olo-proxy-test-{}", std::process::id());
+        let addr = SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+        let listener = UnixListener::bind_addr(&addr).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut slow = UnixStream::connect_addr(&addr).unwrap();
+        let mut regular = UnixStream::connect_addr(&addr).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        regular.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        slow.write_all(b"v").unwrap();
+        regular.write_all(b"version\n").unwrap();
+        let control = Control { listener, path: PathBuf::new() };
+        let (accepted, ready) = mpsc::channel();
+        let answer_requests = thread::spawn(move || {
+            let home = Path::new("/unused");
+            let (socket, _) = control.listener.accept().unwrap();
+            let deadline = Instant::now() + REQUEST_TIMEOUT;
+            accepted.send(()).unwrap();
+            serve_request(socket, deadline, &mut [], home);
+            serve(&control, &mut [], home);
+        });
+        ready.recv_timeout(Duration::from_secs(3)).unwrap();
+        for bytes in [b"e", b"r", b"s", b"i", b"o", b"n", b"\n"] {
+            thread::sleep(Duration::from_millis(100));
+            if slow.write_all(bytes).is_err() {
+                break;
+            }
+        }
+        let mut expired = String::new();
+        if let Err(e) = slow.read_to_string(&mut expired) {
+            assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset);
+        }
+        let mut version = String::new();
+        regular.read_to_string(&mut version).unwrap();
+        answer_requests.join().unwrap();
+        assert!(expired.is_empty(), "a late request received {expired:?}");
+        assert_eq!(version, format!("ok {VERSION}\n"));
     }
 }

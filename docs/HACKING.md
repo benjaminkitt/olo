@@ -6028,6 +6028,11 @@ it.
   costs 30 to 90 µs a time (Viewer 29, Tracker 72 with 300 files,
   StyledEdit 92; release), once for each chord and at each other key
   nothing else in the window took.
+  An open popup keeps the items it was given. An item can carry its
+  destination in `menu::Action::popup_command`. The window checks that
+  destination when it receives the choice. Agent Screens captures the
+  selected launch when a person opens Control. Shortcuts and command listings use
+  `Action::command`.
   **They're never said from inside a view.** A view whose handler or
   body is running is taken out of its window, and reading it then
   (`Child::read`) ends the window's thread, so while one is
@@ -32031,9 +32036,17 @@ notification saying why if nothing moved, `take_to_screen`):
   display-workspaces (`moving::give`, on a worker; an alert says what
   stayed).
 
-The pane checks the start token from the click before sending a move to
-a named screen. The source snapshot, destination preflight and move
-requests share a 15 s deadline. Arrival polling has its own 15 s.
+The pane checks the launch identity from the click before moving
+windows out of a named screen. Each new local session has a 128-bit
+token in its runtime descriptor. Older descriptors use PID and start
+time. The pane shows the move result only while it is bound to the
+screen and launch that sent it.
+
+The workspace menu shares a two-second deadline across its Workspaces
+and Outputs queries. While that request is out, opening the menu again
+uses the last completed list. Standalone window inventories also have
+a two-second deadline. The source snapshot, destination preflight and
+move requests share a 15 s deadline. Arrival polling has its own 15 s.
 An arrival whose window ID was in the preflight list counts only if
 the original and current owners are known and differ. Stop gives
 `send_home` 3 s for proxy and Kit requests and compositor checks,

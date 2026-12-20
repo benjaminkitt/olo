@@ -30,4 +30,5 @@ olo-preview.workspace = true
 
 [dev-dependencies]
 olo-armada-core.workspace = true
+olo-kit = { workspace = true, features = ["lint"] }
 tempfile = "3"

@@ -5058,7 +5058,16 @@ fn open_until(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
 
 impl UnixDeadlineStream {
     pub fn connect_until(path: &Path, deadline: Instant) -> io::Result<Self> {
-        Ok(Self { socket: open_until(path, deadline)?, deadline: Some(deadline) })
+        Ok(Self::from_stream_until(open_until(path, deadline)?, deadline))
+    }
+
+    /// Read and write an already connected blocking socket within one deadline.
+    pub fn from_stream_until(socket: UnixStream, deadline: Instant) -> Self {
+        Self { socket, deadline: Some(deadline) }
+    }
+
+    pub fn into_stream(self) -> UnixStream {
+        self.socket
     }
 
     /// Check the deadline after consuming a reply, including buffered bytes.

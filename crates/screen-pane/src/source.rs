@@ -662,6 +662,10 @@ pub trait ScreenSource: Send + Sync {
         self.info().started_ms.map(|ms| ms / 1000)
     }
 
+    fn launch_identity(&self) -> Option<crate::screens::LaunchIdentity> {
+        None
+    }
+
     /// Start this screen if stopped, returning its updated [`ScreenInfo`].
     fn start(&self) -> Result<ScreenInfo, String>;
 
@@ -733,9 +737,9 @@ pub trait ScreenSource: Send + Sync {
     }
 
     /// Move all movable windows to the person's display and return the move and
-    /// placement report. `expected_started` identifies the session chosen by the
+    /// placement report. `expected_launch` identifies the session chosen by the
     /// caller. `to` names the workspace and output, or is `None` for the active workspace.
-    fn give_windows(&self, _expected_started: Option<u64>, _to: Option<(u32, String)>) -> Result<crate::moving::Outcome, String> {
+    fn give_windows(&self, _expected_launch: Option<crate::screens::LaunchIdentity>, _to: Option<(u32, String)>) -> Result<crate::moving::Outcome, String> {
         Err("moving windows isn't supported for this screen".into())
     }
 

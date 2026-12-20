@@ -9476,6 +9476,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "fontdb",
+ "getrandom 0.3.4",
  "libc",
  "olo-capture",
  "olo-keychain",
@@ -10160,6 +10161,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "olo-crash",
+ "olo-protocol",
  "olo-system",
  "olo-xdg",
  "wayland-backend",

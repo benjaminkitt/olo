@@ -168,6 +168,9 @@ pub struct RexScreen {
     /// the generation token for confirmed `stop`/`delete`/`clear_history`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started: Option<u64>,
+    /// Launch identity from a local desktop descriptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_token: Option<[u8; 16]>,
     /// Milliseconds since the Unix epoch of the latest action (`at + ms`), if
     /// known (used as the generation token for confirmed `clear_history` /
     /// `delete` / `stop` requests; `Some(0)` on requests means "observed empty").
@@ -199,6 +202,14 @@ impl RexScreen {
     pub fn is_running(&self) -> bool {
         self.state == HostScreenState::Running
     }
+
+    pub fn local_launch_identity(&self) -> Option<crate::screens::LaunchIdentity> {
+        let pid = self.pid?;
+        // Rex omits a zero timestamp from the screen list. The launch token
+        // still identifies a running screen started at the epoch.
+        let started = self.started.or(self.launch_token.map(|_| 0))?;
+        self.is_running().then_some(crate::screens::LaunchIdentity { pid, started, token: self.launch_token })
+    }
 }
 
 impl From<HostScreen> for RexScreen {
@@ -213,6 +224,7 @@ impl From<HostScreen> for RexScreen {
             sound: s.sound,
             pid: s.pid,
             started: s.started,
+            launch_token: None,
             last_used: s.last_used,
             actions: s.actions,
             controlled: s.controlled,
@@ -1442,6 +1454,19 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn local_launch_retains_the_token_when_the_clock_is_at_epoch() {
+        let mut screen: RexScreen = serde_json::from_value(serde_json::json!({
+            "name": "epoch",
+            "state": "running",
+            "pid": 1234,
+        }))
+        .unwrap();
+        assert!(screen.local_launch_identity().is_none());
+        screen.launch_token = Some([1; 16]);
+        assert_eq!(screen.local_launch_identity(), Some(crate::screens::LaunchIdentity { pid: 1234, started: 0, token: Some([1; 16]) }));
+    }
+
     fn sample_state() -> RexScreensState {
         RexScreensState {
             version: STATE_VERSION,
@@ -1472,6 +1497,7 @@ mod tests {
                         sound: false,
                         pid: Some(4242),
                         started: Some(1_795_716_120),
+                        launch_token: None,
                         last_used: Some(1_795_716_400_000),
                         actions: Some(3),
                         controlled: false,
@@ -1503,6 +1529,7 @@ mod tests {
                         sound: false,
                         pid: None,
                         started: None,
+                        launch_token: None,
                         last_used: Some(1_795_700_000_000),
                         actions: None,
                         controlled: false,

@@ -147,6 +147,7 @@ fn status_said_whole(label: &str, tone: CompactStatusTone, fits: impl Fn(&str) -
 }
 
 const CONTROL_LABELS: [&str; 3] = ["Take Control", "Taking Control…", "Stop Controlling"];
+const CONTROL_POPUP_PREFIX: &str = "screen-pane-control:";
 const STOP_HISTORY_UNREADABLE: &str = "Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.";
 
 fn control_label(controlling: bool, pending: bool) -> &'static str {
@@ -1394,9 +1395,15 @@ pub enum PaneMsg {
     Renamed(ScreenId, Arc<dyn ScreenSource>, u64, Option<String>, Result<(), String>),
     /// The person's display-workspaces (display, index, name), where a
     /// screen's windows can be given.
-    Spaces(Vec<(String, u32, String)>),
+    Spaces(u64, Result<Vec<(String, u32, String)>, String>),
     /// A screen's windows given to the person and the chosen workspace's label.
-    Given(Option<String>, Result<moving::Outcome, String>),
+    Given {
+        id: ScreenId,
+        binding: u64,
+        launch: Option<screens::LaunchIdentity>,
+        label: Option<String>,
+        result: Result<moving::Outcome, String>,
+    },
     /// Where the history's video goes (the file panel's answer), carrying the
     /// screen, source, and selected action indices captured when opening the
     /// panel so later selection or filter changes cannot redirect the export.
@@ -1510,6 +1517,7 @@ pub struct ScreenPane {
     /// Monotonic counter incremented on every `set_source` replacement so open
     /// Stop / Clear confirmation dialogs expire if the source/connection is replaced (Astra #1).
     source_binding_gen: u64,
+    workspace_request: Option<u64>,
     /// When true, the host renders the `Screen ▾` menu button in its own narrow
     /// breadcrumb strip (`tile-v-third`), so the pane header omits its action
     /// button row to save ~32 pt height and give the title/subtitle full width (Opus #3).
@@ -1564,7 +1572,7 @@ impl ScreenPane {
         });
         let live_at = live.read(cx).shown_at();
         let modifiers = if std::env::var_os("OLO_SCREEN_PICTURES").is_some() { Vec::new() } else { olo_kit::external_modifiers(XRGB8888) };
-        let pane = ScreenPane {
+        ScreenPane {
             state: PaneState::new(initial_tab),
             me,
             width: None,
@@ -1577,6 +1585,7 @@ impl ScreenPane {
             raw_command_check: None,
             live_scale_cb: None,
             source_binding_gen: 0,
+            workspace_request: None,
             hide_header_actions: false,
             live_only_when_cramped: false,
             beside_sheet: false,
@@ -1596,9 +1605,7 @@ impl ScreenPane {
             passwords_scroll: ScrollHandle::new(),
             renaming: None,
             title_at: Default::default(),
-        };
-        pane.learn_spaces();
-        pane
+        }
     }
 
     /// Delegate header Start Screen / Stop Screen… clicks to the host via
@@ -1694,14 +1701,10 @@ impl ScreenPane {
     /// Open the full `Screen ▾` overflow menu at `at` (used when a narrow host
     /// breadcrumb bar hosts the `Screen ▾` button in `tile-v-third` — Opus #3).
     pub fn open_screen_menu_at(&mut self, at: Point<Pixels>, cx: &mut Cx<Self>) {
-        self.learn_spaces();
+        self.learn_spaces(cx);
         let mut menu = self.overflow_menu(true, true, true, true, cx);
         olo_kit::menu::resolve(std::slice::from_mut(&mut menu), self.raw_shortcuts);
-        let me = cx.view_ref();
-        olo_kit::menu::context_menu(cx, menu, at, move |cmd, cx| {
-            let cmd = cmd.to_owned();
-            me.update(cx, move |p, cx| p.run_overflow_command(&cmd, cx));
-        });
+        self.open_bound_menu(menu, at, Self::run_overflow_command, cx);
     }
 
     /// Detach active Take Control on the UI thread for an external host Stop
@@ -1761,7 +1764,7 @@ impl ScreenPane {
             } else {
                 self.replay = None;
             }
-            self.learn_spaces();
+            self.learn_spaces(cx);
         }
         self.sync_watch(cx);
         self.sync_history(cx);
@@ -2011,9 +2014,51 @@ impl ScreenPane {
         m
     }
 
+    /// Bind the standalone Control menu's popup actions to this screen.
+    pub fn bind_control_menu(&self, menu: &mut Menu) {
+        fn bind(menu: &mut Menu, binding: &str, control: &str) {
+            use olo_kit::menu::MenuItem;
+
+            for item in &mut menu.items {
+                match item {
+                    MenuItem::Action(action) => {
+                        let command = match action.command.as_ref() {
+                            "control" => control,
+                            command if command == "give-here" || command.starts_with("give:") => command,
+                            _ => continue,
+                        };
+                        action.popup_command = Some(format!("{CONTROL_POPUP_PREFIX}{binding}\t{command}").into());
+                    }
+                    MenuItem::Submenu(menu) => bind(menu, binding, control),
+                    MenuItem::Separator => {}
+                }
+            }
+        }
+
+        if let Some(binding) = self.control_menu_binding() {
+            let control = if self.state.controlling() { "stop-controlling" } else { "take-control" };
+            bind(menu, &binding, control);
+        }
+    }
+
+    fn control_menu_binding(&self) -> Option<String> {
+        let source = self.state.source()?;
+        let launch = source.launch_identity().map(|launch| (launch.pid, launch.started, launch.token));
+        serde_json::to_string(&(source.id(), self.source_binding_gen, launch)).ok()
+    }
+
     /// Dispatch a pane-scoped menu or shortcut command. Returns `true` if
     /// recognized and handled.
     pub fn run_command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+        let (command, from_popup) = if let Some(bound) = command.strip_prefix(CONTROL_POPUP_PREFIX) {
+            let Some((binding, command)) = bound.split_once('\t') else { return true };
+            if self.control_menu_binding().as_deref() != Some(binding) {
+                return true;
+            }
+            (command, true)
+        } else {
+            (command, false)
+        };
         match command {
             "rename" => self.start_rename(cx),
             "start-screen" => self.start_screen(cx),
@@ -2059,6 +2104,8 @@ impl ScreenPane {
                     self.take_control(cx);
                 }
             }
+            "take-control" if from_popup => self.take_control(cx),
+            "stop-controlling" if from_popup => self.stop_controlling(cx),
             "give-here" => self.give(None, cx),
             c if c.starts_with("give:") => {
                 if let Some(place) = workspace_choice(&c["give:".len()..], &self.state.spaces) {
@@ -2542,17 +2589,17 @@ impl ScreenPane {
     }
 
     /// The person's display-workspaces, asked on a worker.
-    fn learn_spaces(&self) {
+    fn learn_spaces(&mut self, cx: &mut Cx<Self>) {
+        if self.workspace_request.is_some() {
+            return;
+        }
         let Some(source) = self.state.source().cloned() else { return };
         if !source.info().capabilities.can_move_windows {
             return;
         }
-        let me = self.me.clone();
-        std::thread::spawn(move || {
-            if let Ok(spaces) = source.person_workspaces() {
-                me.send(PaneMsg::Spaces(spaces));
-            }
-        });
+        let binding = self.source_binding_gen;
+        self.workspace_request = Some(binding);
+        cx.work(move || source.person_workspaces(), move |result| PaneMsg::Spaces(binding, result));
     }
 
     /// Every window on the chosen screen to the person's workspace
@@ -2562,23 +2609,53 @@ impl ScreenPane {
             return;
         }
         let Some(source) = self.state.source().cloned() else { return };
-        let expected_started = source.session_started();
+        let id = source.id().clone();
+        let binding = self.source_binding_gen;
+        let launch = source.launch_identity();
         self.state.giving = true;
         let me = self.me.clone();
-        std::thread::spawn(move || {
+        let worker = std::thread::Builder::new().name("screen-give".into()).spawn(move || {
             let (label, target) = to.map_or((None, None), |place| (Some(place.label), Some((place.index, place.output))));
-            me.send(PaneMsg::Given(label, source.give_windows(expected_started, target)))
+            let result = source.give_windows(launch, target);
+            me.send(PaneMsg::Given { id, binding, launch, label, result })
         });
+        if let Err(error) = worker {
+            self.state.giving = false;
+            if let Some(message) = give_result_alert(None, Err(error.to_string())) {
+                self.alert(&message, cx);
+            }
+        }
         cx.invalidate();
     }
 
-    /// `menu` at `at`: what's chosen from it is done here.
     fn menu_at(&mut self, menu: Menu, at: Point<Pixels>, cx: &mut Cx<Self>) {
+        self.open_bound_menu(
+            menu,
+            at,
+            |pane, cmd, cx| {
+                pane.run_command(cmd, cx);
+            },
+            cx,
+        );
+    }
+
+    fn matches_binding(&self, id: &ScreenId, binding: u64, launch: Option<screens::LaunchIdentity>) -> bool {
+        self.source_binding_gen == binding && self.state.source().is_some_and(|source| source.id() == id && source.launch_identity() == launch)
+    }
+
+    fn open_bound_menu(&self, menu: Menu, at: Point<Pixels>, run: fn(&mut Self, &str, &mut Cx<Self>), cx: &mut Cx<Self>) {
+        let Some(source) = self.state.source() else { return };
+        let id = source.id().clone();
+        let binding = self.source_binding_gen;
+        let launch = source.launch_identity();
         let me = cx.view_ref();
         olo_kit::menu::context_menu(cx, menu, at, move |cmd, cx| {
             let cmd = cmd.to_owned();
-            me.update(cx, move |p, cx| {
-                p.run_command(&cmd, cx);
+            let id = id.clone();
+            me.update(cx, move |pane, cx| {
+                if pane.matches_binding(&id, binding, launch) {
+                    run(pane, &cmd, cx);
+                }
             });
         });
     }
@@ -3048,16 +3125,12 @@ impl ScreenPane {
         let make_overflow_btn = |inc_export: bool, inc_shot: bool, inc_life: bool, inc_move: bool, cx: &mut Cx<Self>| {
             overflow.on_click(cx.listener(move |p: &mut ScreenPane, _, cx| {
                 if inc_move {
-                    p.learn_spaces();
+                    p.learn_spaces(cx);
                 }
                 let mut menu = p.overflow_menu(inc_export, inc_shot, inc_life, inc_move, cx);
                 olo_kit::menu::resolve(std::slice::from_mut(&mut menu), p.raw_shortcuts);
                 let at = cx.mouse_position();
-                let me = cx.view_ref();
-                olo_kit::menu::context_menu(cx, menu, at, move |cmd, cx| {
-                    let cmd = cmd.to_owned();
-                    me.update(cx, move |p, cx| p.run_overflow_command(&cmd, cx));
-                });
+                p.open_bound_menu(menu, at, Self::run_overflow_command, cx);
             }))
         };
 
@@ -3433,7 +3506,7 @@ impl ScreenPane {
         // display-workspaces.
         let offer_move = info.capabilities.can_move_windows && olo_kit::moving::menus_offer();
         let give = Button::new("Move Windows To…").id("give-windows").enabled(!self.state.giving).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
-            p.learn_spaces();
+            p.learn_spaces(cx);
             let menu = p.give_menu();
             let at = cx.mouse_position();
             p.menu_at(menu, at, cx);
@@ -3603,7 +3676,19 @@ impl ScreenPane {
                     }
                 }
             }
-            PaneMsg::Spaces(spaces) => self.state.spaces = spaces,
+            PaneMsg::Spaces(binding, result) => {
+                if self.workspace_request != Some(binding) {
+                    return;
+                }
+                self.workspace_request = None;
+                if self.source_binding_gen != binding {
+                    self.learn_spaces(cx);
+                    return;
+                }
+                if let Ok(spaces) = result {
+                    self.state.spaces = spaces;
+                }
+            }
             PaneMsg::Shot(shot_id, Ok(path)) => {
                 self.state.finish_shot(shot_id);
                 let message = tr!("The screenshot “{}” is saved.", path.file_name().and_then(|n| n.to_str()).unwrap_or(""));
@@ -3664,9 +3749,11 @@ impl ScreenPane {
                 self.sync_history(cx);
                 self.exported(&result, cx);
             }
-            PaneMsg::Given(label, r) => {
+            PaneMsg::Given { id, binding, launch, label, result } => {
                 self.state.giving = false;
-                if let Some(message) = give_result_alert(label.as_deref(), r) {
+                if self.matches_binding(&id, binding, launch)
+                    && let Some(message) = give_result_alert(label.as_deref(), result)
+                {
                     self.alert(&message, cx);
                 }
             }
@@ -4132,7 +4219,8 @@ fn should_show_disconnected_for_history(host_disconnected: bool, replay_state: O
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::Mutex;
+    use std::sync::{Mutex, mpsc};
+    use std::time::Duration;
 
     use olo_kit::Point;
     use olo_screen_codec::Frame;
@@ -4156,11 +4244,15 @@ mod tests {
         }
     }
 
+    type TestQuery<T> = mpsc::Sender<mpsc::Sender<Result<T, String>>>;
+
     struct MockSource {
         id: ScreenId,
         info: Mutex<ScreenInfo>,
         log: Arc<Mutex<MockLog>>,
         allow_clipboard: bool,
+        workspace_queries: Option<TestQuery<Vec<(String, u32, String)>>>,
+        give_queries: Option<TestQuery<moving::Outcome>>,
     }
 
     impl MockSource {
@@ -4181,7 +4273,7 @@ mod tests {
                 owner: None,
                 capabilities: PaneCapabilities::local(name),
             };
-            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: true })
+            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: true, workspace_queries: None, give_queries: None })
         }
 
         fn remote_running(host_id: &str, host_label: &str, name: &str, can_control: bool, reason: Option<&str>) -> Arc<MockSource> {
@@ -4204,7 +4296,7 @@ mod tests {
                 owner: None,
                 capabilities: caps,
             };
-            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: false })
+            Arc::new(MockSource { id, info: Mutex::new(info), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None })
         }
     }
 
@@ -4260,6 +4352,114 @@ mod tests {
             self.info.lock().unwrap().title = title.map(str::to_owned);
             Ok(())
         }
+        fn person_workspaces(&self) -> Result<Vec<(String, u32, String)>, String> {
+            let Some(queries) = &self.workspace_queries else { return Ok(Vec::new()) };
+            let (reply, result) = mpsc::channel();
+            queries.send(reply).map_err(|e| e.to_string())?;
+            result.recv_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?
+        }
+        fn give_windows(&self, _: Option<screens::LaunchIdentity>, _: Option<(u32, String)>) -> Result<moving::Outcome, String> {
+            let Some(queries) = &self.give_queries else { return Err("no move fixture".into()) };
+            let (reply, result) = mpsc::channel();
+            queries.send(reply).map_err(|e| e.to_string())?;
+            result.recv_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?
+        }
+    }
+
+    fn change_pane(window: &olo_kit::WindowHandle<ScreenPane>, change: impl FnOnce(&mut ScreenPane, &mut Cx<ScreenPane>) + Send + 'static) {
+        let (done, called) = mpsc::channel();
+        window.with(move |cx| {
+            cx.update_main_view(change).unwrap();
+            done.send(()).unwrap();
+        });
+        called.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn the_pane_coalesces_outstanding_workspace_queries() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (queries, asked) = mpsc::channel();
+        let mut source = MockSource::local_running("workspace-test");
+        Arc::get_mut(&mut source).unwrap().workspace_queries = Some(queries);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Workspace test", 640.0, 480.0), |cx| ScreenPane::new(Tab::Live, cx));
+        change_pane(&window, move |pane, cx| pane.set_source(Some(source), cx));
+        let reply = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+        change_pane(&window, |pane, cx| {
+            pane.learn_spaces(cx);
+            pane.learn_spaces(cx);
+        });
+        let extra = asked.recv_timeout(Duration::from_millis(500));
+        reply.send(Err("desktop did not answer".into())).unwrap();
+        assert!(matches!(extra, Err(mpsc::RecvTimeoutError::Timeout)), "a refresh started while another was outstanding");
+        olo_kit::lint::until_drawn(&window, "the failed workspace refresh", |pane, _| pane.workspace_request.is_none());
+        change_pane(&window, |pane, cx| pane.learn_spaces(cx));
+        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Ok(vec![("DP-1".into(), 0, "Workspace 1".into())])).unwrap();
+        olo_kit::lint::until_drawn(&window, "the refreshed workspace menu", |pane, _| pane.state.spaces.iter().any(|(_, _, label)| label == "Workspace 1"));
+        window.close();
+    }
+
+    #[test]
+    fn a_move_menu_cannot_move_windows_from_a_replacement_screen() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (queries, asked) = mpsc::channel();
+        let first = MockSource::local_running("move-menu-test");
+        let mut replacement = MockSource::local_running("move-menu-test");
+        Arc::get_mut(&mut replacement).unwrap().give_queries = Some(queries);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Move menu test", 640.0, 480.0), |cx| ScreenPane::new(Tab::Live, cx));
+        change_pane(&window, move |pane, cx| pane.set_source(Some(first), cx));
+        change_pane(&window, |pane, cx| pane.menu_at(pane.give_menu(), point(px(20.0), px(20.0)), cx));
+        change_pane(&window, move |pane, cx| pane.set_source(Some(replacement), cx));
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "give-here")));
+        let giving = olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, _| pane.state.giving).unwrap());
+        if giving {
+            asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Ok(moving::Outcome::default())).unwrap();
+        }
+        assert!(!giving, "a stale menu started a move on the replacement screen");
+        change_pane(&window, |pane, cx| pane.menu_at(pane.give_menu(), point(px(20.0), px(20.0)), cx));
+        assert!(olo_kit::lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "give-here")));
+        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Ok(moving::Outcome::default())).unwrap();
+        window.close();
+    }
+
+    #[test]
+    fn a_give_reply_from_another_screen_does_not_show_an_alert() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (queries, asked) = mpsc::channel();
+        let mut first = MockSource::local_running("first");
+        Arc::get_mut(&mut first).unwrap().give_queries = Some(queries.clone());
+        let mut second = MockSource::local_running("second");
+        Arc::get_mut(&mut second).unwrap().give_queries = Some(queries);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Give test", 640.0, 480.0), |cx| ScreenPane::new(Tab::Live, cx));
+        change_pane(&window, move |pane, cx| {
+            pane.set_source(Some(first), cx);
+            pane.give(None, cx);
+        });
+        let reply = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+        change_pane(&window, move |pane, cx| pane.set_source(Some(second), cx));
+        reply.send(Err("first screen refused the move".into())).unwrap();
+        olo_kit::lint::until_drawn(&window, "the first move reply", |pane, _| !pane.state.giving);
+        let alert_title = tr!("Agent Screens");
+        let alerts = || {
+            olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
+                let tree = olo_kit::agent::tree(cx);
+                (tree.title == alert_title).then_some(tree.nodes)
+            })
+        };
+        let stale = alerts();
+        change_pane(&window, |pane, cx| pane.give(None, cx));
+        asked.recv_timeout(Duration::from_secs(5)).unwrap().send(Err("second screen refused the move".into())).unwrap();
+        olo_kit::lint::until_drawn(&window, "the second move reply", |pane, _| !pane.state.giving);
+        let current = alerts();
+        olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
+            let tree = olo_kit::agent::tree(cx);
+            if tree.title == alert_title {
+                cx.close_window();
+            }
+            Some(())
+        });
+        window.close();
+        assert!(stale.is_empty(), "a move on the previous screen opened an alert");
+        assert!(current.iter().flatten().any(|node| node.name.as_deref().is_some_and(|name| name.contains("second screen refused the move"))));
     }
 
     fn keystroke(key: &str, mods: Modifiers) -> Keystroke {
@@ -4548,7 +4748,8 @@ mod tests {
             }
         }
         let inner = MockSource::local_running("agent");
-        let refusing = Arc::new(RefusingSource(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false }));
+        let refusing =
+            Arc::new(RefusingSource(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None }));
         let mut pane = PaneState::new(Tab::History);
         pane.set_source(Some(refusing));
         assert_eq!(pane.tab(), Tab::History);
@@ -4684,7 +4885,7 @@ mod tests {
         }
         let inner = MockSource::remote_running("h1", "box", "qa", true, None);
         let log = inner.log.clone();
-        let remote = Arc::new(AsyncRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: log.clone(), allow_clipboard: false }));
+        let remote = Arc::new(AsyncRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: log.clone(), allow_clipboard: false, workspace_queries: None, give_queries: None }));
         let mut pane = PaneState::new(Tab::History);
         pane.set_source(Some(remote));
 
@@ -4783,7 +4984,8 @@ mod tests {
             }
         }
         let inner = MockSource::remote_running("h1", "box", "qa", true, None);
-        let remote = Arc::new(LazyRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false }));
+        let remote =
+            Arc::new(LazyRemote(MockSource { id: inner.id.clone(), info: Mutex::new(inner.info()), log: Arc::default(), allow_clipboard: false, workspace_queries: None, give_queries: None }));
         let mut pane = PaneState::new(Tab::Live);
         pane.set_source(Some(remote.clone()));
         assert!(!pane.should_follow_history(), "Live tab must not open remote history");

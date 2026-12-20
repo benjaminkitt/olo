@@ -39,6 +39,9 @@ pub struct Screen {
     pub sound: bool,
     /// Seconds since the epoch.
     pub started: u64,
+    /// A fresh identifier for each launch. Older descriptors have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_token: Option<[u8; 16]>,
     /// The screen's own session bus and the accessibility bus its programs use.
     /// On a headless host the screen's bus can serve both.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,10 +50,20 @@ pub struct Screen {
     pub a11y: Option<String>,
 }
 
-/// On-disk JSON envelope for `{name}.json`: embeds [`Screen`] unchanged (keeping
-/// `Screen`'s public fields source-compatible with external callers) while
-/// persisting `/proc/PID/stat` `start_ticks` for same-runtime PID-reuse checks
-/// (Astra #2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchIdentity {
+    pub pid: i32,
+    pub started: u64,
+    pub token: Option<[u8; 16]>,
+}
+
+impl Screen {
+    pub fn launch_identity(&self) -> LaunchIdentity {
+        LaunchIdentity { pid: self.pid, started: self.started, token: self.launch_token }
+    }
+}
+
+/// The runtime descriptor stores the screen and its process start ticks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ScreenOnDisk {
     #[serde(flatten)]
@@ -823,6 +836,7 @@ pub(crate) struct CompositorClient {
 }
 
 const COMPOSITOR_TIMEOUT: &str = "compositor request timed out";
+pub(crate) const INVENTORY_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn compositor_error(context: &str, error: std::io::Error) -> String {
     if error.kind() == std::io::ErrorKind::TimedOut { COMPOSITOR_TIMEOUT.into() } else { format!("{context}: {error}") }
@@ -872,7 +886,7 @@ impl CompositorClient {
 impl Screen {
     /// Its windows, front ones with where they are.
     pub fn windows(&self) -> Result<Vec<WindowInfo>, String> {
-        match self.request(&Request::ListWindows)? {
+        match self.request_timeout(&Request::ListWindows, INVENTORY_TIMEOUT)? {
             Reply::Windows { windows } => Ok(windows),
             other => Err(format!("unexpected reply {other:?}")),
         }
@@ -1463,6 +1477,8 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
     }
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
+    let mut launch_token = [0; 16];
+    getrandom::fill(&mut launch_token).map_err(|e| format!("the screen couldn't be started: {e}"))?;
     let mut child = cmd.spawn().map_err(|e| format!("the screen couldn't be started: {e}"))?;
     let pid = child.id() as i32;
     std::thread::spawn(move || child.wait());
@@ -1493,6 +1509,7 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
         scale: opts.scale,
         sound: opts.sound,
         started: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        launch_token: Some(launch_token),
         bus,
         a11y,
     };
@@ -2153,6 +2170,21 @@ pub fn type_text(text: &str) -> Result<Vec<SyntheticEvent>, String> {
 #[cfg(test)]
 mod tests {
 
+    #[test]
+    fn a_screen_descriptor_preserves_its_launch_token() {
+        let dir = crate::test_dir::new("screen-launch-");
+        let mut screen: super::Screen = serde_json::from_value(serde_json::json!({
+            "name": "qa", "wayland_display": "wayland-test", "olo_socket": "test.sock",
+            "pid": std::process::id(), "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 1000
+        }))
+        .unwrap();
+        assert_eq!(screen.launch_token, None);
+        screen.launch_token = Some([42; 16]);
+        super::publish_started_screen_in(dir.path(), &screen).unwrap();
+        let published: super::ScreenOnDisk = serde_json::from_slice(&std::fs::read(dir.path().join("qa.json")).unwrap()).unwrap();
+        assert_eq!(published.screen.launch_identity(), screen.launch_identity());
+    }
+
     /// A screen's session is known by the `OLO_SCREEN` it was started
     /// with, not its command line, which an upgrade's re-execution left
     /// bare (every screen then looked ended and was forgotten).
@@ -2302,7 +2334,20 @@ mod tests {
 
     #[test]
     fn chrome_has_a_profile_of_its_own() {
-        let s = Screen { name: "work".into(), wayland_display: "wayland-9".into(), olo_socket: "/x".into(), pid: 1, width: 1, height: 1, scale: 1.0, sound: false, started: 0, bus: None, a11y: None };
+        let s = Screen {
+            name: "work".into(),
+            wayland_display: "wayland-9".into(),
+            olo_socket: "/x".into(),
+            pid: 1,
+            width: 1,
+            height: 1,
+            scale: 1.0,
+            sound: false,
+            started: 0,
+            launch_token: None,
+            bus: None,
+            a11y: None,
+        };
         let env: std::collections::HashMap<String, String> = s.env().into_iter().collect();
         let home = &env["CHROME_CONFIG_HOME"];
         assert!(home.ends_with("/screens/work"), "{home}");
@@ -2492,6 +2537,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 2000,
+            launch_token: None,
             bus: None,
             a11y: None,
         };
@@ -2777,6 +2823,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 1000,
+            launch_token: None,
             bus: None,
             a11y: None,
         };
@@ -2864,6 +2911,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 1000,
+            launch_token: None,
             bus: None,
             a11y: None,
         };
@@ -2880,6 +2928,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 1000,
+            launch_token: None,
             bus: None,
             a11y: None,
         };
@@ -2920,6 +2969,7 @@ mod tests {
             scale: 1.0,
             sound: false,
             started: 1_000,
+            launch_token: None,
             bus: None,
             a11y: None,
         };

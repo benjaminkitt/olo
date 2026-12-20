@@ -13,6 +13,7 @@ path = "src/main.rs"
 olo-crash.workspace = true
 olo-xdg.workspace = true
 olo-system.workspace = true
+olo-protocol.workspace = true
 libc = "0.2"
 wayland-backend = "0.3"
 wayland-client = "0.31"

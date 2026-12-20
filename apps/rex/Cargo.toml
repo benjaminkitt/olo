@@ -58,4 +58,5 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", 
 zeroize = "1"
 
 [dev-dependencies]
+olo-kit = { workspace = true, features = ["lint"] }
 tempfile = "3"
