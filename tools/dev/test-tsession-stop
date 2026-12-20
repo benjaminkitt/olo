@@ -606,7 +606,39 @@ def overlapping_mounts():
     print("The second Calendar answered. Stop ended the outer client's child and spared the inner one.")
 
 
+def non_utf8_environ():
+    import importlib.machinery, importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("tsession_under_test", str(TSESSION))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    ts_mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(ts_mod)
+    display = f"wayland-nonutf8-{os.getpid()}"
+    desktop_id = f"nonutf8-{os.getpid()}"
+    env = {
+        b"OLO_TEST_NONUTF8": b"bad\xffbyte",
+        b"WAYLAND_DISPLAY": display.encode(),
+        b"XDG_RUNTIME_DIR": os.fsencode(ts_mod.RUNTIME),
+        os.fsencode(ts_mod.DESKTOP_ID): desktop_id.encode(),
+    }
+    child = subprocess.Popen(["/usr/bin/sleep", "30"], env=env)
+    try:
+        pids = ts_mod.display_pids(display)
+        assert child.pid in pids, f"display_pids missed {child.pid}: {pids}"
+        state = ts_mod.running_for({"pid": child.pid, "WAYLAND_DISPLAY": display, ts_mod.DESKTOP_ID: desktop_id})
+        assert state.startswith("running "), f"unexpected state: {state}"
+    finally:
+        child.kill()
+        child.wait()
+
+
 def main():
+    if sys.argv[1:] == ["--non-utf8-environ"]:
+        try:
+            non_utf8_environ()
+        finally:
+            shutil.rmtree(scratch)
+        return
     if sys.argv[1:] == ["--mounts"]:
         try:
             overlapping_mounts()
@@ -616,6 +648,7 @@ def main():
     # A private path is literal, including when stop looks for pid files.
     a, b = scratch / "a[1]", scratch / "a1"
     try:
+        non_utf8_environ()
         # An empty setting uses the defaults. Help checks it without touching shared desktops.
         subprocess.run([sys.executable, TSESSION, "--help"], env={"TSESSION_DIR": ""}, stdout=subprocess.DEVNULL, check=True)
         subprocess.run(["unshare", "--user", "--map-root-user", "--mount", "--pid", "--fork", "--kill-child",

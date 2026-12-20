@@ -6190,9 +6190,10 @@ class PersonsApp:
         """Where the app's Downloads is, as it finds it (`olo_xdg::user_dir`): its
         variables' user-dirs.dirs, else its home's Downloads."""
         w = self.window()
-        env = dict(kv.split("=", 1) for kv in pathlib.Path(f"/proc/{w['pid']}/environ").read_text().split("\0") if "=" in kv)
-        home = pathlib.Path(env.get("HOME", ""))
-        dirs = pathlib.Path(env.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs"
+        env = dict(kv.split(b"=", 1) for kv in pathlib.Path(f"/proc/{w['pid']}/environ").read_bytes().split(b"\0") if b"=" in kv)
+        home = pathlib.Path(os.fsdecode(env.get(b"HOME", b"")))
+        cfg = env.get(b"XDG_CONFIG_HOME")
+        dirs = (pathlib.Path(os.fsdecode(cfg)) if cfg else home / ".config") / "user-dirs.dirs"
         said = re.search(r'^XDG_DOWNLOAD_DIR="?([^"\n]+)"?', dirs.read_text(), re.M) if dirs.is_file() else None
         named = pathlib.Path(said.group(1).replace("$HOME", str(home))) if said else None
         return named if named and named.is_dir() else home / "Downloads"
