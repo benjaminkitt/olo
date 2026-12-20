@@ -10038,3 +10038,25 @@ line was caught.
   looper (`WindowHandle::with`) waits behind anything holding it, and
   the looper runs on while that window is open after its opener has
   closed.
+
+## `unrar_sys`'s structures aren't packed as unrar's are (2026-12-20)
+
+unrar's `dll.hpp` wraps its structures in `#pragma pack(push, 1)`.
+`unrar_sys` 0.5.8 declares `HeaderDataEx` as plain `#[repr(C)]`, so
+Rust pads before `comment_buffer` and every field after `file_attr` is
+four bytes from where unrar reads and writes it. The `unrar` crate
+never notices: it reads nothing after `file_attr` and leaves the rest
+zero. Setting `redir_name` and `redir_name_size` there makes unrar read
+the pointer from the wrong bytes, and `RARReadHeaderEx` crashes
+(SIGSEGV) on the first entry that is a link or a file copy.
+`OpenArchiveDataEx` has the same fault later on: unrar's `CmtBufW` is
+at bytes 68 to 76, and Rust pads 68 to 72 before `comment_buffer_w`.
+Those four bytes are never set, and when they aren't zero unrar takes
+`CmtBufW` for a buffer and writes the archive's comment through it.
+The `unrar` crate's own open has this hazard, so
+`crates/archive/src/rar.rs` no longer opens an archive through it. It
+declares its own packed `HeaderData` and `OpenData`, and its own
+`RARReadHeaderEx` and `RAROpenArchiveEx`, with the sizes (14,340 and
+176 bytes) and the offsets of `redir_name` (10,348), `flags` (44) and
+`comment_buffer_w` (68) asserted at compile time. Check them against
+`dll.hpp` when the crate is updated.

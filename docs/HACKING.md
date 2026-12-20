@@ -31583,16 +31583,107 @@ xz or zstd. (The `cdfs` crate was looked at for ISO and left: it
 requires FUSE, clap and a logger.)
 
 **Nothing outside.** Extraction goes into a hidden folder of its own in
-the destination (`.olo-extracting-PID-N`) through one `Sink`: every
+the destination (`.olo-extracting-XXXXXX`, `sink::Stage`) through one
+`Sink`: every
 name a `safe_path` (no `..`, nothing absolute, no drive letter, a
 backslash a separator), every file made new (`O_EXCL`, `O_NOFOLLOW`),
 every folder on the way one it made itself, and links made last: a
-symbolic one only when what it points to stays inside (never absolute,
-never more `..` than it's deep), a hard one only to a file it wrote; so
+symbolic one only when what it points to stays inside, a hard one only
+to a file it wrote; so
 an entry "through" a link to a folder lands in a real folder, never
 where the link points. setuid, setgid and sticky are dropped;
 permissions and times kept (a folder's set at the end, deepest first,
-so a read-only folder is still filled). Then what came out is put in
+so a read-only folder is still filled).
+
+The hidden folder has mode 0700, so nobody else reads a half-made
+extraction. `Stage` opens the destination once (the working folder for
+an empty path, which is what `Path::parent` gives for a bare
+`photos.zip`) and makes, fills and empties the hidden folder through
+that descriptor. Inside it, `out` is the sink's root and `aside` holds
+what a reader needs and never publishes (RAR, below). `sink::put`
+places what came out: it checks that the destination's path still
+names the folder held open before each thing it places and once more
+after the last. If the path names another folder, or a placement
+fails, the extraction fails at once ("… changed during extraction")
+and returns no paths. What is not yet placed goes with the hidden
+folder. What is already placed stays where it landed, in the folder
+held open: `put` never takes it back, because another program may
+have saved into it or put something else under its name since, and
+that can't be told from what was put there. A swap between one check
+and the move it guards can't be closed: that one thing lands in the
+folder held open, and the check after it fails the extraction.
+Several things at the top are placed in one move: `out` itself becomes
+the folder named for the archive.
+
+`Sink::finish` decides each symbolic link by following its target name
+by name from the link's folder, through the other links of the same
+archive, as the file system would once they are all made
+(`stays_inside`). Counting `..` in one target isn't enough: with
+`d/l -> ..`, the target `l/..` of `d/m` has as many names as `..`s and
+ends above `d`. The links it follows through are the links it will
+make. Only the first link of a name counts, and only where no file or
+folder was written under that name (a later entry `s/x.txt` makes `s`
+a real folder, and a link in it is then judged like any other). From
+those, `finish` drops every link that doesn't stay inside or whose own
+path goes through another link, checks the rest again against what is
+left, and stops when a round drops none. A link dropped in one round
+stays dropped, also when it failed only through a link dropped in the
+same round. A target must never be absolute, never go above the
+root and never end at the root. When several things come out at the
+top they go in one new folder together, and a link may go from one to
+another (`a/x -> ../b/y`). When one thing comes out, or each is put
+down by itself (`extract_some`), a link never goes above its own top
+folder: that folder gets another name when its own is taken
+("top 2"), and `../top/…` would then point into the person's own
+`top`. A link whose own path goes through another link is left out. A
+target keeps the bytes the archive has (it needn't be UTF-8), and one
+over 4095 bytes (`LINK_LIMIT`, the most Linux lets a link hold) is
+left out, never cut: zip's and cpio's readers read no more of it than
+that.
+
+RAR goes through the same sink. unrar resolves links, hard links and
+copies of a file ("file references", `rar -oi`) by its own rules, and
+through the `unrar` crate's `extract_to` it resolved a hard link's or a
+copy's source against the process's working folder. So `rar.rs` reads
+each header through unrar's C interface (`unrar_sys`), which says what
+the `unrar` crate leaves out (`RedirType`, `RedirName`), and handles
+the entry in the same step: unrar writes plain files only, each to a
+name the sink gave it, checked after as a regular file with one name
+and given the kept permissions (`sink::seal`). It passes over every
+link, hard link and copy. Links go to the sink. A hard link or a copy
+must stand for a plain file read earlier in the same archive, which is
+where RAR puts it, or the extraction fails ("… refers to …, which
+isn't a file in it"). `rar::extract` keeps the plain files it has
+written by their path in the archive and looks a source up only
+there, so a copy of a copy, or a hard link to one, fails the same way
+whether everything is taken out or one entry. A copy is read from that
+file, counted and stoppable like any other. A RAR 4 link keeps its
+target in its data, where only unrar would read it, and is left out.
+
+`rar::extract` reads the headers twice. The first pass opens the
+archive to list (`RAR_OM_LIST`, where passing over an entry reads none
+of it) and finds what the second will need (`needs`): the bytes it
+will write, which is the progress total, and the files that wanted
+copies and hard links stand for when those files aren't wanted
+themselves (`extract_some` of `top/copy.txt` alone). The second pass
+has unrar write each of those into the stage's `aside` folder under a
+number, never a name from the archive, and makes the copy from there.
+A hard link to a file kept aside comes out as a file with the same
+bytes. What the second pass does with an entry is decided by the
+header it has just read, never by the first pass.
+
+`rar::list` goes through the same interface. No callback is set, so
+none of our code runs inside unrar: a missing password comes back as
+an error number. `rar.rs` declares `RARHeaderDataEx` and
+`RAROpenArchiveDataEx` itself, packed to one byte as unrar's `dll.hpp`
+has them, with their sizes and offsets checked when it's compiled.
+`unrar_sys` 0.5.8 declares both unpacked. That puts every field of the
+header after `file_attr` four bytes off, and leaves four bytes Rust
+never sets where unrar reads half of the open structure's `CmtBufW`,
+a pointer it writes an archive's comment through when it isn't null.
+The `unrar` crate is kept for its error numbers and their wording.
+
+Then what came out is put in
 place as Finder's Archive Utility does: one thing at its top as it is,
 beside the archive; several in a folder named for the archive
 (`base_name`: "photos" for photos.tar.gz); a name taken gets a number
@@ -31660,7 +31751,15 @@ single compressed file what it unpacks to and how big.
 trips (contents, the executable bit, links but in 7-Zip, times), a
 password asked for and checked (zip, 7-Zip), a tar made by hand to
 write outside (`../`, absolute paths, links out, a file through a link)
-writes nothing outside, a single gzip, a cpio and an ISO 9660 made in
+writes nothing outside, links in tars, a zip, a cpio and RAR 5 archives
+made by hand (a chain of links that ends above the folder, a link to a
+file beside the archive, a target too long for a link, one that isn't
+UTF-8, a link in a folder that another link was to name, a name two
+links have; in RAR also a setuid file, a file through a link, a copy
+or hard link of a file outside the archive, one taken out alone, and
+one of a copy), the destination renamed during an extraction and
+between two placements, an archive named without a folder, a single
+gzip, a cpio and an ISO 9660 made in
 the test, UDF images made by real tools (genisoimage's 1.02 beside an
 ISO 9660 tree, its long and Unicode names, a file of 300 KB and an empty
 one; mkudffs's 1.02 in 512-byte blocks with strategy 4096, 2.01 with

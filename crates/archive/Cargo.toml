@@ -18,5 +18,8 @@ liblzma = { version = "0.4", features = ["static"] }
 zstd = "0.14"
 sevenz-rust2 = "0.24"
 unrar = "0.5"
+# unrar's C interface, for what `unrar` doesn't pass on: whether an
+# entry is a link to another or a copy of it.
+unrar_sys = "0.5"
 libc = "0.2"
 tempfile = "3"

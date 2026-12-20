@@ -3,12 +3,18 @@
 //! compression.
 
 use std::{
+    ffi::OsStr,
     fs::File,
     io::{self, Read},
+    os::unix::ffi::OsStrExt,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::{Codec, Control, Entry, EntryKind, Error, Result, safe_path, sink::Sink, stopped_or};
+use crate::{
+    Codec, Control, Entry, EntryKind, Error, Result, safe_path,
+    sink::{LINK_LIMIT, Sink},
+    stopped_or,
+};
 
 pub fn is_cpio(h: &[u8]) -> bool {
     h.starts_with(b"070701") || h.starts_with(b"070702") || h.starts_with(b"070707")
@@ -125,11 +131,12 @@ pub fn extract(file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> Resu
                 sink.file(&rel, &mut data, mode, mtime).map_err(|e| stopped_or(e, ctl))?;
                 skip(&mut r, h.pad)?;
             }
-            (Some(EntryKind::Symlink(_)), Some(rel)) => {
-                let mut t = vec![0u8; h.size.min(4096) as usize];
+            // (A target longer than a link can hold is left out, never cut.)
+            (Some(EntryKind::Symlink(_)), Some(rel)) if h.size <= LINK_LIMIT as u64 => {
+                let mut t = vec![0u8; h.size as usize];
                 r.read_exact(&mut t)?;
-                skip(&mut r, h.size - t.len() as u64 + h.pad)?;
-                sink.symlink(&rel, &String::from_utf8_lossy(&t));
+                skip(&mut r, h.pad)?;
+                sink.symlink(&rel, OsStr::from_bytes(&t));
             }
             _ => skip(&mut r, h.size + h.pad)?,
         }

@@ -2,8 +2,10 @@
 //! headers, long names, permissions, times, symbolic and hard links).
 
 use std::{
+    ffi::OsStr,
     fs::File,
     io::{self, Write},
+    os::unix::ffi::OsStrExt,
 };
 
 use tar::{Archive, Builder, EntryType, Header, HeaderMode};
@@ -52,12 +54,12 @@ pub fn extract(file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> Resu
         ctl.item(&name)?;
         let h = e.header();
         let (kind, mode, mtime) = (h.entry_type(), h.mode().ok(), h.mtime().ok().map(|t| t as i64));
-        let link = e.link_name_bytes().map(|l| String::from_utf8_lossy(&l).into_owned());
+        let link = e.link_name_bytes().map(|l| l.into_owned()).unwrap_or_default();
         match kind {
             EntryType::Directory => sink.dir(&rel, mode, mtime)?,
-            EntryType::Symlink => sink.symlink(&rel, &link.unwrap_or_default()),
+            EntryType::Symlink => sink.symlink(&rel, OsStr::from_bytes(&link)),
             EntryType::Link => {
-                if let Some(target) = link.as_deref().and_then(safe_path).and_then(|t| sink.map(t)) {
+                if let Some(target) = safe_path(&String::from_utf8_lossy(&link)).and_then(|t| sink.map(t)) {
                     sink.hardlink(&rel, target);
                 }
             }

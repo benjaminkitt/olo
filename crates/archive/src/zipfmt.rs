@@ -3,16 +3,17 @@
 //! password); Unix permissions, times and symbolic links kept.
 
 use std::{
+    ffi::OsStr,
     fs::File,
     io::{self, Read},
-    os::unix::fs::MetadataExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
 };
 
 use zip::{AesMode, CompressionMethod, DateTime, ZipArchive, ZipWriter, result::ZipError, write::SimpleFileOptions};
 
 use crate::{
     Control, Entry, EntryKind, Error, Result, safe_path,
-    sink::{Sink, WalkKind, Walked},
+    sink::{LINK_LIMIT, Sink, WalkKind, Walked},
     stopped_or,
 };
 
@@ -93,9 +94,13 @@ pub fn extract(file: File, sink: &mut Sink, password: Option<&str>, ctl: &Contro
         if f.is_dir() {
             sink.dir(&rel, mode, mtime)?;
         } else if f.is_symlink() {
-            let mut target = String::new();
-            f.read_to_string(&mut target)?;
-            sink.symlink(&rel, &target);
+            // Its bytes as they are, and no more of them than a link can
+            // hold: a longer target is left out.
+            let mut target = Vec::new();
+            (&mut f).take(LINK_LIMIT as u64 + 1).read_to_end(&mut target)?;
+            if target.len() <= LINK_LIMIT {
+                sink.symlink(&rel, OsStr::from_bytes(&target));
+            }
         } else {
             let mut r = ctl.counted(&mut f);
             sink.file(&rel, &mut r, mode, mtime).map_err(|e| match zip_io(&e) {

@@ -12,8 +12,9 @@
 //!   does it: one thing at its top comes out beside the archive, several
 //!   come out in a folder named for it; nothing is ever written outside
 //!   (`..` and absolute paths refused, every file made new, links made
-//!   last and only when what they point to stays inside); permissions
-//!   kept (but setuid and setgid), times kept.
+//!   last and only when what they point to, followed through the
+//!   archive's other links, came out with them); permissions kept (but
+//!   setuid and setgid), times kept.
 //! - [`compress`]: files and folders into a new archive, symbolic links
 //!   kept as links where the format can.
 //!
@@ -519,38 +520,35 @@ fn extract_with(path: &Path, into: &Path, password: Option<&str>, ctl: &Control,
     let (mut file, kind) = open_archive(path)?;
     #[cfg(test)]
     tests::after_probe(path);
-    // Into a hidden folder of its own beside where it goes, so nothing
-    // half made is ever seen, and nothing there is overwritten.
-    let stage = sink::stage_dir(into)?;
+    // Into a hidden folder of its own in the folder it goes to, so
+    // nothing half made is ever seen, and nothing there is overwritten.
+    // It is removed when `stage` drops, however this ends.
+    let stage = sink::Stage::new(into)?;
     let some = only.is_some();
-    let made = (|| {
-        let mut sink = Sink::new(&stage);
-        if let Some((names, strip)) = only {
-            sink = sink.only(names, strip);
+    let mut sink = Sink::new(stage.path());
+    if let Some((names, strip)) = only {
+        sink = sink.only(names, strip);
+    }
+    match kind {
+        Kind::Zip => zipfmt::extract(file, &mut sink, password, ctl)?,
+        Kind::SevenZip => sevenz::extract(file, &mut sink, password, ctl)?,
+        Kind::Rar => rar::extract(&file, &mut sink, &stage.aside(), password, ctl)?,
+        Kind::Iso => iso::extract(&mut file, &mut sink, ctl)?,
+        Kind::Tar(c) => tarfmt::extract(file, c, &mut sink, ctl)?,
+        Kind::Cpio(c) => cpio::extract(file, c, &mut sink, ctl)?,
+        Kind::Single(c) => {
+            let name = base_name(path, kind);
+            // (Counted in what's read of the compressed file: its size is known.)
+            ctl.total(file.metadata()?.len());
+            ctl.item(&name)?;
+            let rel = safe_path(&name).ok_or_else(|| Error::Bad("it has no name".into()))?;
+            let mut src = c.reader(ctl.counted(file))?;
+            sink.file(&rel, &mut src, None, None).map_err(|e| stopped_or(e, ctl))?;
         }
-        match kind {
-            Kind::Zip => zipfmt::extract(file, &mut sink, password, ctl)?,
-            Kind::SevenZip => sevenz::extract(file, &mut sink, password, ctl)?,
-            Kind::Rar => rar::extract(&file, &mut sink, password, ctl)?,
-            Kind::Iso => iso::extract(&mut file, &mut sink, ctl)?,
-            Kind::Tar(c) => tarfmt::extract(file, c, &mut sink, ctl)?,
-            Kind::Cpio(c) => cpio::extract(file, c, &mut sink, ctl)?,
-            Kind::Single(c) => {
-                let name = base_name(path, kind);
-                // (Counted in what's read of the compressed file: its size is known.)
-                ctl.total(file.metadata()?.len());
-                ctl.item(&name)?;
-                let rel = safe_path(&name).ok_or_else(|| Error::Bad("it has no name".into()))?;
-                let mut src = c.reader(ctl.counted(file))?;
-                sink.file(&rel, &mut src, None, None).map_err(|e| stopped_or(e, ctl))?;
-            }
-        }
-        sink.finish()?;
-        ctl.done();
-        if some { sink::settle_each(&stage, into) } else { sink::settle(&stage, into, &base_name(path, kind)) }
-    })();
-    let _ = std::fs::remove_dir_all(&stage);
-    made
+    }
+    sink.finish()?;
+    ctl.done();
+    if some { sink::settle_each(&stage, into) } else { sink::settle(&stage, into, &base_name(path, kind)) }
 }
 
 /// What an archive is made as.
