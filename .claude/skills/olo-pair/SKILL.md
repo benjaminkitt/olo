@@ -199,7 +199,10 @@ worth is what you put into it:
     sandbox, or anything holding a secret;
   - what runs as root, udev rules, the installer, upgrades or
     `host-upgrade`;
-  - more than about 400 lines outside tests (ask for it in parts).
+  - large changes (more than about 400 lines outside tests): read twice
+    with care, and keep cohesive features and like-work together in one
+    pass rather than forcing multi-phase rollouts (`CLAUDE.md`, "Work in
+    large bundles and avoid multi-phase rollouts").
 - Still unsure after that: ask the builder to prove the point with a
   test, or ask Ben. Do not commit on a doubt.
 

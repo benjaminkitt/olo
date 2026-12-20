@@ -562,19 +562,25 @@ are universal and non-negotiable:
   (Recently Did, Doing Now, Up Next), a colour progress bar and its todo
   list, drawn on `inotify` (0% CPU at rest). A board is for an agent: a
   command of your own in a child tab (a preview server) gets none.
-- **Work in large bundles: code it all, then build and test once (Ben,
-  2026-12-01).** "why don't you save some time by getting all the bug
-  fixes coded and then just run the full builds and tests against it all
-  as a whole. it'll take forever to do it one by one"; "add that to the
-  rules etc so we do that always moving forward, meaning large bundles
-  of similar items like large bundles of bug fixes or small related
-  features or one huge feature as the granularity". The unit of work is
-  a **bundle**: a large batch of similar items (bug fixes), a group of
-  small related features, or one huge feature, never one small item at
-  a time. It overrides "one item, one commit" wherever that is said
-  below, for whoever does the work (the lead alone, or the pair flow
-  when it runs again: the builder is handed a bundle, plans it, builds
-  it and says `READY` for it as a whole).
+- **Work in large bundles and avoid multi-phase rollouts: do like-work
+  together, then build and test once (Ben, 2026-12-01 & 2026-12-20).**
+  "why don't you save some time by getting all the bug fixes coded and
+  then just run the full builds and tests against it all as a whole.
+  it'll take forever to do it one by one"; "add that to the rules etc so
+  we do that always moving forward, meaning large bundles of similar
+  items like large bundles of bug fixes or small related features or one
+  huge feature as the granularity". And on 2026-12-20: "we should
+  generally avoid multi-phase rollouts of things and just do like-work
+  together it is much more efficient. please encode this rule". The unit
+  of work is a **bundle**: a complete cohesive feature (built whole in
+  one pass rather than split into Stage A / Stage B / Stage C rollouts),
+  a group of related features or enhancements done together, or a large
+  batch of related bug fixes, never one small slice at a time. Only
+  split work into separate phases when there is a real blocking
+  dependency, an unresolved owner choice, or an urgent P0/P1 that must
+  land ahead of the rest. This overrides "one item, one commit" and
+  stage-splitting guidance wherever that is said below, for designers,
+  builders, and the lead alike.
   - **While coding a bundle, nothing is built.** Check edits with the
     instant queries only (`jato diag --errors-only FILE…`, `jato def`,
     `jato refs`): no `jato build`, `check`, `clippy` or `test` per item.
@@ -596,8 +602,9 @@ are universal and non-negotiable:
   - **Committed and pushed as a bundle:** one commit for the
     bundle, or one an item where their files don't overlap (never an
     hour spent splitting hunks), each saying what it fixed and why; then
-    one push and one QA landing where QA runs (the release waits for all
-    the work in hand: "One release when the work in hand is done").
+    one push and one QA landing where QA runs (releases follow the
+    nightly ~6:00 PM Seattle goal or extra cuts when needed: "Nightly
+    release goal (~6:00 PM Seattle time)").
 - **Outside contributors' pull requests: the `external-pr` skill
   (`.claude/skills/external-pr/`).** Every pull request from an outside
   contributor is handled by the `external-pr` skill: product review, code
