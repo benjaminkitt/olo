@@ -1749,7 +1749,16 @@ const RELAUNCHES: &[(&str, &str, usize)] = &[
     // `--saved ACTION PATH RECEIPT` (Screenshot makes sure of the file).
     ("olo-screenshot", "--saved", 3),
     ("olo-styled-edit", olo_protocol::notifications::SHOW_SAVED, 0),
+    // Viewer's Save All, as StyledEdit's: `--show-saved=RECEIPT`.
+    ("olo-viewer", olo_protocol::notifications::SHOW_SAVED, 0),
 ];
+
+/// Whether `program` shows a Save All receipt for a note
+/// (`--show-saved=RECEIPT`), and does nothing else for one: StyledEdit
+/// and Viewer, each of which reveals only files it wrote.
+fn shows_saved(program: Option<&str>) -> bool {
+    matches!(program, Some("olo-styled-edit" | "olo-viewer"))
+}
 
 /// Whether `args` are what action `key` (`default`: a click) of a note
 /// from `desktop_entry`, about `file` (known as `file_id` as it came), may
@@ -1767,7 +1776,7 @@ pub fn relaunch_for(desktop_entry: Option<&str>, key: &str, args: &[String], fil
     if !relaunch_allowed(desktop_entry, args) {
         return false;
     }
-    if own_program(desktop_entry) == Some("olo-styled-edit") {
+    if shows_saved(own_program(desktop_entry)) {
         return matches!(key, "default" | "show");
     }
     if own_program(desktop_entry) != Some("olo-screenshot") {
@@ -1842,8 +1851,8 @@ pub fn relaunch_allowed(desktop_entry: Option<&str>, args: &[String]) -> bool {
         if app != program || rest.len() != words {
             return false;
         }
-        if app == "olo-styled-edit" {
-            return olo_protocol::notifications::styled_edit_receipt(args).is_some();
+        if shows_saved(Some(app)) {
+            return olo_protocol::notifications::saved_receipt(args).is_some();
         }
         first == option && rest.iter().all(|w| !w.is_empty() && !w.starts_with('-') && !w.contains('\0'))
     })
@@ -1873,7 +1882,7 @@ pub fn act_what(desktop_entry: Option<&str>, key: &str, args: &[String]) -> bool
         reveal(path.to_owned());
         return true;
     }
-    if own_program(desktop_entry) == Some("olo-styled-edit") && !matches!(key, "default" | "show") {
+    if shows_saved(own_program(desktop_entry)) && !matches!(key, "default" | "show") {
         return false;
     }
     if key == "default" { show_what(desktop_entry, args) } else { run_what(desktop_entry, args) }
@@ -3146,9 +3155,8 @@ mod tests {
             said.extend(errors.join().unwrap_or_default());
             // SAFETY: siginfo_t is plain data, all zeros a valid value.
             let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            while unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } == -1
-                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-            {}
+            while unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } == -1 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            }
             let _ = tx.send(said);
         });
         let said = rx.recv_timeout(HANG_GUARD);

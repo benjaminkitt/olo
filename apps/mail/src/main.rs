@@ -33,6 +33,7 @@ mod list;
 mod mailboxes;
 mod reader;
 mod resident;
+mod save_all;
 mod service;
 mod view;
 mod words;
@@ -415,9 +416,14 @@ pub enum Msg {
     /// and why), or a draft saved or let go.
     Sent(Option<String>, Option<(composer::Filing, String)>),
     Drafted,
-    /// A composer closed (its draft's id); Mail quitting, or not (the
-    /// person said Cancel to a composer's "save changes?").
-    ComposerClosed(String),
+    /// A composer closed (its draft's id, and its number among the
+    /// composers this window opened).
+    ComposerClosed(String, u64),
+    /// Save All's act over the composers, from one of them or from its
+    /// question.
+    SaveAll(save_all::Carried<save_all::Word>),
+    /// Deskbar's Close All of these of Mail's windows.
+    CloseAll(Vec<olo_kit::WindowId>),
     Quit,
     QuitCancelled(Option<resident::Quit>),
     /// Mail started again while its window waited for a send to close:
@@ -607,7 +613,12 @@ pub struct Mail {
     pub turns: Vec<assistant::Turn>,
     pub answering: Option<Asking>,
     asks: u64,
-    composers: Vec<WindowHandle<composer::Composer>>,
+    /// The composers open, each with its number (what Save All's act
+    /// calls it).
+    composers: Vec<(u64, WindowHandle<composer::Composer>)>,
+    next_composer: u64,
+    /// Save All's act over the composers (Quit, Close, Close All).
+    save_all: save_all::MailAct,
     notifier: Option<Notifier>,
     /// A message to show once it's among what's kept (`--show`).
     reveal: Option<String>,
@@ -861,6 +872,8 @@ impl Mail {
             answering: None,
             asks: 0,
             composers: Vec::new(),
+            next_composer: 0,
+            save_all: Default::default(),
             notifier: None,
             reveal: None,
             notice: None,
@@ -2225,10 +2238,11 @@ impl Mail {
             olo_kit::widgets::open_alert(cx, "Mail", "info", "There's no account to send from yet: connect one in Preferences ▸ Integrations.", &["OK"], |_, _| {});
             return;
         }
-        self.composers.retain(|c| c.is_open());
+        self.composers.retain(|(_, c)| c.is_open());
         self.open_composers.push(opening.id.clone());
-        let handle = composer::Composer::open(opening, self.store.clone(), cx.messenger());
-        self.composers.push(handle);
+        self.next_composer += 1;
+        let handle = composer::Composer::open(opening, self.next_composer, self.store.clone(), cx.messenger());
+        self.composers.push((self.next_composer, handle));
     }
 
     /// What draft `key`'s words are read from now (as [`reader::Reading`]'s
@@ -2278,10 +2292,15 @@ impl Mail {
     /// composers report to this window, so each is closed first (asked to
     /// save its changes), and a reply being sent or a save is waited for.
     fn close(&mut self, cx: &mut Cx<Self>) {
+        // (One act at a time: a Quit's or a Close All's question comes
+        // forward, and the window stays.)
+        if self.save_all.act_on() {
+            return self.start_act(None, true, cx);
+        }
         if self.leaving || self.quitting.is_some() || resident::quit_pending() {
             return;
         }
-        self.composers.retain(|c| c.is_open());
+        self.composers.retain(|(_, c)| c.is_open());
         if self.composers.is_empty() {
             self.open_composers.clear();
         }
@@ -2294,9 +2313,8 @@ impl Mail {
             self.say(olo_kit::words::tr("Mail closes its window once the message being sent has gone."), cx);
             return;
         }
-        for c in &self.composers {
-            c.messenger().send(composer::Said::Quit(composer::Close::Window));
-        }
+        // (The composers with changes asked about at once.)
+        self.start_act(None, true, cx);
     }
 
     /// Quit: each composer closed first, as closing one does (asked to
@@ -2309,13 +2327,30 @@ impl Mail {
     }
 
     fn quit_for(&mut self, quit: resident::Quit, cx: &mut Cx<Self>) {
-        if !quit.pending() || self.quitting == Some(quit) {
+        if !quit.pending() {
             return;
+        }
+        // The same Quit again (Deskbar's, ⌘Q from behind another window):
+        // its question comes forward.
+        if self.quitting == Some(quit) {
+            if self.save_all.act_on() {
+                self.start_act(None, false, cx);
+            }
+            return;
+        }
+        // One act at a time: Quit while Close All's question (or Mail ▸
+        // Close's) is up brings that forward, and Mail doesn't start to
+        // quit.
+        if self.save_all.act_on() {
+            if quit.cancel(&olo_mail::store::root()) {
+                post_to_app(FlushLaunches(quit));
+            }
+            return self.start_act(None, false, cx);
         }
         // Deskbar can ask again before this window sees the previous failure.
         self.leaving = false;
         self.quitting = Some(quit);
-        self.composers.retain(|c| c.is_open());
+        self.composers.retain(|(_, c)| c.is_open());
         if self.composers.is_empty() {
             self.open_composers.clear();
         }
@@ -2330,9 +2365,8 @@ impl Mail {
             self.say(olo_kit::words::tr("Mail quits once the message being sent has gone."), cx);
             return;
         }
-        for c in &self.composers {
-            c.messenger().send(composer::Said::Quit(composer::Close::Quit(quit)));
-        }
+        // (The composers with changes asked about at once.)
+        self.start_act(None, false, cx);
     }
 
     /// Whether Mail may go now: no composer open, nothing being sent or
@@ -3235,11 +3269,20 @@ impl View for Mail {
                 self.released(cx);
                 self.load(cx);
             }
-            Msg::ComposerClosed(id) => {
+            Msg::ComposerClosed(id, serial) => {
                 self.open_composers.retain(|c| *c != id);
+                self.composers.retain(|(n, c)| *n != serial && c.is_open());
+                self.act_closed(serial, cx);
                 self.released(cx);
                 self.load(cx);
             }
+            Msg::SaveAll(word) => {
+                if let Some(word) = word.take() {
+                    self.act_word(word, cx);
+                }
+                return;
+            }
+            Msg::CloseAll(ids) => return self.start_act(Some(ids), false, cx),
             Msg::Quit => return self.quit(cx),
             Msg::DeskbarQuit(quit) => {
                 let mut watch = DESKBAR_QUIT.lock().unwrap_or_else(|e| e.into_inner());
@@ -3355,13 +3398,21 @@ impl View for Mail {
                 }
                 // (Quitting or closing, and it failed: Mail stays, its card
                 // saying so; it went with the card unseen: Neon's review,
-                // and the lead's of Close.)
-                if failed && let Some(quit) = self.quitting {
-                    self.message(Msg::QuitCancelled(Some(quit)), cx);
-                    self.say(olo_kit::words::tr("Mail didn’t quit: a reply wasn’t sent (its card says why)."), cx);
-                } else if failed && self.closing {
+                // and the lead's of Close. The act is given up too: its
+                // question goes, and the next Quit or Close asks again.)
+                if failed && (self.quitting.is_some() || self.closing) {
+                    let quitting = self.quitting;
+                    self.act_cancel(cx);
+                    // (With no act on, nothing above cancelled the quit.)
+                    if quitting.is_some() {
+                        self.message(Msg::QuitCancelled(quitting), cx);
+                    }
                     self.closing = false;
-                    self.say(olo_kit::words::tr("Mail didn’t close: a reply wasn’t sent (its card says why)."), cx);
+                    if quitting.is_some() {
+                        self.say(olo_kit::words::tr("Mail didn’t quit: a reply wasn’t sent (its card says why)."), cx);
+                    } else {
+                        self.say(olo_kit::words::tr("Mail didn’t close: a reply wasn’t sent (its card says why)."), cx);
+                    }
                 }
                 self.released(cx);
                 self.load(cx);
@@ -3799,9 +3850,32 @@ fn main() -> std::process::ExitCode {
         APP_LOOPER_READY.store(true, std::sync::atomic::Ordering::Release);
         // Deskbar's Quit: the window's own Quit (composers asked first),
         // or with no window, Mail ends and the mail stops coming.
+        // Deskbar's Close All of Mail's windows: one question about the
+        // composers among them, from Mail's window.
+        let all = window.clone();
+        olo_kit::on_close_all_requested(app, move |_, ids| {
+            let target = all.borrow().as_ref().filter(|w| w.is_open()).cloned();
+            if !target.is_some_and(|w| w.messenger().send(Msg::CloseAll(ids.clone()))) {
+                olo_kit::request_close_windows(&ids);
+            }
+        });
         olo_kit::on_quit_requested(app, move |_| deskbar_quit(&window));
+        serve_quit_shortcut();
     });
     std::process::ExitCode::SUCCESS
+}
+
+/// ⌘Q in a window with no Quit of its own (the question, an alert, a
+/// file panel).
+struct QuitShortcut;
+
+/// ⌘Q in a window with no Quit of its own is Deskbar's Quit, decided on
+/// the app's looper: the composers asked first, never a quit that loses
+/// them.
+fn serve_quit_shortcut() {
+    olo_kit::menu::on_quit_shortcut(|| {
+        post_to_app(QuitShortcut);
+    });
 }
 
 /// Keep one end callback per window. Acknowledging a Quit leaves the
@@ -4005,6 +4079,10 @@ pub(crate) fn handle_app_message(message: Box<dyn std::any::Any + Send>, window:
         }
         Err(message) => message,
     };
+    if message.is::<QuitShortcut>() {
+        deskbar_quit(window);
+        return;
+    }
     if let Ok(launch) = message.downcast::<Launch>() {
         // (Accepted here, deferred if a Quit is pending: the launcher is
         // told ok either way, and a successful Quit is cancelled by the

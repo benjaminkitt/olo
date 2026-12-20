@@ -1398,6 +1398,17 @@ pub fn two_line_centres(cell: Bounds<Pixels>) -> (Pixels, Pixels) {
     (cell.top() + half / 2.0 + px(TWO_LINE_PULL), cell.top() + half * 1.5 - px(TWO_LINE_PULL))
 }
 
+/// `text` for one line: each line break (CR LF, CR or LF) one space. A
+/// name drawn as a label (a file's, a folder's) can hold one, and a line
+/// is shaped whole: what a field of one line takes, and what the Save All
+/// question draws of names and paths.
+pub fn one_line(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(['\n', '\r']) {
+        return text.into();
+    }
+    text.replace("\r\n", " ").replace(['\n', '\r'], " ").into()
+}
+
 /// [`label`] cut short with "…" to fit `max_width` ([`fit`]).
 #[allow(clippy::too_many_arguments)]
 pub fn label_fit(g: &mut Painter, x: Pixels, center_y: Pixels, align: Align, text: impl Into<SharedString>, font_size: f32, font: Font, color: Hsla, max_width: Pixels) -> Bounds<Pixels> {

@@ -2424,6 +2424,10 @@ the Book: a worker with progress, a child view, a drawing, a menu.)
   ticks it), and `headless_wakes_within()` how soon a view says a time
   again by itself (`holds_until`); a view at rest asks neither soon
   (Armada's `a_running_jobs_time_moves_by_itself_and_ended_ones_rest`).
+  A headless window brought forward (`activate_window`, `raise`) shows
+  nothing, so `headless_activations()` counts how often it was asked:
+  a test sees a window come forward by that count going up (Viewer's and
+  Mail's second Quit, `save_all` tests).
 * Layer-shell surfaces (Deskbar, desktop): `WindowOptions::layer(namespace,
   layer, anchor)` and `layer_options(|o| …)` (its output, keyboard,
   exclusive zone, margins). One naming an output not known yet waits for
@@ -3303,6 +3307,14 @@ app gives a `SaveAll`:
   sentence and the one about losing changes (why some go beside their
   files).
 
+The question draws each name and folder on one line: a line break in a
+document's name or a path (a file can be named with one) is drawn as a
+space (`style::one_line`, the rule a one-line field keeps for what is
+pasted into it), and agents read the same text. The paths the app
+writes to are never changed. Preview's card and its media title and
+subtitle (from the name or its tags), and Viewer's video editor bar,
+draw a name the same way.
+
 The window is on a looper of its own and holds no document. The app
 gives `ask_to_save_all(ask, app)` a messenger to its own looper
 (`Messenger::new(app.looper().handle(), …)`), which outlives every
@@ -3336,7 +3348,19 @@ looper with `failed_as`:
 
 A report dropped without any of these says `left`. `report.wrote(bytes)`
 moves the bar, and `report.stopped()` is true once the person pressed
-Stop, so a long save can give up between steps.
+Stop, so a long save can give up between steps. A writer on a worker of
+its own, while the report stays with the window, takes
+`report.stop_check()` (the same answer, `Send`) and `report.words()`, a
+`FailureWords` that words a failure there as `failed` would
+(`words.io(at, &error)`, `words.because(reason)`) and hands the sentence
+back for `failed_as`. A row that isn't a file (`Goes::To`, Mail's
+draft) is named in its words: no room, no permission to change it, a
+read-only disk or changed outside its window, said of the row's name,
+and otherwise "It couldn’t be written (…)", so a store's own path is
+never shown. `report.progress(done)` says how far a save whose size
+isn't known has gone (0 to 1, a video's export); with any row's bytes
+unknown the bar counts the rows ended and that fraction of the one
+under way, and its label still counts rows ("2 of 3").
 
 Saves that all end within `SAVING_SHOWS_AFTER` (400 ms) close the window
 with nothing shown in between. A slower run turns the same window into
@@ -3359,6 +3383,85 @@ report opens scrolled to its top, where what failed is listed. The
 example `crates/kit/examples/saveall.rs` shows every state (`saveall
 SCENE`; its doc comment lists them).
 
+**The act around the question** (`olo_kit::save_all::Act`). Quit and
+Close All in an app whose windows each hold a document run one act:
+count what each window has, ask once, save the rows, close what may
+close. `Act<T, R, P>` is that act as a state machine on the app's hub,
+with no windows of its own. `T` is what a window says it is at (a
+revision: a window whose `T` changed after it was counted is asked
+again), `R` its row and `P` the app's plan for saving it. The hub calls
+`start(docs, others)` (`others` None for Quit; Close All's other windows
+otherwise, closed once the documents have), passes on each window's
+answer (`counted`, `one`, `kept`, `closed`), the plan settled for each
+row (`planned`), the question (`asked`) and its events (`event`), and
+carries out the `Do`s each call returns:
+
+- `Do::Tell(window, ToWindow)`, a word for one window: `Count(turn)`
+  (answer with a `Count { token, unsaved, asking, finishing, row }`),
+  `AskOne(turn, leaving)` (the only window with changes asks its own
+  "save changes?", and answers `OneWord`), `PutAway` and `Forward` (its
+  own question closed or brought forward), `Save(turn, report, plan)`
+  (a row to save), `CloseIf { turn, token, discard }` (close if still
+  at `token`, its changes thrown away when `discard`; else say `kept`)
+  and `Waits(turn)` (the act holds its closing round for this window's
+  work under way: the window may say so where it shows that work, and
+  answers nothing). A window whose looper has gone is `closed` to the
+  act.
+- `Do::Ask { turn, leaving, rows }`: settle each row's plan on a worker
+  and ask `ask_to_save_all` there.
+- `Do::Closed(others)`: every document has gone; close `others`, or quit.
+- `Do::Ended`: cancelled, stopped short or failed; everything stays.
+- `Do::NewFiles(files)`: the files the run made, for the app's notice.
+
+A window that is `finishing` (a save or an export of its own under way)
+is never listed, and the act closes nothing while that work runs: the
+window says `finished(window, ok)` when it ends, and Don't Save or the
+rows saved wait for it before any window is closed. When the work went
+through, the act goes on, and a window changed meanwhile is counted
+again. When it failed, the act ends as Cancel would, or as Stop would
+once its rows are saving (`widgets::halt_save_all`): nothing more is
+saved or closed, no report is shown, and that window comes forward to
+say why itself. Work that goes through while the act is still counting
+has the window counted again, so the question sees it as it is now. A
+window that closes by itself while the act waits for it (a message
+sent) is out of the act, and the act ends with Close All's other
+windows closed once no document is left. A second `start` while an act is on brings its
+question, or the one window's own, forward and does nothing else, so
+Quit during Close All never leaves the app quitting after it. One that
+is already `asking` its own question is put away first. Don't Save closes only the windows still at the token they were
+counted at; a window changed meanwhile (an agent's edit) is counted
+and asked about again. A window whose own work was under way is left
+out of that: what is typed into it meanwhile is its own to save. The act ends by itself after a round that closed
+nothing with the count unchanged, so a window that won't close never
+holds Quit. A window whose own work moved it on from its count (an
+export that went through) is counted again rather than ending the act,
+and closes when nothing is left unsaved.
+
+`cancel()` gives the act up when what it was for failed elsewhere (a
+reply Mail was sending as it quit or closed): a question up ends as its
+Cancel or Stop ends it (a failure report stays to be read), a window's
+own question is put away, and `Do::Ended` follows. Later words of that
+act are dropped, nothing comes forward, and the app says why itself.
+
+**Receipts for a notice's Show** (`olo_kit::save_all::receipt`). A
+notice that a run saved new files offers Show in Tracker, which
+relaunches the app with `--show-saved=RECEIPT`. `receipt::record(app,
+new_files, written)` keeps the files the run wrote, each with the
+identity it was written with, under the app's state folder
+(`<state>/APP/saved`, a random 64-hex name, the last 200 kept, each at
+most 1 MiB), and answers the receipt's name, or None when it couldn't be
+kept (the notice then has no action). `receipt::still_there(app,
+receipt)` reads it back and answers only the files still the ones
+written: a file replaced since, or a receipt name that isn't one, shows
+nothing. Of each folder it answers what Tracker can be sent
+(`tracker::to_show`): the files whose paths are UTF-8, or, with none of
+them (each gone or none UTF-8), the folder itself while it is a folder
+with a UTF-8 path. An app records no receipt, and its notice offers no
+Show in Tracker, when `tracker::can_show(new_files)` finds neither a
+file nor its folder Tracker can be sent. The notifications centre relaunches only the programs on its
+list (`olo-styled-edit`, `olo-viewer`), each with one receipt and no
+file argument.
+
 **Where new documents go** (`olo_kit::save_folder`). An app's folder for
 documents it saves without asking (Save All's never-saved ones), and
 where its Save panel opens for a new one, is a setting of the desktop:
@@ -3375,11 +3478,19 @@ refuses a folder whose path isn't UTF-8 (the settings are text, and
 the path with its bytes replaced would be another folder), leaves the
 setting as it was and answers false. `FolderMenu` is the menu
 Preferences shows for it: the chosen folder first when it isn't one of
-the usual three, then Documents, Desktop and Home, then Choose a
-Folder…, which opens a folder panel. It is made from the usual folders
+the usual folders offered, then those, then Choose a Folder…, which
+opens a folder panel. `FolderMenu::new(chosen, own, usual, offered)`
+takes the usual folders to offer in their order:
+`save_folder::DOCUMENT_FOLDERS` (Documents, Desktop, Home: StyledEdit's
+Saving section) or `save_folder::PICTURE_FOLDERS` (Home, Desktop,
+Pictures: Screenshot's Save to menu). It is made from the usual folders
 read once on a worker (`save_folder::Usual::read()`, which also names
 a folder as Tracker does with `Usual::name`), so no looper reads the
-disk for it. Until they are read, `FolderMenu::reading(chosen)` shows
+disk for it. Each is offered once, under the first of its names asked
+for: where `user-dirs.dirs` gives Pictures and Documents one folder,
+Screenshot offers it as Pictures and StyledEdit as Documents
+(`places::labelled`, which keeps a folder for each name, unlike
+`places::standard`). Until they are read, `FolderMenu::reading(chosen)` shows
 the folder in use turned off, as wide as the menu will be. app_server keeps
 `save_folders` when an older client leaves it out of a settings change
 (`keep_omitted_rex_settings`), and Preferences' Undo takes back one
@@ -19303,9 +19414,20 @@ Screens' Export Video uses too).
   stretches kept taken to the sample, and coded again by libfdk-aac (a
   test cuts half of each of a 440 Hz and an 880 Hz second: a second
   comes out, 440 then 880). A GIF is made of the edited video
-  (`gif::from_mp4`). On the caller's worker, `progress` told 0 to 1,
+  (`gif::from_mp4_into`), read back through the descriptor that wrote
+  it, never by its name. On the caller's worker, `progress` told 0 to 1,
   `cancel` checked between any two pictures (SIGINT or SIGTERM for the
-  command), written as `PATH.part` and put in place when whole. A 3 s
+  command), written as a hidden part of its own and put in place when
+  whole, only while its name still holds the file written: another
+  file put there meanwhile fails the export, and stays. The part's
+  folder is held open (`O_PATH`, so one that can be written but not
+  listed works too), and the part is put in place through it, only
+  while the destination's folder path still names that folder: a
+  folder moved meanwhile fails the export and keeps nothing of it. The
+  destination is split into folder and name at its last `/` as spelled,
+  not as `Path` tidies it: one ending in `/`, `/.` or `..`, or empty,
+  names no file and is refused (EISDIR) before anything is made, so
+  `--to Trip.mp4/` never replaces Trip.mp4. A 3 s
   1280 × 800 recording cut, cropped and made 320 wide: 2.6 s, most of it
   NVENC waking.
 - **Trimming** (`olo_video::trim`; the Viewer's Edit ▸ Trim…, ⌘T;
@@ -19760,18 +19882,43 @@ Screens' Export Video uses too).
   past the trim stops it (paused: the player stops only to let the
   video go). Export… asks Format (MP4 or GIF), Size (whole, three
   quarters, half, a quarter of the crop), Frame rate (as recorded, 60
-  down to 10) and Quality, then makes "NAME (edited).mp4" (or .gif,
-  "edited 2" if that's taken) beside it on a worker
-  (`olo_video::export`), its percentage and Cancel in the bar, then
-  "Exported …" and Show in Tracker. Done with edits not exported asks
-  first. Nothing changes the video itself. Agents read the timeline
-  (`Slider` Timeline, Trim Start, Trim End; each mark a `Button`; the
-  cuts, the stretch picked and the crop as labels) and drive the same
-  through `olo-screenshot --export`. Checked headless at 1×, 1.5× and 2×,
-  light and dark (`tsession review`: nothing found); a 12 s video with
-  sound and two marks cut, marked, cropped, muted and exported at half
-  size: 200 × 130 (half the 400 × 260 crop), no sound, the marks moved
-  back by the cut.
+  down to 10) and Quality, then makes the copy on a worker
+  (`olo_video::export::export_into`) into a draft beside the video, its
+  percentage and Cancel in the bar, and puts it under the first free
+  name once it is made, "NAME (edited).mp4" (or .gif), then "edited 2"
+  and on (`Entry::put_new_first`): a name taken while it ran, by a Save
+  All row or another program, is passed over, never replaced, and a
+  cancel puts nothing there. The copy is made of the file the editor
+  opened, read through one descriptor and only while it is still that
+  file and its name still leads to it, as a Save All row's is: a video
+  replaced, renamed over or written into meanwhile makes no copy
+  ("“NAME” changed outside this window."), its edits stay unexported,
+  and a Quit waiting for it ends. The video is looked at again once the
+  copy is sealed, before any name is tried, so a video renamed over
+  while the copy synced makes none either. Each look, once the video is
+  encoded and once the copy is sealed, takes a cancel first (a cancel
+  once the video is encoded seals nothing), then the folder, which is
+  looked at even when the video is unchanged (a folder moved away is
+  said as the put would say it), then the video. The copy goes into
+  a folder that can be written and searched but not listed too
+  (`Entry::leaf` falls back to `O_PATH`). A GIF's video, made first under a
+  hidden name beside where the GIF goes, is removed through its folder
+  held open (`O_PATH`, so a folder that can be written but not listed
+  works too), and a folder moved meanwhile keeps nothing of it. Then "Exported …", the name on one line, and Show in
+  Tracker, which shows the copy while it is still the file exported (a
+  copy gone or replaced since shows its folder), its folder when Tracker
+  can't be sent the copy's name, and isn't offered when it can be sent
+  neither (`tracker::to_show`, `tracker::can_show`). It looks and asks
+  Tracker on a worker, so a slow disk or a Tracker slow to answer never
+  stops the window. Done with edits
+  not exported asks first. Nothing changes the video itself. Agents read
+  the timeline (`Slider` Timeline, Trim Start, Trim End; each mark a
+  `Button`; the cuts, the stretch picked and the crop as labels) and
+  drive the same through `olo-screenshot --export`. Checked headless at
+  1×, 1.5× and 2×, light and dark (`tsession review`: nothing found); a
+  12 s video with sound and two marks cut, marked, cropped, muted and
+  exported at half size: 200 × 130 (half the 400 × 260 crop), no sound,
+  the marks moved back by the cut.
 - **For agents**, on their screen: `olo-screen record-video NAME
   [--seconds N] [--fps N] [--window ID] [--region X,Y,W,H]
   [--no-pointer] [--to PATH]` starts it on the screen's display and
@@ -20605,6 +20752,80 @@ offer).
   another file or closes the window during Save As, Viewer waits to ask
   about later edits until it knows the document's name. A video with
   unexported edits uses its Done alert on a step or close too.
+- **Quit and Close All are one act each** (`save_all.rs`, the kit's
+  `save_all::Act` on the hub). Quit (Deskbar's, an agent's `QuitApp`,
+  or ⌘Q from any window, the question and a Save panel included,
+  through `menu::on_quit_shortcut`) and Deskbar's Close All count every
+  window. One window with changes asks its own question in the act's
+  words ("before quitting?" or "before closing?"), and two or more are
+  asked about once (`Kind::Files`). A second Quit while the act runs
+  brings its question forward.
+  Where each row goes is settled on a worker (`settle`), every name
+  promised there so two rows never take one:
+  - A picture or PDF Viewer can write goes in place, only while the file
+    there is the one the window read or last wrote (`Doc::read_as`, the
+    identity of the descriptor it read through, `Put::OverOnly`), by the
+    exchange road of the kit's `files::entry`: the file that came out is
+    checked, and another file is put back. Another file at the name
+    fails its row ("“NAME” changed outside this window.") and nothing is
+    written; a file gone is made again with the non-replacing put. A
+    picture whose format Viewer can't write (HEIC, AVIF) goes beside it
+    as a PNG, "NAME copy.png", then "NAME copy 2.png"
+    (`save_folder::free_name`), and the note names the format.
+  - A video with unexported edits exports beside the name it was opened
+    by as "NAME (edited).mp4" (`video_edit::edited_names`) with
+    `Choices::default()`, from the file it was opened from (pinned when
+    the editor opened it, on a worker) into a draft of its own, put
+    under the name by `Entry::put_new_first`, which never replaces.
+    Once made, and again once sealed, the copy is kept only while that
+    file is unchanged and its name still leads to it: another video
+    renamed over it meanwhile fails the row as changed outside its
+    window. At both looks Stop comes first, then the folder, which is
+    looked at even when the video is unchanged
+    (`Entry::in_its_folder`), then the video.
+  - Every save writes a hidden draft of its own (`.olo-<random>.saving`,
+    made with `O_EXCL`) and removes only that. A name taken after the
+    question showed it is left alone: the row takes the next number
+    from the one shown ("Badge copy 3.png" after "Badge copy 2.png"),
+    never a lower one, and says "Saved as …". The original changed since
+    it was opened fails the row, exporting nothing. Stop cancels a
+    video's export at once (`StopCheck::also_cancels`) and leaves
+    nothing of it. Stop, or Stop Editing, once the export is encoded
+    still puts nothing under a name: the row looks again after the
+    draft is synced and before each name it tries. An export already
+    under way is left out and waited for, the one the editor counted
+    then: an older editor's export ending late is no word on it, and
+    an editor put away ends the wait. An export waited for that fails or
+    is cancelled ends the act: nothing closes, and its window says why.
+    Names are built from the name's own bytes, whatever their encoding,
+    each made only as it is tried.
+  - A save over whatever is at the name (Save, and Save As once its
+    panel asked) replaces a link there with the file and never writes
+    the file it led to, as before; only the act's save over the file
+    read (`Put::OverOnly`) follows a link at the name, to the file it
+    checks. Either way the window keeps the path it opened (a link's
+    name, its folder, its type), and the file put at the name keeps the
+    permissions of the file it replaces, or of the file a link there led
+    to, pictures and PDFs alike; a new file takes none. A save that
+    can't read those permissions fails. When
+    another file comes in as the exchange road puts its
+    own there and the undo is left part-way (`SaveWhy::Unfinished`),
+    the alert or the row says what is under the name now and the hidden
+    name of the file left over, and its folder where a link led out of
+    the window's (`unfinished` in Viewer's `main.rs`).
+  - The act's own question, put away by a Close or a move while it is
+    out of date, is answered as changed, and the act asks about the
+    window as it is now. A Close during the act's own Save leaves that
+    save the act's, and a name Viewer can't write chosen in its Save As
+    panel ends the act as Cancel in the panel would.
+  The editor edits only the picture shown: it reads the file through the
+  descriptor's identity the window showed (`Editor::of_shown`), and a
+  file replaced before it read says "“NAME” changed outside this
+  window." without editing it.
+  New files Save All made are said in one notice from `olo-viewer`
+  whose Show in Tracker runs `--show-saved=RECEIPT` (the kit's
+  `save_all::receipt`), showing only files Viewer wrote that are still
+  as written. Tests: `save_all::tests_seam`.
 - Everything but PDF is `olo_preview::kit::PreviewView` (olo-preview's
   `kit` feature): pictures in the kit's `ImageView` (zoom ⌘= ⌘- ⌘0 ⌘9,
   pan), formatted documents in `RichView`, sheets in `TableView`, and
@@ -20974,7 +21195,8 @@ editable).
 
 Every save writes the whole file as a draft beside the name, under a
 hidden name of its own (`.olo-<random>.saving`), and puts it under the
-name by one of the roads in `entry.rs`. An `entry::Entry` opens the real
+name by one of the roads in the kit's `files::entry` (olo-kit-base, as
+`olo_kit::files::entry`; Viewer's Save All uses it too). An `entry::Entry` opens the real
 folder once and works through it and the name: links in the folder and
 at the name are followed, a link is never replaced, and a link to a file
 that isn't there is refused (“… is a link to a file that isn’t there, so
@@ -20984,6 +21206,9 @@ nothing was saved.”). The roads:
   (`RENAME_NOREPLACE`), else a hard link. With neither, the save is
   refused (“StyledEdit can’t save a new file in “…” without the risk of
   replacing another file.”). A name taken meanwhile is asked about.
+  `Entry::put_new_first` tries names in turn (a row of Save All whose
+  name was taken after the question showed it) and puts the draft under
+  the first that is free.
 - A name the Save panel asked about replacing (`Entry::replace`): the
   names are exchanged (`RENAME_EXCHANGE`) and the file that came out is
   checked to be the one asked about, by its device, inode, size and time
@@ -21016,6 +21241,43 @@ which is removed only when it holds the draft as it was sealed. An undo
 that fails leaves what came out under the hidden name. A file kept
 under the hidden name is named in the alert. A change made between a
 look and the move after it isn't seen.
+
+Every road also looks, just before it puts the draft under a name, at
+whether what the entry was asked for still leads to it, by device and
+inode. For `Entry::leaf` that is the folder's path as it was asked
+for. For `Entry::open` it is the path as the caller spelled it: its
+folder's path still names the folder it named when opened, and the
+path, resolved again, still leads to the name in the folder open. A
+folder moved away meanwhile, with or without another made under its
+path, or a link in the folder's path pointed elsewhere, gets nothing:
+the save fails as the folder not found (“The folder “…” can’t be
+found.”), and the draft goes from the folder it is in. A path whose
+name now leads to another file (a link at it pointed elsewhere or
+removed, or another file put there) is refused as changed
+(`Refused::Changed`, ““…” changed outside this window.”). A change in
+the instant between that look and the put can't be told.
+
+A draft that takes the permissions of the file it replaces
+(`Entry::mode`, read through a link at the name, nothing written
+through it) is made `0600` and given them as it is sealed
+(`Draft::seal`), so it is never more open than that file meanwhile.
+Nothing at the name, or something other than a plain file, gives no
+permissions; a file that can't be looked at (a link into a folder this
+account can't search) fails the save before anything is written. A
+mode that can't be set fails the save: the draft goes and the name is
+left as it was. Every road that puts over a file (in place, road b,
+road c) reads the mode there again just before the put and gives it to
+the draft where it differs, then syncs the draft (a sync that fails
+refuses the put), so a file made private while the save ran stays
+private. That sync can take a while, so a road that made it looks
+again after it at its folder, its draft and the mode, and follows a
+mode changed again, up to three times; a mode that changes after every
+sync refuses the put (EAGAIN). Road b and road c take
+that mode only from the file they read (its identity), never from
+another program's file put there, and road b's fallback where names
+can't be exchanged gives the mode first, then looks at the draft and
+the name, with nothing that waits between that look and its move. A
+change in the instant between that look and the put can't be told.
 
 StyledEdit removes only the hidden names it made itself. The tests drive
 each road through `entry::Calls`, which refuses a call as a file system
@@ -21116,7 +21378,11 @@ a free name beside it (“NAME 2.EXT”). After a save as Markdown or Plain
 Text the window shows what the file holds, and its undo starts again.
 A save is done only once its folder is synced: a sync broken in on by a
 signal is made again, a file system that can't sync a folder (EINVAL,
-ENOTSUP) counts as synced, and a sync that fails once the file is under
+ENOTSUP) counts as synced, and so does a folder that can be written and
+searched but not listed. `Entry::open` and `Entry::leaf` open such a
+folder `O_PATH`, only when reading it is refused (EACCES), and no
+descriptor that can sync a folder opens without reading it, so its
+names can't be synced; the file itself still is. A sync that fails once the file is under
 its name leaves the window unsaved, its alert naming the file and where
 the original was kept (`Calls::fsync`). Under the window's own name,
 the window takes the new file as its own (`Refused::Failed`'s `put`)
@@ -36815,8 +37081,24 @@ every layout, light and dark.
   main window leaves Mail running (`stay_resident`). It appears in
   Background if you added that widget. The service keeps the mail in
   step. The composers report to the main window, so before it
-  closes each is closed (asked to save its changes) and a reply being
-  sent or a save is waited for, as Quit waits. A launch with no window
+  closes each is closed and a reply being sent or a save is waited for,
+  as Quit waits. Mail ▸ Close, Quit and Deskbar's Close All run one act
+  over the composers (`save_all.rs`, the kit's `save_all::Act` on the
+  main window, each composer known by its number): one composer with
+  changes asks its own "save changes?" in the act's words, and two or
+  more are asked about once (`Kind::Messages`), each row going to
+  “Drafts” and saved as Save Draft saves it. A draft kept here but not
+  on the server counts as saved. A failed row is worded from the
+  system's error and names the composer, never Mail's own files. A
+  composer sending or saving is never listed: the act waits for it,
+  saves what was typed meanwhile without asking, and closes it; if that
+  send or save fails, the composer stays open saying why, and the act
+  ends. While the act waits for a send, the composer says under the
+  message that it closes once it's sent (`ToWindow::Waits`), until it
+  closes or the act ends. ⌘Q in a window with no Quit of its own (the question, an alert,
+  a file panel) is Deskbar's Quit, decided on the app's looper
+  (`serve_quit_shortcut`), so a second Quit brings the question forward
+  and never quits past it. A launch with no window
   open (Deskbar's row, Mail chosen again) opens one with the last
   window's place and selection (`resident::keep`). An upgrade with no
   window open opens none (`Carried::windowless`). Quit (Mail ▸ Quit, or

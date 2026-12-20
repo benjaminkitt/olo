@@ -3061,6 +3061,18 @@ impl<'a> WindowCx<'a> {
         rx
     }
 
+    /// How many times a window with no display was asked to come forward
+    /// (`activate_window`, a raise), as a compositor would be asked. Read
+    /// on the display thread, after what it was sent before.
+    #[doc(hidden)]
+    pub fn headless_activations(&self) -> std::sync::mpsc::Receiver<u64> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.on_display(move |window| {
+            let _ = tx.send(window.activations());
+        });
+        rx
+    }
+
     /// Shows `buffer` as the picture `key` (another program's memory on
     /// the GPU, an Agent Screen's frame), in place of the one before,
     /// where a drawing placed it (`Painter::place_external`), at once,

@@ -160,8 +160,28 @@ pub fn standard() -> Vec<(String, PathBuf)> {
 }
 
 fn standard_now() -> Vec<(String, PathBuf)> {
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    for (label, dir) in labelled() {
+        if !out.iter().any(|(_, d)| *d == dir) {
+            out.push((label, dir));
+        }
+    }
+    out
+}
+
+/// Every standard folder that is there, by its label, in [`standard`]'s
+/// order: one folder that two labels name (Pictures kept in Documents) is
+/// there under each. Looks at the disk.
+pub fn labelled() -> Vec<(String, PathBuf)> {
     let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
-    let mut out = vec![("Home".to_owned(), home.clone())];
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+    labelled_in(&home, &config)
+}
+
+/// [`labelled`] for the home folder `home` whose settings are in
+/// `config`.
+pub fn labelled_in(home: &Path, config: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = vec![("Home".to_owned(), home.to_path_buf())];
     for (key, label, fallback) in [
         ("DESKTOP", "Desktop", "Desktop"),
         ("DOCUMENTS", "Documents", "Documents"),
@@ -170,8 +190,8 @@ fn standard_now() -> Vec<(String, PathBuf)> {
         ("MUSIC", "Music", "Music"),
         ("VIDEOS", "Videos", "Videos"),
     ] {
-        let dir = olo_xdg::user_dir(key).unwrap_or_else(|| home.join(fallback));
-        if dir != home && dir.is_dir() && !out.iter().any(|(_, d)| *d == dir) {
+        let dir = olo_xdg::user_dir_in(key, home, config).unwrap_or_else(|| home.join(fallback));
+        if dir != home && dir.is_dir() {
             out.push((label.to_owned(), dir));
         }
     }

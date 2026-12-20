@@ -1495,7 +1495,7 @@ pub fn legacy(path: &Path, text: &str, runs: &[Run], paras: &[Para], align: Alig
         values.push((ATTR_PARAS, serde_json::to_vec(paras)?));
     }
     let Some(entry) = crate::entry::Entry::open(path)? else { return Err(io::ErrorKind::NotFound.into()) };
-    let mode = entry.mode();
+    let mode = entry.mode()?;
     let mut draft = entry.draft(0o666)?;
     draft.write(text.as_bytes())?;
     attributes::set(draft.file(), &values)?;
@@ -1600,7 +1600,7 @@ pub fn refused(r: crate::entry::Refused) -> io::Error {
 /// file that is (`Refused::Failed`'s `put`). On a worker thread.
 pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
     let Some(entry) = crate::entry::Entry::open(path)? else { return Err(io::Error::from(io::ErrorKind::NotFound).into()) };
-    let mode = entry.mode();
+    let mode = entry.mode()?;
     let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 })?;
     let (kept, identity) = write_draft(&mut draft, text.as_bytes(), wrap, page, mode)?;
     entry.put_in_place(draft, &crate::entry::System)?;

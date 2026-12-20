@@ -25,6 +25,8 @@ olo-ocr = { workspace = true, optional = true }
 smallvec = { version = "1.6", optional = true }
 olo-xdg.workspace = true
 olo-kit-base.workspace = true
+# A new file put under its name without replacing one (`edit`).
+olo-files.workspace = true
 olo-images.workspace = true
 olo-color.workspace = true
 olo-theme.workspace = true

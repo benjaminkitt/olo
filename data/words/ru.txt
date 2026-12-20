@@ -8569,6 +8569,9 @@ Mail не завершил работу: ответ не отправлен (п�
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail не завершил работу: не удалось сообщить службе ({}).
 
+Mail quits once the message being sent has gone.
+Mail завершит работу, как только отправляемое письмо уйдёт.
+
 Main display only
 Только главный экран
 
@@ -36616,6 +36619,18 @@ The folder “{}” can’t be found.
 New files can’t be saved in “{}” without the risk of replacing another file.
 Новые файлы нельзя сохранить в «{}» без риска заменить другой файл.
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+«{}» изменился во время сохранения, и Viewer не удалось вернуть файлу это имя. То, что там было, теперь называется «{}» и лежит в той же папке.
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+«{}» изменился во время сохранения, и Viewer не удалось вернуть файлу это имя. То, что там было, теперь называется «{}» и лежит в «{}».
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+«{}» изменился во время сохранения, поэтому ваши изменения не сохранены. То, что там было, снова под этим именем. Файл, оставшийся от сохранения, в котором могут быть изменения другой программы, теперь называется «{}» и лежит в той же папке.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+«{}» изменился во время сохранения, поэтому ваши изменения не сохранены. То, что там было, снова под этим именем. Файл, оставшийся от сохранения, в котором могут быть изменения другой программы, теперь называется «{}» и лежит в «{}».
+
 It couldn’t be written ({}).
 Не удалось записать файл ({}).
 
@@ -36840,3 +36855,21 @@ other: Не удаётся прочитать изображения в этом
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 StyledEdit не может определить, изменился ли «{}» вне этого окна. Сохраните документ под другим именем или замените файл.
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewer не может записать файл в формате {}, поэтому это изображение сохраняется рядом с оригиналом как показанный PNG.
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+one: Viewer не может записать {n} изображение в исходном формате, поэтому оно сохраняется рядом с оригиналом как показанный PNG.
+few: Viewer не может записать {n} изображения в исходном формате, поэтому они сохраняются рядом с оригиналами как показанные PNG.
+many: Viewer не может записать {n} изображений в исходном формате, поэтому они сохраняются рядом с оригиналами как показанные PNG.
+other: Viewer не может записать {n} изображения в исходном формате, поэтому они сохраняются рядом с оригиналами как показанные PNG.
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+one: {n} изменённое видео экспортируется рядом с оригиналом как показанный MP4.
+few: {n} изменённых видео экспортируются рядом с оригиналами как показанные MP4.
+many: {n} изменённых видео экспортируются рядом с оригиналами как показанные MP4.
+other: {n} изменённого видео экспортируются рядом с оригиналами как показанные MP4.
+
+It closes once it’s sent.
+Окно закроется, как только письмо уйдёт.

@@ -208,6 +208,20 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
+/// The names after `path` by Tracker's rule ([`crate::trash::unique`]):
+/// “NAME 2.png”, “NAME 3.png” and on, its ending kept, by the name's
+/// bytes. Looks at nothing: what makes a file under one must refuse it
+/// taken and try the next.
+pub fn numbered(path: &Path) -> impl Iterator<Item = std::path::PathBuf> + '_ {
+    use std::os::unix::ffi::OsStringExt as _;
+    let name = path.file_name().map(|n| n.as_bytes()).unwrap_or_default();
+    let (stem, ending) = match name.iter().rposition(|&b| b == b'.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, &[][..]),
+    };
+    (2u64..).map(move |n| path.with_file_name(std::ffi::OsString::from_vec([stem, format!(" {n}").as_bytes(), ending].concat())))
+}
+
 /// [`rename_new`] from `name` in `dir` (a directory's descriptor) to `to`: what a
 /// staged copy is published by, so a rename of the directory's own name can't
 /// redirect it. Where the file system can't rename without replacing, the same

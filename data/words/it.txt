@@ -8477,6 +8477,9 @@ Mail non è uscito: una risposta non è stata inviata (la sua scheda dice perch�
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail non è uscito: non è stato possibile avvisare il servizio ({}).
 
+Mail quits once the message being sent has gone.
+Mail uscirà appena il messaggio in invio sarà partito.
+
 Main display only
 Solo lo schermo principale
 
@@ -35982,6 +35985,18 @@ Impossibile trovare la cartella “{}”.
 New files can’t be saved in “{}” without the risk of replacing another file.
 Impossibile salvare nuovi file in “{}” senza il rischio di sostituirne un altro.
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+“{}” è cambiato durante il salvataggio, e Viewer non è riuscito a riportare il file a quel nome. Ciò che c’era ora si chiama “{}” e si trova nella stessa cartella.
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+“{}” è cambiato durante il salvataggio, e Viewer non è riuscito a riportare il file a quel nome. Ciò che c’era ora si chiama “{}” e si trova in “{}”.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+“{}” è cambiato durante il salvataggio, quindi le tue modifiche non sono state salvate. Ciò che c’era ha di nuovo quel nome. Un file rimasto dal salvataggio, che potrebbe contenere modifiche di un altro programma, ora si chiama “{}” e si trova nella stessa cartella.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+“{}” è cambiato durante il salvataggio, quindi le tue modifiche non sono state salvate. Ciò che c’era ha di nuovo quel nome. Un file rimasto dal salvataggio, che potrebbe contenere modifiche di un altro programma, ora si chiama “{}” e si trova in “{}”.
+
 It couldn’t be written ({}).
 Impossibile scrivere il file ({}).
 
@@ -36200,3 +36215,17 @@ other: Impossibile leggere {n} immagini di questo documento.
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 StyledEdit non può sapere se “{}” è cambiato fuori da questa finestra. Salvalo con un altro nome o sostituiscilo.
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewer non può scrivere nel formato {}, quindi quell’immagine viene salvata accanto all’originale come il PNG mostrato.
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+one: Viewer non può scrivere {n} immagine nel suo formato originale, quindi viene salvata accanto all’originale come il PNG mostrato.
+other: Viewer non può scrivere {n} immagini nel loro formato originale, quindi vengono salvate accanto agli originali come i PNG mostrati.
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+one: Il video modificato viene esportato accanto all’originale come l’MP4 mostrato.
+other: I {n} video modificati vengono esportati accanto agli originali come gli MP4 mostrati.
+
+It closes once it’s sent.
+Si chiuderà appena il messaggio sarà partito.

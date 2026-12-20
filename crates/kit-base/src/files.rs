@@ -10,6 +10,10 @@ pub fn display_basename(name: &OsStr) -> String {
     if shown.contains(['\r', '\n']) { shown.replace("\r\n", " ").replace(['\r', '\n'], " ") } else { shown.into_owned() }
 }
 
+/// Where a save puts a file: a draft written beside its name, then put
+/// under it by one of the roads the module describes.
+pub mod entry;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Folder,

@@ -108,19 +108,21 @@ pub fn documents() -> PathBuf {
 pub struct Usual(Vec<(String, PathBuf)>);
 
 impl Usual {
-    /// Reads them ([`places::standard`]). Looks at the disk: call it from
-    /// a worker.
+    /// Reads them ([`places::labelled`]): one folder two of them name
+    /// (Pictures kept in Documents) is there under each. Looks at the
+    /// disk: call it from a worker.
     pub fn read() -> Usual {
-        Usual(places::standard())
+        Usual(places::labelled())
     }
 
     /// A folder's or a file's name as Tracker and the file panels say it:
     /// “Home”, “Documents” and the other usual folders in the person's
-    /// language, anything else by its own name.
+    /// language, anything else by its own name, on one line
+    /// ([`crate::style::one_line`]: it is drawn as a label).
     pub fn name(&self, dir: &Path) -> String {
         match self.0.iter().find(|(_, usual)| usual == dir) {
             Some((label, _)) => of_text(label).to_string(),
-            None => places::label(dir),
+            None => crate::style::one_line(&places::label(dir)).into_owned(),
         }
     }
 
@@ -274,10 +276,7 @@ pub fn free_name(path: &Path, promised: &[PathBuf]) -> PathBuf {
         Some(dot) if dot > 0 => name.split_at(dot),
         _ => (name, &[][..]),
     };
-    (2..)
-        .map(|n| path.with_file_name(OsString::from_vec([stem, format!(" {n}").as_bytes(), ending].concat())))
-        .find(|p| free(p))
-        .expect("a number is free")
+    (2..).map(|n| path.with_file_name(OsString::from_vec([stem, format!(" {n}").as_bytes(), ending].concat()))).find(|p| free(p)).expect("a number is free")
 }
 
 /// How many names a note about new files gives before “and 6 more”.
@@ -310,8 +309,15 @@ pub fn note(new_files: &[PathBuf]) -> Note {
     Note::new(summary).body(names.join(", "))
 }
 
+/// The usual folders a document app's menu offers
+/// ([`FolderMenu::new`]): StyledEdit's.
+pub const DOCUMENT_FOLDERS: &[&str] = &["Documents", "Desktop", "Home"];
+
+/// The usual folders a picture app's menu offers: Screenshot's.
+pub const PICTURE_FOLDERS: &[&str] = &["Home", "Desktop", "Pictures"];
+
 /// What a “save in” menu offers: the folder in use first when it is none
-/// of the usual ones, then Documents, Desktop and Home, then Choose a
+/// of the usual ones, then the app's usual folders, then Choose a
 /// Folder…, which asks with a folder panel. Screenshot's “Save in:”
 /// menu, for every app that has one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,22 +339,33 @@ pub enum Picked {
 
 impl FolderMenu {
     /// The menu for an app whose folder is `chosen` (None: `own`, its own
-    /// folder), from the usual folders as read ([`Usual::read`]).
-    pub fn new(chosen: Option<&Path>, own: &Path, usual: &Usual) -> FolderMenu {
-        let mut folders: Vec<PathBuf> = ["Documents", "Desktop", "Home"].iter().filter_map(|label| usual.get(label).map(Path::to_owned)).collect();
+    /// folder), offering `offered` of the usual folders as read
+    /// ([`Usual::read`]), in that order ([`DOCUMENT_FOLDERS`],
+    /// [`PICTURE_FOLDERS`]).
+    pub fn new(chosen: Option<&Path>, own: &Path, usual: &Usual, offered: &[&str]) -> FolderMenu {
+        // (In the order offered, each folder once, by the label it is
+        // offered under: Pictures kept in Documents is “Pictures” here.)
+        let (mut folders, mut labels): (Vec<PathBuf>, Vec<SharedString>) = (Vec::new(), Vec::new());
+        for (label, folder) in offered.iter().filter_map(|label| Some((label, usual.get(label)?))) {
+            if !folders.iter().any(|f| f == folder) {
+                folders.push(folder.to_owned());
+                labels.push(of_text(label).to_string().into());
+            }
+        }
         let current = chosen.unwrap_or(own);
         if !folders.iter().any(|f| f == current) {
             folders.insert(0, current.to_owned());
+            labels.insert(0, usual.name(current).into());
         }
         let selected = folders.iter().position(|f| f == current).unwrap_or(0);
-        let labels = folders.iter().map(|f| SharedString::from(usual.name(f))).collect();
         FolderMenu { folders, labels, selected }
     }
 
-    /// The menu while the usual folders are being read: the folder in use
-    /// by its own name (`chosen`), or “Documents” where the app's own is
-    /// used, among the usual three by their words, so it is as wide as it
-    /// will be once they are read. Its field is shown turned off
+    /// The menu of a document app ([`DOCUMENT_FOLDERS`]) while the usual
+    /// folders are being read: the folder in use by its own name
+    /// (`chosen`), or “Documents” where the app's own is used, among the
+    /// usual three by their words, so it is as wide as it will be once
+    /// they are read. Its field is shown turned off
     /// ([`FolderMenu::waiting`]).
     pub fn reading(chosen: Option<&Path>) -> FolderMenu {
         let current = chosen.map_or_else(|| tr("Documents").to_owned(), places::label);
@@ -466,6 +483,27 @@ mod tests {
         let test = std::thread::current().name().unwrap().to_owned();
         crate::lint::own_program_with(&test, |command| {
             command.env("HOME", home).env("XDG_CONFIG_HOME", home.join(".config")).env("SAVE_FOLDER_DOCUMENTS", want).env("OLO_LANGUAGE", "en");
+        });
+    }
+
+    /// Pictures kept in the Documents folder (`user-dirs.dirs` names one
+    /// folder for both) is still offered as Pictures, where Screenshot
+    /// saves: the menu had only Home and Desktop.
+    #[test]
+    fn a_folder_two_labels_name_is_offered_under_the_one_asked_for() {
+        crate::test_language::in_language("en", || {
+            let dir = crate::test_dir::new("usual-");
+            let (home, config) = (dir.path().join("home"), dir.path().join("home/.config"));
+            let shared = home.join("Files");
+            for folder in [&shared, &home.join("Desktop"), &config] {
+                std::fs::create_dir_all(folder).unwrap();
+            }
+            std::fs::write(config.join("user-dirs.dirs"), "XDG_DOCUMENTS_DIR=\"$HOME/Files\"\nXDG_PICTURES_DIR=\"$HOME/Files\"\n").unwrap();
+            let usual = Usual(places::labelled_in(&home, &config));
+            let menu = FolderMenu::new(None, &shared, &usual, &["Home", "Desktop", "Pictures"]);
+            assert_eq!(menu.labels(), ["Home", "Desktop", "Pictures", "Choose a Folder…"].map(SharedString::from));
+            assert_eq!(menu.folders, [home.clone(), home.join("Desktop"), shared.clone()]);
+            assert_eq!(menu.selected, 2, "the folder it saves in is chosen");
         });
     }
 

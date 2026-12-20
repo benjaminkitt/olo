@@ -353,6 +353,26 @@ pub fn reveal(paths: &[PathBuf]) -> io::Result<()> {
     crate::open::spawn(&argv)
 }
 
+/// What Tracker is asked to show of one folder's saved files, those of
+/// them still there (`files`): each whose path it can be sent (UTF-8),
+/// or, with none it can, every one gone or none UTF-8, the folder itself
+/// while it is a folder and its path is UTF-8. Otherwise nothing. Looks
+/// at the disk for the folder.
+pub fn to_show(folder: Option<&Path>, files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let sent: Vec<PathBuf> = files.into_iter().filter(|f| f.to_str().is_some()).collect();
+    if !sent.is_empty() {
+        return sent;
+    }
+    folder.filter(|f| f.to_str().is_some() && std::fs::metadata(f).is_ok_and(|m| m.is_dir())).map(Path::to_path_buf).into_iter().collect()
+}
+
+/// Whether Tracker can be sent anything to show of `new_files`: a file
+/// whose path is UTF-8, or the folder of one. A notice of files it
+/// can't be has no Show in Tracker. Looks at nothing.
+pub fn can_show(new_files: &[PathBuf]) -> bool {
+    new_files.iter().any(|f| f.parent().is_some_and(|folder| folder.to_str().is_some()))
+}
+
 /// [`reveal`]'s arguments: `--reveal PATH` for each path that is UTF-8.
 fn reveal_args(paths: &[PathBuf]) -> Vec<String> {
     paths.iter().filter_map(|p| p.to_str()).flat_map(|p| ["--reveal".to_owned(), p.to_owned()]).collect()
@@ -483,6 +503,35 @@ fn deliver(tracker: &Path, trash: &Path, args: &[String], start: impl FnOnce() -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tracker is asked to show only what it can be sent: a folder's saved
+    /// files whose paths are UTF-8, or, with none of them, the folder
+    /// itself, while it is a folder with a UTF-8 path. A notice whose
+    /// files and folders are none of them offers nothing. Before, a file
+    /// whose path isn't UTF-8 was asked for, the request dropped it, and
+    /// Show in Tracker showed nothing.
+    #[test]
+    fn tracker_is_asked_only_for_what_it_can_be_sent() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+        let scratch = crate::test_dir::new("show");
+        if scratch.path().to_str().is_none() {
+            eprintln!("not run: the scratch folder's path isn't UTF-8, and Tracker can be sent no folder of it ({})", scratch.path().display());
+            return;
+        }
+        let photos = scratch.path().join("Photos");
+        std::fs::create_dir(&photos).unwrap();
+        let (cafe, harbour) = (photos.join(OsStr::from_bytes(b"Caf\xe9 copy.png")), photos.join("Harbour copy.png"));
+        assert_eq!(to_show(Some(&photos), vec![cafe.clone(), harbour.clone()]), [harbour], "a file Tracker can't be sent was asked for");
+        assert_eq!(to_show(Some(&photos), vec![cafe.clone()]), [photos.as_path()], "the folder wasn't shown for a file Tracker can't be sent");
+        assert_eq!(to_show(Some(&photos), Vec::new()), [photos.as_path()], "the folder wasn't shown with its files gone");
+        assert_eq!(to_show(Some(&scratch.path().join("Gone")), Vec::new()), Vec::<PathBuf>::new(), "a folder gone was asked for");
+        let odd = scratch.path().join(OsStr::from_bytes(b"Caf\xe9"));
+        std::fs::create_dir(&odd).unwrap();
+        let in_odd = odd.join("Harbour copy.png");
+        assert_eq!(to_show(Some(&odd), vec![in_odd.clone()]), Vec::<PathBuf>::new(), "a folder Tracker can't be sent was asked for");
+        assert!(can_show(&[cafe]), "a file in a folder Tracker can show offered no Show in Tracker");
+        assert!(!can_show(&[in_odd]), "a notice offered Show in Tracker with nothing to show");
+    }
 
     #[test]
     fn old_tracker_never_receives_paths_and_a_lost_answer_never_repeats_a_move() {

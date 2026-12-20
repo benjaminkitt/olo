@@ -8431,6 +8431,9 @@ Mail이 종료되지 않았습니다: 답장이 전송되지 않았습니다(이
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail이 종료되지 않았습니다: 서비스에 알릴 수 없었습니다({}).
 
+Mail quits once the message being sent has gone.
+보내는 중인 메시지가 전송되면 Mail이 종료됩니다.
+
 Main display only
 주 디스플레이만
 
@@ -35659,6 +35662,18 @@ The folder “{}” can’t be found.
 New files can’t be saved in “{}” without the risk of replacing another file.
 다른 파일을 덮어쓸 위험이 있어 ‘{}’에 새 파일을 저장할 수 없습니다.
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+‘{}’이(가) 저장 중에 변경되어 Viewer가 파일을 그 이름으로 되돌리지 못했습니다. 그 자리에 있던 파일은 이제 같은 폴더에 ‘{}’ 이름으로 있습니다.
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+‘{0}’이(가) 저장 중에 변경되어 Viewer가 파일을 그 이름으로 되돌리지 못했습니다. 그 자리에 있던 파일은 이제 ‘{2}’에 ‘{1}’ 이름으로 있습니다.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+‘{}’이(가) 저장 중에 변경되어 변경 사항이 저장되지 않았습니다. 그 자리에 있던 파일은 다시 그 이름으로 있습니다. 저장 후 남은 파일은 다른 프로그램의 변경 사항을 담고 있을 수 있으며, 이제 같은 폴더에 ‘{}’ 이름으로 있습니다.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+‘{0}’이(가) 저장 중에 변경되어 변경 사항이 저장되지 않았습니다. 그 자리에 있던 파일은 다시 그 이름으로 있습니다. 저장 후 남은 파일은 다른 프로그램의 변경 사항을 담고 있을 수 있으며, 이제 ‘{2}’에 ‘{1}’ 이름으로 있습니다.
+
 It couldn’t be written ({}).
 쓸 수 없습니다({}).
 
@@ -35874,3 +35889,15 @@ other: 이 문서의 그림 {n}개를 읽을 수 없습니다.
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 StyledEdit는 ‘{}’이(가) 이 창 밖에서 변경되었는지 알 수 없습니다. 다른 이름으로 저장하거나 대체하세요.
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewer는 {} 형식으로 쓸 수 없어 이 그림을 원본 옆에 표시된 이름의 PNG로 저장합니다.
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+other: Viewer는 그림 {n}개를 원래 형식으로 쓸 수 없어 원본 옆에 표시된 이름의 PNG로 저장합니다.
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+other: 편집한 동영상 {n}개를 원본 옆에 표시된 이름의 MP4로 내보냅니다.
+
+It closes once it’s sent.
+메시지가 전송되면 닫힙니다.

@@ -2754,6 +2754,17 @@ under the bundle's whole message (2026-12-02; not pushed, amended). Don't
 name what is already staged as deleted; chain the commit to the add with
 `&&`; and read `git show --stat HEAD` before pushing.
 
+### `git diff` against a fresh temporary index cleans every LFS file
+
+A temporary index made with `GIT_INDEX_FILE=… git read-tree COMMIT`
+has no file times in it, so `git diff` against it reads every file of
+the working tree again, and each file under Git LFS goes through
+`git-lfs filter-process`. In this repository that took minutes and
+seemed to hang after printing `--stat` (2026-12-20). To compare a few
+files with a commit, read each from it (`git show COMMIT:PATH`) and
+`diff -u` it against the working file. To put a file back, write
+`git show COMMIT:PATH` over it.
+
 ### A test that waits for a program's line waits with an end
 
 `read_line` on a child's stdout has no deadline: a program that never

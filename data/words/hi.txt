@@ -8477,6 +8477,9 @@ Mail से बाहर नहीं निकला गया: एक जव�
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail से बाहर नहीं निकला गया: सेवा को सूचित नहीं किया जा सका ({}).
 
+Mail quits once the message being sent has gone.
+भेजा जा रहा संदेश जाने के बाद Mail से बाहर निकला जाएगा।
+
 Main display only
 केवल मुख्य डिस्प्ले
 
@@ -35980,6 +35983,18 @@ The folder “{}” can’t be found.
 New files can’t be saved in “{}” without the risk of replacing another file.
 किसी दूसरी फ़ाइल के बदले जाने के जोखिम के बिना “{}” में नई फ़ाइलें नहीं सहेजी जा सकतीं।
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+“{}” सहेजते समय बदल गया, और Viewer फ़ाइल को उस नाम पर वापस नहीं ला सका। जो वहाँ था, उसका नाम अब “{}” है और वह उसी फ़ोल्डर में है।
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+“{}” सहेजते समय बदल गया, और Viewer फ़ाइल को उस नाम पर वापस नहीं ला सका। जो वहाँ था, उसका नाम अब “{}” है और वह “{}” में है।
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+“{}” सहेजते समय बदल गया, इसलिए आपके बदलाव सहेजे नहीं गए। जो वहाँ था, वह फिर उसी नाम से है। सहेजने से बची एक फ़ाइल, जिसमें किसी दूसरे प्रोग्राम के बदलाव हो सकते हैं, का नाम अब “{}” है और वह उसी फ़ोल्डर में है।
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+“{}” सहेजते समय बदल गया, इसलिए आपके बदलाव सहेजे नहीं गए। जो वहाँ था, वह फिर उसी नाम से है। सहेजने से बची एक फ़ाइल, जिसमें किसी दूसरे प्रोग्राम के बदलाव हो सकते हैं, का नाम अब “{}” है और वह “{}” में है।
+
 It couldn’t be written ({}).
 इसे लिखा नहीं जा सका ({})।
 
@@ -36198,3 +36213,17 @@ other: इस दस्तावेज़ के {n} चित्र पढ़�
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 StyledEdit यह नहीं बता सकता कि “{}” इस विंडो के बाहर बदला है या नहीं। इसे किसी दूसरे नाम से सहेजें या बदलें।
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewer {} नहीं लिख सकता, इसलिए वह चित्र मूल फ़ाइल के पास दिखाए गए नाम से PNG के रूप में सहेजा जाता है।
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+one: Viewer {n} चित्र को उसके मूल प्रारूप में नहीं लिख सकता, इसलिए उसे मूल फ़ाइल के पास दिखाए गए नाम से PNG के रूप में सहेजा जाता है।
+other: Viewer {n} चित्रों को उनके मूल प्रारूप में नहीं लिख सकता, इसलिए उन्हें मूल फ़ाइलों के पास दिखाए गए नामों से PNG के रूप में सहेजा जाता है।
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+one: संपादित वीडियो मूल फ़ाइल के पास दिखाए गए नाम से MP4 के रूप में निर्यात होता है।
+other: {n} संपादित वीडियो मूल फ़ाइलों के पास दिखाए गए नामों से MP4 के रूप में निर्यात होते हैं।
+
+It closes once it’s sent.
+संदेश भेजे जाने के बाद यह बंद होगा।

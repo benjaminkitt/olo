@@ -31,6 +31,13 @@ pub fn shown_sender(stored: &str) -> &str {
 /// of, 64 lowercase hex digits.
 pub const SHOW_SAVED: &str = "--show-saved=";
 
+/// The receipt of a Save All notice's Show in Tracker
+/// (`--show-saved=RECEIPT`, StyledEdit's and Viewer's), in one argument so
+/// older builds never read it as a filename: 64 lowercase hex digits.
+pub fn saved_receipt(args: &[String]) -> Option<&str> {
+    styled_edit_receipt(args)
+}
+
 /// StyledEdit takes the receipt in one argument so older builds never
 /// read it as a filename.
 pub fn styled_edit_receipt(args: &[String]) -> Option<&str> {

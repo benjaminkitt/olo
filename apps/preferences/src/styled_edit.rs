@@ -28,7 +28,7 @@ pub fn ui(ui: &mut Ui) {
     // with the folder in use in it, as wide as it will be.)
     let folders = folders();
     let menu = match &folders {
-        Some(f) => FolderMenu::new(chosen.as_deref(), &f.own, &f.usual),
+        Some(f) => FolderMenu::new(chosen.as_deref(), &f.own, &f.usual, save_folder::DOCUMENT_FOLDERS),
         None => FolderMenu::reading(chosen.as_deref()),
     };
     let name = |dir: &Path| folders.as_ref().map_or_else(|| places::label(dir), |f| f.usual.name(dir));

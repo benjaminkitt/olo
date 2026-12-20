@@ -8556,6 +8556,7 @@ dependencies = [
  "chrono",
  "emojis",
  "fast_image_resize",
+ "getrandom 0.4.3",
  "image",
  "libc",
  "lru",
@@ -8586,6 +8587,7 @@ dependencies = [
 name = "olo-kit-base"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.3",
  "icu_collator",
  "icu_locale_core",
  "libc",
@@ -9119,6 +9121,7 @@ dependencies = [
  "olo-archive",
  "olo-color",
  "olo-crash",
+ "olo-files",
  "olo-images",
  "olo-kit",
  "olo-kit-base",
@@ -10055,6 +10058,7 @@ dependencies = [
  "png 0.18.1",
  "rusty-opus",
  "symphonia",
+ "tempfile",
 ]
 
 [[package]]
@@ -10066,6 +10070,7 @@ dependencies = [
  "libc",
  "lopdf",
  "olo-crash",
+ "olo-files",
  "olo-kit",
  "olo-preview",
  "olo-protocol",

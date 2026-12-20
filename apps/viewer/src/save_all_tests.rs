@@ -1,0 +1,1471 @@
+//! Quit and Close All with several windows edited: one question, each
+//! row saved where it says, and nothing written over a file Viewer
+//! didn't write. Each test runs Viewer as a program of its own, with a
+//! state folder of its own (where the receipts of new files are kept),
+//! and presses the question's buttons by name, where an agent finds
+//! them.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc,
+};
+
+use olo_kit::{WindowHandle, widgets::SaveAllQuestion};
+
+use super::*;
+use crate::{
+    key_tests::{answer_alert, edit_video, hold_picture_replies, loaded, picture_fixture, picture_save_reply, shown_document, video_fixture},
+    save_all::tests_seam,
+};
+
+/// Ends a test that would wait for ever.
+const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+
+/// Runs `test` as a program of its own with a state folder of its own.
+/// True in that program, where the test goes on.
+fn own_program(test: &str) -> bool {
+    let state = tempfile::tempdir().unwrap();
+    olo_kit::lint::own_program_with(&format!("save_all_tests::{test}"), |child| {
+        child.env("XDG_STATE_HOME", state.path()).env("OLO_LANGUAGE", "en");
+    })
+    .is_none()
+}
+
+/// Starts Viewer as `main` does, with no file: it ends with its last
+/// window. The receiver hears when it has ended.
+fn viewer() -> mpsc::Receiver<()> {
+    olo_kit::lint::program_that_ends(|app| {
+        let (save_video, _) = mpsc::channel();
+        let shared = Arc::new(Shared { look: false, follow: false, copies: Arc::default(), signatures: Mutex::default(), video: Arc::default(), save_video, busy: Mutex::default() });
+        let mut hub = Hub { docs: Vec::new(), shared, over: None, watch: None, next: 0, save_all: Default::default() };
+        hub.serve(app);
+        olo_kit::message_handler(app, move |message, _| hub.message(message));
+    })
+}
+
+/// Runs `f` with the hub after everything sent to it so far.
+fn hub<R: Send + 'static>(f: impl FnOnce(&mut Hub) -> R + Send + 'static) -> R {
+    let (tx, rx) = mpsc::channel();
+    to_hub(ToHub::Test(Box::new(move |hub| {
+        let _ = tx.send(f(hub));
+    })));
+    rx.recv_timeout(HANG_GUARD).expect("Viewer ended with something still to do, or hit the hang guard")
+}
+
+/// Opens `path` as the app does, and returns its window once it shows
+/// the file.
+fn opened(path: &Path) -> WindowHandle<Doc> {
+    to_hub(ToHub::Open(path.to_owned()));
+    showing(path)
+}
+
+/// The window that shows `path`, once it shows it.
+fn showing(path: &Path) -> WindowHandle<Doc> {
+    let wanted = path.to_owned();
+    let window = hub(move |h| h.docs.iter().find(|d| d.path == wanted).map(|d| d.window.clone())).expect("Viewer opened no window for the file");
+    loaded(&window, &file_name(path));
+    window
+}
+
+/// Opens a picture and turns it right: its edit unsaved, once its
+/// editor has read the file.
+fn edited(path: &Path) -> WindowHandle<Doc> {
+    turned(opened(path))
+}
+
+/// `window`'s picture turned right, once its editor has read the file.
+fn turned(window: WindowHandle<Doc>) -> WindowHandle<Doc> {
+    window.update(|d, cx| d.run("rotate-right", cx));
+    olo_kit::lint::until_drawn(&window, "the picture read for editing", |d, _| d.read_as.is_some());
+    window
+}
+
+/// Answers the alert that says `message` with its `button`, once it is
+/// up.
+fn answer(message: &'static str, button: &'static str) {
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while answer_alert(message, button) == 0 {
+        assert!(std::time::Instant::now() < deadline, "no alert said {message:?} with {button:?}");
+    }
+}
+
+/// Whether an open window says `message`.
+fn alert_up(message: &'static str) -> bool {
+    olo_kit::ask_windows_with(HANG_GUARD, move |cx, reply| {
+        cx.flush_then(move |cx| {
+            let said = olo_kit::agent::tree(cx).nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains(message)));
+            let _ = reply.send(said);
+        });
+    })
+    .into_iter()
+    .any(|said| said)
+}
+
+/// How many times `window` was asked to come forward.
+fn activations<V: olo_kit::View>(window: &WindowHandle<V>) -> u64 {
+    let (tx, rx) = mpsc::channel();
+    window.with(move |cx| {
+        let _ = tx.send(cx.headless_activations());
+    });
+    rx.recv_timeout(HANG_GUARD).expect("the window answers").recv_timeout(HANG_GUARD).expect("the display answers")
+}
+
+/// A window's looper after what it was sent before.
+fn after<V: olo_kit::View>(window: &WindowHandle<V>) {
+    let (tx, rx) = mpsc::channel();
+    window.update(move |_, _| {
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(HANG_GUARD).expect("the window stopped answering");
+}
+
+/// A video opened and its editor up, a stretch cut out.
+fn cut_video(path: &Path) -> WindowHandle<Doc> {
+    let video = opened(path);
+    olo_kit::lint::until_drawn(&video, "video duration", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).duration().is_some_and(|n| n > 1.0)));
+    edit_video(&video);
+    video.update(|d, cx| {
+        d.video_edit.as_mut().expect("video editor").selection = Some((0.3, 0.9));
+        d.run("edit-cut", cx);
+    });
+    video
+}
+
+/// A picture in a format Viewer reads and can't write: an ICO holding
+/// a 30 × 10 PNG.
+fn ico_fixture(path: &Path) {
+    let mut png = Vec::new();
+    image::RgbaImage::from_pixel(30, 10, image::Rgba([40, 90, 160, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+    let mut ico = vec![0, 0, 1, 0, 1, 0, 30, 10, 0, 0, 1, 0, 32, 0];
+    ico.extend((png.len() as u32).to_le_bytes());
+    ico.extend(22u32.to_le_bytes());
+    ico.extend(png);
+    std::fs::write(path, ico).unwrap();
+}
+
+/// Every name and value a window shows, as agents read it.
+fn shown<V: olo_kit::View>(question: &WindowHandle<V>) -> Vec<String> {
+    olo_kit::lint::settle(question);
+    olo_kit::lint::nodes(question).into_iter().flat_map(|n| [n.name.map(|s| s.to_string()), n.value.map(|s| s.to_string())]).flatten().collect()
+}
+
+fn shows<V: olo_kit::View>(question: &WindowHandle<V>, text: &str) -> bool {
+    shown(question).iter().any(|line| line.contains(text))
+}
+
+/// Waits till the question shows `text` (its report, once the saves
+/// have ended).
+fn until_shown(question: &WindowHandle<SaveAllQuestion>, text: &str) {
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while !shows(question, text) {
+        assert!(std::time::Instant::now() < deadline, "hit the hang guard waiting for {text:?} in {:?}", shown(question));
+    }
+}
+
+/// Presses a window's button named `name` as a person would, where
+/// agents find it: the pointer there, the button down and up.
+fn press<V: olo_kit::View>(question: &WindowHandle<V>, name: &str) {
+    olo_kit::lint::settle(question);
+    let nodes = olo_kit::lint::nodes(question);
+    let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no button named {name} in {:?}", shown(question)));
+    assert!(button.enabled, "{name} can’t be pressed");
+    let at = olo_kit::point(olo_kit::px(button.x + button.width / 2.0), olo_kit::px(button.y + button.height / 2.0));
+    let queued = |ask: fn(&mut olo_kit::WindowCx, olo_kit::Point<olo_kit::Pixels>) -> mpsc::Receiver<()>| {
+        let (tx, rx) = mpsc::channel();
+        question.with(move |cx| {
+            let _ = tx.send(ask(cx, at));
+        });
+        let taken = rx.recv_timeout(HANG_GUARD).expect("the question answers");
+        taken.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the display to take the input");
+    };
+    queued(|cx, at| cx.headless_move(at, None, Default::default()));
+    queued(|cx, at| cx.headless_button(at, olo_kit::MouseButton::Left, true));
+    queued(|cx, at| cx.headless_button(at, olo_kit::MouseButton::Left, false));
+    olo_kit::lint::nodes(question);
+}
+
+/// Types `keystroke` in the question as a person would, and waits till
+/// its window and the hub have both taken it.
+fn type_in(question: &WindowHandle<SaveAllQuestion>, keystroke: &'static str) {
+    let (tx, rx) = mpsc::channel();
+    question.with(move |cx| {
+        let _ = tx.send(cx.headless_key(keystroke));
+    });
+    rx.recv_timeout(HANG_GUARD).expect("the question answers").recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the display to take the key");
+    olo_kit::lint::settle(question);
+    hub(|_| ());
+}
+
+/// The names in `dir`, sorted, hidden ones too.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+/// The files a notice's receipt still shows.
+fn still_there(receipt: Option<String>) -> Vec<PathBuf> {
+    olo_kit::save_all::receipt::still_there("viewer", &receipt.expect("the notice has no receipt"))
+}
+
+/// Quit with a PNG and an ICO edited asks once: the PNG in its own
+/// file, the ICO (which Viewer can't write, named from the folder Viewer
+/// started in) as the next free “Badge copy N.png” beside it, the
+/// sentence naming the format. A name another program took after the
+/// question showed it is left alone, and the copy takes the number after
+/// it. Files at the names saves once drafted under are another program's
+/// and stay. The ICO stays byte for byte as it was, Viewer quits, and its
+/// notice's receipt shows the one new file, kept beside as many
+/// receipts as Viewer keeps, all written later by the clock's reckoning.
+/// Before, Quit closed every window and lost their edits, a name taken
+/// late made “Badge copy 2 2.png”, a draft wrote into those files, the
+/// receipt of a picture named from the folder Viewer started in showed
+/// nothing, and the receipt just written went as the oldest. ⌘Q pressed
+/// again in the question leaves it up: before, Viewer quit at once and
+/// lost every edit.
+#[test]
+fn quit_saves_each_picture_where_the_question_says() {
+    if !own_program("quit_saves_each_picture_where_the_question_says") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let notes = tests_seam::hear(&tests_seam::NOTED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (png, ico) = (dir.join("Harbour.png"), dir.join("Badge.ico"));
+    picture_fixture(&png);
+    ico_fixture(&ico);
+    let theirs: &[u8] = b"another program's";
+    let drafts = [".Harbour.png.saving", ".Badge copy 2.png.saving"];
+    for name in ["Badge copy.png"].iter().chain(&drafts) {
+        std::fs::write(dir.join(name), theirs).unwrap();
+    }
+    let ico_was = std::fs::read(&ico).unwrap();
+    let receipts = olo_xdg::state_dir().join("viewer").join("saved");
+    std::fs::create_dir_all(&receipts).unwrap();
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(86_400);
+    for n in 0..200 {
+        let receipt = std::fs::File::create(receipts.join(format!("{n:064x}"))).unwrap();
+        receipt.set_modified(later).unwrap();
+    }
+    // (As a person starts it from a shell in that folder.)
+    std::env::set_current_dir(&dir).unwrap();
+    let _png = edited(&png);
+    to_hub(ToHub::Test(Box::new(|hub| hub.open_from_command_line(&["Badge.ico".into()]))));
+    let _ico = turned(showing(&ico));
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(shows(&question, "Save changes to 2 files before quitting?"), "{:?}", shown(&question));
+    assert!(shows(&question, "Badge copy 2.png"), "the ICO's row doesn't say where its copy goes: {:?}", shown(&question));
+    assert!(shows(&question, "Viewer can’t write ICO, so that picture is saved beside the original as the PNG shown."), "{:?}", shown(&question));
+    type_in(&question, "ctrl-q");
+    assert!(ended.try_recv().is_err() && shows(&question, "Save All"), "⌘Q in the question quit Viewer without its edits");
+    std::fs::write(dir.join("Badge copy 2.png"), theirs).unwrap();
+    press(&question, "Save All");
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit");
+    assert_eq!(image::image_dimensions(&png).unwrap(), (10, 30), "the PNG wasn't saved in place");
+    assert_eq!(std::fs::read(&ico).unwrap(), ico_was, "the ICO was written over");
+    for name in ["Badge copy.png", "Badge copy 2.png"].iter().chain(&drafts) {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), theirs, "a save wrote into {name}, another program's");
+    }
+    assert_eq!(image::image_dimensions(dir.join("Badge copy 3.png")).unwrap(), (10, 30), "the copy isn't the edited picture");
+    assert_eq!(names_in(&dir), [".Badge copy 2.png.saving", ".Harbour.png.saving", "Badge copy 2.png", "Badge copy 3.png", "Badge copy.png", "Badge.ico", "Harbour.png"], "a draft was left behind");
+    let (_, receipt) = notes.recv_timeout(HANG_GUARD).expect("Viewer said nothing of its new file");
+    assert_eq!(still_there(receipt), [dir.join("Badge copy 3.png")]);
+}
+
+/// A picture another program replaced after Viewer read it fails its
+/// row and keeps the other program's file; the other picture is saved,
+/// and Viewer stays with the report. Before, Save wrote over whatever
+/// was at the path.
+#[test]
+fn a_picture_another_program_replaced_is_not_saved_over() {
+    if !own_program("a_picture_another_program_replaced_is_not_saved_over") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (replaced, kept) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&replaced);
+    picture_fixture(&kept);
+    let windows = [edited(&replaced), edited(&kept)];
+    let theirs = dir.join("theirs.png");
+    image::RgbaImage::from_pixel(7, 7, image::Rgba([0, 0, 0, 255])).save(&theirs).unwrap();
+    std::fs::rename(&theirs, &replaced).unwrap();
+    let theirs = std::fs::read(&replaced).unwrap();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    until_shown(&question, "“Harbour.png” changed outside this window.");
+    assert_eq!(std::fs::read(&replaced).unwrap(), theirs, "the other program's picture was written over");
+    assert_eq!(image::image_dimensions(&kept).unwrap(), (10, 30), "the other picture wasn't saved");
+    press(&question, "OK");
+    assert_eq!(shown_document(&windows[0]), ("Harbour.png".into(), true), "the failed window lost its edit");
+    assert_eq!(shown_document(&windows[1]), ("Lighthouse.png".into(), false));
+    for window in &windows {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// Close All asks once ("before closing?"). When an agent edits one of
+/// the windows while the question is up, Don't Save closes neither: the
+/// question comes again, and its Cancel keeps both windows with their
+/// edits. Before, Don't Save closed every window it had counted and lost
+/// the later edit.
+#[test]
+fn dont_save_asks_again_when_a_window_changed_while_the_question_was_up() {
+    if !own_program("dont_save_asks_again_when_a_window_changed_while_the_question_was_up") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (first, second) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&first);
+    picture_fixture(&second);
+    let windows = [edited(&first), edited(&second)];
+    to_hub(ToHub::Act(save_all::ActWord::CloseAll(windows.iter().map(|w| w.id()).collect())));
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(shows(&question, "Save changes to 2 files before closing?"), "{:?}", shown(&question));
+    windows[1].update(|d, cx| d.run("rotate-right", cx));
+    press(&question, "Don’t Save");
+    let again = questions.recv_timeout(HANG_GUARD).expect("Don’t Save closed a window edited after the question");
+    assert!(shows(&again, "Save changes to 2 files before closing?"), "{:?}", shown(&again));
+    press(&again, "Cancel");
+    assert_eq!(shown_document(&windows[0]), ("Harbour.png".into(), true), "Cancel lost the edit");
+    assert_eq!(shown_document(&windows[1]), ("Lighthouse.png".into(), true), "Cancel lost the edits");
+    for path in [&first, &second] {
+        assert_eq!(image::image_dimensions(path).unwrap(), (30, 10), "Don’t Save or Cancel saved");
+    }
+    for window in &windows {
+        window.close();
+    }
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// A video with edits is a row: exported beside the name it was opened
+/// by (“Trip.mp4”, a link to the video in another folder) as the next
+/// free “Trip (edited N).mp4”, through a hidden draft of its own, and
+/// past a name another program took after the question showed it. The
+/// original is as it was, files at the names exports once drafted under
+/// stay, and the notice's receipt shows the new file. Before, Quit closed
+/// the video's editor and lost its edits, and a video opened by a link
+/// failed its row as changed outside the window.
+#[test]
+fn quit_exports_an_edited_video_beside_it() {
+    if !own_program("quit_exports_an_edited_video_beside_it") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let notes = tests_seam::hear(&tests_seam::NOTED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (footage, trip, png) = (dir.join("Footage"), dir.join("Trip.mp4"), dir.join("Harbour.png"));
+    std::fs::create_dir(&footage).unwrap();
+    let clip = footage.join("Clip.mp4");
+    video_fixture(&clip);
+    std::os::unix::fs::symlink(&clip, &trip).unwrap();
+    picture_fixture(&png);
+    let theirs: &[u8] = b"another program's";
+    let drafts = [".Trip (edited 2).mp4.saving", ".Trip (edited 2).mp4.saving.part"];
+    for name in ["Trip (edited).mp4"].iter().chain(&drafts) {
+        std::fs::write(dir.join(name), theirs).unwrap();
+    }
+    let clip_was = std::fs::read(&clip).unwrap();
+    let _video = cut_video(&trip);
+    let _picture = edited(&png);
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    assert!(shows(&question, "Trip (edited 2).mp4"), "the video's row doesn't say where it goes: {:?}", shown(&question));
+    assert!(shows(&question, "The edited video is exported beside the original as the MP4 shown."), "{:?}", shown(&question));
+    std::fs::write(dir.join("Trip (edited 2).mp4"), theirs).unwrap();
+    press(&question, "Save All");
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit");
+    assert_eq!(std::fs::read(&clip).unwrap(), clip_was, "the original video changed");
+    for name in ["Trip (edited).mp4", "Trip (edited 2).mp4"].iter().chain(&drafts) {
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), theirs, "the export wrote into {name}, another program's");
+    }
+    let exported = std::fs::read(dir.join("Trip (edited 3).mp4")).unwrap();
+    assert_eq!(&exported[4..8], b"ftyp", "the export isn't an MP4");
+    assert_eq!(
+        names_in(&dir),
+        [".Trip (edited 2).mp4.saving", ".Trip (edited 2).mp4.saving.part", "Footage", "Harbour.png", "Trip (edited 2).mp4", "Trip (edited 3).mp4", "Trip (edited).mp4", "Trip.mp4"],
+        "a draft was left behind"
+    );
+    assert_eq!(names_in(&footage), ["Clip.mp4"]);
+    let (_, receipt) = notes.recv_timeout(HANG_GUARD).expect("Viewer said nothing of its new file");
+    assert_eq!(still_there(receipt), [dir.join("Trip (edited 3).mp4")]);
+}
+
+/// Stop while a video's row is being exported stops the export at once,
+/// before its next frame, and leaves nothing of it: no edited copy and
+/// no draft, the video's edits kept and Viewer open. Before, Stop
+/// reached the export only at its next word of progress.
+#[test]
+fn stop_during_a_video_export_leaves_nothing_behind() {
+    if !own_program("stop_during_a_video_export_leaves_nothing_behind") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (clip, png) = (dir.join("Clip.mp4"), dir.join("Harbour.png"));
+    video_fixture(&clip);
+    picture_fixture(&png);
+    let video = cut_video(&clip);
+    let _picture = edited(&png);
+    let (there, go) = video_edit::export_hold::next();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    there.recv_timeout(HANG_GUARD).expect("the video's export never started");
+    until_shown(&question, "Stop");
+    press(&question, "Stop");
+    go.send(()).unwrap();
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while question.is_open() {
+        assert!(std::time::Instant::now() < deadline, "the question stayed up after Stop");
+    }
+    assert_eq!(video_edit::export_hold::went_on(), 0, "the export went on after Stop");
+    assert_eq!(names_in(&dir), ["Clip.mp4", "Harbour.png"], "Stop left something of the export behind");
+    assert_eq!(image::image_dimensions(&png).unwrap(), (30, 10), "the row after the one stopped was saved");
+    assert_eq!(shown_document(&video), ("Clip.mp4".into(), true), "Stop lost the video's edits");
+    assert!(ended.try_recv().is_err(), "Viewer quit after Stop");
+}
+
+/// Done ▸ Stop Editing while a video's row is being exported ends that
+/// row, and the run goes on to the next row and Viewer quits. Before, a
+/// row whose editor had gone was never ended, and the question waited
+/// for ever.
+#[test]
+fn stop_editing_during_a_rows_export_ends_its_row() {
+    if !own_program("stop_editing_during_a_rows_export_ends_its_row") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (clip, png) = (dir.join("Clip.mp4"), dir.join("Harbour.png"));
+    video_fixture(&clip);
+    picture_fixture(&png);
+    let video = cut_video(&clip);
+    let _picture = edited(&png);
+    let (there, go) = video_edit::export_hold::next();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    there.recv_timeout(HANG_GUARD).expect("the video's export never started");
+    video.update(|d, cx| d.run("edit-done", cx));
+    stop_editing(&video);
+    go.send(()).unwrap();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit: the row whose editor went was never ended");
+    assert_eq!(image::image_dimensions(&png).unwrap(), (10, 30), "the picture after the video wasn't saved");
+}
+
+/// The picture shown is what its edits are made on. Replaced by another
+/// program as the first edit is made, before the editor has read it,
+/// the editor says the picture changed outside its window, and Quit's
+/// Save for that one window keeps the other program's file, and Viewer.
+/// Before, the editor read the new file, and the save wrote over it.
+#[test]
+fn edits_are_made_only_on_the_picture_shown() {
+    if !own_program("edits_are_made_only_on_the_picture_shown") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let png = dir.join("Harbour.png");
+    picture_fixture(&png);
+    let window = opened(&png);
+    let replacing = dir.join("theirs.png");
+    image::RgbaImage::from_pixel(7, 7, image::Rgba([0, 0, 0, 255])).save(&replacing).unwrap();
+    let theirs = std::fs::read(&replacing).unwrap();
+    let (from, to) = (replacing.clone(), png.clone());
+    window.update(move |d, cx| {
+        std::fs::rename(&from, &to).unwrap();
+        d.run("rotate-right", cx);
+    });
+    answer("“Harbour.png” changed outside this window.", "OK");
+    to_hub(ToHub::Quit);
+    answer("Save changes to “Harbour.png” before quitting?", "Save");
+    answer("“Harbour.png” changed outside this window.", "OK");
+    assert_eq!(std::fs::read(&png).unwrap(), theirs, "the other program's picture was written over");
+    assert!(ended.try_recv().is_err(), "Viewer quit");
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// A window asking its own “save changes?” for Quit that moves on to
+/// another file puts that question away, and Quit goes on with what the
+/// window shows now. Before, the act waited for an answer from a
+/// question that was no longer the window's, and Viewer never quit.
+#[test]
+fn the_question_goes_when_its_window_moves_on() {
+    if !own_program("the_question_goes_when_its_window_moves_on") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (first, next) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&first);
+    picture_fixture(&next);
+    let window = edited(&first);
+    to_hub(ToHub::Quit);
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while !alert_up("Save changes to “Harbour.png” before quitting?") {
+        assert!(std::time::Instant::now() < deadline, "the window asked nothing");
+    }
+    window.update(move |d, cx| d.finish(After::Open(next), cx));
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit once the window moved on");
+}
+
+/// A window asked to count while a save of its own was under way answers
+/// once it moves on to the next file, and Quit goes on. Before, moving on
+/// dropped the count, and Quit waited for ever.
+#[test]
+fn a_count_owed_is_answered_when_the_window_moves_on() {
+    if !own_program("a_count_owed_is_answered_when_the_window_moves_on") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (first, next) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&first);
+    picture_fixture(&next);
+    let window = opened(&first);
+    let (events, _deliver) = hold_picture_replies(&window);
+    window.update(|d, cx| {
+        d.run("rotate-right", cx);
+        d.run("save", cx);
+    });
+    let _saved = picture_save_reply(&events);
+    to_hub(ToHub::Quit);
+    // (The hub has asked the window to count, and the window has heard.)
+    hub(|_| ());
+    after(&window);
+    window.update(move |d, cx| d.finish(After::Open(next), cx));
+    ended.recv_timeout(HANG_GUARD).expect("Quit waited for ever once the window moved on");
+}
+
+/// Quit with one ICO edited asks about it alone, and its Save opens Save
+/// As (Viewer can't write ICO). A second Quit brings that panel forward.
+/// Before, it brought the picture's window forward, over its own panel.
+#[test]
+fn a_second_quit_brings_the_save_as_panel_forward() {
+    if !own_program("a_second_quit_brings_the_save_as_panel_forward") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let ico = dir.join("Badge.ico");
+    ico_fixture(&ico);
+    let window = edited(&ico);
+    to_hub(ToHub::Quit);
+    answer("Save changes to “Badge.ico” before quitting?", "Save");
+    olo_kit::lint::until_drawn(&window, "the Save As panel", |d, _| d.act_panel.is_some());
+    let (tx, rx) = mpsc::channel();
+    window.update(move |d, _| {
+        let _ = tx.send(d.act_panel.clone());
+    });
+    let panel = rx.recv_timeout(HANG_GUARD).unwrap().expect("no Save As panel");
+    let raised = activations(&panel);
+    to_hub(ToHub::Quit);
+    hub(|_| ());
+    after(&window);
+    assert!(activations(&panel) > raised, "the second Quit didn't bring the Save As panel forward");
+    press(&panel, "Cancel");
+    after(&window);
+    assert!(ended.try_recv().is_err(), "Viewer quit when its Save As was cancelled");
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// Starts the open editor's export (Export Video, then Export), held at
+/// its first word of progress: the sender lets it go on.
+fn export_held(video: &WindowHandle<Doc>) -> mpsc::Sender<()> {
+    let (there, go) = video_edit::export_hold::next();
+    video.update(|d, cx| d.run("edit-export", cx));
+    answer("Frame rate", "Export");
+    there.recv_timeout(HANG_GUARD).expect("the export never started");
+    go
+}
+
+/// Stop Editing pressed in the video editor's “Stop editing without
+/// exporting?”, once the window has put its editor away: the press is
+/// only queued when the alert is answered.
+fn stop_editing(video: &WindowHandle<Doc>) {
+    answer("Stop editing without exporting?", "Stop Editing");
+    olo_kit::lint::until_drawn(video, "the video editor put away", |d, _| d.video_edit.is_none());
+}
+
+/// The id of the window's video editor.
+fn editor_of(video: &WindowHandle<Doc>) -> (u64, video_edit::Edits) {
+    let (tx, rx) = mpsc::channel();
+    video.update(move |d, _| {
+        let _ = tx.send(d.video_edit.as_ref().map(|e| (e.id(), e.now.clone())));
+    });
+    rx.recv_timeout(HANG_GUARD).expect("the window stopped answering").expect("no video editor")
+}
+
+/// Quit while the only window exports its video waits for the export,
+/// and Viewer quits once it has gone through: the video is exported, so
+/// nothing is lost. Before, the export moved the window on from where
+/// Quit counted it, the window stayed open when asked to close, and Quit
+/// ended with Viewer still running.
+#[test]
+fn a_sole_export_ends_and_viewer_quits() {
+    if !own_program("a_sole_export_ends_and_viewer_quits") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let clip = dir.join("Clip.mp4");
+    video_fixture(&clip);
+    let video = cut_video(&clip);
+    let go = export_held(&video);
+    to_hub(ToHub::Quit);
+    // (The act has counted the window, and waits for its export.)
+    hub(|_| ());
+    after(&video);
+    hub(|_| ());
+    assert!(ended.try_recv().is_err(), "Viewer quit before the export was done");
+    go.send(()).unwrap();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit once the export was done");
+    assert_eq!(&std::fs::read(dir.join("Clip (edited).mp4")).unwrap()[4..8], b"ftyp", "the export isn't an MP4");
+}
+
+/// A name with an ending Viewer can't write, chosen in the Save As panel
+/// of Quit's Save, says so and ends Quit, as Cancel in the panel would: a
+/// second Quit asks again. Before, Quit waited for ever, and a second Quit
+/// asked nothing.
+#[test]
+fn a_bad_ending_in_the_acts_save_as_ends_the_act() {
+    if !own_program("a_bad_ending_in_the_acts_save_as_ends_the_act") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let ico = dir.join("Badge.ico");
+    ico_fixture(&ico);
+    let window = edited(&ico);
+    to_hub(ToHub::Quit);
+    olo_kit::lint::until_drawn(&window, "Quit's question", |d, _| d.save_question.is_some());
+    let (tx, rx) = mpsc::channel();
+    window.update(move |d, _| {
+        let _ = tx.send(d.save_question.as_ref().map(|q| q.after.clone()));
+    });
+    let asked = rx.recv_timeout(HANG_GUARD).unwrap().expect("no question");
+    answer("Save changes to “Badge.ico” before quitting?", "Save");
+    olo_kit::lint::until_drawn(&window, "the Save As panel", |d, _| d.act_panel.is_some());
+    let to = dir.join("Badge copy.xyz");
+    window.update(move |d, cx| {
+        // (As the panel does once a name is chosen: it closes, and says
+        // what was chosen.)
+        if let Some(panel) = &d.act_panel {
+            panel.close();
+        }
+        d.chosen(Purpose::SaveAs, to, asked, cx);
+    });
+    answer("Pictures can be saved as PNG, JPEG, WebP, BMP, TIFF or GIF.", "OK");
+    to_hub(ToHub::Quit);
+    answer("Save changes to “Badge.ico” before quitting?", "Cancel");
+    assert_eq!(names_in(&dir), ["Badge.ico"], "something was saved");
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// Close while Quit's Save is being written leaves that save Quit's: the
+/// write failing ends Quit with the window open, and a second Quit asks
+/// again. A Close while Quit's question about a window is out of date
+/// puts that question away, and Quit asks again about the window as it
+/// is now. Before, the Close took the save or the question from Quit,
+/// which then waited for ever.
+#[test]
+fn the_acts_save_and_question_stay_the_acts_when_closed() {
+    if !own_program("the_acts_save_and_question_stay_the_acts_when_closed") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (first, second) = (dir.join("Harbour.png"), dir.join("Lighthouse.png"));
+    picture_fixture(&first);
+    picture_fixture(&second);
+    let other = opened(&second);
+    // Quit's Save under way, then Close, then the write fails.
+    let window = opened(&first);
+    let (events, deliver) = hold_picture_replies(&window);
+    window.update(|d, cx| d.run("rotate-right", cx));
+    to_hub(ToHub::Quit);
+    answer("Save changes to “Harbour.png” before quitting?", "Save");
+    let EditEvent::Saved { id, .. } = picture_save_reply(&events) else { panic!("the save didn't go through") };
+    window.update(|d, cx| d.leave(After::Close, cx));
+    let why = SaveWhy::Unmade("the disk is full".into());
+    deliver(EditEvent::SaveFailed { id, from: first.clone(), to: first.clone(), reason: why.to_string(), why });
+    answer("“Harbour.png” couldn't be saved.", "OK");
+    assert!(window.is_open(), "the window closed when its save failed");
+    to_hub(ToHub::Quit);
+    answer("Save changes to “Harbour.png” before quitting?", "Cancel");
+    window.close();
+    // (Gone before the next Quit counts the windows.)
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while window.is_open() {
+        assert!(std::time::Instant::now() < deadline, "the window didn't close");
+    }
+    hub(|_| ());
+    // Quit's question out of date, then Close.
+    let window = turned(other);
+    to_hub(ToHub::Quit);
+    olo_kit::lint::until_drawn(&window, "Quit's question", |d, _| d.save_question.is_some());
+    window.update(|d, cx| {
+        d.run("rotate-right", cx);
+        d.leave(After::Close, cx);
+    });
+    // (The window has put the question away, Quit has heard, and the
+    // window has asked again.)
+    after(&window);
+    hub(|_| ());
+    after(&window);
+    answer("Save changes to “Lighthouse.png” before quitting?", "Cancel");
+    assert!(!alert_up("before closing?"), "the Close asked a question of its own beside Quit's");
+    window.close();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t end with its last window");
+}
+
+/// An export whose editor was put away (Stop Editing) ending late is no
+/// word on the export Quit waits for: the other window stays open until
+/// that one is done, then Viewer quits. Before, the late export's end let
+/// Quit close the rest while the video still exported.
+#[test]
+fn a_late_export_of_a_retired_editor_closes_nothing() {
+    if !own_program("a_late_export_of_a_retired_editor_closes_nothing") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (clip, png) = (dir.join("Clip.mp4"), dir.join("Harbour.png"));
+    video_fixture(&clip);
+    picture_fixture(&png);
+    let video = cut_video(&clip);
+    let _first_go = export_held(&video);
+    let (first, first_edits) = editor_of(&video);
+    video.update(|d, cx| d.run("edit-done", cx));
+    stop_editing(&video);
+    edit_video(&video);
+    video.update(|d, cx| {
+        d.video_edit.as_mut().expect("video editor").selection = Some((0.3, 0.9));
+        d.run("edit-cut", cx);
+    });
+    let second_go = export_held(&video);
+    let picture = opened(&png);
+    to_hub(ToHub::Quit);
+    // (The act has counted both windows, and waits for the export.)
+    hub(|_| ());
+    after(&video);
+    after(&picture);
+    hub(|_| ());
+    // (As the first export ends, stopped with its editor.)
+    video.messenger().send(DocMsg::Exported(first, Err("stopped".into()), first_edits));
+    after(&video);
+    hub(|_| ());
+    assert!(still_open(&picture), "the other window closed while the video still exported");
+    second_go.send(()).unwrap();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit once the export was done");
+}
+
+/// An export Quit waits for that fails ends Quit: nothing closes, the
+/// clean window either, and the video's window stays to say why. Before,
+/// its end counted as gone through, and Quit closed the clean window.
+#[test]
+fn a_failed_export_halts_the_act_and_closes_nothing() {
+    if !own_program("a_failed_export_halts_the_act_and_closes_nothing") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (clip, png) = (dir.join("Clip.mp4"), dir.join("Harbour.png"));
+    video_fixture(&clip);
+    picture_fixture(&png);
+    let video = cut_video(&clip);
+    let go = export_held(&video);
+    let (editor, edits) = editor_of(&video);
+    let picture = opened(&png);
+    to_hub(ToHub::Quit);
+    // (The act has counted both windows, and waits for the export.)
+    hub(|_| ());
+    after(&video);
+    after(&picture);
+    hub(|_| ());
+    // (As the export fails, its worker's word.)
+    video.messenger().send(DocMsg::Exported(editor, Err("No space left on device".into()), edits));
+    after(&video);
+    hub(|_| ());
+    assert!(still_open(&picture), "the clean window closed after the export Quit waited for failed");
+    assert!(still_open(&video), "the video's window closed after its export failed");
+    // (The real export let go and gone through: Quit again, a new act,
+    // ends Viewer.)
+    go.send(()).unwrap();
+    olo_kit::lint::until_drawn(&video, "the export's end", |d, _| d.video_edit.as_ref().and_then(|e| e.note.as_deref()).is_some_and(|n| n.starts_with("Exported")));
+    to_hub(ToHub::Quit);
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit when asked again");
+}
+
+/// Whether `window` is still open, once it has taken what it was sent.
+fn still_open<V: olo_kit::View>(window: &WindowHandle<V>) -> bool {
+    let (tx, rx) = mpsc::channel();
+    window.update(move |_, _| {
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(HANG_GUARD).is_ok() && window.is_open()
+}
+
+/// Stop, or Stop Editing, while a video's row has been encoded and before
+/// it goes under its name, puts nothing there: no edited copy and no
+/// draft. After Stop the edits are kept and Viewer stays; after Stop
+/// Editing the next row is saved and Viewer quits. Before, the export
+/// went under its name after either.
+#[test]
+fn stop_after_encoding_publishes_no_video() {
+    if !own_program("stop_after_encoding_publishes_no_video") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (clip, png) = (dir.join("Clip.mp4"), dir.join("Harbour.png"));
+    video_fixture(&clip);
+    picture_fixture(&png);
+    let video = cut_video(&clip);
+    let _picture = edited(&png);
+    // Stop.
+    let (there, go) = video_edit::export_hold::at_seal();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    there.recv_timeout(HANG_GUARD).expect("the video's export was never sealed");
+    until_shown(&question, "Stop");
+    press(&question, "Stop");
+    go.send(()).unwrap();
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while question.is_open() {
+        assert!(std::time::Instant::now() < deadline, "the question stayed up after Stop");
+    }
+    assert_eq!(names_in(&dir), ["Clip.mp4", "Harbour.png"], "Stop let the export go under its name, or left its draft");
+    assert_eq!(shown_document(&video), ("Clip.mp4".into(), true), "Stop lost the video's edits");
+    assert!(ended.try_recv().is_err(), "Viewer quit after Stop");
+    // Stop Editing.
+    let (there, go) = video_edit::export_hold::at_seal();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    there.recv_timeout(HANG_GUARD).expect("the video's export was never sealed");
+    video.update(|d, cx| d.run("edit-done", cx));
+    stop_editing(&video);
+    go.send(()).unwrap();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit after Stop Editing");
+    assert_eq!(names_in(&dir), ["Clip.mp4", "Harbour.png"], "Stop Editing let the export go under its name, or left its draft");
+    assert_eq!(image::image_dimensions(&png).unwrap(), (10, 30), "the picture after the video wasn't saved");
+}
+
+/// A folder moved away once a video's copy was sealed, and another made
+/// under its name, gets nothing: the row says the folder can't be found,
+/// the folder moved keeps only what it held, the new one stays empty, and
+/// Viewer stays. Before, the export went into the folder moved, and the
+/// row said it was saved in the new one.
+#[test]
+fn a_folder_moved_during_an_export_gets_nothing() {
+    folder_moved_gets_nothing("a_folder_moved_during_an_export_gets_nothing", video_edit::export_hold::at_seal);
+}
+
+/// A folder moved away while a video encoded, and another made under its
+/// name, gets nothing, and the row says the folder can't be found, as
+/// above. Before, the row looked at the video first, found nothing at its
+/// name, and said it changed outside its window.
+#[test]
+fn a_folder_moved_while_a_video_encodes_gets_nothing() {
+    folder_moved_gets_nothing("a_folder_moved_while_a_video_encodes_gets_nothing", video_edit::export_hold::next);
+}
+
+/// The two tests above, the row's export held by `hold` while its
+/// folder is moved.
+fn folder_moved_gets_nothing(test: &str, hold: fn() -> (mpsc::Receiver<()>, mpsc::Sender<()>)) {
+    if !own_program(test) {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (out, moved) = (dir.join("out"), dir.join("moved"));
+    std::fs::create_dir(&out).unwrap();
+    let (clip, png) = (out.join("Clip.mp4"), dir.join("Harbour.png"));
+    video_fixture(&clip);
+    picture_fixture(&png);
+    let video = cut_video(&clip);
+    let _picture = edited(&png);
+    let (there, go) = hold();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    there.recv_timeout(HANG_GUARD).expect("the video's export was never held");
+    std::fs::rename(&out, &moved).unwrap();
+    std::fs::create_dir(&out).unwrap();
+    go.send(()).unwrap();
+    // (The run's end: its report, or the question gone with every row
+    // saved.)
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while question.is_open() && !shows(&question, "OK") {
+        assert!(std::time::Instant::now() < deadline, "the run never ended");
+    }
+    assert_eq!(names_in(&moved), ["Clip.mp4"], "the export went into the folder moved away, or left its draft there");
+    assert!(names_in(&out).is_empty(), "the export went into the folder made under the old name");
+    assert!(shows(&question, "Not saved: The folder “out” can’t be found."), "{:?}", shown(&question));
+    assert!(ended.try_recv().is_err(), "Viewer quit with the video unsaved");
+    press(&question, "OK");
+    video.update(|d, cx| d.run("edit-done", cx));
+    stop_editing(&video);
+    to_hub(ToHub::Quit);
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit");
+}
+
+/// A picture copy keeps the bytes of its name, whatever their encoding:
+/// “Caf\xe9.ico” is saved as “Caf\xe9 copy.png”. Before, the name was read
+/// as UTF-8 and the copy went under another name, “Caf\u{fffd} copy.png”.
+/// Its notice's Show in Tracker shows its folder, as Tracker can't be
+/// sent its name. Before, it asked for the file, and nothing was shown.
+#[test]
+fn a_copy_keeps_its_names_bytes() {
+    use std::os::unix::ffi::OsStrExt as _;
+    if !own_program("a_copy_keeps_its_names_bytes") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let notes = tests_seam::hear(&tests_seam::NOTED);
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    if !utf8(&dir) {
+        return;
+    }
+    let ended = viewer();
+    let (ico, png) = (dir.join(std::ffi::OsStr::from_bytes(b"Caf\xe9.ico")), dir.join("Harbour.png"));
+    ico_fixture(&ico);
+    picture_fixture(&png);
+    let _ico = edited(&ico);
+    let _png = edited(&png);
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit");
+    let copy = dir.join(std::ffi::OsStr::from_bytes(b"Caf\xe9 copy.png"));
+    assert_eq!(image::image_dimensions(&copy).ok(), Some((10, 30)), "the copy isn't under the name's own bytes");
+    let (_, receipt) = notes.recv_timeout(HANG_GUARD).expect("Viewer said nothing of its new file");
+    assert_eq!(still_there(receipt), [dir], "Show in Tracker didn’t show the copy's folder");
+}
+
+/// Whether `dir`'s path is UTF-8, as a test that shows a folder in
+/// Tracker needs. Said when it isn't (a `$TMPDIR` named so), as the test
+/// can't run there.
+fn utf8(dir: &Path) -> bool {
+    let utf8 = dir.to_str().is_some();
+    if !utf8 {
+        eprintln!("not run: the scratch folder's path isn't UTF-8, and Tracker can be sent no folder of it ({})", dir.display());
+    }
+    utf8
+}
+
+/// The video's export asked for, as Export… and its panel's Export do,
+/// once it has ended.
+fn exported(video: &WindowHandle<Doc>) {
+    video.update(|d, cx| d.run("edit-export", cx));
+    answer("Frame rate", "Export");
+    olo_kit::lint::until_drawn(video, "the export's end", |d, _| d.video_edit.as_ref().is_some_and(|e| e.note.is_some()));
+}
+
+/// An edited copy of a video is said and shown as it can be:
+/// - one whose name has a line break and a byte that isn't UTF-8 in it is
+///   said on one line in the editor's bar, and its Show in Tracker shows
+///   the copy's folder, as Tracker can't be sent the copy's name;
+/// - in a folder whose own name isn't UTF-8, the bar has no Show in
+///   Tracker;
+/// - a copy another file has replaced since, or that has gone, is not
+///   asked for: its folder is shown.
+///
+/// The window goes on answering while Tracker is asked. Before, the line
+/// break stopped the window as it drew the bar, Show in Tracker asked for
+/// a name that was another file's or no file's, and a Tracker slow to
+/// answer stopped the window.
+#[test]
+fn an_exported_copy_is_said_and_shown_as_it_can_be() {
+    use std::os::unix::ffi::OsStrExt as _;
+    if !own_program("an_exported_copy_is_said_and_shown_as_it_can_be") {
+        return;
+    }
+    let revealed = tests_seam::hear(&tests_seam::REVEALED);
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    if !utf8(&dir) {
+        return;
+    }
+    let ended = viewer();
+    let odd = dir.join(std::ffi::OsStr::from_bytes(b"Caf\xe9\nTrip.mp4"));
+    video_fixture(&odd);
+    let video = cut_video(&odd);
+    exported(&video);
+    assert!(shows(&video, "Exported “Caf\u{fffd} Trip (edited).mp4”."), "{:?}", shown(&video));
+    // (Tracker slow to answer: the window answers all the same.)
+    let go = tests_seam::hold_reveal();
+    press(&video, "Show in Tracker");
+    editor_of(&video);
+    go.send(()).unwrap();
+    assert_eq!(revealed.recv_timeout(HANG_GUARD).expect("Show in Tracker showed nothing"), [dir.as_path()], "Show in Tracker didn’t show the copy's folder");
+    let raw = dir.join(std::ffi::OsStr::from_bytes(b"Caf\xe9"));
+    std::fs::create_dir(&raw).unwrap();
+    let clip = raw.join("Clip.mp4");
+    video_fixture(&clip);
+    let second = cut_video(&clip);
+    exported(&second);
+    assert!(shows(&second, "Exported “Clip (edited).mp4”."), "{:?}", shown(&second));
+    assert!(!shown(&second).iter().any(|line| line == "Show in Tracker"), "Show in Tracker is offered for a copy Tracker can be sent nothing of");
+    let harbour = dir.join("Harbour.mp4");
+    video_fixture(&harbour);
+    let third = cut_video(&harbour);
+    exported(&third);
+    let copy = dir.join("Harbour (edited).mp4");
+    assert!(shows(&third, "Exported “Harbour (edited).mp4”."), "{:?}", shown(&third));
+    std::fs::write(dir.join("theirs"), "another program's").unwrap();
+    std::fs::rename(dir.join("theirs"), &copy).unwrap();
+    press(&third, "Show in Tracker");
+    assert_eq!(revealed.recv_timeout(HANG_GUARD).expect("Show in Tracker showed nothing"), [dir.as_path()], "Show in Tracker asked for another program's file");
+    std::fs::remove_file(&copy).unwrap();
+    press(&third, "Show in Tracker");
+    assert_eq!(revealed.recv_timeout(HANG_GUARD).expect("Show in Tracker showed nothing"), [dir.as_path()], "Show in Tracker asked for a copy that has gone");
+    to_hub(ToHub::Quit);
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit");
+}
+
+/// An export asked for that ends after Save All saved a copy under the
+/// name the export would have taken goes under the next name, and both
+/// copies are kept. Here “Trip.mp4” is exported while Quit saves
+/// “Trip.MP4”, whose copy is also “Trip (edited).mp4”. Before, the export
+/// chose its name as it started and put its copy over Save All's.
+#[test]
+fn a_standalone_export_never_replaces_a_save_alls_copy() {
+    if !own_program("a_standalone_export_never_replaces_a_save_alls_copy") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (lower, upper, png) = (dir.join("Trip.mp4"), dir.join("Trip.MP4"), dir.join("Harbour.png"));
+    video_fixture(&lower);
+    video_fixture(&upper);
+    picture_fixture(&png);
+    let exporting = cut_video(&lower);
+    let saving = cut_video(&upper);
+    let _picture = edited(&png);
+    let go = export_held(&exporting);
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    olo_kit::lint::until_drawn(&saving, "Save All's copy of Trip.MP4", |d, _| d.video_edit.as_ref().and_then(|e| e.note.as_deref()).is_some_and(|n| n.starts_with("Exported")));
+    go.send(()).unwrap();
+    ended.recv_timeout(HANG_GUARD).expect("Viewer didn’t quit once the export was done");
+    assert_eq!(names_in(&dir), ["Harbour.png", "Trip (edited 2).mp4", "Trip (edited).mp4", "Trip.MP4", "Trip.mp4"], "the export replaced Save All's copy, or a copy is missing");
+    assert_eq!(video_edit::last_export(&lower), Some(dir.join("Trip (edited 2).mp4")), "the export said another name than the one it went under");
+}
+
+/// An export asked for makes a copy only of the video the editor edits:
+/// - “Trip.mp4” replaced by another video before Export… makes no copy,
+///   says so, and its edits stay unsaved;
+/// - “Harbour.mp4” with another video renamed over it while its export
+///   runs makes no copy, says so, and its edits stay unsaved;
+/// - “Clip.mp4” written into while its export runs and Quit waits for it
+///   makes no copy, says so, and Viewer stays open with the edits;
+/// - “Pier.mp4” with another video renamed over it once its copy is
+///   sealed, while Quit waits for it, makes no copy, says so, and Viewer
+///   stays open with the edits.
+///
+/// Before, the export read the video by its name, then looked only at
+/// the file it had open, and only until its copy was sealed: it made a
+/// copy of the other video, of what was written, or of a video no longer
+/// at the name, counted the edits as exported, and Quit closed Viewer
+/// without them.
+#[test]
+fn an_export_of_a_video_changed_outside_makes_no_copy() {
+    if !own_program("an_export_of_a_video_changed_outside_makes_no_copy") {
+        return;
+    }
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let unsaved = |video: &WindowHandle<Doc>| {
+        let (tx, rx) = mpsc::channel();
+        video.update(move |d, _| {
+            let _ = tx.send(d.video_edit.as_ref().is_some_and(|e| e.unsaved()));
+        });
+        rx.recv_timeout(HANG_GUARD).expect("the window stopped answering")
+    };
+    let (trip, other) = (dir.join("Trip.mp4"), dir.join("Other.mp4"));
+    video_fixture(&trip);
+    video_fixture(&other);
+    let video = cut_video(&trip);
+    std::fs::rename(&other, &trip).unwrap();
+    exported(&video);
+    assert!(shows(&video, "The export failed: “Trip.mp4” changed outside this window."), "{:?}", shown(&video));
+    assert!(unsaved(&video), "the edits were counted as exported");
+    let (harbour, replacement) = (dir.join("Harbour.mp4"), dir.join("Replacement.mp4"));
+    video_fixture(&harbour);
+    video_fixture(&replacement);
+    let third = cut_video(&harbour);
+    let go = export_held(&third);
+    std::fs::rename(&replacement, &harbour).unwrap();
+    go.send(()).unwrap();
+    olo_kit::lint::until_drawn(&third, "the export's end", |d, _| d.video_edit.as_ref().is_some_and(|e| e.note.is_some()));
+    assert!(shows(&third, "The export failed: “Harbour.mp4” changed outside this window."), "{:?}", shown(&third));
+    assert!(unsaved(&third), "the edits were counted as exported");
+    let clip = dir.join("Clip.mp4");
+    video_fixture(&clip);
+    let second = cut_video(&clip);
+    let go = export_held(&second);
+    to_hub(ToHub::Quit);
+    // (The act has counted the window, and waits for its export.)
+    hub(|_| ());
+    after(&second);
+    // (Written again with the same bytes: still a video, and no longer
+    // the file edited.)
+    std::fs::write(&clip, std::fs::read(&clip).unwrap()).unwrap();
+    go.send(()).unwrap();
+    olo_kit::lint::until_drawn(&second, "the export's end", |d, _| d.video_edit.as_ref().is_some_and(|e| e.note.is_some()));
+    hub(|_| ());
+    after(&second);
+    hub(|_| ());
+    assert!(ended.try_recv().is_err(), "Viewer quit without the edits");
+    assert!(shows(&second, "The export failed: “Clip.mp4” changed outside this window."), "{:?}", shown(&second));
+    assert!(unsaved(&second), "the edits were counted as exported");
+    assert_eq!(names_in(&dir), ["Clip.mp4", "Harbour.mp4", "Trip.mp4"], "a copy was made of a video the editor doesn't edit");
+    let (pier, spare) = (dir.join("Pier.mp4"), dir.join("Spare.mp4"));
+    video_fixture(&pier);
+    video_fixture(&spare);
+    let fourth = cut_video(&pier);
+    let (there, go) = video_edit::export_hold::at_seal();
+    fourth.update(|d, cx| d.run("edit-export", cx));
+    answer("Frame rate", "Export");
+    there.recv_timeout(HANG_GUARD).expect("the export's copy was never sealed");
+    to_hub(ToHub::Quit);
+    hub(|_| ());
+    after(&fourth);
+    std::fs::rename(&spare, &pier).unwrap();
+    go.send(()).unwrap();
+    olo_kit::lint::until_drawn(&fourth, "the export's end", |d, _| d.video_edit.as_ref().is_some_and(|e| e.note.is_some()));
+    hub(|_| ());
+    after(&fourth);
+    hub(|_| ());
+    assert!(ended.try_recv().is_err(), "Viewer quit without the edits");
+    assert!(shows(&fourth, "The export failed: “Pier.mp4” changed outside this window."), "{:?}", shown(&fourth));
+    assert!(unsaved(&fourth), "the edits were counted as exported");
+    assert_eq!(names_in(&dir), ["Clip.mp4", "Harbour.mp4", "Pier.mp4", "Trip.mp4"], "a copy was made of a video no longer at its name");
+}
+
+/// A Save All row's export of a video another is renamed over once its
+/// copy is sealed makes no copy: the question says the video changed
+/// outside its window, the picture beside it is saved, and Viewer stays
+/// open with the video's edits. Before, the row looked at the video only
+/// until the copy was sealed, put the copy of the video no longer at the
+/// name under its name, and Quit closed Viewer.
+#[test]
+fn a_rows_video_renamed_over_while_sealed_makes_no_copy() {
+    if !own_program("a_rows_video_renamed_over_while_sealed_makes_no_copy") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (clip, other, png) = (dir.join("Clip.mp4"), dir.join("Other.mp4"), dir.join("Harbour.png"));
+    video_fixture(&clip);
+    video_fixture(&other);
+    picture_fixture(&png);
+    let video = cut_video(&clip);
+    let _picture = edited(&png);
+    let (there, go) = video_edit::export_hold::at_seal();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    there.recv_timeout(HANG_GUARD).expect("the video's copy was never sealed");
+    std::fs::rename(&other, &clip).unwrap();
+    go.send(()).unwrap();
+    // (The run's end: its report, or the question gone with every row
+    // saved.)
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while question.is_open() && !shows(&question, "OK") {
+        assert!(std::time::Instant::now() < deadline, "the run never ended");
+    }
+    assert_eq!(names_in(&dir), ["Clip.mp4", "Harbour.png"], "a copy was made of a video no longer at its name");
+    assert!(shows(&question, "“Clip.mp4” changed outside this window."), "{:?}", shown(&question));
+    assert_eq!(image::image_dimensions(&png).unwrap(), (10, 30), "the picture wasn't saved");
+    assert_eq!(shown_document(&video), ("Clip.mp4".into(), true), "the video's edits were counted as exported");
+    assert!(ended.try_recv().is_err(), "Viewer quit without the video's edits");
+}
+
+/// Export… into a folder moved away while the video encodes, and another
+/// made under its name with the video linked back into it, is found
+/// moved before its copy is sealed: no copy in either folder, the note
+/// says what the put says of a folder gone, and the edits stay unsaved.
+/// Before, it looked at the folder only when the video looked changed:
+/// it said the video changed outside its window, or with the video
+/// linked back, synced the whole copy first.
+#[test]
+fn an_export_into_a_folder_moved_while_it_encodes_says_so() {
+    if !own_program("an_export_into_a_folder_moved_while_it_encodes_says_so") {
+        return;
+    }
+    let _ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (out, moved) = (dir.join("out"), dir.join("moved"));
+    std::fs::create_dir(&out).unwrap();
+    let clip = out.join("Clip.mp4");
+    video_fixture(&clip);
+    let video = cut_video(&clip);
+    let go = export_held(&video);
+    let (sealed, _seal_go) = video_edit::export_hold::at_seal();
+    std::fs::rename(&out, &moved).unwrap();
+    std::fs::create_dir(&out).unwrap();
+    std::fs::hard_link(moved.join("Clip.mp4"), &clip).unwrap();
+    go.send(()).unwrap();
+    noted_unsealed(&video, &sealed);
+    let copy = out.join("Clip (edited).mp4");
+    let said = olo_kit::style::one_line(&format!("The export failed: {}: ", copy.display())).into_owned();
+    assert!(shows(&video, &said), "{:?}", shown(&video));
+    assert_eq!(names_in(&moved), ["Clip.mp4"], "the export went into the folder moved away, or left its draft there");
+    assert_eq!(names_in(&out), ["Clip.mp4"], "the export went into the folder made under the old name");
+    assert_eq!(shown_document(&video), ("Clip.mp4".into(), true), "the edits were counted as exported");
+}
+
+/// Export… cancelled once its video is encoded stops there: its copy is
+/// never sealed (a sync of the whole video), nothing is made, the note
+/// says it was cancelled, and the edits stay unsaved. Before, the copy
+/// was sealed after the cancel, and an error from the encode's last step
+/// was said as a failed export.
+#[test]
+fn a_cancel_once_the_video_is_encoded_seals_nothing() {
+    if !own_program("a_cancel_once_the_video_is_encoded_seals_nothing") {
+        return;
+    }
+    let _ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let clip = dir.join("Clip.mp4");
+    video_fixture(&clip);
+    let video = cut_video(&clip);
+    let (encoded, go) = video_edit::export_hold::at_encoded();
+    let (sealed, _seal_go) = video_edit::export_hold::at_seal();
+    video.update(|d, cx| d.run("edit-export", cx));
+    answer("Frame rate", "Export");
+    encoded.recv_timeout(HANG_GUARD).expect("the video was never encoded");
+    let (done, cancelled) = mpsc::channel();
+    video.update(move |d, cx| {
+        d.run("edit-export-cancel", cx);
+        let _ = done.send(());
+    });
+    cancelled.recv_timeout(HANG_GUARD).expect("the window stopped answering");
+    go.send(()).unwrap();
+    noted_unsealed(&video, &sealed);
+    assert!(shows(&video, "Export cancelled."), "{:?}", shown(&video));
+    assert_eq!(names_in(&dir), ["Clip.mp4"], "a cancelled export made a copy");
+    assert_eq!(shown_document(&video), ("Clip.mp4".into(), true), "the edits were counted as exported");
+}
+
+/// A folder moved away while a row's video encoded, and another made
+/// under its name with the video linked back into it, is found moved
+/// before the copy is sealed: the row says the folder can't be found, and
+/// the copy is never synced. Before, the row looked at the folder only
+/// when the video looked changed, and synced the whole copy before the
+/// put found the folder gone.
+#[test]
+fn a_folder_moved_while_encoding_is_found_before_the_seal() {
+    if !own_program("a_folder_moved_while_encoding_is_found_before_the_seal") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (out, moved) = (dir.join("out"), dir.join("moved"));
+    std::fs::create_dir(&out).unwrap();
+    let (clip, png) = (out.join("Clip.mp4"), dir.join("Harbour.png"));
+    video_fixture(&clip);
+    picture_fixture(&png);
+    let _video = cut_video(&clip);
+    let _picture = edited(&png);
+    let (encoded, go) = video_edit::export_hold::at_encoded();
+    let (sealed, _seal_go) = video_edit::export_hold::at_seal();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    encoded.recv_timeout(HANG_GUARD).expect("the video was never encoded");
+    std::fs::rename(&out, &moved).unwrap();
+    std::fs::create_dir(&out).unwrap();
+    std::fs::hard_link(moved.join("Clip.mp4"), &clip).unwrap();
+    go.send(()).unwrap();
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while question.is_open() && !shows(&question, "OK") {
+        assert!(sealed.try_recv().is_err(), "the copy was sealed before its folder was looked at");
+        assert!(std::time::Instant::now() < deadline, "the run never ended");
+    }
+    assert!(sealed.try_recv().is_err(), "the copy was sealed before its folder was looked at");
+    assert!(shows(&question, "Not saved: The folder “out” can’t be found."), "{:?}", shown(&question));
+    assert_eq!(names_in(&moved), ["Clip.mp4"], "the export left its draft in the folder moved away");
+    assert_eq!(names_in(&out), ["Clip.mp4"], "the export went into the folder made under the old name");
+    assert!(ended.try_recv().is_err(), "Viewer quit with the video unsaved");
+}
+
+/// Waits till the video's editor has a note, the end of its export,
+/// failing as soon as the export reaches `sealed`, the hold once its copy
+/// is sealed. (The hold is heard before the note is set, so a last look
+/// after the note sees it.)
+fn noted_unsealed(video: &WindowHandle<Doc>, sealed: &mpsc::Receiver<()>) {
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    loop {
+        assert!(sealed.try_recv().is_err(), "the export sealed its copy");
+        let (tx, rx) = mpsc::channel();
+        video.update(move |d, _| {
+            let _ = tx.send(d.video_edit.as_ref().is_some_and(|e| e.note.is_some()));
+        });
+        if rx.recv_timeout(HANG_GUARD).expect("the window stopped answering") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the export never ended");
+    }
+    assert!(sealed.try_recv().is_err(), "the export sealed its copy");
+}
+
+/// Stop pressed once a row's video is encoded, before the video is
+/// looked at again, wins over a change to the video: the run ends as Stop
+/// ends it, with no report that the video changed, no copy, and the
+/// edits kept. Before, the row looked at the video first, and the run
+/// ended in a report that it changed outside its window.
+#[test]
+fn stop_after_a_videos_encode_wins_over_a_change() {
+    if !own_program("stop_after_a_videos_encode_wins_over_a_change") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (clip, other, png) = (dir.join("Clip.mp4"), dir.join("Other.mp4"), dir.join("Harbour.png"));
+    video_fixture(&clip);
+    video_fixture(&other);
+    picture_fixture(&png);
+    let video = cut_video(&clip);
+    let _picture = edited(&png);
+    let (there, go) = video_edit::export_hold::at_encoded();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    there.recv_timeout(HANG_GUARD).expect("the video was never encoded");
+    until_shown(&question, "Stop");
+    press(&question, "Stop");
+    std::fs::rename(&other, &clip).unwrap();
+    go.send(()).unwrap();
+    let deadline = std::time::Instant::now() + HANG_GUARD;
+    while question.is_open() && !shows(&question, "OK") {
+        assert!(std::time::Instant::now() < deadline, "the run never ended");
+    }
+    assert!(!question.is_open(), "Stop didn't end the run: {:?}", shown(&question));
+    assert_eq!(names_in(&dir), ["Clip.mp4", "Harbour.png"], "Stop left a copy behind");
+    assert_eq!(shown_document(&video), ("Clip.mp4".into(), true), "Stop lost the video's edits");
+    assert!(ended.try_recv().is_err(), "Viewer quit after Stop");
+}
+
+/// Export… makes its copy in a folder its owner can write and search but
+/// not list (0300). Before, the folder couldn't be opened for the copy,
+/// and the export failed.
+#[test]
+fn an_export_goes_into_a_folder_that_cant_be_listed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    /// The folder opened again, however the test ends.
+    struct Shut<'a>(&'a Path);
+    impl Drop for Shut<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    if !own_program("an_export_goes_into_a_folder_that_cant_be_listed") {
+        return;
+    }
+    // SAFETY: no arguments, and it can't fail.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("not run: root can list any folder");
+        return;
+    }
+    let _ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let shut = scratch.path().canonicalize().unwrap().join("Shut");
+    std::fs::create_dir(&shut).unwrap();
+    let clip = shut.join("Clip.mp4");
+    video_fixture(&clip);
+    // (Opened while it can be listed: `cut_video` counts a window as
+    // loaded only once its folder's other files are listed, for its
+    // arrows.)
+    let video = cut_video(&clip);
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let _open_after = Shut(&shut);
+    exported(&video);
+    assert!(shows(&video, "Exported “Clip (edited).mp4”."), "{:?}", shown(&video));
+    assert!(shut.join("Clip (edited).mp4").is_file(), "the copy isn't there");
+}
+
+/// A Save All row's export of a video another is renamed over while it
+/// runs makes no copy: the question says the video changed outside its
+/// window, the picture beside it is saved, and Viewer stays open with
+/// the video's edits. Before, the row looked only at the file it had
+/// open, which a rename leaves as it was, exported the video no longer
+/// at the name and counted the edits as exported.
+#[test]
+fn a_rows_export_of_a_video_renamed_over_makes_no_copy() {
+    if !own_program("a_rows_export_of_a_video_renamed_over_makes_no_copy") {
+        return;
+    }
+    let questions = tests_seam::hear(&tests_seam::ASKED);
+    let ended = viewer();
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path().canonicalize().unwrap();
+    let (trip, other, png) = (dir.join("Trip.mp4"), dir.join("Other.mp4"), dir.join("Harbour.png"));
+    video_fixture(&trip);
+    video_fixture(&other);
+    picture_fixture(&png);
+    let video = cut_video(&trip);
+    let _picture = edited(&png);
+    let (there, go) = video_edit::export_hold::next();
+    to_hub(ToHub::Quit);
+    let question = questions.recv_timeout(HANG_GUARD).expect("Viewer asked no question");
+    press(&question, "Save All");
+    there.recv_timeout(HANG_GUARD).expect("the video's export never started");
+    std::fs::rename(&other, &trip).unwrap();
+    go.send(()).unwrap();
+    until_shown(&question, "“Trip.mp4” changed outside this window.");
+    assert_eq!(image::image_dimensions(&png).unwrap(), (10, 30), "the picture wasn't saved");
+    assert_eq!(names_in(&dir), ["Harbour.png", "Trip.mp4"], "a copy was made of a video no longer at its name");
+    assert_eq!(shown_document(&video), ("Trip.mp4".into(), true), "the video's edits were counted as exported");
+    assert!(ended.try_recv().is_err(), "Viewer quit without the video's edits");
+}

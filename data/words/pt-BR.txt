@@ -8477,6 +8477,9 @@ O Mail não foi encerrado: uma resposta não foi enviada (o cartão dela diz por
 Mail didn’t quit: the service couldn’t be told ({}).
 O Mail não foi encerrado: não foi possível avisar o serviço ({}).
 
+Mail quits once the message being sent has gone.
+O Mail será encerrado assim que a mensagem em envio sair.
+
 Main display only
 Só a tela principal
 
@@ -35982,6 +35985,18 @@ A pasta “{}” não foi encontrada.
 New files can’t be saved in “{}” without the risk of replacing another file.
 Não é possível salvar novos arquivos em “{}” sem o risco de substituir outro arquivo.
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+“{}” mudou enquanto era salvo, e o Viewer não conseguiu devolver o arquivo a esse nome. O que estava lá agora se chama “{}” e está na mesma pasta.
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+“{}” mudou enquanto era salvo, e o Viewer não conseguiu devolver o arquivo a esse nome. O que estava lá agora se chama “{}” e está em “{}”.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+“{}” mudou enquanto era salvo, então suas alterações não foram salvas. O que estava lá voltou a ter esse nome. Um arquivo que sobrou do salvamento, que pode ter alterações de outro programa, agora se chama “{}” e está na mesma pasta.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+“{}” mudou enquanto era salvo, então suas alterações não foram salvas. O que estava lá voltou a ter esse nome. Um arquivo que sobrou do salvamento, que pode ter alterações de outro programa, agora se chama “{}” e está em “{}”.
+
 It couldn’t be written ({}).
 Não foi possível gravar ({}).
 
@@ -36200,3 +36215,17 @@ other: Não é possível ler {n} imagens deste documento.
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 O StyledEdit não consegue saber se “{}” mudou fora desta janela. Salve-o com outro nome ou substitua-o.
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+O Viewer não pode gravar no formato {}, então essa imagem é salva ao lado do original como o PNG mostrado.
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+one: O Viewer não pode gravar {n} imagem no formato original, então ela é salva ao lado do original como o PNG mostrado.
+other: O Viewer não pode gravar {n} imagens no formato original, então elas são salvas ao lado dos originais como os PNGs mostrados.
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+one: O vídeo editado é exportado ao lado do original como o MP4 mostrado.
+other: Os {n} vídeos editados são exportados ao lado dos originais como os MP4s mostrados.
+
+It closes once it’s sent.
+Fecha assim que a mensagem sair.

@@ -7,11 +7,17 @@
 //! so a big resize never holds up a frame.
 
 use std::{
+    ffi::OsString,
+    io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
 };
 
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
+use olo_kit_base::files::{
+    Identity,
+    entry::{self, Calls, Entry, Held, Refused},
+};
 
 use crate::load::{self, Image};
 
@@ -105,24 +111,91 @@ pub enum EditEvent {
         full: [f32; 2],
         note: String,
         steps: usize,
+        /// The file the steps are made on, as it was read: what a save
+        /// that may write only over that file checks (`Put::OverOnly`).
+        source: Option<Identity>,
     },
     Saved {
         id: u64,
+        /// Where it was written: a new file's name as it came to be.
         to: PathBuf,
         ops: Vec<Op>,
+        /// The file written.
+        identity: Option<Identity>,
     },
     SaveFailed {
         id: u64,
         from: PathBuf,
         to: PathBuf,
         reason: String,
+        /// Why, as the system or the check said it.
+        why: SaveWhy,
     },
     Failed(String),
 }
 
+/// How a save puts its file under its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Put {
+    /// Over whatever is there (Save, and Save As once its panel asked).
+    Over,
+    /// Over the file read or last written, `.0`, and nothing else: a name
+    /// that holds another file fails ([`SaveWhy::Changed`]), and one that
+    /// holds nothing is made new, never over anything.
+    OverOnly(Identity),
+    /// [`Put::OverOnly`] the file the worker read, or last wrote at that
+    /// name: for a window that hasn't heard yet what that was.
+    OverRead,
+    /// A new file, never over anything. A name taken tries the next of
+    /// `base`'s by Tracker's rule (“NAME 2.png”) after the one asked for,
+    /// never a lower one and never one in `promised` (the names promised
+    /// to the question's rows, this one's own among them).
+    New { base: PathBuf, promised: Arc<[PathBuf]> },
+}
+
+/// Why a save wrote nothing.
+#[derive(Debug)]
+pub enum SaveWhy {
+    /// What the system said of a file or a folder.
+    Io(PathBuf, io::Error),
+    /// The name holds another file than the one read or last written.
+    Changed,
+    /// The folder can make no new file without the risk of replacing one.
+    NoSafeWay,
+    /// Stopped before the file was put under its name: nothing changed.
+    Stopped,
+    /// What was to be written couldn't be made (the picture in the format
+    /// asked for, the PDF from its edits).
+    Unmade(String),
+    /// Another file came under the name as the save put its own there,
+    /// and the undo left a file under the hidden name `displaced`
+    /// ([`Refused::Unfinished`]). `back`: the other file is under the name
+    /// again, and what is left is a file from the save. Otherwise what is
+    /// left is the file that was there, and the save's file is under the
+    /// name. `elsewhere`: the folder it is in, when a link at the name led
+    /// out of the folder asked for.
+    Unfinished { displaced: OsString, back: bool, elsewhere: Option<PathBuf> },
+}
+
+impl std::fmt::Display for SaveWhy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SaveWhy::Io(_, e) => write!(f, "{e}"),
+            SaveWhy::Changed => f.write_str("it changed outside this window"),
+            SaveWhy::NoSafeWay => f.write_str("no new file can be made there without the risk of replacing another"),
+            SaveWhy::Stopped => f.write_str("stopped"),
+            SaveWhy::Unmade(words) => f.write_str(words),
+            SaveWhy::Unfinished { .. } => f.write_str("it changed while it was being saved"),
+        }
+    }
+}
+
+/// Whether a save is to stop before its file goes under its name.
+pub type Stop = Box<dyn Fn() -> bool + Send>;
+
 enum Job {
     Show(Vec<Op>),
-    Save { id: u64, ops: Vec<Op>, from: PathBuf, to: PathBuf },
+    Save { id: u64, ops: Vec<Op>, from: PathBuf, to: PathBuf, put: Put, stop: Option<Stop> },
     Copy(Vec<Op>, CopyReply),
 }
 
@@ -244,9 +317,18 @@ impl Editor {
     /// Edit the picture at `path` (`size` as shown); `send` gets the
     /// worker's events on its thread.
     pub fn new(path: PathBuf, size: (u32, u32), send: impl Fn(EditEvent) + Send + 'static) -> Editor {
+        Editor::of_shown(path, size, None, send)
+    }
+
+    /// [`Editor::new`] for the picture a window shows, read from the file
+    /// `shown` (its identity, as the window read it): the edits are made
+    /// on that file only. Another file at the name by the time the editor
+    /// reads it is never edited or saved over: its showing fails, and its
+    /// saves fail ([`SaveWhy::Changed`]).
+    pub fn of_shown(path: PathBuf, size: (u32, u32), shown: Option<Identity>, send: impl Fn(EditEvent) + Send + 'static) -> Editor {
         let (to, from) = mpsc::channel();
         let p = path.clone();
-        std::thread::Builder::new().name("image-edit".into()).spawn(move || work(p, from, send)).ok();
+        std::thread::Builder::new().name("image-edit".into()).spawn(move || work(p, shown, from, send)).ok();
         Editor { path, ops: Vec::new(), undone: Vec::new(), saved: Vec::new(), original: size, to, busy: false, saving: false, next_save: 0 }
     }
 
@@ -327,8 +409,14 @@ impl Editor {
 
     /// Write the captured steps, naming the document that owns the save.
     pub fn save_snapshot(&mut self, from: PathBuf, to: PathBuf, ops: Vec<Op>) -> Result<u64, String> {
+        self.save_put(from, to, ops, Put::Over, None)
+    }
+
+    /// [`Editor::save_snapshot`], put under its name as `put` says, and
+    /// stopped before that if `stop` says so.
+    pub fn save_put(&mut self, from: PathBuf, to: PathBuf, ops: Vec<Op>, put: Put, stop: Option<Stop>) -> Result<u64, String> {
         let id = self.next_save;
-        self.to.send(Job::Save { id, ops, from, to }).map_err(|e| e.to_string())?;
+        self.to.send(Job::Save { id, ops, from, to, put, stop }).map_err(|e| e.to_string())?;
         self.next_save += 1;
         self.saving = true;
         Ok(id)
@@ -356,8 +444,11 @@ impl Editor {
     }
 }
 
-fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
+fn work(path: PathBuf, shown: Option<Identity>, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
     let mut source: Option<DynamicImage> = None;
+    // (What the file was as it was read, from the descriptor it was read
+    // through.)
+    let mut source_id: Option<Identity> = None;
     // The last result and the steps that made it.
     let mut last: Option<(Vec<Op>, DynamicImage)> = None;
     // A save or copy that came in while views were being skipped.
@@ -376,13 +467,20 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
             }
         }
         if source.is_none() {
-            match load::open_regular_file(&path).and_then(|(file, _)| olo_images::open_file(&file, &path)) {
-                Ok((img, _)) => source = Some(img),
-                Err(e) => {
+            match read(&path, shown) {
+                Ok((img, identity)) => {
+                    source = Some(img);
+                    source_id = Some(identity);
+                }
+                Err(why) => {
                     match job {
-                        Job::Copy(_, reply) => reply.send(Err(CopyError::Picture(e))),
-                        Job::Save { id, from, to, .. } => send(EditEvent::SaveFailed { id, from, to, reason: e }),
-                        Job::Show(_) => send(EditEvent::Failed(format!("This picture can't be edited ({e})."))),
+                        Job::Copy(_, reply) => reply.send(Err(CopyError::Picture(why.to_string()))),
+                        Job::Save { id, from, to, .. } => send(EditEvent::SaveFailed { id, from, to, reason: why.to_string(), why }),
+                        Job::Show(_) if matches!(why, SaveWhy::Changed) => {
+                            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            send(EditEvent::Failed(olo_kit_base::tr!("“{}” changed outside this window.", name)));
+                        }
+                        Job::Show(_) => send(EditEvent::Failed(format!("This picture can't be edited ({why})."))),
                     }
                     continue;
                 }
@@ -412,7 +510,7 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
                 let max = load::MAX_ZOOMABLE;
                 let shown = if w.max(h) > max { img.resize(max, max, FilterType::Triangle).into_rgba8() } else { img.to_rgba8() };
                 let image = load::color_image(shown);
-                send(EditEvent::Shown { image, full: [w as f32, h as f32], note: format!("Edited image, {w} × {h}"), steps: ops.len() });
+                send(EditEvent::Shown { image, full: [w as f32, h as f32], note: format!("Edited image, {w} × {h}"), steps: ops.len(), source: source_id });
             }
             Job::Copy(_, reply) => {
                 // PNG takes no floating point. Use the same eight bits per channel as the preview.
@@ -420,16 +518,150 @@ fn work(path: PathBuf, from: mpsc::Receiver<Job>, send: impl Fn(EditEvent)) {
                 let result = DynamicImage::ImageRgba8(img.to_rgba8()).write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png);
                 reply.send(result.map(|()| png).map_err(|e| CopyError::Picture(e.to_string())));
             }
-            Job::Save { id, ops, from, to } => match write(img, &to) {
-                Ok(()) => send(EditEvent::Saved { id, to, ops }),
-                Err(reason) => send(EditEvent::SaveFailed { id, from, to, reason }),
-            },
+            Job::Save { id, ops, from, to, put, stop } => {
+                let put = match put {
+                    Put::OverRead => source_id.map_or(Put::Over, Put::OverOnly),
+                    put => put,
+                };
+                match publish(img, &to, &put, stop.as_deref()) {
+                    Ok((at, identity)) => {
+                        // (What is at the name now is this window's.)
+                        if at == path {
+                            source_id = Some(identity);
+                        }
+                        send(EditEvent::Saved { id, to: at, ops, identity: Some(identity) })
+                    }
+                    Err(why) => send(EditEvent::SaveFailed { id, from, to, reason: why.to_string(), why }),
+                }
+            }
         }
     }
 }
 
+/// The picture at `path`, and what the file was as it was read, through
+/// the one descriptor, decoded as it streams from it: a plain file only,
+/// no link at its name followed once its folder is found, and opened
+/// without waiting. When `shown` is the file a window shows, any other
+/// there now is not read ([`SaveWhy::Changed`]).
+fn read(path: &Path, shown: Option<Identity>) -> Result<(DynamicImage, Identity), SaveWhy> {
+    let at = |e: io::Error| SaveWhy::Io(path.to_path_buf(), e);
+    let entry = Entry::open_to_read(path).map_err(at)?.ok_or_else(|| at(io::ErrorKind::NotFound.into()))?;
+    let file = entry.read_file().map_err(at)?;
+    let identity = Identity::of(&file.metadata().map_err(at)?);
+    if shown.is_some_and(|shown| shown != identity) {
+        return Err(SaveWhy::Changed);
+    }
+    let (img, _) = olo_images::open_file(&file, path).map_err(SaveWhy::Unmade)?;
+    Ok((img, identity))
+}
+
 /// Encode `img` for `path`'s format and write it atomically.
 pub fn write(img: &DynamicImage, path: &Path) -> Result<(), String> {
+    publish(img, path, &Put::Over, None).map(|_| ()).map_err(|why| why.to_string())
+}
+
+/// `img` encoded for `to`'s format and put under its name
+/// ([`publish_bytes`]).
+fn publish(img: &DynamicImage, to: &Path, put: &Put, stop: Option<&(dyn Fn() -> bool + Send)>) -> Result<(PathBuf, Identity), SaveWhy> {
+    let data = encode(img, to).map_err(SaveWhy::Unmade)?;
+    publish_bytes(&data, to, put, stop)
+}
+
+/// `data` written whole and synced as a draft beside `to`, under a
+/// hidden name of its own (`entry::Entry::draft`), then put under its
+/// name as `put` says: where it went and what was written. `stop` is
+/// asked once more before the draft is put. A draft stopped or not put
+/// is removed, and nothing else is: no name a person or another program
+/// can see is written into or removed. A put over keeps the permissions
+/// of the file there (a link's file's, for a link replaced), and a save
+/// that can't read or give them fails; a new file takes none of another
+/// file's. [`Put::OverRead`] is [`Put::Over`] here: the
+/// caller says what it read. Only [`Put::OverOnly`] follows a link at the
+/// name, to the file it checks; any other put replaces the link itself.
+/// Where it went is `to` itself for a put over (the document is still
+/// known by the path it was asked as, through a link or not), and the
+/// name it was given for a new file.
+pub fn publish_bytes(data: &[u8], to: &Path, put: &Put, stop: Option<&(dyn Fn() -> bool + Send)>) -> Result<(PathBuf, Identity), SaveWhy> {
+    publish_with(data, to, put, stop, &entry::System)
+}
+
+/// [`publish_bytes`] through `calls`: the system's, or a test's that lets
+/// another program act before a step.
+pub fn publish_with(data: &[u8], to: &Path, put: &Put, stop: Option<&(dyn Fn() -> bool + Send)>, calls: &dyn Calls) -> Result<(PathBuf, Identity), SaveWhy> {
+    let folder = to.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let in_folder = |e: io::Error| SaveWhy::Io(folder.to_path_buf(), e);
+    let Some(name) = to.file_name() else { return Err(in_folder(io::ErrorKind::InvalidInput.into())) };
+    // (A file saved over checked is reached as a link at its name leads,
+    // since that is the file read, and a link to nothing is replaced. One
+    // saved over unchecked, or new, is the name itself: a link there is
+    // replaced, never the file it leads to.)
+    let entry = match put {
+        Put::OverOnly(_) => match Entry::open(to).map_err(in_folder)? {
+            Some(entry) => entry,
+            None => Entry::leaf(folder, name).map_err(in_folder)?,
+        },
+        Put::Over | Put::OverRead | Put::New { .. } => Entry::leaf(folder, name).map_err(in_folder)?,
+    };
+    // (Whatever is at a new file's name is never its model.)
+    let mode = match put {
+        Put::New { .. } => None,
+        _ => entry.mode().map_err(in_folder)?,
+    };
+    // (Never more open than the file it replaces, until it is given that
+    // file's mode as it is sealed.)
+    let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 }).map_err(in_folder)?;
+    draft.write(data).map_err(in_folder)?;
+    let identity = draft.seal_with(mode, calls).map_err(in_folder)?;
+    // (Dropped, the draft removes itself.)
+    if stop.is_some_and(|stop| stop()) {
+        return Err(SaveWhy::Stopped);
+    }
+    // (The document is still known by the path asked, a link at the name
+    // or not: what was written through the link is reported as the link.)
+    let at = to.to_path_buf();
+    // (The folder an unfinished save left its file in, when a link at the
+    // name led out of the one asked for.)
+    let elsewhere = || (std::fs::canonicalize(folder).ok().as_deref() != Some(entry.folder())).then(|| entry.folder().to_path_buf());
+    let refused = |r: Refused| match r {
+        Refused::NoSafeNew | Refused::CantKeep => SaveWhy::NoSafeWay,
+        Refused::Failed { error, .. } => SaveWhy::Io(at.clone(), error),
+        Refused::Unfinished { displaced, back, .. } => SaveWhy::Unfinished { displaced, back, elsewhere: elsewhere() },
+        Refused::Taken | Refused::SecondTaken | Refused::Changed { .. } => SaveWhy::Changed,
+    };
+    match put {
+        Put::Over | Put::OverRead => entry.put_in_place(draft, calls).map(|_| (at.clone(), identity)).map_err(refused),
+        // (Nothing there: made new, so what comes there meanwhile is never
+        // replaced. Another file there, or one put there before the
+        // exchange: refused, and it stays.)
+        Put::OverOnly(read) => match entry.look().map_err(|e| SaveWhy::Io(at.clone(), e))? {
+            Held::Nothing => entry.put_new(draft, calls).map(|_| (at.clone(), identity)).map_err(refused),
+            Held::File(there) if there == *read => entry.replace(draft, read, calls).map(|_| (at.clone(), identity)).map_err(refused),
+            Held::File(_) | Held::Other => Err(SaveWhy::Changed),
+        },
+        Put::New { base, promised } => match entry.put_new_first(draft, new_names(to, base, promised), calls) {
+            Ok(name) => Ok((entry.folder().join(name), identity)),
+            Err(Refused::Taken) => Err(SaveWhy::Io(to.to_path_buf(), io::ErrorKind::AlreadyExists.into())),
+            Err(r) => Err(refused(r)),
+        },
+    }
+}
+
+/// The names a new file tries, in turn: `to`, then the names by Tracker's
+/// rule after it in `base`'s sequence (“NAME copy.png”, “NAME copy
+/// 2.png” and on), never one in `promised` but its own.
+pub fn new_names<'a>(to: &'a Path, base: &'a Path, promised: &'a [PathBuf]) -> impl Iterator<Item = OsString> + 'a {
+    // (Bounded before the search: a name outside the sequence finds
+    // nothing after it rather than looking for ever.)
+    let numbered = olo_files::file::numbered(base).take(NAMES_TRIED);
+    let after: Box<dyn Iterator<Item = PathBuf>> = if to == base { Box::new(numbered) } else { Box::new(numbered.skip_while(move |n| n != to).skip(1)) };
+    std::iter::once(to.to_path_buf()).chain(after.filter(move |n| !promised.contains(n))).take(NAMES_TRIED).filter_map(|n| n.file_name().map(|n| n.to_os_string()))
+}
+
+/// How many names a new file tries before it gives up.
+const NAMES_TRIED: usize = 1000;
+
+/// `img` as `path`'s format writes it.
+fn encode(img: &DynamicImage, path: &Path) -> Result<Vec<u8>, String> {
     let format = save_format(path).ok_or("Pictures can be saved as PNG, JPEG, WebP, BMP, TIFF or GIF.")?;
     let mut data = Vec::new();
     let mut cursor = std::io::Cursor::new(&mut data);
@@ -445,17 +677,16 @@ pub fn write(img: &DynamicImage, path: &Path) -> Result<(), String> {
         _ => img.write_to(&mut cursor, format),
     };
     r.map_err(|e| e.to_string())?;
-    let tmp = path.with_file_name(format!(".{}.saving", path.file_name().unwrap_or_default().to_string_lossy()));
-    std::fs::write(&tmp, &data).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        e.to_string()
-    })
+    Ok(data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// How long a test waits for the picture worker before it calls it
+    /// stuck: only a broken test waits this long.
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
 
     fn picture(w: u32, h: u32) -> DynamicImage {
         DynamicImage::ImageRgba8(image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([x as u8, y as u8, 0, 255])))
@@ -566,6 +797,302 @@ mod tests {
         assert_eq!(image::load_from_memory(&png).unwrap().to_rgba8(), picture(8, 6).to_rgba8());
     }
 
+    /// Another program's file put at the name at the moment the save
+    /// puts its own there stays, and the save fails as changed, with no
+    /// draft left beside it. Before, the save looked at the name and then
+    /// renamed its draft over whatever was there by then.
+    #[test]
+    fn a_file_put_at_the_name_as_a_save_publishes_is_kept() {
+        struct Late<'a> {
+            to: &'a Path,
+            put: std::cell::Cell<bool>,
+        }
+        impl Calls for Late<'_> {
+            fn rename(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr, how: entry::How) -> io::Result<()> {
+                entry::System.rename(dir, from, to, how)
+            }
+            fn link(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.link(dir, from, to)
+            }
+            fn unlink(&self, dir: std::os::fd::BorrowedFd, name: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.unlink(dir, name)
+            }
+            fn before(&self, step: entry::Step) {
+                if step == entry::Step::Put && !self.put.replace(true) {
+                    let theirs = self.to.with_file_name("theirs");
+                    std::fs::write(&theirs, b"another program's").unwrap();
+                    std::fs::rename(&theirs, self.to).unwrap();
+                }
+            }
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let to = scratch.path().join("Harbour.png");
+        std::fs::write(&to, b"as read").unwrap();
+        let read = Identity::at(&to).unwrap().unwrap();
+        let late = Late { to: &to, put: Default::default() };
+        let saved = publish_with(b"edited", &to, &Put::OverOnly(read), None, &late);
+        assert!(matches!(saved, Err(SaveWhy::Changed)), "{saved:?}");
+        assert_eq!(std::fs::read(&to).unwrap(), b"another program's", "the other program's file was replaced");
+        let names: Vec<_> = std::fs::read_dir(scratch.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["Harbour.png"], "a draft was left behind");
+    }
+
+    /// The same, with the undo refused and the name a link into another
+    /// folder: the other program's file is left under a hidden name there,
+    /// and the save says which name and which folder. Before, it said only
+    /// that the file changed.
+    #[test]
+    fn an_unfinished_save_says_where_it_left_the_file() {
+        struct Stuck<'a> {
+            to: &'a Path,
+            put: std::cell::Cell<bool>,
+            exchanges: std::cell::Cell<usize>,
+        }
+        impl Calls for Stuck<'_> {
+            fn rename(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr, how: entry::How) -> io::Result<()> {
+                // (The put goes through; the undo is refused.)
+                if how == entry::How::Exchange && self.exchanges.replace(self.exchanges.get() + 1) > 0 {
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+                entry::System.rename(dir, from, to, how)
+            }
+            fn link(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.link(dir, from, to)
+            }
+            fn unlink(&self, dir: std::os::fd::BorrowedFd, name: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.unlink(dir, name)
+            }
+            fn before(&self, step: entry::Step) {
+                if step == entry::Step::Put && !self.put.replace(true) {
+                    let theirs = self.to.with_file_name("theirs");
+                    std::fs::write(&theirs, b"another program's").unwrap();
+                    std::fs::rename(&theirs, self.to).unwrap();
+                }
+            }
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let (work, shared) = (scratch.path().join("Work"), scratch.path().join("Shared"));
+        std::fs::create_dir(&work).unwrap();
+        std::fs::create_dir(&shared).unwrap();
+        let real = shared.join("Harbour.png");
+        std::fs::write(&real, b"as read").unwrap();
+        let to = work.join("Harbour.png");
+        std::os::unix::fs::symlink(&real, &to).unwrap();
+        let read = Identity::at(&real).unwrap().unwrap();
+        let stuck = Stuck { to: &real, put: Default::default(), exchanges: Default::default() };
+        let saved = publish_with(b"edited", &to, &Put::OverOnly(read), None, &stuck);
+        let Err(SaveWhy::Unfinished { displaced, back: false, elsewhere }) = saved else { panic!("the undo left part-way wasn't said: {saved:?}") };
+        assert_eq!(elsewhere, Some(shared.canonicalize().unwrap()), "the folder the file was left in wasn't said");
+        assert_eq!(std::fs::read(shared.join(&displaced)).unwrap(), b"another program's", "the hidden name said isn't the other program's file");
+        assert_eq!(std::fs::read(&real).unwrap(), b"edited");
+    }
+
+    /// A save over whatever is at the name (Save, and Save As once its
+    /// panel asked) replaces a link there with the file and leaves the file
+    /// it led to as it was, as Viewer's saves did before they were made
+    /// safe. A save over the file read follows the link to that file.
+    /// Before, every save followed the link and wrote over its file.
+    #[test]
+    fn an_unchecked_save_replaces_a_link_and_never_its_target() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let photo = dir.join("photo.jpg");
+        std::fs::write(&photo, b"the photo").unwrap();
+        let alias = dir.join("alias.png");
+        std::os::unix::fs::symlink(&photo, &alias).unwrap();
+        publish_bytes(b"edited", &alias, &Put::Over, None).unwrap();
+        assert_eq!(std::fs::read(&photo).unwrap(), b"the photo", "the file the link led to was written over");
+        assert!(std::fs::symlink_metadata(&alias).unwrap().is_file(), "the link is still at the name");
+        assert_eq!(std::fs::read(&alias).unwrap(), b"edited");
+        let read = Identity::at(&photo).unwrap().unwrap();
+        let checked = dir.join("checked.png");
+        std::os::unix::fs::symlink(&photo, &checked).unwrap();
+        let (at, _) = publish_bytes(b"edited again", &checked, &Put::OverOnly(read), None).unwrap();
+        assert_eq!(std::fs::read(&photo).unwrap(), b"edited again", "a checked save didn't reach the file it read");
+        assert!(std::fs::symlink_metadata(&checked).unwrap().file_type().is_symlink(), "a checked save replaced the link");
+        // (Its window keeps the link's path: its name, folder and type.)
+        assert_eq!(at, checked, "a checked save through a link said it saved the file the link leads to");
+    }
+
+    /// A save over a link to a file kept from others (`0600`) keeps it so:
+    /// the file that replaces the link has that mode, its draft is never
+    /// more open meanwhile, and a mode that can't be given fails the save
+    /// with nothing changed. Before, the copy was `0644` (the mode was read
+    /// off the link), and a mode refused was only logged.
+    #[test]
+    fn a_save_keeps_a_restricted_files_permissions_through_a_link() {
+        use std::os::unix::fs::PermissionsExt as _;
+        struct Modes {
+            refuse: bool,
+            /// The draft's mode as it was about to be given one.
+            was: std::cell::Cell<Option<u32>>,
+        }
+        impl Calls for Modes {
+            fn rename(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr, how: entry::How) -> io::Result<()> {
+                entry::System.rename(dir, from, to, how)
+            }
+            fn link(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.link(dir, from, to)
+            }
+            fn unlink(&self, dir: std::os::fd::BorrowedFd, name: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.unlink(dir, name)
+            }
+            fn chmod(&self, file: &std::fs::File, mode: u32) -> io::Result<()> {
+                self.was.set(Some(file.metadata()?.permissions().mode() & 0o7777));
+                if self.refuse {
+                    return Err(io::Error::from_raw_os_error(libc::EPERM));
+                }
+                entry::System.chmod(file, mode)
+            }
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let object = dir.join("object");
+        std::fs::write(&object, b"%PDF as read").unwrap();
+        std::fs::set_permissions(&object, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let mode = |p: &Path| std::fs::symlink_metadata(p).unwrap().permissions().mode() & 0o7777;
+        let notes = dir.join("Notes.pdf");
+        std::os::unix::fs::symlink(&object, &notes).unwrap();
+        let given = Modes { refuse: false, was: Default::default() };
+        publish_with(b"%PDF edited", &notes, &Put::Over, None, &given).unwrap();
+        assert!(std::fs::symlink_metadata(&notes).unwrap().is_file(), "the link is still at the name");
+        assert_eq!(mode(&notes), 0o600, "the file that replaced the link is open to others");
+        assert_eq!(given.was.get().map(|m| m & 0o077), Some(0), "the draft was open to others before it was given the file's mode");
+        assert_eq!((std::fs::read(&object).unwrap(), mode(&object)), (b"%PDF as read".to_vec(), 0o600), "the file the link led to changed");
+        // (Its mode refused: the save fails, and the link and its file stay.)
+        let report = dir.join("Report.pdf");
+        std::os::unix::fs::symlink(&object, &report).unwrap();
+        let refused = Modes { refuse: true, was: Default::default() };
+        let saved = publish_with(b"%PDF edited", &report, &Put::Over, None, &refused);
+        assert!(matches!(saved, Err(SaveWhy::Io(..))), "a save whose mode was refused went through: {saved:?}");
+        assert!(std::fs::symlink_metadata(&report).unwrap().file_type().is_symlink(), "a save whose mode was refused replaced the link");
+        assert_eq!(std::fs::read(&object).unwrap(), b"%PDF as read");
+        let mut names: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["Notes.pdf", "Report.pdf", "object"], "a draft was left behind");
+    }
+
+    /// A picture kept from others (`0600`) stays so when the picture
+    /// worker saves it rotated, by Save (put over its name) or by Save All
+    /// in place through a link to it (put over the file read), and the
+    /// link stays a link. Before, the worker never kept a file's
+    /// permissions, and the rotated picture was open to others (`0644`).
+    #[test]
+    fn a_rotated_picture_keeps_its_files_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("turns.png");
+        picture(30, 10).save(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let alias = scratch.path().join("alias.png");
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        for (how, at, put) in [("Save", &path, Put::Over), ("Save All, through a link", &alias, Put::OverRead)] {
+            let (tx, rx) = mpsc::channel();
+            let mut editor = Editor::new(at.clone(), image::image_dimensions(at).unwrap(), move |event| {
+                let _ = tx.send(event);
+            });
+            editor.push(Op::RotateRight);
+            editor.save_put(at.clone(), at.clone(), editor.ops().to_vec(), put, None).unwrap();
+            loop {
+                let event = rx.recv_timeout(HANG_GUARD).expect("the picture worker never answered");
+                editor.handle(&event);
+                match event {
+                    EditEvent::Saved { .. } => break,
+                    EditEvent::SaveFailed { reason, .. } => panic!("{how}: {reason}"),
+                    EditEvent::Failed(why) => panic!("{how}: {why}"),
+                    EditEvent::Shown { .. } => {}
+                }
+            }
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o7777, 0o600, "{how}: the rotated picture is open to others");
+        }
+        assert!(std::fs::symlink_metadata(&alias).unwrap().file_type().is_symlink(), "Save All replaced the link");
+        assert_eq!(image::image_dimensions(&path).unwrap(), (30, 10), "a rotation wasn't saved");
+    }
+
+    /// A save over a link to a file in a folder this account can't look in
+    /// fails, and the link stays: the file's permissions can't be read, so
+    /// the file that would replace the link can't be given them. Before,
+    /// they were taken as none, and a file open to others (`0644`) replaced
+    /// the link.
+    #[test]
+    fn a_save_through_a_link_it_cant_look_through_fails() {
+        use std::os::unix::fs::PermissionsExt as _;
+        /// A folder shut to everyone, opened again when the test ends so
+        /// its scratch can go.
+        struct Shut<'a>(&'a Path);
+        impl Drop for Shut<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let (open, shut) = (scratch.path().join("A"), scratch.path().join("C"));
+        std::fs::create_dir(&open).unwrap();
+        std::fs::create_dir(&shut).unwrap();
+        std::fs::write(shut.join("Notes.pdf"), b"%PDF private").unwrap();
+        std::fs::set_permissions(shut.join("Notes.pdf"), std::fs::Permissions::from_mode(0o600)).unwrap();
+        let notes = open.join("Notes.pdf");
+        std::os::unix::fs::symlink(shut.join("Notes.pdf"), &notes).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _shut = Shut(&shut);
+        if std::fs::metadata(&notes).is_ok() {
+            eprintln!("not run: this account looks in folders shut to it (root)");
+            return;
+        }
+        let saved = publish_bytes(b"%PDF edited", &notes, &Put::Over, None);
+        assert!(matches!(&saved, Err(SaveWhy::Io(_, e)) if e.kind() == io::ErrorKind::PermissionDenied), "a save that couldn't read the file's mode went through: {saved:?}");
+        assert!(std::fs::symlink_metadata(&notes).unwrap().file_type().is_symlink(), "the link was replaced");
+        let names: Vec<_> = std::fs::read_dir(&open).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["Notes.pdf"], "a draft was left behind");
+    }
+
+    /// A picture or a PDF saved into a folder moved away meanwhile, with
+    /// another made under its path, goes into neither, put over or new:
+    /// the save fails as the folder not found, and its draft goes. Before,
+    /// it went into the folder moved away and was reported in the new one.
+    #[test]
+    fn a_save_into_a_folder_moved_away_publishes_nothing() {
+        struct Moves<'a> {
+            out: &'a Path,
+            moved: &'a Path,
+        }
+        impl Calls for Moves<'_> {
+            fn rename(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr, how: entry::How) -> io::Result<()> {
+                entry::System.rename(dir, from, to, how)
+            }
+            fn link(&self, dir: std::os::fd::BorrowedFd, from: &std::ffi::OsStr, to: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.link(dir, from, to)
+            }
+            fn unlink(&self, dir: std::os::fd::BorrowedFd, name: &std::ffi::OsStr) -> io::Result<()> {
+                entry::System.unlink(dir, name)
+            }
+            fn before(&self, step: entry::Step) {
+                if step == entry::Step::Put && !self.moved.exists() {
+                    std::fs::rename(self.out, self.moved).unwrap();
+                    std::fs::create_dir(self.out).unwrap();
+                }
+            }
+        }
+        let names = |dir: &Path| -> Vec<std::ffi::OsString> { std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name()).collect() };
+        for put in ["over", "over only", "new"] {
+            let scratch = tempfile::tempdir().unwrap();
+            let (out, moved) = (scratch.path().join("out"), scratch.path().join("moved"));
+            std::fs::create_dir(&out).unwrap();
+            let file = out.join("Notes.pdf");
+            std::fs::write(&file, b"%PDF as read").unwrap();
+            let (to, how) = match put {
+                "over" => (file.clone(), Put::Over),
+                "over only" => (file.clone(), Put::OverOnly(Identity::at(&file).unwrap().unwrap())),
+                _ => (out.join("Notes copy.pdf"), Put::New { base: file.clone(), promised: Arc::from([out.join("Notes copy.pdf")]) }),
+            };
+            let saved = publish_with(b"%PDF edited", &to, &how, None, &Moves { out: &out, moved: &moved });
+            assert!(matches!(&saved, Err(SaveWhy::Io(_, e)) if e.kind() == io::ErrorKind::NotFound), "{put}: {saved:?}");
+            assert_eq!(names(&moved), ["Notes.pdf"], "{put}: the save left a file in the folder moved away");
+            assert_eq!(std::fs::read(moved.join("Notes.pdf")).unwrap(), b"%PDF as read", "{put}");
+            assert!(names(&out).is_empty(), "{put}: the save went into the folder made under the old path");
+        }
+    }
+
     #[test]
     fn saves_each_format() {
         let scratch = tempfile::tempdir().unwrap();
@@ -595,7 +1122,7 @@ mod tests {
         editor.push(Op::RotateRight);
 
         let receive_save = |editor: &mut Editor| {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let deadline = std::time::Instant::now() + HANG_GUARD;
             loop {
                 let event = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())).expect("picture save completion");
                 editor.handle(&event);
@@ -627,7 +1154,7 @@ mod tests {
         assert_eq!(e.ops().len(), 1, "a crop of everything does nothing");
         assert_eq!(e.size(), (10, 30));
         let shown = loop {
-            let ev = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            let ev = rx.recv_timeout(HANG_GUARD).unwrap();
             e.handle(&ev);
             if let EditEvent::Shown { full, .. } = ev {
                 break full;
@@ -640,7 +1167,7 @@ mod tests {
         e.redo();
         e.save(path.clone()).unwrap();
         loop {
-            let ev = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            let ev = rx.recv_timeout(HANG_GUARD).unwrap();
             e.handle(&ev);
             if matches!(ev, EditEvent::Saved { .. }) {
                 break;
@@ -653,7 +1180,7 @@ mod tests {
         e.save(path.clone()).unwrap();
         let mut got = (false, false);
         while got != (true, true) {
-            let ev = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            let ev = rx.recv_timeout(HANG_GUARD).unwrap();
             e.handle(&ev);
             match ev {
                 EditEvent::Shown { full, .. } => got.0 = full == [30.0, 10.0],

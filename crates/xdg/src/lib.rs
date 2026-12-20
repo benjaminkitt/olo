@@ -961,11 +961,17 @@ pub fn display_path(p: &Path) -> String {
 /// A user folder from `user-dirs.dirs` (`"PICTURES"`, `"DESKTOP"`, ...), if
 /// it is set and exists; otherwise None (callers fall back to home).
 pub fn user_dir(name: &str) -> Option<PathBuf> {
-    const USER_DIRS_LIMIT: u64 = 128 * 1024;
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
+    user_dir_in(name, &home, &config)
+}
+
+/// [`user_dir`] for the home folder `home` whose settings are in
+/// `config`.
+pub fn user_dir_in(name: &str, home: &Path, config: &Path) -> Option<PathBuf> {
+    const USER_DIRS_LIMIT: u64 = 128 * 1024;
     let text = reference::read_text(&config.join("user-dirs.dirs"), USER_DIRS_LIMIT)?;
-    parse_user_dir(&text, name, &home).filter(|d| d.is_dir())
+    parse_user_dir(&text, name, home).filter(|d| d.is_dir())
 }
 
 fn parse_user_dir(text: &str, name: &str, home: &Path) -> Option<PathBuf> {

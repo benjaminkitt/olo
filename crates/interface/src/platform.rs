@@ -384,6 +384,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn placed_externals(&self) -> Vec<(u64, Bounds<Pixels>)> {
         Vec::new()
     }
+    /// How many times it was asked to come forward (`activate`): the
+    /// headless window's, for tests, where no compositor does it.
+    fn activations(&self) -> u64 {
+        0
+    }
     /// Olo: the picture `key` shows from now on
     /// ([`crate::Window::set_external_buffer`]); the one it replaces is
     /// released once the compositor is done with it. None: `key` is let

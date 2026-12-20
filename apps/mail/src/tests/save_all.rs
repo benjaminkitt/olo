@@ -1,0 +1,445 @@
+//! Quit with several composers changed: one question, each saved as a
+//! draft, and a draft that can't be kept said by the composer's name. A
+//! composer sending or saving when asked is waited for, and one act runs
+//! at a time. Each case runs Mail in a program of its own with a store of
+//! its own.
+
+use super::*;
+use olo_kit::widgets::SaveAllQuestion;
+use std::{process::Command, sync::mpsc, time::Instant};
+
+const HANG_GUARD: Duration = Duration::from_secs(75);
+
+fn ask<T: Send + 'static>(window: &WindowHandle<Mail>, f: impl FnOnce(&mut Mail, &mut Cx<Mail>) -> T + Send + 'static) -> T {
+    let (tx, rx) = mpsc::channel();
+    window.update(move |v, cx| {
+        let result = f(v, cx);
+        cx.after_flush(move |_| {
+            let _ = tx.send(result);
+        });
+    });
+    rx.recv_timeout(HANG_GUARD).expect("Mail's window stopped answering")
+}
+
+/// Every name and value a window shows, as agents read it.
+fn shown<V: olo_kit::View>(window: &WindowHandle<V>) -> Vec<String> {
+    olo_kit::lint::settle(window);
+    olo_kit::lint::nodes(window).into_iter().flat_map(|n| [n.name.map(|s| s.to_string()), n.value.map(|s| s.to_string())]).flatten().collect()
+}
+
+fn shows<V: olo_kit::View>(window: &WindowHandle<V>, text: &str) -> bool {
+    shown(window).iter().any(|line| line.contains(text))
+}
+
+/// Presses the question's button named `name` as a person would.
+fn press(question: &WindowHandle<SaveAllQuestion>, name: &str) {
+    olo_kit::lint::settle(question);
+    let nodes = olo_kit::lint::nodes(question);
+    let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no button named {name} in {:?}", shown(question)));
+    let at = olo_kit::point(olo_kit::px(button.x + button.width / 2.0), olo_kit::px(button.y + button.height / 2.0));
+    for down in [None, Some(true), Some(false)] {
+        let (tx, rx) = mpsc::channel();
+        question.with(move |cx| {
+            let _ = tx.send(match down {
+                None => cx.headless_move(at, None, Default::default()),
+                Some(down) => cx.headless_button(at, olo_kit::MouseButton::Left, down),
+            });
+        });
+        rx.recv_timeout(HANG_GUARD).expect("the question answers").recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the display to take the input");
+    }
+    olo_kit::lint::nodes(question);
+}
+
+/// Types `keystroke` in the question as a person would, and waits till
+/// its window has taken it.
+fn type_in(question: &WindowHandle<SaveAllQuestion>, keystroke: &'static str) {
+    let (tx, rx) = mpsc::channel();
+    question.with(move |cx| {
+        let _ = tx.send(cx.headless_key(keystroke));
+    });
+    rx.recv_timeout(HANG_GUARD).expect("the question answers").recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the display to take the key");
+    olo_kit::lint::settle(question);
+}
+
+/// How many times `window` was asked to come forward.
+fn activations<V: olo_kit::View>(window: &WindowHandle<V>) -> u64 {
+    let (tx, rx) = mpsc::channel();
+    window.with(move |cx| {
+        let _ = tx.send(cx.headless_activations());
+    });
+    rx.recv_timeout(HANG_GUARD).expect("the window answers").recv_timeout(HANG_GUARD).expect("the display answers")
+}
+
+/// Mail's composers, in the order they opened.
+fn composers(window: &WindowHandle<Mail>) -> Vec<WindowHandle<composer::Composer>> {
+    ask(window, |v, _| v.composers.iter().filter(|(_, c)| c.is_open()).map(|(_, c)| c.clone()).collect())
+}
+
+/// Whether `composer` is still open: one closed since drops what it was
+/// asked to do, at once.
+fn still_open(composer: &WindowHandle<composer::Composer>) -> bool {
+    let (tx, rx) = mpsc::channel();
+    composer.update(move |_, _| {
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(HANG_GUARD).is_ok()
+}
+
+/// Holds the next send or draft save as it starts on its worker: the
+/// first receiver hears it has started, and it goes on when the second's
+/// sender says so.
+fn hold_work() -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (entered_tx, entered) = mpsc::channel();
+    let (release_tx, release) = mpsc::channel::<()>();
+    composer::set_work_hook(move || {
+        let _ = entered_tx.send(());
+        let _ = release.recv_timeout(HANG_GUARD);
+    });
+    (entered, release_tx)
+}
+
+/// Runs `test` again for each of `cases` in a Mail of its own, with a
+/// store of its own, in English. In that program: the case it runs.
+fn own_mail(test: &str, cases: &[&str]) -> Option<String> {
+    const CASE: &str = "OLO_MAIL_SAVE_ALL_CASE";
+    if let Ok(case) = std::env::var(CASE) {
+        return Some(case);
+    }
+    let dir = crate::test_dir::new("mail-save-all-");
+    let mut failed = Vec::new();
+    for name in cases {
+        let store = dir.path().join(format!("{name}-store"));
+        std::fs::create_dir_all(store.join("drafts")).unwrap();
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", &format!("tests::save_all::{test}"), "--nocapture"])
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("TMPDIR", dir.path())
+            .env("XDG_RUNTIME_DIR", dir.path())
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .env("OLO_MAIL_STORE", &store)
+            .env("OLO_LANGUAGE", "en")
+            .env(CASE, name);
+        let out = crate::tests::resident::run_bounded(&mut cmd);
+        if !out.status.success() || !String::from_utf8_lossy(&out.stdout).contains("1 passed") {
+            failed.push(format!("{name}: {}", String::from_utf8_lossy(&out.stderr)));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    None
+}
+
+/// Two composers with changes, by their subjects, from a stand-in
+/// account that isn't set up here: each draft is kept on this computer
+/// alone, and nothing is sent to a server.
+fn two_composers(window: &WindowHandle<Mail>) {
+    ask(window, |v, cx| {
+        v.accounts = olo_mail::demo::accounts();
+        for subject in ["Harbour plans", "Lighthouse visit"] {
+            let mut opening = composer::Opening::new(&v.accounts, 0, "crew@example.org");
+            opening.subject = subject.into();
+            opening.text = "Meet at the pier at nine.".into();
+            opening.unsaved = Some(String::new());
+            v.open_composer(opening, cx);
+        }
+    });
+}
+
+/// Quit with two composers changed asks once, each row going to
+/// Drafts. Save All keeps both drafts (on this computer alone, with no
+/// account to upload to) and Mail goes on to quit. Before, each composer
+/// asked its own question at once. With the drafts folder read-only,
+/// each row fails in the composer's own words, with no path of Mail's
+/// store, and Mail stays. ⌘Q pressed again in the question is Mail's
+/// Quit, which brings the question forward and leaves it up: before,
+/// Mail quit at once and lost both messages, and then a second Quit
+/// brought nothing forward.
+#[test]
+fn quit_saves_every_composer_as_a_draft_after_one_question() {
+    const CASE: &str = "OLO_MAIL_SAVE_ALL_TEST";
+    let Ok(case) = std::env::var(CASE) else {
+        let dir = crate::test_dir::new("mail-save-all-");
+        let mut failed = Vec::new();
+        for name in ["saved", "failed"] {
+            let store = dir.path().join(format!("{name}-store"));
+            std::fs::create_dir_all(store.join("drafts")).unwrap();
+            if name == "failed" {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(store.join("drafts"), std::fs::Permissions::from_mode(0o500)).unwrap();
+                // (An account that writes into a read-only folder anyway,
+                // root, can't see a draft refused this way.)
+                if std::fs::write(store.join("drafts/probe"), "").is_ok() {
+                    eprintln!("the failed case is left out: this account writes into a read-only folder");
+                    continue;
+                }
+            }
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", "tests::save_all::quit_saves_every_composer_as_a_draft_after_one_question", "--nocapture"])
+                .env_clear()
+                .env("HOME", dir.path())
+                .env("TMPDIR", dir.path())
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+                .env("OLO_MAIL_STORE", &store)
+                .env("OLO_LANGUAGE", "en")
+                .env(CASE, name);
+            let out = crate::tests::resident::run_bounded(&mut cmd);
+            if !out.status.success() || !String::from_utf8_lossy(&out.stdout).contains("1 passed") {
+                failed.push(format!("{name}: {}", String::from_utf8_lossy(&out.stderr)));
+            }
+        }
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+        return;
+    };
+    let _lint = olo_kit::lint::Lint::new();
+    let questions = crate::save_all::tests_seam::hear();
+    let (app_tx, app_rx) = mpsc::channel();
+    crate::set_test_app_looper(app_tx);
+    crate::serve_quit_shortcut();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let w = &window;
+    two_composers(w);
+    assert!(ask(w, |v, cx| v.command("quit", cx)), "Mail took no Quit");
+    let question = questions.recv_timeout(HANG_GUARD).expect("Mail asked no question");
+    assert!(shows(&question, "Save 2 messages as drafts before quitting?"), "{:?}", shown(&question));
+    assert!(shows(&question, "Harbour plans") && shows(&question, "Lighthouse visit") && shows(&question, "Drafts"), "{:?}", shown(&question));
+    let raised = activations(&question);
+    type_in(&question, "ctrl-q");
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(Some(window.clone())));
+    loop {
+        let posted = app_rx.recv_timeout(HANG_GUARD).expect("⌘Q in the question reached nothing of Mail's");
+        let shortcut = posted.is::<crate::QuitShortcut>();
+        crate::handle_app_message(posted, &slot);
+        if shortcut {
+            break;
+        }
+    }
+    let (quitting, leaving) = ask(w, |v, _| (v.quitting.is_some(), v.leaving));
+    assert!(quitting && !leaving && shows(&question, "Save All"), "⌘Q in the question didn’t leave it up");
+    assert!(activations(&question) > raised, "the second Quit didn’t bring the question forward");
+    press(&question, "Save All");
+    let store = olo_mail::store::root();
+    let deadline = Instant::now() + HANG_GUARD;
+    match case.as_str() {
+        "saved" => {
+            while !ask(w, |v, _| v.leaving) && !crate::quit_requested_for_tests() {
+                assert!(Instant::now() < deadline, "Mail didn’t go on to quit after the drafts were saved");
+            }
+            let mut subjects: Vec<String> = olo_mail::store::Store::at(&store).drafts().into_iter().map(|d| d.subject).collect();
+            subjects.sort();
+            assert_eq!(subjects, ["Harbour plans", "Lighthouse visit"], "the drafts weren’t kept");
+        }
+        "failed" => {
+            let said = "You don’t have permission to change “Harbour plans”.";
+            while !shows(&question, said) {
+                assert!(Instant::now() < deadline, "the report didn’t say why: {:?}", shown(&question));
+            }
+            let words = shown(&question).join("\n");
+            assert!(!words.contains(&store.display().to_string()), "the report shows Mail's own folder: {words}");
+            press(&question, "OK");
+            let (quitting, leaving, composers) = ask(w, |v, _| (v.quitting.is_some(), v.leaving, v.composers.iter().filter(|(_, c)| c.is_open()).count()));
+            assert!(!quitting && !leaving, "Mail still quits after its drafts couldn’t be kept");
+            assert_eq!(composers, 2, "a composer whose draft wasn’t kept closed");
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// A composer sending its message or saving its draft when Quit asks is
+/// never listed, and the act waits for it. A send that fails then ends
+/// the act as Cancel would: the question closes, the other two composers
+/// stay with their changes, that composer comes forward to say why, and
+/// Mail stays. Before, the question stayed up as if nothing had happened.
+/// It says nothing of closing once sent while the question is up. A save
+/// that goes through is waited for before Don’t Save closes the rest;
+/// what was typed into it meanwhile is saved too, and Mail quits. Before,
+/// Don’t Save closed the other two at once. A sole composer saving when
+/// Quit asks, typed into before its save is done, is saved again and
+/// closes, and Mail quits. Before, Quit found it changed since it was
+/// counted, and ended with Mail open.
+#[test]
+fn a_send_or_save_under_way_is_waited_for() {
+    let Some(case) = own_mail("a_send_or_save_under_way_is_waited_for", &["send-fails", "saved-meanwhile", "sole-saving-edited"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let questions = crate::save_all::tests_seam::hear();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let w = &window;
+    ask(w, |v, cx| {
+        v.accounts = olo_mail::demo::accounts();
+        let mut opening = composer::Opening::new(&v.accounts, 0, "crew@example.org");
+        opening.subject = "Ferry times".into();
+        opening.text = "The first ferry leaves at seven.".into();
+        opening.unsaved = Some(String::new());
+        v.open_composer(opening, cx);
+    });
+    let sole = case == "sole-saving-edited";
+    if !sole {
+        two_composers(w);
+    }
+    let all = composers(w);
+    assert_eq!(all.len(), if sole { 1 } else { 3 });
+    let (entered, release) = hold_work();
+    let command = if case == "send-fails" { "send" } else { "save-draft" };
+    all[0].update(move |c, cx| assert!(olo_kit::View::command(c, command, cx), "the composer took no {command}"));
+    entered.recv_timeout(HANG_GUARD).expect("the composer's work never started");
+    assert!(ask(w, |v, cx| v.command("quit", cx)), "Mail took no Quit");
+    let store = olo_mail::store::Store::at(olo_mail::store::root());
+    let deadline = Instant::now() + HANG_GUARD;
+    if sole {
+        // (Counted already: Mail told it to count as it took the Quit.)
+        all[0].update(|c, cx| c.type_in_message(" Bring a coat.", cx));
+        release.send(()).unwrap();
+        while !ask(w, |v, _| v.leaving) && !crate::quit_requested_for_tests() {
+            assert!(Instant::now() < deadline, "Mail didn’t quit once the composer was saved");
+        }
+        let drafts = store.drafts();
+        assert_eq!(drafts.iter().map(|d| d.text.as_str()).collect::<Vec<_>>(), ["The first ferry leaves at seven. Bring a coat."], "what was typed during the save wasn’t saved");
+        return;
+    }
+    let question = questions.recv_timeout(HANG_GUARD).expect("Mail asked no question");
+    assert!(shows(&question, "Save 2 messages as drafts before quitting?"), "the busy composer was listed: {:?}", shown(&question));
+    match case.as_str() {
+        "send-fails" => {
+            assert!(!shows(&all[0], "It closes once it’s sent."), "the composer said it closes once sent while the question was up");
+            let raised = activations(&all[0]);
+            release.send(()).unwrap();
+            while question.is_open() {
+                assert!(Instant::now() < deadline, "the question stayed up after the send failed");
+            }
+            let (quitting, leaving) = ask(w, |v, _| (v.quitting.is_some(), v.leaving));
+            assert!(!quitting && !leaving && !crate::resident::quit_pending(), "Mail still quits after the send failed");
+            assert!(all.iter().all(still_open), "a composer closed");
+            assert!(store.drafts().is_empty(), "a draft was saved after the act ended");
+            assert!(activations(&all[0]) > raised, "the composer whose send failed didn’t come forward");
+        }
+        "saved-meanwhile" => {
+            all[0].update(|c, cx| c.type_in_message(" Bring a coat.", cx));
+            press(&question, "Don’t Save");
+            // (Mail has taken the answer: what it asked of the composers
+            // reached them first.)
+            ask(w, |_, _| ());
+            assert!(all.iter().all(still_open), "Don’t Save closed a composer before the save under way was done");
+            release.send(()).unwrap();
+            while !ask(w, |v, _| v.leaving) && !crate::quit_requested_for_tests() {
+                assert!(Instant::now() < deadline, "Mail didn’t quit once the save was done");
+            }
+            let drafts = store.drafts();
+            assert_eq!(drafts.iter().map(|d| d.subject.as_str()).collect::<Vec<_>>(), ["Ferry times"], "Don’t Save kept a draft");
+            assert_eq!(drafts[0].text, "The first ferry leaves at seven. Bring a coat.", "what was typed during the save wasn’t saved");
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// Quit while Close All's question is up brings that question forward
+/// and does nothing more: Mail isn't left quitting once Close All is
+/// done. Before, Mail stayed marked as quitting with its window open,
+/// and refused to compose.
+#[test]
+fn quit_during_close_all_brings_its_question_forward() {
+    let Some(_) = own_mail("quit_during_close_all_brings_its_question_forward", &["close-all"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let questions = crate::save_all::tests_seam::hear();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let w = &window;
+    two_composers(w);
+    let ids: Vec<olo_kit::WindowId> = composers(w).iter().map(|c| c.id()).collect();
+    w.messenger().send(Msg::CloseAll(ids));
+    let question = questions.recv_timeout(HANG_GUARD).expect("Mail asked no question");
+    assert!(shows(&question, "Save 2 messages as drafts before closing?"), "{:?}", shown(&question));
+    let raised = activations(&question);
+    assert!(ask(w, |v, cx| v.command("quit", cx)), "Mail took no Quit");
+    let (quitting, pending) = ask(w, |v, _| (v.quitting.is_some(), crate::resident::quit_pending()));
+    assert!(!quitting && !pending, "Quit started beside Close All's question");
+    assert!(activations(&question) > raised, "Quit didn’t bring Close All's question forward");
+    press(&question, "Don’t Save");
+    let deadline = Instant::now() + HANG_GUARD;
+    while !composers(w).is_empty() {
+        assert!(Instant::now() < deadline, "Close All didn’t close the composers");
+    }
+    let (quitting, leaving) = ask(w, |v, _| (v.quitting.is_some(), v.leaving));
+    assert!(!quitting && !leaving && w.is_open(), "Mail was left quitting after Close All");
+}
+
+/// Close All with only a composer that is sending waits for the send,
+/// and the composer says it closes once it's sent. When it has gone,
+/// Close All has ended: a Quit after it quits Mail. Before, the composer
+/// said nothing while Close All waited, and Close All never ended once
+/// it had closed, so the Quit after it waited for ever.
+#[test]
+fn close_all_waits_for_a_sending_composer_then_ends() {
+    let Some(_) = own_mail("close_all_waits_for_a_sending_composer_then_ends", &["sent"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let w = &window;
+    ask(w, |v, cx| {
+        v.accounts = olo_mail::demo::accounts();
+        let mut opening = composer::Opening::new(&v.accounts, 0, "crew@example.org");
+        opening.subject = "Ferry times".into();
+        opening.text = "The first ferry leaves at seven.".into();
+        opening.unsaved = Some(String::new());
+        v.open_composer(opening, cx);
+    });
+    let all = composers(w);
+    let (entered, release) = hold_work();
+    all[0].update(|c, cx| assert!(olo_kit::View::command(c, "send", cx), "the composer took no send"));
+    entered.recv_timeout(HANG_GUARD).expect("the send never started");
+    w.messenger().send(Msg::CloseAll(vec![all[0].id()]));
+    let deadline = Instant::now() + HANG_GUARD;
+    while !shows(&all[0], "It closes once it’s sent.") {
+        assert!(Instant::now() < deadline, "the composer didn’t say it closes once sent: {:?}", shown(&all[0]));
+    }
+    // (As the server takes the message.)
+    all[0].messenger().send(composer::Said::Sent(Ok(None)));
+    release.send(()).unwrap();
+    // (The stand-in's own send has ended too, as a real one would have.)
+    while !composers(w).is_empty() || composer::SENDING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        assert!(Instant::now() < deadline, "the composer didn’t close once sent");
+    }
+    assert!(ask(w, |v, cx| v.command("quit", cx)), "Mail took no Quit");
+    while !ask(w, |v, _| v.leaving) && !crate::quit_requested_for_tests() {
+        assert!(Instant::now() < deadline, "Mail didn’t quit: Close All never ended");
+    }
+}
+
+/// A reply going out as Mail quits or closes with two composers changed
+/// that fails gives up the act: the question about the composers goes,
+/// both stay open, Mail stays and says why, and the next Quit
+/// asks again. Before, the act and its question stayed up for a quit
+/// already cancelled, and a second Quit brought that question forward and
+/// cancelled itself.
+#[test]
+fn a_failed_reply_gives_up_the_act_and_its_question() {
+    let Some(case) = own_mail("a_failed_reply_gives_up_the_act_and_its_question", &["quit", "close"]) else { return };
+    let _lint = olo_kit::lint::Lint::new();
+    let questions = crate::save_all::tests_seam::hear();
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), Mail::new);
+    let w = &window;
+    two_composers(w);
+    let quitting = case == "quit";
+    assert!(
+        ask(w, move |v, cx| {
+            v.replying.insert(7);
+            v.command(if quitting { "quit" } else { "close" }, cx)
+        }),
+        "Mail took no {case}"
+    );
+    let question = questions.recv_timeout(HANG_GUARD).expect("Mail asked no question");
+    w.messenger().send(Msg::Proposed(7, Err("the server said no".into())));
+    let (act_on, left, said) = ask(w, |v, _| (v.save_all.act_on(), v.quitting.is_some() || v.closing || v.leaving, v.notice.as_ref().map(|(said, _)| said.clone())));
+    assert!(!act_on, "the act went on after the reply failed");
+    assert!(!left, "Mail still leaves after the reply failed");
+    let why = if quitting { "Mail didn’t quit: a reply wasn’t sent (its card says why)." } else { "Mail didn’t close: a reply wasn’t sent (its card says why)." };
+    assert_eq!(said.as_deref(), Some(why));
+    let deadline = Instant::now() + HANG_GUARD;
+    while question.is_open() {
+        assert!(Instant::now() < deadline, "the question stayed up after the reply failed");
+    }
+    let open = composers(w);
+    assert_eq!(open.len(), 2, "a composer closed");
+    assert!(open.iter().all(still_open));
+    assert!(ask(w, |v, cx| v.command("quit", cx)), "Mail took no Quit");
+    let again = questions.recv_timeout(HANG_GUARD).expect("the next Quit asked nothing");
+    assert!(shows(&again, "Save 2 messages as drafts before quitting?"), "{:?}", shown(&again));
+    press(&again, "Cancel");
+}

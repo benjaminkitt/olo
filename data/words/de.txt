@@ -8477,6 +8477,9 @@ Mail wurde nicht beendet: Eine Antwort wurde nicht gesendet (ihre Karte nennt de
 Mail didn’t quit: the service couldn’t be told ({}).
 Mail wurde nicht beendet: Der Dienst konnte nicht benachrichtigt werden ({}).
 
+Mail quits once the message being sent has gone.
+Mail wird beendet, sobald die Nachricht fertig gesendet ist.
+
 Main display only
 Nur Hauptbildschirm
 
@@ -35977,6 +35980,18 @@ Der Ordner „{}“ wurde nicht gefunden.
 New files can’t be saved in “{}” without the risk of replacing another file.
 Neue Dateien können in „{}“ nicht ohne das Risiko gesichert werden, eine andere Datei zu ersetzen.
 
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+„{}“ wurde geändert, während es gesichert wurde, und Viewer konnte die Datei nicht wieder unter diesem Namen ablegen. Was dort war, heißt jetzt „{}“ und liegt im selben Ordner.
+
+“{}” changed while it was being saved, and Viewer couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+„{}“ wurde geändert, während es gesichert wurde, und Viewer konnte die Datei nicht wieder unter diesem Namen ablegen. Was dort war, heißt jetzt „{}“ und liegt in „{}“.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+„{}“ wurde geändert, während es gesichert wurde, daher wurden Ihre Änderungen nicht gesichert. Was dort war, liegt wieder unter diesem Namen. Eine vom Sichern übrig gebliebene Datei, die Änderungen eines anderen Programms enthalten kann, heißt jetzt „{}“ und liegt im selben Ordner.
+
+“{}” changed while it was being saved, so your changes weren’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+„{}“ wurde geändert, während es gesichert wurde, daher wurden Ihre Änderungen nicht gesichert. Was dort war, liegt wieder unter diesem Namen. Eine vom Sichern übrig gebliebene Datei, die Änderungen eines anderen Programms enthalten kann, heißt jetzt „{}“ und liegt in „{}“.
+
 It couldn’t be written ({}).
 Konnte nicht geschrieben werden ({}).
 
@@ -36195,3 +36210,17 @@ other: {n} Bilder in diesem Dokument können nicht gelesen werden.
 
 StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
 StyledEdit kann nicht erkennen, ob „{}“ außerhalb dieses Fensters geändert wurde. Sichern Sie unter einem anderen Namen oder ersetzen Sie die Datei.
+
+Viewer can’t write {}, so that picture is saved beside the original as the PNG shown.
+Viewer kann {} nicht schreiben, daher wird dieses Bild neben dem Original unter dem gezeigten Namen als PNG gesichert.
+
+Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
+one: Viewer kann {n} Bild nicht im Originalformat schreiben, daher wird es neben dem Original unter dem gezeigten Namen als PNG gesichert.
+other: Viewer kann {n} Bilder nicht im Originalformat schreiben, daher werden sie neben den Originalen unter den gezeigten Namen als PNG gesichert.
+
+The {n} edited videos are exported beside the originals as the MP4s shown.
+one: Das bearbeitete Video wird neben dem Original unter dem gezeigten Namen als MP4 exportiert.
+other: Die {n} bearbeiteten Videos werden neben den Originalen unter den gezeigten Namen als MP4 exportiert.
+
+It closes once it’s sent.
+Es wird geschlossen, sobald die Nachricht gesendet ist.

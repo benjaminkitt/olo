@@ -698,7 +698,8 @@ impl Hub {
         std::thread::spawn(move || {
             #[cfg(test)]
             tests_seam::wait(&tests_seam::NOTICE_HELD);
-            let receipt = record(&new_files, &written);
+            // (No Show in Tracker when Tracker can be sent nothing of them.)
+            let receipt = olo_kit::tracker::can_show(&new_files).then(|| record(&new_files, &written)).flatten();
             let mut note = save_folder::note(&new_files);
             if let Some(receipt) = &receipt {
                 let arg = format!("{}{receipt}", olo_protocol::notifications::SHOW_SAVED);
@@ -1459,10 +1460,11 @@ fn read_receipt(receipt: &str) -> Option<Receipt> {
     serde_json::from_slice::<Receipt>(&bytes).ok().filter(Receipt::as_written)
 }
 
-/// What `receipt` (64 hex digits, checked) still shows: each file it
-/// names that is still a plain file (no link) and still the one written,
-/// and each folder still there whose files have all gone. Folders that
-/// have gone are left out. Looks at the disk.
+/// What `receipt` (64 hex digits, checked) still shows, as Tracker can be
+/// sent it (`tracker::to_show`): each file it names that is still a plain
+/// file (no link) and still the one written, and a folder still there
+/// with none of those to show. Folders that have gone are left out.
+/// Looks at the disk.
 fn still_there(receipt: &str) -> Vec<PathBuf> {
     let Some(receipt) = read_receipt(receipt) else { return Vec::new() };
     let mut shown = Vec::new();
@@ -1476,11 +1478,7 @@ fn still_there(receipt: &str) -> Vec<PathBuf> {
                 (meta.file_type().is_file() && Identity::of(&meta) == f.identity).then_some(path)
             })
             .collect();
-        if !files.is_empty() {
-            shown.extend(files);
-        } else if let Some(folder) = saved.folder.filter(|f| std::fs::metadata(f).is_ok_and(|m| m.is_dir())) {
-            shown.push(folder);
-        }
+        shown.extend(olo_kit::tracker::to_show(saved.folder.as_deref(), files));
     }
     shown
 }

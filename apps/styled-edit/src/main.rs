@@ -12,7 +12,7 @@
 
 mod convert;
 mod doc;
-mod entry;
+use olo_kit::files::entry;
 mod fonts;
 mod keeps;
 mod markdown;
@@ -24,9 +24,6 @@ mod table;
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
-#[cfg(test)]
-#[path = "../../../tools/dev/test_language.rs"]
-mod test_language;
 
 use std::{
     cell::RefCell,
