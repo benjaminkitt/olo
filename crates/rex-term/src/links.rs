@@ -33,7 +33,7 @@ pub struct Hover {
 /// the kit's finder takes the web's and mail's.
 fn url_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r#"(?i)\b(?:[a-z][a-z0-9+.-]{1,15}://|file:/)[^\s<>"'`\)\]\}]+"#).unwrap())
+    RE.get_or_init(|| Regex::new(r#"(?i)\b(?:[a-z][a-z0-9+.-]{1,15}://|file:/)[^\s\p{Cc}<>"`{}|^“”‘’«»]+"#).unwrap())
 }
 
 fn file_path_regex() -> &'static Regex {
@@ -73,7 +73,7 @@ fn found(text: &str, at: usize, paths: Paths) -> Option<(std::ops::Range<usize>,
         }
     }
     for m in url_regex().find_iter(text) {
-        let trimmed = m.as_str().trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        let trimmed = olo_kit::links::trim_address_end(m.as_str());
         let range = chars(m.start()..m.start() + trimmed.len());
         if range.contains(&at) {
             return Some((range, LinkTarget::Url(trimmed.to_owned())));
@@ -93,6 +93,13 @@ fn found(text: &str, at: usize, paths: Paths) -> Option<(std::ops::Range<usize>,
         }
     }
     None
+}
+
+fn printed_hover(target: LinkTarget, cells: impl FnOnce() -> Vec<(u32, u16)>) -> Option<Hover> {
+    if matches!(&target, LinkTarget::Url(url) if url.contains('\\')) {
+        return None;
+    }
+    Some(Hover { cells: cells(), target, named: false })
 }
 
 /// The link under the pointer at (`row`, `col`) of a terminal's view.
@@ -138,7 +145,8 @@ pub fn hover_finding(rows: &[(Vec<char>, bool)], row: usize, col: usize, osc8: &
         && let Some((range, target)) = found(&joined, at, paths)
         && cells[range.start].0 != cells[range.end - 1].0
     {
-        return Some(Hover { cells: cells[range].iter().map(|&(r, c)| (r as u32, c as u16)).collect(), target, named: false });
+        // A refused joined address can't fall back to a fragment on one row.
+        return printed_hover(target, || cells[range].iter().map(|&(r, c)| (r as u32, c as u16)).collect());
     }
     // The line, over its rows (the second halves of wide characters
     // aren't text).
@@ -153,7 +161,7 @@ pub fn hover_finding(rows: &[(Vec<char>, bool)], row: usize, col: usize, osc8: &
         }
     }
     let (range, target) = found(&text, at?, paths)?;
-    Some(Hover { cells: cells[range].to_vec(), target, named: false })
+    printed_hover(target, || cells[range].to_vec())
 }
 
 /// How many rows above and below the pointer a link may reach.
@@ -574,6 +582,8 @@ mod tests {
         let other = rows(&[("vscode://file/x.rs:3 and ./src/main.rs:12:5 ok", false)], 60);
         assert_eq!(url(&hover(&other, 0, 3, &none).unwrap()), "vscode://file/x.rs:3");
         assert_eq!(hover(&other, 0, 30, &none).unwrap().target, LinkTarget::FilePath { path: "./src/main.rs".into(), line: Some(12), col: Some(5) });
+        let file = rows(&[("(file://[2001:db8::1]/report(draft).txt), next", false)], 60);
+        assert_eq!(url(&hover(&file, 0, 16, &none).unwrap()), "file://[2001:db8::1]/report(draft).txt");
         // (A path read against a folder is found only where it is asked for: Rex's panes
         // know no folder to read it against, and Armada asks its host of it.)
         let compiler = rows(&[(" --> src/main.rs:12:5 and/or", false)], 40);
@@ -582,6 +592,27 @@ mod tests {
         assert_eq!(relative(8), Some(LinkTarget::FilePath { path: "src/main.rs".into(), line: Some(12), col: Some(5) }));
         // A telephone number in a log isn't one here.
         assert!(hover(&rows(&[("call +1 650-555-0100 now", false)], 40), 0, 10, &none).is_none());
+    }
+
+    #[test]
+    fn printed_addresses_with_backslashes_do_not_offer_truncated_links() {
+        let line = r"https://notes.example/ok\bad https://notes.example\@other.example https://notes.example/agenda";
+        let view = rows(&[(line, false)], 110);
+        let none = |_, _| None;
+        let starts = line.match_indices("https://").map(|(col, _)| hover(&view, 0, col + 8, &none));
+        let targets: Vec<_> = starts.map(|link| link.map(|link| link.target)).collect();
+        assert_eq!(targets, [None, None, Some(LinkTarget::Url("https://notes.example/agenda".into()))]);
+    }
+
+    #[test]
+    fn a_rejected_wrapped_address_does_not_link_its_first_row() {
+        let first = "https://notes.example/ok";
+        let none = |_, _| None;
+        for wrap in [false, true] {
+            let view = rows(&[(first, wrap), (r"\bad next", false)], first.len());
+            assert!(hover(&view, 0, 8, &none).is_none(), "wrap={wrap}");
+            assert!(hover(&view, 1, 1, &none).is_none(), "wrap={wrap}");
+        }
     }
 
     #[test]

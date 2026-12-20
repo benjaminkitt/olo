@@ -2635,6 +2635,36 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn activity_preview_only_links_explicit_web_addresses() {
+        use crate::projects::test_host::{ask, drawn_sized};
+        const WEB: &str = "HTTPS://notes.example/agenda";
+        let _lint = olo_kit::lint::Lint::new();
+        let config = crate::config::ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Olo Agent Armada", 960.0, 700.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        ask(&window, |app, cx| {
+            app.connecting = true;
+            app.active_tree = Some("t".into());
+            app.tab = MainTab::Activity;
+            let suffix = concat!(
+                r"https://notes.example/ok\bad https://notes.example\@other.example ",
+                "www.example.test/report desk@example.test file:///fixture/report.txt tel:+15550100123 ",
+                "https://@notes.example/empty https://name@notes.example/named ",
+                "https://notes.example/zero\u{200b}width https://notes.example/bidi\u{202e}mark https://notes.example/control\u{0001}mark",
+            );
+            let line = format!("{WEB} {suffix}");
+            app.activity.items = vec![ActivityItem { line, seen: true, ..item(1) }];
+            app.activity.listed = true;
+            app.activity.selected.insert(1);
+            app.activity_sync_rows();
+            cx.invalidate();
+        });
+        let (nodes, _) = drawn_sized(&window, 960.0, 700.0, |ns| ns.iter().any(|n| n.role == "Link" && n.value.as_deref() == Some(WEB)));
+        let targets: Vec<_> = nodes.iter().filter(|n| n.role == "Link").filter_map(|n| n.value.as_deref()).collect();
+        window.close();
+        assert_eq!(targets, [WEB]);
+    }
+
     /// A refresh asks the host no further than it gives: one that answers "more" with
     /// nothing older (nothing at all, or what the list has already) is asked once and the
     /// list then says there is no more, so its end in view asks nothing by itself (the

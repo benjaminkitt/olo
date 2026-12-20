@@ -4394,13 +4394,15 @@ it.
   Copy Link (the address, the mail address without `mailto:`, the
   number as written). Agents read each as a `Link` (its words, where it
   goes its value) and click it. Only a view with links hears the
-  pointer move without a button. `olo_kit::links`: what a reader takes
-  for a link and no more: any of the schemes a browser or a calendar
-  opens (`https`, `http`, `ftp`, `webcal`, `file`; another app's
-  scheme isn't a click away, as notes can come from anyone), a bare
-  `www.`, a mail address, `mailto:`/`tel:`; a sentence's full stop or
-  an unopened closing bracket after an address isn't in it
-  (Wikipedia's `…_(planet)` keeps its own). A number is one only as
+  pointer move without a button. Notes support `https`, `http`,
+  `webcal`, `mailto`, and `tel`, as well as bare `www.` addresses,
+  mail addresses and dialable numbers. Activity uses
+  `link_policy(links::Policy::WebOnly)` and requires an explicit
+  HTTP(S) address with a host. Mail offers web and mail links in
+  plain text and in HTML messages. The kit checks the surface's
+  policy when finding a link and again before opening it.
+  A sentence's full stop or an unopened closing bracket stays out of
+  the link (Wikipedia's `…_(planet)` keeps its own). A number is one only as
   numbers to dial are written: with its country code (`+1 650-555-0100`,
   `+44 (0)20 7946 0018`, as invitations give their dial-ins; at most
   fifteen digits, a `+1` one ending at its eleventh) or as a North
@@ -4410,9 +4412,7 @@ it.
   3966's visual separator: `tel:+1-650-555-0100`). `links::open` opens
   one off the UI thread with what opens its kind (`olo_xdg::open`): a
   page in the person's browser, an address in their mail app, a number
-  in Phone (`x-scheme-handler/tel`), at its card. Finding them in a
-  page of an invitation's notes ten times over (3.4 KB, 60 links): 26
-  µs, once per text (`finding_cost`, release). Underneath, the
+  in Phone (`x-scheme-handler/tel`), at its card. Underneath, the
   Interface Kit's text takes links (`Element::links`, `TextLink`: a
   range, a target, an underline colour or none): where each shows is
   worked out from how the text is laid out (`WrappedLine::range_rects`,
@@ -41936,8 +41936,12 @@ and links should be clickable with super+click too").
   other scheme's by a pattern, a path on the host (`/…`, `~/…`,
   `./…`, with `:line`) to its preview. It was looked for in the one
   row clicked: an address over two rows opened as its first half.
-  An address of the host's own (`localhost:3000`) is forwarded here
-  as before (`open_link_from_pane`).
+  A remote pane opens HTTP(S) and mail links as URLs
+  (`open_link_from_pane`). A `file:` link for that host reveals its
+  path in Tracker, and a `rex://` link can point to a remote Tracker
+  location. The remote pane cannot hand local paths or other schemes
+  to the desktop opener. Rex can forward an address of the pane's
+  own host (`localhost:3000`) when that host allows it.
 - *What a program copies by OSC 52 is copied here*, from this computer
   or a far host, as in Terminal: the server's `clipboard_written`
   event. It was dropped for every host not granted the clipboard
@@ -53669,10 +53673,10 @@ in it is a fixture, a demo or a painted stand-in):
   person's click or choice shows anything, and only in a file manager:
   nothing a program prints opens anything, and an OSC 8 `file:` link's
   tip says the path it shows. A host's stream opened by a look is let go
-  as a closed file manager's is (`FILES_LINGER`). The kit's text views
-  (Activity's messages, pins, the Jobs view's facts, the board) find
-  only web, mail and phone links and open them on this computer, so a
-  path there is not a link yet.
+  as a closed file manager's is (`FILES_LINGER`). Activity links only
+  to explicit HTTP(S) addresses with a host. It skips addresses with
+  user information, control characters, bidi formatting or zero-width
+  characters.
   **The kit's slim bar scrolls a terminal's history**
   (`terminal_view/scroll_bar.rs`), from what the terminal says of it,
   so it moves with the wheel and Shift+Page Up; inside the pane's

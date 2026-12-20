@@ -1,5 +1,5 @@
 //! Links found in plain text, as people write them: web addresses
-//! (`https://…`, any scheme's `…://…`, `www.…`), mail addresses
+//! (`https://…`, `http://…`, `www.…`), mail addresses
 //! (`name@example.org`, `mailto:…`) and telephone numbers
 //! (`+1 650-555-0100`, `(650) 555-0100`, `650-555-0100`, `tel:…`):
 //! where each is, and where it goes. A text view shows them as links
@@ -22,6 +22,71 @@ pub enum Kind {
     Web,
     Mail,
     Phone,
+}
+
+/// Which targets text may offer as links and open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Policy {
+    /// Notes may also offer calendar subscriptions and phone numbers.
+    Prose,
+    /// An explicit HTTP or HTTPS address.
+    WebOnly,
+    /// Web and mail links, as used in a message.
+    WebAndMail,
+}
+
+impl Policy {
+    /// Check a target before it can be shown as a link or sent to an opener.
+    pub fn allows(self, target: &str) -> bool {
+        if target.contains('\\') || target.chars().any(|c| c.is_whitespace() || hidden_in_link(c)) {
+            return false;
+        }
+        let Some((scheme, rest)) = target.split_once(':') else { return false };
+        let web = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
+        if web || self == Self::Prose && scheme.eq_ignore_ascii_case("webcal") {
+            let Some(authority_and_path) = rest.strip_prefix("//") else { return false };
+            let authority = authority_and_path.split(['/', '?', '#']).next().unwrap_or_default();
+            // A parser can drop empty userinfo.
+            return !authority.is_empty() && !authority.contains('@') && url::Url::parse(target).is_ok_and(|url| url.has_host() && url.username().is_empty() && url.password().is_none());
+        }
+        if self != Self::WebOnly && scheme.eq_ignore_ascii_case("mailto") {
+            return !rest.starts_with("//") && rest.contains('@');
+        }
+        self == Self::Prose && scheme.eq_ignore_ascii_case("tel") && !rest.is_empty()
+    }
+}
+
+/// Characters that can hide or reorder part of the address as it is shown.
+fn hidden_in_link(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00ad}'
+                | '\u{034f}'
+                | '\u{0600}'..='\u{0605}'
+                | '\u{061c}'
+                | '\u{06dd}'
+                | '\u{070f}'
+                | '\u{0890}'..='\u{0891}'
+                | '\u{08e2}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fffb}'
+                | '\u{110bd}'
+                | '\u{110cd}'
+                | '\u{13430}'..='\u{1343f}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,9 +119,13 @@ impl Link {
     }
 }
 
-/// The links in `text`, in order and apart. Done once for a text, not as
-/// it's drawn: a page of notes takes microseconds (`finding_cost`).
+/// The prose links in `text`, in order, with non-overlapping ranges.
 pub fn find(text: &str) -> Vec<Link> {
+    find_with_policy(text, Policy::Prose)
+}
+
+/// Links in `text` under the policy of the surface that shows it.
+pub fn find_with_policy(text: &str, policy: Policy) -> Vec<Link> {
     // Addresses, word by word (none holds a space)…
     let mut addresses = Vec::new();
     let mut start = None;
@@ -64,13 +133,21 @@ pub fn find(text: &str) -> Vec<Link> {
         match (c.is_whitespace(), start) {
             (false, None) => start = Some(i),
             (true, Some(s)) => {
-                addresses.extend(address_in(text, s..i));
+                if let Some(link) = address_in(text, s..i, policy)
+                    && !text[s..i].chars().any(hidden_in_link)
+                    && policy.allows(&link.target)
+                {
+                    addresses.push(link);
+                }
                 start = None;
             }
             _ => {}
         }
     }
     // …then numbers, in what's between them (a number may hold spaces).
+    if policy != Policy::Prose {
+        return addresses;
+    }
     let mut found = Vec::with_capacity(addresses.len());
     let mut at = 0;
     for link in addresses {
@@ -85,12 +162,24 @@ pub fn find(text: &str) -> Vec<Link> {
 /// Opens `link` with what opens its kind (`olo_xdg::open`): on a thread
 /// of its own, as finding the app reads files.
 pub fn open(link: &Link) {
-    let target = link.target.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = olo_xdg::open::open(&olo_xdg::open::Target::Url(target)) {
-            tracing::warn!("open a link: {e}");
-        }
+    open_with_policy(&link.target, Policy::Prose);
+}
+
+/// Open a target from text using the policy of the surface that offered it.
+pub fn open_with_policy(target: &str, policy: Policy) {
+    dispatch(target, policy, |target| {
+        std::thread::spawn(move || {
+            if let Err(e) = olo_xdg::open::open(&target) {
+                tracing::warn!("open a link: {e}");
+            }
+        });
     });
+}
+
+fn dispatch(target: &str, policy: Policy, launch: impl FnOnce(olo_xdg::open::Target)) {
+    if policy.allows(target) {
+        launch(olo_xdg::open::Target::Url(target.to_owned()));
+    }
 }
 
 fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
@@ -100,12 +189,12 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
 /// What can't be in an address written in text: it's quoting or
 /// bracketing it.
 fn ends_address(c: char) -> bool {
-    c.is_control() || matches!(c, '<' | '>' | '"' | '`' | '{' | '}' | '|' | '\\' | '^' | '“' | '”' | '‘' | '’' | '«' | '»')
+    c.is_control() || matches!(c, '<' | '>' | '"' | '`' | '{' | '}' | '|' | '^' | '“' | '”' | '‘' | '’' | '«' | '»')
 }
 
 /// `s` without what ends a sentence or closes a bracket after it: a
 /// closing bracket stays if it closes one opened inside.
-fn trim_end(s: &str) -> &str {
+pub fn trim_address_end(s: &str) -> &str {
     let mut s = s;
     while let Some(last) = s.chars().last() {
         let drop = match last {
@@ -122,13 +211,8 @@ fn trim_end(s: &str) -> &str {
     s
 }
 
-/// The schemes a web address found in text may have: what a browser
-/// or a calendar opens. (Text can come from anyone, an invitation's
-/// notes: another app's scheme isn't a click away.)
-const SCHEMES: &[&str] = &["https", "http", "ftp", "webcal", "file"];
-
 /// The address in the word at `word` of `text`, if it holds one.
-fn address_in(text: &str, word: Range<usize>) -> Option<Link> {
+fn address_in(text: &str, word: Range<usize>, policy: Policy) -> Option<Link> {
     let w = &text[word.clone()];
     // From the first character that can start one (past an opening
     // bracket or quote), to the first that can't be in one; each kind
@@ -136,21 +220,21 @@ fn address_in(text: &str, word: Range<usize>) -> Option<Link> {
     let lead = w.find(|c: char| c.is_alphanumeric() || c == '+').unwrap_or(w.len());
     let end = w[lead..].find(ends_address).map_or(w.len(), |e| lead + e);
     let core = &w[lead..end];
+    if core.contains('\\') {
+        return None;
+    }
     let at = word.start + lead;
     let link = |offset: usize, len: usize, kind, target| Link { range: at + offset..at + offset + len, kind, target };
 
     if let Some(sep) = core.find("://") {
-        // Its scheme: the letters before (`Join:https://…`).
-        let start = core[..sep].rfind(|c: char| !c.is_ascii_alphabetic()).map_or(0, |i| i + 1);
-        let url = trim_end(&core[start..]);
-        let scheme = &core[start..sep];
-        let rest = url.get(sep - start + 3..).unwrap_or("");
-        if !SCHEMES.iter().any(|s| s.eq_ignore_ascii_case(scheme)) || rest.is_empty() || rest.starts_with('/') && !scheme.eq_ignore_ascii_case("file") {
-            return None;
-        }
+        // The scheme sits immediately before ://, as in `Join:https://…`.
+        let after_prefix = core[..sep].char_indices().rfind(|&(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))).map_or(0, |(i, c)| i + c.len_utf8());
+        let scheme = core[after_prefix..sep].trim_start_matches(['+', '-', '.']);
+        let start = sep - scheme.len();
+        let url = trim_address_end(&core[start..]);
         return Some(link(start, url.len(), Kind::Web, url.to_owned()));
     }
-    let core = trim_end(core);
+    let core = trim_address_end(core);
     if let Some(rest) = strip_prefix_ci(core, "mailto:") {
         return mail_address(rest).map(|_| link(0, core.len(), Kind::Mail, format!("mailto:{rest}")));
     }
@@ -158,13 +242,16 @@ fn address_in(text: &str, word: Range<usize>) -> Option<Link> {
         let (digits, len) = international(rest).or_else(|| north_american(rest))?;
         return Some(link(0, 4 + len, Kind::Phone, format!("tel:{digits}")));
     }
-    if strip_prefix_ci(core, "www.").is_some_and(|rest| rest.contains('.') && !rest.starts_with('.')) {
+    if policy != Policy::WebOnly && strip_prefix_ci(core, "www.").is_some_and(|rest| rest.contains('.') && !rest.starts_with('.')) {
         return Some(link(0, core.len(), Kind::Web, format!("https://{core}")));
     }
     // A mail address: its name's characters before the `@` (from where
     // they start), a domain after.
     let at_sign = core.find('@')?;
-    let name_start = core[..at_sign].rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-'))).map_or(0, |i| i + 1);
+    let name_start = core[..at_sign].char_indices().rfind(|&(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-'))).map_or(0, |(i, c)| i + c.len_utf8());
+    if w[..lead + name_start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || unicode_normalization::char::is_combining_mark(c)) {
+        return None;
+    }
     let address = &core[name_start..];
     let len = mail_address(address)?;
     Some(link(name_start, len, Kind::Mail, format!("mailto:{}", &address[..len])))
@@ -417,6 +504,7 @@ mod tests {
         assert_eq!(found("go to www.rust-lang.org."), [("www.rust-lang.org", "https://www.rust-lang.org".into())]);
         assert_eq!(found("[the notes](https://a.org/n)"), [("https://a.org/n", "https://a.org/n".into())]);
         assert_eq!(found("Join:https://meet.google.com/abc-defg-hij"), [("https://meet.google.com/abc-defg-hij", "https://meet.google.com/abc-defg-hij".into())]);
+        assert_eq!(found("参照：https://notes.example/agenda"), [("https://notes.example/agenda", "https://notes.example/agenda".into())]);
         assert_eq!(found("webcal://example.com/cal.ics"), [("webcal://example.com/cal.ics", "webcal://example.com/cal.ics".into())]);
         // Not addresses, nor another app's scheme.
         assert!(found("a www. b, :// alone, https:// and nothing, www.example, https:///x").is_empty());
@@ -424,10 +512,55 @@ mod tests {
     }
 
     #[test]
+    fn web_only_addresses_follow_unicode_separators() {
+        let url = "https://notes.example/agenda";
+        assert!(find_with_policy("x-https://notes.example/agenda", Policy::WebOnly).is_empty());
+        for text in ["資料-https://notes.example/agenda", "参照：https://notes.example/agenda"] {
+            let links = find_with_policy(text, Policy::WebOnly);
+            assert_eq!(links.len(), 1, "{text}");
+            assert_eq!((&text[links[0].range.clone()], links[0].target.as_str()), (url, url));
+        }
+    }
+
+    #[test]
+    fn prose_links_offer_only_web_calendar_mail_and_phone_targets() {
+        let notes = concat!(
+            "HTTPS://notes.example/agenda www.example.test/handout webcal://example.test/cal.ics mailto:desk@example.test ",
+            r"tel:+15550100123 file:///fixture/report.txt ftp://example.test/notes www.example.test/handout\bad",
+        );
+        let targets: Vec<_> = find(notes).into_iter().map(|link| link.target).collect();
+        assert_eq!(targets, ["HTTPS://notes.example/agenda", "https://www.example.test/handout", "webcal://example.test/cal.ics", "mailto:desk@example.test", "tel:+15550100123"]);
+    }
+
+    #[test]
+    fn a_directly_supplied_link_still_passes_the_prose_policy_before_launch() {
+        let mut requested = Vec::new();
+        for target in ["file:///fixture/report.txt", "sample://example.test/report", r"mailto:desk@example.org?subject=one\two", r"tel:+15550100123\4", "https://notes.example/agenda"] {
+            dispatch(target, Policy::Prose, |target| match target {
+                olo_xdg::open::Target::Url(url) => requested.push(url),
+                olo_xdg::open::Target::Path(_) => panic!("a prose link requested a filesystem open"),
+            });
+        }
+        assert_eq!(requested, ["https://notes.example/agenda"]);
+    }
+
+    #[test]
     fn mail_addresses() {
         assert_eq!(found("Write to sam.lee+notes@example.co.uk."), [("sam.lee+notes@example.co.uk", "mailto:sam.lee+notes@example.co.uk".into())]);
         assert_eq!(found("(mailto:help@example.org?subject=Hi)"), [("mailto:help@example.org?subject=Hi", "mailto:help@example.org?subject=Hi".into())]);
-        assert_eq!(found("email:ops@example.org"), [("ops@example.org", "mailto:ops@example.org".into())]);
+        for policy in [Policy::Prose, Policy::WebAndMail] {
+            for (text, address) in [("連絡：desk@example.org", "desk@example.org"), ("email:ops@example.org", "ops@example.org")] {
+                let links = find_with_policy(text, policy);
+                assert_eq!(links.len(), 1);
+                assert_eq!(&text[links[0].range.clone()], address);
+                assert_eq!(links[0].target, format!("mailto:{address}"));
+            }
+            for text in ["renée@example.org", "rene\u{0301}e@example.org", "\u{0301}e@example.org"] {
+                let links = find_with_policy(text, policy);
+                assert!(links.is_empty(), "{policy:?} offered a link in {text:?}");
+            }
+            assert!(find_with_policy("mailto:?to=desk@example.org", policy).is_empty());
+        }
         assert!(found("@example.org a@b @here x@y.1 user@localhost").is_empty());
         let l = &find("mailto:help@example.org?subject=Hi")[0];
         assert_eq!(l.copied("mailto:help@example.org?subject=Hi"), "help@example.org");

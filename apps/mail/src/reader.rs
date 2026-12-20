@@ -573,8 +573,7 @@ fn body_view(v: &mut crate::Mail, key: &str, laid: Rc<body::Laid>, cx: &mut Cx<c
 /// A link opened with what opens its kind (a page in the browser, an
 /// address in a new message).
 fn open_link(url: &str) {
-    let kind = if url.starts_with("mailto:") { olo_kit::links::Kind::Mail } else { olo_kit::links::Kind::Web };
-    olo_kit::links::open(&olo_kit::links::Link { range: 0..0, kind, target: url.to_owned() });
+    olo_kit::links::open_with_policy(url, olo_kit::links::Policy::WebAndMail);
 }
 
 /// Where Quick Look's copies of attachments go: a folder of this

@@ -1569,9 +1569,9 @@ pub(crate) enum PaneLinkAction {
     OpenLocalFile(PathBuf),
     /// A valid `file:` URI naming an absolute path on a remote pane's host: reveal in Tracker.
     RevealRemoteAbsPath(String),
-    /// A malformed, unrepresentable, or foreign-host `file:` URI that must never fall through.
+    /// A target the pane cannot open.
     Invalid(String),
-    /// A non-file URL (`https://`, `http://localhost:…`, etc.).
+    /// A URL allowed in the pane's origin.
     OpenUrl,
 }
 
@@ -1633,7 +1633,7 @@ pub(crate) fn tracker_unreachable_reason(st: &HubState, host_key: &str) -> &'sta
 }
 
 pub(crate) fn classify_pane_link(is_local: bool, known_host_names: &[&str], url: &str) -> PaneLinkAction {
-    if url.starts_with(olo_kit_base::tracker::REX_SCHEME) {
+    if url.starts_with(olo_kit_base::tracker::REX_SCHEME) && (is_local || olo_kit_base::tracker::RexPath::parse(url).is_some_and(|path| !path.is_local())) {
         return PaneLinkAction::OpenTrackerUri(url.to_owned());
     }
     if crate::links::is_file_url(url) {
@@ -1653,6 +1653,9 @@ pub(crate) fn classify_pane_link(is_local: bool, known_host_names: &[&str], url:
             return PaneLinkAction::Invalid(format!("“{path}” can’t be opened remotely via Tracker."));
         };
         return PaneLinkAction::RevealRemoteAbsPath(canon);
+    }
+    if !is_local && !olo_kit::links::Policy::WebAndMail.allows(url) {
+        return PaneLinkAction::Invalid(std::io::Error::from(std::io::ErrorKind::InvalidInput).to_string());
     }
     PaneLinkAction::OpenUrl
 }
@@ -8011,7 +8014,12 @@ impl RexHub {
             } else {
                 None
             };
-            if let Err(e) = bridge::open_url_with_autoforward(&url, !is_local && policy.allow_localhost_autoforward, fwd.as_ref()).await {
+            let result = if is_local {
+                bridge::open_url_with_autoforward(&url, false, None).await
+            } else {
+                bridge::open_remote_pane_url_with_autoforward(&url, policy.allow_localhost_autoforward, fwd.as_ref()).await
+            };
+            if let Err(e) = result {
                 feedback.problem("Couldn’t open the link.", e);
             }
         });
@@ -15023,6 +15031,26 @@ mod tests {
         assert_eq!(tracker_place(false, "dev-box", &live(&["/srv/work tree"]), Some("/srv/other"), None), TrackerPlace::There("rex://dev-box/srv/work%20tree".into()));
         assert_eq!(tracker_place(false, "dev-box", &live(&[]), Some("/srv/worktrees/agent-a"), None), TrackerPlace::There("rex://dev-box/srv/worktrees/agent-a".into()));
         assert_eq!(tracker_place(false, "Dev Box", &live(&[]), None, Some("/home/you")), TrackerPlace::There("rex://Dev%20Box/~".into()));
+    }
+
+    #[test]
+    fn remote_pane_links_cannot_enter_desktop_path_or_app_dispatch() {
+        use olo_rex_term::links::{LinkTarget, hover};
+
+        let hosts = ["build-a", "build-a.example.test"];
+        let printed = vec![("sample://example.test/report".chars().collect(), false)];
+        let named = vec![("a report".chars().collect(), false)];
+        let plain = hover(&printed, 0, 1, &|_, _| None).expect("the plain URL candidate");
+        let osc = hover(&named, 0, 1, &|_, _| Some("reports/fixture.txt".into())).expect("the named URL candidate");
+        let mut outcomes: Vec<_> = [plain, osc]
+            .into_iter()
+            .map(|link| match link.target {
+                LinkTarget::Url(url) => classify_pane_link(false, &hosts, &url),
+                LinkTarget::FilePath { .. } => panic!("a URL candidate became a path"),
+            })
+            .collect();
+        outcomes.push(classify_pane_link(false, &hosts, "rex://local/fixture/report.txt"));
+        assert!(outcomes.iter().all(|action| matches!(action, PaneLinkAction::Invalid(_))), "{outcomes:?}");
     }
 
     #[test]

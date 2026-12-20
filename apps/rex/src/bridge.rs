@@ -798,6 +798,15 @@ pub fn screen_opens_addresses(args: &[String]) -> bool {
 /// window picker for web URLs), automatically creating a `-L` forward when a remote
 /// `localhost:<port>` URL is given and `autoforward` is allowed.
 pub async fn open_url_with_autoforward(raw: &str, autoforward: bool, forward_localhost: Option<&LocalhostForwardFn>) -> Result<String, String> {
+    open_with_autoforward(raw, autoforward, forward_localhost, Target::parse).await
+}
+
+/// Open a remote pane's validated web or mail URL as a URL.
+pub(crate) async fn open_remote_pane_url_with_autoforward(raw: &str, autoforward: bool, forward_localhost: Option<&LocalhostForwardFn>) -> Result<String, String> {
+    open_with_autoforward(raw, autoforward, forward_localhost, |url| Target::Url(url.to_owned())).await
+}
+
+async fn open_with_autoforward(raw: &str, autoforward: bool, forward_localhost: Option<&LocalhostForwardFn>, target: fn(&str) -> Target) -> Result<String, String> {
     let final_target = if autoforward
         && let Some(fwd) = forward_localhost
         && let Some((host, port, tmpl)) = parse_localhost_url(raw)
@@ -808,7 +817,7 @@ pub async fn open_url_with_autoforward(raw: &str, autoforward: bool, forward_loc
         raw.to_owned()
     };
 
-    let parsed = Target::parse(&final_target);
+    let parsed = target(&final_target);
     let target_clone = final_target.clone();
     tokio::task::spawn_blocking(move || olo_xdg::open::open(&parsed)).await.map_err(|e| format!("open task failed: {e}"))?.map_err(|e| format!("failed to open {target_clone}: {e}"))?;
     Ok(final_target)

@@ -289,7 +289,7 @@ pub struct ActivityPreview {
 
 impl ActivityPreview {
     pub fn new(cx: &mut Cx<ArmadaApp>) -> Self {
-        let reader = text_view(cx, |v| v.wrap(true).links(true));
+        let reader = text_view(cx, |v| v.wrap(true).link_policy(olo_kit::links::Policy::WebOnly));
         let mono_reader = text_view(cx, |v| v.mono(true).size(style::SMALL_SIZE).wrap(true));
         ActivityPreview {
             reader,
