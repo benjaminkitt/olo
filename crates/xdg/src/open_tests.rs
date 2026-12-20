@@ -27,7 +27,7 @@ pub(super) fn before_read(path: &Path) {
     });
 }
 
-fn fifo(path: &Path) {
+pub(crate) fn fifo(path: &Path) {
     let name = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
     // SAFETY: The name is NUL-terminated and belongs to the test.
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);

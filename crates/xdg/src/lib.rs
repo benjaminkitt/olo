@@ -733,8 +733,11 @@ fn detach(c: &mut std::process::Command, program: Option<&std::ffi::OsStr>) {
 /// Olo's settings directory (`$XDG_CONFIG_HOME/olo`); apps keep their
 /// preferences in `NAME.json` there.
 pub fn config_dir() -> PathBuf {
-    let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config")).join("olo")
+    config_home().join("olo")
+}
+
+pub(crate) fn config_home() -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
 }
 
 /// Write `bytes` to a file made for this write alone beside `path`, then
@@ -962,11 +965,16 @@ static TEST_CHILD_SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// no other test's pipe.
 #[cfg(test)]
 pub(crate) fn in_private_config(cases: &[&str], run: impl FnOnce(&str, &Path)) {
+    in_private_config_with(cases, |_, root| root.join("config"), run);
+}
+
+#[cfg(test)]
+pub(crate) fn in_private_config_with(cases: &[&str], config: impl Fn(&str, &Path) -> PathBuf, run: impl FnOnce(&str, &Path)) {
     const CASE: &str = "OLO_TEST_XDG_CONFIG_READ";
     if let Ok(case) = std::env::var(CASE) {
         let root = std::env::current_dir().unwrap();
         assert_eq!(std::env::var_os("HOME").map(PathBuf::from), Some(root.join("home")));
-        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), Some(root.join("config")));
+        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), Some(config(&case, &root)));
         assert_eq!(std::env::var_os("OLO_DATA").map(PathBuf::from), Some(root.join("data")));
         run(&case, &root);
         return;
@@ -982,7 +990,7 @@ pub(crate) fn in_private_config(cases: &[&str], run: impl FnOnce(&str, &Path)) {
             .env_clear()
             .env(CASE, case)
             .env("HOME", root.join("home"))
-            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_CONFIG_HOME", config(case, root))
             .env("OLO_DATA", root.join("data"))
             .env("TMPDIR", root);
         let mut child = {

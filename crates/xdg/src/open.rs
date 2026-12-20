@@ -11,8 +11,9 @@ use std::{
 };
 
 use crate::{
+    config_home,
     desktop_entry::{self, DesktopEntry},
-    find_program, mime,
+    find_program, mime, reference,
 };
 
 /// What to open.
@@ -403,7 +404,7 @@ pub fn for_others(bin_dir: &Path) -> (Vec<(String, String)>, String) {
         ));
     }
     // The person's own choices over Olo's (Preferences ▸ Default Apps).
-    if let Ok(text) = std::fs::read_to_string(choices_file()) {
+    if let Some(text) = reference::read_text(&choices_file(), ASSOCIATION_LIMIT) {
         let mut inside = false;
         for line in text.lines().map(str::trim) {
             if line.starts_with('[') {
@@ -439,19 +440,23 @@ pub fn browser_offer(apps: &Path) -> Option<String> {
 }
 
 /// Write [`browser_offer`] in `apps` (or take it away once Chrome is
-/// gone). True if it changed.
+/// gone). Leave unreadable offers in place. True if it changed.
 pub fn offer_browser(apps: &Path) -> io::Result<bool> {
     let path = apps.join("olo-mimeapps.list");
+    let current = match read_list_for_edit(&path) {
+        Ok(current) => current,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "Skipping the Chrome browser offer");
+            return Ok(false);
+        }
+    };
     match browser_offer(apps) {
+        Some(text) if current.as_deref() == Some(text.as_str()) => Ok(false),
         Some(text) => {
-            if std::fs::read_to_string(&path).is_ok_and(|t| t == text) {
-                return Ok(false);
-            }
-            let tmp = apps.join(".olo-mimeapps.list.new");
-            std::fs::write(&tmp, text)?;
-            std::fs::rename(&tmp, &path)?;
+            crate::replace_file(&path, text.as_bytes())?;
             Ok(true)
         }
+        None if current.is_none() => Ok(false),
         None => match std::fs::remove_file(&path) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -493,10 +498,6 @@ pub fn mime_cache(dir: &Path) -> String {
 /// Links and pages: what a web browser opens.
 fn is_web(mime: &str) -> bool {
     matches!(mime, "x-scheme-handler/http" | "x-scheme-handler/https" | "text/html" | "application/xhtml+xml")
-}
-
-fn config_home() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
 }
 
 /// mimeapps.list files, most important first.
@@ -577,7 +578,7 @@ pub fn handler(mime: &str) -> Option<Handler> {
     if let Some(h) = chosen(mime) {
         return Some(h);
     }
-    let files: Vec<String> = mimeapps_files().iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
+    let files: Vec<String> = mimeapps_files().iter().filter_map(|f| reference::read_text(f, ASSOCIATION_LIMIT)).collect();
     // The web browser is the person's choice (Olo's own Chrome
     // otherwise); everything else opens in Olo's apps first.
     if is_web(mime) {
@@ -618,11 +619,20 @@ pub fn handler(mime: &str) -> Option<Handler> {
 /// for it, in order (`[Open With]`). Olo reads them before its own apps;
 /// `olo-mimeapps.list` carries the defaults to other programs.
 pub fn choices_file() -> PathBuf {
-    config_home().join("olo/default-apps.list")
+    crate::config_dir().join("default-apps.list")
 }
 
+const ASSOCIATION_LIMIT: u64 = 4 << 20;
 const DEFAULTS: &str = "[Default Applications]";
 const OFFERED: &str = "[Open With]";
+
+fn read_list_for_edit(path: &Path) -> io::Result<Option<String>> {
+    match reference::try_read_text(path, ASSOCIATION_LIMIT) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
 
 /// The ids listed for `mime` in `section` of a mimeapps-style `text`.
 fn listed(text: &str, section: &str, mime: &str) -> Vec<String> {
@@ -677,6 +687,15 @@ fn with_listed(text: &str, section: &str, mime: &str, ids: &[String]) -> String 
     s
 }
 
+fn edited_list(path: &Path, section: &str, mime: &str, ids: &[String]) -> io::Result<String> {
+    let current = read_list_for_edit(path)?;
+    let text = with_listed(current.as_deref().unwrap_or_default(), section, mime, ids);
+    if text.len() as u64 > ASSOCIATION_LIMIT {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(text)
+}
+
 /// The id a handler goes by in mimeapps lists (`org.gnome.Loupe.desktop`,
 /// `olo.viewer.desktop`).
 pub fn handler_id(h: &Handler) -> Option<String> {
@@ -701,13 +720,13 @@ pub fn handler_of_id(id: &str) -> Option<Handler> {
 /// The person's choice of app for `mime` (or a broader kind of it), if
 /// they made one and it's still there.
 fn chosen(mime: &str) -> Option<Handler> {
-    let text = std::fs::read_to_string(choices_file()).ok()?;
+    let text = reference::read_text(&choices_file(), ASSOCIATION_LIMIT)?;
     std::iter::once(mime.to_owned()).chain(parents(mime)).find_map(|t| listed(&text, DEFAULTS, &t).iter().find_map(|id| handler_of_id(id)))
 }
 
 /// Whether the person chose `mime`'s app themselves.
 pub fn is_chosen(mime: &str) -> bool {
-    std::fs::read_to_string(choices_file()).is_ok_and(|t| !listed(&t, DEFAULTS, mime).is_empty())
+    reference::read_text(&choices_file(), ASSOCIATION_LIMIT).is_some_and(|t| !listed(&t, DEFAULTS, mime).is_empty())
 }
 
 /// Make `handler` the app `mime` opens in (None: Olo's choice again),
@@ -715,11 +734,13 @@ pub fn is_chosen(mime: &str) -> bool {
 pub fn set_default(mime: &str, handler: Option<&Handler>) -> io::Result<()> {
     let ids: Vec<String> = handler.and_then(handler_id).into_iter().collect();
     let path = choices_file();
-    crate::replace_file(&path, with_listed(&std::fs::read_to_string(&path).unwrap_or_default(), DEFAULTS, mime, &ids).as_bytes())?;
+    let choice = edited_list(&path, DEFAULTS, mime, &ids)?;
     // Others: the choice, or Olo's own app again.
     let others = config_home().join("olo-mimeapps.list");
     let theirs: Vec<String> = if ids.is_empty() { ours(mime).and_then(|b| handler_id(&Handler::Ours(b))).into_iter().collect() } else { ids };
-    crate::replace_file(&others, with_listed(&std::fs::read_to_string(&others).unwrap_or_default(), DEFAULTS, mime, &theirs).as_bytes())?;
+    let mirror = edited_list(&others, DEFAULTS, mime, &theirs)?;
+    crate::replace_file(&path, choice.as_bytes())?;
+    crate::replace_file(&others, mirror.as_bytes())?;
     forget_handlers();
     Ok(())
 }
@@ -729,14 +750,15 @@ pub fn set_default(mime: &str, handler: Option<&Handler>) -> io::Result<()> {
 pub fn set_offered(mime: &str, handlers: &[Handler]) -> io::Result<()> {
     let ids: Vec<String> = handlers.iter().filter_map(handler_id).collect();
     let path = choices_file();
-    crate::replace_file(&path, with_listed(&std::fs::read_to_string(&path).unwrap_or_default(), OFFERED, mime, &ids).as_bytes())?;
+    let choice = edited_list(&path, OFFERED, mime, &ids)?;
+    crate::replace_file(&path, choice.as_bytes())?;
     forget_handlers();
     Ok(())
 }
 
 /// Whether the person set which apps Open With offers for `mime`.
 pub fn is_offered_set(mime: &str) -> bool {
-    std::fs::read_to_string(choices_file()).is_ok_and(|t| !listed(&t, OFFERED, mime).is_empty())
+    reference::read_text(&choices_file(), ASSOCIATION_LIMIT).is_some_and(|t| !listed(&t, OFFERED, mime).is_empty())
 }
 
 /// How many apps Open With offers at most.
@@ -755,7 +777,7 @@ pub fn handlers_for(mime: &str) -> Vec<Handler> {
             out.push(h);
         }
     };
-    if let Ok(text) = std::fs::read_to_string(choices_file()) {
+    if let Some(text) = reference::read_text(&choices_file(), ASSOCIATION_LIMIT) {
         let set = listed(&text, OFFERED, mime);
         if !set.is_empty() {
             for h in set.iter().filter_map(|id| handler_of_id(id)) {
@@ -1210,6 +1232,200 @@ fn spawn_child(argv: &[OsString], launch: Option<&LaunchToken>, new_instance: bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, os::unix::fs::symlink};
+
+    const FIXTURE_KIND: &str = "application/x-olo-default-app-fixture";
+    const OTHER_CHOICE: &[u8] = b"[Default Applications]\nimage/png=other.desktop;\n";
+
+    #[test]
+    fn looking_up_a_choice_skips_a_fifo_list() {
+        crate::in_private_config(&["FIFO choices"], |_, _| {
+            let path = choices_file();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            crate::open_tests::fifo(&path);
+            assert!(!is_chosen(FIXTURE_KIND));
+        });
+    }
+
+    #[test]
+    fn looking_up_a_handler_reaches_the_next_list_after_a_fifo() {
+        crate::in_private_config(&["FIFO mimeapps.list"], |_, root| {
+            let config = root.join("config");
+            fs::create_dir_all(&config).unwrap();
+            crate::open_tests::fifo(&config.join("mimeapps.list"));
+            let apps = root.join("home/.local/share/applications");
+            fs::create_dir_all(&apps).unwrap();
+            fs::write(apps.join("olo-test-handler.desktop"), "[Desktop Entry]\nType=Application\nName=Test handler\nExec=/bin/true %F\n").unwrap();
+            fs::write(apps.join("mimeapps.list"), format!("{DEFAULTS}\n{FIXTURE_KIND}=olo-test-handler.desktop;\n")).unwrap();
+            assert_eq!(handler(FIXTURE_KIND).as_ref().and_then(handler_id).as_deref(), Some("olo-test-handler.desktop"));
+        });
+    }
+
+    #[test]
+    fn a_bad_default_apps_mirror_preserves_both_inputs() {
+        crate::in_private_config(&["invalid mirror"], |_, root| {
+            let choice = choices_file();
+            let others = root.join("config/olo-mimeapps.list");
+            let invalid = b"[Default Applications]\ntext/plain=\xff.desktop;\n";
+            fs::create_dir_all(choice.parent().unwrap()).unwrap();
+            fs::write(&choice, OTHER_CHOICE).unwrap();
+            fs::write(&others, invalid).unwrap();
+            let result = set_default(FIXTURE_KIND, Some(&Handler::Ours("olo-viewer")));
+            let observed = (result.as_ref().err().map(io::Error::kind), fs::read(choice).unwrap() == OTHER_CHOICE, fs::read(others).unwrap() == invalid);
+            assert_eq!(observed, (Some(io::ErrorKind::InvalidData), true, true));
+        });
+    }
+
+    #[test]
+    fn a_default_that_would_make_the_mirror_too_large_preserves_both_inputs() {
+        crate::in_private_config(&["mirror output limit"], |_, root| {
+            let choice = choices_file();
+            let others = root.join("config/olo-mimeapps.list");
+            fs::create_dir_all(choice.parent().unwrap()).unwrap();
+            fs::write(&choice, OTHER_CHOICE).unwrap();
+            let mut mirror = vec![b'x'; 4 << 20];
+            mirror[0] = b'#';
+            *mirror.last_mut().unwrap() = b'\n';
+            fs::write(&others, &mirror).unwrap();
+            let result = set_default(FIXTURE_KIND, Some(&Handler::Ours("olo-viewer")));
+            let observed = (result.as_ref().err().map(io::Error::kind), fs::read(&choice).unwrap() == OTHER_CHOICE, fs::read(&others).unwrap() == mirror);
+            assert_eq!(observed, (Some(io::ErrorKind::FileTooLarge), true, true));
+        });
+    }
+
+    #[test]
+    fn editing_offers_preserves_invalid_choices_and_dangling_links() {
+        crate::in_private_config(&["unreadable offers"], |_, _| {
+            let path = choices_file();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let invalid = b"[Open With]\nimage/png=\xff.desktop;\n";
+            fs::write(&path, invalid).unwrap();
+            let hands = [Handler::Ours("olo-viewer")];
+            let invalid_edit = set_offered(FIXTURE_KIND, &hands);
+            let same_bytes = fs::read(&path).unwrap() == invalid;
+            fs::remove_file(&path).unwrap();
+            symlink("absent.list", &path).unwrap();
+            let dangling_edit = set_offered(FIXTURE_KIND, &hands);
+            let same_link = fs::read_link(&path).is_ok_and(|p| p == Path::new("absent.list"));
+            assert_eq!(
+                (invalid_edit.as_ref().err().map(io::Error::kind), same_bytes, dangling_edit.as_ref().err().map(io::Error::kind), same_link),
+                (Some(io::ErrorKind::InvalidData), true, Some(io::ErrorKind::NotFound), true)
+            );
+        });
+    }
+
+    fn check_config_fallback(value: &str) {
+        crate::in_private_config_with(
+            &[value],
+            |case, _| PathBuf::from(case),
+            |case, root| {
+                let home = root.join("home/.config");
+                let other = Path::new(case);
+                let choices = home.join("olo/default-apps.list");
+                let mirror = home.join("olo-mimeapps.list");
+                fs::create_dir_all(choices.parent().unwrap()).unwrap();
+                fs::write(&choices, OTHER_CHOICE).unwrap();
+                fs::write(&mirror, OTHER_CHOICE).unwrap();
+                set_default(FIXTURE_KIND, Some(&Handler::Ours("olo-viewer"))).unwrap();
+                for path in [choices, mirror] {
+                    let text = fs::read_to_string(path).unwrap();
+                    assert_eq!(listed(&text, DEFAULTS, FIXTURE_KIND), ["olo.viewer.desktop"]);
+                    assert_eq!(listed(&text, DEFAULTS, "image/png"), ["other.desktop"]);
+                }
+                assert!(!other.join("olo/default-apps.list").exists());
+                assert!(!other.join("olo-mimeapps.list").exists());
+            },
+        );
+    }
+
+    #[test]
+    fn relative_config_home_keeps_associations_under_home() {
+        check_config_fallback("relative");
+    }
+
+    #[test]
+    fn empty_config_home_keeps_associations_under_home() {
+        check_config_fallback("");
+    }
+
+    #[test]
+    fn publishing_the_browser_offer_leaves_the_old_temporary_file_alone() {
+        let dir = crate::test_dir::new("browser-offer-");
+        let apps = dir.path();
+        let chrome = apps.join(CHROME_ENTRY);
+        let old = apps.join(".olo-mimeapps.list.new");
+        fs::write(&chrome, "").unwrap();
+        fs::write(&old, "keep this file").unwrap();
+        assert!(offer_browser(apps).unwrap());
+        assert_eq!(fs::read_to_string(&old).as_deref().ok(), Some("keep this file"));
+        let list = apps.join("olo-mimeapps.list");
+        assert_eq!(defaults_in(&fs::read_to_string(&list).unwrap(), "text/html"), [CHROME_ENTRY]);
+        assert!(!offer_browser(apps).unwrap());
+        fs::remove_file(chrome).unwrap();
+        assert!(offer_browser(apps).unwrap());
+        assert!(!list.exists());
+    }
+
+    #[test]
+    fn publishing_the_browser_offer_leaves_the_old_temporary_fifo_alone() {
+        use std::os::unix::fs::FileTypeExt;
+
+        crate::in_private_config(&["FIFO browser temporary file"], |_, root| {
+            fs::write(root.join(CHROME_ENTRY), "").unwrap();
+            let old = root.join(".olo-mimeapps.list.new");
+            crate::open_tests::fifo(&old);
+            assert!(offer_browser(root).unwrap());
+            assert!(old.symlink_metadata().unwrap().file_type().is_fifo());
+        });
+    }
+
+    fn check_bad_browser_offers(chrome: bool) {
+        use std::os::unix::fs::FileTypeExt;
+
+        enum Input<'a> {
+            File(&'a [u8]),
+            Fifo,
+            DanglingLink,
+        }
+
+        crate::in_private_config(&["unreadable browser offers"], |_, root| {
+            let invalid = b"[Default Applications]\ntext/html=\xff.desktop;\n";
+            let oversized = vec![b' '; ASSOCIATION_LIMIT as usize + 1];
+            let inputs = [("invalid", Input::File(invalid)), ("fifo", Input::Fifo), ("dangling", Input::DanglingLink), ("oversized", Input::File(&oversized))];
+            let mut observed = Vec::new();
+            for (name, input) in inputs {
+                let apps = root.join(name);
+                fs::create_dir(&apps).unwrap();
+                if chrome {
+                    fs::write(apps.join(CHROME_ENTRY), "[Desktop Entry]\nType=Application\nName=Google Chrome\n").unwrap();
+                }
+                let path = apps.join("olo-mimeapps.list");
+                match &input {
+                    Input::File(bytes) => fs::write(&path, bytes).unwrap(),
+                    Input::Fifo => crate::open_tests::fifo(&path),
+                    Input::DanglingLink => symlink("missing.list", &path).unwrap(),
+                }
+                let result = offer_browser(&apps);
+                let preserved = match input {
+                    Input::File(bytes) => fs::read(&path).is_ok_and(|actual| actual == bytes),
+                    Input::Fifo => path.symlink_metadata().is_ok_and(|m| m.file_type().is_fifo()),
+                    Input::DanglingLink => fs::read_link(&path).is_ok_and(|target| target == Path::new("missing.list")),
+                };
+                observed.push((name, result, preserved));
+            }
+            assert!(observed.iter().all(|(_, result, preserved)| matches!(result, Ok(false)) && *preserved), "{observed:?}");
+        });
+    }
+
+    #[test]
+    fn installing_chrome_preserves_unreadable_browser_offers() {
+        check_bad_browser_offers(true);
+    }
+
+    #[test]
+    fn removing_chrome_preserves_unreadable_browser_offers() {
+        check_bad_browser_offers(false);
+    }
 
     #[test]
     fn desktop_children_keep_olos_log_and_only_requested_copies() {

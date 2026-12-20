@@ -140,9 +140,8 @@ pub fn render(data: &[u8], px: u32, own: bool) -> Option<Image> {
     Some(Image { width: px, height: px, rgba: pixmap.take(), premultiplied: true })
 }
 
-/// What changes when what's kept must be rendered again whatever the
-/// drawing: the style sheet's rules.
-const KEPT_VERSION: u32 = 3;
+/// Version 4 replaces icons rendered with external images.
+const KEPT_VERSION: u32 = 4;
 
 /// Where the pixels of drawing `path` at `px` are kept, and the start of
 /// the names of every keeping of it at that size (an older drawing's);
@@ -251,20 +250,14 @@ fn kept(cache: Option<&Path>, path: &Path, px: u32, theme: Option<(&str, &Recolo
     };
     if let Some((file, stem)) = kept
         && let Some(dir) = file.parent()
-        && std::fs::create_dir_all(dir).is_ok()
+        && crate::replace_file(&file, &image.rgba).is_ok()
     {
-        // (Whole or not there: written beside, then named.)
-        let tmp = dir.join(format!(".{}-{}", std::process::id(), file.file_name().unwrap_or_default().to_string_lossy()));
-        if std::fs::write(&tmp, &image.rgba).and_then(|()| std::fs::rename(&tmp, &file)).is_ok() {
-            // An older drawing's pixels at this size go.
-            for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                let name = old.file_name();
-                if name.to_string_lossy().starts_with(&stem) && Some(name.as_os_str()) != file.file_name() {
-                    let _ = std::fs::remove_file(old.path());
-                }
+        // An older drawing's pixels at this size go.
+        for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = old.file_name();
+            if name.to_string_lossy().starts_with(&stem) && Some(name.as_os_str()) != file.file_name() {
+                let _ = std::fs::remove_file(old.path());
             }
-        } else {
-            let _ = std::fs::remove_file(&tmp);
         }
     }
     Some(image)
@@ -273,6 +266,7 @@ fn kept(cache: Option<&Path>, path: &Path, px: u32, theme: Option<(&str, &Recolo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     const DRAWING: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <style>.o{stroke-width:1;paint-order:stroke}</style>
@@ -284,6 +278,51 @@ mod tests {
     fn pixel(img: &Image, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * img.width + x) * 4) as usize;
         [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2], img.rgba[i + 3]]
+    }
+
+    #[test]
+    fn concurrent_icon_renders_leave_the_old_temporary_fifo_alone() {
+        use std::{os::unix::fs::FileTypeExt, sync::Barrier, thread};
+
+        crate::in_private_config(&["FIFO icon temporary file"], |_, root| {
+            let cache = root.join("cache");
+            fs::create_dir(&cache).unwrap();
+            let drawing = root.join("icon.svg");
+            fs::write(&drawing, DRAWING).unwrap();
+            let (file, _) = kept_at(&cache, &drawing, 32, None).unwrap();
+            let old = cache.join(format!(".{}-{}", std::process::id(), file.file_name().unwrap().to_string_lossy()));
+            crate::open_tests::fifo(&old);
+            let start = Barrier::new(4);
+            let expected = render(DRAWING.as_bytes(), 32, true).unwrap().rgba;
+            thread::scope(|s| {
+                for _ in 0..4 {
+                    s.spawn(|| {
+                        start.wait();
+                        assert_eq!(own_in(&cache, &drawing, 32).unwrap().rgba, expected);
+                    });
+                }
+            });
+            assert_eq!(fs::read(&file).unwrap(), expected);
+            assert!(old.symlink_metadata().unwrap().file_type().is_fifo());
+            assert_eq!(fs::read_dir(&cache).unwrap().count(), 2);
+        });
+    }
+
+    #[test]
+    fn a_version_three_icon_is_rendered_again() {
+        let dir = crate::test_dir::new("svg-version-");
+        let cache = dir.path().join("cache");
+        fs::create_dir(&cache).unwrap();
+        let drawing = dir.path().join("icon.svg");
+        fs::write(&drawing, DRAWING).unwrap();
+        let (file, _) = kept_at(&cache, &drawing, 32, None).unwrap();
+        let filename = file.file_name().unwrap().to_str().unwrap();
+        let version = format!("-{KEPT_VERSION}.rgba");
+        let old = cache.join(format!("{}-3.rgba", filename.strip_suffix(&version).unwrap()));
+        fs::write(&old, vec![0; 32 * 32 * 4]).unwrap();
+        let img = own_in(&cache, &drawing, 32).unwrap();
+        assert_eq!(pixel(&img, 16, 16), [0, 0, 255, 255]);
+        assert!(!old.exists());
     }
 
     /// A drawing is drawn for its size: what's for large sizes is left

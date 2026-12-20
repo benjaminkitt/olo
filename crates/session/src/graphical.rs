@@ -526,6 +526,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_bad_browser_offer_does_not_stop_session_association_setup() {
+        let dir = crate::test_dir::new("session-browser-offer-");
+        let bin = dir.path().join("bin");
+        let config = dir.path().join("config");
+        let apps = dir.path().join("applications");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&apps).unwrap();
+        std::fs::write(apps.join(olo_xdg::open::CHROME_ENTRY), "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=google-chrome %U\n").unwrap();
+        let offer = apps.join("olo-mimeapps.list");
+        let invalid = b"[Default Applications]\ntext/html=\xff.desktop;\n";
+        std::fs::write(&offer, invalid).unwrap();
+        open_for_others(&bin, &config, &apps).unwrap();
+        assert_eq!(std::fs::read(&offer).unwrap(), invalid);
+        assert!(std::fs::read_to_string(config.join("olo-mimeapps.list")).unwrap().contains("[Default Applications]"));
+    }
+
     /// pbcopy and pbpaste are Olo's, beside them, unless the person has
     /// their own.
     #[test]
