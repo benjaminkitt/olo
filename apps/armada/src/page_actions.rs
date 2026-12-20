@@ -73,12 +73,15 @@ impl ArmadaApp {
         let view = match self.action_page() {
             Page::Bar(_) => view.item("Actions…", "page.actions").enabled(self.helm.active || self.tab != MainTab::Screens || self.screens_ready()),
             Page::Status => {
+                // (Behind the sidebar alone the commands keep their places, off:
+                // `page_command` asks these menus again before it acts.)
+                let shown = self.board_selection_shown();
                 let selected = self.selected_board_items();
                 let mut menu = actions();
                 for (section, command) in board::SECTIONS.into_iter().zip(MOVES) {
-                    menu = menu.item(board::move_label(section), command).enabled(self.active_tree.is_some() && selected.iter().any(|e| e.section != section));
+                    menu = menu.item(board::move_label(section), command).enabled(shown && self.active_tree.is_some() && selected.iter().any(|e| e.section != section));
                 }
-                view.submenu(menu.separator().item("Show Selected Items", "board.reader").enabled(!selected.is_empty() && self.active_split().is_some_and(|s| !s.gave_way())))
+                view.submenu(menu.separator().item("Show Selected Items", "board.reader").enabled(shown && !selected.is_empty() && self.active_split().is_some_and(|s| !s.gave_way())))
             }
             Page::Fleet => view.submenu(actions().submenu(self.fleet_destinations())),
             Page::Ports => view.submenu(self.port_actions(actions())),

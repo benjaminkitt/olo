@@ -2708,10 +2708,7 @@ impl ArmadaApp {
         self.vault_changed();
         self.last_updated = Some(chrono::Local::now().time());
         self.close_gone_advanced();
-        // (An entry gone is selected no more; nothing is selected for the person: what is
-        // selected is what a message from Status's bar is said to be about.)
-        let board = &self.board;
-        self.selected_board_entries.retain(|id| board.iter().any(|e| &e.id == id));
+        self.keep_board_selection();
         if host_too {
             self.screens = snap.screens;
             self.screens_listed(cx);
@@ -3705,7 +3702,9 @@ impl ArmadaApp {
             .shortcut(olo_kit_base::keys::Shortcut { key: olo_kit::keys::evdev("down"), shift: false, command: false, alt: true })
             .enabled(later_msg);
 
-        let dismissing = self.selected_board_entries.len();
+        // (Dismiss counts what is selected only while the window shows it. Elsewhere it
+        // reads as with nothing selected, and is off.)
+        let dismissing = if self.board_selection_shown() { self.selected_board_entries.len() } else { 0 };
         let board_action_label = crate::board::dismiss_label(dismissing);
         // (The project's own commands first; New Project… on ⌥⌘N, ⌘N being New File
         // Manager's on this desktop.)
@@ -3725,7 +3724,7 @@ impl ArmadaApp {
             .enabled(has_project && !self.leaving_host() && self.held_agents().next().is_some())
             .separator()
             .item(board_action_label, "board.dismiss")
-            .enabled(dismissing > 0 && self.pending_confirm.is_none())
+            .enabled(dismissing > 0 && self.conn.is_some() && self.pending_confirm.is_none())
             .item("Make This Fork the Lead", "tree.adopt")
             .enabled(is_ro_fork);
         let new = side_new_menu([&armada_menu, &tree_menu]).open_with("New…", "project.actions");
@@ -7374,6 +7373,9 @@ impl ArmadaApp {
                     }
                     if self.active_tree.as_deref() == Some(tree_id.as_str()) {
                         self.board = entries;
+                        // (As a refresh leaves it: an entry another person dismissed stayed
+                        // in a question that still counted it.)
+                        self.keep_board_selection();
                         cx.invalidate();
                     }
                 }
@@ -7742,15 +7744,19 @@ impl ArmadaApp {
             Msg::DismissSelectedBoardEntries => {
                 // (One goes at once, as Complete Item went, its owner told by the host where
                 // that is an agent's harness; several only once the person has said so, the
-                // question saying how many.)
+                // question saying how many. Only entries the window shows, with the host
+                // there and no question open: its command comes from the Project menu on
+                // every page.)
+                if !self.board_selection_shown() || self.conn.is_none() || self.pending_confirm.is_some() {
+                    return;
+                }
                 match self.selected_board_entries.as_slice() {
                     [] => {}
                     [one] => self.message(Msg::RemoveBoardEntry(one.clone()), cx),
-                    several if self.pending_confirm.is_none() => {
+                    several => {
                         self.pending_confirm = Some(ConfirmAction::DismissBoardEntries { ids: several.to_vec() });
                         cx.invalidate();
                     }
-                    _ => {}
                 }
             }
             Msg::RemoveBoardEntry(entry_id) => {
@@ -7842,6 +7848,12 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             Msg::ExecuteConfirm => {
+                // (Dismiss is answered only over the entries it asks about, with the host
+                // there. Behind the sidebar alone its card isn't drawn, and the question
+                // stands until the page is back.)
+                if matches!(self.pending_confirm, Some(ConfirmAction::DismissBoardEntries { .. })) && (!self.board_selection_shown() || self.conn.is_none()) {
+                    return;
+                }
                 let Some(action) = self.pending_confirm.take() else { return };
                 match action {
                     ConfirmAction::RemoveVaultItem { item_id, title, .. } => {
@@ -11107,6 +11119,8 @@ mod tree_rows {
         // buttons as they stand, left to right.)
         type Put = Box<dyn Fn(&mut ArmadaApp) + Send>;
         type Question = (MainTab, fn() -> Put, &'static str, [&'static str; 2]);
+        // (Status asks about a job over its Jobs, and about entries over its List.)
+        let view_of = |title: &str| if title == "Dismiss 2 items?" { crate::board::BoardView::List } else { crate::board::BoardView::Jobs };
         let questions: [Question; 4] = [
             (
                 MainTab::Vault,
@@ -11129,9 +11143,10 @@ mod tree_rows {
             ),
         ];
         for (tab, put, title, buttons) in questions {
+            let view = view_of(title);
             ask(&window, move |app, cx| {
                 app.message(Msg::SelectTab(tab.index()), cx);
-                app.board_pane.view = crate::board::BoardView::Jobs;
+                app.board_pane.view = view;
             });
             drained(&asked);
             for key in ["enter", "escape"] {

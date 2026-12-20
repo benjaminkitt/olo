@@ -1001,6 +1001,9 @@ impl ArmadaApp {
         self.abandon_pending_terminal(cx);
         if self.conn.take().is_some() {
             self.connect_generation += 1;
+            // (A question in the page can't be answered without the host, and its card
+            // stood with a button that did nothing. What is selected stays.)
+            self.pending_confirm = None;
             self.forget_accounts(cx);
             self.ports = Default::default();
             self.presence_out = None;
