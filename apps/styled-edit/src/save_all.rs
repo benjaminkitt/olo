@@ -1290,12 +1290,18 @@ impl DocView {
     }
 
     /// The act is over: the alert about a header and footer a row
-    /// couldn't keep, if one waits.
+    /// couldn't keep, if one waits. The window comes forward first, so
+    /// the alert, which comes forward as it opens, ends in front of it
+    /// with the keyboard. (Brought forward after, the window took the
+    /// keyboard from its alert, and Return typed into the document.) With
+    /// an alert of its own already up (a read's error, which this alert
+    /// waits for), the window stays where it is, and that alert keeps the
+    /// keyboard.
     pub(crate) fn act_over(&mut self, front: bool, cx: &mut Cx<Self>) {
-        self.say_page_alert(cx);
-        if front {
+        if front && !self.read_error_up && !self.page_alert_up {
             cx.activate_window();
         }
+        self.say_page_alert(cx);
     }
 
     /// Whether the window may close now. With the alert about a header

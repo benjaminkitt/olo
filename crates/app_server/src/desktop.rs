@@ -124,6 +124,11 @@ pub struct WindowMeta {
     /// It was the focused window before an in-place restart, put back at
     /// this time.
     pub restored_focus: Cell<Option<std::time::Instant>>,
+    /// A new window not drawn yet that a window coming back took the
+    /// keyboard from (`restore_placement`): the id of the window that
+    /// took it, which gives it back as this one draws, if it still has
+    /// it (`give_when_drawn`).
+    pub focus_when_drawn: Cell<Option<u64>>,
     /// A window placed behind as one of an act a newer one superseded:
     /// an alert naming no parent (`layout::place_in_display_middle`), or
     /// a window opened directly over its parent without the keyboard
@@ -166,6 +171,11 @@ pub struct WindowMeta {
     /// The id of the window it came back as (`Placement::id`; 0: none),
     /// by which others back on their own are stacked beside it.
     pub was: Cell<u64>,
+    /// The window it names as its parent, by id, once that has gone (0:
+    /// none): a client's windows go one by one, its alert after the
+    /// window it was over, and the alert is remembered as over that
+    /// window still (`Placement::parent`).
+    pub parent_went: Cell<u64>,
     /// A move it asked for before it showed (a tab torn off a strip,
     /// moved from its first frame): started once it is in its place.
     pub pending_move: Cell<Option<smithay::utils::Serial>>,
@@ -389,6 +399,7 @@ impl WindowElement {
             no_buffer: Cell::new(false),
             refit_on_map: Cell::new(false),
             restored_focus: Cell::new(None),
+            focus_when_drawn: Cell::new(None),
             kept_back: Cell::new(false),
             held_at: Cell::new(None),
             born_in: Cell::new(None),
@@ -400,6 +411,7 @@ impl WindowElement {
             put_back: Cell::new(false),
             slot: Cell::new(0),
             was: Cell::new(0),
+            parent_went: Cell::new(0),
             pending_move: Cell::new(None),
             centred: Cell::new(None),
             in_use: Cell::new(false),

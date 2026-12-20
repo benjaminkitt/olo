@@ -1633,6 +1633,46 @@ fn a_header_and_footer_a_row_couldnt_keep_are_said_after_the_question() {
     app.quit_done();
 }
 
+/// The alert about a header and footer the act's first window couldn't
+/// keep asks to come forward after its window does, so the alert ends in
+/// front with the keyboard. Before, the window asked after its alert,
+/// took the keyboard from it, and Return typed a new line into the
+/// document instead of putting the alert away. (The other window kept
+/// what it had and says nothing: only the first comes forward.)
+#[test]
+fn the_alert_about_a_header_and_footer_comes_forward_after_its_window() {
+    if !own_program("the_alert_about_a_header_and_footer_comes_forward_after_its_window") {
+        return;
+    }
+    let app = App::start();
+    doc::testing::refuse_attributes_in(&app.dir);
+    let (notes, plan) = (app.file("Notes.md", "Notes"), app.file("Plan.md", "Plan"));
+    on(&opened(&notes), |d, _| {
+        typed(d, " for today");
+        d.doc.page = Some(doc::Page { header: [String::new(), "Minutes".into(), String::new()], ..doc::Page::default() });
+    });
+    on(&opened(&plan), |d, _| typed(d, " for today"));
+    to_hub(ToHub::Quit);
+    let question = app.question();
+    press(&question, "Save All");
+    assert_eq!(app.act_ended(), "alerts");
+    ended(&question, "the question gone");
+    // (Each window has taken the act's end.)
+    for (_, window) in documents() {
+        on(&window, |_, _| ());
+    }
+    let title = crate::page_not_kept_said("Notes.md", false).split("\n\n").next().unwrap().to_owned();
+    let asked: Vec<(u64, Vec<String>)> = olo_kit::ask_windows_with(HANG_GUARD, |cx, reply| {
+        cx.flush_then(move |cx| {
+            let _ = reply.send((cx.asked_forward(), olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect()));
+        });
+    });
+    let last = asked.iter().max_by_key(|(at, _)| *at).map(|(_, said)| said.clone()).unwrap_or_default();
+    assert!(last.iter().any(|line| line.contains(&title)), "the last window to come forward wasn’t the alert: {last:?}");
+    close_what_is_left();
+    app.quit_done();
+}
+
 /// A window that took the file Save All made beside its original keeps
 /// its mode, its text and its Undo: its next Save writes that file
 /// without asking, and Undo still reaches what was typed before.
@@ -2431,6 +2471,46 @@ fn a_header_and_footer_alert_and_a_read_error_come_one_at_a_time() {
     on(&plan, |_, _| ());
     assert!(says(&cant_open_said("Plan.md")), "the read's error was never said: {:?}", said());
     press_in_alert_saying(cant_open_said("Plan.md"), "OK");
+    quits_without_notes(&app);
+}
+
+/// A Quit asked for while a window's read error is up, its alert about
+/// the header and footer waiting behind it, leaves the read error in
+/// front of its window with the keyboard. Before, the act's end brought
+/// the window forward over the read error, the alert about the header
+/// and footer waited on, and Return typed into the document.
+#[test]
+fn a_quit_over_a_read_error_leaves_it_the_keyboard() {
+    if !own_program("a_quit_over_a_read_error_leaves_it_the_keyboard") {
+        return;
+    }
+    let app = App::start();
+    let (question, plan, alert) = page_not_said(&app);
+    let path = app.dir.join("Plan.md");
+    let release = hold_next(&plan);
+    let _ = folder_at(&path);
+    plan.messenger().send(DocMsg::OnDisk(vec![path.clone()]));
+    assert!(on(&plan, |d, _| matches!(d.work, Work::Reading(_))), "the file wasn't read again");
+    press(&question, "OK");
+    assert_eq!(app.act_ended(), "ended");
+    released(&plan, release, "the read of a folder");
+    let error = cant_open_said("Plan.md");
+    assert!(says(&error), "{:?}", said());
+    to_hub(ToHub::Quit);
+    assert_eq!(app.act_ended(), "alerts");
+    let window_at = on(&plan, |_, cx| cx.asked_forward());
+    assert_eq!(said_times(&alert), 0, "the alert came over the read's error: {:?}", said());
+    let asked: Vec<(u64, Vec<String>)> = olo_kit::ask_windows_with(HANG_GUARD, |cx, reply| {
+        cx.flush_then(move |cx| {
+            let _ = reply.send((cx.asked_forward(), olo_kit::agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect()));
+        });
+    });
+    let error_at = asked.iter().find(|(_, said)| said.iter().any(|line| line.contains(&error))).map(|(at, _)| *at);
+    assert!(error_at.is_some_and(|at| window_at < at), "the window came forward over its read error, which lost the keyboard: {window_at} after {error_at:?}");
+    press_in_alert_saying(error, "OK");
+    on(&plan, |_, _| ());
+    assert_eq!(said_times(&alert), 1, "{:?}", said());
+    press_in_alert_saying(alert, "OK");
     quits_without_notes(&app);
 }
 

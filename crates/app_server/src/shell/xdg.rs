@@ -200,6 +200,13 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         };
         window.meta().fullscreen.set(false);
         self.clear_fullscreen_surface(surface.wl_surface(), None);
+        // Its alerts and dialogs, going after it, are remembered as over
+        // it (`Placement::parent`).
+        for child in self.all_windows() {
+            if child.0.toplevel().and_then(|t| t.parent()).as_ref() == Some(surface.wl_surface()) {
+                child.meta().parent_went.set(window.id());
+            }
+        }
         self.remember_placement(&window, surface.wl_surface().client().is_none());
         // (Its frame for a display's turn back goes with it: sensors.rs.)
         self.forget_kept_frame(&window);
@@ -1588,6 +1595,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if a.glow_new_windows && a.glow_seconds > 0 {
             window.meta().glow.set(Some((std::time::Instant::now(), std::time::Duration::from_secs(a.glow_seconds.min(60) as u64))));
         }
+        self.give_when_drawn(window);
+        self.new_alert_shown(window);
         self.move_asked_before(window);
     }
 

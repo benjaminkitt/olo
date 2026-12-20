@@ -101,6 +101,10 @@ const KEEP: Duration = Duration::from_secs(60);
 const RESTART_KEEP: Duration = Duration::from_secs(15 * 60);
 /// At most this many closed windows are remembered.
 const MAX_REMEMBERED: usize = 200;
+/// `Placement::parent_slot` of an alert or a dialog whose parent wasn't
+/// saved with it (closed for good): no window's slot, so its place is
+/// no other window's.
+const GONE_PARENT: u64 = u64::MAX;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Placement {
@@ -176,6 +180,21 @@ pub struct Placement {
     /// size: the alert's was the place remembered under its title.)
     #[serde(default)]
     pub transient: bool,
+    /// The window it named as its parent, by its id here (0: none, or
+    /// read from the last app_server's file). An alert's or a dialog's
+    /// place is taken only by one over the same window, and the place of
+    /// one over no window only by another over none. (StyledEdit's alert
+    /// over its document, opened as the app came back, took the place of
+    /// the run's report, which was over no window, and with it the
+    /// report's keyboard hand-back: the document kept the keyboard behind
+    /// its alert.)
+    #[serde(skip)]
+    pub parent: u64,
+    /// The slot in the saved list of the window it named as its parent
+    /// (0: none, `GONE_PARENT`: one gone for good), by which it finds
+    /// that window after a restart, where ids start again.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub parent_slot: u64,
     /// The display it was on: its name and place. Back on that display
     /// unchanged, it is put back exactly; only after the displays changed
     /// is it fitted to them again.
@@ -416,6 +435,8 @@ impl<B: Backend + 'static> AnvilState<B> {
             at: now(),
             pid: meta.owner.borrow().as_ref().map_or(0, |(pid, _)| *pid),
             transient: Self::transient(w),
+            parent: self.parent_id(w),
+            parent_slot: 0,
             client: meta.owner.borrow().as_ref().map(|(_, c)| c.clone()),
             screen,
             screen_key,
@@ -473,6 +494,15 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// none.
     fn transient(w: &WindowElement) -> bool {
         w.0.toplevel().is_some_and(|t| t.parent().is_some()) || crate::shell::groups::is_parentless_alert(w)
+    }
+
+    /// The id of the window `w` names as its parent (0: none): the one it
+    /// was over, though that went a moment before it.
+    fn parent_id(&self, w: &WindowElement) -> u64 {
+        if !w.0.toplevel().is_some_and(|t| t.parent().is_some()) {
+            return 0;
+        }
+        self.parent_window(w).map_or_else(|| w.meta().parent_went.get(), |p| p.id())
     }
 
     /// Remember a window that is going away (it may come straight back, as
@@ -551,7 +581,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         let order = stacking_order(&showing, &gone);
         let depth_of = |who: Who| order.iter().position(|w| *w == who).map_or(0, |i| i as u32 + 1);
         let depth_of_gone = |was: WasAt| went.iter().position(|(w, _)| *w == was).map_or(0, |at| depth_of(Who::Gone(at)));
-        let mut list: Vec<Placement> = self
+        // (With each open window's ids, for the places over them: its
+        // own, and the id and the slot it came back from.)
+        struct Open {
+            id: u64,
+            was: u64,
+            slot: u64,
+        }
+        let (here, mut list): (Vec<Open>, Vec<Placement>) = self
             .all_windows()
             .iter()
             .enumerate()
@@ -565,9 +602,10 @@ impl<B: Backend + 'static> AnvilState<B> {
                         depth => depth,
                     }
                 };
-                Some(Placement { depth, ..p })
+                let meta = w.meta();
+                Some((Open { id: w.id(), was: meta.was.get(), slot: meta.slot.get() }, Placement { depth, ..p }))
             })
-            .collect();
+            .unzip();
         // Each window's slot, by its id (the list follows `all_windows`
         // where it has a place).
         let windows = self.all_windows();
@@ -580,11 +618,44 @@ impl<B: Backend + 'static> AnvilState<B> {
             };
             Placement { depth, ..p.clone() }
         }));
+        // The slot each came back from after the last restart (0: none),
+        // which a place over it read from that file still names.
+        let came_from: Vec<u64> = list
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match p.slot {
+                0 if i < open => here[i].slot,
+                slot => slot,
+            })
+            .collect();
         let (active, displays) = (self.workspace(), self.showing.iter().map(|(k, ws)| (k.clone(), *ws)).collect::<Vec<_>>());
         for (i, p) in list.iter_mut().enumerate() {
             p.showing = Some(active);
             p.displays = displays.clone();
             p.slot = i as u64 + 1;
+        }
+        // Each alert's or dialog's place names its parent's slot: the
+        // window open by its id, by the id it came back from, or (back but
+        // not shown yet) by the id of the place it claimed; the one
+        // remembered by its id then; or the one back from the slot it
+        // names after the last restart.
+        let parent_slots: Vec<u64> = list
+            .iter()
+            .map(|p| {
+                let is_parent = |j: usize| match (p.parent, p.parent_slot) {
+                    (0, 0) => false,
+                    (0, slot) => came_from[j] == slot,
+                    (id, _) => list[j].id == id || (j < open && (here[j].id == id || here[j].was == id)),
+                };
+                match (0..list.len()).find(|&j| is_parent(j)) {
+                    Some(j) => j as u64 + 1,
+                    None if p.parent != 0 || p.parent_slot != 0 => GONE_PARENT,
+                    None => 0,
+                }
+            })
+            .collect();
+        for (p, slot) in list.iter_mut().zip(parent_slots) {
+            p.parent_slot = slot;
         }
         // Each tile names its window's slot or all its group's slots.
         let slot_of = |id: u64| ids.iter().position(|&i| i == id).filter(|&i| i < open).map(|i| i as u64 + 1);
@@ -694,15 +765,30 @@ impl<B: Backend + 'static> AnvilState<B> {
         let restarted = |e: &Placement| {
             !transient && age(e) < RESTART_KEEP.as_secs() && e.pid > 0 && owner.as_ref().is_some_and(|(pid, _)| e.pid != *pid) && !std::path::Path::new(&format!("/proc/{}", e.pid)).exists()
         };
+        // Over a window, only the place of one that was over that window:
+        // by its id here, the id it came back from, or the slot it came
+        // back from after a restart. (Not found, it names one gone: no
+        // place is its.) Over none, only the place of one over none.
+        let parent = window.0.toplevel().is_some_and(|t| t.parent().is_some()).then(|| {
+            self.parent_window(window).map_or((0, 0, 0), |p| {
+                let meta = p.meta();
+                let back = meta.returning.borrow();
+                (p.id(), back.as_ref().map_or(meta.was.get(), |b| b.id), back.as_ref().map_or(meta.slot.get(), |b| b.slot))
+            })
+        });
+        let over = |e: &Placement| match parent {
+            Some((id, was, slot)) => (e.parent != 0 && (e.parent == id || e.parent == was)) || (e.parent_slot != 0 && e.parent_slot == slot),
+            None => e.parent == 0 && e.parent_slot == 0,
+        };
         // By the key its app gave it, if it gave one: that window's place,
         // and no other's.
         let key = restore_key(window);
         // (And a window's place is a window's, an alert's an alert's.)
-        let theirs = |e: &Placement| (e.key.is_none() || e.key == key) && e.transient == transient;
+        let theirs = |e: &Placement| (e.key.is_none() || e.key == key) && e.transient == transient && over(e);
         let i = key.as_ref().and_then(|_| {
             (0..self.layout.len()).rev().find(|&i| {
                 let e = &self.layout[i];
-                e.app_id == app_id && e.key == key && e.transient == transient && (same(e) || restarted(e))
+                e.app_id == app_id && e.key == key && e.transient == transient && over(e) && (same(e) || restarted(e))
             })
         });
         // The newest first: the place it had last.
@@ -712,8 +798,12 @@ impl<B: Backend + 'static> AnvilState<B> {
                 e.app_id == app_id && theirs(e) && (e.title == title && (same(e) || restarted(e)))
             })
         });
-        // Titles can change (a terminal's follows its directory).
-        let i = i.or_else(|| (0..self.layout.len()).rev().find(|&i| same(&self.layout[i]) && self.layout[i].app_id == app_id && theirs(&self.layout[i])))?;
+        // Titles can change (a terminal's follows its directory). An
+        // alert's or a dialog's can't: it is all that tells it from another
+        // over the same window. (StyledEdit's alert over its document took
+        // the place of the Header & Footer dialog that had been over the
+        // document, 20 points off its own centre.)
+        let i = i.or_else(|| (0..self.layout.len()).rev().find(|&i| !transient && same(&self.layout[i]) && self.layout[i].app_id == app_id && theirs(&self.layout[i])))?;
         Some(self.layout.remove(i))
     }
 
@@ -777,6 +867,9 @@ impl<B: Backend + 'static> AnvilState<B> {
             return true;
         }
         let Some(mut p) = claimed.or_else(|| self.take_placement(&window)) else { return true };
+        // (Coming back: its place decides its keyboard, below, not what
+        // was kept for it as a new window: `focus_when_drawn`.)
+        meta.focus_when_drawn.set(None);
         // An app started again whose windows are pinned (the window
         // menu's Pin ▸): its pin is where it goes, on the display and
         // workspace it opens on now, not where its window was
@@ -900,6 +993,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         // keyboard it took as it opened: not given since to one put back
         // focused. (A quiet window took none.)
         let took = !quiet && self.focused_window().is_some_and(|f| f == window || !f.meta().placed.get());
+        // The window whose keyboard this gives, and where it went (to it,
+        // or to an alert over it): checked again once stacked, below.
+        let mut gave: Option<(WindowElement, WindowElement)> = None;
+        // Its own window over it with the keyboard, and whether that has
+        // drawn: one not drawn yet keeps nothing, and a new one (not
+        // coming back) takes the keyboard back as it draws, below.
+        let child = self.modal_child_focused(&window);
+        let newcomer = child.as_ref().filter(|(c, drawn)| !drawn && !self.held(c) && !c.meta().placed.get() && c.meta().returning.borrow().is_none()).map(|(c, _)| c.clone());
         if p.minimized {
             // Minimized, on its own workspace (showing or not).
             self.minimize(&window);
@@ -910,12 +1011,19 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.move_to_workspace(&window, p.workspace);
         } else if quiet {
             // (Above.)
-        } else if let Some(child) = self.modal_child_focused(&window) {
-            // An alert it opened as its app started, shown before it, has
-            // the keyboard: it keeps it, over it.
-            self.focus_window(&child);
+        } else if let Some((child, true)) = child {
+            // An alert or a dialog it opened as its app started, shown
+            // before it, has the keyboard: it keeps it, over it. (An
+            // alert shown over it comes before a dialog: `alert_over`.)
+            let over = self.is_or_over(child.clone(), &window);
+            let to = self.alert_over(&window).filter(|_| over).unwrap_or(child);
+            self.focus_window(&to);
+            gave = over.then(|| (window.clone(), to));
         } else if p.focused {
-            self.focus_window(&window);
+            // (To the alert shown over it, if one is: `alert_over`.)
+            let to = self.alert_over(&window).unwrap_or_else(|| window.clone());
+            self.focus_window(&to);
+            gave = Some((window.clone(), to));
         } else if alone {
             // (Below.)
         } else {
@@ -925,10 +1033,15 @@ impl<B: Backend + 'static> AnvilState<B> {
             // front, not under that window.)
             // (Not a later window of an act not raised yet: the act gives
             // the keyboard, raise_group.rs.)
+            // (To the alert shown over that window, if one is, though:
+            // `alert_over`.)
             let coming_back = |w: &&WindowElement| !self.held(w) && w.meta().restored_focus.get().is_some_and(|t| t.elapsed() < KEEP);
             let front = self.space.elements().rev().find(coming_back).cloned().unwrap_or_else(|| window.clone());
-            self.focus_window(&front);
+            let to = self.alert_over(&front).unwrap_or_else(|| front.clone());
+            self.focus_window(&to);
+            gave = Some((front, to));
         }
+        let chain_gave = gave.is_some();
         // It took the keyboard as it opened, as new windows do, and became
         // the active window (and putting it away may have handed them on):
         // back to what had them. Not to a later window of an act not
@@ -936,7 +1049,19 @@ impl<B: Backend + 'static> AnvilState<B> {
         // them till then.
         let held_surface = |s: &WlSurface| self.window_for_surface(s).map_or_else(|| self.raise_groups.held(s, None), |w| self.held(&w));
         let to_held = before.as_ref().and_then(|b| b.wl_surface()).is_some_and(|s| held_surface(&s)) || active.as_ref().is_some_and(|w| self.held(w));
-        if alone && !p.focused && took && !to_held {
+        // An alert over the window that had them, or over a window over
+        // that one (beside another alert over it), keeps them, and the
+        // front one of those alerts has them once stacked (below). Handed
+        // back, they went to its parent behind it, and Return typed into
+        // StyledEdit's document instead of answering its alert. (A dialog
+        // that isn't an alert, a Find panel, gives them back.)
+        let parent = self.parent_window(&window).filter(|_| crate::shell::groups::is_alert(&window));
+        let before_window = before.as_ref().and_then(|b| b.wl_surface()).and_then(|s| self.window_for_surface(&s));
+        let over_before = parent.as_ref().zip(before_window).is_some_and(|(parent, b)| self.is_or_over(b, parent));
+        if alone && !p.focused && took && !to_held && over_before && gave.is_none() {
+            gave = parent.map(|parent| (parent, window.clone()));
+        }
+        if alone && !p.focused && took && !to_held && !over_before {
             if let Some(keyboard) = self.seat.get_keyboard()
                 && let Some(before) = before.filter(smithay::utils::IsAlive::alive)
                 && keyboard.current_focus().as_ref() != Some(&before)
@@ -960,6 +1085,26 @@ impl<B: Backend + 'static> AnvilState<B> {
             && self.space.element_location(&window).is_some()
         {
             self.restack_alone(&window, under, over);
+        }
+        // Stacked again, another alert over the window whose keyboard
+        // this gave may be in front of the one given it (two alerts back
+        // over a document in another order than they were stacked): the
+        // front one takes it, as the person sees them.
+        if let Some((base, to)) = gave
+            && self.focused_window().as_ref() == Some(&to)
+            && let Some(front) = self.alert_over(&base).filter(|f| *f != to)
+        {
+            self.focus_window(&front);
+        }
+        // A new window of its own over it, not drawn yet, gave up the
+        // keyboard to a window that isn't an alert: it takes it back as it
+        // draws, if that window still has it (`give_when_drawn`). (Given
+        // to an alert instead, the keyboard stays with the alert.)
+        if chain_gave
+            && let Some(newcomer) = newcomer
+            && let Some(now) = self.focused_window().filter(|f| *f != newcomer && !crate::shell::groups::is_alert(f))
+        {
+            newcomer.meta().focus_when_drawn.set(Some(now.id()));
         }
         // A quiet window stays behind the window with the keyboard, as it
         // opened: mapping it here put it on top, and its act, or none if
@@ -1079,6 +1224,65 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
+    /// A new window, drawn now, that a window coming back took the
+    /// keyboard from before it drew (`restore_placement`,
+    /// `focus_when_drawn`): it takes it back, if the window that took it
+    /// still has it and this one is shown. A window the person went to
+    /// meanwhile keeps it, as it does from one put away with a window on
+    /// another workspace that it moved to (`go_with`).
+    pub(crate) fn give_when_drawn(&mut self, window: &WindowElement) {
+        let Some(from) = window.meta().focus_when_drawn.take() else { return };
+        if self.space.element_location(window).is_some() && !self.quiet(window) && !self.held(window) && self.focused_window().is_some_and(|f| f.id() == from) {
+            self.focus_window(window);
+        }
+    }
+
+    /// A new alert (not one put back), drawn now in front of the alerts
+    /// over its window (or over an alert over it): in the minute after a
+    /// restart, the keyboard it took as it opened may have gone to that
+    /// window or to an alert over it, as another window came back
+    /// (`restore_placement`). It takes the keyboard again, or Return would
+    /// answer the alert behind it.
+    pub(crate) fn new_alert_shown(&mut self, alert: &WindowElement) {
+        if !crate::shell::groups::is_alert(alert) || self.quiet(alert) {
+            return;
+        }
+        // The window at the foot of those it is over (an alert over an
+        // alert over a document: the document), no further than there are
+        // windows.
+        let Some(mut root) = self.parent_window(alert) else { return };
+        let most = self.space.elements().count() + self.parked.0.borrow().len() + self.waiting_for_parent.len();
+        for _ in 0..most {
+            match self.parent_window(&root) {
+                Some(parent) if parent != *alert => root = parent,
+                _ => break,
+            }
+        }
+        let coming_back = |w: &WindowElement| w.meta().restored_focus.get().is_some_and(|t| t.elapsed() < KEEP);
+        let family_back = self.space.elements().any(|w| coming_back(w) && self.is_or_over(w.clone(), &root));
+        if family_back
+            && let Some(focused) = self.focused_window()
+            && focused != *alert
+            && self.is_or_over(focused, &root)
+            && self.alert_over(&root).as_ref() == Some(alert)
+        {
+            self.focus_window(alert);
+        }
+    }
+
+    /// The front-most alert shown over `base` (or over an alert over it),
+    /// which takes the keyboard given to `base` as windows come back:
+    /// given to the window behind it, Return typed into StyledEdit's
+    /// document instead of answering its alert. Read from what is shown,
+    /// whatever order the windows came back in: not one held for an act,
+    /// nor one not drawn yet (begun, it is in the space before its first
+    /// content) or unmapped since. A dialog that isn't an alert (a Find
+    /// panel) leaves the keyboard to its window.
+    fn alert_over(&self, base: &WindowElement) -> Option<WindowElement> {
+        let shown = |w: &WindowElement| w.meta().placed.get() && !w.meta().no_buffer.get() && !self.held(w);
+        self.space.elements().rev().find(|w| *w != base && crate::shell::groups::is_alert(w) && shown(w) && self.is_or_over((*w).clone(), base)).cloned()
+    }
+
     /// The window with the keyboard, where it is `window`'s own over it: a
     /// dialog or an alert naming it as parent, or an alert of its app
     /// naming none. An app that asks something as it starts (Rex showing
@@ -1088,13 +1292,23 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// (`restore_placement`), and the alert sat grey, Return and Escape
     /// going to the window under it (Opus 5.5's look at the Move window,
     /// 2026-11-25: "a dialog with a grey tab looks dead"). It keeps it.
-    fn modal_child_focused(&self, window: &WindowElement) -> Option<WindowElement> {
+    /// Not a dialog that isn't an alert coming back itself (a Find
+    /// panel): it took the keyboard only as it opened, and gives it to
+    /// the window or to an alert over it. With whether it has drawn: one
+    /// not drawn yet keeps nothing (`restore_placement`).
+    fn modal_child_focused(&self, window: &WindowElement) -> Option<(WindowElement, bool)> {
         use smithay::reexports::wayland_server::Resource;
+        // (Drawn: one only begun, before its first commit or after it,
+        // shows nothing. One drawn before its window was placed waits for
+        // it, unplaced: `hold_for_parent`.)
+        let drawn = |f: &WindowElement| (f.meta().placed.get() || self.waiting_for_parent.contains(f)) && !f.meta().no_buffer.get() && !self.held(f);
         let focused = self.focused_window().filter(|f| f != window)?;
-        let names_it = focused.0.toplevel().and_then(|t| t.parent()).is_some_and(|p| window.wl_surface().as_deref() == Some(&p));
+        let new_or_alert = crate::shell::groups::is_alert(&focused) || !focused.meta().put_back.get();
+        let names_it = new_or_alert && focused.0.toplevel().and_then(|t| t.parent()).is_some_and(|p| window.wl_surface().as_deref() == Some(&p));
         let client = |w: &WindowElement| w.wl_surface().and_then(|s| s.client()).map(|c| c.id());
         let its_apps_alert = crate::shell::groups::is_parentless_alert(&focused) && client(&focused).is_some() && client(&focused) == client(window);
-        (names_it || its_apps_alert).then_some(focused)
+        let drawn = drawn(&focused);
+        (names_it || its_apps_alert).then_some((focused, drawn))
     }
 
     /// `parent` has just been placed (put back where it was, or where a

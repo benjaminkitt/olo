@@ -2287,8 +2287,9 @@ impl PlatformWindow for WaylandWindow {
         // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
         let state = self.borrow();
         if let (Some(activation), Some(app_id)) = (&state.globals.activation, state.app_id.clone()) {
-            state.client.set_pending_activation(state.surface.id());
-            let token = activation.get_activation_token(&state.globals.qh, ());
+            // (Olo: the token knows this window, whatever is asked for
+            // before it comes: `Dispatch<XdgActivationTokenV1, ObjectId>`.)
+            let token = activation.get_activation_token(&state.globals.qh, state.surface.id());
             // The serial isn't exactly important here, since the activation is probably going to be rejected anyway.
             let serial = state.client.get_serial(SerialKind::MousePress);
             token.set_app_id(app_id);

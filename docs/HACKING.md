@@ -6184,6 +6184,20 @@ it.
 - `WindowCx::activate_window_with_token(token)` raises a
   window with an activation token another program gave (a notification
   clicked: `NoteEvent::Action`'s), which lets it take the focus.
+- `WindowCx::asked_forward()` says when the window last asked to come
+  forward (`activate_window`, `activate_window_with_token`): a count the
+  program's windows share, taken as each asks (0: never). It is the
+  order the program asked in, not the order the display heard. Two
+  windows on one looper that call `activate_window` get their tokens in
+  turn, so app_server brings the later forward last and it has the
+  keyboard. Windows on different loopers can reach the display in
+  either order, and `activate_window_with_token` uses its token at
+  once, ahead of an `activate_window` still waiting for its own. A test
+  on the headless display, which has no keyboard, checks the count
+  instead (StyledEdit's alert about a header and footer asks after its
+  document does). Each activation token the kit asks for carries its
+  own window, so two windows asked for in one turn both come forward,
+  in turn.
 - `WindowOptions::layer(namespace, layer, (top, bottom, left, right))`
   makes a layer surface (Deskbar, notifications, an overlay) instead of
   a window; `layer_options(|l| ...)` sets its exclusive zone, margins,
@@ -7831,7 +7845,31 @@ for a 3-second `sleep`.
   whether it was an alert's or a dialog's (`Placement::transient`) and
   is only taken by its kind: a Terminal ended while its "Close it
   anyway?" alert was up came back with its window at the alert's place
-  and size. An app started again
+  and size. An alert's or a dialog's place also names the window it was
+  over (`Placement::parent` in memory, and that window's slot,
+  `Placement::parent_slot`, in the file). Only an alert or a dialog over
+  the same window, with the same key or title, takes it, and the place
+  of one over no window goes only to another over none: StyledEdit's
+  alert over its document, opened as the app came back, took the place
+  of the report about the whole run, which was over no window. As
+  windows come back, the keyboard app_server gives a window (the one
+  saved with it, in the minute after a restart) goes instead to the
+  front-most alert that has drawn over that window, once the windows are
+  stacked again, in whatever order the app's windows come back
+  (`alert_over`). A new alert drawn later in that minute, in front of
+  the alerts over that window, over the window or over an alert over it,
+  takes the keyboard again (`new_alert_shown`): it had the keyboard as
+  it opened. An alert back on its own over the window with the keyboard,
+  or over a window over that one, keeps it, and the front one of those
+  alerts has it once they are stacked again (`restore_placement`). A
+  dialog that isn't an alert, such as a Find panel, leaves the keyboard
+  in its window, and one back before its window gives the keyboard to
+  that window as it shows. A dialog or an alert an app opens as it
+  starts, before its window shows, keeps the keyboard. Drawn after its
+  window, it takes the keyboard back from that window as it draws
+  (`give_when_drawn`), unless the person went to another window
+  meanwhile or it opens out of sight, put away with a window on another
+  workspace. An app started again
   gets the place back but not a group the window was put in by hand
   (`Grouping::With` becomes `Auto`): it is another window with the same
   title ("Untitled 2"), and would join another app's windows. The place is claimed at
