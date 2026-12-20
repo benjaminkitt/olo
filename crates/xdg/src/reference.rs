@@ -1,8 +1,8 @@
-//! Search paths and file limits for spelling dictionaries and PCI names.
+//! Search paths for spelling dictionaries and PCI names, and bounded text reads.
 //! Icon themes have their own search order.
 
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
@@ -46,7 +46,7 @@ fn directories_for(privileged: bool, var: impl Fn(&str) -> Option<OsString>) -> 
     roots
 }
 
-/// Follow profile symlinks, then open only the regular file we inspected.
+/// Read bounded UTF-8 text, following symlinks to regular files.
 /// O_PATH pins the inode without starting a device or waiting for a FIFO.
 pub fn read_text(path: &Path, limit: u64) -> Option<String> {
     let pinned = OpenOptions::new().read(true).custom_flags(libc::O_PATH).open(path).ok()?;
@@ -54,7 +54,8 @@ pub fn read_text(path: &Path, limit: u64) -> Option<String> {
     if !meta.is_file() || meta.len() > limit {
         return None;
     }
-    let file = File::open(format!("/proc/self/fd/{}", pinned.as_raw_fd())).ok()?;
+    let file = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(format!("/proc/self/fd/{}", pinned.as_raw_fd())).ok()?;
+    drop(pinned);
     let mut text = String::new();
     file.take(limit.saturating_add(1)).read_to_string(&mut text).ok()?;
     (text.len() as u64 <= limit).then_some(text)
