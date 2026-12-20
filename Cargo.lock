@@ -9134,6 +9134,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "resvg",
  "sevenz-rust2",
+ "sha2 0.11.1",
  "smallvec",
  "symphonia",
  "tar",

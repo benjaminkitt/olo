@@ -2,16 +2,20 @@
 //! decoded here, in process: no helper programs.
 
 use std::{
+    fs::File,
     io::Read,
+    os::unix::fs::MetadataExt,
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
 
 use super::{archive, doc, media, pdf, text};
 use olo_kit_base::files::{self as fs, Kind};
+use resvg::usvg::{self, ImageHrefResolver, ImageKind};
+use sha2::{Digest, Sha256};
 
 use crate::{Bitmap, Item};
 
@@ -81,8 +85,24 @@ pub enum Body {
     },
 }
 
+/// A picture and the file version that supplied its pixels.
+pub struct FilePicture {
+    pub image: Image,
+    pub full: [f32; 2],
+    pub note: String,
+    pub source: PictureStamp,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PictureStamp {
+    file: fs::Identity,
+    changed: (i64, i64),
+    linked_images: Option<[u8; 32]>,
+}
+
 pub enum Update {
     Body(Body),
+    Picture(FilePicture),
     /// PDF page `n` (0-based) is ready.
     Page(usize, Image),
     /// Syntax colouring for the text already shown.
@@ -174,7 +194,7 @@ const FONT_LIMIT: u64 = 64 << 20;
 /// its name again: what's at the name may be another by the time it's
 /// read): one with something in it, else why it can't be shown, in plain
 /// words.
-fn open_file(path: &Path) -> Result<std::fs::File, String> {
+fn open_file(path: &Path) -> Result<File, String> {
     use olo_kit_base::words::tr;
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path).map_err(|e| io_failure(path, &e))?;
@@ -192,7 +212,7 @@ fn open_file(path: &Path) -> Result<std::fs::File, String> {
 /// byte over it is as far as it's read).
 fn read_capped(from: impl Read, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
     let mut out = Vec::new();
-    from.take(limit + 1).read_to_end(&mut out)?;
+    from.take(limit.saturating_add(1)).read_to_end(&mut out)?;
     Ok((out.len() as u64 <= limit).then_some(out))
 }
 
@@ -246,41 +266,59 @@ fn image_failure(path: &Path, error: &str) -> String {
     said.to_owned()
 }
 
-/// Read a second copy only for a picture that benefits from more pixels.
-pub(crate) fn sharper(item: &Item, drawing: bool) -> Option<Image> {
-    let path = &item.path;
-    let current = Item::stat(path)?;
-    if current.size != item.size {
-        return None;
+fn picture_stamp(file: &File, path: &Path) -> Result<PictureStamp, String> {
+    let meta = file.metadata().map_err(|e| io_failure(path, &e))?;
+    Ok(PictureStamp { file: fs::Identity::of(&meta), changed: (meta.ctime(), meta.ctime_nsec()), linked_images: None })
+}
+
+fn check_picture_stamp(file: &File, path: &Path, before: PictureStamp) -> Result<(), String> {
+    if picture_stamp(file, path)? != before {
+        return Err(picture_changed(path));
     }
+    Ok(())
+}
+
+fn picture_changed(path: &Path) -> String {
+    io_failure(path, &std::io::Error::new(std::io::ErrorKind::InvalidData, "picture changed while reading"))
+}
+
+/// Read a second copy only for a picture that benefits from more pixels.
+#[cfg(feature = "kit")]
+pub(crate) fn sharper(path: &Path, drawing: bool) -> Option<FilePicture> {
     let loaded = if drawing { svg(path, MAX_ZOOMABLE / 2) } else { image(path, MAX_ZOOMABLE) };
     match loaded.ok()? {
-        Update::Body(Body::Image { image, .. }) => Some(image),
+        Update::Picture(picture) => Some(picture),
         _ => None,
     }
 }
 
 fn image(path: &Path, max: u32) -> Result<Update, String> {
-    use std::os::fd::AsRawFd;
     let file = open_file(path)?;
-    // Decoded from the file opened (its /proc name is it, whatever is at
-    // `path` now), but for the formats told by name.
-    let by = if told_by_name(path) { path.to_owned() } else { std::path::PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd())) };
+    image_from(file, path, max)
+}
+
+fn image_from(file: File, path: &Path, max: u32) -> Result<Update, String> {
+    let source = picture_stamp(&file, path)?;
+    let name = if told_by_name(path) { path } else { Path::new("") };
     // (A photo wider than sRGB kept in Display P3: shown whole in a window
     // drawing in P3, Viewer's; converted as drawn in any other.)
-    let (img, kind, p3) = olo_images::open_wide(&by).map_err(|e| image_failure(path, &e))?;
+    let (img, kind, p3) = olo_images::open_wide_file(&file, name).map_err(|e| image_failure(path, &e))?;
+    check_picture_stamp(&file, path, source)?;
     drop(file);
     let (w, h) = (img.width(), img.height());
     let img = if w.max(h) > max { img.resize(max, max, image::imageops::FilterType::Triangle) } else { img };
     let size = [img.width() as usize, img.height() as usize];
     let image = Arc::new(Bitmap::from_rgba_unmultiplied(size, img.to_rgba8().as_raw()).in_p3(p3));
-    Ok(Update::Body(Body::Image { image, full: [w as f32, h as f32], note: format!("{kind} image, {w} × {h}") }))
+    Ok(Update::Picture(FilePicture { image, full: [w as f32, h as f32], note: format!("{kind} image, {w} × {h}"), source }))
 }
 
 fn svg(path: &Path, max: u32) -> Result<Update, String> {
     use olo_kit_base::words::tr;
     let too_big = || tr("This drawing is too big to show.").to_owned();
-    let data = read_capped(open_file(path)?, DRAWING_LIMIT).map_err(|e| io_failure(path, &e))?.ok_or_else(too_big)?;
+    let file = open_file(path)?;
+    let source = picture_stamp(&file, path)?;
+    let data = read_capped(&file, DRAWING_LIMIT).map_err(|e| io_failure(path, &e))?.ok_or_else(too_big)?;
+    check_picture_stamp(&file, path, source)?;
     // (Said plainly, as the rest; the decompressor's and the parser's own
     // words to the log. Unpacked no further than the limit too.)
     let data = if data.starts_with(&[0x1f, 0x8b]) {
@@ -293,9 +331,38 @@ fn svg(path: &Path, max: u32) -> Result<Update, String> {
     } else {
         data
     };
-    let mut opt = resvg::usvg::Options { resources_dir: path.parent().map(Path::to_owned), ..Default::default() };
+    let linked_images = Mutex::new(Ok(None));
+    let mut opt = usvg::Options {
+        resources_dir: path.parent().map(Path::to_owned),
+        image_href_resolver: ImageHrefResolver {
+            resolve_string: Box::new(|href, opts| {
+                // Resolving a linked drawing can parse it in turn.
+                let resolved = resolve_linked_image(href, opts);
+                let mut stamps = linked_images.lock().unwrap();
+                match resolved {
+                    Ok(image) => {
+                        if let Ok(stamp) = &mut *stamps {
+                            record_linked_image(stamp.get_or_insert_with(Sha256::new), href, image.as_ref().map(|image| image.bytes.as_slice()));
+                        }
+                        image.map(|image| image.kind)
+                    }
+                    Err(why) => {
+                        if stamps.is_ok() {
+                            *stamps = Err(why);
+                        }
+                        None
+                    }
+                }
+            }),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     opt.fontdb_mut().load_system_fonts();
-    let tree = resvg::usvg::Tree::from_data(&data, &opt).map_err(|e| {
+    let tree = usvg::Tree::from_data(&data, &opt);
+    drop(opt);
+    let source = PictureStamp { linked_images: linked_images.into_inner().unwrap()?.map(|stamp| stamp.finalize().into()), ..source };
+    let tree = tree.map_err(|e| {
         tracing::info!("drawing {}: {e}", path.display());
         tr("This drawing can’t be read.").to_owned()
     })?;
@@ -306,7 +373,54 @@ fn svg(path: &Path, max: u32) -> Result<Update, String> {
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or_else(|| tr("This drawing is empty.").to_owned())?;
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(k, k), &mut pixmap.as_mut());
     let image = Arc::new(Bitmap::from_rgba_premultiplied([pixmap.width() as usize, pixmap.height() as usize], pixmap.take()));
-    Ok(Update::Body(Body::Image { image, full: [size.width(), size.height()], note: format!("SVG drawing, {} × {}", size.width().round(), size.height().round()) }))
+    Ok(Update::Picture(FilePicture { image, full: [size.width(), size.height()], note: format!("SVG drawing, {} × {}", size.width().round(), size.height().round()), source }))
+}
+
+struct LinkedImage {
+    kind: ImageKind,
+    bytes: Arc<Vec<u8>>,
+}
+
+fn resolve_linked_image(href: &str, opts: &usvg::Options<'_>) -> Result<Option<LinkedImage>, String> {
+    let path = opts.get_abs_path(Path::new(href));
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else { return Ok(None) };
+    let Ok(file) = open_file(&path) else { return Ok(None) };
+    let Ok(before) = picture_stamp(&file, &path) else { return Ok(None) };
+    let bytes = read_capped(&file, before.file.size);
+    check_picture_stamp(&file, &path, before)?;
+    let bytes = match bytes {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Err(picture_changed(&path)),
+        Err(e) => {
+            io_failure(&path, &e);
+            return Ok(None);
+        }
+    };
+    // Like usvg's string resolver, a drawing is identified by its suffix.
+    // Other supported images are identified by the bytes in the open file.
+    let mime = if extension.eq_ignore_ascii_case("svg") || extension.eq_ignore_ascii_case("svgz") {
+        "image/svg+xml"
+    } else {
+        match image::guess_format(&bytes) {
+            Ok(image::ImageFormat::Png) => "image/png",
+            Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+            Ok(image::ImageFormat::Gif) => "image/gif",
+            Ok(image::ImageFormat::WebP) => "image/webp",
+            _ => return Ok(None),
+        }
+    };
+    let bytes = Arc::new(bytes);
+    Ok((opts.image_href_resolver.resolve_data)(mime, bytes.clone(), opts).map(|kind| LinkedImage { kind, bytes }))
+}
+
+fn record_linked_image(stamp: &mut Sha256, href: &str, bytes: Option<&[u8]>) {
+    stamp.update((href.len() as u64).to_le_bytes());
+    stamp.update(href.as_bytes());
+    stamp.update([u8::from(bytes.is_some())]);
+    if let Some(bytes) = bytes {
+        stamp.update((bytes.len() as u64).to_le_bytes());
+        stamp.update(bytes);
+    }
 }
 
 fn font(path: &Path) -> Result<Update, String> {
@@ -331,8 +445,68 @@ pub fn summary(e: &Item) -> String {
 }
 
 #[cfg(test)]
+pub(crate) fn lighting_drawing(input: &str) -> String {
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32">
+             <defs>
+               <filter id="light" filterUnits="userSpaceOnUse" x="0" y="0" width="64" height="32" color-interpolation-filters="sRGB">
+                 <feFlood flood-color="white" result="flat"/>
+                 <feDiffuseLighting in="{input}" surfaceScale="6" diffuseConstant="1" lighting-color="white">
+                   <feDistantLight azimuth="30" elevation="45"/>
+                 </feDiffuseLighting>
+               </filter>
+             </defs>
+             <path filter="url(#light)" fill="white" d="M12 5h18v4H17v7h9v4h-9v7h-5z M36 5h16v4H41v6h9v4h-9v8h-5z"/>
+           </svg>"#
+    )
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_named_picture_is_decoded_from_the_file_that_was_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = dir.path().join("picture.tga");
+        let replacement = dir.path().join("other.tga");
+        image::RgbImage::from_pixel(12, 8, image::Rgb([220, 0, 0])).save(&name).unwrap();
+        image::RgbImage::from_pixel(8, 12, image::Rgb([0, 220, 0])).save(&replacement).unwrap();
+        let opened = open_file(&name).unwrap();
+        std::fs::rename(&replacement, &name).unwrap();
+
+        let Update::Picture(FilePicture { image, full, .. }) = image_from(opened, &name, 100).unwrap() else { panic!("the picture wasn't decoded") };
+        assert_eq!(full, [12., 8.]);
+        assert_eq!(&image.rgba[..4], &[220, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_linked_svg_is_matched_by_its_lighting_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let drawing = dir.path().join("drawing.svg");
+        std::fs::write(
+            &drawing,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="32">
+             <image xlink:href="page.svg" width="64" height="32"/>
+           </svg>"#,
+        )
+        .unwrap();
+        let linked = dir.path().join("page.svg");
+        let save = |input| std::fs::write(&linked, lighting_drawing(input)).unwrap();
+        let decode = |max| {
+            let Update::Picture(picture) = svg(&drawing, max).unwrap() else { panic!("the drawing was not loaded") };
+            picture
+        };
+        save("SourceGraphic");
+        let original = decode(64);
+        assert!(original.source == decode(128).source);
+        save("flat");
+        let replacement = decode(64);
+        assert_eq!(original.full, replacement.full);
+        assert_eq!(original.image.size, replacement.image.size);
+        assert!(original.image.rgba != replacement.image.rgba, "the filter input should change the rendered pixels");
+        assert!(original.source != replacement.source, "the different lighting inputs must have different stamps");
+    }
 
     /// What's read to show a drawing or a font stops at its limit: an
     /// SVGZ unpacking past it is too big, as is a file past it; under
@@ -342,6 +516,7 @@ mod tests {
     fn reads_stop_at_their_limit() {
         use std::io::Write as _;
         assert_eq!(read_capped(&[7u8; 100][..], 100).unwrap().map(|v| v.len()), Some(100));
+        assert_eq!(read_capped(&[7u8; 100][..], u64::MAX).unwrap().map(|v| v.len()), Some(100));
         assert_eq!(read_capped(&[7u8; 101][..], 100).unwrap(), None);
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
         gz.write_all(&[b' '; 10_000]).unwrap();

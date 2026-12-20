@@ -108,7 +108,7 @@ pub enum PreviewEvent {
 pub enum Msg {
     /// Something loaded, of the item of that generation.
     Loaded(u64, Update),
-    Sharper(u64, u64, Option<load::Image>),
+    Sharper(u64, u64, Option<load::FilePicture>),
     /// Loading that item has taken a while: say so.
     Slow(u64),
     /// A video's poster, as a picture to draw.
@@ -194,6 +194,7 @@ pub struct PreviewView {
     started: Instant,
     want: load::Want,
     image: Child<ImageView>,
+    picture_source: Option<load::PictureStamp>,
     text_size: f32,
     quick_look: bool,
     more_pixels: bool,
@@ -310,6 +311,7 @@ impl PreviewView {
             started: Instant::now(),
             want: load::Want { max_image: if zoomable { load::MAX_ZOOMABLE } else { load::MAX_IMAGE } },
             image,
+            picture_source: None,
             text_size: style::MONO_SIZE,
             quick_look: false,
             more_pixels: false,
@@ -397,15 +399,15 @@ impl PreviewView {
         }
         let need = view.wanted_pixels(cx.scale_factor()).min(load::MAX_ZOOMABLE as usize);
         match &self.body {
-            Some(Body::Image { image, full, .. }) => {
+            Some(Body::Image { image, full, .. }) if self.picture_source.is_some() => {
                 let drawing = self.item.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"));
                 let available = if drawing { (load::MAX_ZOOMABLE / 2) as usize } else { full[0].max(full[1]) as usize };
                 if need.min(available) <= image.size[0].max(image.size[1]) {
                     return;
                 }
                 self.more_pixels = true;
-                let (item, generation, picture) = (self.item.clone(), self.generation, view.generation());
-                cx.work(move || load::sharper(&item, drawing), move |copy| Msg::Sharper(generation, picture, copy));
+                let (path, generation, picture) = (self.item.path.clone(), self.generation, view.generation());
+                cx.work(move || load::sharper(&path, drawing), move |copy| Msg::Sharper(generation, picture, copy));
             }
             Some(Body::Pages { want, px, every: false, .. }) if self.first_page && need > self.page_pixels => {
                 // The PDF worker already has the document open. Coalesce
@@ -475,6 +477,7 @@ impl PreviewView {
         self.failed = None;
         self.first_page = false;
         self.more_pixels = false;
+        self.picture_source = None;
         self.page_pixels = 0;
         self.pages.clear();
         self.pages_asked.clear();
@@ -534,79 +537,83 @@ impl PreviewView {
         }
     }
 
+    fn apply_body(&mut self, mut b: Body, source: Option<load::PictureStamp>, cx: &mut Cx<Self>) {
+        if self.shown_path.as_ref() != Some(&self.item.path) {
+            self.start_afresh(cx);
+            self.shown_path = Some(self.item.path.clone());
+        }
+        self.forget_pictures();
+        self.font = None;
+        self.text_size = style::MONO_SIZE;
+        self.more_pixels = false;
+        match &mut b {
+            Body::Text(t) => {
+                self.text = Some(text_rows(t));
+                self.text_sel = None;
+            }
+            Body::Listing { items, .. } => self.items = Some(Arc::new(std::mem::take(items))),
+            Body::Rich { blocks, .. } => {
+                let (blocks, generation, base) = (Arc::new(std::mem::take(blocks)), self.generation, self.item.path.parent().map(Path::to_owned));
+                self.rich.update(cx, |r, cx| r.show(blocks, generation, base, cx));
+            }
+            _ => {}
+        }
+        if let Body::Media(md) = &b
+            && md.playable
+            && !md.video
+        {
+            let player = audio::Player::start(&input::Input::file(&self.item.path));
+            if self.rate != 1.0 {
+                player.set_rate(self.rate);
+            }
+            self.player = Some(player);
+        }
+        self.video = match &b {
+            // (Frames as the kit takes them: BGRA.)
+            Body::Media(md) if md.playable && md.video => Some(video::Video::start_with(
+                &input::Input::file(&self.item.path),
+                md.duration.unwrap_or(0.0),
+                video::Options { playing: true, picture: true, sound: true, bgra: true, yuv: true, device: self.decode_with },
+            )),
+            _ => None,
+        };
+        if let Some(v) = &self.video
+            && self.rate != 1.0
+        {
+            v.set_rate(self.rate);
+        }
+        // A video's poster shows until its first frame comes.
+        if let Body::Media(md) = &b
+            && md.video
+            && let Some(pic) = md.picture.clone()
+        {
+            let generation = self.generation;
+            cx.work(
+                move || image::RgbaImage::from_raw(pic.size[0] as u32, pic.size[1] as u32, pic.to_bgra_unmultiplied()).map(|img| Arc::new(RenderImage::new([image::Frame::new(img)]))),
+                move |made| Msg::Poster(generation, made),
+            );
+        }
+        if let Body::Image { image, full, note, .. } = &b {
+            let (picture, full, note) = (image.clone(), *full, note.clone());
+            self.image.update(cx, |v, cx| {
+                v.set_name(note);
+                v.set_picture(picture, full, cx);
+                if self.quick_look && !v.fitted() {
+                    v.zoom(None, cx);
+                }
+            });
+            self.read_text_soon(cx);
+        }
+        self.picture_source = source;
+        self.body = Some(b);
+        self.failed = None;
+        cx.emit(PreviewEvent::Shown);
+    }
+
     fn apply(&mut self, u: Update, cx: &mut Cx<Self>) {
         match u {
-            Update::Body(mut b) => {
-                if self.shown_path.as_ref() != Some(&self.item.path) {
-                    self.start_afresh(cx);
-                    self.shown_path = Some(self.item.path.clone());
-                }
-                self.forget_pictures();
-                self.font = None;
-                self.text_size = style::MONO_SIZE;
-                self.more_pixels = false;
-                match &mut b {
-                    Body::Text(t) => {
-                        self.text = Some(text_rows(t));
-                        self.text_sel = None;
-                    }
-                    Body::Listing { items, .. } => self.items = Some(Arc::new(std::mem::take(items))),
-                    Body::Rich { blocks, .. } => {
-                        let (blocks, generation, base) = (Arc::new(std::mem::take(blocks)), self.generation, self.item.path.parent().map(Path::to_owned));
-                        self.rich.update(cx, |r, cx| r.show(blocks, generation, base, cx));
-                    }
-                    _ => {}
-                }
-                if let Body::Media(md) = &b
-                    && md.playable
-                    && !md.video
-                {
-                    let player = audio::Player::start(&input::Input::file(&self.item.path));
-                    if self.rate != 1.0 {
-                        player.set_rate(self.rate);
-                    }
-                    self.player = Some(player);
-                }
-                self.video = match &b {
-                    // (Frames as the kit takes them: BGRA.)
-                    Body::Media(md) if md.playable && md.video => Some(video::Video::start_with(
-                        &input::Input::file(&self.item.path),
-                        md.duration.unwrap_or(0.0),
-                        video::Options { playing: true, picture: true, sound: true, bgra: true, yuv: true, device: self.decode_with },
-                    )),
-                    _ => None,
-                };
-                if let Some(v) = &self.video
-                    && self.rate != 1.0
-                {
-                    v.set_rate(self.rate);
-                }
-                // A video's poster shows until its first frame comes.
-                if let Body::Media(md) = &b
-                    && md.video
-                    && let Some(pic) = md.picture.clone()
-                {
-                    let generation = self.generation;
-                    cx.work(
-                        move || image::RgbaImage::from_raw(pic.size[0] as u32, pic.size[1] as u32, pic.to_bgra_unmultiplied()).map(|img| Arc::new(RenderImage::new([image::Frame::new(img)]))),
-                        move |made| Msg::Poster(generation, made),
-                    );
-                }
-                if let Body::Image { image, full, note, .. } = &b {
-                    let (picture, full, note) = (image.clone(), *full, note.clone());
-                    self.image.update(cx, |v, cx| {
-                        v.set_name(note);
-                        v.set_picture(picture, full, cx);
-                        if self.quick_look && !v.fitted() {
-                            v.zoom(None, cx);
-                        }
-                    });
-                    self.read_text_soon(cx);
-                }
-                self.body = Some(b);
-                self.failed = None;
-                cx.emit(PreviewEvent::Shown);
-            }
+            Update::Body(body) => self.apply_body(body, None, cx),
+            Update::Picture(load::FilePicture { image, full, note, source }) => self.apply_body(Body::Image { image, full, note }, Some(source), cx),
             // A PDF's first page, as a picture (Ben, 2026-11-07: Quick
             // Look showed a PDF as its icon; pages are the Viewer's, its
             // Open with Viewer).
@@ -648,6 +655,7 @@ impl PreviewView {
             }
             Update::Failed(e) => {
                 self.body = None;
+                self.picture_source = None;
                 self.shown_path = None;
                 self.failed = Some(e);
                 cx.emit(PreviewEvent::Shown);
@@ -991,6 +999,7 @@ impl PreviewView {
         let picture = image.clone();
         self.image.update(cx, |v, cx| v.set_picture(picture, full, cx));
         self.body = Some(Body::Image { image, full, note });
+        self.picture_source = None;
         self.failed = None;
         self.read_text_soon(cx);
         cx.invalidate();
@@ -1329,11 +1338,17 @@ impl View for PreviewView {
             Msg::Sharper(generation, picture, copy) => {
                 if generation == self.generation
                     && self.image.read(cx).generation() == picture
+                    && !self.cancel.load(Ordering::Relaxed)
+                    && let Some(source) = self.picture_source
                     && let Some(copy) = copy
-                    && let Some(Body::Image { image, .. }) = &mut self.body
+                    && let Some(Body::Image { image, full, .. }) = &mut self.body
                 {
-                    *image = copy.clone();
-                    self.image.update(cx, |v, cx| v.sharpen(copy, cx));
+                    if source == copy.source && *full == copy.full {
+                        *image = copy.image.clone();
+                        self.image.update(cx, |v, cx| v.sharpen(copy.image, cx));
+                    } else {
+                        self.apply(Update::Picture(copy), cx);
+                    }
                 }
             }
             Msg::Slow(generation) => {
@@ -2759,6 +2774,194 @@ mod tests {
             let _ = tx.send(f(v, cx));
         });
         rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("hit the hang guard asking the preview")
+    }
+
+    #[test]
+    fn a_sharper_load_only_keeps_the_text_of_the_same_picture() {
+        use std::{
+            fs,
+            os::unix::fs::MetadataExt,
+            time::{Duration, UNIX_EPOCH},
+        };
+
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("picture.bmp");
+        let other = scratch.path().join("other.bmp");
+        let recognized = || vec![olo_kit::widgets::TextLine { chars: vec![('A', [0., 0., 1., 1.])] }];
+        let save = |path: &Path, [w, h]: [u32; 2], rgb| image::RgbImage::from_pixel(w, h, image::Rgb(rgb)).save(path).unwrap();
+        let stamp_time = |path: &Path, seconds| fs::File::open(path).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)).unwrap();
+        let mut observed = Vec::new();
+        for (replace, rename, dims) in [(false, false, [12, 8]), (true, false, [12, 8]), (true, true, [8, 12]), (true, true, [12, 8])] {
+            save(&path, [12, 8], [220, 0, 0]);
+            stamp_time(&path, 1_700_000_000);
+            let item = Item::stat(&path).unwrap();
+            let original = fs::metadata(&path).unwrap();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480., 320.), move |cx| {
+                let mut preview = PreviewView::new_pending(item, 1, false, cx);
+                preview.want.max_image = 4;
+                preview.quick_look(cx);
+                preview.spawn(cx);
+                preview
+            });
+            olo_kit::lint::until_drawn(&window, "the initial fitted picture", |v, _| v.is_image());
+            let generation = ask(&window, move |v, cx| {
+                v.image.update(cx, |view, cx| {
+                    view.set_text(recognized(), [4., 3.], cx);
+                    view.select_all_text(cx);
+                    assert_eq!(view.selected_text(), "A");
+                    view.generation()
+                })
+            });
+            if replace {
+                save(&other, dims, [0, 220, 0]);
+                stamp_time(&other, 1_700_000_000);
+                if rename {
+                    fs::rename(&other, &path).unwrap();
+                } else {
+                    fs::write(&path, fs::read(&other).unwrap()).unwrap();
+                    stamp_time(&path, 1_700_000_100);
+                }
+                let current = fs::metadata(&path).unwrap();
+                assert_eq!(current.len(), original.len());
+                if rename {
+                    assert_eq!(current.modified().unwrap(), original.modified().unwrap());
+                    assert_ne!(current.ino(), original.ino());
+                }
+            }
+            ask(&window, |v, cx| v.image.update(cx, |view, cx| view.set_scale(1., cx)));
+            olo_kit::lint::until_drawn(&window, "the sharper decode", |v, _| matches!(PreviewView::body(v), Some(Body::Image { image, .. }) if image.size[0].max(image.size[1]) > 4));
+            let shown = ask(&window, move |v, cx| {
+                if replace {
+                    v.message(Msg::Text(generation, recognized(), [4., 3.]), cx);
+                }
+                let Body::Image { full, image, .. } = PreviewView::body(v).unwrap() else { unreachable!() };
+                let view = v.image.read(cx);
+                (*full, v.note(), image.rgba[..4].to_vec(), view.generation() == generation, view.fitted(), view.selected_text(), view.has_text())
+            });
+            window.close();
+            observed.push(shown);
+        }
+
+        assert_eq!(observed[0], ([12., 8.], "BMP image, 12 × 8".into(), vec![220, 0, 0, 255], true, false, "A".into(), true));
+        assert_eq!(observed[1], ([12., 8.], "BMP image, 12 × 8".into(), vec![0, 220, 0, 255], false, true, String::new(), false));
+        assert_eq!(observed[2], ([8., 12.], "BMP image, 8 × 12".into(), vec![0, 220, 0, 255], false, true, String::new(), false));
+        assert_eq!(observed[3], ([12., 8.], "BMP image, 12 × 8".into(), vec![0, 220, 0, 255], false, true, String::new(), false));
+    }
+
+    #[test]
+    fn a_sharper_drawing_retires_the_text_when_a_linked_image_changes() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let drawing = scratch.path().join("drawing.svg");
+        std::fs::write(
+            &drawing,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="32" height="16">
+                 <image xlink:href="page.png" width="32" height="16"/>
+               </svg>"#,
+        )
+        .unwrap();
+        let linked = scratch.path().join("page.png");
+        let save = |rgb| image::RgbImage::from_pixel(32, 16, image::Rgb(rgb)).save(&linked).unwrap();
+        let red = [220, 0, 0];
+        let green = [0, 220, 0];
+        let pixel = |bitmap: &Bitmap| -> [u8; 3] {
+            let [w, h] = bitmap.size;
+            let at = (w * (h / 2) + w / 2) * 4;
+            bitmap.rgba[at..at + 3].try_into().unwrap()
+        };
+        for (replace, expected) in [(false, red), (true, green)] {
+            save(red);
+            let item = Item::stat(&drawing).unwrap();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480., 320.), move |cx| {
+                let mut preview = PreviewView::new_pending(item, 1, false, cx);
+                preview.want.max_image = 16;
+                preview.quick_look(cx);
+                preview.spawn(cx);
+                preview
+            });
+            olo_kit::lint::until_drawn(&window, "the fitted drawing", |v, _| v.is_image());
+            let generation = ask(&window, move |v, cx| {
+                let Some(Body::Image { image, .. }) = PreviewView::body(v) else { panic!("the drawing was not loaded") };
+                assert_eq!(pixel(image), red);
+                v.image.update(cx, |view, cx| {
+                    view.set_text(vec![olo_kit::widgets::TextLine { chars: vec![('A', [0., 0., 1., 1.])] }], [8., 4.], cx);
+                    view.select_all_text(cx);
+                    assert_eq!(view.selected_text(), "A");
+                    view.generation()
+                })
+            });
+            if replace {
+                save(green);
+            }
+            ask(&window, |v, cx| v.image.update(cx, |view, cx| view.set_scale(1., cx)));
+            olo_kit::lint::until_drawn(&window, "the sharper drawing", |v, _| matches!(PreviewView::body(v), Some(Body::Image { image, .. }) if image.size[0] > 8));
+            let (rgb, same, selected, text) = ask(&window, move |v, cx| {
+                let Some(Body::Image { image, .. }) = PreviewView::body(v) else { panic!("the sharper drawing was not loaded") };
+                let view = v.image.read(cx);
+                (pixel(image), view.generation() == generation, view.selected_text(), view.has_text())
+            });
+            window.close();
+            assert_eq!(rgb, expected);
+            assert_eq!((same, selected.as_str(), text), if replace { (false, "", false) } else { (true, "A", true) });
+        }
+    }
+
+    #[test]
+    fn sharpening_a_changed_lighting_input_retires_the_drawing_text() {
+        let _lint = olo_kit::lint::Lint::new();
+        let scratch = tempfile::tempdir().unwrap();
+        let drawing = scratch.path().join("drawing.svg");
+        std::fs::write(
+            &drawing,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="32">
+                 <image xlink:href="page.svg" width="64" height="32"/>
+               </svg>"#,
+        )
+        .unwrap();
+        let linked = scratch.path().join("page.svg");
+        let save = |input| std::fs::write(&linked, load::lighting_drawing(input)).unwrap();
+        for replace in [false, true] {
+            save("SourceGraphic");
+            let original = load::sharper(&drawing, true).unwrap().image;
+            let item = Item::stat(&drawing).unwrap();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480., 320.), move |cx| {
+                let mut preview = PreviewView::new_pending(item, 1, false, cx);
+                preview.want.max_image = 16;
+                preview.quick_look(cx);
+                preview.spawn(cx);
+                preview
+            });
+            olo_kit::lint::until_drawn(&window, "the fitted drawing", |v, _| v.is_image());
+            let generation = ask(&window, |v, cx| {
+                v.image.update(cx, |view, cx| {
+                    view.set_text(vec![olo_kit::widgets::TextLine { chars: vec![('F', [0., 0., 1., 1.])] }], [8., 4.], cx);
+                    view.select_all_text(cx);
+                    assert_eq!(view.selected_text(), "F");
+                    view.generation()
+                })
+            });
+            let expected = if replace {
+                save("flat");
+                let expected = load::sharper(&drawing, true).unwrap().image;
+                assert_eq!(original.size, expected.size);
+                assert!(original.rgba != expected.rgba, "the lighting input must affect the rendered pixels");
+                expected
+            } else {
+                original
+            };
+            ask(&window, |v, cx| v.image.update(cx, |view, cx| view.set_scale(1., cx)));
+            olo_kit::lint::until_drawn(&window, "the sharper drawing", |v, _| matches!(PreviewView::body(v), Some(Body::Image { image, .. }) if image.size[0] > 8));
+            let (image, same, selected, text) = ask(&window, move |v, cx| {
+                let Some(Body::Image { image, .. }) = PreviewView::body(v) else { panic!("the sharper drawing was not loaded") };
+                let view = v.image.read(cx);
+                (image.clone(), view.generation() == generation, view.selected_text(), view.has_text())
+            });
+            window.close();
+            assert_eq!(image.size, expected.size);
+            assert!(image.rgba == expected.rgba, "the sharper drawing must show the resolved lighting input");
+            assert_eq!((same, selected.as_str(), text), if replace { (false, "", false) } else { (true, "F", true) });
+        }
     }
 
     /// The keys of the window that shows a preview (Quick Look's, a
