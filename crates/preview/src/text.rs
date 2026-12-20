@@ -8,12 +8,15 @@ use std::{
     io::Read,
     ops::Range,
     path::Path,
-    sync::{Arc, atomic::AtomicBool},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 pub use olo_theme::Syntax as Tok;
 
-use super::load::{Body, Send, Update};
+use super::load::{Body, Send, Update, open_regular_file};
 
 /// Read at most this much of a text file.
 const MAX_BYTES: usize = 4 << 20;
@@ -34,8 +37,25 @@ pub struct Text {
 }
 
 pub fn load(path: &Path, cancel: &Arc<AtomicBool>, send: Send) {
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    match open_regular_file(path) {
+        Ok((file, _)) => load_from(path, file, cancel, send),
+        Err(why) if !cancel.load(Ordering::Relaxed) => send(Update::Failed(why)),
+        Err(_) => {}
+    }
+}
+
+pub(crate) fn load_from(path: &Path, reader: impl Read, cancel: &Arc<AtomicBool>, send: Send) {
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
     let mut data = Vec::new();
-    let read = std::fs::File::open(path).and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut data));
+    let read = reader.take(MAX_BYTES as u64 + 1).read_to_end(&mut data);
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
     if let Err(e) = read {
         send(Update::Failed(e.to_string()));
         return;
@@ -56,6 +76,9 @@ pub fn load(path: &Path, cancel: &Arc<AtomicBool>, send: Send) {
     let n = lines.len();
     let note = format!("{kind}, {n} line{}{}", if n == 1 { "" } else { "s" }, if truncated { " (start shown)" } else { "" });
     let mut text = Text { lines, spans: Vec::new(), note };
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
     send(Update::Body(Body::Text(text.clone())));
 
     let Some(lang) = lang else { return };

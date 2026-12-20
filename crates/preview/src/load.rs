@@ -2,8 +2,8 @@
 //! decoded here, in process: no helper programs.
 
 use std::{
-    fs::File,
-    io::Read,
+    fs::{File, Metadata},
+    io::{BufRead, BufReader, Read},
     os::unix::fs::MetadataExt,
     path::Path,
     sync::{
@@ -148,8 +148,16 @@ pub fn load(entry: &Item, want: Want, cancel: &Arc<AtomicBool>, send: Send) {
             (Kind::Audio, _) | (_, "opus" | "aiff" | "aif" | "caf" | "alac" | "wma" | "mka") => media::audio(&entry.path),
             (Kind::Video, _) => media::video(&entry.path, cancel),
             (Kind::Archive, _) | (_, "jar" | "apk" | "epub" | "whl" | "crate") => archive::archive(&entry.path, &name, cancel),
-            _ if looks_like_text(&entry.path) => return text::load(&entry.path, cancel, send),
-            _ => Ok(Update::Body(Body::Card { note: entry.kind.name().into() })),
+            _ => {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                match open_text(&entry.path) {
+                    Ok(Some(reader)) => return text::load_from(&entry.path, reader, cancel, send),
+                    Ok(None) => Ok(Update::Body(Body::Card { note: entry.kind.name().into() })),
+                    Err(why) => Err(why),
+                }
+            }
         }
     };
     if cancel.load(Ordering::Relaxed) {
@@ -158,20 +166,21 @@ pub fn load(entry: &Item, want: Want, cancel: &Arc<AtomicBool>, send: Send) {
     send(result.unwrap_or_else(Update::Failed));
 }
 
-/// Text if the first few kilobytes are UTF-8 (allowing a character cut
-/// off at the end) with no NULs.
-fn looks_like_text(path: &Path) -> bool {
-    let mut buf = vec![0u8; 8192];
-    let Ok(mut f) = std::fs::File::open(path) else { return false };
-    let n = f.read(&mut buf).unwrap_or(0);
-    let b = &buf[..n];
-    if b.contains(&0) {
-        return false;
-    }
-    match std::str::from_utf8(b) {
-        Ok(_) => true,
-        Err(e) => e.error_len().is_none() && n == buf.len(),
-    }
+const TEXT_PROBE_BYTES: usize = 8192;
+
+/// Keep the opened file and the bytes inspected so the loader reads the
+/// same text even if the name is replaced.
+fn open_text(path: &Path) -> Result<Option<BufReader<File>>, String> {
+    let Ok((file, _)) = open_regular_file(path) else { return Ok(None) };
+    let mut reader = BufReader::with_capacity(TEXT_PROBE_BYTES, file);
+    let prefix = reader.fill_buf().map_err(|e| io_failure(path, &e))?;
+    // A full buffer can end partway through a UTF-8 character.
+    let text = !prefix.contains(&0)
+        && match std::str::from_utf8(prefix) {
+            Ok(_) => true,
+            Err(e) => e.error_len().is_none() && prefix.len() == TEXT_PROBE_BYTES,
+        };
+    Ok(text.then_some(reader))
 }
 
 pub fn color_image(rgba: image::RgbaImage) -> Image {
@@ -190,20 +199,23 @@ const O_NONBLOCK: i32 = 0o4000;
 const DRAWING_LIMIT: u64 = 64 << 20;
 const FONT_LIMIT: u64 = 64 << 20;
 
-/// The file at `path`, opened once and looked at on that handle (not by
-/// its name again: what's at the name may be another by the time it's
-/// read): one with something in it, else why it can't be shown, in plain
-/// words.
-fn open_file(path: &Path) -> Result<File, String> {
+/// Open `path` and check that the resulting descriptor is a regular file.
+pub(crate) fn open_regular_file(path: &Path) -> Result<(File, Metadata), String> {
     use olo_kit_base::words::tr;
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path).map_err(|e| io_failure(path, &e))?;
-    let m = file.metadata().map_err(|e| io_failure(path, &e))?;
-    if !m.is_file() {
+    let metadata = file.metadata().map_err(|e| io_failure(path, &e))?;
+    if !metadata.is_file() {
         return Err(tr("This isn’t a file that can be shown.").to_owned());
     }
-    if m.len() == 0 {
-        return Err(tr("This file is empty.").to_owned());
+    Ok((file, metadata))
+}
+
+/// The opened, nonempty file expected by image, drawing and font decoders.
+fn open_file(path: &Path) -> Result<File, String> {
+    let (file, metadata) = open_regular_file(path)?;
+    if metadata.len() == 0 {
+        return Err(olo_kit_base::words::tr("This file is empty.").to_owned());
     }
     Ok(file)
 }
@@ -464,6 +476,104 @@ pub(crate) fn lighting_drawing(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_text_probe_and_loader_return_for_named_pipes_without_writers() {
+        use std::{
+            ffi::CString,
+            process::Command,
+            time::{Duration, Instant},
+        };
+
+        const ROOT: &str = "OLO_PREVIEW_FIFO_TEST_ROOT";
+        const CASE: &str = "OLO_PREVIEW_FIFO_TEST_CASE";
+        if let Some(root) = std::env::var_os(ROOT) {
+            let case = std::env::var(CASE).unwrap();
+            let path = Path::new(&root).join(&case);
+            let name = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: `name` is a NUL-terminated path in the test's scratch directory.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            let cancel = Arc::new(AtomicBool::new(false));
+            let mut updates = Vec::new();
+            if case == "direct.txt" {
+                text::load(&path, &cancel, &mut |u| updates.push(u));
+                assert!(matches!(updates.as_slice(), [Update::Failed(_)]));
+            } else {
+                let item = Item::stat(&path).unwrap();
+                load(&item, Want { max_image: 256 }, &cancel, &mut |u| updates.push(u));
+                assert!(matches!(updates.as_slice(), [Update::Body(Body::Card { .. })]));
+            }
+            return;
+        }
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut children = ["preview.txt", "extensionless", "direct.txt"].map(|case| {
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "load::tests::the_text_probe_and_loader_return_for_named_pipes_without_writers", "--nocapture"])
+                .env(ROOT, scratch.path())
+                .env(CASE, case)
+                .spawn()
+                .unwrap();
+            (case, child)
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut failures = Vec::new();
+        for (case, child) in &mut children {
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    if !status.success() {
+                        failures.push(format!("{case}: {status}"));
+                    }
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    child.wait().unwrap();
+                    failures.push(format!("{case}: did not finish opening the pipe"));
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join(", "));
+    }
+
+    #[test]
+    fn a_preview_distinguishes_an_empty_text_file_from_binary_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("empty.txt");
+        let link = dir.path().join("linked.txt");
+        let binary = dir.path().join("binary.unknown");
+        File::create(&empty).unwrap();
+        std::os::unix::fs::symlink(&empty, &link).unwrap();
+        std::fs::write(&binary, b"words\0more").unwrap();
+        let preview = |path: &Path| {
+            let mut updates = Vec::new();
+            let item = Item::stat(path).unwrap();
+            load(&item, Want { max_image: 256 }, &Arc::new(AtomicBool::new(false)), &mut |u| updates.push(u));
+            updates
+        };
+        for path in [empty, link] {
+            assert!(matches!(preview(&path).as_slice(), [Update::Body(Body::Text(t))] if t.lines.is_empty()));
+        }
+        assert!(matches!(preview(&binary).as_slice(), [Update::Body(Body::Card { .. })]));
+    }
+
+    #[test]
+    fn the_text_loader_keeps_the_probe_bytes_and_reads_the_opened_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        let original = format!("{}é", "x".repeat(TEXT_PROBE_BYTES - 1));
+        std::fs::write(&path, format!("{original}\nafter the probe\n")).unwrap();
+        let reader = open_text(&path).unwrap().expect("the probe accepted the split UTF-8 character");
+        std::fs::rename(&path, dir.path().join("original.txt")).unwrap();
+        std::fs::write(&path, "replacement text").unwrap();
+
+        let mut updates = Vec::new();
+        text::load_from(&path, reader, &Arc::new(AtomicBool::new(false)), &mut |u| updates.push(u));
+        let [Update::Body(Body::Text(text))] = updates.as_slice() else { panic!("the opened file did not load as text") };
+        assert_eq!(text.lines, [original, "after the probe".to_owned()]);
+    }
 
     #[test]
     fn a_named_picture_is_decoded_from_the_file_that_was_opened() {

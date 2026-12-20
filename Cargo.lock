@@ -9108,6 +9108,7 @@ dependencies = [
  "flate2",
  "hayro",
  "image",
+ "libc",
  "liblzma",
  "lofty",
  "matroska-demuxer",
