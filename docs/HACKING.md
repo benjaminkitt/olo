@@ -11554,9 +11554,16 @@ lint at a time).
   Both lists build only the rows they show (`shown_rows`: a control
   scrolled out of sight would still say it's there to agents, and the
   palette's settings index would take it for one of the panel's), each
-  row a `ListItem` to agents. `export_only` and `import_only` take the
-  choice; what's left out of an import stays as it is here, and what's
-  here is still all saved first.
+  row a `ListItem` to agents. The panel passes the selected part names to
+  `export_only` and `import_only`. Export captures the selected parts and
+  sealing settings before opening the Save panel. The archive uses those
+  choices when Save replies.
+  The command line passes part names with `--only` and selects every part
+  when the option is omitted. A part
+  added after selection needs to be selected before it can be included.
+  For a case-insensitive name that matches more than one part, give its
+  exact spelling. What's left out of an import stays as it is here,
+  and Backup still saves the earlier settings first.
   Export, import and the automatic pre-import backup refuse to run if
   the resolved settings and state directories are the same place or one
   sits inside the other. That check runs before taking the pool lock,
@@ -11592,6 +11599,14 @@ lint at a time).
   one exclusive lock for its whole run (derived from the roots, outside
   the backups folder and never backed up) before opening the backup's
   contents; a second import refuses at once without changing anything.
+  At restore time, Backup opens the settings and state roots and their
+  destination folders without following links. Each file operation runs
+  relative to an open, checked parent directory.
+  Links above the configured root still work. Backup skips a link at an
+  ordinary file name when capturing the undo backup. Import refuses to
+  replace that entry because the undo backup has no copy of it. If a
+  link takes the final name after capture, the atomic rename replaces
+  the link entry and leaves its target untouched.
   After opening the backup (a wrong password changes nothing), import
   saves what is there to `state_dir()/backups` (sealed
   with a key kept in the login keyring, `Seal::Keyring`, secrets and
@@ -11657,7 +11672,13 @@ lint at a time).
   signal files). Replacing a different local Token Manager key also
   requires at least one local pool file in that draft; when neither file
   exists here, Backup refuses before changing anything because an undo
-  backup cannot record both files as absent. Keyring values are found by
+  backup cannot record both files as absent. Export reads the pool files
+  under Token Manager's store lock and fails if it finds either file
+  selected for export and cannot take the lock. Replacing a different
+  local Passwords key requires the local `passwords.vault` in the draft
+  because import restores that key only with its vault. Import holds the
+  Passwords store lock through the vault and key step, then releases it
+  before applying system settings. Keyring values are found by
   searching every collection (including locked items, creating no
   collection or alias), comparing the item's full attributes (excluding
   `xdg:schema`) after `SearchItems` and again right before `SetSecret`
@@ -11772,7 +11793,18 @@ lint at a time).
   setuid, setgid or sticky bit, and the same bytes. So a folder that can't
   be written stops no import over a file it wouldn't change, the undo
   backup of an import that folder stopped included. Token Manager's pair
-  is written as before, even where it matches. Made on another computer
+  is written as before, even where it matches. An import that restores
+  the Passwords vault holds `passwords.lock` from the undo capture. It
+  installs the vault and its legacy key after the ordinary files, and
+  checks that the vault still matches the undo archive before replacing
+  it. If the key step fails, Backup puts back the vault it replaced if
+  that file is still its own. The import reports a vault it couldn't
+  restore or remove. If the keyring can't confirm the value, the report
+  points to the undo archive when it holds the previous vault and key.
+  Backup keeps the undo because a failed keyring request can still take
+  effect. Backups never carry `passwords.lock`
+  or replace it when restoring an older archive.
+  Made on another computer
   (`Manifest::from_elsewhere`), a backup is moved in: paths under the
   old home folder are moved to this one's (`rehome`: where it's a path's
   start and a whole name), displays known by their port instead of their
@@ -11790,8 +11822,11 @@ lint at a time).
   passwords (`olo_system::network::saved_wifi`: NetworkManager's
   `GetSettings` and `GetSecrets`, which ask polkit, so Olo's agent may
   ask once; enterprise ones stay behind, set up with the computer's own
-  certificates, and are named), in `wifi.json` beside the secrets;
-  import saves those this computer hasn't (`add_wifi`, a network to
+  certificates, and are named), in `wifi.json` beside the secrets.
+  The manifest uses `Wi-Fi networks` in every language. Backup recognises
+  the translated names older exports recorded, so they still show the
+  same part in the Import box.
+  Import saves those this computer hasn't (`add_wifi`, a network to
   join, not joined) and keeps its own. The backup made before an import
   reads none (an import only adds networks). Backup reaches the keyring
   and NetworkManager through `Here` (`Keyring`, `Networks`), which its

@@ -35203,6 +35203,12 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager：ローカルファイルが1つもない状態では、このコンピューターの鍵の置き換えをバックアップで元に戻せません。何も変更していません。先にローカルファイルを復元するか、Token Managerのチェックを外してください。
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords：「passwords.vault」がここにない状態では、このコンピューターの鍵の置き換えをバックアップで元に戻せません。何も変更していません。ファイルを戻すか、Passwordsを開いて新しい保管庫を作成してからもう一度インポートしてください。またはPasswordsのチェックを外してください。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}：ログインキーリングへの書き込みに失敗し、値が変更されたかどうかをバックアップで確認できませんでした。元の状態に戻すには、「{}」を{}だけチェックしてインポートしてください。
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}：ログインキーリングへの書き込みに失敗し、値が変更されたかどうかをバックアップで確認できませんでした。元の状態に戻すには「{}」をインポートしてください。
 

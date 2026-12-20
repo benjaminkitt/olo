@@ -29,8 +29,8 @@
 //! What goes in, and what comes back, is chosen a kind at a time
 //! (`Choice`, of the `parts`): each app's files (`app_of`) with the
 //! keyring's secrets that go with them (`part_of_secret`), and the saved
-//! Wi-Fi networks; all of them unless some are left out. A backup of
-//! everything can bring back only Token Manager, say.
+//! Wi-Fi networks. The panel and `--only` pass the parts chosen from
+//! the list they showed.
 //!
 //! Agents: `olo-preferences --export FILE [--sealed]`, `--inspect FILE`
 //! and `--import FILE` do the same without a window (the summary on
@@ -38,11 +38,15 @@
 //! for some of it.
 
 use std::{
+    ffi::{CString, OsStr},
     fs::{File, Metadata},
     io::{self, Read, Seek, Write},
     os::{
-        fd::AsRawFd as _,
-        unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
+        fd::{AsRawFd as _, FromRawFd as _},
+        unix::{
+            ffi::OsStrExt as _,
+            fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _},
+        },
     },
     path::{Component, Path, PathBuf},
     sync::{
@@ -128,6 +132,7 @@ const LEFT_OUT: &[&str] = &[
     "config/pool-later-arrived.json",
     "config/pool-restored.json",
     "config/pool.lock",
+    "config/passwords.lock",
     // (Token Manager's one notice about Antigravity, read in the app: a
     // thing of this computer's, said once, never carried to another.)
     "state/pool/agy-notice.json",
@@ -152,14 +157,21 @@ const RESTORED: &str = "config/pool-restored.json";
 /// one of the pool's saves (Astra's second review, 2026-11-28, #17).
 fn pool_lock(roots: &[(&'static str, PathBuf)], files: &dyn Files) -> io::Result<std::fs::File> {
     let path = target(roots, Path::new("config/pool.lock")).ok_or(io::ErrorKind::InvalidInput)?;
-    files.lock(&path).inspect_err(|e| tracing::warn!("backup: Token Manager's lock {} can't be taken: {e}", path.display()))
+    let lock = || {
+        let held = Destination::open(&roots[0].1, &path, true)?;
+        files.lock(&held.path)
+    };
+    lock().inspect_err(|e: &io::Error| tracing::warn!("backup: Token Manager's lock {} can't be taken: {e}", path.display()))
 }
 
 /// [`Files::lock`] on this computer's disk.
 fn lock_file(path: &Path) -> io::Result<std::fs::File> {
     use std::os::{fd::AsRawFd as _, unix::fs::OpenOptionsExt as _};
     std::fs::create_dir_all(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
-    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(path)?;
+    let f = File::options().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
     // (A renewal holds it for seconds at most.)
     loop {
         // SAFETY: flock on a file we hold open.
@@ -193,6 +205,7 @@ fn normal(name: &Path) -> Option<String> {
 
 /// Token Manager's pair, as kept in a backup.
 const POOL_PAIR: [&str; 2] = ["config/pool.vault", "config/pool-later.vault"];
+const PASSWORDS_VAULT: &str = "config/passwords.vault";
 
 /// The GPUs' tuning and what each power mode puts them on, in a backup:
 /// the computer's own, kept by root (`gpu_tuning::FILE`), not in the
@@ -205,7 +218,7 @@ pub const POWER_PART: &str = "Power (Preferences)";
 /// that come or stay together (Astra's and Neon's reviews, 2026-11-28: a
 /// keyless backup left this computer's vault and wrote its sidecar over,
 /// which the pool then set aside as another key's).
-const VAULTS: &[(&str, secrets::Kept)] = &[("config/passwords.vault", secrets::PASSWORDS_KEY), ("config/pool.vault", secrets::POOL_KEY), ("config/pool-later.vault", secrets::POOL_KEY)];
+const VAULTS: &[(&str, secrets::Kept)] = &[(PASSWORDS_VAULT, secrets::PASSWORDS_KEY), ("config/pool.vault", secrets::POOL_KEY), ("config/pool-later.vault", secrets::POOL_KEY)];
 
 /// What a backup holds.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -476,6 +489,15 @@ fn missed_key(what: &str) -> String {
     olo_kit::tr!("{}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.", part_name(what))
 }
 
+fn uncertain_key(what: &str, replaced: bool, undo: Option<&Path>) -> String {
+    let what = part_name(what);
+    if !replaced {
+        return olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.", what);
+    }
+    let undo = undo.expect("a replacement has an undo backup");
+    olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.", what, undo.display())
+}
+
 fn find_key(keyring: &dyn Keyring, attrs: &[(&str, &str)], what: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
     keyring.find(attrs).map(|v| v.map(Zeroizing::new)).map_err(|e| {
         tracing::warn!("backup: couldn't check {} in the login keyring: {e}", part_name(what));
@@ -570,6 +592,11 @@ impl Manifest {
 
 /// The saved Wi-Fi networks, as a part of a backup (`Choice`).
 pub const WIFI_PART: &str = "Wi-Fi Networks";
+const WIFI_SECRET: &str = "Wi-Fi networks";
+
+// The manifest used to store this label in the exporter's language.
+const LEGACY_WIFI_SECRETS: &[&str] =
+    &["WLAN-Netze", "Redes Wi-Fi", "Réseaux Wi-Fi", "Wi-Fi नेटवर्क", "Reti Wi-Fi", "Wi-Fiネットワーク", "Wi-Fi 네트워크", "Wifinetwerken", "Сети Wi-Fi", "Wi-Fi 网络", "Wi-Fi 網路"];
 
 /// The part of a backup a secret of the keyring's goes with (by what
 /// it is, `Kept::what`): Telegram's sign-in with Telegram, the rest
@@ -578,7 +605,7 @@ pub const WIFI_PART: &str = "Wi-Fi Networks";
 fn part_of_secret(what: &str) -> String {
     match what {
         "Telegram sign-in" => "Telegram".into(),
-        "Wi-Fi networks" => WIFI_PART.into(),
+        WIFI_SECRET => WIFI_PART.into(),
         w => w.into(),
     }
 }
@@ -588,21 +615,28 @@ pub fn part_name(part: &str) -> &str {
     if part == secrets::POOL_KEY.what { "Token Manager" } else { part }
 }
 
-/// Which parts of a backup go in, or come back: every one but those
-/// left out (so a part new since is in).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Choice {
-    pub left_out: std::collections::BTreeSet<String>,
+/// The unrestricted default, or the parts chosen from a particular list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Choice {
+    All,
+    Only(std::collections::BTreeSet<String>),
 }
 
 impl Choice {
     /// Everything.
     pub fn all() -> Choice {
-        Choice::default()
+        Choice::All
+    }
+
+    fn selected(parts: impl IntoIterator<Item = String>) -> Choice {
+        Choice::Only(parts.into_iter().collect())
     }
 
     pub fn has(&self, part: &str) -> bool {
-        !self.left_out.contains(part)
+        match self {
+            Choice::All => true,
+            Choice::Only(parts) => parts.contains(part),
+        }
     }
 
     /// Only `wanted` (as the parts are named, in any case) of `parts`;
@@ -610,22 +644,29 @@ impl Choice {
     pub fn only(wanted: &[String], parts: &[String]) -> Result<Choice, String> {
         let found = |w: &String| {
             let name = w.trim();
-            parts.iter().find(|p| p.eq_ignore_ascii_case(name) || part_name(p).eq_ignore_ascii_case(name))
+            let unique = |matches: &dyn Fn(&str) -> bool| {
+                let mut matches = parts.iter().filter(|p| matches(p));
+                let first = matches.next()?;
+                matches.next().is_none().then_some(first)
+            };
+            let exact = parts.iter().find(|p| p.as_str() == name);
+            exact.or_else(|| unique(&|p| part_name(p) == name)).or_else(|| unique(&|p| p.eq_ignore_ascii_case(name) || part_name(p).eq_ignore_ascii_case(name)))
         };
         let unknown: Vec<&String> = wanted.iter().filter(|w| found(w).is_none()).collect();
         if !unknown.is_empty() {
             let names = parts.iter().map(|p| part_name(p)).collect::<Vec<_>>().join(", ");
             return Err(olo_kit::tr!("not parts of it: {}; its parts are {}", unknown.iter().map(|u| format!("“{u}”")).collect::<Vec<_>>().join(", "), names));
         }
-        let keep: Vec<&String> = wanted.iter().filter_map(found).collect();
-        Ok(Choice { left_out: parts.iter().filter(|p| !keep.contains(p)).cloned().collect() })
+        Ok(Choice::selected(wanted.iter().filter_map(found).cloned()))
     }
 
     pub fn set(&mut self, part: &str, on: bool) {
-        if on {
-            self.left_out.remove(part);
-        } else {
-            self.left_out.insert(part.to_owned());
+        if let Choice::Only(parts) = self {
+            if on {
+                parts.insert(part.to_owned());
+            } else {
+                parts.remove(part);
+            }
         }
     }
 }
@@ -733,29 +774,92 @@ trait Lookup {
 struct Disk;
 impl Lookup for Disk {}
 
+/// An import file name relative to its held parent directory.
+struct Destination {
+    path: PathBuf,
+    _parent: File,
+}
+
+impl Destination {
+    fn open(root: &Path, path: &Path, create: bool) -> io::Result<Self> {
+        let relative = path.strip_prefix(root).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let name = relative.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut directory = open_root(root, create)?;
+        for part in relative.parent().ok_or(io::ErrorKind::InvalidInput)?.components() {
+            let Component::Normal(part) = part else { return Err(io::ErrorKind::InvalidInput.into()) };
+            directory = open_directory_at(&directory, part, create)?;
+        }
+        // Keep the descriptor alive across reads, draft creation and
+        // publication so those paths resolve in the checked directory.
+        Ok(Self { path: stage_contents(&directory).join(name), _parent: directory })
+    }
+}
+
+fn open_root(root: &Path, create: bool) -> io::Result<File> {
+    let name = root.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let parent = root.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    if create {
+        std::fs::create_dir_all(parent)?;
+    }
+    let above = File::options().read(true).custom_flags(libc::O_DIRECTORY).open(parent)?;
+    open_directory_at(&above, name, create)
+}
+
+fn open_directory_at(parent: &File, name: &OsStr, create: bool) -> io::Result<File> {
+    let name = CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
+    let open = || {
+        // SAFETY: the directory descriptor and the single component stay live.
+        let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: openat returned a new descriptor owned by this call.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    };
+    match open() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
+            // SAFETY: the directory descriptor and the single component stay live.
+            if unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o777) } != 0 {
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::AlreadyExists {
+                    return Err(e);
+                }
+            }
+            open()
+        }
+        result => result,
+    }
+}
+
 /// The files an import writes, removes and reads back, and Token Manager's
 /// store lock (tests fail chosen calls; this computer's disk otherwise).
 pub trait Files: Sync {
-    fn write(&self, dest: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
-        write_atomic(dest, bytes, mode)
+    fn write(&self, root: &Path, dest: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        let held = Destination::open(root, dest, true)?;
+        write_atomic(&held.path, dest, bytes, mode)
     }
-    fn remove(&self, path: &Path) -> io::Result<()> {
-        std::fs::remove_file(path)
+    fn remove(&self, root: Option<&Path>, path: &Path) -> io::Result<()> {
+        match root {
+            Some(root) => std::fs::remove_file(&Destination::open(root, path, false)?.path),
+            None => std::fs::remove_file(path),
+        }
     }
-    fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        std::fs::read(path)
+    fn read(&self, _path: &Path, mut file: File) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
     /// Whether `dest` already holds what `write` would leave there
     /// (`same_file`), so an import can leave it alone.
-    fn same(&self, dest: &Path, bytes: &[u8], mode: u32) -> bool {
-        same_file(dest, bytes, mode)
+    fn same(&self, root: &Path, dest: &Path, bytes: &[u8], mode: u32) -> bool {
+        Destination::open(root, dest, false).is_ok_and(|held| same_file(&held.path, bytes, mode))
     }
     /// An `flock` on `path`, held while the file it returns is open.
     fn lock(&self, path: &Path) -> io::Result<std::fs::File> {
         lock_file(path)
     }
     /// `from` renamed `to`, never over anything there (`rename_new`).
-    fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
+    fn rename_new(&self, from: &Path, to: &Path, _shown: &Path) -> io::Result<()> {
         rename_new(from, to)
     }
 }
@@ -1105,7 +1209,7 @@ pub fn export(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here: 
 
 /// [`export`], of the parts `choice` has.
 pub fn export_only(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here: &Here, choice: &Choice, progress: Progress, cancel: &AtomicBool) -> Result<Manifest, String> {
-    write_backup(roots, dest, how, here, Include::Parts(choice), progress, cancel).map(|(m, _)| m)
+    write_backup(roots, (dest, dest), how, here, Include::Parts(choice), progress, cancel).map(|(m, _)| m)
 }
 
 /// What to include in an export, or what an undo backup must save first.
@@ -1116,14 +1220,29 @@ enum Include<'a> {
 
 /// Token Manager's pair as an undo backup holds it: each file's SHA-256 and
 /// mode, in [`POOL_PAIR`]'s order; None where it wasn't here.
-type PairSaved = [Option<([u8; 32], u32)>; 2];
+type SavedFile = Option<([u8; 32], u32)>;
+type PairSaved = [SavedFile; 2];
+
+#[derive(Default)]
+struct SavedVaults {
+    pool: PairSaved,
+    passwords: SavedFile,
+}
 
 fn digest(bytes: &[u8]) -> [u8; 32] {
     use sha2::Digest as _;
     sha2::Sha256::digest(bytes).into()
 }
 
-fn write_backup(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here: &Here, include: Include, progress: Progress, cancel: &AtomicBool) -> Result<(Manifest, PairSaved), String> {
+fn write_backup(
+    roots: &[(&'static str, PathBuf)],
+    (dest, shown): (&Path, &Path),
+    how: &Seal,
+    here: &Here,
+    include: Include,
+    progress: Progress,
+    cancel: &AtomicBool,
+) -> Result<(Manifest, SavedVaults), String> {
     let all = Choice::all();
     let choice = match include {
         Include::Parts(choice) => choice,
@@ -1154,21 +1273,33 @@ fn write_backup(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here
     // Token Manager alone; two halves read across a save are neither set.
     // And an import of Token Manager's part compares the pair with it under
     // the lock again; code review, 2026-12-18.)
-    if matches!(include, Include::Undo(..))
-        && let Some(Err(e)) = &pool_held
+    let collected: Vec<(String, PathBuf)> = collect(roots, &Protected::new(roots, &Disk)?)?.into_iter().filter(|(name, _)| choice.has(&app_of(name))).collect();
+    if let Some(Err(e)) = &pool_held
+        && (matches!(include, Include::Undo(..)) || collected.iter().any(|(name, _)| POOL_PAIR.contains(&name.as_str())))
     {
         return Err(pool_unlocked(e));
     }
-    let collected: Vec<(String, PathBuf)> = collect(roots, &Protected::new(roots, &Disk)?)?.into_iter().filter(|(name, _)| choice.has(&app_of(name))).collect();
-    let mut pair: PairSaved = [None, None];
+    let mut saved = SavedVaults::default();
     for (name, path) in collected {
         // Read now, so the manifest and the archive agree.
-        match std::fs::read(&path) {
-            Ok(bytes) => {
-                let mode = std::fs::metadata(&path).map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o777).unwrap_or(0o644);
+        let read = || {
+            let file = if matches!(include, Include::Undo(..)) {
+                let (root, _) = import_target(roots, Path::new(&name)).ok_or(io::ErrorKind::InvalidInput)?;
+                open_regular(&Destination::open(root, &path, false)?.path)?
+            } else {
+                open_regular(&path)?
+            };
+            let mode = file.metadata()?.mode() & 0o777;
+            let bytes = Disk.read(&path, file)?;
+            Ok::<_, io::Error>((bytes, mode))
+        };
+        match read() {
+            Ok((bytes, mode)) => {
                 files.push(FileEntry { path: name.clone(), size: bytes.len() as u64 });
                 if let Some(i) = POOL_PAIR.iter().position(|f| *f == name) {
-                    pair[i] = Some((digest(&bytes), mode));
+                    saved.pool[i] = Some((digest(&bytes), mode));
+                } else if name == PASSWORDS_VAULT {
+                    saved.passwords = Some((digest(&bytes), mode));
                 }
                 data.push((name, Zeroizing::new(bytes), mode));
             }
@@ -1196,6 +1327,9 @@ fn write_backup(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here
             verify_undo(roots, targets, &files)?;
             if changes.iter().any(|c| c.item.kept() == Some(secrets::POOL_KEY) && c.replaced().is_some()) && !files.iter().any(|file| POOL_PAIR.contains(&file.path.as_str())) {
                 return Err(olo_kit::words::tr("Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.").to_string());
+            }
+            if saved.passwords.is_none() && changes.iter().any(|c| c.item.kept() == Some(secrets::PASSWORDS_KEY) && c.replaced().is_some()) {
+                return Err(olo_kit::words::tr("Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.").to_string());
             }
             changes
         }
@@ -1254,7 +1388,7 @@ fn write_backup(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here
         _ => None,
     };
     if wifi.as_ref().is_some_and(|w| !w.networks.is_empty()) {
-        whats.push(olo_kit::words::tr("Wi-Fi networks").into());
+        whats.push(WIFI_SECRET.into());
     }
     let mut manifest =
         Manifest { omitted_login: false, format: FORMAT.into(), version: VERSION, created: created.to_string(), files, from: Some(here.origin.clone()), sealed: sealing, secrets: whats };
@@ -1321,10 +1455,10 @@ fn write_backup(roots: &[(&'static str, PathBuf)], dest: &Path, how: &Seal, here
         if cancel.load(Ordering::Relaxed) {
             return Err("Cancelled.".into());
         }
-        publish(draft, dest).map_err(|e| e.to_string())
+        publish(draft, dest, shown).map_err(|e| e.to_string())
     };
     match write() {
-        Ok(()) => Ok((manifest, pair)),
+        Ok(()) => Ok((manifest, saved)),
         Err(e) => {
             if let Some(s) = &manifest.sealed
                 && s.with == "keyring"
@@ -1382,7 +1516,12 @@ fn manifest_of(mut archive: tar::Archive<impl Read>) -> Result<Manifest, String>
     let mut manifest: Manifest = serde_json::from_str(&json).map_err(|_| not_backup())?;
     manifest.omitted_login = manifest.secrets.iter().any(|what| what == secrets::SECRETS_KEY.what) || manifest.files.iter().any(|f| login_file(Path::new(&f.path)));
     manifest.secrets.retain(|what| what != secrets::SECRETS_KEY.what);
-    manifest.files.retain(|f| !login_file(Path::new(&f.path)));
+    for what in &mut manifest.secrets {
+        if LEGACY_WIFI_SECRETS.contains(&what.as_str()) {
+            *what = WIFI_SECRET.into();
+        }
+    }
+    manifest.files.retain(|f| !login_file(Path::new(&f.path)) && f.path != "config/passwords.lock");
     if manifest.format != FORMAT && manifest.format != OLD_FORMAT {
         return Err(not_backup());
     }
@@ -1398,6 +1537,10 @@ fn login_file(path: &Path) -> bool {
 
 /// Where a file named `name` in a backup goes, if it is one of ours.
 fn target(roots: &[(&'static str, PathBuf)], name: &Path) -> Option<PathBuf> {
+    import_target(roots, name).map(|(_, path)| path)
+}
+
+fn import_target<'a>(roots: &'a [(&'static str, PathBuf)], name: &Path) -> Option<(&'a Path, PathBuf)> {
     let mut parts = name.components();
     let Some(Component::Normal(root)) = parts.next() else { return None };
     let (_, dir) = roots.iter().find(|(n, _)| std::ffi::OsStr::new(n) == root)?;
@@ -1405,7 +1548,7 @@ fn target(roots: &[(&'static str, PathBuf)], name: &Path) -> Option<PathBuf> {
     if rest.as_os_str().is_empty() || !parts.all(|p| matches!(p, Component::Normal(_))) {
         return None;
     }
-    Some(dir.join(rest))
+    Some((dir, dir.join(rest)))
 }
 
 /// `text` with the paths under `old` (a home folder) under `new`
@@ -1955,9 +2098,14 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     let state = &roots[1].1;
     if !state.try_exists().map_err(|e| unreadable(state, e).to_string())? {
         collect(roots, &Protected::new(roots, &Disk)?)?;
-        std::fs::create_dir_all(state).map_err(|e| e.to_string())?;
     }
-    let guard = std::fs::File::open(state).map_err(|e| unreadable(state, e).to_string())?;
+    let guard = open_root(state, true).map_err(|e| unreadable(state, e).to_string())?;
+    let config = &roots[0].1;
+    if let Err(e) = open_root(config, false)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(unreadable(config, e).to_string().into());
+    }
     match guard.try_lock() {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => return Err(olo_kit::words::tr("Another import is already running. Wait for it to finish, then try again.").into()),
@@ -2017,6 +2165,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     }
     let has = |f: &str| files.iter().any(|(n, ..)| n == Path::new(f));
     let pool_files: Vec<&str> = POOL_PAIR.into_iter().filter(|f| has(f) && !skip.contains(f)).collect();
+    let passwords = has(PASSWORDS_VAULT) && !skip.contains(&PASSWORDS_VAULT);
 
     check_roots(roots)?;
     let protected = Protected::new(roots, &Disk)?;
@@ -2040,6 +2189,9 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         if k == Some(secrets::POOL_KEY) && pool_files.is_empty() {
             continue;
         }
+        if k == Some(secrets::PASSWORDS_KEY) && !passwords {
+            continue;
+        }
         if elsewhere && k.is_none_or(|k| k.carry == Carry::SameComputer) {
             notes.push(olo_kit::tr!("{}: sign in again on this computer (each computer signs in as itself).", part_name(what)));
             continue;
@@ -2061,8 +2213,17 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         })?;
         targets.push(Path::new(GPUS));
     }
+    let passwords_guard = if passwords {
+        let path = config.join("passwords.lock");
+        Some(passwords_lock(config, &path).map_err(|e| unreadable(&path, e).to_string())?)
+    } else {
+        None
+    };
     let undo = match backups_dir(roots) {
-        Some(dir) if !collect(roots, &protected)?.is_empty() || !changes.is_empty() || targets.contains(&Path::new(GPUS)) => Some(save_before(roots, &dir, here, cancel, &targets, &changes)?),
+        Some(dir) if !collect(roots, &protected)?.is_empty() || !changes.is_empty() || targets.contains(&Path::new(GPUS)) => {
+            let folder = open_directory_at(&guard, OsStr::new("backups"), true).map_err(|e| unreadable(&dir, e).to_string())?;
+            Some(save_before(roots, &dir, folder, here, cancel, &targets, &changes)?)
+        }
         _ => {
             verify_undo(roots, &targets, &[])?;
             if let Some(c) = changes.iter().find(|c| c.replaced().is_some()) {
@@ -2093,14 +2254,6 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     if cancel.load(Ordering::Relaxed) {
         return Err(refuse("Cancelled.".into()));
     }
-    let uncertain = |what: &str, replaced: bool| {
-        let what = part_name(what);
-        if !replaced {
-            return olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.", what);
-        }
-        let undo = before.as_deref().expect("a replacement has an undo backup");
-        olo_kit::tr!("{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.", what, undo.display())
-    };
     // Token Manager's pair and key, put in as one before anything else
     // (`put_pool`).
     let pool_key = changes.iter().find(|c| c.item.kept() == Some(secrets::POOL_KEY));
@@ -2111,12 +2264,13 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
     // (`kept`: of the files written, those the undo backup holds a copy
     // of; a file another program made after it was saved isn't among
     // them; code review, 2026-12-18.)
-    let stopped = |failed: String, retry: Retry, pool: Option<PoolLeft>, changed: bool, written: usize, new_here: usize, kept: usize, settings_written: bool| {
+    let stopped = |failed: FailureMessage, retry: Retry, pool: Option<PoolLeft>, changed: bool, written: usize, new_here: usize, kept: usize, settings_written: bool| {
         if let Some(undo) = &undo {
             undo.enroll_retention();
         }
         let (pool_back, undo_runs, again) = remedies(roots, here.files, marks, pool.as_ref(), undo.as_ref(), pool_key);
         let undo_files = if undo_runs { kept } else { 0 };
+        let failed = failed.text(before.as_deref(), undo_runs);
         ImportError::Left(Box::new(Left { failed, source: src.to_owned(), retry, pool, written, new_here, settings_written, undo: before.clone(), undo_pool: changed && pool_back, undo_files, again }))
     };
     let (mut pool_written, mut written) = (0usize, 0usize);
@@ -2140,15 +2294,28 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
                 places = Some((found, false));
             }
             Err(PoolFailed { failed, left: None, .. }) => return Err(refuse(failed)),
-            Err(PoolFailed { failed, retry, left }) => return Err(stopped(failed, retry, left, true, 0, 0, 0, false)),
+            Err(PoolFailed { failed, retry, left }) => return Err(stopped(FailureMessage::Text(failed), retry, left, true, 0, 0, 0, false)),
         }
         written += pool_written;
     }
+    // Read what Token Manager left when the import stops. A skipped part
+    // changed nothing, even if another program saved it in the meantime.
+    let refresh_pool = |pool: &mut Option<PoolLeft>, pool_changed: &mut bool| {
+        if let Some((places, put_in)) = &places {
+            let now = pool_now(roots, here, places, pool_key);
+            if *put_in {
+                *pool_changed = !now.as_it_was();
+                *pool = pool_changed.then_some(now);
+            } else {
+                *pool = Some(now);
+            }
+        }
+    };
     // From here on it runs to the end: each file is replaced whole. One that
     // can't be written stops the import, which then says what it wrote.
     let total: u64 = files.iter().map(|(_, _, b)| b.len() as u64).sum();
     let (mut done, mut settings): (u64, Option<Settings>) = (0, None);
-    let mut gpus = None;
+    let (mut gpus, mut vault) = (None, None);
     let (mut others, mut new_here, mut kept, mut desktop_written) = (0usize, 0usize, 0usize, false);
     for (name, mode, bytes) in files {
         let shown = name.to_string_lossy();
@@ -2161,7 +2328,11 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
             gpus = Some(bytes);
             continue;
         }
-        let Some(dest) = target(roots, &name) else {
+        if name == Path::new(PASSWORDS_VAULT) {
+            vault = Some((mode, bytes));
+            continue;
+        }
+        let Some((root, dest)) = import_target(roots, &name) else {
             tracing::info!("backup: ignoring {}", name.display());
             continue;
         };
@@ -2182,7 +2353,7 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         // change, so a folder that can't be written doesn't stop the
         // import there. The undo backup of an import stopped by such a
         // folder holds the file as it still is, and puts the rest back.)
-        if here.files.same(&dest, &bytes, mode) {
+        if here.files.same(root, &dest, &bytes, mode) {
             if desktop {
                 settings = serde_json::from_slice(&bytes).ok();
             }
@@ -2191,27 +2362,16 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
             progress(done, total);
             continue;
         }
-        let new = matches!(dest.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound);
-        if let Err(e) = here.files.write(&dest, &bytes, mode) {
+        let new = matches!(Destination::open(root, &dest, false).and_then(|held| held.path.symlink_metadata()), Err(e) if e.kind() == io::ErrorKind::NotFound);
+        if let Err(e) = here.files.write(root, &dest, &bytes, mode) {
             let failed = olo_kit::tr!("“{}” couldn't be written: {}", dest.display(), e);
-            // (Token Manager's part said as it is now, never put back. Left
-            // as it is, it changed nothing, whatever another program did
-            // since.)
-            if let Some((places, put_in)) = &places {
-                let now = pool_now(roots, here, places, pool_key);
-                if *put_in {
-                    pool_changed = !now.as_it_was();
-                    pool = pool_changed.then_some(now);
-                } else {
-                    pool = Some(now);
-                }
-            }
+            refresh_pool(&mut pool, &mut pool_changed);
             // (Nothing here changed yet: Token Manager's part skipped or
             // its files the same, and no other file written.)
             if others == 0 && !pool_changed {
                 return Err(refuse(failed));
             }
-            return Err(stopped(failed, Retry::Write, pool, pool_changed, others, new_here, kept, desktop_written));
+            return Err(stopped(FailureMessage::Text(failed), Retry::Write, pool, pool_changed, others, new_here, kept, desktop_written));
         }
         if desktop {
             settings = serde_json::from_slice(&bytes).ok();
@@ -2231,13 +2391,45 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         progress(done, total);
     }
     let mut stored = usize::from(pool_written > 0 && has_secret(&secrets::POOL_KEY));
-    for change in changes.iter().filter(|c| c.item.kept() != Some(secrets::POOL_KEY)) {
+    let passwords_put = vault.map(|(mode, bytes)| {
+        let key = changes.iter().find(|c| c.item.kept() == Some(secrets::PASSWORDS_KEY));
+        let result = put_passwords(here, config, config.join("passwords.vault"), undo.as_ref(), &bytes, mode, key);
+        (result, bytes.len(), key.is_some())
+    });
+    drop(passwords_guard);
+    if let Some((result, len, has_key)) = passwords_put {
+        match result {
+            Ok(()) => {
+                written += 1;
+                stored += usize::from(has_key);
+                done += len as u64;
+                progress(done, total);
+            }
+            Err(failure) => {
+                refresh_pool(&mut pool, &mut pool_changed);
+                if others == 0 && !pool_changed && !failure.key_attempted && failure.vault == Piece::AsItWas {
+                    return Err(refuse(failure.reason.text(before.as_deref(), false)));
+                }
+                let saved = undo.as_ref().and_then(|u| u.passwords);
+                let vault_written = failure.vault == Piece::Backups;
+                let others = others + usize::from(vault_written);
+                let new_here = new_here + usize::from(vault_written && saved.is_none());
+                let kept = kept + usize::from(vault_written && saved.is_some());
+                return Err(stopped(failure.reason, failure.retry, pool, pool_changed, others, new_here, kept, desktop_written));
+            }
+        }
+    }
+    for change in changes.iter().filter(|c| !matches!(c.item.kept(), Some(secrets::POOL_KEY | secrets::PASSWORDS_KEY))) {
         let what = change.item.what();
         match change.install(keyring) {
             Ok(_) => stored += 1,
             Err(InstallError::Refused(e)) => notes.push(olo_kit::tr!("{}: couldn’t be saved. {} Import the backup again once the login keyring is ready.", part_name(what), e)),
-            Err(InstallError::Moved) => notes.push(olo_kit::tr!("{}: the login keyring didn't take it ({}). Import the backup again once it does.", part_name(what), olo_kit::words::tr("this computer's key couldn't be saved first"))),
-            Err(InstallError::Uncertain { replaced }) => notes.push(uncertain(what, replaced)),
+            Err(InstallError::Moved) => notes.push(olo_kit::tr!(
+                "{}: the login keyring didn't take it ({}). Import the backup again once it does.",
+                part_name(what),
+                olo_kit::words::tr("this computer's key couldn't be saved first")
+            )),
+            Err(InstallError::Uncertain { replaced }) => notes.push(uncertain_key(what, replaced, before.as_deref())),
         }
     }
     // The saved Wi-Fi networks this computer hasn't saved (one it has
@@ -2308,8 +2500,8 @@ pub fn import_only(roots: &[(&'static str, PathBuf)], src: &Path, passphrase: Op
         undo.enroll_retention();
     }
     // Only a completed import prunes older undo archives.
-    if let Some(dir) = backups_dir(roots) {
-        prune(&dir, keyring, &protected, input_salt.as_deref());
+    if let Ok(dir) = open_directory_at(&guard, OsStr::new("backups"), false) {
+        prune(&stage_contents(&dir), &state.join("backups"), keyring, &protected, input_salt.as_deref());
     }
     Ok(Imported { manifest, files: written, secrets: stored, before, settings, notes })
 }
@@ -2348,12 +2540,20 @@ enum Was {
     Other,
 }
 
-fn state(files: &dyn Files, path: &Path) -> io::Result<Was> {
-    use std::os::unix::fs::PermissionsExt as _;
-    match path.symlink_metadata() {
+fn state(files: &dyn Files, root: &Path, path: &Path) -> io::Result<Was> {
+    let held = match Destination::open(root, path, false) {
+        Ok(held) => held,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Was::Missing),
+        Err(e) => return Err(e),
+    };
+    match held.path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Was::Missing),
         Err(e) => Err(e),
-        Ok(m) if m.file_type().is_file() => Ok(Was::File(Zeroizing::new(files.read(path)?), m.permissions().mode() & 0o777)),
+        Ok(m) if m.file_type().is_file() => {
+            let file = open_regular(&held.path)?;
+            let mode = file.metadata()?.mode() & 0o777;
+            Ok(Was::File(Zeroizing::new(files.read(path, file)?), mode))
+        }
         Ok(_) => Ok(Was::Other),
     }
 }
@@ -2374,9 +2574,9 @@ impl Spot {
     /// Put back what was here, where this import changed it and it still
     /// holds what the import put there (another change is left alone); then
     /// read again.
-    fn undo(&self, files: &dyn Files) -> Piece {
-        let Some(put) = &self.put else { return self.look(files) };
-        match state(files, &self.path) {
+    fn undo(&self, files: &dyn Files, root: &Path) -> Piece {
+        let Some(put) = &self.put else { return self.look(files, root) };
+        match state(files, root, &self.path) {
             Err(_) => return Piece::Unchecked,
             Ok(now) if now == self.was => return Piece::AsItWas,
             Ok(Was::Missing) if *put != Was::Missing => return Piece::Gone,
@@ -2384,27 +2584,27 @@ impl Spot {
             Ok(_) => {}
         }
         let undone = match &self.was {
-            Was::File(bytes, mode) => files.write(&self.path, bytes, *mode),
-            Was::Missing => files.remove(&self.path),
+            Was::File(bytes, mode) => files.write(root, &self.path, bytes, *mode),
+            Was::Missing => files.remove(Some(root), &self.path),
             // (Refused before anything changed.)
             Was::Other => Ok(()),
         };
         if let Err(e) = undone {
             tracing::warn!("backup: {} couldn't be put back: {e}", self.path.display());
         }
-        self.look(files)
+        self.look(files, root)
     }
 
     /// How it reads now.
-    fn look(&self, files: &dyn Files) -> Piece {
-        self.look_beside(files, None)
+    fn look(&self, files: &dyn Files, root: &Path) -> Piece {
+        self.look_beside(files, root, None)
     }
 
     /// How it reads now, the backup's copy (`theirs`) counted as the
     /// backup's too: after a skip Backup meant nothing there, and another
     /// program can have put that copy in (code review, 2026-12-18).
-    fn look_beside(&self, files: &dyn Files, theirs: Option<&Was>) -> Piece {
-        match state(files, &self.path) {
+    fn look_beside(&self, files: &dyn Files, root: &Path, theirs: Option<&Was>) -> Piece {
+        match state(files, root, &self.path) {
             Err(_) => Piece::Unchecked,
             Ok(now) if now == self.was => Piece::AsItWas,
             Ok(Was::Missing) if self.meant == Some(Was::Missing) => Piece::Taken,
@@ -2439,24 +2639,151 @@ impl Spot {
     }
 
     /// Write `bytes` there, and note it once it's done.
-    fn write(&mut self, files: &dyn Files, bytes: &[u8], mode: u32) -> Result<(), (String, Retry)> {
+    fn write(&mut self, files: &dyn Files, root: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
         self.meant = Some(Was::File(Zeroizing::new(bytes.to_vec()), mode));
-        files.write(&self.path, bytes, mode).map_err(|e| (olo_kit::tr!("Token Manager: “{}” couldn’t be written: {}", self.path.display(), e), Retry::Write))?;
+        files.write(root, &self.path, bytes, mode)?;
         self.put = self.meant.clone();
         Ok(())
     }
 
     /// Take the file away, and note it once it's done (one already gone
     /// was taken by something else).
-    fn remove(&mut self, files: &dyn Files) -> Result<(), (String, Retry)> {
+    fn remove(&mut self, files: &dyn Files, root: &Path) -> Result<(), (String, Retry)> {
         self.meant = Some(Was::Missing);
-        match files.remove(&self.path) {
+        match files.remove(Some(root), &self.path) {
             Ok(()) => self.put = Some(Was::Missing),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err((olo_kit::tr!("Token Manager: “{}” couldn’t be taken away: {}", self.path.display(), e), Retry::Remove)),
         }
         Ok(())
     }
+}
+
+fn passwords_lock(root: &Path, path: &Path) -> io::Result<File> {
+    let held = Destination::open(root, path, true)?;
+    let lock = File::options().write(true).create(true).truncate(false).mode(0o600).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(&held.path)?;
+    if !lock.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(std::fs::TryLockError::WouldBlock) => Err(io::ErrorKind::WouldBlock.into()),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+enum FailureMessage {
+    Text(String),
+    PasswordsKey { replaced: bool, rollback: String },
+}
+
+impl FailureMessage {
+    fn text(self, undo: Option<&Path>, full_undo: bool) -> String {
+        match self {
+            Self::Text(text) => text,
+            Self::PasswordsKey { replaced, rollback } => {
+                let what = secrets::PASSWORDS_KEY.what;
+                let mut text = if replaced && !full_undo {
+                    let undo = undo.expect("a replacement has an undo backup");
+                    let part = part_name(what);
+                    olo_kit::tr!(
+                        "{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.",
+                        part,
+                        undo.display(),
+                        part
+                    )
+                } else {
+                    uncertain_key(what, replaced, undo)
+                };
+                text.push_str(&rollback);
+                text
+            }
+        }
+    }
+}
+
+struct PasswordsFailed {
+    reason: FailureMessage,
+    retry: Retry,
+    vault: Piece,
+    key_attempted: bool,
+}
+
+/// Install a vault and its legacy key with Passwords' store lock held.
+/// The undo archive contains the snapshot checked before the first write.
+fn put_passwords(here: &Here, root: &Path, path: PathBuf, undo: Option<&Undo>, bytes: &[u8], mode: u32, key: Option<&Change<'_>>) -> Result<(), PasswordsFailed> {
+    let files = here.files;
+    let file_failure = |path: &Path, e: io::Error, vault| PasswordsFailed {
+        reason: FailureMessage::Text(olo_kit::tr!("“{}” couldn't be written: {}", path.display(), e)),
+        retry: Retry::Write,
+        vault,
+        key_attempted: false,
+    };
+    let was = state(files, root, &path).map_err(|e| file_failure(&path, e, Piece::AsItWas))?;
+    let recorded = match &was {
+        Was::Missing => None,
+        Was::File(bytes, mode) => Some((digest(bytes), *mode)),
+        Was::Other => return Err(file_failure(&path, io::ErrorKind::InvalidInput.into(), Piece::AsItWas)),
+    };
+    if recorded != undo.and_then(|undo| undo.passwords) {
+        return Err(file_failure(&path, io::ErrorKind::ResourceBusy.into(), Piece::AsItWas));
+    }
+    let what = secrets::PASSWORDS_KEY.what;
+    let key_not_current = || FailureMessage::Text(olo_kit::tr!("Couldn’t save {}: {}.", what, olo_kit::words::tr("this computer's key couldn't be saved first")));
+    let same_key = |change: &Change<'_>| here.keyring.find(&change.item.attrs()).map(|now| now.map(Zeroizing::new) == change.before);
+    if let Some(change) = key {
+        let current = same_key(change);
+        if !matches!(current, Ok(true)) {
+            let retry = if current.is_err() { Retry::Keyring } else { Retry::Now };
+            return Err(PasswordsFailed { reason: key_not_current(), retry, vault: Piece::AsItWas, key_attempted: false });
+        }
+    }
+    let mut spot = Spot { path, was, meant: None, put: None };
+    if !files.same(root, &spot.path, bytes, mode)
+        && let Err(e) = spot.write(files, root, bytes, mode)
+    {
+        return Err(file_failure(&spot.path, e, spot.look(files, root)));
+    }
+    let Some(change) = key else { return Ok(()) };
+    let attrs = change.item.attrs();
+    let before = change.before.as_ref().map(|value| value.as_slice());
+    let key_attempted = before != Some(change.incoming.as_slice());
+    let (mut reason, retry) = if key_attempted {
+        if here.keyring.put_secret(&change.item.label, &attrs, before, &change.incoming).is_ok() {
+            return Ok(());
+        }
+        let current = here.keyring.find(&attrs).map(|value| value.map(Zeroizing::new));
+        if current.as_ref().is_ok_and(|value| value.as_ref() == Some(&change.incoming)) {
+            return Ok(());
+        }
+        let reason = if current.is_ok_and(|value| value == change.before) {
+            let error = olo_kit::words::tr("The login keyring reported an error.");
+            FailureMessage::Text(olo_kit::tr!("Couldn’t save {}: {}.", what, error.trim_end_matches(['.', '。', '।'])))
+        } else {
+            let replaced = before.is_some() && !matches!(spot.was, Was::Missing);
+            FailureMessage::PasswordsKey { replaced, rollback: String::new() }
+        };
+        (reason, Retry::Keyring)
+    } else {
+        match same_key(change) {
+            Ok(true) => return Ok(()),
+            Ok(false) => (key_not_current(), Retry::Now),
+            Err(_) => (key_not_current(), Retry::Keyring),
+        }
+    };
+    let vault = spot.undo(files, root);
+    if vault != Piece::AsItWas {
+        let name = olo_kit::tr!("“{}”", spot.path.display());
+        let rollback = if vault == Piece::Backups && matches!(spot.was, Was::Missing) { olo_kit::tr!("Couldn’t remove {}. {}", name, "") } else { olo_kit::tr!("Couldn’t restore: {}.", name) };
+        let detail = match &mut reason {
+            FailureMessage::Text(text) => text,
+            FailureMessage::PasswordsKey { rollback, .. } => rollback,
+        };
+        detail.push(' ');
+        detail.push_str(rollback.trim_end());
+    }
+    // A keyring write that did not answer can still land.
+    Err(PasswordsFailed { reason, retry, vault, key_attempted })
 }
 
 /// What the key step does once the files are in.
@@ -2495,6 +2822,7 @@ enum KeyStep<'c> {
 fn put_pool(roots: &[(&'static str, PathBuf)], here: &Here, key: Option<&Change>, pair: &[(&Path, u32, &[u8])], from_elsewhere: bool, saved: &PairSaved) -> Result<PoolDone, PoolFailed> {
     let refused = |failed: String| PoolFailed { failed, retry: Retry::Now, left: None };
     let files = here.files;
+    let root = &roots[0].1;
     let _lock = pool_lock(roots, files).map_err(|e| refused(pool_unlocked(&e)))?;
     let has = |f: &str| pair.iter().any(|(n, ..)| *n == Path::new(f));
     // The pair, then `pool-restored.json` and the two arrival markers, and
@@ -2504,7 +2832,7 @@ fn put_pool(roots: &[(&'static str, PathBuf)], here: &Here, key: Option<&Change>
     let mut spots = Vec::new();
     for (f, used) in [vault_file, sidecar, RESTORED, ARRIVED, LATER_ARRIVED].into_iter().zip(wanted) {
         let Some(path) = target(roots, Path::new(f)) else { return Err(refused(olo_kit::tr!("Token Manager: “{}” isn’t a plain file Backup can read.", f))) };
-        let was = match state(files, &path) {
+        let was = match state(files, root, &path) {
             Ok(Was::Other) if used => return Err(refused(olo_kit::tr!("Token Manager: “{}” isn’t a plain file Backup can read.", path.display()))),
             Ok(was) => was,
             Err(e) if used => return Err(refused(olo_kit::tr!("“{}” couldn't be read: {}", path.display(), e))),
@@ -2558,28 +2886,30 @@ fn put_pool(roots: &[(&'static str, PathBuf)], here: &Here, key: Option<&Change>
     };
     let [v, l, restored, arrived, later_arrived] = &mut spots[..] else { unreachable!("five spots") };
     let mut written = 0;
+    let write =
+        |spot: &mut Spot, bytes: &[u8], mode| spot.write(files, root, bytes, mode).map_err(|e| (olo_kit::tr!("Token Manager: “{}” couldn’t be written: {}", spot.path.display(), e), Retry::Write));
     let mut files_in = || -> Result<(), (String, Retry)> {
         if restored.was == Was::Missing {
-            restored.write(files, b"{}\n", 0o600)?;
+            write(restored, b"{}\n", 0o600)?;
         }
         // (From elsewhere, its accounts paused as Token Manager next opens
         // them: said before they're there, #9.)
         for (marker, used) in [(&mut *arrived, wanted[3]), (&mut *later_arrived, wanted[4])] {
             if used && marker.was == Was::Missing {
-                marker.write(files, b"{}\n", 0o600)?;
+                write(marker, b"{}\n", 0o600)?;
             }
         }
         for (spot, f) in [(&mut *v, vault_file), (&mut *l, sidecar)] {
             match pair.iter().find(|(n, ..)| *n == Path::new(f)) {
                 Some((_, mode, bytes)) => {
-                    spot.write(files, bytes, *mode)?;
+                    write(spot, bytes, *mode)?;
                     written += 1;
                 }
                 // (Whichever of the pair the backup hasn't, taken away:
                 // left here, it would come back beside the backup's, or fail
                 // to open with its key; Astra's review, #1, the second, #5,
                 // Neon's, #10.)
-                None if matches!(spot.was, Was::File(..)) => spot.remove(files)?,
+                None if matches!(spot.was, Was::File(..)) => spot.remove(files, root)?,
                 None => {}
             }
         }
@@ -2636,8 +2966,8 @@ fn put_pool(roots: &[(&'static str, PathBuf)], here: &Here, key: Option<&Change>
     };
     // What this import wrote, and still finds, put back; a marker it wrote
     // stays while the file it's for isn't back.
-    let vault_piece = v.undo(files);
-    let later_piece = l.undo(files);
+    let vault_piece = v.undo(files, root);
+    let later_piece = l.undo(files, root);
     // The key, where a file failed before the key's step: read again, never
     // written, since another program can have changed it meanwhile (code
     // review, 2026-12-18). A write of Backup's that failed stays as it was
@@ -2655,8 +2985,8 @@ fn put_pool(roots: &[(&'static str, PathBuf)], here: &Here, key: Option<&Change>
     // (A marker this import didn't try to write isn't its to report.)
     let back = |spot: &Spot, ok: bool| match (&spot.meant, &spot.put) {
         (None, _) => Piece::AsItWas,
-        (_, Some(_)) if ok => spot.undo(files),
-        _ => spot.look(files),
+        (_, Some(_)) if ok => spot.undo(files, root),
+        _ => spot.look(files, root),
     };
     let left = PoolLeft {
         key: key_piece,
@@ -2705,7 +3035,7 @@ fn pool_now(roots: &[(&'static str, PathBuf)], here: &Here, places: &Places, key
     let [a, b] = places.theirs.each_ref().map(Option::as_ref);
     let look = |spot: &Spot, theirs: Option<&Was>, ours: bool| match &lock {
         _ if !ours => Piece::AsItWas,
-        Ok(_) => spot.look_beside(files, theirs),
+        Ok(_) => spot.look_beside(files, &roots[0].1, theirs),
         Err(_) => Piece::Unchecked,
     };
     let (vault, later) = (look(v, a, true), look(l, b, true));
@@ -2747,7 +3077,7 @@ fn pool_now(roots: &[(&'static str, PathBuf)], here: &Here, places: &Places, key
 /// so with none here it runs only where the key is known to be the one it
 /// brings.
 fn remedies(roots: &[(&'static str, PathBuf)], files: &dyn Files, marks: [bool; 2], left: Option<&PoolLeft>, undo: Option<&Undo>, key: Option<&Change>) -> (bool, bool, bool) {
-    let read = |f: &str| target(roots, Path::new(f)).map_or_else(|| Err(io::ErrorKind::InvalidInput.into()), |p| state(files, &p));
+    let read = |f: &str| target(roots, Path::new(f)).map_or_else(|| Err(io::ErrorKind::InvalidInput.into()), |p| state(files, &roots[0].1, &p));
     let stuck = |r: &io::Result<Was>| matches!(r, Err(_) | Ok(Was::Other));
     let pair = POOL_PAIR.map(read);
     let here = pair.iter().any(|r| matches!(r, Ok(Was::File(..))));
@@ -2821,12 +3151,12 @@ fn partial(dest: &Path, mode: u32) -> io::Result<tempfile::NamedTempFile> {
     tempfile::Builder::new().suffix(".partial").make_in(dir, |path| std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(mode).open(path))
 }
 
-fn sync_folder(dest: &Path) {
+fn sync_folder(dest: &Path, shown: &Path) {
     // The rename has published the file. A folder sync failure must not
     // discard its key or start a rollback.
     let dir = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     if let Err(e) = sync_directory(dir) {
-        tracing::warn!("backup: saved {}, but its folder couldn't be synced: {e}", dest.display());
+        tracing::warn!("backup: saved {}, but its folder couldn't be synced: {e}", shown.display());
     }
 }
 
@@ -2834,20 +3164,20 @@ fn sync_directory(dir: &Path) -> io::Result<()> {
     File::options().read(true).custom_flags(libc::O_DIRECTORY).open(dir)?.sync_all()
 }
 
-fn publish(draft: tempfile::NamedTempFile, dest: &Path) -> io::Result<()> {
+fn publish(draft: tempfile::NamedTempFile, dest: &Path, shown: &Path) -> io::Result<()> {
     draft.persist(dest).map_err(|e| e.error)?;
-    sync_folder(dest);
+    sync_folder(dest, shown);
     Ok(())
 }
 
-fn write_atomic(dest: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+fn write_atomic(dest: &Path, shown: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dest.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
     let mut draft = partial(dest, 0o600)?;
     draft.as_file_mut().write_all(bytes)?;
     draft.as_file().set_permissions(std::fs::Permissions::from_mode(mode))?;
     draft.as_file().sync_all()?;
-    publish(draft, dest)
+    publish(draft, dest, shown)
 }
 
 /// An import or its undo backup that couldn't take Token Manager's lock.
@@ -2869,8 +3199,8 @@ fn verify_undo(roots: &[(&'static str, PathBuf)], targets: &[&Path], saved: &[Fi
         if name == Path::new(GPUS) {
             return Err(missed(Path::new(gpu_tuning::FILE)));
         }
-        if let Some(path) = target(roots, name)
-            && !matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+        if let Some((root, path)) = import_target(roots, name)
+            && !matches!(Destination::open(root, &path, false).and_then(|held| held.path.symlink_metadata()), Err(e) if e.kind() == io::ErrorKind::NotFound)
         {
             return Err(missed(&path));
         }
@@ -2884,7 +3214,9 @@ fn verify_undo(roots: &[(&'static str, PathBuf)], targets: &[&Path], saved: &[Fi
 /// as it holds it, and whether it holds Token Manager's key.
 struct Undo {
     path: PathBuf,
+    directory: File,
     pair: PairSaved,
+    passwords: SavedFile,
     pool_key: bool,
     /// The files it holds (their names in a backup): the only ones its
     /// import can put back.
@@ -2900,10 +3232,14 @@ struct Undo {
 }
 
 impl Undo {
+    fn held_path(&self) -> PathBuf {
+        stage_contents(&self.directory).join(self.path.file_name().expect("the published undo file has a name"))
+    }
+
     fn enroll_retention(&self) {
         let Some((file, mark)) = &self.retention else { return };
         let Ok(meta) = file.metadata() else { return };
-        if mark.matches(&meta) && self.path.symlink_metadata().is_ok_and(|published| published.is_file() && revision(&published) == revision(&meta)) {
+        if mark.matches(&meta) && self.held_path().symlink_metadata().is_ok_and(|published| published.is_file() && revision(&published) == revision(&meta)) {
             // The archive remains usable if this optional write fails.
             let _ = mark.write(file);
         }
@@ -3043,10 +3379,12 @@ fn stop_retention<'a>(path: &Path, published_name: &'a std::ffi::OsStr) -> Optio
 /// and where it is now.
 fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> Option<String> {
     let undo = undo?;
-    let (dir, name) = (undo.path.parent()?, undo.path.file_name()?);
+    let dir = stage_contents(&undo.directory);
+    let name = undo.path.file_name()?;
+    let published = undo.held_path();
     // (Only a reason to leave it: a file that looks like it is checked
     // again once moved.)
-    match undo.path.symlink_metadata() {
+    match published.symlink_metadata() {
         Ok(m) if m.is_file() && ((m.dev(), m.ino()), m.len()) == (undo.own.id, undo.own.len) => {}
         // (Another program's, or the undo backup taken away: wherever it
         // went, it and its key stay.)
@@ -3060,7 +3398,7 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
     }
     // (Only ever emptied and then removed with `remove_dir`, never with
     // anything in it.)
-    let private = match tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(dir) {
+    let private = match tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(&dir) {
         Ok(private) => private.keep(),
         Err(e) => {
             tracing::warn!("backup: couldn't take away {}: {e}", undo.path.display());
@@ -3068,7 +3406,8 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
         }
     };
     let aside = private.join(name);
-    if let Err(e) = std::fs::rename(&undo.path, &aside) {
+    let shown_aside = undo.path.with_file_name(name_of(&private)).join(name);
+    if let Err(e) = std::fs::rename(&published, &aside) {
         // (NotFound: another program took it away, and wherever it went,
         // it and its key stay.)
         if e.kind() != io::ErrorKind::NotFound {
@@ -3077,7 +3416,7 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
         let _ = std::fs::remove_dir(&private);
         return None;
     }
-    sync_folder(&undo.path);
+    sync_folder(&published, &undo.path);
     let ours = match held(&aside, Some(&undo.own)) {
         Ok(found) if found == undo.own => true,
         Ok(_) => {
@@ -3086,20 +3425,20 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
         }
         // (Maybe Backup's own still: kept all the same.)
         Err(e) => {
-            tracing::warn!("backup: couldn't check {}: {e}", aside.display());
+            tracing::warn!("backup: couldn't check {}: {e}", shown_aside.display());
             false
         }
     };
     if ours {
-        match here.files.remove(&aside) {
+        match here.files.remove(None, &aside) {
             Ok(()) => {
                 let _ = std::fs::remove_dir(&private);
                 if let Some(salt) = &undo.salt {
-                    forget_keys(dir, here.keyring, std::collections::HashSet::from([salt.clone()]), input_salt);
+                    forget_keys(&dir, here.keyring, std::collections::HashSet::from([salt.clone()]), input_salt);
                 }
                 return None;
             }
-            Err(e) => tracing::warn!("backup: couldn't remove {}: {e}", aside.display()),
+            Err(e) => tracing::warn!("backup: couldn't remove {}: {e}", shown_aside.display()),
         }
     }
     // (Said only of a file that isn't the undo backup, or couldn't be read
@@ -3108,7 +3447,7 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
     // put back.)
     let whose = if ours { "the undo backup" } else { "the file" };
     let named = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    match put_back(here.files, &aside, &undo.path, stop_retention(&aside, name)) {
+    match put_back(here.files, &aside, &published, &undo.path, stop_retention(&aside, name)) {
         Ok(at) => {
             let _ = std::fs::remove_dir(&private);
             if at == undo.path {
@@ -3118,8 +3457,8 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
             (!ours).then(|| olo_kit::tr!("“{}” wasn’t deleted; it is now named “{}” in the same folder.", named(&undo.path), named(&at)))
         }
         Err(e) => {
-            tracing::warn!("backup: {whose} at {} is kept at {}: {e}", undo.path.display(), aside.display());
-            let shown = crate::terminal::tilde(&aside, Path::new(&here.origin.home));
+            tracing::warn!("backup: {whose} at {} is kept at {}: {e}", undo.path.display(), shown_aside.display());
+            let shown = crate::terminal::tilde(&shown_aside, Path::new(&here.origin.home));
             (!ours).then(|| olo_kit::tr!("“{}” wasn’t deleted, though it couldn’t be put back there: {}. It is kept at {}.", named(&undo.path), e, shown))
         }
     }
@@ -3127,17 +3466,18 @@ fn discard_undo(undo: Option<&Undo>, here: &Here, input_salt: Option<&str>) -> O
 
 /// `from` moved back to `wanted`, or to the next free numbered name beside
 /// it, never over anything there (`Files::rename_new`).
-fn put_back(files: &dyn Files, from: &Path, wanted: &Path, avoid: Option<&std::ffi::OsStr>) -> io::Result<PathBuf> {
+fn put_back(files: &dyn Files, from: &Path, wanted: &Path, shown: &Path, avoid: Option<&std::ffi::OsStr>) -> io::Result<PathBuf> {
     let stem = wanted.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     for n in 1..=1000 {
         let to = if n == 1 { wanted.to_owned() } else { wanted.with_file_name(format!("{stem} {n}.{EXTENSION}")) };
         if avoid.is_some() && to.file_name() == avoid {
             continue;
         }
-        match files.rename_new(from, &to) {
+        let display = shown.with_file_name(to.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+        match files.rename_new(from, &to, &display) {
             Ok(()) => {
-                sync_folder(&to);
-                return Ok(to);
+                sync_folder(&to, &display);
+                return Ok(display);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
@@ -3146,11 +3486,12 @@ fn put_back(files: &dyn Files, from: &Path, wanted: &Path, avoid: Option<&std::f
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
-fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cancel: &AtomicBool, targets: &[&Path], changes: &[Change<'_>]) -> Result<Undo, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let staging = tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(dir).map_err(|e| e.to_string())?;
+fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, directory: File, here: &Here, cancel: &AtomicBool, targets: &[&Path], changes: &[Change<'_>]) -> Result<Undo, String> {
+    let held_dir = stage_contents(&directory);
+    let staging = tempfile::Builder::new().permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(&held_dir).map_err(|e| e.to_string())?;
     let mut draft = tempfile::NamedTempFile::new_in(staging.path()).map_err(|e| e.to_string())?.into_temp_path();
-    let (manifest, pair) = write_backup(roots, &draft, &Seal::Keyring, here, Include::Undo(targets, changes), &|_, _| {}, cancel)?;
+    let shown_draft = dir.join(name_of(staging.path())).join(name_of(&draft));
+    let (manifest, saved) = write_backup(roots, (&draft, &shown_draft), &Seal::Keyring, here, Include::Undo(targets, changes), &|_, _| {}, cancel)?;
     let pool_key = manifest.secrets.iter().any(|w| w == secrets::POOL_KEY.what);
     let captured = manifest.files.iter().map(|f| PathBuf::from(&f.path)).collect();
     let publish = || -> io::Result<_> {
@@ -3163,7 +3504,7 @@ fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cance
             let meta = file.metadata().ok()?;
             Some(Retention {
                 name: String::new(),
-                directory: dir.metadata().ok()?.ino(),
+                directory: directory.metadata().ok()?.ino(),
                 inode: meta.ino(),
                 created: meta.created().ok()?,
                 modified: meta.modified().ok()?,
@@ -3174,15 +3515,16 @@ fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cance
         for n in 1..=u32::MAX {
             let suffix = if n == 1 { String::new() } else { format!(" {n}") };
             let name = format!("{stem}{suffix}.{EXTENSION}");
-            let path = dir.join(&name);
+            let path = held_dir.join(&name);
             match draft.persist_noclobber(&path) {
                 Ok(()) => {
-                    sync_folder(&path);
+                    let shown = dir.join(&name);
+                    sync_folder(&path, &shown);
                     let retention = retention.map(|mut mark| {
-                        mark.name = name;
+                        mark.name = name.clone();
                         (file, mark)
                     });
-                    return Ok((path, own, retention));
+                    return Ok((shown, own, retention));
                 }
                 Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => draft = e.path,
                 Err(e) => return Err(e.error),
@@ -3197,7 +3539,7 @@ fn save_before(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cance
         e.to_string()
     })?;
     let salt = manifest.sealed.map(|s| s.salt);
-    Ok(Undo { path, pair, pool_key, captured, salt, own, retention })
+    Ok(Undo { path, directory, pair: saved.pool, passwords: saved.passwords, pool_key, captured, salt, own, retention })
 }
 
 const PRUNE_STAGE: &str = ".olo-prune-";
@@ -3281,16 +3623,17 @@ fn read_prune_stage(path: &Path, directory: u64) -> StageInspection {
     inspect().unwrap_or_else(StageInspection::Uncertain)
 }
 
-fn return_staged(from: &Path, wanted: &Path, stage: &Path) -> io::Result<()> {
-    match put_back(&Disk, from, wanted, None) {
+fn return_staged(from: &Path, wanted: &Path, stage: &Path, display_dir: &Path) -> io::Result<()> {
+    let shown = display_dir.join(wanted.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    match put_back(&Disk, from, wanted, &shown, None) {
         Ok(at) => {
-            if at != wanted {
-                tracing::warn!("backup: returned {} as {}", wanted.display(), at.display());
+            if at != shown {
+                tracing::warn!("backup: returned {} as {}", shown.display(), at.display());
             }
             Ok(())
         }
         Err(e) => {
-            tracing::warn!("backup: couldn't return {}; kept in {}: {e}", wanted.display(), stage.display());
+            tracing::warn!("backup: couldn't return {}; kept in {}: {e}", shown.display(), display_dir.join(name_of(stage)).display());
             Err(e)
         }
     }
@@ -3298,7 +3641,7 @@ fn return_staged(from: &Path, wanted: &Path, stage: &Path) -> io::Result<()> {
 
 /// An interrupted prune may have left a file here before verifying it.
 /// Return it without overwriting anything and let the normal scan count it.
-fn recover_prune(dir: &Path, directory: u64) -> io::Result<()> {
+fn recover_prune(dir: &Path, display_dir: &Path, directory: u64) -> io::Result<()> {
     for stage in std::fs::read_dir(dir)? {
         let stage = stage?;
         if !is_prune_stage(&stage.file_name()) || !stage.file_type()?.is_dir() {
@@ -3313,7 +3656,7 @@ fn recover_prune(dir: &Path, directory: u64) -> io::Result<()> {
         let aside = stage_contents(&private).join(&record.name);
         match aside.symlink_metadata() {
             Ok(_) => {
-                return_staged(&aside, &dir.join(&record.name), &stage)?;
+                return_staged(&aside, &dir.join(&record.name), &stage, display_dir)?;
                 private.sync_all()?;
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -3392,7 +3735,7 @@ impl PruneCandidate {
         survivor.still_here().then_some(survivor)
     }
 
-    fn remove(&self, dir: &Path, keep: &[PruneSurvivor]) -> io::Result<Option<String>> {
+    fn remove(&self, dir: &Path, display_dir: &Path, keep: &[PruneSurvivor]) -> io::Result<Option<String>> {
         let (stage, private) = prune_stage(dir, self.marker.directory, &self.marker.name)?;
         let aside = stage_contents(&private).join(&self.marker.name);
         #[cfg(test)]
@@ -3421,7 +3764,7 @@ impl PruneCandidate {
         };
         let result = remove();
         if result.is_err() {
-            return_staged(&aside, &self.path, &stage)?;
+            return_staged(&aside, &self.path, &stage, display_dir)?;
         }
         // Only release the salt after syncing the removal.
         private.sync_all()?;
@@ -3432,10 +3775,10 @@ impl PruneCandidate {
 }
 
 /// Keep the newest verified undo backups and forget the keys of those removed.
-fn prune(dir: &Path, keyring: &dyn Keyring, protected: &[Identity], input_salt: Option<&str>) {
+fn prune(dir: &Path, display_dir: &Path, keyring: &dyn Keyring, protected: &[Identity], input_salt: Option<&str>) {
     let Ok(meta) = dir.metadata() else { return };
-    if let Err(e) = recover_prune(dir, meta.ino()) {
-        tracing::warn!("backup: couldn't recover interrupted pruning in {}: {e}", dir.display());
+    if let Err(e) = recover_prune(dir, display_dir, meta.ino()) {
+        tracing::warn!("backup: couldn't recover interrupted pruning in {}: {e}", display_dir.display());
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -3460,10 +3803,10 @@ fn prune(dir: &Path, keyring: &dyn Keyring, protected: &[Identity], input_salt: 
         if !keep.iter().all(PruneSurvivor::still_here) {
             break;
         }
-        match candidate.remove(dir, &keep) {
+        match candidate.remove(dir, display_dir, &keep) {
             Ok(salt) => removed.extend(salt),
             Err(e) => {
-                tracing::warn!("backup: couldn't prune {}: {e}", candidate.path.display());
+                tracing::warn!("backup: couldn't prune {}: {e}", display_dir.join(&candidate.marker.name).display());
             }
         }
     }
@@ -3567,7 +3910,6 @@ impl From<&std::fs::Metadata> for FileId {
 struct Remembered {
     id: FileId,
     created: String,
-    parts: Vec<String>,
     choice: Choice,
 }
 
@@ -3575,7 +3917,7 @@ impl Remembered {
     /// The choice for `manifest`, the same backup chosen again: each part
     /// as it was, one it didn't list before left out.
     fn again(&self, manifest: &Manifest) -> Choice {
-        Choice { left_out: manifest.parts().into_iter().map(|p| p.0).filter(|p| !self.parts.contains(p) || !self.choice.has(p)).collect() }
+        Choice::selected(manifest.parts().into_iter().map(|p| p.0).filter(|p| self.choice.has(p)))
     }
 }
 
@@ -3728,14 +4070,17 @@ impl State {
         self.phase = Phase::Working { export, done: 0, total: 0, cancel, cancellable };
     }
 
-    /// The file panel chose where to export to.
-    pub fn export_to(&mut self, dest: PathBuf, cx: &mut Cx<PanelView>) {
+    /// The file panel chose where to write the requested export.
+    fn export_to(&mut self, dest: PathBuf, choice: Choice, how: Seal, cx: &mut Cx<PanelView>) {
         self.tab = 0;
-        let how = if self.sealed { Seal::Passphrase(Zeroizing::new(self.password.read(cx).text().to_owned())) } else { Seal::Open };
-        for f in [&self.password, &self.again] {
-            f.update(cx, |f, cx| f.set_text("", cx));
+        let fields = [&self.password, &self.again];
+        if let Seal::Passphrase(password) = &how
+            && fields.iter().all(|field| field.read(cx).text() == password.as_str())
+        {
+            for field in fields {
+                field.update(cx, |field, cx| field.set_text("", cx));
+            }
         }
-        let choice = self.export_choice.clone();
         self.work(true, true, move |send, cancel| {
             let r = export_only(&roots(), &dest, &how, &Here::this(), &choice, &|d, t| send(Report::Progress(d, t)), cancel);
             send(Report::Exported(dest, r));
@@ -3776,8 +4121,7 @@ impl State {
         let choice = self.import_choice.clone();
         self.remembered = None;
         self.stopped = None;
-        let parts = manifest.parts().into_iter().map(|p| p.0).collect();
-        self.importing = self.chosen_id.map(|id| Remembered { id, created: manifest.created, parts, choice: choice.clone() });
+        self.importing = self.chosen_id.map(|id| Remembered { id, created: manifest.created, choice: choice.clone() });
         Some((src, choice))
     }
 
@@ -3786,6 +4130,9 @@ impl State {
     fn poll(&mut self) -> Option<Settings> {
         let mut settings = None;
         if let Some(parts) = self.parts_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            if matches!(self.export_choice, Choice::All) || self.parts.as_ref().is_some_and(|old| old.iter().all(|(name, ..)| self.export_choice.has(name))) {
+                self.export_choice = Choice::selected(parts.iter().map(|p| p.0.clone()));
+            }
             self.parts = Some(parts);
             self.parts_rx = None;
         }
@@ -3824,7 +4171,7 @@ impl State {
                     // the file of a stopped import, as it was left.)
                     self.import_choice = match &self.remembered {
                         Some(r) if id == Some(r.id) && r.created == m.created => r.again(&m),
-                        _ => Choice::all(),
+                        _ => Choice::selected(m.parts().into_iter().map(|p| p.0)),
                     };
                     self.chosen_id = id;
                     self.chosen = Some((src, m));
@@ -3895,19 +4242,34 @@ pub fn suggested_name() -> String {
 /// A file panel for the backup (to export to, or to import), its answer
 /// to this panel's window.
 fn ask(ui: &Ui, export: bool) -> impl Fn(&ClickEvent, &mut WindowCx) + 'static {
-    // (The panel answers on a looper of its own.)
-    let view = ui.cx.doer();
-    move |_, _| {
+    ui.on_click_view(move |v, cx| {
+        let Some(st) = state_of(v) else { return };
+        let request = if export {
+            let how = if st.sealed {
+                let password = st.password.read(cx).text();
+                if password.is_empty() || password != st.again.read(cx).text() {
+                    return;
+                }
+                Seal::Passphrase(Zeroizing::new(password.to_owned()))
+            } else {
+                Seal::Open
+            };
+            let parts = st.parts.iter().flatten().filter(|(part, files, _)| st.export_choice.has(part) && (*files > 0 || st.sealed));
+            Some((Choice::selected(parts.map(|p| p.0.clone())), how))
+        } else {
+            None
+        };
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         let (title, panel) =
             if export { ("Export Settings", FilePanel::save(home, suggested_name()).types(&[EXTENSION])) } else { ("Import Settings", FilePanel::open(home).types(&[EXTENSION, OLD_EXTENSION])) };
-        let view = view.clone();
+        // The file panel answers on its own looper.
+        let view = cx.doer();
         file_panel::show(title, panel, move |a| {
             let PanelResult::Chosen(path) = a.result else { return };
             view.run(move |v, cx| {
                 if let Some(st) = state_of(v) {
-                    if export {
-                        st.export_to(path, cx);
+                    if let Some((choice, how)) = request {
+                        st.export_to(path, choice, how, cx);
                     } else {
                         st.inspect(path);
                     }
@@ -3915,7 +4277,7 @@ fn ask(ui: &Ui, export: bool) -> impl Fn(&ClickEvent, &mut WindowCx) + 'static {
                 cx.notify();
             });
         });
-    }
+    })
 }
 
 /// A line of text cut short to fit (an ellipsis), in `color`: the kit's
@@ -4009,10 +4371,9 @@ fn all_box(ui: &Ui, id: &str, parts: Vec<String>, choice: &Choice, enabled: bool
     let (all, some) = all_marked(&parts, choice);
     let toggle = ui.on_view(move |v, all: &bool, cx| {
         if let Some(st) = state_of(v) {
-            if *all {
-                *set(st) = Choice::all();
-            } else {
-                set(st).left_out = parts.iter().cloned().collect();
+            let selected = set(st);
+            for part in &parts {
+                selected.set(part, *all);
             }
         }
         cx.notify();
@@ -4325,6 +4686,10 @@ mod tests {
         sync::{Mutex, atomic::AtomicUsize},
     };
 
+    fn write_atomic(dest: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        super::write_atomic(dest, dest, bytes, mode)
+    }
+
     #[derive(Clone, Copy, PartialEq, Eq)]
     pub(super) enum PruneIo {
         Open,
@@ -4340,7 +4705,12 @@ mod tests {
     pub(super) fn before_prune_io(step: PruneIo, path: &Path) {
         PRUNE_HOOK.with_borrow_mut(|hook| {
             if let Some(hook) = hook {
-                hook(step, path);
+                if path.starts_with("/proc/self/fd") {
+                    let parent = path.parent().unwrap().canonicalize().unwrap();
+                    hook(step, &parent.join(path.file_name().unwrap()));
+                } else {
+                    hook(step, path);
+                }
             }
         });
     }
@@ -4401,7 +4771,7 @@ mod tests {
     }
 
     fn save_undo(roots: &[(&'static str, PathBuf)], dir: &Path, here: &Here, cancel: &AtomicBool) -> PathBuf {
-        let undo = save_before(roots, dir, here, cancel, &[], &[]).unwrap();
+        let undo = save_before(roots, dir, open_root(dir, true).unwrap(), here, cancel, &[], &[]).unwrap();
         undo.enroll_retention();
         undo.path
     }
@@ -4523,7 +4893,8 @@ mod tests {
                 });
                 let mut here = setup.here();
                 here.files = &files;
-                let reason = refused(import(&setup.roots, &setup.incoming, None, &here, &|_, _| {}, &setup.cancel), "refusal");
+                let (result, log) = logged(|| import(&setup.roots, &setup.incoming, None, &here, &|_, _| {}, &setup.cancel));
+                let reason = refused(result, "refusal");
                 let (bytes, modified) = saved.lock().unwrap().take().unwrap();
                 let kept = if unreadable {
                     let kept = if public.exists() { &public } else { &numbered };
@@ -4540,6 +4911,8 @@ mod tests {
                 assert_eq!(std::fs::read(kept).expect("refusal-kept file was pruned"), bytes);
                 assert_eq!(kept.metadata().unwrap().modified().unwrap(), modified);
                 setup.assert_pruned(&previous, &current);
+                let operation = if unreadable { "check" } else { "remove" };
+                assert!(log.contains(&format!("couldn't {operation} {}/", setup.dir.display())) && !log.contains("/proc/self/fd/"), "{log}");
                 if unreadable {
                     assert_eq!(kept, &numbered);
                     assert!(reason.contains(numbered.file_name().unwrap().to_str().unwrap()), "{reason}");
@@ -4801,7 +5174,7 @@ mod tests {
         here.files = &files;
         refused(import(&setup.roots, &setup.incoming, None, &here, &|_, _| {}, &setup.cancel), "refusal beside an unsafe stage");
         let after_refusal = setup.keys.items.lock().unwrap().len();
-        let current = setup.import();
+        let (current, log) = logged(|| setup.import());
         let kept_original = original.is_file();
         assert!(stranded.is_file());
         std::fs::set_permissions(&stage, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -4814,6 +5187,37 @@ mod tests {
         assert_eq!(std::fs::read(setup.roots[0].1.join("clock.json")).unwrap(), b"before");
         assert!(kept_original, "pruning continued while staging was unsafe");
         assert_eq!(after_refusal, before_refusal + 1, "refusal dropped a key while staging was unsafe");
+        assert!(log.contains(&format!("couldn't recover interrupted pruning in {}", setup.dir.display())), "{log}");
+    }
+
+    #[test]
+    fn a_recovered_undo_with_a_sync_error_logs_the_backups_path() {
+        let (base, _) = dirs("sync-recovery");
+        let backups = base.path().join("backups");
+        let moved = base.path().join("moved-backups");
+        std::fs::create_dir(&backups).unwrap();
+        let held = open_root(&backups, false).unwrap();
+        std::fs::rename(&backups, &moved).unwrap();
+        std::fs::create_dir(&backups).unwrap();
+        let stage = base.path().join("staging");
+        let name = "old.olo-backup";
+        let staged = stage.join(name);
+        write_atomic(&staged, b"undo", 0o600).unwrap();
+        let wanted = stage_contents(&held).join(name);
+        let permissions = |mode| std::fs::set_permissions(&moved, std::fs::Permissions::from_mode(mode)).unwrap();
+        permissions(0o300);
+        let probe = File::open(&moved);
+        let (returned, log) = logged(|| return_staged(&staged, &wanted, &stage, &backups));
+        permissions(0o700);
+        returned.unwrap();
+        assert_eq!(std::fs::read(moved.join(name)).unwrap(), b"undo");
+        assert!(!backups.join(name).exists());
+        if let Err(e) = probe {
+            assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+            assert!(log.contains(&format!("saved {}, but its folder couldn't be synced", backups.join(name).display())) && !log.contains("/proc/self/fd/"), "{log}");
+        } else {
+            println!("mode 0300 still allows this user to read the backups folder");
+        }
     }
 
     /// The check box for all of a list's parts: checked with all of them
@@ -4821,7 +5225,7 @@ mod tests {
     #[test]
     fn all_of_a_list_in_one_box() {
         let parts: Vec<String> = ["Mail", "Terminal", "Deskbar"].map(String::from).to_vec();
-        let mut choice = Choice::all();
+        let mut choice = Choice::selected(parts.iter().cloned());
         assert_eq!(all_marked(&parts, &choice), (true, false));
         choice.set("Mail", false);
         assert_eq!(all_marked(&parts, &choice), (false, true));
@@ -4847,6 +5251,7 @@ mod tests {
         /// Token Manager's key: the next write of it refused, unwritten
         /// (and with `fail_readback`, the read after it failing too).
         refuse_pool_put: AtomicBool,
+        refuse_passwords_put: AtomicBool,
         /// Token Manager's key: another program's value (None: none) put
         /// in as Backup writes it, before the keyring compares.
         writer: Mutex<Option<Option<Vec<u8>>>>,
@@ -4895,6 +5300,9 @@ mod tests {
         /// As `olo_system::secrets::put`: nothing written where the value is
         /// there already, or where it isn't `expected`.
         fn put_secret(&self, label: &str, attributes: &[(&str, &str)], expected: Option<&[u8]>, secret: &[u8]) -> Result<(), String> {
+            if attributes == secrets::PASSWORDS_KEY.attributes && self.refuse_passwords_put.swap(false, Ordering::SeqCst) {
+                return Err(self.err("refused"));
+            }
             let pool = attributes == secrets::POOL_KEY.attributes;
             if pool && self.refuse_pool_put.swap(false, Ordering::SeqCst) {
                 if self.fail_readback.swap(false, Ordering::Relaxed) {
@@ -4917,7 +5325,9 @@ mod tests {
                 return Err(self.err("the matching keyring item changed"));
             }
             self.items.lock().unwrap().insert(key_of(attributes), (label.into(), secret.to_vec()));
-            if (attributes == secrets::POOL_KEY.attributes || attributes == secrets::GITHUB.attributes) && self.error_after_store.swap(false, Ordering::Relaxed) {
+            if (attributes == secrets::POOL_KEY.attributes || attributes == secrets::GITHUB.attributes || attributes == secrets::PASSWORDS_KEY.attributes)
+                && self.error_after_store.swap(false, Ordering::Relaxed)
+            {
                 if self.fail_readback.swap(false, Ordering::Relaxed) {
                     *self.unavailable.lock().unwrap() = Some(0);
                 }
@@ -5055,6 +5465,282 @@ mod tests {
 
     fn words(w: &str) -> Seal {
         Seal::Passphrase(Zeroizing::new(w.into()))
+    }
+
+    #[test]
+    fn import_keeps_files_outside_linked_destination_folders() {
+        for late in [false, true] {
+            let (base, roots) = dirs("linked-destination");
+            let (_source, source) = dirs("linked-destination-source");
+            let outside = base.path().join("outside");
+            let link = roots[0].1.join("nested");
+            let leaf = outside.join("terminal.json");
+            let no = AtomicBool::new(false);
+            let keys = Memory::default();
+            let mut me = on(&keys, &here("/home/local", "local"));
+            let archive = base.path().join("incoming.olo-backup");
+            write_atomic(&source[0].1.join("nested/terminal.json"), b"incoming", 0o600).unwrap();
+            write_atomic(&source[0].1.join("clock.json"), b"incoming", 0o600).unwrap();
+            write_atomic(&roots[0].1.join("clock.json"), b"local", 0o600).unwrap();
+            export(&source, &archive, &Seal::Open, &me, &|_, _| {}, &no).unwrap();
+            if !late {
+                std::fs::create_dir(&outside).unwrap();
+                std::os::unix::fs::symlink(&outside, &link).unwrap();
+            }
+            let files = Faulty::new(vec![]).meanwhile(|path, _| {
+                if late && path.is_some_and(|p| p.ends_with("clock.json")) {
+                    std::os::unix::fs::symlink(&outside, &link).unwrap();
+                    write_atomic(&leaf, b"outside", 0o600).unwrap();
+                }
+            });
+            me.files = &files;
+            let result = import(&roots, &archive, None, &me, &|_, _| {}, &no);
+            if late {
+                assert_eq!(std::fs::read(&leaf).unwrap(), b"outside");
+            } else {
+                assert!(!leaf.exists());
+            }
+            assert!(result.is_err());
+            assert!(link.is_symlink());
+        }
+    }
+
+    #[test]
+    fn backups_leave_the_passwords_lock_inode_alone() {
+        let (base, roots) = dirs("passwords-lock");
+        let lock = roots[0].1.join("passwords.lock");
+        write_atomic(&lock, b"local lock", 0o600).unwrap();
+        let held = File::open(&lock).unwrap();
+        let no = AtomicBool::new(false);
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let mut m = export(&roots, &base.path().join("new.olo-backup"), &Seal::Open, &me, &|_, _| {}, &no).unwrap();
+        let omitted = m.files.iter().all(|f| f.path != "config/passwords.lock");
+        m.files = vec![FileEntry { path: "config/passwords.lock".into(), size: 8 }, FileEntry { path: "config/clock.json".into(), size: 8 }];
+        let old = base.path().join("old.olo-backup");
+        let mut archive = tar::Builder::new(zstd::Encoder::new(File::create(&old).unwrap(), 1).unwrap());
+        append(&mut archive, MANIFEST, &serde_json::to_vec(&m).unwrap(), 0o644).unwrap();
+        for f in &m.files {
+            append(&mut archive, &f.path, b"incoming", 0o600).unwrap();
+        }
+        archive.into_inner().unwrap().finish().unwrap();
+        import(&roots, &old, None, &me, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(roots[0].1.join("clock.json")).unwrap(), b"incoming");
+        assert_eq!((omitted, lock.metadata().unwrap().ino(), std::fs::read(&lock).unwrap()), (true, held.metadata().unwrap().ino(), b"local lock".to_vec()));
+    }
+
+    #[test]
+    fn a_failed_passwords_import_leaves_vault_and_key_matched() {
+        let (base, roots) = dirs("passwords-pair");
+        let (_source, source) = dirs("passwords-pair-source");
+        let archive = base.path().join("incoming.olo-backup");
+        let no = AtomicBool::new(false);
+        let their_keys = Memory::default();
+        their_keys.put(secrets::PASSWORDS_KEY, b"incoming key");
+        write_atomic(&source[0].1.join("passwords.vault"), b"incoming vault", 0o600).unwrap();
+        write_atomic(&source[0].1.join("terminal.json"), b"incoming", 0o600).unwrap();
+        export(&source, &archive, &words("pw"), &on(&their_keys, &here("/home/other", "other")), &|_, _| {}, &no).unwrap();
+        let vault = roots[0].1.join("passwords.vault");
+        let mut observed = Vec::new();
+        let mut kept_undo = false;
+        for failed_file in [Some("terminal.json"), None, Some("passwords.vault")] {
+            let keys = Memory::default();
+            keys.put(secrets::PASSWORDS_KEY, b"local key");
+            keys.refuse_passwords_put.store(failed_file.is_none(), Ordering::Relaxed);
+            write_atomic(&vault, b"local vault", 0o600).unwrap();
+            let terminal: &[u8] = if failed_file.is_none() { b"incoming" } else { b"local" };
+            write_atomic(&roots[0].1.join("terminal.json"), terminal, 0o600).unwrap();
+            let files = Faulty::new(failed_file.into_iter().map(|f| (f, Fault::Write)).collect());
+            let mut me = on(&keys, &here("/home/local", "local"));
+            me.files = &files;
+            let result = import(&roots, &archive, Some("pw"), &me, &|_, _| {}, &no);
+            if failed_file.is_none() {
+                kept_undo = matches!(result, Err(ImportError::Left(left)) if left.undo.as_ref().is_some_and(|path| path.is_file()));
+            }
+            observed.push((std::fs::read(&vault).unwrap(), keys.get(secrets::PASSWORDS_KEY).unwrap()));
+        }
+        assert_eq!(observed, vec![(b"local vault".to_vec(), b"local key".to_vec()); 3]);
+        assert!(kept_undo, "a failed key write must leave an undo even when the ordinary settings were already current");
+    }
+
+    fn passwords_restore_input(tag: &str) -> (tempfile::TempDir, Vec<(&'static str, PathBuf)>, PathBuf) {
+        let (base, roots) = dirs(tag);
+        let (_source, source) = dirs("passwords-restore-source");
+        let archive = base.path().join("incoming.olo-backup");
+        let keys = Memory::default();
+        keys.put(secrets::PASSWORDS_KEY, b"incoming key");
+        write_atomic(&source[0].1.join("passwords.vault"), b"incoming vault", 0o600).unwrap();
+        export(&source, &archive, &words("pw"), &on(&keys, &here("/home/other", "other")), &|_, _| {}, &AtomicBool::new(false)).unwrap();
+        (base, roots, archive)
+    }
+
+    #[test]
+    fn passwords_releases_its_store_lock_before_applying_power_settings() {
+        struct Power<'a> {
+            root: &'a Path,
+            plan: Option<Vec<u8>>,
+            checked: AtomicBool,
+        }
+        impl System for Power<'_> {
+            fn tuning(&self) -> io::Result<Option<Vec<u8>>> {
+                Ok(self.plan.clone())
+            }
+            fn set_tuning(&self, _: &Tuning) -> Result<(), String> {
+                self.checked.store(passwords_lock(self.root, &self.root.join("passwords.lock")).is_ok(), Ordering::Relaxed);
+                Ok(())
+            }
+        }
+        let (base, roots) = dirs("passwords-power-lock");
+        let (_src, source) = dirs("passwords-power-source");
+        let root = &roots[0].1;
+        let keys = Memory::default();
+        keys.put(secrets::PASSWORDS_KEY, b"the key");
+        write_atomic(&source[0].1.join("passwords.vault"), b"the vault", 0o600).unwrap();
+        let mut plan = Tuning::default();
+        plan.plan.chosen.insert("balanced/0000:01:00.0".into(), "cooler".into());
+        let power = Power { root, plan: Some(serde_json::to_vec(&plan).unwrap()), checked: AtomicBool::new(false) };
+        let archive = base.path().join("incoming.olo-backup");
+        let no = AtomicBool::new(false);
+        let mut me = on(&keys, &here("/home/local", "local"));
+        me.system = &power;
+        export(&source, &archive, &words("pw"), &me, &|_, _| {}, &no).unwrap();
+        let installing = AtomicBool::new(false);
+        let files = Faulty::new(vec![]).meanwhile(|path, _| {
+            if path.is_some_and(|p| p.ends_with("passwords.vault")) {
+                let busy = passwords_lock(root, &root.join("passwords.lock")).is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock);
+                installing.store(busy, Ordering::Relaxed);
+            }
+        });
+        let power = Power { root, plan: None, checked: AtomicBool::new(false) };
+        me.system = &power;
+        me.files = &files;
+        import(&roots, &archive, Some("pw"), &me, &|_, _| {}, &no).unwrap();
+        assert!(installing.load(Ordering::Relaxed), "Passwords could open its store during installation");
+        assert!(power.checked.load(Ordering::Relaxed), "Passwords was still locked while applying the power settings");
+    }
+
+    #[test]
+    fn passwords_rollback_reports_the_vault_left_behind() {
+        let mut outcomes = Vec::new();
+        for existing in [true, false] {
+            let (_base, roots, archive) = passwords_restore_input("passwords-rollback");
+            let vault = roots[0].1.join("passwords.vault");
+            let keys = Memory::default();
+            if existing {
+                keys.put(secrets::PASSWORDS_KEY, b"local key");
+                write_atomic(&vault, b"local vault", 0o600).unwrap();
+            }
+            keys.refuse_passwords_put.store(true, Ordering::Relaxed);
+            let files = Faulty::new(vec![("passwords.vault", if existing { Fault::WriteAfter(1) } else { Fault::Remove })]);
+            let mut me = on(&keys, &here("/home/local", "local"));
+            me.files = &files;
+            let left = left(import(&roots, &archive, Some("pw"), &me, &|_, _| {}, &AtomicBool::new(false)), "vault rollback failed");
+            assert_eq!(std::fs::read(&vault).unwrap(), b"incoming vault");
+            assert_eq!(keys.get(secrets::PASSWORDS_KEY), existing.then(|| b"local key".to_vec()));
+            assert!(left.undo.as_ref().is_some_and(|path| path.is_file()));
+            outcomes.push((left.written, left.new_here, left.undo_files, left.failed.contains(vault.to_str().unwrap())));
+        }
+        assert_eq!(outcomes, [(1, 0, 1, true), (1, 1, 0, true)]);
+    }
+
+    #[test]
+    fn passwords_unconfirmed_key_write_names_the_undo_that_restores_the_pair() {
+        let (_base, roots, archive) = passwords_restore_input("passwords-key-readback");
+        let vault = roots[0].1.join("passwords.vault");
+        write_atomic(&vault, b"local vault", 0o600).unwrap();
+        let keys = Memory::default();
+        keys.put(secrets::PASSWORDS_KEY, b"local key");
+        keys.error_after_store.store(true, Ordering::Relaxed);
+        keys.fail_readback.store(true, Ordering::Relaxed);
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let left = left(import(&roots, &archive, Some("pw"), &me, &|_, _| {}, &no), "key write with no readback");
+        let undo = left.undo.as_ref().unwrap();
+        assert!(left.failed.contains("Backup couldn’t check whether the value changed") && left.failed.contains(undo.to_str().unwrap()), "{}", left.failed);
+        assert_eq!((left.written, left.new_here), (0, 0));
+        assert_eq!(std::fs::read(&vault).unwrap(), b"local vault");
+        assert_eq!(keys.get(secrets::PASSWORDS_KEY).unwrap(), b"incoming key");
+        import(&roots, undo, None, &me, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(&vault).unwrap(), b"local vault");
+        assert_eq!(keys.get(secrets::PASSWORDS_KEY).unwrap(), b"local key");
+    }
+
+    #[test]
+    fn passwords_keeps_no_undo_when_the_key_wasnt_written_and_the_vault_was_put_back() {
+        let (_base, roots, archive) = passwords_restore_input("passwords-key-moved");
+        let vault = roots[0].1.join("passwords.vault");
+        write_atomic(&vault, b"local vault", 0o600).unwrap();
+        let keys = Memory::default();
+        keys.put(secrets::PASSWORDS_KEY, b"incoming key");
+        let files = Faulty::new(vec![]).meanwhile(|path, n| {
+            if n == 0 && path.is_some_and(|p| p.ends_with("passwords.vault")) {
+                keys.put(secrets::PASSWORDS_KEY, b"another key");
+            }
+        });
+        let mut me = on(&keys, &here("/home/local", "local"));
+        me.files = &files;
+        let result = import(&roots, &archive, Some("pw"), &me, &|_, _| {}, &AtomicBool::new(false));
+        assert_eq!(std::fs::read(&vault).unwrap(), b"local vault");
+        assert_eq!(keys.get(secrets::PASSWORDS_KEY).unwrap(), b"another key");
+        refused(result, "Passwords key changed without a write from Backup");
+        assert_eq!(std::fs::read_dir(backups_dir(&roots).unwrap()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn passwords_checks_the_keyring_before_creating_its_lock_file() {
+        let (_base, roots, archive) = passwords_restore_input("passwords-lock-after-keyring");
+        let keys = Memory::default();
+        *keys.unavailable.lock().unwrap() = Some(0);
+        let me = on(&keys, &here("/home/local", "local"));
+        refused(import(&roots, &archive, Some("pw"), &me, &|_, _| {}, &AtomicBool::new(false)), "Passwords keyring unavailable");
+        assert!(!roots[0].1.exists(), "a refused keyring check created the settings folder");
+    }
+
+    #[test]
+    fn only_keeps_the_parts_listed_before_export_or_import() {
+        let (base, source) = dirs("late-part-source");
+        let (_destination, roots) = dirs("late-part-destination");
+        let no = AtomicBool::new(false);
+        let keys = Memory::default();
+        let here = on(&keys, &here("/home/local", "local"));
+        write_atomic(&source[0].1.join("terminal.json"), b"terminal", 0o600).unwrap();
+        let source_parts: Vec<_> = parts_here(&source, &NoSystem).into_iter().map(|part| part.0).collect();
+        let export_choice = Choice::only(&["Terminal".into()], &source_parts).unwrap();
+        let archive = base.path().join("source.olo-backup");
+        let manifest = export(&source, &archive, &words("pw"), &here, &|_, _| {}, &no).unwrap();
+        let import_parts: Vec<_> = manifest.parts().into_iter().map(|part| part.0).collect();
+        let import_choice = Choice::only(&["Terminal".into()], &import_parts).unwrap();
+        write_atomic(&source[0].1.join("late-part.json"), b"extra", 0o600).unwrap();
+        export(&source, &archive, &words("pw"), &here, &|_, _| {}, &no).unwrap();
+        import_only(&roots, &archive, Some("pw"), &here, &import_choice, &|_, _| {}, &no).unwrap();
+        let filtered = base.path().join("filtered.olo-backup");
+        let manifest = export_only(&source, &filtered, &words("pw"), &here, &export_choice, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(roots[0].1.join("terminal.json")).unwrap(), b"terminal");
+        assert_eq!((roots[0].1.join("late-part.json").exists(), manifest.files.len()), (false, 1));
+    }
+
+    #[test]
+    fn only_distinguishes_parts_differing_by_case() {
+        let cases = ["Terminal".to_owned(), "TERMINAL".to_owned()];
+        for wanted in &cases {
+            let choice = Choice::only(std::slice::from_ref(wanted), &cases).unwrap();
+            for part in &cases {
+                assert_eq!(choice.has(part), part == wanted);
+            }
+        }
+        assert!(Choice::only(&["terMinal".into()], &cases).is_err());
+    }
+
+    #[test]
+    fn only_prefers_an_exact_display_name_over_a_folded_match() {
+        let parts = ["TOKEN MANAGER".to_owned(), secrets::POOL_KEY.what.to_owned()];
+        let choice = Choice::only(&["Token Manager".into()], &parts).unwrap();
+        assert!(choice.has(secrets::POOL_KEY.what));
+        assert!(!choice.has("TOKEN MANAGER"));
+        let choice = Choice::only(&["TOKEN MANAGER".into()], &parts).unwrap();
+        assert!(choice.has("TOKEN MANAGER"));
+        assert!(!choice.has(secrets::POOL_KEY.what));
+        assert!(Choice::only(&["token manager".into()], &parts).is_err());
     }
 
     #[test]
@@ -5425,8 +6111,7 @@ mod tests {
         let error = import(&roots, &incoming, None, &here, &|_, _| {}, &no).unwrap_err().to_string();
         assert!(error.contains(partner.to_str().unwrap()), "{error}");
         assert_eq!(std::fs::read(roots[0].1.join("pool.vault")).unwrap(), b"old");
-        let mut only = Choice::all();
-        only.left_out.insert(app_of("config/pool.vault"));
+        let only = Choice::selected(inspect(&incoming).unwrap().parts().into_iter().map(|p| p.0).filter(|p| p != &app_of("config/pool.vault")));
         import_only(&roots, &incoming, None, &here, &only, &|_, _| {}, &no).unwrap();
         assert_eq!(std::fs::read(roots[1].1.join("terminal.json")).unwrap(), b"new");
         assert!(partner.is_symlink());
@@ -5440,7 +6125,7 @@ mod tests {
                 let (base, roots) = dirs("localized");
                 let keys = Memory::default();
                 let here = on(&keys, &here("/home/alice", "mac"));
-                let undo = save_before(&roots, base.path(), &here, &AtomicBool::new(false), &[], &[]).unwrap().path;
+                let undo = save_undo(&roots, base.path(), &here, &AtomicBool::new(false));
                 assert_eq!(undo.extension().unwrap(), EXTENSION, "{}", undo.display());
             }
             let args = ["backup", "14.30.12。olo-backup", "14.30.12।olo-backup", "old.tabula-backup", "new.olo-backup"].map(String::from);
@@ -5653,8 +6338,7 @@ mod tests {
         keys.put_secret("Example", attrs, None, b"original").unwrap();
         let undo = import(&roots, &input, Some("fixture"), &me, &|_, _| {}, &no).unwrap().before.unwrap();
         assert!(inspect(&undo).unwrap().parts().iter().any(|p| p.0 == "A secret"));
-        let mut choice = Choice::all();
-        choice.set("A secret", false);
+        let choice = Choice::selected(["Terminal".to_owned()]);
         import_only(&roots, &undo, None, &me, &choice, &|_, _| {}, &no).unwrap();
         assert_eq!(std::fs::read(terminal).unwrap(), b"old");
         assert_eq!(keys.lookup(attrs).unwrap().unwrap(), b"incoming");
@@ -5707,6 +6391,41 @@ mod tests {
         assert!(!file.exists());
         assert_eq!(std::fs::read(later).unwrap(), b"local sidecar");
         assert_eq!(keys.get(secrets::POOL_KEY).unwrap(), b"local");
+    }
+
+    #[test]
+    fn undo_needs_the_local_passwords_vault_before_replacing_a_different_key() {
+        let (base, roots) = dirs("absent-passwords-vault");
+        let (_src, source) = dirs("incoming-passwords-vault");
+        let keys = Memory::default();
+        let me = on(&keys, &here("/home/local", "local"));
+        let no = AtomicBool::new(false);
+        let input = base.path().join("input.olo-backup");
+        keys.put(secrets::PASSWORDS_KEY, b"incoming key");
+        write_atomic(&source[0].1.join("passwords.vault"), b"incoming vault", 0o600).unwrap();
+        write_atomic(&source[0].1.join("terminal.json"), b"incoming settings", 0o600).unwrap();
+        export(&source, &input, &words("pw"), &me, &|_, _| {}, &no).unwrap();
+        let vault = roots[0].1.join("passwords.vault");
+        let terminal = roots[0].1.join("terminal.json");
+        keys.put(secrets::PASSWORDS_KEY, b"local key");
+        write_atomic(&terminal, b"local settings", 0o600).unwrap();
+        let error = refused(import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no), "local Passwords key without its vault");
+        assert!(error.contains("Backup can’t undo replacing this computer’s key without “passwords.vault”"), "{error}");
+        assert_eq!(keys.get(secrets::PASSWORDS_KEY).as_deref(), Some(b"local key".as_slice()));
+        assert_eq!(std::fs::read(terminal).unwrap(), b"local settings");
+        assert!(!vault.exists());
+
+        for has_key in [true, false] {
+            if has_key {
+                keys.put(secrets::PASSWORDS_KEY, b"incoming key");
+            } else {
+                keys.delete(secrets::PASSWORDS_KEY.attributes).unwrap();
+            }
+            import(&roots, &input, Some("pw"), &me, &|_, _| {}, &no).unwrap();
+            assert_eq!(keys.get(secrets::PASSWORDS_KEY).as_deref(), Some(b"incoming key".as_slice()));
+            assert_eq!(std::fs::read(&vault).unwrap(), b"incoming vault");
+            std::fs::remove_file(&vault).unwrap();
+        }
     }
 
     #[test]
@@ -6182,7 +6901,7 @@ mod tests {
             save_undo(&roots, &dir, &here, &no);
         }
         write_atomic(&target, b"after", 0o600).unwrap();
-        prune(&dir, &keys, &[], None);
+        prune(&dir, &dir, &keys, &[], None);
         assert!(!undo.exists());
         import(&roots, &retained, None, &here, &|_, _| {}, &no).unwrap();
         assert_eq!(std::fs::read(target).unwrap(), b"before");
@@ -6462,6 +7181,36 @@ mod tests {
         assert!(m.files.iter().any(|f| f.path == "config/pool-later.vault"), "the sidecar the pool's save made missed: {:?}", m.files.iter().map(|f| &f.path).collect::<Vec<_>>());
     }
 
+    #[test]
+    fn export_refuses_to_read_the_pools_pair_without_its_lock() {
+        let (base, roots) = dirs("export-pair-lock");
+        let config = &roots[0].1;
+        write_atomic(&config.join("pool.vault"), b"pool", 0o600).unwrap();
+        write_atomic(&config.join("pool-later.vault"), b"later", 0o600).unwrap();
+        write_atomic(&config.join("terminal.json"), b"terminal", 0o600).unwrap();
+        let actual = base.path().join("actual-config");
+        let keys = Memory::default();
+        let no = AtomicBool::new(false);
+        let mut fault = Faulty::new(vec![]);
+        fault.refuse_lock = Some(0);
+        let mut me = on(&keys, &here("/home/local", "local"));
+        let mut outcomes = vec![];
+        for linked in [false, true] {
+            if linked {
+                std::fs::rename(config, &actual).unwrap();
+                std::os::unix::fs::symlink(&actual, config).unwrap();
+            }
+            me.files = if linked { &Disk } else { &fault };
+            let archive = base.path().join(format!("linked-{linked}.olo-backup"));
+            outcomes.push((export(&roots, &archive, &Seal::Open, &me, &|_, _| {}, &no).is_err(), archive.exists()));
+            let selected = base.path().join(format!("selected-{linked}.olo-backup"));
+            let only = Choice::selected(["Terminal".to_owned()]);
+            let manifest = export_only(&roots, &selected, &Seal::Open, &me, &only, &|_, _| {}, &no).unwrap();
+            assert_eq!(manifest.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["config/terminal.json"]);
+        }
+        assert_eq!(outcomes, [(true, false); 2]);
+    }
+
     /// What `Faulty` does to calls on a path ending in its name.
     #[derive(Clone, Copy)]
     enum Fault {
@@ -6508,7 +7257,7 @@ mod tests {
     }
 
     impl Files for Faulty<'_> {
-        fn write(&self, dest: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+        fn write(&self, root: &Path, dest: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
             let n = {
                 let mut writes = self.writes.lock().unwrap();
                 let n = writes.entry(dest.into()).or_default();
@@ -6519,34 +7268,34 @@ mod tests {
             match self.fault(dest) {
                 Some(Fault::Write) => Err(io::Error::other("the disk is full")),
                 Some(Fault::WriteAfter(k)) if n >= k => Err(io::Error::other("the disk is full")),
-                Some(Fault::Landed) => write_atomic(dest, bytes, mode).and(Err(io::Error::other("its folder couldn’t be synced"))),
-                _ => write_atomic(dest, bytes, mode),
+                Some(Fault::Landed) => Disk.write(root, dest, bytes, mode).and(Err(io::Error::other("its folder couldn’t be synced"))),
+                _ => Disk.write(root, dest, bytes, mode),
             }
         }
-        fn remove(&self, path: &Path) -> io::Result<()> {
+        fn remove(&self, root: Option<&Path>, path: &Path) -> io::Result<()> {
             match self.fault(path) {
                 Some(Fault::Remove) => Err(io::Error::other("it’s in use")),
-                _ => std::fs::remove_file(path),
+                _ => Disk.remove(root, path),
             }
         }
-        fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+        fn read(&self, path: &Path, file: File) -> io::Result<Vec<u8>> {
             match self.fault(path) {
                 Some(Fault::Unreadable) => Err(io::Error::other("it can’t be read")),
-                _ => std::fs::read(path),
+                _ => Disk.read(path, file),
             }
         }
-        fn same(&self, dest: &Path, bytes: &[u8], mode: u32) -> bool {
-            !matches!(self.fault(dest), Some(Fault::Unreadable)) && same_file(dest, bytes, mode)
+        fn same(&self, root: &Path, dest: &Path, bytes: &[u8], mode: u32) -> bool {
+            !matches!(self.fault(dest), Some(Fault::Unreadable)) && Disk.same(root, dest, bytes, mode)
         }
-        fn rename_new(&self, from: &Path, to: &Path) -> io::Result<()> {
+        fn rename_new(&self, from: &Path, to: &Path, shown: &Path) -> io::Result<()> {
             let n = {
                 let mut writes = self.writes.lock().unwrap();
-                let n = writes.entry(to.into()).or_default();
+                let n = writes.entry(shown.into()).or_default();
                 *n += 1;
                 *n - 1
             };
-            (self.meanwhile.lock().unwrap())(Some(to), n);
-            match self.fault(to).or_else(|| self.fault(to.parent()?)) {
+            (self.meanwhile.lock().unwrap())(Some(shown), n);
+            match self.fault(shown).or_else(|| self.fault(shown.parent()?)) {
                 Some(Fault::Rename) => Err(io::Error::other("the disk is full")),
                 _ => rename_new(from, to),
             }
@@ -6573,6 +7322,10 @@ mod tests {
     }
 
     fn pool(tag: &str, sidecar: bool) -> Pool {
+        pool_fixture(tag, sidecar, false)
+    }
+
+    fn pool_fixture(tag: &str, sidecar: bool, passwords: bool) -> Pool {
         let (mac_dir, mac) = dirs(&format!("{tag}-mac"));
         let (other_dir, roots) = dirs(&format!("{tag}-other"));
         std::fs::create_dir_all(&mac[0].1).unwrap();
@@ -6583,6 +7336,10 @@ mod tests {
         write_atomic(&mac[0].1.join("terminal.json"), b"{\"font\":\"mac\"}", 0o644).unwrap();
         let a = Memory::default();
         a.put(secrets::POOL_KEY, b"key P");
+        if passwords {
+            write_atomic(&mac[0].1.join("passwords.vault"), b"incoming vault", 0o600).unwrap();
+            a.put(secrets::PASSWORDS_KEY, b"incoming key");
+        }
         let sealed = mac_dir.path().join("sealed.olo-backup");
         export(&mac, &sealed, &words("pw"), &on(&a, &here("/home/alice", "mac")), &|_, _| {}, &AtomicBool::new(false)).unwrap();
         std::fs::create_dir_all(&roots[0].1).unwrap();
@@ -7196,8 +7953,7 @@ mod tests {
         let vault_q = plain[0].1.join("pool.vault");
         write_atomic(&vault_q, b"pool, key Q", 0o600).unwrap();
         write_atomic(&plain[0].1.join("app_server.json"), b"{\"other\":1}", 0o600).unwrap();
-        let mut settings = Choice::all();
-        settings.set(&app_of(POOL_PAIR[0]), false);
+        let settings = Choice::selected(inspect(&sealed).unwrap().parts().into_iter().map(|p| p.0).filter(|p| p != &app_of(POOL_PAIR[0])));
         let unkeyed = Memory::default();
         let mut quiet = on(&unkeyed, &here("/home/x", "other"));
         quiet.files = &faulty;
@@ -7276,6 +8032,55 @@ mod tests {
         let (pieces, text) = report(&p, &faulty);
         assert_eq!((pieces.vault, pieces.restored, pieces.key), (Piece::Unchecked, Piece::Unchecked, Piece::Backups), "{text}");
         assert!(text.contains("couldn’t check whether Token Manager will pause"), "{text}");
+
+        for skipped in [false, true] {
+            let p = pool_fixture("now-saved-before-passwords", false, true);
+            let vault = p.path("pool.vault");
+            let faulty = Faulty::new(vec![("passwords.vault", Fault::Write)]).meanwhile(|path, n| {
+                if skipped && path.is_none() && n == 1 {
+                    p.keys.put(secrets::POOL_KEY, b"key R");
+                }
+                if path.is_some_and(|f| f.ends_with("passwords.vault")) {
+                    write_atomic(&vault, b"pool saved again", 0o600).unwrap();
+                }
+            });
+            let (pieces, text) = report(&p, &faulty);
+            assert_eq!(std::fs::read(&vault).unwrap(), b"pool saved again");
+            assert_eq!(p.key(), if skipped { b"key R" } else { b"key P" });
+            assert!(text.contains("passwords.vault"), "{text}");
+            assert_eq!(pieces.vault, Piece::Changed, "skipped={skipped}: {text}");
+        }
+    }
+
+    #[test]
+    fn passwords_names_a_selective_undo_when_the_pool_cannot_be_put_back() {
+        let p = pool_fixture("passwords-with-keyless-pool", true, true);
+        p.keys.delete(secrets::POOL_KEY.attributes).unwrap();
+        p.keys.put(secrets::PASSWORDS_KEY, b"local key");
+        let vault = p.path("passwords.vault");
+        write_atomic(&vault, b"local vault", 0o600).unwrap();
+        let faulty = Faulty::new(vec![]).meanwhile(|path, n| {
+            if n == 0 && path.is_some_and(|f| f.ends_with("passwords.vault")) {
+                p.keys.error_after_store.store(true, Ordering::Relaxed);
+                p.keys.fail_readback.store(true, Ordering::Relaxed);
+            }
+        });
+        let l = left(p.import(&faulty), "unconfirmed Passwords key with a keyless pool in the undo");
+        let undo = l.undo.as_ref().unwrap();
+        let report = l.paragraphs(&|p| p.display().to_string()).join("\n");
+        assert_eq!(p.keys.get(secrets::PASSWORDS_KEY).as_deref(), Some(b"incoming key".as_slice()));
+        assert_eq!(std::fs::read(&vault).unwrap(), b"local vault");
+        assert!(report.contains(&format!("import “{}” with only Passwords checked", undo.display())), "{report}");
+        assert!(!report.contains("Import it to put back") && !report.contains(&format!("Import “{}” to restore", undo.display())), "{report}");
+        let parts = inspect(undo).unwrap().parts().into_iter().map(|(name, ..)| name).collect::<Vec<_>>();
+        let choice = Choice::only(&["Passwords".into()], &parts).unwrap();
+        let me = on(&p.keys, &here("/home/x", "other"));
+        import_only(&p.roots, undo, None, &me, &choice, &|_, _| {}, &AtomicBool::new(false)).unwrap();
+        assert_eq!(std::fs::read(vault).unwrap(), b"local vault");
+        assert_eq!(p.keys.get(secrets::PASSWORDS_KEY).as_deref(), Some(b"local key".as_slice()));
+        assert_eq!(p.read("pool.vault").as_deref(), Some(b"pool, key P".as_slice()));
+        assert_eq!(p.read("pool-later.vault").as_deref(), Some(b"agy, key P".as_slice()));
+        assert_eq!(p.key(), b"key P");
     }
 
     /// A member named another way to the same file (`config//pool.vault`)
@@ -7401,6 +8206,40 @@ mod tests {
         // No NetworkManager there: said so.
         let i = import(&other, &file, Some("pw"), &on(&k2, &here("/home/b", "thinkpad")), &|_, _| {}, &no).unwrap();
         assert!(i.notes.iter().any(|n| n.contains("no NetworkManager")), "{:?}", i.notes);
+    }
+
+    #[test]
+    fn german_wifi_exports_use_the_wire_name_and_legacy_wifi_can_be_left_out() {
+        crate::test_language::in_language("de", || {
+            let (base, source) = dirs("wifi-german");
+            let (_target, other) = dirs("wifi-english");
+            let no = AtomicBool::new(false);
+            let keys = Memory::default();
+            let from = Nets(Mutex::new(vec![wifi("Test network", Some("fixture"))]), Vec::new());
+            let mut me = on(&keys, &here("/home/local", "local"));
+            me.networks = &from;
+            write_atomic(&source[0].1.join("terminal.json"), b"terminal", 0o600).unwrap();
+            let file = base.path().join("new.olo-backup");
+            let manifest = export(&source, &file, &words("pw"), &me, &|_, _| {}, &no).unwrap();
+            let mut old = manifest.clone();
+            old.secrets = vec!["WLAN-Netze".into()];
+            let mut archive = open(&file).unwrap();
+            let encrypted = archive.entries().unwrap().nth(1).unwrap().unwrap();
+            let mut fixture = tar::Builder::new(zstd::Encoder::new(File::create(base.path().join("old.olo-backup")).unwrap(), 1).unwrap());
+            append(&mut fixture, MANIFEST, &serde_json::to_vec(&old).unwrap(), 0o644).unwrap();
+            fixture.append(&encrypted.header().clone(), encrypted).unwrap();
+            fixture.into_inner().unwrap().finish().unwrap();
+
+            olo_kit::words::set("en");
+            let file = base.path().join("old.olo-backup");
+            let displayed: Vec<_> = inspect(&file).unwrap().parts().into_iter().map(|p| p.0).collect();
+            let choice = Choice::only(&["Terminal".into()], &displayed).unwrap();
+            let networks = Nets(Mutex::default(), Vec::new());
+            me.networks = &networks;
+            import_only(&other, &file, Some("pw"), &me, &choice, &|_, _| {}, &no).unwrap();
+            assert_eq!(std::fs::read(other[0].1.join("terminal.json")).unwrap(), b"terminal");
+            assert_eq!((manifest.secrets, displayed, networks.0.lock().unwrap().len()), (vec!["Wi-Fi networks".to_owned()], vec!["Terminal".to_owned(), WIFI_PART.to_owned()], 0));
+        });
     }
 
     #[test]
@@ -7744,6 +8583,175 @@ mod tests {
         ] {
             assert!(!collected.iter().any(|n| n == forbidden), "{forbidden} must never be backed up: {collected:?}");
         }
+    }
+
+    #[ignore = "live: headless Save panel"]
+    #[test]
+    fn export_keeps_the_parts_chosen_before_the_save_panel_opens() {
+        use olo_kit::{
+            WindowOptions, ask_windows,
+            lint::{Lint, settle},
+            point,
+        };
+        use std::time::{Duration, Instant};
+        use std::{os::unix::fs::DirBuilderExt as _, process::Command};
+
+        const CHILD: &str = "OLO_BACKUP_EXPORT_TEST_PROFILE";
+        let Some(profile) = std::env::var_os(CHILD).map(PathBuf::from) else {
+            let profile = test_dir::new("olo-backup-export-panel-");
+            let home = profile.path().join("home");
+            let runtime = profile.path().join("runtime");
+            std::fs::create_dir(&home).unwrap();
+            std::fs::DirBuilder::new().mode(0o700).create(&runtime).unwrap();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args(["backup::tests::export_keeps_the_parts_chosen_before_the_save_panel_opens", "--exact", "--ignored", "--nocapture"])
+                .env(CHILD, profile.path())
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", profile.path().join("config"))
+                .env("XDG_STATE_HOME", profile.path().join("state"))
+                .env("XDG_CACHE_HOME", profile.path().join("cache"))
+                .env("XDG_DATA_HOME", profile.path().join("data"))
+                .env("XDG_RUNTIME_DIR", &runtime)
+                .env("OLO_HEADLESS", "1")
+                .env("OLO_LANGUAGE", "en")
+                .env("OLO_POOL_PORT", "0")
+                .env("OLO_POOL_PROXY_PORT", "0")
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("DISPLAY")
+                .env_remove("DBUS_SESSION_BUS_ADDRESS")
+                .env_remove("OLO_ARMADA_SOCK")
+                .env_remove("OLO_ARMADA_POOL_SOCK")
+                .env_remove("SSH_AUTH_SOCK")
+                .status()
+                .unwrap();
+            assert!(status.success(), "the isolated Export panel test failed");
+            return;
+        };
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let roots = roots();
+        assert!(profile.is_absolute() && home == profile.join("home") && roots.iter().all(|(_, root)| root.starts_with(&profile)));
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let _lint = Lint::new();
+        write_atomic(&roots[0].1.join("terminal.json"), b"terminal", 0o600).unwrap();
+        let window = olo_kit::open_window(WindowOptions::new("Backup", 548.0, 462.0).fits_content(), |cx| PanelView::new(crate::panel::Panel::Backup, Default::default(), cx));
+        settle(&window);
+        let until = |f: &dyn Fn() -> bool, failure: &str| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !f() {
+                assert!(Instant::now() < deadline, "{failure}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let click = |title: &'static str, role: &'static str, label: &'static str| {
+            !ask_windows(Duration::from_millis(500), move |cx| {
+                if cx.window_title().as_ref() != title {
+                    return None;
+                }
+                let node = olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == role && n.name.as_deref() == Some(label) && n.enabled)?;
+                cx.headless_click(point(px(node.x + node.width / 2.0), px(node.y + node.height / 2.0)));
+                Some(())
+            })
+            .is_empty()
+        };
+        let save_panel_open = || !ask_windows(Duration::from_millis(500), |cx| (cx.window_title().as_ref() == "Export Settings").then_some(())).is_empty();
+        let write_password = |st: &State, cx: &mut Cx<PanelView>, password: &str| {
+            for field in [&st.password, &st.again] {
+                field.update(cx, |field, cx| field.set_text(password, cx));
+            }
+            cx.notify();
+        };
+        let saved_name = suggested_name();
+        let mut failures = Vec::new();
+        for (sealed, cancel) in [(false, false), (true, false), (true, true)] {
+            let original = if sealed { "original backup password" } else { "" };
+            let later = if sealed { "password for next backup" } else { "" };
+            window.update(move |v, cx| {
+                let st = state_of(v).unwrap();
+                st.poll();
+                st.sealed = sealed;
+                if sealed {
+                    st.export_choice = Choice::selected(["Terminal".into()]);
+                }
+                write_password(st, cx, original);
+            });
+            // Lint does not forward the worker's Redraw message.
+            until(
+                &|| {
+                    window.update(|_, cx| cx.notify());
+                    click("Backup", "Button", "Export…")
+                },
+                "the Export button was not ready",
+            );
+            until(&save_panel_open, "the Save panel did not open");
+            if !sealed {
+                write_atomic(&roots[0].1.join("clock.json"), b"clock", 0o600).unwrap();
+                window.update(|v, _| state_of(v).unwrap().read_parts());
+                until(
+                    &|| {
+                        let (tx, rx) = channel();
+                        window.update(move |v, cx| {
+                            let st = state_of(v).unwrap();
+                            st.poll();
+                            cx.notify();
+                            let _ = tx.send(st.parts.as_ref().is_some_and(|parts| parts.iter().any(|(part, ..)| part == "Clock")) && st.export_choice.has("Clock"));
+                        });
+                        rx.recv_timeout(Duration::from_millis(500)).unwrap_or(false)
+                    },
+                    "the refreshed export list did not select Clock",
+                );
+            }
+            if sealed {
+                window.update(move |v, cx| write_password(state_of(v).unwrap(), cx, later));
+            }
+            until(&|| click("Backup", "CheckBox", "Include passwords and sign-ins"), "the sealing checkbox was not ready");
+            until(
+                &|| {
+                    let (tx, rx) = channel();
+                    window.update(move |v, _| {
+                        let _ = tx.send(state_of(v).unwrap().sealed != sealed);
+                    });
+                    rx.recv_timeout(Duration::from_millis(500)).unwrap_or(false)
+                },
+                "the sealing checkbox did not change",
+            );
+            let action = if cancel { "Cancel" } else { "Save" };
+            until(&|| click("Export Settings", "Button", action), "the Save panel action was not ready");
+            until(&|| !save_panel_open(), "the Save panel did not close");
+            // Verify the file even if the panel saved it in a changed HOME.
+            let saved = PathBuf::from(std::env::var_os("HOME").unwrap()).join(&saved_name);
+            if cancel {
+                assert!(!saved.exists(), "Cancel saved a backup");
+            } else {
+                until(&|| saved.is_file(), "the backup was not saved");
+                let manifest = inspect(&saved).unwrap();
+                assert_eq!(manifest.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["config/terminal.json"]);
+                let mut files = Vec::new();
+                let opened = contents(&saved, &manifest, sealed.then_some(original), &Memory::default(), |_, _, bytes| {
+                    files.push(bytes.to_vec());
+                    Ok(())
+                });
+                if manifest.sealed.is_some() != sealed || opened.is_err() || files != [b"terminal".to_vec()] {
+                    failures.push(if sealed { "the archive lost its original password" } else { "the open archive requires a password" });
+                }
+                if saved.parent() != Some(home.as_path()) {
+                    failures.push("Save used a different home directory");
+                }
+                std::fs::rename(&saved, profile.join(if sealed { "sealed.olo-backup" } else { "open.olo-backup" })).unwrap();
+            }
+            let (tx, rx) = channel();
+            window.update(move |v, cx| {
+                let st = state_of(v).unwrap();
+                let _ = tx.send(st.password.read(cx).text() == later && st.again.read(cx).text() == later);
+            });
+            if !rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+                failures.push(if cancel { "Cancel cleared the next password" } else { "Save cleared the next password" });
+            }
+        }
+        window.close();
+        if std::env::var_os("HOME").as_deref() != Some(home.as_os_str()) {
+            failures.push("the panel test changed the child's HOME");
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// A stopped import in its window, as agents read it. The card stays

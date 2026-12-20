@@ -35203,6 +35203,12 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager：本機缺少至少一個相關檔案時，備份無法復原取代此電腦金鑰的操作。未作任何變更。請先還原本機檔案，或取消勾選 Token Manager。
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords：本機缺少「passwords.vault」時，備份無法復原取代此電腦金鑰的操作。未作任何變更。請放回該檔案，或開啟 Passwords 建立新的保險庫，然後再重新匯入。或取消勾選 Passwords。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}：寫入登入鑰匙圈失敗，且備份無法確認該值是否已變更。要還原原有內容，請匯入「{}」並只勾選 {}。
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}：寫入登入鑰匙圈失敗，且備份無法確認該值是否已變更。請匯入「{}」以還原原有內容。
 

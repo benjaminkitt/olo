@@ -36106,6 +36106,12 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Резервное копирование не может отменить замену ключа этого компьютера, если здесь нет хотя бы одного его файла. Ничего не изменено. Сначала восстановите локальные файлы или снимите флажок с Token Manager.
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: Резервное копирование не может отменить замену ключа этого компьютера без файла «passwords.vault» здесь. Ничего не изменено. Верните файл на место или откройте Passwords, чтобы создать новое хранилище, затем повторите импорт. Или снимите флажок с Passwords.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: не удалось записать в связку ключей для входа, и Резервное копирование не смогло проверить, изменилось ли значение. Чтобы восстановить прежние данные, импортируйте «{}», оставив флажок только на {}.
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: не удалось записать в связку ключей для входа, и Резервное копирование не смогло проверить, изменилось ли значение. Импортируйте «{}», чтобы восстановить прежние данные.
 

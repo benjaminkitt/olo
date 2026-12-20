@@ -35508,6 +35508,12 @@ Ya hay otra importación en curso. Espera a que termine y vuelve a intentarlo.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Copia de seguridad no puede deshacer el reemplazo de la clave de este equipo sin al menos uno de sus archivos aquí. No se cambió nada. Restaura primero los archivos locales o deja sin marcar Token Manager.
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: Copia de seguridad no puede deshacer el reemplazo de la clave de este equipo sin «passwords.vault» aquí. No se cambió nada. Vuelve a colocar el archivo o abre Passwords para crear un nuevo depósito y luego vuelve a importar. O deja sin marcar Passwords.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: falló la escritura en el llavero de inicio de sesión y Copia de seguridad no pudo comprobar si el valor cambió. Para restaurar lo que había antes, importa «{}» con solo {} marcado.
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: falló la escritura en el llavero de inicio de sesión y Copia de seguridad no pudo comprobar si el valor cambió. Importa «{}» para restaurar lo que había antes.
 

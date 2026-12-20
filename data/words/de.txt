@@ -35503,6 +35503,12 @@ Ein anderer Import läuft bereits. Warten Sie, bis er fertig ist, und versuchen 
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Backup kann das Ersetzen des Schlüssels auf diesem Computer ohne mindestens eine seiner Dateien nicht rückgängig machen. Es wurde nichts geändert. Stellen Sie zuerst die lokalen Dateien wieder her oder entfernen Sie die Markierung bei Token Manager.
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: Backup kann das Ersetzen des Schlüssels auf diesem Computer ohne „passwords.vault“ nicht rückgängig machen. Es wurde nichts geändert. Legen Sie die Datei wieder zurück oder öffnen Sie Passwords, um einen neuen Tresor anzulegen, und importieren Sie dann erneut. Oder entfernen Sie die Markierung bei Passwords.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: Das Schreiben in den Anmelde-Schlüsselbund ist fehlgeschlagen, und Backup konnte nicht prüfen, ob sich der Wert geändert hat. Um den vorherigen Zustand wiederherzustellen, importieren Sie „{}“ und lassen dabei nur {} markiert.
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: Das Schreiben in den Anmelde-Schlüsselbund ist fehlgeschlagen, und Backup konnte nicht prüfen, ob sich der Wert geändert hat. Importieren Sie „{}“, um den vorherigen Zustand wiederherzustellen.
 

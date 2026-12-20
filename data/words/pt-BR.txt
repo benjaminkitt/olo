@@ -35508,6 +35508,12 @@ Outra importação já está em andamento. Aguarde terminar e tente novamente.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: o Backup não pode desfazer a substituição da chave deste computador sem pelo menos um dos arquivos locais aqui. Nada foi alterado. Restaure primeiro os arquivos locais ou deixe Token Manager desmarcado.
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: o Backup não pode desfazer a substituição da chave deste computador sem “passwords.vault” aqui. Nada foi alterado. Coloque o arquivo de volta ou abra o Passwords para criar um novo cofre e importe novamente. Ou deixe Passwords desmarcado.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: a gravação no chaveiro de sessão falhou e o Backup não conseguiu verificar se o valor mudou. Para restaurar o que havia antes, importe “{}” com apenas {} marcado.
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: a gravação no chaveiro de sessão falhou e o Backup não conseguiu verificar se o valor mudou. Importe “{}” para restaurar o que havia antes.
 

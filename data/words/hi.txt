@@ -35506,6 +35506,12 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: बैकअप यहाँ इसकी कम से कम एक स्थानीय फ़ाइल के बिना इस कंप्यूटर की कुंजी बदलने को पहले जैसा नहीं कर सकता। कुछ भी नहीं बदला गया। पहले स्थानीय फ़ाइलें पुनर्स्थापित करें, या Token Manager को अचयनित छोड़ दें।
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: बैकअप यहाँ “passwords.vault” के बिना इस कंप्यूटर की कुंजी बदलने को पहले जैसा नहीं कर सकता। कुछ भी नहीं बदला गया। फ़ाइल वापस रखें, या नया वॉल्ट शुरू करने के लिए Passwords खोलें, फिर दोबारा आयात करें। या Passwords को अचयनित छोड़ दें।
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: लॉगिन कीरिंग में लिखना विफल रहा, और बैकअप यह जाँच नहीं सका कि मान बदला है या नहीं। पहले जैसी स्थिति वापस लाने के लिए “{}” को केवल {} चयनित रखकर आयात करें।
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: लॉगिन कीरिंग में लिखना विफल रहा, और बैकअप यह जाँच नहीं सका कि मान बदला है या नहीं। पहले जैसी स्थिति वापस लाने के लिए “{}” आयात करें।
 

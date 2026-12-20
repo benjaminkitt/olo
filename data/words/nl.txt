@@ -35503,6 +35503,12 @@ Er is al een andere import bezig. Wacht tot die klaar is en probeer het dan opni
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Back-up kan het vervangen van de sleutel van deze computer niet ongedaan maken zonder ten minste één lokaal bestand ervan hier. Er is niets gewijzigd. Zet eerst de lokale bestanden terug of laat Token Manager uitgevinkt.
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: Back-up kan het vervangen van de sleutel van deze computer niet ongedaan maken zonder ‘passwords.vault’ hier. Er is niets gewijzigd. Zet het bestand terug, of open Passwords om een nieuwe kluis te starten, en importeer opnieuw. Of laat Passwords uitgevinkt.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: schrijven naar de aanmeldsleutelbos is mislukt en Back-up kon niet controleren of de waarde is gewijzigd. Importeer ‘{}’ met alleen {} aangevinkt om terug te zetten wat er eerder stond.
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: schrijven naar de aanmeldsleutelbos is mislukt en Back-up kon niet controleren of de waarde is gewijzigd. Importeer ‘{}’ om terug te zetten wat er eerder stond.
 
