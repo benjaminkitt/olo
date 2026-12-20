@@ -365,7 +365,12 @@ impl TextField {
 
     /// Byte `i` of what's shown, in the text.
     fn from_shown(&self, i: usize) -> usize {
-        if self.password { self.text.char_indices().nth(i / BULLET.len_utf8()).map_or(self.text.len(), |(b, _)| b) } else { i }
+        if self.password {
+            self.text.char_indices().nth(i / BULLET.len_utf8()).map_or(self.text.len(), |(b, _)| b)
+        } else {
+            // The line used for hit testing can still show the old text.
+            self.text.floor_char_boundary(i)
+        }
     }
 
     pub fn font_size(mut self, size: f32) -> Self {
@@ -546,9 +551,9 @@ impl TextField {
     }
 
     /// Replaces `range` with `new`, as an undo step, the caret after it.
-    fn replace(&mut self, range: Range<usize>, new: &str, cx: &mut Cx<Self>) {
+    fn replace(&mut self, range: Range<usize>, new: &str, cx: &mut Cx<Self>) -> bool {
         if !self.enabled {
-            return;
+            return false;
         }
         let cleaned;
         let new = if self.no_controls && new.chars().any(char::is_control) {
@@ -568,6 +573,9 @@ impl TextField {
             }
             None => new,
         };
+        if range.is_empty() && new.is_empty() {
+            return false;
+        }
         // A letter typed where the last one went, soon after: the same
         // step (a space starts the next, as words do).
         let typing = range.is_empty() && new.chars().count() == 1 && !new.chars().any(char::is_whitespace);
@@ -590,6 +598,7 @@ impl TextField {
         self.show_caret(cx);
         cx.emit(TextFieldEvent::Changed);
         cx.notify();
+        true
     }
 
     fn backspace(&mut self, cx: &mut Cx<Self>) {
@@ -1142,7 +1151,11 @@ impl TextField {
     /// letters typed just before or after it never join it.
     fn commit(&mut self, range: Range<usize>, text: &str, cx: &mut Cx<Self>) {
         self.typed = None;
-        self.replace(range, text, cx);
+        if !self.replace(range, text, cx) {
+            // The restored text still has to replace the painted preedit.
+            self.show_caret(cx);
+            cx.notify();
+        }
         self.typed = None;
     }
 
@@ -1199,13 +1212,11 @@ impl TextInput for TextField {
         // (Shown as it would go in.)
         let cleaned = self.input_text(text);
         let text: &str = &cleaned;
+        if text.is_empty() {
+            return self.delete_marked_text(cx);
+        }
         if self.marked.is_none() && !self.password {
             self.before_marked = Some((self.text.clone(), self.selected.clone()));
-        }
-        // (Composing nothing: the field as it was before.)
-        if text.is_empty() {
-            self.end_marked();
-            return cx.notify();
         }
         let range = self.marked.clone().unwrap_or(self.selected.clone());
         self.text.replace_range(range.clone(), text);
@@ -1226,6 +1237,7 @@ impl TextInput for TextField {
     fn delete_marked_text(&mut self, cx: &mut Cx<Self>) {
         if self.marked.is_some() {
             self.end_marked();
+            self.show_caret(cx);
             cx.notify();
         }
     }
@@ -1741,6 +1753,55 @@ mod input_method_tests {
         });
         assert!(done.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("the window draws"));
         rx.try_recv().expect("the window answers")
+    }
+
+    #[test]
+    fn a_discarded_ime_commit_removes_the_mark_and_keeps_click_offsets_valid() {
+        use olo_interface::{MouseButton, point, px};
+
+        let wait = crate::lint::DRAWN_GUARD;
+        let deadline = Instant::now() + wait;
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Field", 240.0, 80.0), |cx| {
+            let field = text_field(cx, |f| f.with_text("123").max_len(3));
+            cx.subscribe(&field, |form: &mut Form, event: &TextFieldEvent, _| {
+                if matches!(event, TextFieldEvent::Changed) {
+                    form.changes += 1;
+                }
+            });
+            Form { field, changes: 0 }
+        });
+        on(&window, deadline, |form, cx| form.field.focus(cx));
+        let painted = |form: &mut Form, cx: &mut Cx<Form>| {
+            let field = form.field.read(cx);
+            field.line.borrow().as_ref().unwrap().text.to_string()
+        };
+        let mark = |_: &mut Form, cx: &mut Cx<Form>| cx.headless_text_input(TextInputEvent::Mark("x".into()));
+        on(&window, deadline, mark);
+        assert_eq!(on(&window, deadline, painted), "123x");
+        on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("x".into())));
+        let after_commit = on(&window, deadline, painted);
+        on(&window, deadline, mark);
+        let at = on(&window, deadline, |form, cx| {
+            let field = form.field.read(cx);
+            let drawn = field.drawn.get().unwrap();
+            point(drawn.origin.x + field.line.borrow().as_ref().unwrap().width + px(4.0), drawn.center().y)
+        });
+        let (queued, ready) = mpsc::channel();
+        window.update(move |_, cx| {
+            cx.headless_text_input(TextInputEvent::Unmark);
+            for down in [true, false] {
+                cx.headless_button(at, MouseButton::Left, down).recv_timeout(wait).unwrap();
+            }
+            queued.send(()).unwrap();
+        });
+        ready.recv_timeout(wait).unwrap();
+        let (selection, changes) = crate::lint::drawn(&window, |cx| cx.update_main_view(|form: &mut Form, cx| (form.field.read(cx).selection(), form.changes)).unwrap());
+        assert_eq!((after_commit.as_str(), selection, changes), ("123", 3..3, 0));
+        on(&window, deadline, |_, cx| cx.headless_key("backspace")).recv_timeout(wait).unwrap();
+        on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("4".into())));
+        assert_eq!(on(&window, deadline, painted), "124");
+        window.close();
     }
 
     /// An input method's replacement round the caret (app_server putting

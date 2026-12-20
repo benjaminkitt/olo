@@ -5692,7 +5692,11 @@ it.
   puts a Format pop-up under the name, and the name's extension and the
   format follow each other (`Extensions`: each option's extensions, the
   first the one given; `added` gives a name without one the first on
-  Save). `notes` sets a note under it for each format (`Note::Checking`,
+  Save). Save keeps leading and trailing spaces in typed names, and
+  refuses a name typed with only whitespace, a slash, or a NUL byte.
+  Selecting a file uses its exact basename, including spaces and bytes
+  the field can't display. Editing the field uses the text in the field
+  from then on. `notes` sets a note under it for each format (`Note::Checking`,
   which holds Save until it is replaced, `Keeps`, or `Loses` in the
   warning look), and the app sends new ones with `PanelMsg::Notes`,
   naming the folder they were worked out for. In another folder, Save
