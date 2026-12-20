@@ -10,6 +10,8 @@ use std::{
 };
 
 const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#;
+/// One opaque blue pixel, as a PNG.
+const BLUE_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/5ncLrgAAAABJRU5ErkJggg==";
 
 thread_local! {
     static SWAP: RefCell<Option<(PathBuf, PathBuf)>> = const { RefCell::new(None) };
@@ -66,7 +68,7 @@ fn icon_and_mime_readers_skip_nonregular_inputs() {
         exercise(&case, &root);
         return;
     }
-    let cases = ["render", "recolour", "png", "icon", "marker", "sniff", "globs2", "aliases", "subclasses", "broader", "types", "kinds"];
+    let cases = ["render", "recolour", "png", "icon", "marker", "sniff", "globs2", "aliases", "subclasses", "broader", "types", "kinds", "linked", "linked-fifo"];
     let mut children: Vec<_> = cases
         .into_iter()
         .map(|case| {
@@ -160,6 +162,25 @@ fn exercise(case: &str, root: &Path) {
                 fs::write(target, "%PDF-1.7").unwrap();
                 assert_eq!(mime::for_path(&path), "application/pdf");
             }
+        }
+        "linked" | "linked-fifo" => {
+            // A drawing's own picture is drawn, a file it links never read.
+            let linked = root.join("linked.png");
+            if case == "linked" {
+                fs::write(&linked, Image { width: 1, height: 1, rgba: vec![255, 0, 0, 255], premultiplied: false }.to_png().unwrap()).unwrap();
+            } else {
+                fifo(&linked);
+            }
+            // (Linked through the folder held open, so the link is plain
+            // ASCII whatever the folder's name holds.)
+            let held = fs::File::open(root).unwrap();
+            let drawing = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image x="0" y="0" width="4" height="8" preserveAspectRatio="none" href="data:image/png;base64,{BLUE_PNG}"/><image x="4" y="0" width="4" height="8" preserveAspectRatio="none" href="/proc/self/fd/{}/linked.png"/></svg>"#,
+                std::os::fd::AsRawFd::as_raw_fd(&held)
+            );
+            let image = svg::render(drawing.as_bytes(), 8, false).unwrap();
+            let alpha = |x: usize| image.rgba[(4 * 8 + x) * 4 + 3];
+            assert_eq!((alpha(1), alpha(6)), (255, 0), "its own picture, and the file it links");
         }
         "kinds" => {
             let path = mime::own_kinds_file();

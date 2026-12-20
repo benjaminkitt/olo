@@ -677,15 +677,6 @@ fn with_listed(text: &str, section: &str, mime: &str, ids: &[String]) -> String 
     s
 }
 
-fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("new");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
-}
-
 /// The id a handler goes by in mimeapps lists (`org.gnome.Loupe.desktop`,
 /// `olo.viewer.desktop`).
 pub fn handler_id(h: &Handler) -> Option<String> {
@@ -724,11 +715,11 @@ pub fn is_chosen(mime: &str) -> bool {
 pub fn set_default(mime: &str, handler: Option<&Handler>) -> io::Result<()> {
     let ids: Vec<String> = handler.and_then(handler_id).into_iter().collect();
     let path = choices_file();
-    write_atomically(&path, &with_listed(&std::fs::read_to_string(&path).unwrap_or_default(), DEFAULTS, mime, &ids))?;
+    crate::replace_file(&path, with_listed(&std::fs::read_to_string(&path).unwrap_or_default(), DEFAULTS, mime, &ids).as_bytes())?;
     // Others: the choice, or Olo's own app again.
     let others = config_home().join("olo-mimeapps.list");
     let theirs: Vec<String> = if ids.is_empty() { ours(mime).and_then(|b| handler_id(&Handler::Ours(b))).into_iter().collect() } else { ids };
-    write_atomically(&others, &with_listed(&std::fs::read_to_string(&others).unwrap_or_default(), DEFAULTS, mime, &theirs))?;
+    crate::replace_file(&others, with_listed(&std::fs::read_to_string(&others).unwrap_or_default(), DEFAULTS, mime, &theirs).as_bytes())?;
     forget_handlers();
     Ok(())
 }
@@ -738,7 +729,7 @@ pub fn set_default(mime: &str, handler: Option<&Handler>) -> io::Result<()> {
 pub fn set_offered(mime: &str, handlers: &[Handler]) -> io::Result<()> {
     let ids: Vec<String> = handlers.iter().filter_map(handler_id).collect();
     let path = choices_file();
-    write_atomically(&path, &with_listed(&std::fs::read_to_string(&path).unwrap_or_default(), OFFERED, mime, &ids))?;
+    crate::replace_file(&path, with_listed(&std::fs::read_to_string(&path).unwrap_or_default(), OFFERED, mime, &ids).as_bytes())?;
     forget_handlers();
     Ok(())
 }

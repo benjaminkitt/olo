@@ -737,6 +737,39 @@ pub fn config_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config")).join("olo")
 }
 
+/// Write `bytes` to a file made for this write alone beside `path`, then
+/// put it in `path`'s place. A file, link or FIFO already there under the
+/// new file's name is never opened, and a failed write or rename removes
+/// only the file made here.
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let name = path.file_name().ok_or(ErrorKind::InvalidInput)?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    if !dir.as_os_str().is_empty() {
+        std::fs::create_dir_all(dir)?;
+    }
+    for _ in 0..100 {
+        let mut temporary = std::ffi::OsString::from(".");
+        temporary.push(name);
+        temporary.push(format!(".{}.{}.new", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let temporary = dir.join(temporary);
+        let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let written = file.write_all(bytes);
+        drop(file);
+        let replaced = written.and_then(|()| std::fs::rename(&temporary, path));
+        if replaced.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        return replaced;
+    }
+    Err(ErrorKind::AlreadyExists.into())
+}
+
 /// Olo Doctor's opt-in welcome for newly opened interactive Terminal shells.
 pub fn terminal_welcome_path() -> PathBuf {
     config_dir().join("terminal-welcome")
@@ -923,6 +956,55 @@ mod op_link_tests {
 #[cfg(test)]
 static TEST_CHILD_SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Run `run` for each of `cases` in a child of this test with a home,
+/// config, data and temporary folder of its own under a private root
+/// (its working folder), spawned under `TEST_CHILD_SPAWN` so it inherits
+/// no other test's pipe.
+#[cfg(test)]
+pub(crate) fn in_private_config(cases: &[&str], run: impl FnOnce(&str, &Path)) {
+    const CASE: &str = "OLO_TEST_XDG_CONFIG_READ";
+    if let Ok(case) = std::env::var(CASE) {
+        let root = std::env::current_dir().unwrap();
+        assert_eq!(std::env::var_os("HOME").map(PathBuf::from), Some(root.join("home")));
+        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), Some(root.join("config")));
+        assert_eq!(std::env::var_os("OLO_DATA").map(PathBuf::from), Some(root.join("data")));
+        run(&case, &root);
+        return;
+    }
+
+    for case in cases {
+        let scratch = crate::test_dir::new("xdg-config-");
+        let root = scratch.path();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .current_dir(root)
+            .env_clear()
+            .env(CASE, case)
+            .env("HOME", root.join("home"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("OLO_DATA", root.join("data"))
+            .env("TMPDIR", root);
+        let mut child = {
+            let _spawning = TEST_CHILD_SPAWN.lock().unwrap();
+            command.spawn().unwrap()
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "{case}: {status}");
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("{case}: the test did not return");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
+
 #[cfg(test)]
 mod user_dir_tests {
     use super::*;
@@ -971,53 +1053,7 @@ mod config_read_tests {
         ffi::CString,
         fs,
         os::unix::{fs::symlink, net::UnixListener},
-        process::Command,
-        time::{Duration, Instant},
     };
-
-    fn in_private_config(cases: &[&str], run: impl FnOnce(&str, &Path)) {
-        const CASE: &str = "OLO_TEST_XDG_CONFIG_READ";
-        if let Ok(case) = std::env::var(CASE) {
-            let root = std::env::current_dir().unwrap();
-            assert_eq!(std::env::var_os("HOME").map(PathBuf::from), Some(root.join("home")));
-            assert_eq!(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), Some(root.join("config")));
-            assert_eq!(std::env::var_os("OLO_DATA").map(PathBuf::from), Some(root.join("data")));
-            run(&case, &root);
-            return;
-        }
-
-        for case in cases {
-            let scratch = crate::test_dir::new("xdg-config-");
-            let root = scratch.path();
-            let mut command = Command::new(std::env::current_exe().unwrap());
-            command
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-                .current_dir(root)
-                .env_clear()
-                .env(CASE, case)
-                .env("HOME", root.join("home"))
-                .env("XDG_CONFIG_HOME", root.join("config"))
-                .env("OLO_DATA", root.join("data"))
-                .env("TMPDIR", root);
-            let mut child = {
-                let _spawning = TEST_CHILD_SPAWN.lock().unwrap();
-                command.spawn().unwrap()
-            };
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                if let Some(status) = child.try_wait().unwrap() {
-                    assert!(status.success(), "{case}: {status}");
-                    break;
-                }
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    child.wait().unwrap();
-                    panic!("{case}: the XDG lookup did not return");
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        }
-    }
 
     fn fifo(path: &Path) {
         let name = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();

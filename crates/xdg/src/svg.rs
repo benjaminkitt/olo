@@ -122,9 +122,14 @@ pub fn sheet(px: u32, grid: f32) -> String {
 
 /// SVG `data` rendered into a square `px` device pixels a side (centred,
 /// its proportions kept); `own`: one of Olo's drawings, drawn for the
-/// size ([`sheet`]).
+/// size ([`sheet`]). A picture it holds (a `data:` URI) is drawn, and a
+/// file it links is never read: a FIFO there would hold the drawing.
 pub fn render(data: &[u8], px: u32, own: bool) -> Option<Image> {
-    let options = resvg::usvg::Options { style_sheet: own.then(|| sheet(px, grid(data))), ..Default::default() };
+    let options = resvg::usvg::Options {
+        style_sheet: own.then(|| sheet(px, grid(data))),
+        image_href_resolver: resvg::usvg::ImageHrefResolver { resolve_string: Box::new(|_, _| None), ..Default::default() },
+        ..Default::default()
+    };
     let tree = resvg::usvg::Tree::from_data(data, &options).ok()?;
     let size = tree.size();
     let scale = px as f32 / size.width().max(size.height());

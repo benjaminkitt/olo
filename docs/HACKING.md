@@ -3569,8 +3569,13 @@ globs, indexed by suffix (most are `*.ext`), the few other patterns
 made into characters once, so a big folder is a few lookups a file
 (`/usr/bin`, 2,652 names: 1.5 ms); the person's own kinds
 (`mime::own_kinds`, `~/.config/olo/kinds.list`, `name|ext;ext|type`,
-looked at at most once a second) come first. Open and folder panels
-give the list the keyboard.
+looked at at most once a second) come first. A list whose first line
+is `# Olo kinds, format 2` escapes names and extensions with a
+backslash (`\\`, `\|`, `\;`, a leading `\#`, `\n`, `\r`); a list without
+it is read as written. Each kind added has a type of its own
+(`mime::type_for_extensions`), and every list Default Apps saves goes
+through a new file made beside it. Open and folder panels give the
+list the keyboard.
 
 Pictures are read by `olo_images::open(path)` (`crates/images`, which
 app_server uses too): everything the `image` crate reads plus JPEG XL
@@ -17855,7 +17860,8 @@ binaries, no linux-enable-ir-emitter.
   on.
 * **Installing** (Preferences ▸ Security ▸ Sign In ▸ Face Unlock ▸ Install…):
   Preferences looks for `olo-faced` beside itself or in the build
-  directory named by `share/olo/build-dir`. It looks for the module
+  directory named by `share/olo/build-dir`, which must be an absolute
+  path (a blank or relative one names none). It looks for the module
   beside the service or in the package's `lib/olo` alongside `bin`.
   Remove needs only the service.
   Before copying anything, `olo-faced install` finds the directory

@@ -168,7 +168,7 @@ pub struct State {
     tab: usize,
     types: std::rc::Rc<crate::windows::AppList>,
     kinds: ListModel,
-    selected: Option<String>,
+    selected: Option<OwnKind>,
     found: Arc<Mutex<Option<Found>>>,
     tx: mpsc::Sender<Job>,
     name: Child<TextField>,
@@ -257,7 +257,13 @@ impl State {
 /// The kinds the Open With tab offers a choice of: (name, first type).
 fn kinds_offered(own: &[OwnKind]) -> Vec<(SharedString, String)> {
     let builtin = KINDS.iter().flat_map(|(_, kinds)| kinds.iter().map(|k| (SharedString::from(k.name), k.types[0].to_owned())));
-    builtin.chain(own.iter().map(|k| (SharedString::from(k.name.clone()), k.mime.clone()))).collect()
+    builtin.chain(own.iter().map(|k| (SharedString::from(one_line(&k.name)), k.mime.clone()))).collect()
+}
+
+/// A kind's name or extensions as shown, on one line: kinds.list keeps a
+/// line break saved in them, and a list row or menu draws a single line.
+fn one_line(text: &str) -> String {
+    text.replace("\r\n", " ").replace(['\r', '\n'], " ")
 }
 
 /// Everything the panel shows, read now.
@@ -304,7 +310,7 @@ fn run(job: Job) -> std::io::Result<()> {
                 k.extensions.retain(|e| !extensions.contains(e));
             }
             kinds.retain(|k| !k.extensions.is_empty());
-            let mime = mime::type_for_extensions(&extensions);
+            let mime = mime::type_for_extensions(&extensions, &kinds);
             kinds.push(OwnKind { name, extensions, mime: mime.clone() });
             mime::set_own_kinds(&kinds)?;
             if let Some(id) = app {
@@ -316,8 +322,9 @@ fn run(job: Job) -> std::io::Result<()> {
             if let Some(i) = kinds.iter().position(|k| *k == kind) {
                 let gone = kinds.remove(i);
                 mime::set_own_kinds(&kinds)?;
-                // Its choices go too, unless a known type was given an app.
-                if gone.mime.starts_with("application/x-olo-kind-") {
+                // Its choices go too, unless a known type was given an app
+                // or another kind still has its type.
+                if gone.mime.starts_with("application/x-olo-kind-") && !kinds.iter().any(|k| k.mime == gone.mime) {
                     open::set_default(&gone.mime, None)?;
                     open::set_offered(&gone.mime, &[])?;
                 }
@@ -408,10 +415,21 @@ fn defaults(ui: &mut Ui, st: &State, found: &Found) {
 fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
     let divider = LABEL_W.max(crate::form::divider_for(&["Name:", "Extensions:", "Opens in:"]));
     let width = page_width(ui);
-    let cells: Vec<_> = found.own.iter().map(|(kind, _)| (kind.name.clone(), kind.extensions.join(", "))).collect();
-    let ids: Vec<_> = found.own.iter().map(|(kind, _)| kind.mime.clone()).collect();
-    let at = ids.iter().position(|id| Some(id) == st.selected.as_ref()).unwrap_or(0);
-    if !ids.is_empty() && st.kinds.state().single() != Some(at) {
+    let cells: Vec<_> = found.own.iter().map(|(kind, _)| (one_line(&kind.name), one_line(&kind.extensions.join(", ")))).collect();
+    let rows: Vec<OwnKind> = found.own.iter().map(|(kind, _)| kind.clone()).collect();
+    // (The row chosen. If a new kind took some of its extensions, the
+    // first row of its type that has one of them, which is the row itself
+    // when it kept any: new kinds go last. Else a row of its type, since
+    // two kinds may share a known type.)
+    let at = st
+        .selected
+        .as_ref()
+        .and_then(|s| {
+            let kept = |k: &OwnKind| k.mime == s.mime && k.extensions.iter().any(|e| s.extensions.contains(e));
+            rows.iter().position(|k| k == s).or_else(|| rows.iter().position(kept)).or_else(|| rows.iter().position(|k| k.mime == s.mime))
+        })
+        .unwrap_or(0);
+    if !rows.is_empty() && st.kinds.state().single() != Some(at) {
         st.kinds.state_mut().select(at);
     }
     let model = st.kinds.clone();
@@ -422,7 +440,7 @@ fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
     .empty_text("No custom kinds")
     .on_select(ui.on_view(move |v, _: &(), cx| {
         if let Some(st) = state_of(v) {
-            st.selected = model.state().single().and_then(|i| ids.get(i).cloned());
+            st.selected = model.state().single().and_then(|i| rows.get(i).cloned());
         }
         cx.notify();
     }));
@@ -436,7 +454,7 @@ fn own_kinds(ui: &mut Ui, st: &State, found: &Found) {
         })
         .label("Opens in:")
         .divider(divider)
-        .name(format!("{} ({})", kind.name, kind.extensions.join(", ")));
+        .name(one_line(&format!("{} ({})", kind.name, kind.extensions.join(", "))));
         ui.add(div().relative().mb(px(m::SECTION - m::SPACING)).flex().flex_row().gap(px(m::SPACING)).child(crate::security::section_group("Your Kinds")).child(menu).child(
             Button::new("Remove").on_click(move |_, _| {
                 let _ = remove.send(Job::RemoveKind(removing.clone()));
@@ -579,11 +597,71 @@ mod tests {
     use super::*;
     use std::{fs, process::Command};
 
+    /// The Default Apps pane drawn headlessly after `change` has had its
+    /// state and what its worker found, and what it shows then.
+    fn drawn_after(change: impl FnOnce(&mut State, &mut Found) + Send + 'static) -> Vec<olo_kit::commands::UiNode> {
+        let mut lint = olo_kit::lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = crate::panel::Panel::DefaultApps;
+        let (w, h) = panel.design();
+        let options = olo_kit::WindowOptions::new(panel.window_title(), w, h).fits_content();
+        lint.tree_after(
+            &options,
+            move |cx| crate::PanelView::new(panel, olo_protocol::Settings::default(), cx),
+            |v, cx| {
+                let crate::panel::State::DefaultApps(st) = &mut v.state else { panic!("not the Default Apps pane") };
+                let found = st.found.clone();
+                change(st, found.lock().unwrap().as_mut().unwrap());
+                cx.notify();
+            },
+        )
+    }
+
+    /// A kind chosen in Your Own Kinds stays chosen when a new kind takes
+    /// one of its extensions, though another kind shares its type.
     #[test]
-    fn adding_a_kind_preserves_an_oversized_list() {
+    fn a_kind_stays_chosen_when_one_of_its_extensions_goes() {
+        let jpeg = |name: &str, extensions: &[&str]| OwnKind { name: name.into(), extensions: extensions.iter().map(|e| e.to_string()).collect(), mime: "image/jpeg".into() };
+        let nodes = drawn_after(move |st, found| {
+            st.tab = 1;
+            let row = found.own[0].1.clone();
+            // (Photos was chosen when it had jpeg too, and Scans was added
+            // with jpeg.)
+            found.own = vec![(jpeg("Pictures", &["jpg"]), row.clone()), (jpeg("Photos", &["jpe"]), row.clone()), (jpeg("Scans", &["jpeg"]), row)];
+            st.selected = Some(jpeg("Photos", &["jpeg", "jpe"]));
+        });
+        let chosen: Vec<_> = nodes.iter().filter(|n| n.role == "Row" && n.selected == Some(true)).filter_map(|n| n.name.as_deref()).collect();
+        assert!(matches!(chosen[..], [name] if name.starts_with("Photos")), "the rows shown chosen: {chosen:?}");
+    }
+
+    /// A kind's name or extension saved with a line break in it is shown
+    /// on one line, in Your Own Kinds and in Open With.
+    #[test]
+    fn a_kind_saved_with_a_line_break_is_shown_on_one_line() {
+        let kind = OwnKind { name: "Two\r\nlines".into(), extensions: vec!["x\ny".into()], mime: "application/x-olo-kind-x-0ay".into() };
+        for tab in [1, 2] {
+            let kind = kind.clone();
+            let nodes = drawn_after(move |st, found| {
+                st.tab = tab;
+                let row = found.own[0].1.clone();
+                let apps = row.apps.clone();
+                found.own = vec![(kind.clone(), row)];
+                found.offered = kinds_offered(std::slice::from_ref(&kind)).into_iter().map(|(n, t)| (n, t, Offered { set: false, apps: apps.clone() })).collect();
+                st.offer_kind = found.offered.len() - 1;
+                st.selected = Some(kind);
+            });
+            let shown: Vec<_> = nodes.iter().flat_map(|n| [n.name.clone(), n.value.clone()]).flatten().filter(|t| t.contains("Two")).collect();
+            assert!(!shown.is_empty(), "tab {tab}: the kind wasn't drawn");
+            assert!(shown.iter().all(|t| !t.contains(['\r', '\n'])), "tab {tab} showed {shown:?}");
+        }
+    }
+
+    #[test]
+    fn kind_edits_keep_the_list_and_each_kinds_app() {
         const CHILD: &str = "OLO_TEST_OVERSIZED_KINDS_EDIT";
-        if std::env::var_os(CHILD).is_some() {
+        if let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) {
             let path = mime::own_kinds_file();
+            assert!(path.starts_with(&root), "{} is outside the test's own folder", path.display());
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             let mut original = String::from("Existing|kept|application/x-olo-kind-kept\n#");
             original.extend(std::iter::repeat_n('x', 4 * 1024 * 1024));
@@ -615,13 +693,45 @@ mod tests {
             let kinds = mime::own_kinds();
             assert_eq!(kinds.len(), 1);
             assert_eq!(kinds[0].name, "Also here");
+
+            // Each kind added has a type of its own, so removing one leaves
+            // the others' apps.
+            let apps = root.join("home/.local/share/applications");
+            fs::create_dir_all(&apps).unwrap();
+            fs::write(apps.join("olo-test-fixture.desktop"), "[Desktop Entry]\nType=Application\nName=Fixture\nExec=fixture %f\n").unwrap();
+            fs::remove_file(&path).unwrap();
+            let add = |name: &str, extensions: &[&str]| {
+                run(Job::AddKind { name: name.into(), extensions: extensions.iter().map(|e| e.to_string()).collect(), app: Some("olo-test-fixture.desktop".into()) }).unwrap()
+            };
+            let named = |name: &str| mime::own_kinds().iter().find(|k| k.name == name).cloned().unwrap();
+            let mut wrong = Vec::new();
+            add("Dashed", &["zq-7"]);
+            add("Plain", &["zq7"]);
+            run(Job::RemoveKind(named("Dashed"))).unwrap();
+            if !open::is_chosen(&named("Plain").mime) {
+                wrong.push("removing zq-7 cleared zq7's app");
+            }
+            add("First", &["zq8", "foo"]);
+            add("Took", &["zq8"]);
+            run(Job::RemoveKind(named("First"))).unwrap();
+            if !open::is_chosen(&named("Took").mime) {
+                wrong.push("removing a kind cleared the app of the one that took its first extension");
+            }
+            fs::write(&path, "Old one|zq5|application/x-olo-kind-zq5\nOld two|zq-5|application/x-olo-kind-zq5\n").unwrap();
+            open::set_default("application/x-olo-kind-zq5", open::handler_of_id("olo-test-fixture.desktop").as_ref()).unwrap();
+            run(Job::RemoveKind(OwnKind { name: "Old one".into(), extensions: vec!["zq5".into()], mime: "application/x-olo-kind-zq5".into() })).unwrap();
+            if !open::is_chosen("application/x-olo-kind-zq5") {
+                wrong.push("removing one of two kinds of one type cleared the other's app");
+            }
+            assert!(wrong.is_empty(), "{wrong:?}");
             return;
         }
         let dir = tempfile::tempdir().unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
             .env_clear()
-            .env(CHILD, "1")
+            .env(CHILD, dir.path())
+            .current_dir(dir.path())
             .env("HOME", dir.path().join("home"))
             .env("XDG_CONFIG_HOME", dir.path().join("config"))
             .env("XDG_DATA_DIRS", "")
