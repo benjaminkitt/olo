@@ -312,6 +312,65 @@ pub fn clear_expected_size(path: &Path, marked: Marked) {
     }
 }
 
+/// Which file a name holds, as a save checks it: the file itself (its
+/// device and inode), how long it is, and when it was last written. Not
+/// when anything of it last changed: a second name given to the file
+/// moves that time, and so does an attribute written alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Identity {
+    pub dev: u64,
+    pub ino: u64,
+    pub size: u64,
+    /// The time of last writing: seconds and nanoseconds since 1970.
+    pub written: (i64, i64),
+}
+
+impl Identity {
+    pub fn of(meta: &std::fs::Metadata) -> Identity {
+        use std::os::unix::fs::MetadataExt as _;
+        Identity { dev: meta.dev(), ino: meta.ino(), size: meta.size(), written: (meta.mtime(), meta.mtime_nsec()) }
+    }
+
+    /// The plain file at `path` itself (a link there not followed):
+    /// None when nothing is there, or something that isn't a plain file.
+    pub fn at(path: &Path) -> std::io::Result<Option<Identity>> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) => Ok(meta.is_file().then(|| Identity::of(&meta))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Where a name chosen for a save leads: its entry, a name in a real
+/// folder, or a link there to nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// The folder's links followed, and a link at the name too: the
+    /// folder and the name a save checks and writes.
+    At(std::path::PathBuf),
+    /// A link to a file that isn't there.
+    Dangling,
+}
+
+/// `path`'s entry ([`Entry`]): what a save writes is the file a link
+/// leads to, never the link, and the same file reached by two roads
+/// (a linked folder, a link to it) is one entry.
+pub fn entry(path: &Path) -> std::io::Result<Entry> {
+    let Some(name) = path.file_name() else { return Err(std::io::ErrorKind::InvalidInput.into()) };
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => match std::fs::canonicalize(path) {
+            Ok(real) => Ok(Entry::At(real)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Entry::Dangling),
+            Err(e) => Err(e),
+        },
+        Ok(_) | Err(_) => {
+            let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            Ok(Entry::At(std::fs::canonicalize(folder)?.join(name)))
+        }
+    }
+}
+
 /// Both figures in a transfer use the total's unit, even when the
 /// first is too small to reach it on its own.
 pub fn format_progress(done: u64, total: u64) -> String {

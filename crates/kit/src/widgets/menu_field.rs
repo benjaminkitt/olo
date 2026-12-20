@@ -16,6 +16,10 @@
 //! ([`MenuField::mark`]: how many of the choices not shown need the
 //! person), drawn as a tab's count is, with a tip of its own.
 //!
+//! A choice can have a colour ([`MenuField::swatches`]: a project's
+//! accent colour, or a colour to choose): a chip before it in the menu,
+//! as [`Menu::swatch`] draws one, and before it in the closed field.
+//!
 //! Or several choices ([`MenuField::many`]): the field says those chosen
 //! ("Weekly, Weekly Fable"; how many of how many where their names don't
 //! fit), and its menu opens under it with what none chosen means first,
@@ -150,6 +154,11 @@ pub struct MenuField {
     /// Several: what gets the choices that are on, after each change
     /// ([`MenuField::on_chosen`]).
     on_chosen: Option<OnChosen>,
+    /// A colour for each choice that has one, and its name
+    /// ([`MenuField::swatches`]).
+    swatches: Vec<Option<(olo_theme::Rgba, SharedString)>>,
+    /// What agents read as its value ([`MenuField::read_as`]).
+    read_as: Option<SharedString>,
 }
 
 /// What a field of several hands its `on_change` for the item that says
@@ -200,6 +209,8 @@ impl MenuField {
             short: None,
             all: None,
             on_chosen: None,
+            swatches: Vec::new(),
+            read_as: None,
         }
     }
 
@@ -395,7 +406,32 @@ impl MenuField {
         self.mark = Some((figures.into(), fill, tip.into()));
         self
     }
+
+    /// A colour for each choice (in order; none for a choice without
+    /// one), with its name: a chip before the choice in the menu, in the
+    /// icons' column (`Menu::swatch_named`, its name the row's value to
+    /// agents), and before the closed field's choice, which then starts
+    /// a chip's column and a gap later. The chip keeps its colour in a
+    /// dimmed field. A choice with none shows no chip, its words where
+    /// they always start; the field is as wide as the widest choice with
+    /// a chip's room. (One choice at a time: a field of several shows no
+    /// chips.)
+    pub fn swatches(mut self, swatches: Vec<Option<(olo_theme::Rgba, SharedString)>>) -> Self {
+        self.swatches = swatches;
+        self
+    }
+
+    /// What agents read as its value, where that says more than the
+    /// field shows: "Cedar Market on This Computer, Teal" for a field
+    /// that shows the project's chip and "Cedar Market on This Computer".
+    pub fn read_as(mut self, value: impl Into<SharedString>) -> Self {
+        self.read_as = Some(value.into());
+        self
+    }
 }
+
+/// A chip's column and the gap after it, before a choice's words.
+const CHIP_ROOM: f32 = menu::ICON_SIZE + menu::ICON_GAP;
 
 /// How wide a [`MenuField::mark`] saying `figures` is, with its gap from the choice.
 fn mark_width(figures: &str) -> f32 {
@@ -421,7 +457,8 @@ impl MenuField {
             .map(|o| f32::from(style::text_width(o.clone(), style::PLAIN_SIZE, font.clone())))
             .fold(0.0, f32::max);
         let marked = self.mark.as_ref().map_or(0.0, |(figures, _, _)| mark_width(figures));
-        m::TEXT_INSET + widest + marked + 12.0 + 18.0
+        let chips = if self.many.is_none() && self.swatches.iter().any(Option::is_some) { CHIP_ROOM } else { 0.0 };
+        m::TEXT_INSET + chips + widest + marked + 12.0 + 18.0
     }
 
     fn label_width(&self) -> f32 {
@@ -463,13 +500,19 @@ impl IntoElement for MenuField {
         let (below, headings, all, on_chosen) = (self.below, self.headings.clone(), self.all.clone(), self.on_chosen.clone());
         let in_short = counted.clone().or_else(|| self.short.clone().filter(|_| self.said.is_some() && self.options.get(self.selected).is_some()));
         let label = self.label.clone();
-        let name = self.label.clone().map(|l| SharedString::from(l.trim_end_matches(':').to_string())).or_else(|| self.name.clone()).unwrap_or_default();
+        let name = self.label.clone().map(|l| SharedString::from(crate::words::label_name(&l).to_owned())).or_else(|| self.name.clone()).unwrap_or_default();
         let (options, selected, on_change) = (self.options.clone(), self.selected, self.on_change.clone());
         let notify_reselect = self.notify_reselect;
         let id = self.id.clone();
         let shown = current.clone();
         let quiet = self.quiet;
         let mark = self.mark.clone();
+        let swatches = if many.is_some() { Vec::new() } else { self.swatches.clone() };
+        // (The closed field's chip: its choice's colour. A dimmed field is faded whole in a
+        // light look, and its chip is drawn at its full colour through that.)
+        let chip = swatches.get(selected).cloned().flatten();
+        let chip_fade = (!self.enabled && !super::buttons::dims_itself()).then_some(1.0 / olo_interface::DISABLED_OPACITY);
+        let chip_look = chip.clone();
         // (For its opener: where it is, and that this element is the
         // window's.)
         let built = Rc::new(());
@@ -491,7 +534,14 @@ impl IntoElement for MenuField {
             // its device pixel, as a text field's are from its box's: from
             // where the edge would be between pixels, they stood a pixel
             // left of a text field's under them at 1.25× and 1.75×.)
-            let left = style::snap_coord(g, inside.left()) + px(m::TEXT_INSET);
+            let mut left = style::snap_coord(g, inside.left()) + px(m::TEXT_INSET);
+            if let Some((fill, _)) = &chip {
+                // (On its words' capitals' middle, as a menu's chip is on its label's.)
+                let caps = style::baseline_at(g, field.center().y, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.0);
+                let r = style::snap_centred(g, point(left + px(menu::ICON_SIZE / 2.0), caps), menu::ICON_SIZE - 2.0, menu::ICON_SIZE - 2.0);
+                g.with_element_opacity(chip_fade, |g| style::paint_swatch(g, r, style::c(*fill), &p));
+                left += px(CHIP_ROOM);
+            }
             let mut room = inside.right() - left;
             // (Its count, at the right of where the choice goes; the choice
             // cut short before it.)
@@ -525,10 +575,10 @@ impl IntoElement for MenuField {
                 super::buttons::focus_underline(g, named.unwrap_or(value), &p);
             }
         })
-        .look((&self.label, &current, &counted, &self.short, quiet, label_w.to_bits(), unchosen, &self.mark))
+        .look((&self.label, &current, &counted, &self.short, quiet, label_w.to_bits(), unchosen, &self.mark, &chip_look))
         .shrinks()
         .focusable()
-        .agent_value("ComboBox", name, current);
+        .agent_value("ComboBox", name, self.read_as.clone().unwrap_or(current));
         let opener = self.opener.clone();
         // What opens its menu, from where the whole control is: a press
         // on it, and its opener.
@@ -564,6 +614,9 @@ impl IntoElement for MenuField {
                     over = menu.items.len();
                 }
                 menu = menu.item(o.to_string(), i.to_string()).checked(if many.is_some() { on(i) } else { i == selected });
+                if let Some(Some((fill, colour))) = swatches.get(i) {
+                    menu = menu.swatch_named(style::c(*fill), colour.clone());
+                }
                 if let Some(Some(detail)) = details.get(i) {
                     menu = match &detail.status {
                         Some((status, tone)) => menu.detail_status(detail.prefix.clone(), status.clone(), *tone),

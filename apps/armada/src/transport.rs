@@ -1909,6 +1909,8 @@ enum Unverified {
     /// Another key than the one known for the host: its fingerprint, and the line of the
     /// known-hosts file that has the old one.
     Changed(String, usize),
+    /// The fingerprint presented and the line that revokes it or its signer.
+    Revoked(String, usize),
     Unreadable(String),
 }
 
@@ -1951,17 +1953,14 @@ pub struct SshClientHandler {
 impl russh::client::Handler for SshClientHandler {
     type Error = russh::Error;
 
-    async fn check_server_key(&mut self, key: &russh::keys::PublicKeyOrCertificate) -> Result<bool, Self::Error> {
-        let key = match key {
-            russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
-            russh::keys::PublicKeyOrCertificate::Certificate(cert) => russh::keys::PublicKey::from(cert.public_key().clone()),
-        };
+    async fn check_server_key(&mut self, identity: &russh::keys::PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let key = identity.public_key();
         let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
         #[cfg(test)]
         if self.accept_fingerprint.as_deref() == Some(fingerprint.as_str()) {
             return Ok(true);
         }
-        let found = match russh::keys::known_hosts::check_known_hosts_path(&self.host, self.port, &key, known_hosts_file()) {
+        let found = match russh::keys::known_hosts::check_known_hosts_identity_path(&self.host, self.port, identity, known_hosts_file()) {
             Ok(true) => return Ok(true),
             Ok(false) => match pubkey_openssh_line(&key) {
                 Some(openssh) => {
@@ -1970,6 +1969,7 @@ impl russh::client::Handler for SshClientHandler {
                 None => Unverified::Unreadable(olo_kit::en!("its key couldn’t be read").into()),
             },
             Err(russh::keys::Error::KeyChanged { line }) => Unverified::Changed(fingerprint, line),
+            Err(russh::keys::Error::KeyRevoked { line }) => Unverified::Revoked(fingerprint, line),
             Err(e) => Unverified::Unreadable(e.to_string()),
         };
         *self.unverified.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
@@ -2061,6 +2061,13 @@ async fn connect_and_auth_ssh_timed(
                     line,
                     known_hosts_file().display(),
                     if ssh_port == 22 { ssh_host.to_owned() } else { format!("'[{ssh_host}]:{ssh_port}'") }
+                ),
+                Some(Unverified::Revoked(fingerprint, line)) => olo_kit::en!(
+                    "{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.",
+                    ssh_host,
+                    fingerprint,
+                    line,
+                    known_hosts_file().display()
                 ),
                 Some(Unverified::Unreadable(why)) => olo_kit::en!("{}’s identity couldn’t be checked ({}). Nothing was sent to it.", ssh_host, why),
                 None => olo_kit::en!("SSH connect {}:{}: {}", ssh_host, ssh_port, e),
@@ -2772,6 +2779,54 @@ pub fn unanswered(said: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn revoked_or_unreadable_host_keys_need_no_trust_decision() {
+        use russh::keys::{
+            PrivateKey, PublicKeyOrCertificate,
+            ssh_key::{certificate, private::Ed25519Keypair},
+        };
+
+        const CHILD_HOME: &str = "OLO_ARMADA_TEST_KNOWN_HOSTS_HOME";
+        let Some(home) = std::env::var_os(CHILD_HOME).map(PathBuf::from) else {
+            let home = crate::test_dir::TestDir::new("host-policy");
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "transport::tests::revoked_or_unreadable_host_keys_need_no_trust_decision", "--nocapture"])
+                .env(CHILD_HOME, &*home)
+                .env("HOME", &*home)
+                .status()
+                .unwrap();
+            assert!(status.success(), "Armada's isolated known_hosts check failed");
+            return;
+        };
+        let path = known_hosts_file();
+        assert_eq!(path, home.join(".ssh/known_hosts"));
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        let host = "ssh.example";
+        let signer = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let leaf = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        let mut cert = certificate::Builder::new(vec![3; 32], leaf.public_key(), 0, u64::MAX).unwrap();
+        cert.cert_type(certificate::CertType::Host).unwrap();
+        cert.valid_principal(host).unwrap();
+        let cert = PublicKeyOrCertificate::from(cert.sign(&signer).unwrap());
+        let raw = PublicKeyOrCertificate::from(leaf.public_key().clone());
+        let mut handler = SshClientHandler { host: host.into(), port: 22, unverified: Default::default(), round_trip: None, came: (std::time::Instant::now(), 0), accept_fingerprint: None };
+        let leaf = leaf.public_key().to_openssh().unwrap();
+        let signer = signer.public_key().to_openssh().unwrap();
+        for (records, identity, line) in [(format!("@revoked {host} {leaf}\n"), &raw, 1), (format!("{host} {leaf}\n@revoked {host} {signer}\n"), &cert, 2)] {
+            std::fs::write(&path, records).unwrap();
+            assert!(!russh::client::Handler::check_server_key(&mut handler, identity).await.unwrap());
+            let why = handler.unverified.lock().unwrap().take();
+            let fingerprint = identity.public_key().fingerprint(HashAlg::Sha256).to_string();
+            assert!(matches!(why, Some(Unverified::Revoked(ref fp, at)) if *fp == fingerprint && at == line), "{why:?}");
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("known_hosts", &path).unwrap();
+        assert!(!russh::client::Handler::check_server_key(&mut handler, &raw).await.unwrap());
+        let why = handler.unverified.lock().unwrap().take();
+        let error = std::fs::File::open(path).unwrap_err().to_string();
+        assert!(matches!(why, Some(Unverified::Unreadable(ref why)) if *why == error), "{why:?}");
+    }
+
     /// Under test the app takes no road out but to a test's own: a host that names no
     /// socket (the account's own daemon), a socket outside a test's folder, a call on a
     /// connection made to one, an SSH host the test didn't start, the desktop's SSH keys
@@ -3239,6 +3294,48 @@ mod tests {
         assert_eq!(settled(300_000.0, Duration::from_millis(100)), 90_000);
         assert_eq!(settled(10_000_000.0, Duration::from_millis(100)), WINDOW_MOST);
         assert_eq!(settled(20_000.0, Duration::from_millis(600)), 36_000);
+    }
+
+    /// `ssh-keyscan` writes a host's `ssh-mldsa44-ed25519` key beside its others. The host must
+    /// still be recognised by a key we can read, and refused when that key changed. A damaged
+    /// key of a type we read is still an error, whichever field is damaged, and so is a
+    /// damaged key whose line names another type than its bytes do.
+    #[test]
+    fn a_key_type_we_cannot_read_does_not_hide_the_hosts_other_keys() {
+        use russh::keys::{Error, known_hosts::check_known_hosts_path, parse_public_key_base64};
+        const KNOWN: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+        const OTHER: &str = "AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
+        // An ECDSA P-256 key with its curve's name damaged: `nistp257`, `nistp384`, the key's
+        // own type `ecdsa-sha2-nistp256`, and `ssh-mldsa44-ed25519`, the last on a line that
+        // names that type.
+        const CURVE_NAME: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTcAAABBBMZa/NKqmBUWAkaxju2ZOHQ/J1gMSzY0o92l5BAVWK87vP9NY5dwf/ETJskOXYFXySYshQ9OzXpp2t9c/ufzL1c=";
+        const OTHER_CURVE: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAzODQAAABBBMZa/NKqmBUWAkaxju2ZOHQ/J1gMSzY0o92l5BAVWK87vP9NY5dwf/ETJskOXYFXySYshQ9OzXpp2t9c/ufzL1c=";
+        const ITS_TYPE: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAEEExlr80qqYFRYCRrGO7Zk4dD8nWAxLNjSj3aXkEBVYrzu8/01jl3B/8RMmyQ5dgVfJJiyFD07Nemna31z+5/MvVw==";
+        const A_TYPE_WE_CANNOT_READ: &str = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAATc3NoLW1sZHNhNDQtZWQyNTUxOQAAAEEExlr80qqYFRYCRrGO7Zk4dD8nWAxLNjSj3aXkEBVYrzu8/01jl3B/8RMmyQ5dgVfJJiyFD07Nemna31z+5/MvVw==";
+        let dir = crate::test_dir::TestDir::new("known-hosts");
+        let path = dir.join("known_hosts");
+        std::fs::write(
+            &path,
+            format!(
+                "# a comment\n\
+                 example.com ssh-mldsa44-ed25519 AAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAAQAAAAAAAAAAAAAAAAAAAAAA==\n\
+                 example.com ssh-ed25519 {KNOWN}\n\
+                 damaged.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD\n\
+                 curve.example ecdsa-sha2-nistp256 {CURVE_NAME}\n\
+                 other-curve.example ecdsa-sha2-nistp256 {OTHER_CURVE}\n\
+                 repeated.example ecdsa-sha2-nistp256 {ITS_TYPE}\n\
+                 column.example ssh-mldsa44-ed25519 {A_TYPE_WE_CANNOT_READ}\n"
+            ),
+        )
+        .unwrap();
+        let known = parse_public_key_base64(KNOWN).unwrap();
+        let other = parse_public_key_base64(OTHER).unwrap();
+
+        assert!(check_known_hosts_path("example.com", 22, &known, &path).unwrap());
+        assert!(matches!(check_known_hosts_path("example.com", 22, &other, &path), Err(Error::KeyChanged { line: 3 })));
+        for damaged in ["damaged.example", "curve.example", "other-curve.example", "repeated.example", "column.example"] {
+            assert!(check_known_hosts_path(damaged, 22, &known, &path).is_err(), "{damaged}'s damaged key was skipped");
+        }
     }
 }
 

@@ -1748,6 +1748,7 @@ const RELAUNCHES: &[(&str, &str, usize)] = &[
     ("olo-rex", "--focus-host", 1),
     // `--saved ACTION PATH RECEIPT` (Screenshot makes sure of the file).
     ("olo-screenshot", "--saved", 3),
+    ("olo-styled-edit", olo_protocol::notifications::SHOW_SAVED, 0),
 ];
 
 /// Whether `args` are what action `key` (`default`: a click) of a note
@@ -1765,6 +1766,9 @@ pub fn relaunch_for(desktop_entry: Option<&str>, key: &str, args: &[String], fil
     }
     if !relaunch_allowed(desktop_entry, args) {
         return false;
+    }
+    if own_program(desktop_entry) == Some("olo-styled-edit") {
+        return matches!(key, "default" | "show");
     }
     if own_program(desktop_entry) != Some("olo-screenshot") {
         return true;
@@ -1834,7 +1838,15 @@ pub fn screenshot_label(key: &str) -> Option<&'static str> {
 pub fn relaunch_allowed(desktop_entry: Option<&str>, args: &[String]) -> bool {
     let Some(program) = own_program(desktop_entry) else { return false };
     let Some((first, rest)) = args.split_first() else { return false };
-    RELAUNCHES.iter().any(|(app, option, words)| *app == program && first == option && rest.len() == *words) && rest.iter().all(|w| !w.is_empty() && !w.starts_with('-') && !w.contains('\0'))
+    RELAUNCHES.iter().any(|&(app, option, words)| {
+        if app != program || rest.len() != words {
+            return false;
+        }
+        if app == "olo-styled-edit" {
+            return olo_protocol::notifications::styled_edit_receipt(args).is_some();
+        }
+        first == option && rest.iter().all(|w| !w.is_empty() && !w.starts_with('-') && !w.contains('\0'))
+    })
 }
 
 /// Shows what a notification is about (`x-olo-show`): its app's own
@@ -1860,6 +1872,9 @@ pub fn act_what(desktop_entry: Option<&str>, key: &str, args: &[String]) -> bool
     if let Some(path) = reveals(desktop_entry, key, args) {
         reveal(path.to_owned());
         return true;
+    }
+    if own_program(desktop_entry) == Some("olo-styled-edit") && !matches!(key, "default" | "show") {
+        return false;
     }
     if key == "default" { show_what(desktop_entry, args) } else { run_what(desktop_entry, args) }
 }

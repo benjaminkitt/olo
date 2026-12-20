@@ -197,7 +197,7 @@ impl ImageView {
         self.revision += 1;
         self.picture_id += 1;
         self.forget();
-        self.forget_text();
+        self.forget_text(cx);
         cx.invalidate();
     }
 
@@ -207,7 +207,7 @@ impl ImageView {
         self.revision += 1;
         self.picture_id += 1;
         self.forget();
-        self.forget_text();
+        self.forget_text(cx);
         cx.invalidate();
     }
 
@@ -230,9 +230,13 @@ impl ImageView {
         cx.invalidate();
     }
 
-    fn forget_text(&mut self) {
+    fn forget_text(&mut self, cx: &mut Cx<Self>) {
+        let changed = !self.text.is_empty() || self.selected.is_some();
         self.text.clear();
         (self.selected, self.selecting) = (None, false);
+        if changed {
+            self.text_changed(cx);
+        }
     }
 
     /// Called when its text comes, and when some of it becomes selected
@@ -994,6 +998,69 @@ fn the_controls_and_menu_follow_a_pinch_and_the_next_zoom_command() {
     window.update(|w, cx| w.0.update(cx, |v, cx| v.set_scale(MIN_ZOOM, cx)));
     check("5%", false, false, true, false);
     window.close();
+}
+
+#[cfg(all(test, feature = "lint"))]
+#[test]
+fn replacing_or_clearing_a_picture_reports_that_its_text_is_gone() {
+    use crate::lint::{DRAWN_GUARD, Lint, drawn};
+    use std::cell::Cell;
+
+    struct TinyPicture;
+    impl Rgba for TinyPicture {
+        fn size(&self) -> [usize; 2] {
+            [1, 1]
+        }
+        fn rgba(&self) -> &[u8] {
+            &[255; 4]
+        }
+    }
+    struct TestPicture(Child<ImageView>);
+    impl View for TestPicture {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            self.0.element()
+        }
+    }
+
+    let _lint = Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Picture", 320., 240.), |cx| TestPicture(image_view(cx, true)));
+    drawn(&window, |_| ());
+    let (done, read) = std::sync::mpsc::channel();
+    window.update(move |window, cx| {
+        window.0.update(cx, |view, cx| {
+            let changes = Rc::new(Cell::new(0));
+            let counted = changes.clone();
+            view.on_text_change(move |_| counted.set(counted.get() + 1));
+            view.set_picture(Arc::new(TinyPicture), [1., 1.], cx);
+            let empty = changes.get();
+            let text = || vec![TextLine { chars: vec![('A', [0., 0., 1., 1.])] }];
+            view.set_text(text(), [1., 1.], cx);
+            view.select_all_text(cx);
+            let before = changes.get();
+            view.sharpen(Arc::new(TinyPicture), cx);
+            let sharpened = (view.selected_text(), changes.get() - before);
+            view.set_picture(Arc::new(TinyPicture), [2., 1.], cx);
+            let replaced = (view.has_text(), view.has_text_selection(), changes.get() - before);
+            view.clear(cx);
+            let empty_again = changes.get() - before;
+            view.set_picture(Arc::new(TinyPicture), [1., 1.], cx);
+            view.set_text(text(), [1., 1.], cx);
+            view.select_all_text(cx);
+            let before_clear = changes.get();
+            view.clear(cx);
+            let cleared = (view.has_text(), view.has_text_selection(), changes.get() - before_clear);
+            done.send((empty, sharpened, replaced, empty_again, cleared)).unwrap();
+        });
+    });
+    let (empty, sharpened, replaced, empty_again, cleared) = read.recv_timeout(DRAWN_GUARD).unwrap();
+    window.close();
+    assert_eq!(empty, 0);
+    assert_eq!(sharpened, ("A".into(), 0));
+    assert_eq!(replaced, (false, false, 1));
+    assert_eq!(empty_again, 1);
+    assert_eq!(cleared, (false, false, 1));
 }
 
 /// How long each filter takes to resample a screen (`cargo test -p

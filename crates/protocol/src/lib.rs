@@ -8,9 +8,10 @@
 //! unsolicited [`Reply::Event`] lines.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -259,9 +260,10 @@ pub enum Request {
     /// out over five seconds. `clear_on_focus`: it fades once the window
     /// is activated, by itself (an app with one place for what's unread:
     /// Telegram, Phone, Slack); without it the app says when (one with
-    /// tabs: once the tab is looked at). The windows: the one of program
-    /// `pid` whose surface is `surface` (as [`WindowInfo::surface`]),
-    /// else all of `pid`'s, else all of `app_id`'s.
+    /// tabs: once the tab is looked at). Supply the socket peer's `pid`
+    /// to mark all its windows, or add [`WindowInfo::surface`] to mark one.
+    /// Supply `app_id` on its own only from an authorized delegate.
+    /// `olo-doctor` can mark `olo.doctor`, and `olo-chrome` can mark `olo.slack`.
     SetWindowUnread {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pid: Option<u32>,
@@ -1929,6 +1931,13 @@ pub struct WindowInfo {
     /// its surface by another id.)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<u32>,
+    /// Not placed yet: it has not drawn, or drew before the window it
+    /// names as parent was placed. Where it is, `workspace` among it, is
+    /// not where it goes, so its program's own windows
+    /// ([`EventKind::OwnWindows`]) leave it out until it is. (Absent from
+    /// a server before this: every window it tells is placed.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unplaced: bool,
 }
 
 /// A rectangle in global logical pixels.
@@ -2434,6 +2443,10 @@ pub struct Settings {
     /// them when it saves an unrelated setting.
     #[serde(default)]
     pub camera: CameraSettings,
+    /// Each app's desktop entry maps to its chosen save folder. An older
+    /// client omits this field. An empty map clears all choices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_folders: Option<BTreeMap<String, String>>,
     #[serde(default = "RexSettings::deserialized_omitted")]
     pub rex: RexSettings,
     /// Screen recordings (Screenshot ▸ Record).
@@ -4772,6 +4785,7 @@ impl Default for Settings {
             browser: browser::BrowserSettings::default(),
             check_for_system_updates: Some(true),
             camera: CameraSettings::default(),
+            save_folders: None,
             rex: RexSettings::default(),
             screen_recording: ScreenRecordingSettings::default(),
             video: VideoSettings::default(),
@@ -5004,8 +5018,82 @@ pub enum ClientError {
 
 /// A blocking connection to app_server.
 pub struct Client {
-    writer: UnixStream,
-    reader: BufReader<UnixStream>,
+    reader: BufReader<UnixDeadlineStream>,
+}
+
+/// A blocking Unix byte stream with one deadline for connect, reads and writes.
+pub struct UnixDeadlineStream {
+    socket: UnixStream,
+    deadline: Option<Instant>,
+}
+
+fn time_left(deadline: Instant) -> io::Result<Duration> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() { Err(io::ErrorKind::TimedOut.into()) } else { Ok(left) }
+}
+
+fn open_until(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
+    use rustix::{
+        io::Errno,
+        net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
+    };
+
+    let address = SocketAddrUnix::new(path)?;
+    loop {
+        let socket = UnixStream::from(net::socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC, None)?);
+        // On Linux, the send timeout also limits connect's wait for
+        // room in a Unix socket's accept queue.
+        socket.set_write_timeout(Some(time_left(deadline)?))?;
+        match net::connect(&socket, &address) {
+            Ok(()) => {
+                time_left(deadline)?;
+                return Ok(socket);
+            }
+            Err(Errno::INTR) => continue,
+            Err(Errno::AGAIN | Errno::INPROGRESS) => return Err(io::ErrorKind::TimedOut.into()),
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+impl UnixDeadlineStream {
+    pub fn connect_until(path: &Path, deadline: Instant) -> io::Result<Self> {
+        Ok(Self { socket: open_until(path, deadline)?, deadline: Some(deadline) })
+    }
+
+    /// Check the deadline after consuming a reply, including buffered bytes.
+    pub fn check_deadline(&self) -> io::Result<()> {
+        if let Some(deadline) = self.deadline {
+            time_left(deadline)?;
+        }
+        Ok(())
+    }
+
+    fn io_error(&self, error: io::Error) -> io::Error {
+        if self.deadline.is_some() && error.kind() == io::ErrorKind::WouldBlock { io::ErrorKind::TimedOut.into() } else { error }
+    }
+}
+
+impl Read for UnixDeadlineStream {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            self.socket.set_read_timeout(Some(time_left(deadline)?))?;
+        }
+        self.socket.read(bytes).map_err(|error| self.io_error(error))
+    }
+}
+
+impl Write for UnixDeadlineStream {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            self.socket.set_write_timeout(Some(time_left(deadline)?))?;
+        }
+        self.socket.write(bytes).map_err(|error| self.io_error(error))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.socket.flush()
+    }
 }
 
 /// An xdg-activation token from app_server ([`Request::ActivationToken`])
@@ -5041,17 +5129,37 @@ impl Client {
     }
 
     /// Connect to the app_server listening at `path` (another session's).
-    pub fn connect_to(path: &std::path::Path) -> Result<Self, ClientError> {
-        let stream = UnixStream::connect(path)?;
-        Ok(Client { reader: BufReader::new(stream.try_clone()?), writer: stream })
+    pub fn connect_to(path: &Path) -> Result<Self, ClientError> {
+        Ok(Self::from_stream(UnixStream::connect(path)?, None))
     }
 
-    /// Its answers waited for `limit` at most (one app_server asked among
-    /// several, an agent screen's that may be stuck: the asking goes on).
-    pub fn answers_within(self, limit: std::time::Duration) -> Self {
-        let _ = self.writer.set_read_timeout(Some(limit));
-        let _ = self.writer.set_write_timeout(Some(limit));
+    /// Use one deadline for connecting and for all subsequent requests
+    /// until [`Self::clear_deadline`] is called.
+    pub fn connect_until(deadline: Instant) -> Result<Self, ClientError> {
+        let path = socket_path().ok_or(ClientError::NoSocket)?;
+        Ok(Self { reader: BufReader::new(UnixDeadlineStream::connect_until(&path, deadline)?) })
+    }
+
+    fn from_stream(socket: UnixStream, deadline: Option<Instant>) -> Self {
+        Self { reader: BufReader::new(UnixDeadlineStream { socket, deadline }) }
+    }
+
+    /// Limit each socket read and write to `limit`. Use
+    /// [`Self::connect_until`] for a deadline shared by a handshake.
+    pub fn answers_within(self, limit: Duration) -> Self {
+        let socket = &self.reader.get_ref().socket;
+        let _ = socket.set_read_timeout(Some(limit));
+        let _ = socket.set_write_timeout(Some(limit));
         self
+    }
+
+    /// Resume waiting without a timeout, keeping any buffered events.
+    pub fn clear_deadline(&mut self) -> io::Result<()> {
+        let stream = self.reader.get_mut();
+        stream.socket.set_read_timeout(None)?;
+        stream.socket.set_write_timeout(None)?;
+        stream.deadline = None;
+        Ok(())
     }
 
     pub fn request(&mut self, req: &Request) -> Result<Reply, ClientError> {
@@ -5067,26 +5175,31 @@ impl Client {
     }
 
     pub fn send(&mut self, req: &Request) -> Result<(), ClientError> {
+        self.reader.get_ref().check_deadline()?;
         let mut line = serde_json::to_vec(req)?;
         line.push(b'\n');
-        self.writer.write_all(&line)?;
+        self.reader.get_mut().write_all(&line)?;
+        self.reader.get_ref().check_deadline()?;
         Ok(())
     }
 
     /// Read the next line (a reply or, when subscribed, an event).
     pub fn read(&mut self) -> Result<Reply, ClientError> {
+        self.reader.get_ref().check_deadline()?;
         let mut line = String::new();
         if self.reader.read_line(&mut line)? == 0 {
             return Err(ClientError::Closed);
         }
-        Ok(serde_json::from_str(&line)?)
+        let reply = serde_json::from_str(&line)?;
+        self.reader.get_ref().check_deadline()?;
+        Ok(reply)
     }
 
     /// A handle on the connection that can shut it (from another thread,
     /// to end a [`Client::read`] waiting on it, and with it what the
     /// connection holds: grabbed keys, a `KeepAwake`).
     pub fn closer(&self) -> std::io::Result<UnixStream> {
-        self.writer.try_clone()
+        self.reader.get_ref().socket.try_clone()
     }
 
     /// Consume this client as an event stream: every event (after
@@ -5205,6 +5318,21 @@ impl Client {
 #[cfg(test)]
 mod tests {
 
+    #[test]
+    fn a_handshake_write_times_out_if_the_server_stops_reading() {
+        let (ours, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        rustix::net::sockopt::set_socket_send_buffer_size(&ours, 4096).unwrap();
+        let (sent, reply) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let mut client = Client::from_stream(ours, Some(Instant::now() + Duration::from_millis(250)));
+            let _ = sent.send(client.send(&Request::InsertText { text: "x".repeat(128 * 1024) }));
+        });
+        let result = reply.recv_timeout(Duration::from_secs(5));
+        drop(peer);
+        writer.join().unwrap();
+        assert!(matches!(result, Ok(Err(ClientError::Io(e))) if e.kind() == io::ErrorKind::TimedOut), "write did not respect the handshake deadline");
+    }
+
     /// Close All reaches an app_server from before `CloseAll` (an upgrade
     /// that hasn't restarted it yet) as a close for each window, and one
     /// that closed meanwhile doesn't stop the rest; a current app_server
@@ -5237,7 +5365,7 @@ mod tests {
                 }
                 heard
             });
-            let mut client = Client { reader: BufReader::new(ours.try_clone().unwrap()), writer: ours };
+            let mut client = Client::from_stream(ours, None);
             // (Deskbar's lists name each window once; a repeat is still
             // closed once, as the new app_server closes it.)
             client.close_all(&[7, 9, 7, 11]).unwrap();

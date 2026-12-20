@@ -974,6 +974,21 @@ did is not known. Look that a tool's programs are built before it
 starts (`shot-card-check` does), and read a session's log before
 believing a timeout.
 
+### The first Tracker a test desktop starts doesn't end (2026-12-19)
+
+In a test desktop with no Tracker yet, `olo-tracker --reveal FILE`
+becomes the desktop's Tracker and keeps running after it has shown the
+file. A driver that waits for it to exit (`subprocess.run`) hangs until
+its guard ends the test, and the failure reads as a reveal that never
+happened. A second launch passes its request to the running Tracker
+and exits at once (`instance::forward`). `--trash` is different: it
+sends its request itself and exits, so `trash_from_others` could wait
+on its launches. `apps/tracker/tests/reveal_several.py` starts the
+first Tracker with `Popen` and ends it by its own handle. It waits only
+for the later, forwarded launch. Its Rust wrapper guards each line the
+driver prints (75 s) rather than the whole run, so a slow host doesn't
+fail a run that works.
+
 ### A headless app_server that locks starts a real `olo-lock` (2026-12-14)
 
 `lock_screen` starts the lock screen with `spawn_private("olo-lock")`,
@@ -1921,6 +1936,14 @@ given it after (`the_status_line_at`); a connection it never answers on is to
 sockets at `/nonexistent/…`, in six tests and a helper, and two tests' folders of their own;
 two more in Armada's German test went there with them).
 
+A test window's person is zoe on every computer: under `cfg(test)`,
+`LocalUserConfig::default()` names zoe instead of reading `$USER`. It used to
+take the account running the tests. On 2026-12-19 the release dry run in a
+Fedora VM, as the account `sam`, failed: Armada hides the window's own person
+from Who's Here, so it hid the sam a test had put in another project. A
+presence test names its other people anything but zoe, or sets
+`config.user.handle` itself.
+
 In the German Out of Quota fixture at 2×, six new decisions took the Status
 badge from 4 to 10 and added an Activity badge. The 618 × 357-content quarter
 folded its tabs into Bereich while Agent Screens was selected. The old Activity
@@ -2007,6 +2030,18 @@ compositor would: `cx.headless_active(true)` (`WindowCx::headless_active`), whic
 the view's `window_activated` as on a display. A test of what is done in the window in
 front checks it isn't done before that, too.
 
+### A window asked for the size it has stays "resizing" (2026-12-19, project accents)
+
+`cx.resize_window(size)` records the size asked, and only a resize that arrives clears it
+(`crates/interface/src/window.rs`, `resize_window` and the configure that matches it). The
+headless display sends no resize for the size a window already has, so asking for that
+leaves `cx.resize_pending()` true until some other size comes. A test that waits for
+`!resize_pending()` before it reads the window never stops waiting, and a hang guard
+checked only when the resize has come never fires: a Helm test hung for good that way. Ask
+only where the size changes (`projects::test_host::drawn_sized` compares
+`cx.viewport_size()` first), and check a wait's deadline on every pass. An offscreen
+window's drawing waits on the same flag.
+
 ### A menu's Return, pressed in a test inside its window's turn, chooses nothing (2026-12-17, K2)
 
 A test reaches an open kit menu through the window it opened over: `lint::on(&window, |cx|
@@ -2059,6 +2094,103 @@ close doesn't do: after 4 ms of work (`BUSY_FOR`) the looper runs its idle turn 
 and ends with the post unread. In the app, never decide by `is_open()` what a message
 from the window itself can tell you: StyledEdit's document says `Closed` before anything
 else it sends as it goes.
+
+### StyledEdit's Save panel waits for its note, and a command can be refused (2026-12-19, P2)
+
+- The Save panel of a styled document holds its Save while the note says
+  "Checking what each format keeps…". The answer comes from a worker,
+  which looks at the pictures' files. A window test that pauses the
+  document window (`held`) right after it opens the panel must first
+  wait for that answer with `settled(&window, …)`. Otherwise the panel's
+  Save does nothing and the test stops at its hang guard.
+- The panel closes when Save or Replace is accepted. A test that then
+  asks the panel with `panel.update(…)` gets a closed channel
+  (`RecvTimeoutError::Disconnected`): the panel has closed, and nothing
+  hangs.
+- In a test desktop, the menus socket answers `{"invoke":"save"}` with
+  `{"ok":false}` while the command is disabled, for example while the
+  document is still being read. A script sends it again until it gets
+  `ok`, with a hang guard, and doesn't assume the command ran.
+- The Save panel of a new window starts in StyledEdit's folder for new
+  documents (Documents, or the folder chosen in Preferences), as last
+  read; since 2026-12-19 (P6), before that in the home folder. A script
+  that changes the saved file from outside uses the folder the panel
+  saved into.
+- In StyledEdit's own tests the Save panel's check runs on a worker
+  thread. A panel opened again after a refused save waits for its notes,
+  then looks at the name, and shows its question only after that check
+  answers. A test waits for the panel to come to rest before it reads
+  the question (`reopened(&window)` in StyledEdit's tests).
+- In the kit's own tests the panel's check runs at once, inside the
+  message that asked for it (`#[cfg(test)]` in `PanelView::spawn`), so
+  a kit test reads the answer right after it sends Save. StyledEdit's
+  tests build the kit without `cfg(test)` and get the worker.
+- In a test desktop, a script waits for a document's first read (its
+  status line counts its words) before it edits the document. Select
+  All sent during the read selects the empty document, so the Bold sent
+  after it changes nothing, and Save stays disabled.
+- In a test binary the language is English until the first test that
+  makes a `Lint` starts it from `$OLO_LANGUAGE` (`words::start("")`),
+  and the tests run in parallel. A test that opens no window and asks
+  for the same words twice (names it made at its start, then names the
+  code makes as it saves) can get English, then German, in the German
+  run. Such a test makes its words once and passes them on.
+- `Lint::tree_after` closes its window by posting to the window's
+  looper, and a file panel answers Cancelled as its window closes. An
+  answer read after `tree_after` returns is that Cancelled or nothing,
+  by how fast the close ran, so the kit's `driven` leaves Cancelled
+  out. A test that checks a panel gave no answer reads it that way.
+- A lock guard taken in an `if let … && let …` condition lives until the
+  end of the `if` body. A call in that body that locks the same `Mutex`
+  again waits forever: std's `Mutex` can't be locked twice by one
+  thread. StyledEdit's suite once stalled for 20 minutes with no test
+  output this way. Copy the value out with a `let` before the `if`.
+
+### StyledEdit's Save All in tests (2026-12-19, P6)
+
+- Another program's Rich Text file opened through the app comes in as a
+  copy: no path, `copied_from` set. Only a file StyledEdit marked opens
+  as itself. A test finds a copy's window by its order
+  (`opened_rich`), not by its path. A window over a Rich Text file that
+  another program rewrote is made the way a person makes one: save the
+  document as Rich Text first, write the other program's bytes over it,
+  then read it again (`d.load`).
+- The Save All question shows Stop only after `SAVING_SHOWS_AFTER`
+  (400 ms, a timer), and a test is never timed. A test stops a run
+  through the question's close box (`question.with(|cx|
+  cx.request_close())`), which chooses Stop while the question saves.
+- A row's destination (`→ Report 2.rtf`) and its reason are the row's
+  value in the agents' tree, not its name: read both.
+- A test that quits StyledEdit runs in a program of its own
+  (`own_program`) with its own `XDG_STATE_HOME`, where the receipts go,
+  and chooses its own folder for new documents (`ToHub::FolderChosen`).
+  A test build with no folder chosen uses an empty folder of the test
+  process's own, never the account's Documents, so the untitled numbers
+  in any test don't depend on what the account has saved.
+- Quit no longer sends each window `DocMsg::Leave` (the message is
+  gone): a test that closes one window uses the Close command
+  (`d.command("close", cx)`).
+
+Pictures of it in a `tsession --session --shell` desktop:
+
+- The desktop's disk carries this computer's name. Start the session
+  with `OLO_TRACKER_DEMO_VOLUME=Olo` in the environment of `tsession
+  start` (as `tools/dev/readme-shots` does), or a crop of a window near
+  the top right shows the name.
+- Notifications refuses to run in a test desktop ("not in a real Olo
+  session"). Start it with `tsession run NAME olo-notifications --bus
+  ADDRESS`, the session's bus from the desk's `env.json`
+  (`DBUS_SESSION_BUS_ADDRESS`). Without it, the notice after Save All
+  goes nowhere and StyledEdit quits at once.
+- A notice's banner is a layer surface, not a window: `list_windows`
+  leaves it out. Wait for it in Notifications' own tree (`{"tree":
+  true}` on its menus socket) and crop the screen by the tree's size,
+  10 points in from the bottom right. It goes after a few seconds, so
+  set the theme and scale before Save All, one run for each.
+- A window over an older build's state (no `known`: the “can’t tell”
+  sentence) comes from starting StyledEdit with `OLO_RESTORE=FILE`
+  (and `OLO_RESTARTED=1`), FILE a list of window states as
+  `SavedDoc` reads them; StyledEdit reads the file and removes it.
 
 ### A test of a band, a light under the pointer or a colour reads what the window drew (2026-12-17, K3)
 
@@ -9782,3 +9914,109 @@ does in `logged()` (`:5527-5543`), keep two `Dispatch` values alive for
 the test process, call `tracing::callsite::rebuild_interest_cache()`
 once, use `tracing::dispatcher::with_default`, and check that a probe
 line was caught.
+
+## Live tests of what app_server raises and focuses (2026-12-19)
+
+- app_server's focus events come wrapped. `{"type":"subscribe_to",
+  "events":["focus"]}` answers `{"type":"ok"}`, and each event after it
+  is `{"type":"event","event":{"type":"windows_changed","windows":[…]}}`,
+  with the focused window in `windows` (empty when none has the
+  keyboard). A recorder that looks for `windows_changed` at the top
+  level hears nothing, and a check that no window was given the
+  keyboard passes without testing anything. Before you count from a
+  point, wait until the recorder hears the enter you expect
+  (`wait_act` in `apps/tracker/tests/reveal_several.py`).
+- A red-toggle job that edits sources, runs the test and restores the
+  files from copies rebuilds the tree for each toggle. While it runs,
+  don't edit anything it builds: a later toggle compiles your edit and
+  fails for the wrong reason, and the job's restore writes its copies
+  over your edit. Before you count a red, read its log for build
+  errors.
+- `tsession start 1280x800 --scale 2` gives a screen of 640 × 400
+  points, where a Tracker window doesn't fit, and `tsession review`
+  reports its text cut. Take 2× pictures on `2560x1600`, which is the
+  1280 × 800 point screen.
+- A wait for something only an app's own drawing shows (a selection in
+  Tracker's list) can wake on app_server's `painted` events instead of
+  a sleep: subscribe to `["windows", "workspace", "painted"]` on a
+  connection of its own and read again at each event. A tree read
+  draws nothing new, so it doesn't wake the wait again.
+- Tracker's `held-box` answers when the FIFO is opened to write. Open
+  it without `O_NONBLOCK`: the open waits for Tracker's worker to open
+  it to read, and the worker waits for it, so nothing polls for ENXIO.
+  Keep it open until the part on the host has come: a writer opened
+  and closed at once lets only the reads already waiting through, and
+  a second read in the same part waits for another writer.
+- Keep a `tsession` folder's path short. The private desktop's runtime
+  folder holds each kit app's launch socket, and a path past the 107
+  bytes a Unix socket takes fails to bind: the app takes no launches,
+  so a second launch starts a copy of its own rather than forwarding
+  (logged since 2026-12-19: "can't take launches").
+- The rig client in `crates/app_server/src/raise_group_tests.rs` binds
+  `xdg_wm_base` at version 6 and draws nothing while its window is told
+  `suspended`, as Olo's kit doesn't (`can_draw` in
+  `crates/interface/src/platform/linux/wayland/window.rs`). Before it
+  did, a rig test drew a window app_server had put away and suspended
+  before its first frame. The kit never would, so the act waiting for
+  it never came up, and that race reached a live run under load first.
+- `jato diag --no-fallback FILE` exits 2 in this workspace ("Cargo must
+  resolve feature-gated targets"): the check is incomplete. Use `jato
+  check -p PKG` between edits instead.
+- A rig test of a group's fronting wait (`Decoration::fronting`, which
+  runs out at `FRONTING`, 100 ms) sets the time `mark_behind` reads
+  with `crate::shell::groups::hold_time(Some(at))` before each `tick`,
+  and clears it with `hold_time(None)` at the end. The clock never
+  decides a test (`a_tab_come_forward_shows_once_drawn_at_its_groups_size`).
+  A commit "at another size" is a draw at a size of the test's
+  (`Heard::sizes`) other than the group's: an acknowledged configure
+  alone doesn't count as drawn at a size. With `Heard::follow` set, a
+  window draws the size it was last asked, as a real program does.
+  Hold the time a wait is to begin at before the step that begins it,
+  not only before the next `tick`: an act's raise, a first content
+  placed or a request marks the groups inside the program's `sync` or
+  `request_ok`, at whatever time is held then, and a wait begun at the
+  time held a second earlier has ended by the next look. Three new
+  tests failed that way before their time was held first.
+  A window unmapped by a null buffer (`Program::unmap`) loses its app
+  id and its decoration mode with it: Smithay resets the toplevel. In
+  a group of its app it leaves the group at once, so a test of a
+  window unmapped in a group makes the group by hand (`GroupWindow`)
+  with its apps in `ungrouped_apps`. A window mapped again acks a
+  configure with no decoration mode and loses its frame and its group
+  (reported 2026-12-19), so such a test stops before it maps again.
+  A test of a wait's wake holds the time in the past
+  (`hold_time(Some(Instant::now() - …))`), so the wake's timer is due
+  at once, clears `backend_data.woken`, and calls `rig.step()`, which
+  looks without a tick; a wake left from setup is due before then too
+  (`a_wait_begun_by_a_paint_wakes_the_screen_at_its_deadline`).
+- A window that app_server's rig (`raise_group_tests.rs`) holds for its
+  parent must come from one of Olo's own programs: connect the rig's
+  program with `raises` set (`Program::connect(&mut rig, APP, true)`).
+  Any other program's dialog shows at once, so a test of a held window
+  run through it passes without holding anything.
+- A new window joins its app's group of tabs at app_server's next turn
+  of upkeep (`tick`, at most every 8 ms), unless it has an alert or a
+  dialog of its own as it is placed. A listing taken between can find
+  it on a place of its own, out of any group: a live test that records
+  groups waits until the window is in one (`record` in
+  `reveal_several.py` waits on `grouped`).
+- app_server sends its window list at most once a turn of upkeep, with
+  the keyboard where it is then. A keyboard that passes through two
+  windows within a turn shows only where it ended, so the number of
+  focus snapshots in a live run changes with the machine's load. Count
+  keyboard enters in the rig (`Program::entered`), where each
+  `wl_keyboard.enter` is heard. In a live run, start app_server with
+  `RUST_LOG=info,app_server::keyboard=debug`: it logs each window given
+  the keyboard, in order ("the keyboard went to", `keyboard_since` in
+  `reveal_several.py`).
+- app_server keeps each window's place for an app started again
+  (`take_placement`, `restarted`): a folder that was open in a Tracker
+  that ended comes back where it was, tab place too. A cold start in a
+  live test that ended Tracker first must reveal folders never opened
+  in that desktop.
+- A test program that opens two windows with `open_window` gets a
+  looper for each. A window that `WindowCx::open_window_here` opens
+  shares its opener's looper, so a step sent through the opener's
+  looper (`WindowHandle::with`) waits behind anything holding it, and
+  the looper runs on while that window is open after its opener has
+  closed.

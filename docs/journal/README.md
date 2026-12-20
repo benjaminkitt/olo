@@ -4,7 +4,99 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-20
+
+### With the guide off, a drag brings a zoomed window back at its own size
+
+*09:18* — Left, before: with Dragging a Window's guide off, To Do dragged from inside out of a zoom left its size to the app and stayed nearly as large as the display. Right, after: it comes back at its own size, the pointer three quarters down and half across, as with the guide on. 2×, dark.
+
+![With the guide off, a drag brings a zoomed window back at its own size](2026-12-20/091847-with-the-guide-off-a-drag-brings-a-zoomed-window.png)
+
+### Out of a tile, the pointer keeps its place on the window
+
+*08:33* — Left, before: To Do dragged from three quarters down its tile came back at its own size with its tab at the tile's top, leaving the pointer below it. Right, after: it comes back with the pointer three quarters down and half across, where it held the tile. 2×, light.
+
+![Out of a tile, the pointer keeps its place on the window](2026-12-20/083306-out-of-a-tile-the-pointer-keeps-its-place-on-the.png)
+
+### A window dragged from inside stops at the display's top
+
+*08:33* — Left, before: To Do dragged up from inside with the drag key held went above the display, its tab and menu bar out of reach. Right, after: its tab stops at the display's top while the pointer goes on. 2×, dark.
+
+![A window dragged from inside stops at the display's top](2026-12-20/083305-a-window-dragged-from-inside-stops-at-the-displa.png)
+
+### A key-held drag moves a window with its own title bar
+
+*07:36* — With Dragging a Window set to Left Alt or Super, a left drag inside a window that draws its own title bar moves it, and a right drag resizes it, as in a window with an Olo frame. The app gets neither press.
+
+![A key-held drag moves a window with its own title bar](2026-12-20/073650-a-key-held-drag-moves-a-window-with-its-own-titl.png)
+
+### A key-held drag left a window with its own title bar in place
+
+*07:36* — With Dragging a Window set to Super, a drag inside a GTK window with a header bar went to the app as a click, and the window stayed where it was. Only windows with an Olo frame moved.
+
+![A key-held drag left a window with its own title bar in place](2026-12-20/073644-a-key-held-drag-left-a-window-with-its-own-title.png)
+
 ## 2026-12-19
+
+### StyledEdit shows an export in progress
+
+*22:15* — Exporting… appears in the status line until the PDF worker finishes.
+
+![StyledEdit shows an export in progress](2026-12-19/221524-stylededit-shows-an-export-in-progress.png)
+
+### StyledEdit hid an export in progress
+
+*22:15* — While StyledEdit wrote a PDF, the status line showed only the document details.
+
+![StyledEdit hid an export in progress](2026-12-19/221524-stylededit-hid-an-export-in-progress.png)
+
+### A notice names the files Save All made
+
+*17:15* — After Save All makes new files, StyledEdit sends a notice naming them before it quits. Show in Tracker opens each folder with its new files selected.
+
+![A notice names the files Save All made](2026-12-19/171533-a-notice-names-the-files-save-all-made.png)
+
+### StyledEdit asks once about every unsaved document on Quit
+
+*17:15* — Quit and Close All ask one question about all of StyledEdit's unsaved documents. Each row says where its document goes: new documents to Documents under the next free name, and a document its own file can't hold beside the original, which is kept as it was.
+
+![StyledEdit asks once about every unsaved document on Quit](2026-12-19/171532-stylededit-asks-once-about-every-unsaved-documen.png)
+
+### Armada: accent colours on the Helm's tiles
+
+*06:55* — A lead's tile of a coloured project has the colour's strip along its top and the chip before its name. A tile with no colour keeps the chip's room and has plain ground above it.
+
+![Armada: accent colours on the Helm's tiles](2026-12-19/065502-armada-accent-colours-on-the-helm-s-tiles.png)
+
+### Armada: Project ▸ Accent Colour
+
+*06:54* — Teal, Purple, Pink or None, with the present colour checked. On a host that keeps no colours the item is dimmed and says to update the host first.
+
+![Armada: Project ▸ Accent Colour](2026-12-19/065440-armada-project-accent-colour.png)
+
+### Armada: a project's accent colour
+
+*06:54* — A project with a colour has a 4 pt strip of it under the menu bar and a chip before its name in the location field. A project with no colour looks as it did.
+
+![Armada: a project's accent colour](2026-12-19/065440-armada-a-project-s-accent-colour.png)
+
+### Tracker selects every file it is asked to show
+
+*04:21* — Asked to show several files at once, Tracker selects all the files of each folder together, and each folder gets its own window. Before, each file replaced the selection of the one before it, so only the last stayed selected.
+
+![Tracker selects every file it is asked to show](2026-12-19/042104-tracker-selects-every-file-it-is-asked-to-show.png)
+
+### StyledEdit's Saving preferences
+
+*04:21* — StyledEdit's pane in Preferences now opens on Saving, which sets the folder Save All puts new documents in. The Save panel opens there for new documents too. When the chosen folder is missing, a line in red names it and says new documents go to Documents until it is back.
+
+![StyledEdit's Saving preferences](2026-12-19/042103-stylededit-s-saving-preferences.png)
+
+### One question about several unsaved documents
+
+*04:21* — The kit can ask once about all of an app's unsaved documents, a row for each: the folder it is saved in, or the name of the new file. Save All saves them one at a time. After 400 ms it says how far it has got, with Stop. A save that fails gives its reason on its row, and nothing is closed. StyledEdit starts asking it in a later change; these pictures are from the kit's saveall example.
+
+![One question about several unsaved documents](2026-12-19/042102-one-question-about-several-unsaved-documents.png)
 
 ### Quick Look and Viewer: arrows step, page keys scroll
 

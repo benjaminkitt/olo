@@ -58,6 +58,10 @@ pub fn runs_code(path: &Path) -> bool {
 
 /// Downloads ▸ Olo Agent Armada ▸ HOST: where what is saved from a host goes.
 pub fn save_folder(host_label: &str) -> PathBuf {
+    #[cfg(test)]
+    if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
+        crate::picture_window::saved_io_test::reach(&PathBuf::from(config).join("user-dirs.dirs"));
+    }
     let downloads = olo_xdg::user_dir("DOWNLOAD").unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Downloads"));
     crate::config::account_file(downloads.join("Olo Agent Armada").join(f::safe_name(host_label)))
 }
@@ -80,6 +84,8 @@ pub fn receive(item: &Delivery, answer: &FileAnswer, bytes: &mut dyn Read, folde
 /// A picture’s original bytes and an incoming file use the same checks
 /// and the same no-overwrite rename.
 pub(crate) fn write_checked(name: &str, size: u64, sha256: &str, bytes: &mut dyn Read, folder: &Path, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<PathBuf, String> {
+    #[cfg(test)]
+    crate::picture_window::saved_io_test::reach(folder);
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let name = f::safe_name(name);
     let part = folder.join(format!(".{}.olo-part-{}", name.chars().take(40).collect::<String>(), olo_armada_proto::new_id()));
@@ -151,6 +157,9 @@ pub fn save_items(conn: &ArmadaConn, items: &[Delivery], folder: &Path, stop: &A
     let mut told = Instant::now() - Duration::from_secs(1);
     for (index, item) in items.iter().enumerate() {
         let failed = |why: String| Some(olo_kit::tr!("Couldn’t save {}: {}.", item.name, olo_kit_base::words::of_said(why.trim_end_matches('.'))));
+        if stop.load(Ordering::Relaxed) {
+            return None;
+        }
         let stream = match conn.open_files(FileAsk::Get { tree_id: item.tree_id.clone(), item_id: item.item_id.clone() }) {
             Ok(stream) => stream,
             Err(e) => return failed(e),
@@ -190,13 +199,44 @@ pub fn open_saved(path: &Path, name: &str) -> Result<(), String> {
     if runs_code(path) {
         return Err(olo_kit::tr!("{} is a program, and Olo Agent Armada doesn’t open programs: Show in Folder, and open it yourself if you trust it.", name));
     }
+    #[cfg(test)]
+    if test_open::record(path, false) {
+        return Ok(());
+    }
     olo_xdg::open::open(&olo_xdg::open::Target::Path(path.to_owned())).map_err(|e| olo_kit::tr!("Couldn’t open {}: {}.", name, e))
 }
 
 /// `path` shown in its folder: in Tracker, selected, on Olo; its folder opened elsewhere.
 pub fn show_in_folder(path: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    if test_open::record(path, true) {
+        return Ok(());
+    }
     let shown = if olo_kit::theme::is_standalone() { path.parent().map_or(Ok(()), |dir| olo_xdg::open::open(&olo_xdg::open::Target::Path(dir.to_owned()))) } else { olo_kit::tracker::open(path) };
     shown.map_err(|e| olo_kit::tr!("Couldn’t show it: {}.", e))
+}
+
+#[cfg(test)]
+pub(crate) mod test_open {
+    use std::{
+        collections::HashMap,
+        path::{Path, PathBuf},
+        sync::{LazyLock, Mutex, mpsc},
+    };
+
+    static WATCHES: LazyLock<Mutex<HashMap<PathBuf, mpsc::Sender<bool>>>> = LazyLock::new(Mutex::default);
+
+    pub(crate) fn watch(path: PathBuf) -> mpsc::Receiver<bool> {
+        let (sent, received) = mpsc::channel();
+        assert!(WATCHES.lock().unwrap().insert(path, sent).is_none());
+        received
+    }
+
+    pub(super) fn record(path: &Path, reveal: bool) -> bool {
+        let Some(watch) = WATCHES.lock().unwrap().remove(path) else { return false };
+        let _ = watch.send(reveal);
+        true
+    }
 }
 
 #[cfg(test)]

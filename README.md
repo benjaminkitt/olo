@@ -33,6 +33,35 @@ Olo is a Wayland window server and more than two dozen native Rust apps built on
 The last five releases, newest first. See [GitHub Releases](https://github.com/benmyles/olo/releases) for full notes and older builds.
 
 <!-- visual-changelog:start -->
+<!-- release:start {"tag": "v2026.12.20", "date": "2026-12-20", "title": "Armada sidebar, project colours and StyledEdit Save All"} -->
+### `v2026.12.20` (2026-12-20)
+
+In this release, Olo Agent Armada rebuilds its sidebar under a location field with per-project accent colours, faster switching and full keyboard shortcuts, and StyledEdit makes Markdown its default format while keeping styles of any length and asking once about every unsaved document on Quit or Close All. Olo Browser follows dark mode and gives pages more memory to load. Counts, sizes and file kinds now follow your language across Tracker, the file panels and system tools.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.20/a-notice-names-the-files-save-all-made.webp" alt="A notice names the files Save All made"><br>
+<sub><b>A notice names the files Save All made</b>: After Save All makes new files, StyledEdit sends a notice naming them before it quits. Show in Tracker opens each folder with its new files selected.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.20/stylededit-asks-once-about-every-unsaved-documen.webp" alt="StyledEdit asks once about every unsaved document on Quit"><br>
+<sub><b>StyledEdit asks once about every unsaved document on Quit</b>: Quit and Close All ask one question about all of StyledEdit's unsaved documents. Each row says where its document goes: new documents to Documents under the next free name, and a document its own file can't hold beside the original, which is kept as it was.</sub>
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.20/armada-accent-colours-on-the-helm-s-tiles.webp" alt="Armada: accent colours on the Helm&#x27;s tiles"><br>
+<sub><b>Armada: accent colours on the Helm's tiles</b>: A lead's tile of a coloured project has the colour's strip along its top and the chip before its name. A tile with no colour keeps the chip's room and has plain ground above it.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/readme/changelog/v2026.12.20/armada-project-accent-colour.webp" alt="Armada: Project ▸ Accent Colour"><br>
+<sub><b>Armada: Project ▸ Accent Colour</b>: Teal, Purple, Pink or None, with the present colour checked. On a host that keeps no colours the item is dimmed and says to update the host first.</sub>
+</td>
+</tr>
+</table>
+<!-- release:end v2026.12.20 -->
+
 <!-- release:start {"tag": "v2026.12.17", "date": "2026-12-17", "title": "Olo Browser, built on the Ladybird engine"} -->
 ### `v2026.12.17` (2026-12-17)
 
@@ -63,7 +92,10 @@ This release adds Olo Browser, a web browser built on the Ladybird engine that f
 <!-- release:end v2026.12.17 -->
 
 <!-- release:start {"tag": "v2026.12.16.2", "date": "2026-12-16", "title": "Approve Without Asking works again with Put the Desktop First"} -->
-### `v2026.12.16.2` (2026-12-16)
+<details>
+<summary><strong><code>v2026.12.16.2</code></strong> (2026-12-16): Approve Without Asking works again with Put the Desktop First</summary>
+
+<br>
 
 Approve Without Asking works again with Put the Desktop First. You can keep GPU priority on and upgrade without restarting or logging out. This update also brings three screen savers, an optional clock and full terminal previews in Armada.
 
@@ -89,6 +121,8 @@ Approve Without Asking works again with Put the Desktop First. You can keep GPU 
 </td>
 </tr>
 </table>
+
+</details>
 <!-- release:end v2026.12.16.2 -->
 
 <!-- release:start {"tag": "v2026.12.16", "date": "2026-12-16", "title": "Armada’s Helm shows requests and live terminals across all your hosts"} -->
@@ -135,40 +169,6 @@ This release fixes a host daemon bug where a project lead running Antigravity, P
 
 </details>
 <!-- release:end v2026.12.14.2 -->
-
-<!-- release:start {"tag": "v2026.12.14", "date": "2026-12-14", "title": "Window names in the overview, terminal lock beside Actions, and display sensors"} -->
-<details>
-<summary><strong><code>v2026.12.14</code></strong> (2026-12-14): Window names in the overview, terminal lock beside Actions, and display sensors</summary>
-
-<br>
-
-This release adds window names below previews in the overview, puts the terminal lock beside Actions in Olo Agent Armada, keeps Codex messages ordered during startup, submits Agent Pin notes on Enter, and adds automatic screen rotation and brightness.
-
-<table>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.14/window-names-in-the-overview.webp" alt="Window names in the overview"><br>
-<sub><b>Window names in the overview</b>: Press ⌃↑ to see labels under every window preview and drag windows by their name.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.14/enter-sends-pin-notes.webp" alt="Enter sends pin notes"><br>
-<sub><b>Enter sends pin notes</b>: Pressing Enter in a single-line Agent Pins field submits its paired action right away.</sub>
-</td>
-</tr>
-<tr>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.14/automatic-rotation-and-brightness.webp" alt="Automatic rotation and brightness"><br>
-<sub><b>Automatic rotation and brightness</b>: Convertible laptops follow room light and screen tilt in Preferences ▸ Display, pausing when the lid closes.</sub>
-</td>
-<td width="50%" align="center" valign="top">
-<img src="docs/readme/changelog/v2026.12.14/terminal-lock-beside-actions.webp" alt="Terminal lock beside Actions"><br>
-<sub><b>Terminal lock beside Actions</b>: Click the padlock in Olo Agent Armada to unlock or re-lock an agent’s terminal from either header layout.</sub>
-</td>
-</tr>
-</table>
-
-</details>
-<!-- release:end v2026.12.14 -->
 <!-- visual-changelog:end -->
 
 ## Desktop and Windowing
@@ -355,5 +355,7 @@ Build from source on Fedora 44/45 (Workstation or Silverblue), Arch Linux, or Ca
 ```sh
 git clone https://github.com/benmyles/olo && cd olo && tools/setup.sh
 ```
+
+What is known, planned and being worked on is in [GitHub issues](https://github.com/benmyles/olo/issues). Each issue we track carries an `olo:` label that says where it stands, such as `olo: designing`, `olo: in progress` or `olo: released`. What the next release brings is in the open `Next release` [milestone](https://github.com/benmyles/olo/milestones). When a release ships, its `Next release` milestone is renamed to the release's tag and closed. To contribute, work in your own fork and open a pull request against `benmyles/olo`.
 
 Read [docs/HACKING.md](docs/HACKING.md) for layout rules, headless testing (`tools/dev/tsession`), and release publishing, [The Olo Book](docs/OLO-BOOK.md) for the Rust kits, [docs/journal](docs/journal) for visual change history, and [docs/BRAND.md](docs/BRAND.md) for brand assets. Olo is released under the MIT License ([LICENSE](LICENSE)).

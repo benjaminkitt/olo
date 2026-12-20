@@ -14,11 +14,11 @@ use std::time::{Duration, Instant};
 
 use olo_armada_proto::files::{self as f, FileAnswer, FileAsk, PastedFile, size_said};
 use olo_armada_proto::{AgentView, Request, ResponseData};
-use olo_kit::{Cx, Element, IntoElement as _, ParentElement as _, Styled as _, div, px};
-use olo_kit_base::metrics as m;
+use olo_kit::{Cx, Element, IntoElement as _, ParentElement as _, Styled as _, clipboard, div, px};
+use olo_kit_base::{clipboard::FILES, metrics as m};
 
 use crate::transport::ArmadaConn;
-use crate::terminal_view::Ticket;
+use crate::terminal_view::{PASTE_QUEUE_BYTES, Ticket};
 use crate::{ArmadaApp, Msg};
 
 /// What the clipboard holds, as a paste takes it.
@@ -27,6 +27,8 @@ pub enum Clipboard {
     /// Files copied (in Tracker, a file manager): those that are files here.
     Files(Vec<PathBuf>),
     Text(String),
+    /// Terminal text exceeded the clipboard read limit. Drop input queued behind it.
+    TextTooLarge,
     /// A picture, of its own kind.
     Picture { mime: String, bytes: Vec<u8> },
     Nothing,
@@ -34,56 +36,63 @@ pub enum Clipboard {
 
 /// Whether the clipboard offers files or a picture (as last heard: nothing is read).
 pub fn offers_files() -> bool {
-    olo_kit::clipboard::types().iter().any(|t| olo_kit_base::clipboard::FILES.contains(&t.as_str()) || t.starts_with("image/"))
-}
-
-/// What the clipboard holds, handed to `then` when read (on another thread): files copied,
-/// where they are files here (Tracker offers their paths as text too, which typed on the
-/// host would name nothing there); else its text; else a picture (Olo Rex Client's order:
-/// a picture copied in a browser with its address as text pastes the address).
-pub fn read_clipboard(then: impl FnOnce(Clipboard) + Send + 'static) {
-    let text_else_picture = move |then: Then| {
-        olo_kit::clipboard::paste_item(move |item| {
-            if let Some(text) = item.and_then(|i| i.text()).filter(|t| !t.is_empty()) {
-                then(Clipboard::Text(text));
-                return;
-            }
-            picture_else_nothing(then);
-        });
-    };
-    files_else(Box::new(then), text_else_picture);
+    clipboard::types().iter().any(|t| FILES.contains(&t.as_str()) || t.starts_with("image/"))
 }
 
 /// What the clipboard holds as a file to attach (a pin's `attach` block), handed to `then`
 /// when read: files copied, where they are files here; else a picture, though it has its
 /// address as text too; never its words.
 pub fn read_files_or_picture(then: impl FnOnce(Clipboard) + Send + 'static) {
-    files_else(Box::new(then), picture_else_nothing);
+    read_clipboard(|types| wanted(types, false), then, clipboard::paste_bounded_first);
 }
 
-/// What a read of the clipboard is handed to.
-type Then = Box<dyn FnOnce(Clipboard) + Send>;
+type Choose = fn(&[String]) -> Vec<(String, usize)>;
+type Decode = fn(String, clipboard::Transfer) -> Option<Clipboard>;
+type ReadReply = Box<dyn FnOnce(Option<Clipboard>) + Send>;
 
-/// The files the clipboard offers, where they are files here, to `then`; `otherwise` read
-/// where it offers none.
-fn files_else(then: Then, otherwise: impl FnOnce(Then) + Send + 'static) {
-    let types = olo_kit::clipboard::types();
-    if !types.iter().any(|t| olo_kit_base::clipboard::FILES.contains(&t.as_str())) {
-        otherwise(then);
-        return;
+fn read_clipboard(choose: Choose, then: impl FnOnce(Clipboard) + Send + 'static, mut read: impl FnMut(Choose, Decode, ReadReply)) {
+    read(choose, clipboard_value, Box::new(move |got| then(got.unwrap_or(Clipboard::Nothing))));
+}
+
+// The list has room for 100 Linux paths of up to 4 KiB each, even if every byte needs URI escaping.
+const FILE_LIST_MOST: usize = 2 << 20;
+// CRLF takes twice the space of LF in the terminal's queue.
+const TEXT_MOST: usize = 2 * PASTE_QUEUE_BYTES;
+
+/// Local files take precedence, then terminal text, then a picture.
+fn wanted(types: &[String], include_text: bool) -> Vec<(String, usize)> {
+    let offered = |mime: &str| types.iter().find(|t| t.as_str() == mime);
+    let mut wanted = Vec::new();
+    if let Some(mime) = FILES.into_iter().find_map(offered) {
+        wanted.push((mime.clone(), FILE_LIST_MOST));
     }
-    olo_kit::clipboard::paste_as(olo_kit_base::clipboard::FILES.iter().map(|t| (*t).to_owned()).collect(), move |got| {
-        let paths = got.and_then(|(mime, bytes)| olo_kit_base::clipboard::copied_files(&mime, &bytes)).map(|(paths, _)| paths).unwrap_or_default();
-        let here: Vec<PathBuf> = paths.into_iter().filter(|p| std::fs::symlink_metadata(p).is_ok()).collect();
-        if here.is_empty() { otherwise(then) } else { then(Clipboard::Files(here)) }
-    });
+    if include_text && let Some(mime) = clipboard::TEXT_TYPES.into_iter().find_map(offered) {
+        wanted.push((mime.clone(), TEXT_MOST));
+    }
+    if let Some(mime) = offered("image/png").or_else(|| types.iter().find(|t| t.starts_with("image/"))) {
+        wanted.push((mime.clone(), clipboard::OFFERED_MOST));
+    }
+    wanted
 }
 
-/// The clipboard's picture, of its own kind, to `then`; else nothing.
-fn picture_else_nothing(then: Then) {
-    olo_kit::clipboard::paste_as(vec!["image/png".into(), "image/".into()], move |got| {
-        then(got.map_or(Clipboard::Nothing, |(mime, bytes)| Clipboard::Picture { mime, bytes }));
-    });
+fn clipboard_value(mime: String, data: clipboard::Transfer) -> Option<Clipboard> {
+    let is_text = clipboard::TEXT_TYPES.contains(&mime.as_str());
+    let bytes = match data {
+        Ok(bytes) => bytes,
+        Err(clipboard::ReadError::TooLarge) if is_text => return Some(Clipboard::TextTooLarge),
+        Err(clipboard::ReadError::TooLarge) => return Some(Clipboard::Nothing),
+        Err(clipboard::ReadError::Unavailable) => return None,
+    };
+    if FILES.contains(&mime.as_str()) {
+        let (paths, _) = olo_kit_base::clipboard::copied_files(&mime, &bytes)?;
+        let here: Vec<_> = paths.into_iter().filter(|p| std::fs::symlink_metadata(p).is_ok()).collect();
+        (!here.is_empty()).then_some(Clipboard::Files(here))
+    } else if is_text {
+        let text = String::from_utf8(bytes).ok().filter(|t| !t.is_empty())?;
+        Some(Clipboard::Text(text.replace("\r\n", "\n")))
+    } else {
+        Some(Clipboard::Picture { mime, bytes })
+    }
 }
 
 /// Where files pasted or dropped on the terminal go ([`ArmadaApp::terminal_files`]).
@@ -633,7 +642,7 @@ impl ArmadaApp {
                 let Some(reply) = self.file_reply(ticket, cx) else { return };
                 match paths {
                     Some(paths) => reply(Clipboard::Files(paths)),
-                    None => read_clipboard(reply),
+                    None => read_clipboard(|types| wanted(types, true), reply, clipboard::paste_bounded_first),
                 }
             }
             FilesMsg::Pasted(offer, got) => {
@@ -651,6 +660,7 @@ impl ArmadaApp {
                 }
                 let sources = match got {
                     Clipboard::Text(text) => return self.terminal.update(cx, |t, cx| t.paste_answer(ticket, Some(text), cx)),
+                    Clipboard::TextTooLarge => return self.terminal.update(cx, |t, _| t.expire_paste()),
                     Clipboard::Nothing => vec![],
                     Clipboard::Files(paths) => paths.into_iter().map(Source::Path).collect(),
                     Clipboard::Picture { mime, bytes } => vec![Source::Bytes { name: picture_name(&mime), bytes: bytes.into() }],
@@ -906,6 +916,114 @@ impl ArmadaApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
+
+    type ClipboardOffer = Vec<(String, clipboard::Transfer)>;
+
+    struct TestClipboard {
+        offers: VecDeque<ClipboardOffer>,
+        reads: usize,
+    }
+
+    impl TestClipboard {
+        fn new(offers: impl IntoIterator<Item = ClipboardOffer>) -> Self {
+            Self { offers: offers.into_iter().collect(), reads: 0 }
+        }
+
+        fn paste(&mut self, choose: Choose) -> Clipboard {
+            let (reply, pasted) = std::sync::mpsc::channel();
+            read_clipboard(
+                choose,
+                move |item| reply.send(item).unwrap(),
+                |choose, decode, reply| {
+                    self.reads += 1;
+                    let mut offer = self.offers.pop_front().expect("unexpected read of a newer offer");
+                    let types: Vec<_> = offer.iter().map(|(mime, _)| mime.clone()).collect();
+                    reply(choose(&types).into_iter().find_map(|(mime, limit)| {
+                        let n = offer.iter().position(|(offered, _)| offered == &mime).unwrap();
+                        let (_, data) = offer.remove(n);
+                        let data = data.and_then(|bytes| if bytes.len() <= limit { Ok(bytes) } else { Err(clipboard::ReadError::TooLarge) });
+                        decode(mime, data)
+                    }));
+                },
+            );
+            pasted.recv_timeout(Duration::from_secs(5)).expect("the clipboard paste hung")
+        }
+    }
+
+    fn offered(mime: &str, bytes: impl Into<Vec<u8>>) -> (String, clipboard::Transfer) {
+        (mime.to_owned(), Ok(bytes.into()))
+    }
+
+    #[test]
+    fn a_picture_paste_uses_the_original_offer_once() {
+        let original = b"original PNG bytes";
+        let mut clipboard = TestClipboard::new([vec![offered("image/png", original.as_slice())], vec![offered("image/png", b"replacement PNG bytes".as_slice())]]);
+        let item = clipboard.paste(|types| wanted(types, true));
+        let Clipboard::Picture { mime, bytes } = item else { panic!("expected a picture, got {item:?}") };
+        assert_eq!((mime.as_str(), bytes.as_slice(), clipboard.reads), ("image/png", original.as_slice(), 1));
+    }
+
+    #[test]
+    fn an_oversized_text_offer_does_not_upload_its_picture() {
+        let offer = vec![("text/plain".into(), Err(clipboard::ReadError::TooLarge)), offered("image/png", b"PNG bytes".as_slice())];
+        let got = TestClipboard::new([offer]).paste(|types| wanted(types, true));
+        assert!(matches!(got, Clipboard::TextTooLarge), "oversized text was not refused: {got:?}");
+    }
+
+    #[test]
+    fn an_oversized_file_list_does_not_upload_its_picture() {
+        let offer = vec![("text/uri-list".into(), Err(clipboard::ReadError::TooLarge)), offered("image/png", b"PNG bytes".as_slice())];
+        let got = TestClipboard::new([offer]).paste(|types| wanted(types, true));
+        assert!(matches!(got, Clipboard::Nothing), "an oversized file list was not refused: {got:?}");
+    }
+
+    #[test]
+    fn a_terminal_text_offer_allows_crlf_at_the_queue_limit() {
+        let fitting = "\r\n".repeat(64 * 1024).into_bytes();
+        let mut over = fitting.clone();
+        over.push(b'x');
+        let mut clipboard = TestClipboard::new([vec![offered("text/plain", fitting)], vec![offered("text/plain", over)]]);
+        let got = clipboard.paste(|types| wanted(types, true));
+        assert!(matches!(got, Clipboard::Text(text) if text == "\n".repeat(64 * 1024)));
+        let got = clipboard.paste(|types| wanted(types, true));
+        assert!(matches!(got, Clipboard::TextTooLarge), "offered text past the raw ceiling reached the terminal queue");
+    }
+
+    #[test]
+    fn a_mixed_offer_pastes_local_files_then_text_for_the_terminal() {
+        let dir = crate::test_dir::TestDir::new("clipboard-files");
+        let here = dir.join("Notes #1.txt");
+        std::fs::write(&here, b"notes").unwrap();
+        let uri = olo_kit::files::file_uri(&here);
+        let missing = olo_kit::files::file_uri(&dir.join("missing"));
+        let files = format!("copy\n{missing}\n{uri}\n");
+        let mixed = |files| {
+            vec![
+                offered("image/png", b"picture".as_slice()),
+                offered("text/plain", b"lower-priority text".as_slice()),
+                offered("text/plain;charset=utf-8", b"  first\r\nsecond\rthird ".as_slice()),
+                ("x-special/gnome-copied-files".to_owned(), files),
+            ]
+        };
+        let mut clipboard = TestClipboard::new([mixed(Ok(files.into_bytes())), mixed(Err(clipboard::ReadError::Unavailable))]);
+        assert!(matches!(clipboard.paste(|types| wanted(types, true)), Clipboard::Files(paths) if paths == [here]));
+        assert!(matches!(clipboard.paste(|types| wanted(types, true)), Clipboard::Text(text) if text == "  first\nsecond\rthird "));
+    }
+
+    #[test]
+    fn empty_or_invalid_terminal_text_and_pin_text_give_way_to_a_picture() {
+        let dir = crate::test_dir::TestDir::new("clipboard-missing");
+        let missing = olo_kit::files::file_uri(&dir.join("missing"));
+        let offer = |text: &[u8]| vec![offered("text/uri-list", missing.as_bytes()), offered("text/plain", text), offered("image/svg+xml", b"<svg/>".as_slice())];
+        let mut pin = offer(b"image caption");
+        pin.push(offered("image/png", b"PNG bytes".as_slice()));
+        let mut clipboard = TestClipboard::new([offer(b""), offer(b"\xff"), pin]);
+        for _ in 0..2 {
+            assert!(matches!(clipboard.paste(|types| wanted(types, true)), Clipboard::Picture { mime, bytes } if mime == "image/svg+xml" && bytes == b"<svg/>"));
+        }
+        assert!(matches!(clipboard.paste(|types| wanted(types, false)), Clipboard::Picture { mime, bytes } if mime == "image/png" && bytes == b"PNG bytes"));
+    }
 
     /// A host that goes quiet (paused, or its network stalled) after the put's header, after
     /// its yes, or after every byte: Stop still ends the upload within two seconds, said as

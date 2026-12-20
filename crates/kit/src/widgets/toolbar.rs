@@ -132,11 +132,25 @@ impl ToolBar {
     /// shows), after its tools. Only its own commands are kept, with the
     /// keys the menu bar shows (a Font menu has hundreds of items).
     pub fn menus(mut self, menus: &[Menu]) -> Self {
-        fn walk(items: &[MenuItem], wanted: &std::collections::HashSet<&str>, out: &mut Vec<Action>) {
-            for item in items {
+        fn walk(menu: &Menu, parent_enabled: bool, wanted: &std::collections::HashSet<&str>, out: &mut Vec<Action>) {
+            let enabled = parent_enabled && !menu.disabled;
+            for item in &menu.items {
                 match item {
-                    MenuItem::Action(a) if wanted.contains(&a.command.as_str()) && !out.iter().any(|o| o.command == a.command) => out.push(a.clone()),
-                    MenuItem::Submenu(m) => walk(&m.items, wanted, out),
+                    MenuItem::Action(a) if wanted.contains(&a.command.as_str()) => {
+                        let enabled = enabled && a.enabled;
+                        let existing = out.iter_mut().find(|other| other.command == a.command);
+                        if existing.as_ref().is_some_and(|other| other.enabled || !enabled) {
+                            continue;
+                        }
+                        let mut action = a.clone();
+                        action.enabled = enabled;
+                        if let Some(existing) = existing {
+                            *existing = action;
+                        } else {
+                            out.push(action);
+                        }
+                    }
+                    MenuItem::Submenu(m) => walk(m, enabled, wanted, out),
                     _ => {}
                 }
             }
@@ -144,7 +158,7 @@ impl ToolBar {
         let wanted: std::collections::HashSet<&str> = self.tools.iter().filter_map(|t| if let Tool::Command { command, .. } = t { Some(command.as_ref()) } else { None }).collect();
         let mut found = Vec::new();
         for m in menus {
-            walk(&m.items, &wanted, &mut found);
+            walk(m, true, &wanted, &mut found);
         }
         let mut own = [Menu::new(SharedString::default())];
         own[0].items = found.into_iter().map(MenuItem::Action).collect();
@@ -634,5 +648,42 @@ mod tests {
         assert!(bold.keys.is_some(), "its keys, as the menu bar shows them");
         assert!(!b.actions["open"].enabled);
         assert_eq!(b.actions.len(), 2, "its own commands, and only those");
+    }
+
+    #[test]
+    fn tools_and_overflow_respect_disabled_ancestors_and_find_enabled_duplicates() {
+        use crate::{
+            Cx, View, WindowOptions,
+            lint::{Lint, drawn, on},
+        };
+
+        fn toolbar() -> ToolBar {
+            let nested = Menu::new("Nested").item("Hidden Tool", "hidden-tool").item("Hidden Choice", "choice");
+            let menus = [Menu::new("Edit").submenu(Menu::new("Unavailable").submenu(nested)).enabled(false), Menu::new("View").item("Visible Choice", "choice")];
+            ToolBar::new("tools", "Tools", |_, _| {}).command("hidden-tool", "document").command("choice", "document").menus(&menus)
+        }
+
+        struct Tools;
+        impl View for Tools {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                toolbar().length(120.0).into_element()
+            }
+        }
+
+        let _lint = Lint::new();
+        let window = crate::open_window(WindowOptions::new("Tools", 320.0, 180.0), |_| Tools);
+        let buttons = drawn(&window, |cx| {
+            let tree = crate::agent::tree(cx);
+            tree.nodes.into_iter().filter(|n| n.role == "Button").map(|n| (n.name.unwrap_or_default(), n.enabled, n.clickable)).collect::<Vec<_>>()
+        });
+        let overflow = on(&window, |cx| {
+            let more = toolbar().more_menu(&[0, 1])(cx);
+            more.entries("test").entries.into_iter().map(|e| (e.label, e.enabled)).collect::<Vec<_>>()
+        });
+        assert_eq!(buttons, [("Hidden Tool".to_owned(), false, false), ("Visible Choice".to_owned(), true, true)]);
+        assert_eq!(overflow.unwrap(), [("Hidden Tool".to_owned(), false), ("Visible Choice".to_owned(), true)]);
+        window.close();
     }
 }

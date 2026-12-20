@@ -75,9 +75,17 @@ const MOST_FETCHED: u64 = 40 << 20;
 /// Pictures fetched are kept this long after they were last fetched.
 const KEEP_FETCHED: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
 
-/// Where pictures fetched from the web are kept.
-fn fetched_dir() -> PathBuf {
-    olo_xdg::cache_dir().join("styled-edit").join("pictures")
+/// The extensions used for web cache files, including an empty extension
+/// when the URL ends in a dot.
+fn web_extension(ext: &str) -> bool {
+    ext.len() <= 5 && ext.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+/// Web cache files are named by their URL's SHA-256, with an optional extension.
+fn web_cache_name(path: &Path) -> bool {
+    let stem = path.file_stem().and_then(|s| s.to_str());
+    let url_hash = stem.is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+    url_hash && path.extension().is_none_or(|ext| ext.to_str().is_some_and(web_extension))
 }
 
 /// The longest side a picture's texture has.
@@ -96,14 +104,9 @@ impl Pictures {
     pub fn web(&mut self, url: &str) -> PathBuf {
         let name = sha256_hex(url.as_bytes());
         // (Its kind as its address says it, for the decoder.)
-        let ext = url
-            .split(['?', '#'])
-            .next()
-            .and_then(|p| p.rsplit('/').next())
-            .and_then(|f| f.rsplit_once('.'))
-            .map(|(_, e)| e.to_ascii_lowercase())
-            .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()));
-        let path = fetched_dir().join(match ext {
+        let file = url.split(['?', '#']).next().and_then(|p| p.rsplit('/').next());
+        let ext = file.and_then(|f| f.rsplit_once('.')).map(|(_, e)| e.to_ascii_lowercase()).filter(|e| web_extension(e));
+        let path = holding().join(match ext {
             Some(e) => format!("{name}.{e}"),
             None => name,
         });
@@ -180,10 +183,15 @@ fn fetch(url: &str, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let part = to.with_extension("part");
     std::fs::write(&part, &bytes).and_then(|_| std::fs::rename(&part, to)).map_err(|e| e.to_string())?;
-    // (Those not fetched for a month go.)
+    // The directory also holds pictures that open documents need to save.
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > KEEP_FETCHED)) {
-            let _ = std::fs::remove_file(e.path());
+        let path = e.path();
+        if web_cache_name(&path)
+            && let Ok(metadata) = std::fs::symlink_metadata(&path)
+            && metadata.is_file()
+            && metadata.modified().is_ok_and(|t| t.elapsed().is_ok_and(|age| age > KEEP_FETCHED))
+        {
+            let _ = std::fs::remove_file(path);
         }
     }
     Ok(())
@@ -219,9 +227,46 @@ pub fn fit(px: (u32, u32), room: f32, tall: f32) -> (f32, f32) {
 }
 
 /// A picture file's size in pixels (from its header when the image crate
-/// knows the format, else decoded). On a worker.
+/// knows the format, else decoded), when it is a plain file: opened
+/// without waiting, so a pipe or a device put there in a picture's place
+/// holds up no worker (the Save panel's note, a save's, a read's). On a
+/// worker.
 pub fn pixels(path: &Path) -> Option<(u32, u32)> {
-    image::image_dimensions(path).ok().or_else(|| olo_images::open(path).ok().map(|(i, _)| (i.width(), i.height())))
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let header = image::ImageReader::new(std::io::BufReader::new(file)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    header.or_else(|| {
+        let data = plain_bytes(path)?;
+        olo_images::open_bytes(&data, path).ok().map(|(i, _)| (i.width(), i.height()))
+    })
+}
+
+/// The bytes of a picture a Markdown save can put in its folder: a plain
+/// file, whole (a held one still holds the bytes its name says), of a
+/// kind StyledEdit knows by its first bytes. The Save panel's note and
+/// the save itself ask the same. None: it can't be read. On a worker.
+pub fn readable(path: &Path) -> Option<Vec<u8>> {
+    plain_bytes(path).filter(|data| held_whole(path, data) && kind(data).is_some())
+}
+
+/// A picture a Markdown save can put in its folder, with its size in
+/// pixels: its bytes as `readable` gives them, of a size StyledEdit can
+/// read. The Save panel's note and the save ask this one question of
+/// each picture, in the folder or not. On a worker.
+pub fn usable(path: &Path) -> Option<(Vec<u8>, (u32, u32))> {
+    let data = readable(path)?;
+    let px = size_of(&data, path)?;
+    Some((data, px))
+}
+
+/// The size in pixels of the picture `data`, read from `path`: from its
+/// header when the image crate knows the format, else decoded.
+pub fn size_of(data: &[u8], path: &Path) -> Option<(u32, u32)> {
+    let header = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok().and_then(|r| r.into_dimensions().ok());
+    header.or_else(|| olo_images::open_bytes(data, path).ok().map(|(i, _)| (i.width(), i.height())))
 }
 
 /// The bytes `path` goes into a Word, OpenDocument or RTF file or a web
@@ -279,7 +324,7 @@ const HELD: &str = "held-";
 fn held_whole(path: &Path, data: &[u8]) -> bool {
     let named = path.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix(HELD));
     match named {
-        Some(sum) if path.parent() == Some(holding().as_path()) => sum == sha256_hex(data),
+        Some(sum) if path.parent().is_some_and(is_holding_dir) => sum == sha256_hex(data),
         _ => true,
     }
 }
@@ -377,14 +422,32 @@ fn jpeg_ends(data: &[u8]) -> bool {
     }
 }
 
-/// Where pictures with no file of their own wait for their document to
-/// be saved: Olo's cache, by their bytes' hash.
+const CACHE_PICTURES: &str = "styled-edit/pictures";
+
+/// Olo's picture cache. Pictures with no file of their own wait here
+/// for their document to be saved.
 pub fn holding() -> PathBuf {
+    let cache = olo_xdg::cache_dir();
+    if cache.is_absolute() {
+        return cache.join(CACHE_PICTURES);
+    }
+    // A document resolves relative picture paths from its own folder.
+    let temp = std::path::absolute(std::env::temp_dir()).unwrap_or_else(|_| PathBuf::from("/tmp"));
+    temp.join("olo").join(CACHE_PICTURES)
+}
+
+fn is_holding_dir(dir: &Path) -> bool {
+    dir == holding() || dir == legacy_holding()
+}
+
+/// Where older builds held pictures that a restored document can still reference.
+fn legacy_holding() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .unwrap_or_else(std::env::temp_dir)
-        .join("olo/styled-edit/pictures")
+        .join("olo")
+        .join(CACHE_PICTURES)
 }
 
 /// The kind of picture `data` is, as a file's extension, when it's one
@@ -458,10 +521,132 @@ pub fn folder_for(doc: &Path) -> PathBuf {
     doc.with_file_name(format!("{stem} pictures"))
 }
 
-/// `runs` as saved with the document at `doc`: each picture's path from
-/// the document's folder when it's in it (absolute, else); one with no
-/// file of its own (`holding`) copied into the folder beside it
-/// (`folder_for`) first. On a worker.
+/// Whether a picture's file is one StyledEdit holds for a document,
+/// with no file of its own: in `holding`, or named as a held picture is
+/// (`held-` and 64 hex digits, or 16 hex digits as older builds named
+/// them, which a picture folder of theirs may hold).
+pub fn held(path: &Path) -> bool {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    path.starts_with(holding()) || stem.strip_prefix(HELD).is_some_and(|sum| hex(sum, 64)) || hex(stem, 16)
+}
+
+/// The pictures of `runs` whose characters are in `text`.
+fn in_text<'a>(text: &'a str, runs: &'a [crate::doc::Run]) -> impl Iterator<Item = &'a crate::doc::Picture> {
+    let mut at = 0;
+    runs.iter().filter_map(move |r| {
+        let part = text.get(at..(at + r.len).min(text.len())).unwrap_or_default();
+        at += r.len;
+        r.style.picture.as_ref().filter(|_| part.contains(olo_kit::editor::PICTURE))
+    })
+}
+
+/// A Markdown file's pictures, put in the folder beside it (“NAME
+/// pictures”, `folder`) as files a person can see: each picture's link,
+/// by its path in the document, relative to the document's folder, or
+/// None for one whose file can't be read (lost, as the Save panel's note
+/// said). In the order they are in `runs`, the top of the document down:
+///
+/// - One whose file is in the folder already is linked where it is.
+/// - Else the name it wants is its file's, or for one with no file of
+///   its own (`held`) “Picture 1” with its kind's extension. The names
+///   are tried in turn (“beach.jpg”, “beach 2.jpg” and on): the first
+///   that holds these bytes is used, the first that is free is taken.
+/// - A file is only ever added there, by a move that refuses a taken
+///   name: none is removed, renamed or written over, and one added stays
+///   if the save goes no further.
+///
+/// The folder is made when a picture needs it; one that is a link is
+/// followed. On a worker.
+///
+/// Only the pictures whose characters are in `text` go there: a run an
+/// older build left with a picture's style and text alone holds none.
+pub fn into_folder(folder: &Path, text: &str, runs: &[crate::doc::Run]) -> std::io::Result<std::collections::HashMap<String, Option<String>>> {
+    let mut links = std::collections::HashMap::new();
+    let real = std::fs::canonicalize(folder).ok();
+    let shown = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    for pic in in_text(text, runs) {
+        if links.contains_key(&pic.path) {
+            continue;
+        }
+        let path = Path::new(&pic.path);
+        // (Already there: linked where it is, by the name it has there,
+        // a link to it from elsewhere followed. A name that isn't UTF-8
+        // can't be written in the link, so such a picture is copied in
+        // under a name that can.)
+        if let (Some(real), Ok(there)) = (&real, std::fs::canonicalize(path))
+            && there.parent() == Some(real.as_path())
+            && let Some(name) = there.file_name().and_then(|n| n.to_str())
+        {
+            // (The bytes read by its own name: a held picture's are those
+            // its name holds the hash of, not another picture's a link
+            // there leads to.)
+            let link = usable(path).map(|_| format!("{shown}/{name}"));
+            links.insert(pic.path.clone(), link);
+            continue;
+        }
+        let Some((data, _)) = usable(path) else {
+            links.insert(pic.path.clone(), None);
+            continue;
+        };
+        let (stem, ext) = match (held(path), path.file_stem(), path.extension()) {
+            (false, Some(stem), ext) => (stem.to_string_lossy().into_owned(), ext.map(|e| e.to_string_lossy().into_owned())),
+            _ => ("Picture".to_owned(), Some(kind(&data).map_or("png", |k| if k == "jpeg" { "jpg" } else { k }).to_owned())),
+        };
+        let held = held(path);
+        let name = |n: u32| {
+            let stem = if held {
+                format!("{stem} {n}")
+            } else if n == 1 {
+                stem.clone()
+            } else {
+                format!("{stem} {n}")
+            };
+            match &ext {
+                Some(ext) => format!("{stem}.{ext}"),
+                None => stem,
+            }
+        };
+        std::fs::create_dir_all(folder)?;
+        let mut put = None;
+        for n in 1..10_000 {
+            let candidate = folder.join(name(n));
+            // (Another save may add the same bytes there at the same time:
+            // a name taken meanwhile is looked at again.)
+            if holds(&candidate, &data) || add(&candidate, &data)? || holds(&candidate, &data) {
+                put = Some(name(n));
+                break;
+            }
+        }
+        let Some(put) = put else { return Err(std::io::ErrorKind::AlreadyExists.into()) };
+        links.insert(pic.path.clone(), Some(format!("{shown}/{put}")));
+    }
+    Ok(links)
+}
+
+/// `data` added as a new file at `path`, by a move that never replaces:
+/// whether it was (not: the name is taken).
+fn add(path: &Path, data: &[u8]) -> std::io::Result<bool> {
+    let Some(entry) = crate::entry::Entry::open(path)? else { return Ok(false) };
+    if entry.look()? != crate::entry::Held::Nothing {
+        return Ok(false);
+    }
+    let mut draft = entry.draft(0o666)?;
+    draft.write(data)?;
+    draft.seal(None)?;
+    match entry.put_new(draft, &crate::entry::System) {
+        Ok(_) => Ok(true),
+        Err(crate::entry::Refused::Taken) => Ok(false),
+        Err(e) => Err(crate::doc::refused(e)),
+    }
+}
+
+/// `runs` as older builds saved them with the document at `doc`, in its
+/// attributes: each picture's path from the document's folder when it's
+/// in it (absolute, else); one with no file of its own (`holding`) copied
+/// into the folder beside it (`folder_for`) first. For the tests, which
+/// make the files older builds left.
+#[cfg(test)]
 pub fn settle(runs: &[crate::doc::Run], doc: &Path) -> Vec<crate::doc::Run> {
     let dir = doc.parent();
     let held = holding();
@@ -515,6 +700,10 @@ pub(crate) mod tests {
     /// returns the folder once the child has passed, with what the child held still in it.
     /// The folder is removed when it is dropped.
     pub(crate) fn own_cache(test: &str) -> Option<tempfile::TempDir> {
+        own_cache_with(test, |_, _| {})
+    }
+
+    fn own_cache_with(test: &str, configure: impl FnOnce(&mut std::process::Command, &Path)) -> Option<tempfile::TempDir> {
         const CHILD: &str = "OLO_TEST_OWN_CACHE";
         if std::env::var(CHILD).as_deref() == Ok(test) {
             return None;
@@ -529,6 +718,7 @@ pub(crate) mod tests {
             .env("XDG_CACHE_HOME", dir.path().join("cache"))
             .env("TMPDIR", dir.path())
             .env(CHILD, test);
+        configure(&mut command, dir.path());
         let (ran, log, _) = finish_child(command, test);
         assert!(ran.success() && log.contains("1 passed"), "{test} in its own cache: {log}");
         Some(dir)
@@ -581,6 +771,143 @@ pub(crate) mod tests {
             Ok((_, _, Err(e))) => panic!("{test} as a child: its end couldn’t be waited for: {e}"),
             Err(_) => panic!("the hang guard expired: {test} ran past {} s as a child", CHILD_HANG_GUARD.as_secs()),
         }
+    }
+
+    #[test]
+    fn a_web_download_keeps_aged_document_pictures() {
+        use std::{
+            ffi::CString,
+            io::{BufRead as _, Read as _, Write as _},
+            net::{Ipv4Addr, TcpListener},
+            os::unix::ffi::OsStrExt as _,
+            time::{Duration, SystemTime},
+        };
+        if own_cache("pictures::tests::a_web_download_keeps_aged_document_pictures").is_some() {
+            return;
+        }
+        let png = include_bytes!("../../../crates/richtext/testdata/printer.png");
+        let held = hold(png).unwrap();
+        let legacy = holding().join("0123456789abcdef.png");
+        let mut pictures = Pictures::default();
+        let expired = pictures.web("https://example.org/expired.png");
+        let link = pictures.web("https://example.org/link.png");
+        for path in [&legacy, &expired] {
+            std::fs::write(path, png).unwrap();
+        }
+        let old = SystemTime::now() - Duration::from_secs(31 * 24 * 3600);
+        for path in [&held, &legacy, &expired] {
+            std::fs::File::open(path).unwrap().set_modified(old).unwrap();
+        }
+        std::os::unix::fs::symlink(&held, &link).unwrap();
+        let link_name = CString::new(link.as_os_str().as_bytes()).unwrap();
+        let time = libc::timespec { tv_sec: old.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs().try_into().unwrap(), tv_nsec: 0 };
+        // SAFETY: The path is NUL terminated and the two timestamps remain valid for the call.
+        let aged = unsafe { libc::utimensat(libc::AT_FDCWD, link_name.as_ptr(), [time, time].as_ptr(), libc::AT_SYMLINK_NOFOLLOW) };
+        assert_eq!(aged, 0, "could not age the symlink: {}", std::io::Error::last_os_error());
+
+        const LOAD_GUARD: Duration = Duration::from_secs(10);
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let new = pictures.web(&format!("http://{}/new.png", server.local_addr().unwrap()));
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            stream.set_read_timeout(Some(LOAD_GUARD)).unwrap();
+            stream.set_write_timeout(Some(LOAD_GUARD)).unwrap();
+            let mut request = std::io::BufReader::new((&mut stream).take(8192));
+            let mut line = String::new();
+            while line != "\r\n" {
+                line.clear();
+                assert_ne!(request.read_line(&mut line).unwrap(), 0, "incomplete HTTP request");
+            }
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()).unwrap();
+            stream.write_all(png).unwrap();
+        });
+        let (send, loaded) = std::sync::mpsc::channel();
+        pictures.set_sender(move |image| {
+            let _ = send.send(image);
+        });
+        assert!(pictures.image(&new).is_none());
+        let Loaded(path, image) = loaded.recv_timeout(LOAD_GUARD).expect("the new web picture did not load");
+        assert_eq!(path, new);
+        image.expect("the downloaded picture did not decode");
+        served.join().unwrap();
+
+        assert!(!expired.exists(), "an expired web picture survived the sweep");
+        for path in [&held, &legacy] {
+            assert_eq!(export_bytes(path, false).as_deref(), Some(png.as_slice()), "an aged held picture could no longer be exported: {}", path.display());
+        }
+        assert_eq!(std::fs::read_link(link).expect("the sweep removed an aged symlink"), held);
+    }
+
+    #[test]
+    fn a_relative_cache_home_keeps_holding_pictures_in_the_home_cache() {
+        const OLD_CACHE: &str = "relative-cache";
+        if own_cache_with("pictures::tests::a_relative_cache_home_keeps_holding_pictures_in_the_home_cache", |child, dir| {
+            child.current_dir(dir).env("XDG_CACHE_HOME", OLD_CACHE);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let png = include_bytes!("../../../crates/richtext/testdata/printer.png");
+        let held = hold(png).unwrap();
+        let home_cache = PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache/olo/styled-edit/pictures");
+        assert_eq!(held.parent(), Some(home_cache.as_path()), "a new picture was held under relative XDG_CACHE_HOME");
+        assert_eq!(Pictures::default().web("https://example.org/cat.png").parent(), Some(home_cache.as_path()));
+
+        let old_dir = Path::new(OLD_CACHE).join("olo/styled-edit/pictures");
+        std::fs::create_dir_all(&old_dir).unwrap();
+        let old = old_dir.join(held.file_name().unwrap());
+        std::fs::write(&old, png).unwrap();
+        for path in [held, old] {
+            assert_eq!(export_bytes(&path, false).as_deref(), Some(png.as_slice()));
+            std::fs::write(&path, &png[..40]).unwrap();
+            assert!(export_bytes(&path, false).is_none(), "a held picture that was cut short could be exported: {}", path.display());
+        }
+    }
+
+    #[test]
+    fn without_a_home_held_pictures_use_the_temporary_cache() {
+        temporary_cache("pictures::tests::without_a_home_held_pictures_use_the_temporary_cache", None);
+    }
+
+    #[test]
+    fn a_picture_held_with_an_empty_home_is_still_verified() {
+        temporary_cache("pictures::tests::a_picture_held_with_an_empty_home_is_still_verified", Some(""));
+    }
+
+    fn temporary_cache(test: &str, home: Option<&str>) {
+        if own_cache_with(test, |child, dir| {
+            let cwd = dir.join("cwd");
+            let temp = dir.join("temp");
+            std::fs::create_dir(&cwd).unwrap();
+            std::fs::create_dir(&temp).unwrap();
+            child.current_dir(cwd).env_remove("XDG_CACHE_HOME").env("TMPDIR", temp);
+            if let Some(home) = home {
+                child.env("HOME", home);
+            } else {
+                child.env_remove("HOME");
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+        let png = include_bytes!("../../../crates/richtext/testdata/printer.png");
+        let held = hold(png).unwrap();
+        let temp_cache = std::env::temp_dir().join("olo/styled-edit/pictures");
+        let old_cache = home.map(|home| Path::new(home).join(".cache/olo/styled-edit/pictures")).unwrap_or_else(|| temp_cache.clone());
+        std::fs::create_dir_all(&old_cache).unwrap();
+        let old = old_cache.join(held.file_name().unwrap());
+        std::fs::write(&old, png).unwrap();
+        assert_eq!(export_bytes(&old, false).as_deref(), Some(png.as_slice()));
+        let mut other = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(2, 2)).write_to(&mut other, image::ImageFormat::Png).unwrap();
+        std::fs::write(&old, other.into_inner()).unwrap();
+        assert_eq!(
+            (held.parent(), export_bytes(&old, false).is_some()),
+            (Some(temp_cache.as_path()), false),
+            "a new hold must use the temporary cache and export must refuse a substituted picture at the old path"
+        );
     }
 
     /// A document's picture held already, changed in the cache since
@@ -713,7 +1040,7 @@ mod web_tests {
         assert_eq!(a.file_stem().and_then(|s| s.to_str()).map(str::len), Some(64));
         assert_eq!(a, p.web("https://example.org/a/cat.JPG?size=2#top"));
         assert_ne!(a, p.web("https://example.org/a/dog.jpg"));
-        assert!(a.starts_with(fetched_dir()));
+        assert!(a.starts_with(holding()));
         let odd = p.web("https://example.org/picture?id=7");
         assert_eq!(odd.extension(), None);
         assert_eq!(p.web.get(&odd).map(String::as_str), Some("https://example.org/picture?id=7"));

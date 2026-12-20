@@ -21,7 +21,17 @@ pub struct Diff {
 
 /// What changed from `a` to `b`, setting by setting.
 pub fn diff(a: &Settings, b: &Settings) -> Vec<Diff> {
-    let (Ok(va), Ok(vb)) = (serde_json::to_value(a), serde_json::to_value(b)) else { return Vec::new() };
+    let (Ok(mut va), Ok(mut vb)) = (serde_json::to_value(a), serde_json::to_value(b)) else { return Vec::new() };
+    // Each app's save folder is a setting of its own, also where the
+    // settings held no folders before the change. Kept as the whole map,
+    // Undo of the first choice would take the map away, and app_server
+    // keeps the folders it has when a client leaves them out; Redo would
+    // put an old map over another app's later choice.
+    for settings in [&mut va, &mut vb] {
+        if let Value::Object(settings) = settings {
+            settings.entry("save_folders").or_insert_with(|| Value::Object(Default::default()));
+        }
+    }
     let mut out = Vec::new();
     walk(&mut Vec::new(), Some(&va), Some(&vb), &mut out);
     out
@@ -112,6 +122,34 @@ mod tests {
         assert_eq!(undone.workspace_count, a.workspace_count + 2);
         let redone = apply(&undone, &d, true).unwrap();
         assert_eq!(redone.startup_sound, b.startup_sound);
+    }
+
+    /// An app's save folder is undone and redone by itself. Undo of the
+    /// first folder ever chosen sends an empty map, which app_server
+    /// takes as "none chosen" (it keeps what it has when the map is left
+    /// out, so Undo would do nothing). Redo puts this app's folder back
+    /// beside one chosen for another app meanwhile.
+    #[test]
+    fn a_save_folder_is_undone_and_redone_by_its_own_entry() {
+        use std::path::Path;
+
+        use olo_kit::save_folder::{choose, chosen};
+        let none = Settings::default();
+        assert_eq!(none.save_folders, None);
+        let mut first = none.clone();
+        choose(&mut first, "olo-styled-edit", Some(Path::new("/home/ada/Scratch")));
+        let step = diff(&none, &first);
+        assert_eq!(step.len(), 1, "{step:?}");
+        assert_eq!(step[0].path, ["save_folders", "olo-styled-edit"]);
+
+        let undone = apply(&first, &step, false).unwrap();
+        assert_eq!(undone.save_folders, Some(Default::default()), "sent as an empty map, never left out");
+
+        let mut later = undone.clone();
+        choose(&mut later, "olo-viewer", Some(Path::new("/home/ada/Pictures")));
+        let redone = apply(&later, &step, true).unwrap();
+        assert_eq!(chosen(&redone, "olo-styled-edit").as_deref(), Some(Path::new("/home/ada/Scratch")));
+        assert_eq!(chosen(&redone, "olo-viewer").as_deref(), Some(Path::new("/home/ada/Pictures")));
     }
 
     /// A run (a slider dragged) is one step: from where it started to where

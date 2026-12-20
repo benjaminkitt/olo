@@ -15,6 +15,7 @@ mod clock_tests;
 mod color;
 mod dispatch;
 mod display;
+pub use display::refuse_headless_window;
 pub mod dropped;
 mod elastic;
 mod element;
@@ -32,6 +33,8 @@ mod outline;
 mod painter;
 mod path_builder;
 mod platform;
+mod raise;
+pub use raise::{RaiseGroup, RaisePlace};
 mod scene;
 #[cfg(test)]
 mod scene_bench;

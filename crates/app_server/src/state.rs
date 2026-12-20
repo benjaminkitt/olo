@@ -110,6 +110,29 @@ pub struct ClientState {
     pub proxied: bool,
     pub(crate) connected: Connected,
     pub(crate) launched: OnceLock<DesktopChild>,
+    /// One of Olo's own programs (`is_olo_program`) connected straight to
+    /// app_server, as found when it connected: offered
+    /// olo_raise_group_v1 (raise_group.rs).
+    pub(crate) ours: std::sync::atomic::AtomicBool,
+    /// The order of the client's last raise group raised: one of an
+    /// order no higher is superseded (raise_group.rs).
+    pub(crate) raised: std::sync::Mutex<Option<u32>>,
+}
+
+/// Whether process `pid` is one of Olo's own programs: its executable
+/// named olo-… or tabula-….
+pub(crate) fn is_olo_program(pid: i32) -> bool {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|p| p.file_name()?.to_str().map(|n| n.starts_with("olo-") || n.starts_with("tabula-"))).unwrap_or(false)
+}
+
+/// A client accepted on app_server's direct socket: whether it is one of
+/// Olo's own programs is worked out now, once.
+fn accept_direct(dh: &mut DisplayHandle, stream: std::os::unix::net::UnixStream) -> std::io::Result<()> {
+    let state = Arc::new(ClientState::default());
+    let client = dh.insert_client(stream, state.clone())?;
+    let ours = client.get_credentials(dh).is_ok_and(|c| is_olo_program(c.pid));
+    state.ours.store(ours, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
 }
 
 /// The process behind a client: the program itself, also when it comes
@@ -395,6 +418,10 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// the overview opened, changed or closed: the next `tick` tells each
     /// window whether it is out of sight (`tell_sight`).
     pub sight_changed: bool,
+    /// How many times the keyboard has gone to another window
+    /// (`focus_changed`): a window held for its parent notes it
+    /// (`WindowMeta::held_at`).
+    pub keyboard_moves: u64,
     /// Programs' watches of whether a person sees their windows
     /// (`olo_surface_sight_v1`, surface_sight.rs).
     pub sight_watches: crate::surface_sight::Watches,
@@ -402,6 +429,9 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// several of their windows as one request (`olo_close_group_v1`,
     /// close_group.rs).
     pub close_groups: crate::close_group::CloseGroups,
+    /// The groups of windows Olo's own programs have waiting to be raised
+    /// as one act (`olo_raise_group_v1`, raise_group.rs).
+    pub raise_groups: crate::raise_group::RaiseGroups,
     /// The workspace each display shows, by its `display_key` (so a
     /// display unplugged and back shows the one it did): every display
     /// has workspaces of its own. One not here shows its first.
@@ -478,6 +508,11 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// reconnect): out of sight, their places kept, until it is or the
     /// wait ends (`layout::displays_changed`).
     pub waiting_for_display: Vec<crate::shell::WindowElement>,
+    /// Windows that drew before the window they name as parent was
+    /// placed: out of sight and not placed, so no frame shows them
+    /// anywhere but over it, until it is placed or goes
+    /// (`layout::hold_for_parent`).
+    pub waiting_for_parent: Vec<crate::shell::WindowElement>,
     /// Until when windows coming back wait for their displays.
     pub display_wait_until: Option<std::time::Instant>,
     /// Where each window coming back was put, to check once they're all
@@ -641,6 +676,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, target: Option<&KeyboardFocusTarget>) {
+        self.keyboard_moves += 1;
         self.keymap.cancel_forwarded();
         // A tab's tip goes when something else comes forward (`tabtip`).
         self.tab_tip_hide();
@@ -655,6 +691,13 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
             self.chord_let_go();
         }
         let wl_surface = target.and_then(WaylandFocus::wl_surface);
+        // Each window given the keyboard, in order, for a live test to
+        // follow (`RUST_LOG=app_server::keyboard=debug`): the window list
+        // tells where it is once a turn, not each window it went through.
+        if tracing::enabled!(target: "app_server::keyboard", tracing::Level::DEBUG) {
+            let window = wl_surface.as_deref().and_then(|s| self.all_windows().into_iter().find(|w| w.wl_surface().as_deref() == Some(s)));
+            tracing::debug!(target: "app_server::keyboard", window = ?window.map(|w| w.id()), "the keyboard went to");
+        }
         // A letter's accents are its field's alone (`accents`).
         self.accents_focus(wl_surface.as_deref());
         let dh = &self.display_handle;
@@ -863,10 +906,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// Whether `surface` belongs to one of Olo's own programs.
     fn is_our_program(&self, surface: &WlSurface) -> bool {
-        let Some(pid) = surface.client().and_then(|c| client_pid(&c, &self.display_handle)) else {
-            return false;
-        };
-        std::fs::read_link(format!("/proc/{pid}/exe")).ok().and_then(|p| p.file_name()?.to_str().map(|n| n.starts_with("olo-") || n.starts_with("tabula-"))).unwrap_or(false)
+        surface.client().and_then(|c| client_pid(&c, &self.display_handle)).is_some_and(is_olo_program)
     }
 }
 
@@ -1664,7 +1704,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     loop {
                         match listener.accept() {
                             Ok((stream, _)) => {
-                                if let Err(err) = data.display_handle.insert_client(stream, Arc::new(ClientState::default())) {
+                                if let Err(err) = accept_direct(&mut data.display_handle, stream) {
                                     warn!("Error adding wayland client: {}", err);
                                 }
                             }
@@ -1698,7 +1738,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     loop {
                         match listener.accept() {
                             Ok((stream, _)) => {
-                                if let Err(err) = data.display_handle.insert_client(stream, Arc::new(ClientState::default())) {
+                                if let Err(err) = accept_direct(&mut data.display_handle, stream) {
                                     warn!("Error adding wayland client: {}", err);
                                 }
                             }
@@ -1787,6 +1827,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         crate::surface_sight::init::<BackendData>(&dh);
         // Deskbar's Close All passed to Olo's own programs as one act.
         crate::close_group::init::<BackendData>(&dh);
+        // Several windows of one of Olo's own programs raised as one act
+        // (Tracker's reveal of files in several folders).
+        crate::raise_group::init::<BackendData>(&dh);
         let foreign_toplevel_list_state = ForeignToplevelListState::new::<Self>(&dh);
 
         // init input
@@ -1939,8 +1982,10 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             overview: None,
             parked: Default::default(),
             sight_changed: false,
+            keyboard_moves: 0,
             sight_watches: Default::default(),
             close_groups: Default::default(),
+            raise_groups: Default::default(),
             showing: HashMap::new(),
             zoom_timer: false,
             power_held: Default::default(),
@@ -1984,6 +2029,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             closing_stack: None,
             launches: Launches::default(),
             waiting_for_display: Vec::new(),
+            waiting_for_parent: Vec::new(),
             display_wait_until: None,
             restored: Vec::new(),
             night_light: None,
@@ -2562,6 +2608,14 @@ pub trait Backend {
     }
     fn set_mode(&mut self, _output: &Output, _mode: smithay::output::Mode) -> Result<(), String> {
         Err("This display's resolution can't be changed.".into())
+    }
+    /// Reconcile outputs affected by a committed mode or power change. Returns
+    /// whether the display layout needs to settle again.
+    fn output_configuration_committed(_state: &mut AnvilState<Self>, _output: &Output, _previous: smithay::output::Mode, _was_on: bool) -> bool
+    where
+        Self: Sized + 'static,
+    {
+        false
     }
     /// `output`'s colours changed (`color::apply`): its HDR signal set
     /// or cleared, and every pixel drawn again.

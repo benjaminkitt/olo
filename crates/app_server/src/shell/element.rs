@@ -43,11 +43,14 @@ pub struct WindowElement(pub Window);
 impl WindowElement {
     /// Server-side decorated right now (negotiated, and not fullscreen).
     pub fn decorated(&self) -> bool {
-        if !self.decoration().enabled {
-            return false;
-        }
+        self.decoration().enabled && !self.drawn_fullscreen()
+    }
+
+    /// The buffer on screen was drawn for full screen. The state being
+    /// sent to the app can already say otherwise (`autotile::fullscreen`).
+    pub fn drawn_fullscreen(&self) -> bool {
         match self.0.underlying_surface() {
-            WindowSurface::Wayland(t) => !t.with_committed_state(|s| s.is_some_and(|s| s.states.contains(xdg_toplevel::State::Fullscreen))),
+            WindowSurface::Wayland(t) => t.with_committed_state(|s| s.is_some_and(|s| s.states.contains(xdg_toplevel::State::Fullscreen))),
         }
     }
 

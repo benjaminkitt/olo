@@ -799,7 +799,11 @@ desktop, notifications), `.no_panel()`.
   laid out again (side by side, tabs), not scrolled. (HACKING,
   "Windows fit what they show".)
 - Menus over a window: `menu::context_menu(cx, menu, at, on_choose)`,
-  `menu::popup(cx, menu, anchor, corner, on_choose)`. Alerts:
+  `menu::popup(cx, menu, anchor, corner, on_choose)`. When what the
+  window shows changes under its menus (another document, another
+  project), `menu::put_away(cx)` puts away every menu open over it, the
+  menu bar's too, as Escape does: one left open speaks of what was
+  there, and its commands act on what came after. Alerts:
   `widgets::open_alert(cx, title, icon, message, buttons, on_choose)`.
   Files: `file_panel::show(title, FilePanel::open(dir).types(..),
   |answer| ..)`. All come back as a call to your handler (make it
@@ -904,7 +908,7 @@ lets the user accept the checked substitute.
 | `BCheckBox`, `BRadioButton` | `CheckBox::new(label, on).on_toggle(..)`, `RadioButton::new(label, on).on_select(..)` | `.mixed(true)` |
 | `BTextControl` | `TextControl::new(cx, &field).label("Name:")` | the field is a `Child<TextField>` from `text_field(cx, ..)` |
 | `BTextView` | `text_view`, `olo_kit::editor` | the editor: documents, undo, find, spelling, source code |
-| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it; `.opener(&opener)` for a command that opens the field's menu where a press does; `.said_short(..)` for what a narrow field says whole |
+| `BMenuField` | `MenuField::new(id, items, chosen).label(..).on_change(..)` | `MenuField::many(id, items, chosen, none)` for several choices, not a row of check boxes; `.opens_below()` in a head row or a tool bar, where a menu laid over the field would cover what is above it; `.opener(&opener)` for a command that opens the field's menu where a press does; `.said_short(..)` for what a narrow field says whole; `.swatches(..)` for choices that have a colour, a chip before each in the menu and before the closed field's choice, with `.read_as(..)` where agents should read more than the field shows |
 | the Installer's "More Options" latch | `PaneSwitch::new("More Options", open).id("more").on_toggle(..)` | you keep `open` and put the pane under it; the window follows its content |
 | `BSlider` | `Slider::new(id, value, range).on_change(..)` | `.step`, `.limits`, `.value_text` |
 | `BStatusBar` | `StatusBar::new(fraction).label(..).trailing(..)` | |
@@ -916,6 +920,7 @@ lets the user accept the checked substitute.
 | `BTabView` | `TabView::new(id, tabs, chosen).on_select(..).child(..)` | Use `.whole_width()` to make room for the names. Where that cannot fit, `.fit_names()` allows an ellipsis and keeps the full name in the tip and agent tree. For document tabs, see Terminal's `TabStrip`, with groups marked in the look's `Palette::group_colors`. |
 | `BMenuBar`, `BMenu`, `BPopUpMenu` | `MenuBar::of(self, cx, \|v, cx\| v.menus(cx))`, `Menu::new("File").item(label, command).key("s")`, `menu::context_menu` | commands arrive in `View::command`; titles that don't fit a narrow window go under a » at the bar's end |
 | `BAlert` | `open_alert(cx, title, icon, message, buttons, on_choose)` | the last button is Return's, the first Escape's |
+| `BAlert`, asking to save | `ask_to_save(cx, app, name, Leaving::Closing, then)`; `ask_to_save_all(SaveAll { .. }, app)` from a worker when one act leaves two or more | Save All lists every document beside where it goes, then shows a slow run with Stop and keeps a report of what failed; its messenger brings each save to the app's looper, and the app saves it on a worker and answers through its `Report`, worded on the worker (`Report::reason`) and ended once the document's window has taken the outcome where it must, and `SaveAllEvent::Closed` once the question's window has gone, after its report is read (StyledEdit: HACKING.md, "Quit and Close All are one act each"; the kit: "One act that leaves two or more unsaved documents") |
 | `BAlert`, set into a view | `alert_card(tone, title, detail, actions)`; `alert_card_plain(tone, title, detail)` with nothing to press | a question or an outcome beside what it's about: the tone's 32-point mark (a failure's is the alerts' stop icon), an empty line in `detail` between paragraphs; agents read an Alert named by the title, with `detail` as its value |
 | `BFilePanel` | `file_panel::show(..)` | open, save, a folder |
 | Haiku's `BToolTip` | `tip::on(element, key, text)`, `tip::hover_card(cx, key, Rc<Card>, anchor, hovered)` | a popup of its own; a `card::Card` for more than a sentence (Deskbar's widgets): drawings, rows with bars, notes |

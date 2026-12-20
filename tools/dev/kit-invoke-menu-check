@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Exercise kit invocation over the commands socket in a private Wayland session.
+
+Build the fixture with jato test -p olo-kit --test invoke_menu --no-run.
+Pass the fixture executable printed by that command to this check.
+"""
+
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DISABLED = {"ok": False, "error": "menu item is disabled"}
+BUSY = {"ok": False, "error": "menu is temporarily unavailable"}
+
+
+def until(read):
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        result = read()
+        if result:
+            return result
+        time.sleep(0.02)
+    raise AssertionError("the fixture did not become ready")
+
+
+def ask(path, question):
+    with socket.socket(socket.AF_UNIX) as stream:
+        stream.settimeout(4)
+        stream.connect(str(path))
+        stream.sendall((json.dumps(question) + "\n").encode())
+        return json.loads(stream.makefile().readline())
+
+
+def run(fixture, scratch):
+    root = Path(scratch)
+    os.environ["TSESSION_DIR"] = scratch
+    name = "invoke"
+
+    def ts(command, *args):
+        return subprocess.check_output([sys.executable, str(ROOT / "tools/dev/tsession"), command, name, *map(str, args)], text=True, timeout=15)
+
+    ts("start", "1280x800", "--owner", os.getpid())
+    try:
+        events = root / "events"
+        events.touch()
+        env = json.loads((root / "desks" / name / "env.json").read_text())
+        app_server = env["OLO_SOCKET"]
+        ts("run", f"OLO_INVOKE_FIXTURE_LOG={events}", fixture, "--ignored", "--exact", "menu_windows", "--nocapture")
+
+        def windows():
+            return {w["title"][-1]: w for w in ask(app_server, {"type": "list_windows"})["windows"] if w["title"].startswith("Invoke menu ") and w.get("surface")}
+
+        fixture_windows = until(lambda: result if len(result := windows()) == 2 else None)
+        a, b = fixture_windows["A"], fixture_windows["B"]
+        channel = Path(env["XDG_RUNTIME_DIR"]) / f"olo-menus-{a['pid']}.sock"
+        until(channel.exists)
+
+        def activate(window):
+            assert ask(app_server, {"type": "activate", "id": window["id"]})["type"] == "ok"
+            until(lambda: any(w["id"] == window["id"] and w["focused"] for w in windows().values()))
+            until(lambda: [e["enabled"] for e in ask(channel, {"menus": True})["entries"] if e["command"] == "save"] == [window["id"] == b["id"]])
+
+        def scoped(window, command, key="invoke_in"):
+            return {key: {"surface": window["surface"], "command": command}}
+
+        failures = []
+
+        def expect(label, actual, expected):
+            if actual != expected:
+                failures.append(f"{label}: got {actual!r}, expected {expected!r}")
+
+        def invoke(label, question, response, action=None, no_refresh=False):
+            before = events.read_text().splitlines()
+            expect(label, ask(channel, question), response)
+            added = events.read_text().splitlines()[len(before):]
+            actual = added if no_refresh else [line for line in added if not line.endswith(" refresh")]
+            expect(f"{label} handler effects", actual, [action] if action else [])
+
+        activate(a)
+        invoke("active window has Save disabled", {"invoke": "save"}, DISABLED)
+        activate(b)
+        invoke("active window offers Save", {"invoke": "save"}, {"ok": True}, "B save")
+        invoke("InvokeIn keeps the named window", scoped(a, "save"), DISABLED)
+        invoke("the window-only alias keeps the named window", scoped(a, "save", "invoke_window"), DISABLED)
+        invoke("unlisted command toggles the model", scoped(a, "toggle-save"), {"ok": True})
+        invoke("Save uses newly enabled state", scoped(a, "save"), {"ok": True}, "A save")
+        invoke("unlisted command toggles back", scoped(a, "toggle-save"), {"ok": True})
+        invoke("Save uses newly disabled state", scoped(a, "save"), DISABLED)
+        invoke("an enabled duplicate remains callable", scoped(a, "copy"), {"ok": True}, "A copy")
+        invoke("an unavailable submenu opener is disabled", scoped(a, "options"), DISABLED)
+        invoke("a disabled ancestor blocks an enabled child", scoped(a, "child"), DISABLED)
+        invoke("a disabled ancestor blocks a nested opener", scoped(a, "nested"), DISABLED)
+        listing = ask(channel, {"menus_in": a["surface"]})["entries"]
+        expect("agents see the effective child state", [e["enabled"] for e in listing if e["command"] == "child"], [False])
+        invoke("offered menus cannot refresh", scoped(b, "toggle-refresh"), {"ok": True})
+        invoke("an old enabled row does not grant permission", scoped(b, "save"), BUSY)
+        invoke("an unlisted command remains the view's", scoped(b, "other"), {"ok": True}, "B other")
+        invoke("the deferred boolean result remains usable", scoped(b, "web deferred", "invoke_window"), {"ok": True})
+        invoke("a dropped page reply remains unconfirmed", scoped(b, "web unconfirmed", "invoke_window"), {"unconfirmed": True})
+        invoke("protect the named window", scoped(a, "protect"), {"ok": True})
+        invoke("protected windows disclose no menu state", scoped(a, "save"), {"ok": False}, no_refresh=True)
+        if failures:
+            raise AssertionError("\n".join(failures))
+        print("Kit invocation and menu enablement checks passed over the commands socket.")
+    finally:
+        ts("stop")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    with tempfile.TemporaryDirectory(prefix="mi.", dir=os.environ["TMPDIR"]) as scratch:
+        run(Path(sys.argv[1]).resolve(), scratch)

@@ -76,6 +76,32 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
     `Reply::ChannelOpenFailure` onto `Handle::receiver`.
   - Adds `Handle::open_channel_count` and hidden test helpers so tests
     verify zero leaked channels, replies, and wraparound collisions.
+  The host key patch lives in `src/keys/known_hosts.rs` and
+  `src/keys/mod.rs`. The `Olo:` comments mark unsupported key handling.
+  A line for an unsupported type, such as `ssh-mldsa44-ed25519`, is
+  skipped only when its type column and blob name the type the parser
+  rejected. A matching key record with a missing blob or a key parsing
+  error fails the check. A missing file gives an empty set of pins.
+  Other open errors and all read errors stop verification. Both opens
+  use `O_NONBLOCK` on Unix and require a regular file on the descriptor
+  before reading or appending.
+
+  An `@revoked` record takes precedence over an ordinary pin and can
+  match the presented key or the signer of a host certificate. A
+  revoked certificate record supplies its public key after decoding
+  with the same nesting limit used for certificates received over
+  SSH. The local OpenSSH certificate loader checks that limit before
+  decoding the certificate. A hashed name matches the lowercased host,
+  as OpenSSH writes it, and the host as typed, including bracketed names
+  with a port.
+  Rex and Armada skip `@cert-authority` records when looking for
+  ordinary pins. Changed and revoked errors carry the physical line
+  number, including comments and blank lines.
+  [OpenSSH host file format](https://man.openbsd.org/sshd#SSH_KNOWN_HOSTS_FILE_FORMAT)
+
+  To replace this patch, upstream needs equivalent certificate-aware
+  revocation and error results for callers, plus the same file and
+  parsing behavior. The russh, Rex, and Armada tests cover those cases.
 - **hayro 0.8.0** (Apache-2.0 OR MIT), the PDF renderer (Viewer, Quick
   Look, thumbnails): a picture drawn smaller than it is came out with a
   column and a row of it missing somewhere across, and softer than other

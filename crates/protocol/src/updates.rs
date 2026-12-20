@@ -245,7 +245,7 @@ fn sources_with(bin: &Path, real: bool, from: Option<std::ffi::OsString>, releas
             }
         }
         let file = prefix?.join("share/olo/build-dir");
-        Some(PathBuf::from(std::fs::read_to_string(file).ok()?.trim_end_matches('\n'))).filter(|p| p.is_absolute())
+        Some(PathBuf::from(olo_xdg::reference::read_text(&file, 16 * 1024)?.trim_end_matches('\n'))).filter(|p| p.is_absolute())
     });
     // A development session runs from the build tree itself (or from a copy
     // the tree's own tools put in a folder without Olo's data).
@@ -499,6 +499,53 @@ pub fn check_folder(dir: &Path, bin: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upgrade_sources_skip_a_nonregular_build_marker() {
+        const CHILD: &str = "OLO_TEST_BUILD_SOURCE_FIFO";
+        if let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) {
+            let bin = root.join("bin");
+            let share = root.join("share/olo");
+            for dir in [&bin, &share] {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            let marker = share.join("build-dir");
+            let name = std::ffi::CString::new(marker.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: The NUL-terminated name belongs to the test's private directory.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            assert_eq!(sources_with(&bin, true, None, None), Sources { build: None, releases: true });
+            std::fs::remove_file(&marker).unwrap();
+            let legacy = root.join("legacy");
+            let build = PathBuf::from("/proc/self/cwd/tree/target/release");
+            std::fs::create_dir_all(root.join("tree/target/release")).unwrap();
+            assert_eq!(build.canonicalize().unwrap(), root.join("tree/target/release").canonicalize().unwrap());
+            std::fs::write(&legacy, "/proc/self/cwd/tree/target/release\n").unwrap();
+            std::os::unix::fs::symlink(legacy, marker).unwrap();
+            assert_eq!(sources_with(&bin, true, None, None), Sources { build: Some(build), releases: true });
+            return;
+        }
+        let dir = crate::test_dir::new("source-fifo-");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env_clear()
+            .env(CHILD, dir.path())
+            .current_dir(dir.path())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "{status}");
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("upgrade source lookup blocked on build-dir");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
 
     /// An install made from a build tree (`tools/install-session.sh`,
     /// NixOS's `olo-dev-install`) has no `share/olo/version`, and its

@@ -32,7 +32,7 @@ use std::{
 use base64::Engine as _;
 use resvg::usvg::fontdb;
 
-use super::load::{Body, Send, Update};
+use super::load::{Body, Send, Update, open_regular_file};
 use crate::Bitmap;
 
 /// Slides are rendered this tall, in pixels (as a PDF's pages).
@@ -1399,7 +1399,8 @@ pub(crate) struct Deck {
 impl Deck {
     pub fn open(path: &Path) -> Result<Deck, String> {
         let unreadable = || "This presentation can't be read.".to_string();
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(path).map_err(|e| e.to_string())?).map_err(|_| unreadable())?;
+        let (file, _) = open_regular_file(path)?;
+        let mut zip = zip::ZipArchive::new(file).map_err(|_| unreadable())?;
         let top = Part::open(&mut zip, "ppt/presentation.xml").ok_or_else(unreadable)?;
         let size = top.root.kid("sldSz").map_or((960.0, 540.0), |s| ((s.num("cx").unwrap_or(12_192_000.0) / EMU) as f32, (s.num("cy").unwrap_or(6_858_000.0) / EMU) as f32));
         let slides: Vec<String> =

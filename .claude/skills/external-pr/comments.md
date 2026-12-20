@@ -13,8 +13,9 @@ _Posted for Ben by an AI agent working on Olo._
 - This host's name, IP address, or Linux account name.
 - Any path in our home or scratch directories (`/home/...`, `/var/tmp/...`, `~/tmp/...`).
 - Any agent's, builder's, or model's name.
-- Internal request numbers (such as `request N`).
+- Internal request numbers or item codes (such as `request N` or `P6`).
 - Screenshots of Ben's desktop, or anything from his private reports or decisions pins.
+- A picture you have not looked at first for a home path, host name, or account name (in a title bar, a field, or a file list).
 - Anything the malice pass found before `olo-lead` has reviewed it and decided how to respond.
 
 ## Never put in the repository tree

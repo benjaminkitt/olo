@@ -15,16 +15,16 @@ use std::{
 use crate::Bitmap;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, hayro_interpret::InterpreterSettings, hayro_syntax::Pdf, vello_cpu::color::palette::css::WHITE};
 
-use super::load::{Body, Send, Update};
+use super::load::{Body, Send, Update, read_regular_file};
 
 /// Pages are rendered this tall, in pixels: sharp at 2× in a preview that
 /// fills most of the screen.
 const PAGE_PX: f32 = 1800.0;
 
 pub fn load(path: &Path, cancel: &Arc<AtomicBool>, send: Send) {
-    let data = match std::fs::read(path) {
+    let data = match read_regular_file(path) {
         Ok(d) => d,
-        Err(e) => return send(Update::Failed(e.to_string())),
+        Err(e) => return send(Update::Failed(e)),
     };
     let pdf = match Pdf::new(data) {
         Ok(p) => p,

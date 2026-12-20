@@ -11,7 +11,7 @@
 //! (`OLO_HOME`: what its environment was), and goes back there if the
 //! screen stops, or ends without a word.
 
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -53,6 +53,9 @@ impl Moved {
 /// says (Chrome's tree, through the Olo extension's host): it moves as
 /// any other program does, through olo-wlproxy.
 pub const NOT_KIT: &str = "it isn't an app on Olo's kit";
+
+/// The move request did not receive a reply from the command socket.
+pub const NO_ANSWER: &str = "it didn't answer (not an app on Olo's kit, or one from before it could move)";
 
 /// Whether a window that program `pid` opens now opens on this display:
 /// whether its own connection, which olo-wlproxy holds, is to this
@@ -166,9 +169,14 @@ pub fn screen_gone() -> bool {
 /// Ask the kit app with process id `pid` to move (blocks for up to a
 /// few seconds: call it off the UI thread).
 pub fn ask(pid: u32, to: &MoveTo) -> Moved {
-    match crate::commands::ask_move(pid, to) {
+    ask_until(pid, to, Instant::now() + crate::commands::MOVE_REQUEST_LIMIT)
+}
+
+/// Ask the app to move with one deadline for connect, write and reply.
+pub fn ask_until(pid: u32, to: &MoveTo, deadline: Instant) -> Moved {
+    match crate::commands::ask_move(pid, to, deadline) {
         Some(m) => m,
-        None => Moved::failed("it didn't answer (not an app on Olo's kit, or one from before it could move)"),
+        None => Moved::failed(NO_ANSWER),
     }
 }
 

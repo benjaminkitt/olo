@@ -17,6 +17,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead as _, BufReader, Cursor, Read as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -36,6 +37,7 @@ use olo_kit::{
 use olo_theme::ThemeMode;
 use sha2::Digest as _;
 
+use crate::activity_tab::SavedProbe;
 use crate::pin_pictures::{self, Decoded, Failure, RESIZE_REST};
 use crate::transport::ArmadaConn;
 use crate::{ArmadaApp, Msg, armada_empty_well_for, status_mark_el};
@@ -155,7 +157,8 @@ struct FilePicture {
     bytes: Option<Arc<Vec<u8>>>,
     pixels: Option<(u32, u32)>,
     failed: Option<Failure>,
-    fetching: bool,
+    loading: Option<u64>,
+    presence: u64,
     sizes: HashMap<(u32, u32), PicSize>,
     drawing: u64,
 }
@@ -209,15 +212,39 @@ fn job_status_key(s: JobStatus) -> u8 {
 pub type FetchedPicture = (Arc<Vec<u8>>, (u32, u32));
 type MakePictureTask = ((u32, u32), Arc<Vec<u8>>);
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PictureKey {
+    item: String,
+    digest: String,
+    project: u64,
+    revision: u64,
+    local_presence: Option<u64>,
+}
+
+#[derive(Clone)]
+pub(crate) enum PictureLoad {
+    Ready(FetchedPicture),
+    Missing(SavedProbe),
+}
+
+enum PictureSource {
+    Host(Arc<ArmadaConn>, Option<SavedProbe>),
+    Local(SavedProbe),
+}
+
+fn picture_offline() -> Failure {
+    Failure { why: olo_kit::tr!("The connection to this host ended.").into(), link: true }
+}
+
 /// Async messages for Activity's preview pane.
 #[derive(Clone)]
 pub enum PreviewMsg {
     Detail(Weak<ArmadaConn>, String, (u64, u8), Result<Box<ActivityDetail>, String>),
     TextFile(Option<Weak<ArmadaConn>>, (String, String), Result<TextPreview, String>),
-    PictureFetched(Option<Weak<ArmadaConn>>, (String, String), Result<FetchedPicture, Failure>),
-    PictureRested((String, String), (u32, u32)),
-    PictureMade((String, String), (u32, u32), Result<Arc<RenderImage>, String>),
-    OpenPicture((String, String), Arc<Delivery>),
+    PictureFetched(Option<Weak<ArmadaConn>>, PictureKey, u64, Result<PictureLoad, Failure>),
+    PictureRested(PictureKey, (u32, u32)),
+    PictureMade(PictureKey, (u32, u32), Result<Arc<RenderImage>, String>),
+    OpenPicture(PictureKey, Arc<Delivery>),
     JobFetched(Weak<ArmadaConn>, String, Result<Box<JobRecord>, String>),
     JobLog(Weak<ArmadaConn>, (String, u8, Option<i64>), Result<JobLogTail, String>),
 }
@@ -227,7 +254,7 @@ impl std::fmt::Debug for PreviewMsg {
         match self {
             Self::Detail(_, tree, key, _) => f.debug_tuple("Detail").field(tree).field(key).finish(),
             Self::TextFile(_, key, _) => f.debug_tuple("TextFile").field(key).finish(),
-            Self::PictureFetched(_, key, _) => f.debug_tuple("PictureFetched").field(key).finish(),
+            Self::PictureFetched(_, key, _, _) => f.debug_tuple("PictureFetched").field(key).finish(),
             Self::PictureRested(key, sz) => f.debug_tuple("PictureRested").field(key).field(sz).finish(),
             Self::PictureMade(key, sz, _) => f.debug_tuple("PictureMade").field(key).field(sz).finish(),
             Self::OpenPicture(key, name) => f.debug_tuple("OpenPicture").field(key).field(name).finish(),
@@ -249,8 +276,9 @@ pub struct ActivityPreview {
     detail_order: VecDeque<(u64, u8)>,
     texts: HashMap<(String, String), Load<TextPreview>>,
     text_order: VecDeque<(String, String)>,
-    pictures: HashMap<(String, String), FilePicture>,
-    picture_order: VecDeque<(String, String)>,
+    pictures: HashMap<PictureKey, FilePicture>,
+    picture_order: VecDeque<PictureKey>,
+    picture_load: u64,
     jobs: HashMap<String, Load<JobRecord>>,
     job_order: VecDeque<String>,
     job_logs: HashMap<(String, u8, Option<i64>), Load<JobLogTail>>,
@@ -275,6 +303,7 @@ impl ActivityPreview {
             text_order: VecDeque::new(),
             pictures: HashMap::new(),
             picture_order: VecDeque::new(),
+            picture_load: 0,
             jobs: HashMap::new(),
             job_order: VecDeque::new(),
             job_logs: HashMap::new(),
@@ -366,7 +395,7 @@ impl ActivityPreview {
         self.job_logs.insert(key, val);
     }
 
-    fn touch_picture(&mut self, key: &(String, String)) {
+    fn touch_picture(&mut self, key: &PictureKey) {
         if !self.pictures.contains_key(key) {
             self.picture_order.push_back(key.clone());
             while self.picture_order.len() > PICTURES_CACHE_MAX {
@@ -375,6 +404,16 @@ impl ActivityPreview {
                 }
             }
         }
+    }
+
+    fn forget_picture(&mut self, key: &PictureKey) {
+        self.pictures.remove(key);
+        self.picture_order.retain(|entry| entry != key);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn picture_loading(&self, key: &PictureKey) -> Option<u64> {
+        self.pictures.get(key)?.loading
     }
 }
 
@@ -395,6 +434,17 @@ impl Segment {
 }
 
 impl ArmadaApp {
+    pub(crate) fn activity_picture_key(&self, file: &Delivery) -> PictureKey {
+        let (revision, presence) = self.activity_preview_version(&file.item_id);
+        let local_presence = (file.size > FILE_IMAGE_PREVIEW_MAX).then_some(presence);
+        PictureKey { item: file.item_id.clone(), digest: file.sha256.clone(), project: self.project_generation, revision, local_presence }
+    }
+
+    fn activity_picture_is_current(&self, key: &PictureKey) -> bool {
+        let (revision, presence) = self.activity_preview_version(&key.item);
+        key.project == self.project_generation && key.revision == revision && key.local_presence.is_none_or(|stamp| stamp == presence)
+    }
+
     /// Handle an async preview result or picture interaction.
     pub(crate) fn activity_preview_message(&mut self, msg: PreviewMsg, cx: &mut Cx<Self>) {
         let same_conn = |weak: &Weak<ArmadaConn>| self.conn.as_ref().is_some_and(|c| Weak::ptr_eq(&Arc::downgrade(c), weak));
@@ -423,25 +473,45 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             }
-            PreviewMsg::PictureFetched(weak, key, got) => {
-                if same_source(&weak)
-                    && let Some(pic) = self.activity.preview.pictures.get_mut(&key)
-                {
-                    pic.fetching = false;
-                    match got {
-                        Ok((bytes, pixels)) => {
-                            pic.bytes = Some(bytes);
-                            pic.pixels = Some(pixels);
-                            pic.failed = None;
+            PreviewMsg::PictureFetched(weak, key, load, got) => {
+                if !weak.as_ref().is_none_or(same_conn) || !self.activity_picture_is_current(&key) {
+                    return;
+                }
+                let Some(pic) = self.activity.preview.pictures.get_mut(&key) else { return };
+                if pic.loading != Some(load) {
+                    return;
+                }
+                pic.loading = None;
+                let offline = weak.is_none() && key.local_presence.is_none();
+                let retry_host = offline && self.conn.is_some();
+                match got {
+                    Ok(PictureLoad::Ready((bytes, pixels))) => {
+                        pic.bytes = Some(bytes);
+                        pic.pixels = Some(pixels);
+                        pic.failed = None;
+                    }
+                    Ok(PictureLoad::Missing(probe)) => {
+                        if offline && !retry_host {
+                            pic.failed = Some(picture_offline());
+                        } else {
+                            self.activity.preview.forget_picture(&key);
                         }
-                        Err(err) => {
-                            pic.failed = Some(err);
+                        if self.activity.saved.observe(probe, false, true) {
+                            self.update_picture_windows();
                         }
                     }
-                    cx.invalidate();
+                    Err(_) if retry_host => self.activity.preview.forget_picture(&key),
+                    Err(mut err) => {
+                        err.link |= offline;
+                        pic.failed = Some(err);
+                    }
                 }
+                cx.invalidate();
             }
             PreviewMsg::PictureRested(key, device) => {
+                if !self.activity_picture_is_current(&key) {
+                    return;
+                }
                 let to_make = self.activity.preview.pictures.get_mut(&key).and_then(|pic| {
                     let bytes = pic.bytes.clone()?;
                     let latest = pic.drawing;
@@ -462,7 +532,9 @@ impl ArmadaApp {
                 }
             }
             PreviewMsg::PictureMade(key, device, res) => {
-                if let Some(pic) = self.activity.preview.pictures.get_mut(&key) {
+                if self.activity_picture_is_current(&key)
+                    && let Some(pic) = self.activity.preview.pictures.get_mut(&key)
+                {
                     match res {
                         Ok(img) => {
                             let latest = pic.drawing;
@@ -481,6 +553,9 @@ impl ArmadaApp {
                 }
             }
             PreviewMsg::OpenPicture(key, file) => {
+                if !self.activity_picture_is_current(&key) {
+                    return;
+                }
                 let Some(bytes) = self.activity.preview.pictures.get(&key).and_then(|p| p.bytes.clone()) else { return };
                 self.open_activity_picture(file, move || decode_picture(&bytes), cx);
             }
@@ -727,7 +802,7 @@ impl ArmadaApp {
     /// [`RESIZE_REST`] debounce, drawn inside a sunken well fitted to the room the wrapped
     /// note leaves so the whole picture and its frame show without clipping at default height.
     fn preview_file_picture(&mut self, cx: &mut Cx<Self>, file: &Delivery, saved_path: Option<&Path>, inner_w: f32, body_h: f32) -> Element {
-        let key = (file.item_id.clone(), file.sha256.clone());
+        let key = self.activity_picture_key(file);
         let scale = olo_kit::scale_factor();
         let frame_inset = style::line_pixels(scale) * 2.0 / scale;
         let has_note = !file.note.trim().is_empty();
@@ -742,33 +817,56 @@ impl ArmadaApp {
         let note_above = has_note && room >= 56.0;
         let max_pic_h = if note_above { room.min(pin_pictures::TALLEST) } else { viewport_h.clamp(48.0, pin_pictures::TALLEST) };
 
+        if saved_path.is_some() && self.activity.preview.pictures.get(&key).is_some_and(|pic| pic.failed.is_some() && pic.presence != self.activity_preview_version(&key.item).1) {
+            self.activity.preview.forget_picture(&key);
+        }
         self.activity.preview.touch_picture(&key);
         let need_fetch = !self.activity.preview.pictures.contains_key(&key);
         if need_fetch {
-            self.activity.preview.pictures.insert(key.clone(), FilePicture { bytes: None, pixels: file.pixels, failed: None, fetching: true, sizes: HashMap::new(), drawing: 0 });
-            if let Some(conn) = self.conn.clone() {
-                let weak = Arc::downgrade(&conn);
-                let (tree_id, item_id, sha256, size) = (file.tree_id.clone(), file.item_id.clone(), file.sha256.clone(), file.size);
-                let local = saved_path.map(Path::to_path_buf);
+            let conn = self.conn.clone().filter(|_| file.size <= FILE_IMAGE_PREVIEW_MAX);
+            let local = saved_path.and_then(|_| self.activity_preview_probe(&file.item_id));
+            let source = match conn {
+                Some(conn) => Some(PictureSource::Host(conn, local)),
+                None => local.map(PictureSource::Local),
+            };
+            let loading = source.as_ref().map(|_| {
+                self.activity.preview.picture_load += 1;
+                self.activity.preview.picture_load
+            });
+            let presence = self.activity_preview_version(&key.item).1;
+            self.activity
+                .preview
+                .pictures
+                .insert(key.clone(), FilePicture { bytes: None, pixels: file.pixels, failed: loading.is_none().then(picture_offline), loading, presence, sizes: HashMap::new(), drawing: 0 });
+            if let (Some(source), Some(load)) = (source, loading) {
+                let tree_id = file.tree_id.clone();
+                let size = file.size;
                 let to = cx.messenger();
                 let fk = key.clone();
                 let spawned = std::thread::Builder::new().name("armada-act-pic".into()).spawn(move || {
-                    let got = fetch_picture_bytes(&conn, &tree_id, &item_id, &sha256, size, local.as_deref());
-                    to.send(Msg::Activity(crate::activity_tab::ActivityMsg::Preview(PreviewMsg::PictureFetched(Some(weak), fk, got))));
+                    let (weak, got) = match source {
+                        PictureSource::Host(conn, local) => {
+                            let got = fetch_picture_bytes(&conn, &tree_id, &fk.item, &fk.digest, size, local.as_ref().map(SavedProbe::path));
+                            (Some(Arc::downgrade(&conn)), got.map(PictureLoad::Ready))
+                        }
+                        PictureSource::Local(local) => {
+                            let got = read_local_picture(local.path(), &fk.digest).map(|found| match found {
+                                Some(picture) => PictureLoad::Ready(picture),
+                                None => PictureLoad::Missing(local),
+                            });
+                            (None, got)
+                        }
+                    };
+                    #[cfg(test)]
+                    crate::picture_window::saved_io_test::reach(Path::new(&fk.item));
+                    to.send(Msg::Activity(crate::activity_tab::ActivityMsg::Preview(PreviewMsg::PictureFetched(weak, fk, load, got))));
                 });
                 if let Err(e) = spawned
                     && let Some(p) = self.activity.preview.pictures.get_mut(&key)
                 {
-                    p.fetching = false;
+                    p.loading = None;
                     p.failed = Some(Failure { why: e.to_string(), link: true });
                 }
-            } else if let Some(local) = saved_path.map(Path::to_path_buf) {
-                let (sha256, fk) = (file.sha256.clone(), key.clone());
-                let to = cx.messenger();
-                let _ = std::thread::Builder::new().name("armada-act-pic".into()).spawn(move || {
-                    let got = read_local_picture(&local, &sha256);
-                    to.send(Msg::Activity(crate::activity_tab::ActivityMsg::Preview(PreviewMsg::PictureFetched(None, fk, got))));
-                });
             }
         }
 
@@ -885,17 +983,16 @@ impl ArmadaApp {
                 self.activity.preview.remember_text(key.clone(), Load::Loading);
                 if let Some(conn) = self.conn.clone() {
                     let weak = Arc::downgrade(&conn);
-                    let (tree_id, item_id, sha256, size) = (file.tree_id.clone(), file.item_id.clone(), file.sha256.clone(), file.size);
+                    let (tree_id, item_id, sha256) = (file.tree_id.clone(), file.item_id.clone(), file.sha256.clone());
                     let local = saved_path.map(Path::to_path_buf);
                     let fk = key.clone();
                     cx.work(
-                        move || fetch_text_preview(&conn, &tree_id, &item_id, &sha256, size, local.as_deref()),
+                        move || fetch_text_preview(&conn, &tree_id, &item_id, &sha256, local.as_deref()),
                         move |res| Msg::Activity(crate::activity_tab::ActivityMsg::Preview(PreviewMsg::TextFile(Some(weak), fk, res))),
                     );
                 } else if let Some(local) = saved_path.map(Path::to_path_buf) {
                     let fk = key.clone();
-                    let size = file.size;
-                    cx.work(move || read_local_text(&local, size), move |res| Msg::Activity(crate::activity_tab::ActivityMsg::Preview(PreviewMsg::TextFile(None, fk, res))));
+                    cx.work(move || read_local_text(&local), move |res| Msg::Activity(crate::activity_tab::ActivityMsg::Preview(PreviewMsg::TextFile(None, fk, res))));
                 }
                 Load::Loading
             }
@@ -1655,9 +1752,21 @@ fn make_picture(bytes: &[u8], device: (u32, u32)) -> Result<Arc<RenderImage>, St
     made
 }
 
-fn read_local_picture(path: &Path, sha256: &str) -> Result<FetchedPicture, Failure> {
+fn open_preview_file(path: &Path) -> std::io::Result<Option<(std::fs::File, u64)>> {
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path) {
+        Ok(file) => file,
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let metadata = file.metadata()?;
+    Ok(metadata.is_file().then_some((file, metadata.len())))
+}
+
+fn read_local_picture(path: &Path, sha256: &str) -> Result<Option<FetchedPicture>, Failure> {
     let refused = |why: String| Failure { why, link: false };
-    let bytes = std::fs::read(path).map_err(|e| refused(e.to_string()))?;
+    let Some((mut file, _)) = open_preview_file(path).map_err(|e| refused(e.to_string()))? else { return Ok(None) };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(|e| refused(e.to_string()))?;
     if !sha256.is_empty() {
         let digest: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
         if digest != sha256 {
@@ -1665,12 +1774,12 @@ fn read_local_picture(path: &Path, sha256: &str) -> Result<FetchedPicture, Failu
         }
     }
     let dims = picture_dimensions(&bytes).map_err(refused)?;
-    Ok((Arc::new(bytes), dims))
+    Ok(Some((Arc::new(bytes), dims)))
 }
 
 fn fetch_picture_bytes(conn: &ArmadaConn, tree_id: &str, item_id: &str, sha256: &str, expected_size: u64, local: Option<&Path>) -> Result<FetchedPicture, Failure> {
     if let Some(path) = local
-        && let Ok(found) = read_local_picture(path, sha256)
+        && let Ok(Some(found)) = read_local_picture(path, sha256)
     {
         return Ok(found);
     }
@@ -1720,18 +1829,17 @@ fn sanitize_text_bytes(raw: &[u8], total_size: u64, truncated: bool) -> TextPrev
     TextPreview { text: cleaned, truncated_from: truncated.then_some(total_size), binary: false }
 }
 
-fn read_local_text(path: &Path, expected_size: u64) -> Result<TextPreview, String> {
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let total = file.metadata().map(|m| m.len()).unwrap_or(expected_size);
+fn read_local_text(path: &Path) -> Result<TextPreview, String> {
+    let Some((file, total)) = open_preview_file(path).map_err(|e| e.to_string())? else { return Err(std::io::Error::from(std::io::ErrorKind::NotFound).to_string()) };
     let truncated = total > FILE_TEXT_PREVIEW_MAX;
     let mut raw = Vec::new();
     file.take(FILE_TEXT_PREVIEW_MAX).read_to_end(&mut raw).map_err(|e| e.to_string())?;
     Ok(sanitize_text_bytes(&raw, total, truncated))
 }
 
-fn fetch_text_preview(conn: &ArmadaConn, tree_id: &str, item_id: &str, sha256: &str, expected_size: u64, local: Option<&Path>) -> Result<TextPreview, String> {
+fn fetch_text_preview(conn: &ArmadaConn, tree_id: &str, item_id: &str, sha256: &str, local: Option<&Path>) -> Result<TextPreview, String> {
     if let Some(path) = local
-        && let Ok(found) = read_local_text(path, expected_size)
+        && let Ok(found) = read_local_text(path)
     {
         return Ok(found);
     }

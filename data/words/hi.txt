@@ -7579,9 +7579,6 @@ Hold duration:
 Hold it there…
 वहीं रखें…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-कुंजी दबाए रखें और Olo फ़्रेम वाली विंडो के अंदर खींचें। बायाँ बटन विंडो को खिसकाता है और दायाँ बटन उसका आकार बदलता है। कुंजी दबाए रखने पर ऐप को बाएँ या दाएँ बटन के क्लिक नहीं मिलते।
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 बोलते समय माइक्रोफ़ोन बटन दबाए रखें। या एक बार क्लिक करके रिकॉर्ड करें और पूरा होने पर “भेजें” पर क्लिक करें।
 
@@ -15523,6 +15520,9 @@ Saving {}…
 
 Saving…
 सहेजा जा रहा है…
+
+Exporting…
+निर्यात किया जा रहा है…
 
 Scala
 Scala
@@ -24132,6 +24132,9 @@ other: {n} कार्यरत
 
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {0} ने उस कुंजी से अलग कुंजी से जवाब दिया जो यह कंप्यूटर उसके लिए जानता है (अब {1}; जानी हुई कुंजी {3} की पंक्ति {2} पर है)। हो सकता है कोई आपके और होस्ट के बीच हो, या होस्ट फिर से इंस्टॉल हुआ हो। उसे कुछ नहीं भेजा गया। अगर वह फिर से इंस्टॉल हुआ है, तो पुरानी कुंजी इससे भूलें: ssh-keygen -R {4}
+
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} ने ऐसी कुंजी से जवाब दिया जो इस कंप्यूटर पर निरस्त है ({}, निरस्तीकरण पंक्ति {} में है, फ़ाइल {})। होस्ट को कुछ नहीं भेजा गया। जब तक यह पंक्ति मौजूद है, कुंजी स्वीकार नहीं की जाएगी।
 
 {} answered {} (not a speed test server?)
 {} का जवाब {} था (शायद यह गति परीक्षण सर्वर नहीं है?)
@@ -35281,6 +35284,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 कुछ विंडो एजेंट की स्क्रीन पर रह गईं।
 
+The windows didn’t reach {}. They are on your desktop.
+विंडो {} तक नहीं पहुँचीं। वे आपके डेस्कटॉप पर हैं।
+
+Some windows didn’t reach {}. They are on your desktop.
+कुछ विंडो {} तक नहीं पहुँचीं। वे आपके डेस्कटॉप पर हैं।
+
 The windows couldn’t be moved.
 विंडो नहीं खिसकाई जा सकीं।
 
@@ -35464,12 +35473,6 @@ Olo के सेटिंग और स्टेट फ़ोल्डर आ�
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 दो रास्ते एक ही सुरक्षित फ़ाइल या फ़ोल्डर तक जाते हैं ({} और {} एक ही हैं), इसलिए बैकअप उनमें अंतर नहीं कर सकता। कुछ भी लिखा नहीं गया।
 
-“{}” can’t be saved here with its styles.
-“{}” को उसकी शैलियों के साथ यहाँ सहेजा नहीं जा सकता।
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-यह डिस्क दस्तावेज़ के फ़ॉन्ट, रंग और चित्र नहीं रख सकती, इसलिए कुछ भी सहेजा नहीं गया। इन्हें बनाए रखने के लिए OpenDocument जैसे फ़ॉर्मैट के लिए फ़ाइल ▸ निर्यात करें चुनें, या दस्तावेज़ को किसी दूसरी डिस्क पर सहेजें।
-
 The styles of “{}” couldn’t be read.
 “{}” की शैलियाँ पढ़ी नहीं जा सकीं।
 
@@ -35512,6 +35515,12 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: बैकअप यहाँ इसकी कम से कम एक स्थानीय फ़ाइल के बिना इस कंप्यूटर की कुंजी बदलने को पहले जैसा नहीं कर सकता। कुछ भी नहीं बदला गया। पहले स्थानीय फ़ाइलें पुनर्स्थापित करें, या Token Manager को अचयनित छोड़ दें।
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: बैकअप यहाँ “passwords.vault” के बिना इस कंप्यूटर की कुंजी बदलने को पहले जैसा नहीं कर सकता। कुछ भी नहीं बदला गया। फ़ाइल वापस रखें, या नया वॉल्ट शुरू करने के लिए Passwords खोलें, फिर दोबारा आयात करें। या Passwords को अचयनित छोड़ दें।
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: लॉगिन कीरिंग में लिखना विफल रहा, और बैकअप यह जाँच नहीं सका कि मान बदला है या नहीं। पहले जैसी स्थिति वापस लाने के लिए “{}” को केवल {} चयनित रखकर आयात करें।
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: लॉगिन कीरिंग में लिखना विफल रहा, और बैकअप यह जाँच नहीं सका कि मान बदला है या नहीं। पहले जैसी स्थिति वापस लाने के लिए “{}” आयात करें।
 
@@ -35539,8 +35548,8 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 यह लॉगिन {} पर Token Manager का है और आपके अन्य सत्रों में बाधा नहीं डालेगा।
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit अभी दस्तावेज़ को पढ़ या सहेज रहा था, इसलिए प्रति सहेजी नहीं गई।
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit अभी दस्तावेज़ पढ़ रहा था, सहेज रहा था या निर्यात कर रहा था, इसलिए प्रति सहेजी नहीं गई।
 
 The document closed before the copy could be saved.
 प्रति सहेजे जाने से पहले दस्तावेज़ बंद हो गया।
@@ -35551,8 +35560,14 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
 दस्तावेज़ की फ़ाइल पढ़ी नहीं जा सकी, इसलिए कुछ भी निर्यात नहीं हुआ।
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit अभी दस्तावेज़ पढ़ रहा था या उसकी विंडो बंद हो गई, इसलिए कुछ भी निर्यात नहीं हुआ।
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit अपग्रेड के लिए रीस्टार्ट होने वाला है, इसलिए कुछ भी निर्यात नहीं हुआ। रीस्टार्ट होने के बाद फिर से निर्यात करें।
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit अभी दस्तावेज़ पढ़ रहा था, सहेज रहा था या निर्यात कर रहा था, इसलिए कुछ भी निर्यात नहीं हुआ।
+
+The document closed before it could be exported.
+दस्तावेज़ निर्यात होने से पहले बंद हो गया।
 
 Import stopped part-way
 आयात बीच में रुक गया
@@ -35839,3 +35854,344 @@ Its pictures couldn’t be stored. Free some space in your home folder, then ope
 
 Its pictures couldn’t be stored. {}
 इसके चित्र रखे नहीं जा सके। {}
+
+Save changes to “{}” before closing?
+बंद करने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before quitting?
+बाहर निकलने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before reverting?
+पिछले सहेजे रूप पर लौटने से पहले “{}” में किए बदलाव सहेजें?
+
+Save changes to “{}” before moving on?
+आगे बढ़ने से पहले “{}” में किए बदलाव सहेजें?
+
+Your changes will be lost if you don’t save them.
+यदि आप नहीं सहेजते हैं, तो आपके बदलाव खो जाएँगे।
+
+Save changes to {n} documents before quitting?
+one: बाहर निकलने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: बाहर निकलने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} documents before closing?
+one: बंद करने से पहले {n} दस्तावेज़ में किए बदलाव सहेजें?
+other: बंद करने से पहले {n} दस्तावेज़ों में किए बदलाव सहेजें?
+
+Save changes to {n} files before quitting?
+one: बाहर निकलने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: बाहर निकलने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save changes to {n} files before closing?
+one: बंद करने से पहले {n} फ़ाइल में किए बदलाव सहेजें?
+other: बंद करने से पहले {n} फ़ाइलों में किए बदलाव सहेजें?
+
+Save {n} messages as drafts before quitting?
+one: बाहर निकलने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: बाहर निकलने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Save {n} messages as drafts before closing?
+one: बंद करने से पहले {n} संदेश को ड्राफ़्ट के रूप में सहेजें?
+other: बंद करने से पहले {n} संदेशों को ड्राफ़्ट के रूप में सहेजें?
+
+Messages you don’t save will be lost.
+जो संदेश आप नहीं सहेजेंगे, वे खो जाएँगे।
+
+The {n} that were never saved go to {} under the names shown.
+one: जो दस्तावेज़ कभी सहेजा नहीं गया, वह दिखाए गए नाम से {} में सहेजा जाएगा।
+other: जो {n} दस्तावेज़ कभी सहेजे नहीं गए, वे दिखाए गए नामों से {} में सहेजे जाएँगे।
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: “{0}” नहीं मिला, इसलिए जो दस्तावेज़ कभी सहेजा नहीं गया, वह दिखाए गए नाम से {1} में सहेजा जाएगा।
+other: “{0}” नहीं मिला, इसलिए जो {n} दस्तावेज़ कभी सहेजे नहीं गए, वे दिखाए गए नामों से {1} में सहेजे जाएँगे।
+
+Saving {n} documents…
+one: {n} दस्तावेज़ सहेजा जा रहा है…
+other: {n} दस्तावेज़ सहेजे जा रहे हैं…
+
+Saving {n} files…
+one: {n} फ़ाइल सहेजी जा रही है…
+other: {n} फ़ाइलें सहेजी जा रही हैं…
+
+Saving {n} messages as drafts…
+one: {n} संदेश ड्राफ़्ट के रूप में सहेजा जा रहा है…
+other: {n} संदेश ड्राफ़्ट के रूप में सहेजे जा रहे हैं…
+
+{n} documents couldn’t be saved.
+one: {n} दस्तावेज़ सहेजा नहीं जा सका।
+other: {n} दस्तावेज़ सहेजे नहीं जा सके।
+
+{n} files couldn’t be saved.
+one: {n} फ़ाइल सहेजी नहीं जा सकी।
+other: {n} फ़ाइलें सहेजी नहीं जा सकीं।
+
+{n} messages couldn’t be saved as drafts.
+one: {n} संदेश ड्राफ़्ट के रूप में सहेजा नहीं जा सका।
+other: {n} संदेश ड्राफ़्ट के रूप में सहेजे नहीं जा सके।
+
+The other {n} documents were saved.
+one: दूसरा दस्तावेज़ सहेजा गया।
+other: बाकी {n} दस्तावेज़ सहेजे गए।
+
+The other {n} files were saved.
+one: दूसरी फ़ाइल सहेजी गई।
+other: बाकी {n} फ़ाइलें सहेजी गईं।
+
+The other {n} messages were saved as drafts.
+one: दूसरा संदेश ड्राफ़्ट के रूप में सहेजा गया।
+other: बाकी {n} संदेश ड्राफ़्ट के रूप में सहेजे गए।
+
+{} is still open, and nothing was closed.
+{} अब भी खुला है और कुछ भी बंद नहीं किया गया।
+
+Saved
+सहेजा गया
+
+{} · Not saved
+{} · सहेजा नहीं गया
+
+Not saved
+सहेजा नहीं गया
+
+There isn’t enough room on the disk for “{}”.
+डिस्क पर “{}” के लिए पर्याप्त जगह नहीं है।
+
+You don’t have permission to change “{}”.
+आपको “{}” को बदलने की अनुमति नहीं है।
+
+You don’t have permission to save in “{}”.
+आपको “{}” में सहेजने की अनुमति नहीं है।
+
+“{}” is on a read-only disk.
+“{}” केवल-पढ़ने वाली डिस्क पर है।
+
+The folder “{}” can’t be found.
+फ़ोल्डर “{}” नहीं मिला।
+
+“{0}” is on “{1}”, which isn’t connected.
+“{0}” “{1}” पर है, जो कनेक्ट नहीं है।
+
+“{}” changed outside this window.
+“{}” इस विंडो के बाहर बदल गया।
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+किसी दूसरी फ़ाइल के बदले जाने के जोखिम के बिना “{}” में नई फ़ाइलें नहीं सहेजी जा सकतीं।
+
+It couldn’t be written ({}).
+इसे लिखा नहीं जा सका ({})।
+
+Untitled
+शीर्षकहीन
+
+Untitled {}
+शीर्षकहीन {}
+
+Saved in {}
+{} में सहेजा गया
+
+Saved in {n} folders
+one: {n} फ़ोल्डर में सहेजा गया
+other: {n} फ़ोल्डरों में सहेजा गया
+
+Save new documents in:
+नए दस्तावेज़ यहाँ सहेजें:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+“{0}” नहीं मिला। जब तक वह फ़ोल्डर वापस नहीं मिलता, नए दस्तावेज़ {1} में सहेजे जाएँगे।
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+जब आप “सभी सहेजें” चुनते हैं, तो कभी न सहेजे गए दस्तावेज़ इस फ़ोल्डर में जाते हैं, और नए दस्तावेज़ों के लिए सहेजें पैनल यहीं खुलता है।
+
+Accent Colour
+प्रमुख रंग
+
+Accent colour:
+प्रमुख रंग:
+
+The project’s accent colour wasn’t changed: {}
+प्रोजेक्ट का प्रमुख रंग नहीं बदला: {}
+
+The accent colour of “{}” wasn’t changed: {}
+“{}” का प्रमुख रंग नहीं बदला: {}
+
+{} on {}, {}
+{} ({}), {}
+
+{} changed the accent colour of the project “{}” to {}
+{} ने “{}” प्रोजेक्ट का प्रमुख रंग बदलकर {} किया
+
+{} removed the accent colour of the project “{}”
+{} ने “{}” प्रोजेक्ट का प्रमुख रंग हटा दिया
+
+Rich Text (RTF)
+रिच टेक्स्ट (RTF)
+
+fonts
+फ़ॉन्ट
+
+text sizes
+टेक्स्ट के आकार
+
+colours
+रंग
+
+underline
+रेखांकन
+
+alignment
+संरेखण
+
+indents
+इंडेंट
+
+tab stops
+टैब स्टॉप
+
+table column widths
+तालिका के स्तंभों की चौड़ाई
+
+picture sizes
+चित्रों के आकार
+
+header and footer
+शीर्षलेख और पादलेख
+
+spaces or tabs at the start of a line
+पंक्ति की शुरुआत में स्पेस या टैब
+
+unreadable pictures
+न पढ़े जा सकने वाले चित्र
+
+List join: {}, {}
+{}, {}
+
+Markdown can’t keep: {}.
+Markdown ये नहीं रख सकता: {}।
+
+Plain Text keeps only the text of this document.
+सादा टेक्स्ट इस दस्तावेज़ का केवल टेक्स्ट रखता है।
+
+Markdown keeps everything in this document.
+Markdown इस दस्तावेज़ की हर चीज़ रखता है।
+
+Rich Text keeps everything in this document.
+रिच टेक्स्ट इस दस्तावेज़ की हर चीज़ रखता है।
+
+Plain Text keeps everything in this document.
+सादा टेक्स्ट इस दस्तावेज़ की हर चीज़ रखता है।
+
+Checking what each format keeps…
+जाँचा जा रहा है कि हर प्रारूप क्या रखता है…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+“{}” एक सादा टेक्स्ट फ़ाइल है और इस दस्तावेज़ की शैलियाँ नहीं रख सकती। इसे सहेजने के लिए कोई प्रारूप चुनें।
+
+“{}” changed outside this window. Save it under another name, or replace it.
+“{}” इस विंडो के बाहर बदल गई। इसे किसी दूसरे नाम से सहेजें या बदलें।
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+StyledEdit किसी दूसरी फ़ाइल के बदले जाने के जोखिम के बिना “{}” में नई फ़ाइल नहीं सहेज सकता। कोई दूसरा फ़ोल्डर चुनें।
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+“{}” को बदला नहीं गया। फ़ाइल इस विंडो के बाहर बदल गई। मूल फ़ाइल “{}” के रूप में रखी गई है। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+“{}” को बदला नहीं गया। फ़ाइल इस विंडो के बाहर बदल गई। मूल फ़ाइल “{}” में “{}” के रूप में रखी गई है। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+“{}” को बदला नहीं गया। फ़ाइल इस विंडो के बाहर बदल गई। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+“{}” को बदला नहीं गया। फ़ाइल पढ़ी नहीं जा सकती। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+“{}” को बदला नहीं गया। इस फ़ोल्डर में मूल फ़ाइल को नई फ़ाइल के साथ नहीं रखा जा सकता। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+“{}” को बदला नहीं गया। “{}” में मूल फ़ाइल को नई फ़ाइल के साथ नहीं रखा जा सकता। इसे किसी दूसरे नाम से सहेजें।
+
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+“{}” को सहेजा नहीं गया। सहेजने पर यह दस्तावेज़ टेक्स्ट के रूप में लिखा जाता है, और “{}” पर ख़त्म होने वाला नाम किसी दूसरी तरह के दस्तावेज़ के रूप में पढ़ा जाता है। कोई दूसरा नाम चुनें, या फ़ाइल ▸ निर्यात करें से उस फ़ॉर्मैट में एक कॉपी बनाएँ।
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+“{}” सहेजे जाते समय बदल गई, और StyledEdit फ़ाइल को उस नाम पर वापस नहीं ला सका। जो वहाँ था, उसका नाम अब उसी फ़ोल्डर में “{}” है।
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+“{0}” सहेजे जाते समय बदल गई, और StyledEdit फ़ाइल को उस नाम पर वापस नहीं ला सका। जो वहाँ था, उसका नाम अब “{2}” में “{1}” है।
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+“{}” सहेजे जाते समय बदल गई, इसलिए दस्तावेज़ सहेजा नहीं गया। जो वहाँ था, वह फिर से उसी नाम पर है। सहेजने के बाद बची एक फ़ाइल, जिसमें किसी दूसरे प्रोग्राम के बदलाव हो सकते हैं, अब उसी फ़ोल्डर में “{}” नाम से है।
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+“{0}” सहेजे जाते समय बदल गई, इसलिए दस्तावेज़ सहेजा नहीं गया। जो वहाँ था, वह फिर से उसी नाम पर है। सहेजने के बाद बची एक फ़ाइल, जिसमें किसी दूसरे प्रोग्राम के बदलाव हो सकते हैं, अब “{2}” में “{1}” नाम से है।
+
+The original file was kept as “{}”.
+मूल फ़ाइल “{}” के रूप में रखी गई है।
+
+Couldn’t finish saving “{}”.
+“{}” को सहेजना पूरा नहीं हो सका।
+
+The original file was kept in this folder as “{}”.
+मूल फ़ाइल इस फ़ोल्डर में “{}” के रूप में रखी गई है।
+
+The original file was kept in “{}” as “{}”.
+मूल फ़ाइल “{}” में “{}” के रूप में रखी गई है।
+
+Replace “{}”?
+“{}” बदलें?
+
+The original file will be kept in this folder as “{}”.
+मूल फ़ाइल इस फ़ोल्डर में “{}” के रूप में रखी जाएगी।
+
+The original file will be kept in “{}” as “{}”.
+मूल फ़ाइल “{}” में “{}” के रूप में रखी जाएगी।
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+“{}” ऐसी फ़ाइल का लिंक है जो मौजूद नहीं है, इसलिए कुछ भी नहीं सहेजा गया। कोई दूसरा नाम चुनें।
+
+{} (original)
+{} (मूल)
+
+{} (original {})
+{} (मूल {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+इनका एक भाग 120 वर्णों से लंबा है, इसलिए इन्हें “{}” के साथ नहीं रखा जा सकता। टेक्स्ट सहेज लिया गया है, और शीर्षलेख और पादलेख इस विंडो में बने रहेंगे। इन्हें रखने के लिए शीर्षलेख और पादलेख में वह भाग छोटा करें या दस्तावेज़ को रिच टेक्स्ट के रूप में सहेजें।
+
+styles and links in code
+कोड में शैलियाँ और लिंक
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+“{}” में अब भी वे शैलियाँ हैं जो खोलते समय इस दस्तावेज़ में थीं। दस्तावेज़ को सहेजने के लिए कोई प्रारूप चुनें।
+
+“{}” already exists. Replace it?
+“{}” पहले से मौजूद है। इसे बदलें?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+“{}” एक फ़ोल्डर है। कोई दूसरा नाम चुनें, या उसमें सहेजने के लिए फ़ोल्डर खोलें।
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+“{}” फ़ाइल नहीं है, इसलिए इसे बदला नहीं जा सकता। कोई दूसरा नाम चुनें।
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+सहेजते समय यह पता नहीं चल सका कि “{}” इस फ़ोल्डर में पहले से मौजूद है या नहीं, इसलिए कुछ भी नहीं सहेजा गया। कोई दूसरा नाम या दूसरा फ़ोल्डर चुनें।
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+one: StyledEdit {n} दस्तावेज़ को उसकी अपनी फ़ाइल में नहीं सहेज सकता, इसलिए उसे मूल फ़ाइल के पास दिखाए गए नाम से सहेजा जाता है।
+other: StyledEdit {n} दस्तावेज़ों को उनकी अपनी फ़ाइलों में नहीं सहेज सकता, इसलिए उन्हें मूल फ़ाइलों के पास दिखाए गए नामों से सहेजा जाता है।
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit यह नहीं बता सकता कि “{}” इस विंडो के बाहर बदला है या नहीं।
+
+The picture “{}” can’t be read.
+चित्र “{}” पढ़ा नहीं जा सकता।
+
+{n} pictures in this document can’t be read.
+one: इस दस्तावेज़ का {n} चित्र पढ़ा नहीं जा सकता।
+other: इस दस्तावेज़ के {n} चित्र पढ़े नहीं जा सकते।
+
+“{}” is a link to a file that isn’t there.
+“{}” ऐसी फ़ाइल का लिंक है जो मौजूद नहीं है।
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit यह नहीं बता सकता कि “{}” इस विंडो के बाहर बदला है या नहीं। इसे किसी दूसरे नाम से सहेजें या बदलें।

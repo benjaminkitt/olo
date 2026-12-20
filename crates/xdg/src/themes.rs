@@ -86,6 +86,7 @@ pub(crate) fn icon_dirs(id: &str) -> impl Iterator<Item = PathBuf> {
 /// none of its own (`themes/<id>/icons/recolour.txt`: `svg::recolour`),
 /// read once; none for the classic set, or a set without rules.
 pub fn recolour(id: &str) -> Option<&'static crate::svg::Recolour> {
+    const RECOLOUR_LIMIT: u64 = 256 * 1024;
     static RULES: std::sync::OnceLock<Vec<Option<crate::svg::Recolour>>> = std::sync::OnceLock::new();
     RULES
         .get_or_init(|| {
@@ -93,7 +94,9 @@ pub fn recolour(id: &str) -> Option<&'static crate::svg::Recolour> {
                 .iter()
                 .map(|t| {
                     let file = overlays(t.id).map(|d| d.join("icons/recolour.txt")).find(|f| f.is_file())?;
-                    match crate::svg::Recolour::parse(&std::fs::read_to_string(&file).ok()?) {
+                    #[cfg(test)]
+                    crate::open_tests::before_read(&file);
+                    match crate::svg::Recolour::parse(&crate::reference::read_text(&file, RECOLOUR_LIMIT)?) {
                         Ok(rules) => Some(rules),
                         Err(e) => {
                             tracing::warn!("{}: {e}", file.display());

@@ -660,6 +660,12 @@ impl Stage {
         window.as_mut().map(|w| f(w.as_mut()))
     }
 
+    /// Whether its window has gone ([`Stage::close`]), though its looper
+    /// may not have ended it yet.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.get()
+    }
+
     /// Lets the window go: its surface is destroyed.
     pub(crate) fn close(&self) {
         self.closed.set(true);

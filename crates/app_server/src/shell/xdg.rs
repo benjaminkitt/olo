@@ -57,9 +57,25 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         if let (Some(pid), Some(c)) = (pid, &client) {
             *window.meta().owner.borrow_mut() = Some((pid, c.id()));
         }
+        // A new window of an act: marked with it (its step of the cascade,
+        // `place_with_act`), and its tab at its place in the act's block
+        // (`RaiseGroup::tab_base`), so the act's new folders take their
+        // tabs in its order whatever order they were made in.
+        if let Some((act, tab)) = self.raise_groups.born_of(surface.wl_surface()) {
+            window.meta().born_in.set(Some(act));
+            window.meta().tab_order.set(tab);
+        } else if let Some(tab) = self.raise_groups.superseded_tab(surface.wl_surface()) {
+            // (Of an act superseded before its window was made: its tab in
+            // its act's order still, though the act raises nothing.)
+            window.meta().tab_order.set(tab);
+        }
         // New windows come up focused, as on BeOS (and active as they're
-        // put in their place). One that has them only for having just
-        // opened (not shown yet) passes on what it had.
+        // put in their place), but a window of a raise group, or one of a
+        // group superseded, opens under the window that has the keyboard,
+        // without it: its act gives the keyboard as it is raised
+        // (raise_group.rs). One that has them only for having just opened
+        // (not shown yet) passes on what it had.
+        let behind = self.quiet(&window);
         let before = match self.focused_window().filter(|w| !w.meta().placed.get()) {
             Some(new) => new.meta().focus_before.borrow().clone(),
             None => (self.seat.get_keyboard().and_then(|k| k.current_focus()), self.space.elements().find(|w| w.decoration().focused).cloned()),
@@ -67,7 +83,7 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         let opener = before.1.clone();
         *window.meta().focus_before.borrow_mut() = before;
         let near = self.new_window_near(client.as_ref().map(|c| c.id()));
-        place_new_window(&mut self.space, near, &window, true);
+        place_new_window(&mut self.space, near, &window, !behind);
         // Opened from one of its app's floating windows (Preferences ▸
         // Sound's Try It, from the Sound panel), it floats too, over it:
         // zoomed by Focus or tiled, it would be under the window it was
@@ -80,7 +96,17 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             tracing::info!(window = window.id(), opener = opener.id(), "opened from its app's floating window: it floats too");
             Self::restore_float_override(&window, Some(true));
         }
-        self.focus_window(&window);
+        if behind {
+            // (Under the stack of tabs whose panel has the keyboard, if one
+            // has it. When nothing has the keyboard, it opens in front,
+            // still without it.)
+            if let Some(focused) = self.focused_window().or_else(|| self.focused_bundle()).filter(|f| *f != window) {
+                self.stack_under(&window, &focused);
+            }
+            tracing::info!(window = window.id(), "a new window of a raise group: behind, without the keyboard");
+        } else {
+            self.focus_window(&window);
+        }
 
         compositor::add_post_commit_hook(surface.wl_surface(), |state: &mut Self, _, surface| {
             if state.clipboard_helper(surface) {
@@ -101,12 +127,66 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         self.timings.within(|| "a new window".into(), t);
     }
 
+    /// A window naming another parent now, or none. One held for its
+    /// parent (`layout::hold_for_parent`): placed over the new one if
+    /// that is placed, or, naming none now, in the middle of the display
+    /// as one whose parent went (`layout::place_held`), and the windows
+    /// held for it after it. One placed (Tracker's reveal giving an alert
+    /// to the request's first folder, design review, 2026-12-19): it
+    /// keeps its place on the screen (a change of parent isn't one of the
+    /// moves a child follows) and goes to its new parent's workspace, its
+    /// own windows with it.
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        if let Some(held) = self.waiting_for_parent.iter().find(|w| w.0.toplevel() == Some(&surface)).cloned() {
+            self.waiting_for_parent.retain(|w| *w != held);
+            self.acts_changed();
+            self.in_placing_pass(|state| {
+                state.place_held(&held);
+                if held.meta().placed.get() {
+                    state.recentre_children(surface.wl_surface());
+                }
+            });
+            return;
+        }
+        let Some(window) = self.all_windows().into_iter().find(|w| w.0.toplevel() == Some(&surface)) else { return };
+        if !window.meta().placed.get() {
+            return;
+        }
+        window.meta().centred.set(None);
+        let Some(parent) = self.parent_window(&window) else { return };
+        tracing::info!(window = window.id(), parent = parent.id(), "given another parent: to its workspace, where it is on the screen");
+        self.in_placing_pass(|state| {
+            state.go_with(&window, &parent);
+            state.recentre_children(surface.wl_surface());
+        });
+    }
+
     fn app_id_changed(&mut self, _surface: ToplevelSurface) {
         self.check_window_names();
     }
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.screen_fill_surface_gone(surface.wl_surface());
+        // Held for its parent, it goes without being placed; held for it,
+        // its windows are placed now, with or without a parent
+        // (`layout::release_held`), not left out of sight for good.
+        let held = self.waiting_for_parent.iter().find(|w| w.0.toplevel() == Some(&surface)).cloned();
+        self.waiting_for_parent.retain(|w| w.alive() && w.0.toplevel() != Some(&surface));
+        if held.is_some() {
+            self.acts_changed();
+        }
+        self.release_held(surface.wl_surface());
+        // One held that had the keyboard (given it as it opened, before
+        // it drew) hands it back as a window on the screen does.
+        if let Some(held) = held
+            && self.keyboard_on(&held)
+        {
+            self.hand_back_keyboard(&surface);
+        }
+        // An act waiting for it is raised without it, once it has gone.
+        if self.raise_groups.any_due() {
+            self.handle.insert_idle(|state| state.raise_due());
+        }
         // A clipboard tool's window, done: the keyboard back where it was.
         if let Some(i) = self.clipboard_helpers.iter().position(|(w, _)| w.0.toplevel().is_some_and(|t| t == &surface)) {
             let (helper, before) = self.clipboard_helpers.remove(i);
@@ -119,10 +199,6 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             });
             return;
         }
-        // When the focused window goes, a child sheet/dialog hands focus back
-        // to its parent window if still mapped (`SHEET-FOCUS`), otherwise the
-        // next window down takes focus.
-        let parent = surface.parent();
         let Some(window) = self.all_windows().into_iter().find(|w| w.0.toplevel().is_some_and(|t| t == &surface)) else {
             self.clear_fullscreen_surface(surface.wl_surface(), None);
             return;
@@ -135,26 +211,12 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
         if self.space.element_location(&window).is_none() {
             return; // parked: not on screen, nothing to refocus
         }
-        let keyboard = self.seat.get_keyboard().unwrap();
-        let had_focus = match keyboard.current_focus() {
-            Some(KeyboardFocusTarget::Window(w)) => w == window.0,
-            Some(KeyboardFocusTarget::Bundle(w)) => w == window,
-            None => true,
-            _ => false,
-        };
+        let had_focus = self.keyboard_on(&window) || self.seat.get_keyboard().is_some_and(|k| k.current_focus().is_none());
         self.space.unmap_elem(&window);
         // The pointer, if it was on it, is on what was behind it.
         self.repoint_soon();
         if had_focus {
-            if surface.wl_surface().client().is_some() {
-                self.focus_parent_or_topmost(parent.as_ref());
-            } else {
-                // Its client disconnected, its windows being destroyed one
-                // by one: moving the focus now would send the keyboard's
-                // leave to the client going away (wayland-backend aborts
-                // for that, in a destructor). Once it's gone.
-                self.handle.insert_idle(move |state| state.focus_parent_or_topmost(parent.as_ref()));
-            }
+            self.hand_back_keyboard(&surface);
         }
     }
 
@@ -402,12 +464,18 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 // tab menu's layer: the keyboard stays where its choice put
                 // it).
                 let before = state.menus.take_before(g);
-                let start = keyboard.with_grab(|_, grab| grab.start_data().focus.clone()).flatten();
-                let takes = |f: &KeyboardFocusTarget| f.alive() && !matches!(f, KeyboardFocusTarget::LayerSurface(l) if !l.can_receive_keyboard_focus());
-                let back = match &root {
-                    Some(r) if !r.alive() => None,
-                    _ => before.filter(takes).or(root.clone().filter(takes)).or(start.filter(takes)),
+                // A minimized window still has a live surface. It can get
+                // the keyboard back when it is mapped again.
+                let takes = |focus: &KeyboardFocusTarget| {
+                    focus.alive()
+                        && match focus {
+                            KeyboardFocusTarget::Window(w) => state.space.element_location(&WindowElement(w.clone())).is_some(),
+                            KeyboardFocusTarget::Bundle(w) => state.space.element_location(w).is_some(),
+                            KeyboardFocusTarget::LayerSurface(layer) => layer.can_receive_keyboard_focus(),
+                            _ => true,
+                        }
                 };
+                let back = before.filter(takes).or_else(|| root.clone().filter(takes)).or_else(|| keyboard.with_grab(|_, grab| grab.start_data().focus.clone()).flatten().filter(takes));
                 // The grab first: it ignores focus changes until it thinks
                 // itself over, which is only once the popup's surface has
                 // gone too (a kit app keeps it a while), so the window
@@ -415,8 +483,11 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 if keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<Self>>()).unwrap_or(false) {
                     keyboard.unset_grab(state);
                 }
-                if let Some(back) = back.filter(|r| r.alive()) {
-                    keyboard.set_focus(state, Some(back), smithay::utils::SERIAL_COUNTER.next_serial());
+                if root.as_ref().is_none_or(IsAlive::alive) {
+                    match back.filter(|r| r.alive()) {
+                        Some(back) => keyboard.set_focus(state, Some(back), smithay::utils::SERIAL_COUNTER.next_serial()),
+                        None => state.focus_topmost(),
+                    }
                 }
             }
             // Its window draws itself without the menu (a menu bar's title
@@ -839,6 +910,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 tracing::info!("different surface");
                 return;
             }
+            // (One device at a time: `WindowMeta::resize_in_hand`.)
+            if window.meta().resize_in_hand.get() {
+                return;
+            }
             let geometry = window.0.geometry();
             let loc = self.space.element_location(&window).unwrap();
             let (initial_window_location, initial_window_size) = (loc, geometry.size);
@@ -855,7 +930,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // Taken in hand: no longer on its way to a tile it was asked into.
             self.unfollow(&window);
             window.meta().moved_on_purpose.set(true);
-            let grab = TouchResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size };
+            window.meta().resize_in_hand.set(true);
+            let parkings = window.meta().parkings.get();
+            let grab = TouchResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
 
             touch.set_grab(self, grab, serial);
             return;
@@ -870,7 +947,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
         let start_data = pointer.grab_start_data().unwrap();
 
-        let window = self.window_for_surface(surface.wl_surface()).unwrap();
+        // Put away while the press is still down (minimized, or its
+        // workspace left, before a deferred resize begins): nothing to
+        // resize.
+        let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+            return;
+        };
 
         // If the focus was for a different surface, ignore the request.
         if start_data.focus.is_none() || !start_data.focus.as_ref().unwrap().0.same_client_as(&surface.wl_surface().id()) {
@@ -882,6 +964,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     pub(super) fn begin_pointer_resize(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, edges: ResizeEdge) {
         let Some(surface) = window.0.toplevel() else { return };
+        // A finger, or another press, resizing it already: one device at a
+        // time (`WindowMeta::resize_in_hand`).
+        if window.meta().resize_in_hand.get() {
+            return;
+        }
         let geometry = window.0.geometry();
         let loc = self.space.element_location(&window).unwrap();
         let (initial_window_location, initial_window_size) = (loc, geometry.size);
@@ -901,7 +988,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // Taken in hand: no longer on its way to a tile it was asked into.
         self.unfollow(&window);
         window.meta().moved_on_purpose.set(true);
-        let grab = PointerResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size };
+        window.meta().resize_in_hand.set(true);
+        let parkings = window.meta().parkings.get();
+        let grab = PointerResizeSurfaceGrab { start_data, window, edges, initial_window_location, initial_window_size, last_window_size: initial_window_size, finished: false, parkings };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
     }
@@ -950,7 +1039,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.unfollow(&window);
             window.meta().moved_on_purpose.set(true);
             let last_location = start_data.location;
-            let grab = TouchMoveSurfaceGrab { start_data, window, initial_window_location, last_location, started: false, cancelled: false };
+            let parkings = window.meta().parkings.get();
+            let grab = TouchMoveSurfaceGrab { start_data, window, initial_window_location, last_location, started: false, cancelled: false, abandoned: false, parkings };
 
             touch.set_grab(self, grab, serial);
             return;
@@ -994,10 +1084,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if !pressed_on_it {
             start_data.location = pointer.current_location();
         }
-        self.begin_pointer_move(&pointer, window, start_data, serial, None);
+        self.begin_pointer_move(&pointer, window, start_data, serial, None, false);
     }
 
-    pub(super) fn begin_pointer_move(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, bundle_tab: Option<u64>) {
+    /// `inside`: taken from inside with the drag key held
+    /// (`PointerMoveSurfaceGrab::inside`).
+    pub(super) fn begin_pointer_move(&mut self, pointer: &PointerHandle<Self>, window: WindowElement, start_data: PointerGrabStartData<Self>, serial: Serial, bundle_tab: Option<u64>, inside: bool) {
         // The grab unzooms once the pointer moves past the drag threshold.
         // Pressing and releasing a zoomed window leaves it zoomed.
         let Some(initial_window_location) = self.space.element_location(&window) else { return };
@@ -1007,9 +1099,37 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             window.meta().moved_on_purpose.set(true);
         }
         let last_location = start_data.location;
-        let grab = PointerMoveSurfaceGrab { bundle_tab, start_data, window, initial_window_location, last_location, over: None, started: false, unzoomed: false, back_to: None };
+        let parkings = window.meta().parkings.get();
+        let grab = PointerMoveSurfaceGrab {
+            bundle_tab,
+            start_data,
+            window,
+            initial_window_location,
+            last_location,
+            over: None,
+            started: false,
+            unzoomed: false,
+            back_to: None,
+            inside,
+            abandoned: false,
+            parkings,
+        };
 
         pointer.set_grab(self, grab, serial, Focus::Clear);
+    }
+
+    /// `at`, where a window moved from inside goes, with its top no
+    /// higher than the top of the display under `pointer`. Where another
+    /// display lies directly above the pointer, it may go up onto that
+    /// one (and onto one above that, and so on). Its other edges are free.
+    pub(super) fn below_display_top(&self, mut at: Point<f64, Logical>, pointer: Point<f64, Logical>) -> Point<f64, Logical> {
+        let Some(mut display) = self.space.output_under(pointer).next().and_then(|o| self.space.output_geometry(o)) else { return at };
+        let x = pointer.x.floor() as i32;
+        while let Some(above) = self.space.outputs().filter_map(|o| self.space.output_geometry(o)).find(|g| g.contains(Point::from((x, display.loc.y - 1)))) {
+            display = above;
+        }
+        at.y = at.y.max(f64::from(display.loc.y));
+        at
     }
 
     pub(crate) fn unconstrain_popup(&self, popup: &PopupSurface) {
@@ -1103,7 +1223,7 @@ fn popup_parent_origin(popup: &PopupSurface) -> Option<(WlSurface, Point<i32, Lo
 
 /// Whether the surface has a buffer (has been mapped with content), so its
 /// app id and title have been set.
-fn surface_initial_mapped(surface: &WlSurface) -> bool {
+pub(crate) fn surface_initial_mapped(surface: &WlSurface) -> bool {
     smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| s.buffer().is_some()).unwrap_or(false)
 }
 
@@ -1224,9 +1344,59 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
+    /// The act whose new windows `window` shares a step of the cascade
+    /// with, if it does: a new window of an act (`WindowMeta::born_in`)
+    /// whose app groups its windows into tabs, not a dialog or an alert,
+    /// placed the ordinary way (not where a pin, a tile or full screen
+    /// puts it; not put back where it was, which never reaches here).
+    /// The act's new folders open where its first would alone, and form
+    /// their group there, whichever draws first (design review,
+    /// 2026-12-19: the group had opened a step away by chance).
+    fn act_step_rule(&self, window: &WindowElement) -> Option<u64> {
+        let act = window.meta().born_in.get()?;
+        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || super::groups::is_parentless_alert(window) {
+            return None;
+        }
+        if window.meta().fullscreen.get() || self.is_zoomed(window) || Self::tiled(window).is_some() || self.settings.tiling.app_pin(&window.app_id()).is_some() {
+            return None;
+        }
+        (self.groupable(window) && self.group_key(window).is_some()).then_some(act)
+    }
+
+    /// A new window of act `act` (`act_step_rule`) where windows cascade:
+    /// on the first step no window sits on but the act's own new ones
+    /// and windows not placed yet, on the workspace and display it goes
+    /// to (its app's workspace may not be the one showing).
+    fn place_with_act(&mut self, window: &WindowElement, act: Option<u64>) {
+        let Some(act) = act else { return };
+        if self.settings.tiling.new_window_place() != olo_protocol::NewWindowPlace::Cascade {
+            return;
+        }
+        let Some(output) = self.display_of(window) else { return };
+        let Some(area) = super::cascade_area(&self.space, &output) else { return };
+        let counts = |w: &WindowElement| w != window && w.meta().placed.get() && w.meta().born_in.get() != Some(act);
+        let mapped = self.space.element_location(window).is_some();
+        let taken: Vec<Point<i32, Logical>> = if mapped {
+            self.space.elements().filter(|w| counts(w)).filter_map(|w| self.space.element_location(w)).collect()
+        } else {
+            let workspace = window.meta().workspace.get();
+            let parked = self.parked.0.borrow();
+            parked.iter().filter(|w| counts(w) && w.meta().workspace.get() == workspace && self.display_of(w).as_ref() == Some(&output)).map(|w| w.meta().saved_location.get()).collect()
+        };
+        let to = super::cascade_step(area, &taken);
+        if mapped {
+            self.space.relocate_element(window, to);
+        } else {
+            window.meta().saved_location.set(to);
+        }
+    }
+
     /// Centre a new window on its destination display. A launch token
-    /// can send it to a workspace that the display no longer shows.
-    fn place_in_middle(&mut self, surface: &WlSurface, window: &WindowElement) {
+    /// can send it to a workspace that the display no longer shows. A new
+    /// window of act `act` (`act_step_rule`) counts neither the act's
+    /// other new windows nor windows not placed yet among those it steps
+    /// away from.
+    fn place_in_middle(&mut self, surface: &WlSurface, window: &WindowElement, act: Option<u64>) {
         use smithay::desktop::space::SpaceElement;
 
         if self.settings.tiling.new_window_place() != olo_protocol::NewWindowPlace::Center {
@@ -1247,14 +1417,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let centred = centre(size);
         let at = |i: i32| held_in(Rectangle::new(centred + Point::from((i * CASCADE, i * CASCADE)), size), usable, super::ON_SCREEN_MARGIN);
         let mapped = self.space.element_location(window).is_some();
+        let counts = |w: &WindowElement| act.is_none_or(|act| w.meta().placed.get() && w.meta().born_in.get() != Some(act));
         let others: Vec<_> = if mapped {
-            self.space.elements().filter(|w| *w != window).filter_map(|w| self.space.element_geometry(w)).collect()
+            self.space.elements().filter(|w| *w != window && counts(w)).filter_map(|w| self.space.element_geometry(w)).collect()
         } else {
             let parked = self.parked.0.borrow();
             let workspace = window.meta().workspace.get();
             parked
                 .iter()
-                .filter(|w| *w != window && !w.meta().minimized.get() && w.meta().workspace.get() == workspace && self.display_of(w).as_ref() == Some(&output))
+                .filter(|w| *w != window && counts(w) && !w.meta().minimized.get() && w.meta().workspace.get() == workspace && self.display_of(w).as_ref() == Some(&output))
                 .map(|w| Rectangle::new(w.meta().saved_location.get(), SpaceElement::geometry(w).size))
                 .collect()
         };
@@ -1315,6 +1486,31 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         });
     }
 
+    /// Whether the keyboard is on `window`.
+    pub(crate) fn keyboard_on(&self, window: &WindowElement) -> bool {
+        match self.seat.get_keyboard().and_then(|k| k.current_focus()) {
+            Some(KeyboardFocusTarget::Window(w)) => w == window.0,
+            Some(KeyboardFocusTarget::Bundle(w)) => w == *window,
+            _ => false,
+        }
+    }
+
+    /// `surface`'s window, which had the keyboard, has gone: a sheet or
+    /// dialog hands it back to its parent if that is there
+    /// (`SHEET-FOCUS`), else the window in front takes it.
+    fn hand_back_keyboard(&mut self, surface: &ToplevelSurface) {
+        let parent = surface.parent();
+        if surface.wl_surface().client().is_some() {
+            self.focus_parent_or_topmost(parent.as_ref());
+        } else {
+            // Its client disconnected, its windows being destroyed one
+            // by one: moving the focus now would send the keyboard's
+            // leave to the client going away (wayland-backend aborts
+            // for that, in a destructor). Once it's gone.
+            self.handle.insert_idle(move |state| state.focus_parent_or_topmost(parent.as_ref()));
+        }
+    }
+
     pub(crate) fn place_on_content(&mut self, surface: &WlSurface, window: &WindowElement) {
         // (Placed before: only a move asked for before it showed, now.
         // Nothing else is looked up at its every commit: a video's window
@@ -1325,7 +1521,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
         // (Placed now, its first content: its alerts opened before it
-        // showed go over it where it is, below.)
+        // showed go over it where it is, below. One placement pass: an act
+        // it completes is raised once all of this is done.)
+        self.in_placing_pass(|state| state.place_on_first_content(surface, window));
+    }
+
+    fn place_on_first_content(&mut self, surface: &WlSurface, window: &WindowElement) {
         let first = surface_initial_mapped(surface);
         self.place_first_content(surface, window);
         // A new toplevel can take focus before it sets its app id.
@@ -1336,35 +1537,61 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // Even a new window without a saved place can duplicate a
             // restore key. Check once its first content has been placed.
             self.check_window_names();
+            // With alerts or dialogs of its own, into its app's group of
+            // tabs now, not at the next turn: they go over it where it
+            // stays, never shown over where it opened first. So does a
+            // window of an act, or of one superseded, which shows first
+            // where it stays (design review, 2026-12-19, FIX 2 point 4).
+            let of_act = window.meta().born_in.get().is_some() || self.raise_groups.is_superseded(surface);
+            if self.groupable(window) && (self.has_children(surface) || of_act) {
+                self.sync_groups();
+            }
             self.recentre_children(surface);
+            // A window of a group superseded takes the keyboard as any
+            // other from now on; placing the last window of an act raises
+            // the act.
+            self.raise_placed();
+            self.raise_due();
         }
     }
 
     /// [`Self::place_on_content`]'s placing.
-    fn place_first_content(&mut self, surface: &WlSurface, window: &WindowElement) {
-        if surface_initial_mapped(surface) && !self.place_pip(surface) && self.restore_placement(surface) {
-            self.place_over_parent(surface);
-            self.place_alert(surface);
-            self.place_under_pointer(surface);
-            let launch = window.meta().launch_place.borrow_mut().take();
-            if let Some((display, workspace)) = launch {
-                let to = self.space.outputs().find(|o| o.name() == display).cloned();
-                if let Some(to) = to {
-                    self.move_to_display_workspace(window, &to, workspace);
-                } else {
-                    self.move_to_workspace(window, workspace);
-                }
+    pub(crate) fn place_first_content(&mut self, surface: &WlSurface, window: &WindowElement) {
+        // (One that names a parent not placed yet waits for it, out of
+        // sight: `hold_for_parent`.)
+        if surface_initial_mapped(surface) && !self.place_pip(surface) && self.restore_placement(surface) && !self.hold_for_parent(window) {
+            self.place_first_content_now(surface, window);
+        }
+        self.move_asked_before(window);
+    }
+
+    /// [`Self::place_first_content`]'s placing of a window not put back
+    /// where it was: now, or once the parent it waited for was placed
+    /// (`layout::place_held`).
+    pub(crate) fn place_first_content_now(&mut self, surface: &WlSurface, window: &WindowElement) {
+        self.place_over_parent(surface);
+        self.place_alert(surface);
+        self.place_under_pointer(surface);
+        let launch = window.meta().launch_place.borrow_mut().take();
+        let act = if launch.is_none() { self.act_step_rule(window) } else { None };
+        if let Some((display, workspace)) = launch {
+            let to = self.space.outputs().find(|o| o.name() == display).cloned();
+            if let Some(to) = to {
+                self.move_to_display_workspace(window, &to, workspace);
             } else {
-                self.place_on_app_workspace(surface);
+                self.move_to_workspace(window, workspace);
             }
-            self.place_in_middle(surface, window);
-            self.place_by_app_pin(surface);
-            self.place_beside_deskbar(surface);
-            // New (not one coming back as it was): it glows a moment, if asked.
-            let a = &self.settings.appearance;
-            if a.glow_new_windows && a.glow_seconds > 0 {
-                window.meta().glow.set(Some((std::time::Instant::now(), std::time::Duration::from_secs(a.glow_seconds.min(60) as u64))));
-            }
+        } else {
+            self.place_on_app_workspace(surface);
+        }
+        self.place_with_act(window, act);
+        self.place_in_middle(surface, window, act);
+        self.place_by_app_pin(surface);
+        self.place_beside_deskbar(surface);
+        // New (not one coming back as it was): it glows a moment, if asked.
+        let a = &self.settings.appearance;
+        if a.glow_new_windows && a.glow_seconds > 0 {
+            window.meta().glow.set(Some((std::time::Instant::now(), std::time::Duration::from_secs(a.glow_seconds.min(60) as u64))));
         }
         self.move_asked_before(window);
     }

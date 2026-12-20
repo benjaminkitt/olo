@@ -3906,7 +3906,8 @@ mod tests {
             bus: None,
             a11y: None,
         };
-        let outcome = moving::Outcome { went: vec![moving::Went { pid: 100, now: 100, app_id: "olo.styled-edit".into(), windows: vec![7], how: "kit", note: None }], stayed: Vec::new() };
+        let outcome =
+            moving::Outcome { went: vec![moving::Went { pid: 100, now: 100, app_id: "olo.styled-edit".into(), windows: vec![7], how: "kit", note: None, not_placed: Vec::new() }], stayed: Vec::new() };
         let v = take_result_json(&s, &outcome);
         assert_eq!(v["name"], "agent");
         assert_eq!(v["pid"], 4242);

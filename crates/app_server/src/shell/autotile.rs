@@ -3454,7 +3454,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         let leaves = self.auto_leaves();
         let order: Vec<WindowElement> = self.space.elements().cloned().collect();
         let Some(top_tile) = order.iter().rposition(|w| leaves.contains_key(&w.id())) else { return };
-        let alert = |w: &&WindowElement| !leaves.contains_key(&w.id()) && super::groups::is_alert(w);
+        // (Not one placed behind as a superseded act's, or not raised yet:
+        // `keep_alerts_over_focus`.)
+        let alert = |w: &&WindowElement| !leaves.contains_key(&w.id()) && super::groups::is_alert(w) && !w.meta().kept_back.get() && !self.quiet(w);
         if !order[..top_tile].iter().any(|w| alert(&w)) {
             return;
         }

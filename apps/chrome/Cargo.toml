@@ -30,6 +30,7 @@ zstd = "0.14"
 quick-xml = "0.42"
 olo-pqc = { workspace = true, features = ["tls"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
+rustix = { version = "1", features = ["net", "process"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 olo-theme.workspace = true
 olo-keychain.workspace = true

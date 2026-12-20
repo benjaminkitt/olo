@@ -196,7 +196,7 @@ pub fn open(id: &str, bytes: &[u8], password: &str) -> Result<Opened, String> {
         if let Some(schema) = schema(kind) {
             attributes.entry("xdg:schema".into()).or_insert_with(|| schema.into());
         }
-        items.push(Item { id: 0, label, attributes, secret, content_type: "text/plain".into(), created, modified });
+        items.push(Item { id: 0, label, attributes, secret, content_type: "text/plain".into(), created, modified, login_provenance: None });
     }
     Ok(Opened::Keyring(Keyring { id: id.to_owned(), label, items }))
 }

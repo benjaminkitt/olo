@@ -390,7 +390,10 @@ pub fn plan(snaps: &[Snapshot], socket: &str) -> Result<Plan, String> {
 }
 
 // Close may have cleared the store after the peer accepted an edit.
-// Compare everything except the revision and times the peer assigns.
+// Compare everything except the revision and times the peer assigns,
+// and the fields as they are sent (`fields::for_core`): 1Password works
+// out one-time codes and key attributes again at each read, so a code
+// read before is no edit.
 fn received(e: &Entry, item: &Item, state: ItemState) -> bool {
     let local = &e.item;
     e.dirty
@@ -400,13 +403,13 @@ fn received(e: &Entry, item: &Item, state: ItemState) -> bool {
         && local.vault_id == item.vault_id
         && local.title == item.title
         && local.category == item.category
-        && local.fields == item.fields
         && local.sections == item.sections
         && local.notes == item.notes
         && local.tags == item.tags
         && local.websites == item.websites
         && local.files == item.files
         && local.document == item.document
+        && fields::for_core(&local.fields) == fields::for_core(&item.fields)
 }
 
 /// [`plan`] for one account.
@@ -1371,6 +1374,10 @@ mod tests {
         w.sync();
         let mut item = w.local("GitHub").unwrap();
         item.title = "sam".into();
+        // (Its one-time code as read a step before: 1Password works it
+        // out again at each read, so the next read brings another.)
+        let otp = item.fields.iter_mut().find(|f| f.field_type == onepassword::ItemFieldType::Totp).unwrap();
+        otp.details = Some(onepassword::ItemFieldDetails::Otp(onepassword::OtpFieldDetails { code: Some("earlier".into()), error_message: None }));
         w.vault.put(&item).unwrap();
         w.vault.save().unwrap();
         let plan = w.plan();

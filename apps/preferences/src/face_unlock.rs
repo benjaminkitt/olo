@@ -54,9 +54,12 @@ struct Link {
 fn service_dirs() -> Option<impl Iterator<Item = PathBuf>> {
     let exe = std::env::current_exe().ok()?;
     let exe = PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
-    let here = exe.parent()?.to_path_buf();
-    let built = std::fs::read_to_string(here.join("../share/olo/build-dir")).ok().map(|s| PathBuf::from(s.trim()));
-    Some([Some(here), built].into_iter().flatten().filter(|d| d.join("olo-faced").is_file()))
+    Some(service_dirs_in(exe.parent()?.to_path_buf()))
+}
+
+fn service_dirs_in(here: PathBuf) -> impl Iterator<Item = PathBuf> {
+    let built = olo_xdg::reference::read_text(&here.join("../share/olo/build-dir"), 16 * 1024).map(|s| PathBuf::from(s.trim()));
+    [Some(here), built].into_iter().flatten().filter(|d| d.join("olo-faced").is_file())
 }
 
 fn sources() -> Option<(PathBuf, PathBuf, PathBuf)> {
@@ -298,4 +301,64 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             ui.note(n);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn face_service_lookup_skips_a_nonregular_build_marker() {
+        const CHILD: &str = "OLO_TEST_FACE_BUILD_FIFO";
+        if let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) {
+            let bin = root.join("bin");
+            let share = root.join("share/olo");
+            let build = root.join("tree/target/release");
+            for dir in [&bin, &share, &build] {
+                fs::create_dir_all(dir).unwrap();
+            }
+            for dir in [&bin, &build] {
+                fs::write(dir.join("olo-faced"), "").unwrap();
+            }
+            let marker = share.join("build-dir");
+            let name = std::ffi::CString::new(marker.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: The NUL-terminated name belongs to the test's private directory.
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            let dirs = service_dirs_in(bin.clone()).collect::<Vec<_>>();
+            assert_eq!(dirs.as_slice(), std::slice::from_ref(&bin));
+            fs::remove_file(&marker).unwrap();
+            let alias = PathBuf::from("/proc/self/cwd/tree/target/release");
+            assert_eq!(alias.canonicalize().unwrap(), build.canonicalize().unwrap());
+            fs::write(marker, " /proc/self/cwd/tree/target/release\n").unwrap();
+            assert_eq!(service_dirs_in(bin.clone()).collect::<Vec<_>>(), [bin, alias]);
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env_clear()
+            .env(CHILD, dir.path())
+            .current_dir(dir.path())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "{status}");
+                return;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                child.wait().unwrap();
+                panic!("face service lookup blocked on build-dir");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }

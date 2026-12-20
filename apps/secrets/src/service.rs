@@ -298,6 +298,7 @@ impl Portal {
                         content_type: "application/octet-stream".into(),
                         created: t,
                         modified: t,
+                        login_provenance: None,
                     };
                     let before = store.data.clone();
                     let Some(n) = store.put(store::LOGIN, item, true) else { return (2, HashMap::new()) };
@@ -560,18 +561,20 @@ impl CollectionObj {
             properties.get(ITEM_ATTRIBUTES).and_then(|v| HashMap::<String, String>::try_from(v.try_clone().ok()?).ok()).unwrap_or_default().into_iter().collect();
         let value = self.state.opened(&secret, &header)?;
         let t = store::now();
-        let item = Item { id: 0, label, attributes, secret: value, content_type: secret.3.clone(), created: t, modified: t };
+        let item = Item { id: 0, label, attributes, secret: value, content_type: secret.3.clone(), created: t, modified: t, login_provenance: None };
         let (n, existed) = {
             let mut store = self.state.store();
             let previous = (id != store::SESSION).then(|| store.data.clone());
             let before: Vec<(u64, String)> = store.collection(&id).map(|c| c.items.iter().map(|i| (i.id, i.label.clone())).collect()).unwrap_or_default();
-            let attributes = item.attributes.clone();
             let n = store.put(&id, item, replace).ok_or_else(|| Error::NoSuchObject(id.clone()))?;
             let old = before.into_iter().find(|(m, _)| *m == n);
             // (Replaced under another label: the old one's gone there.)
             if let Some((_, label)) = &old
-                && store.collection(&id).and_then(|c| c.item(n)).is_some_and(|i| i.label != *label)
+                && let Some(item) = store.collection(&id).and_then(|c| c.item(n))
+                && item.label != *label
             {
+                // Replacing a row keeps its full attributes.
+                let attributes = item.attributes.clone();
                 store.note_gone(&id, label, &attributes);
             }
             store.note_changed(&id, n);

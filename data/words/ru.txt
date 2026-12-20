@@ -7663,9 +7663,6 @@ Hold duration:
 Hold it there…
 Удерживайте…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-Удерживайте клавишу и перетаскивайте внутри окна с рамкой Olo. Левая кнопка перемещает окно, а правая меняет его размер. Пока клавиша нажата, приложение не получает щелчки левой или правой кнопкой мыши.
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 Говорите, удерживая кнопку микрофона, или нажмите её один раз, чтобы записывать до нажатия кнопки «Отправить».
 
@@ -15639,6 +15636,9 @@ Saving {}…
 
 Saving…
 Сохранение…
+
+Exporting…
+Экспорт…
 
 Scala
 Scala
@@ -24615,6 +24615,9 @@ Armada удалён: {}
 
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {} ответил другим ключом, не тем, что этот компьютер знает для него (сейчас {}; известный записан в строке {} файла {}). Возможно, кто-то стоит между вами и хостом, или хост переустановили. Ему ничего не отправлено. Если его переустановили, забудьте старый ключ командой: ssh-keygen -R {}
+
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} ответил ключом, отозванным на этом компьютере ({}, запись об отзыве в строке {} файла {}). Узлу ничего не отправлено. Пока эта строка есть в файле, ключ будет отклоняться.
 
 {} answered {} (not a speed test server?)
 {} отвечает {} (возможно, это не сервер проверки скорости)
@@ -35881,6 +35884,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 Некоторые окна остались на экране агента.
 
+The windows didn’t reach {}. They are on your desktop.
+Окна не попали в «{}». Они находятся на вашем рабочем столе.
+
+Some windows didn’t reach {}. They are on your desktop.
+Некоторые окна не попали в «{}». Они находятся на вашем рабочем столе.
+
 The windows couldn’t be moved.
 Не удалось переместить окна.
 
@@ -36064,12 +36073,6 @@ Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Два пути ведут к одному и тому же защищённому файлу или папке ({} совпадает с {}), поэтому Резервное копирование не может их отличить. Ничего не было записано.
 
-“{}” can’t be saved here with its styles.
-Не удалось сохранить «{}» здесь вместе со стилями.
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-Этот диск не может хранить шрифты, цвета и изображения документа, поэтому ничего не было сохранено. Чтобы сохранить их, выберите Файл ▸ Экспортировать в формат вроде OpenDocument или сохраните документ на другой диск.
-
 The styles of “{}” couldn’t be read.
 Не удалось прочитать стили «{}».
 
@@ -36112,6 +36115,12 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Резервное копирование не может отменить замену ключа этого компьютера, если здесь нет хотя бы одного его файла. Ничего не изменено. Сначала восстановите локальные файлы или снимите флажок с Token Manager.
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: Резервное копирование не может отменить замену ключа этого компьютера без файла «passwords.vault» здесь. Ничего не изменено. Верните файл на место или откройте Passwords, чтобы создать новое хранилище, затем повторите импорт. Или снимите флажок с Passwords.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: не удалось записать в связку ключей для входа, и Резервное копирование не смогло проверить, изменилось ли значение. Чтобы восстановить прежние данные, импортируйте «{}», оставив флажок только на {}.
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: не удалось записать в связку ключей для входа, и Резервное копирование не смогло проверить, изменилось ли значение. Импортируйте «{}», чтобы восстановить прежние данные.
 
@@ -36139,8 +36148,8 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Этот вход принадлежит Token Manager на {} и не затронет другие ваши сеансы.
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit ещё читал или сохранял документ, поэтому копия не сохранена.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit ещё читал, сохранял или экспортировал документ, поэтому копия не сохранена.
 
 The document closed before the copy could be saved.
 Документ закрылся до того, как удалось сохранить копию.
@@ -36151,8 +36160,14 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
 Не удалось прочитать файл документа, поэтому ничего не экспортировано.
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit ещё читал документ или его окно закрылось, поэтому ничего не экспортировано.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit скоро перезапустится для обновления, поэтому ничего не экспортировано. Повторите экспорт после перезапуска.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit ещё читал, сохранял или экспортировал документ, поэтому ничего не экспортировано.
+
+The document closed before it could be exported.
+Документ закрылся до того, как его удалось экспортировать.
 
 Import stopped part-way
 Импорт остановлен на полпути
@@ -36441,3 +36456,384 @@ Its pictures couldn’t be stored. Free some space in your home folder, then ope
 
 Its pictures couldn’t be stored. {}
 Не удалось сохранить его изображения. {}
+
+Save changes to “{}” before closing?
+Сохранить изменения в «{}» перед закрытием?
+
+Save changes to “{}” before quitting?
+Сохранить изменения в «{}» перед выходом?
+
+Save changes to “{}” before reverting?
+Сохранить изменения в «{}» перед возвратом к сохранённой версии?
+
+Save changes to “{}” before moving on?
+Сохранить изменения в «{}» перед тем как продолжить?
+
+Your changes will be lost if you don’t save them.
+Если не сохранить изменения, они будут потеряны.
+
+Save changes to {n} documents before quitting?
+one: Сохранить изменения в {n} документе перед выходом?
+few: Сохранить изменения в {n} документах перед выходом?
+many: Сохранить изменения в {n} документах перед выходом?
+other: Сохранить изменения в {n} документах перед выходом?
+
+Save changes to {n} documents before closing?
+one: Сохранить изменения в {n} документе перед закрытием?
+few: Сохранить изменения в {n} документах перед закрытием?
+many: Сохранить изменения в {n} документах перед закрытием?
+other: Сохранить изменения в {n} документах перед закрытием?
+
+Save changes to {n} files before quitting?
+one: Сохранить изменения в {n} файле перед выходом?
+few: Сохранить изменения в {n} файлах перед выходом?
+many: Сохранить изменения в {n} файлах перед выходом?
+other: Сохранить изменения в {n} файлах перед выходом?
+
+Save changes to {n} files before closing?
+one: Сохранить изменения в {n} файле перед закрытием?
+few: Сохранить изменения в {n} файлах перед закрытием?
+many: Сохранить изменения в {n} файлах перед закрытием?
+other: Сохранить изменения в {n} файлах перед закрытием?
+
+Save {n} messages as drafts before quitting?
+one: Сохранить {n} сообщение как черновик перед выходом?
+few: Сохранить {n} сообщения как черновики перед выходом?
+many: Сохранить {n} сообщений как черновики перед выходом?
+other: Сохранить {n} сообщений как черновики перед выходом?
+
+Save {n} messages as drafts before closing?
+one: Сохранить {n} сообщение как черновик перед закрытием?
+few: Сохранить {n} сообщения как черновики перед закрытием?
+many: Сохранить {n} сообщений как черновики перед закрытием?
+other: Сохранить {n} сообщений как черновики перед закрытием?
+
+Messages you don’t save will be lost.
+Несохранённые сообщения будут потеряны.
+
+The {n} that were never saved go to {} under the names shown.
+one: {n} ни разу не сохранённый документ будет сохранён в «{}» под указанным именем.
+few: {n} ни разу не сохранённых документа будут сохранены в «{}» под указанными именами.
+many: {n} ни разу не сохранённых документов будут сохранены в «{}» под указанными именами.
+other: {n} ни разу не сохранённых документов будут сохранены в «{}» под указанными именами.
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: Папка «{0}» не найдена, поэтому {n} ни разу не сохранённый документ будет сохранён в «{1}» под указанным именем.
+few: Папка «{0}» не найдена, поэтому {n} ни разу не сохранённых документа будут сохранены в «{1}» под указанными именами.
+many: Папка «{0}» не найдена, поэтому {n} ни разу не сохранённых документов будут сохранены в «{1}» под указанными именами.
+other: Папка «{0}» не найдена, поэтому {n} ни разу не сохранённых документов будут сохранены в «{1}» под указанными именами.
+
+Saving {n} documents…
+one: Сохранение {n} документа…
+few: Сохранение {n} документов…
+many: Сохранение {n} документов…
+other: Сохранение {n} документов…
+
+Saving {n} files…
+one: Сохранение {n} файла…
+few: Сохранение {n} файлов…
+many: Сохранение {n} файлов…
+other: Сохранение {n} файлов…
+
+Saving {n} messages as drafts…
+one: Сохранение {n} сообщения как черновика…
+few: Сохранение {n} сообщений как черновиков…
+many: Сохранение {n} сообщений как черновиков…
+other: Сохранение {n} сообщений как черновиков…
+
+{n} documents couldn’t be saved.
+one: Не удалось сохранить {n} документ.
+few: Не удалось сохранить {n} документа.
+many: Не удалось сохранить {n} документов.
+other: Не удалось сохранить {n} документов.
+
+{n} files couldn’t be saved.
+one: Не удалось сохранить {n} файл.
+few: Не удалось сохранить {n} файла.
+many: Не удалось сохранить {n} файлов.
+other: Не удалось сохранить {n} файлов.
+
+{n} messages couldn’t be saved as drafts.
+one: Не удалось сохранить {n} сообщение как черновик.
+few: Не удалось сохранить {n} сообщения как черновики.
+many: Не удалось сохранить {n} сообщений как черновики.
+other: Не удалось сохранить {n} сообщений как черновики.
+
+The other {n} documents were saved.
+one: Ещё {n} документ сохранён.
+few: Ещё {n} документа сохранены.
+many: Ещё {n} документов сохранены.
+other: Ещё {n} документов сохранены.
+
+The other {n} files were saved.
+one: Ещё {n} файл сохранён.
+few: Ещё {n} файла сохранены.
+many: Ещё {n} файлов сохранены.
+other: Ещё {n} файлов сохранены.
+
+The other {n} messages were saved as drafts.
+one: Ещё {n} сообщение сохранено как черновик.
+few: Ещё {n} сообщения сохранены как черновики.
+many: Ещё {n} сообщений сохранены как черновики.
+other: Ещё {n} сообщений сохранены как черновики.
+
+{} is still open, and nothing was closed.
+Приложение {} по-прежнему открыто, ничего не было закрыто.
+
+Saved
+Сохранено
+
+{} · Not saved
+{} · Не сохранено
+
+Not saved
+Не сохранено
+
+There isn’t enough room on the disk for “{}”.
+На диске недостаточно места для «{}».
+
+You don’t have permission to change “{}”.
+У вас нет прав на изменение «{}».
+
+You don’t have permission to save in “{}”.
+У вас нет прав на сохранение в «{}».
+
+“{}” is on a read-only disk.
+«{}» находится на диске, доступном только для чтения.
+
+The folder “{}” can’t be found.
+Папка «{}» не найдена.
+
+“{0}” is on “{1}”, which isn’t connected.
+«{0}» находится на «{1}», который не подключён.
+
+“{}” changed outside this window.
+«{}» изменился вне этого окна.
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+Новые файлы нельзя сохранить в «{}» без риска заменить другой файл.
+
+It couldn’t be written ({}).
+Не удалось записать файл ({}).
+
+Untitled
+Без названия
+
+Untitled {}
+Без названия {}
+
+Saved in {}
+Сохранено в «{}»
+
+Saved in {n} folders
+one: Сохранено в {n} папке
+few: Сохранено в {n} папках
+many: Сохранено в {n} папках
+other: Сохранено в {n} папках
+
+Save new documents in:
+Сохранять новые документы в:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+Папка «{0}» не найдена. Пока она не появится снова, новые документы будут сохраняться в «{1}».
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+При выборе «Сохранить все» ни разу не сохранённые документы попадают в эту папку, и окно сохранения для новых документов открывается в ней.
+
+Accent Colour
+Акцентный цвет
+
+Accent colour:
+Акцентный цвет:
+
+The project’s accent colour wasn’t changed: {}
+Акцентный цвет проекта не изменён: {}
+
+The accent colour of “{}” wasn’t changed: {}
+Акцентный цвет проекта «{}» не изменён: {}
+
+{} on {}, {}
+{} на {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{}: акцентный цвет проекта «{}» изменён на {}
+
+{} removed the accent colour of the project “{}”
+{}: акцентный цвет проекта «{}» удалён
+
+Rich Text (RTF)
+Форматированный текст (RTF)
+
+fonts
+шрифты
+
+text sizes
+размеры текста
+
+colours
+цвета
+
+underline
+подчёркивание
+
+alignment
+выравнивание
+
+indents
+отступы
+
+tab stops
+позиции табуляции
+
+table column widths
+ширина столбцов таблиц
+
+picture sizes
+размеры изображений
+
+header and footer
+колонтитулы
+
+spaces or tabs at the start of a line
+пробелы и табуляции в начале строки
+
+unreadable pictures
+нечитаемые изображения
+
+List join: {}, {}
+{}, {}
+
+Markdown can’t keep: {}.
+Markdown не может сохранить: {}.
+
+Plain Text keeps only the text of this document.
+Простой текст сохраняет только текст этого документа.
+
+Markdown keeps everything in this document.
+Markdown сохраняет всё содержимое этого документа.
+
+Rich Text keeps everything in this document.
+Форматированный текст сохраняет всё содержимое этого документа.
+
+Plain Text keeps everything in this document.
+Простой текст сохраняет всё содержимое этого документа.
+
+Checking what each format keeps…
+Проверка того, что сохраняет каждый формат…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+«{}» является файлом простого текста и не может сохранить стили этого документа. Выберите формат для сохранения.
+
+“{}” changed outside this window. Save it under another name, or replace it.
+«{}» изменён вне этого окна. Сохраните документ под другим именем или замените файл.
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+StyledEdit не может сохранить новый файл в «{}» без риска заменить другой файл. Выберите другую папку.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+«{}» не был заменён. Файл изменился вне этого окна. Исходный файл сохранён под именем «{}». Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+«{}» не был заменён. Файл изменился вне этого окна. Исходный файл сохранён в «{}» под именем «{}». Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+«{}» не был заменён. Файл изменился вне этого окна. Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+«{}» не был заменён. Файл не удаётся прочитать. Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+«{}» не был заменён. В этой папке нельзя сохранить исходный файл рядом с новым. Сохраните документ под другим именем.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+«{}» не был заменён. В «{}» нельзя сохранить исходный файл рядом с новым. Сохраните документ под другим именем.
+
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+«{}» не был сохранён. При сохранении этот документ записывается как текст, а имя, оканчивающееся на «{}», читается как документ другого типа. Выберите другое имя или создайте копию в этом формате через Файл ▸ Экспортировать.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+«{}» изменился во время сохранения, и StyledEdit не смог вернуть файлу это имя. То, что там было, теперь называется «{}» в той же папке.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+«{}» изменился во время сохранения, и StyledEdit не смог вернуть файлу это имя. То, что там было, теперь называется «{}» в папке «{}».
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+«{}» изменился во время сохранения, поэтому документ не был сохранён. То, что там было, снова называется так же. Файл, оставшийся после сохранения, в котором могут быть изменения другой программы, теперь называется «{}» в той же папке.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+«{}» изменился во время сохранения, поэтому документ не был сохранён. То, что там было, снова называется так же. Файл, оставшийся после сохранения, в котором могут быть изменения другой программы, теперь называется «{}» в папке «{}».
+
+The original file was kept as “{}”.
+Исходный файл сохранён под именем «{}».
+
+Couldn’t finish saving “{}”.
+Не удалось завершить сохранение «{}».
+
+The original file was kept in this folder as “{}”.
+Исходный файл сохранён в этой папке под именем «{}».
+
+The original file was kept in “{}” as “{}”.
+Исходный файл сохранён в «{}» под именем «{}».
+
+Replace “{}”?
+Заменить «{}»?
+
+The original file will be kept in this folder as “{}”.
+Исходный файл будет сохранён в этой папке под именем «{}».
+
+The original file will be kept in “{}” as “{}”.
+Исходный файл будет сохранён в «{}» под именем «{}».
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+«{}» является ссылкой на несуществующий файл, поэтому ничего не сохранено. Выберите другое имя.
+
+{} (original)
+{} (оригинал)
+
+{} (original {})
+{} (оригинал {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+Одна из частей длиннее 120 символов, поэтому их нельзя хранить вместе с «{}». Текст сохранён, а колонтитулы остаются в этом окне. Чтобы сохранить их, сократите эту часть в окне «Колонтитулы» или сохраните документ как форматированный текст.
+
+styles and links in code
+стили и ссылки в коде
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+«{}» всё ещё содержит стили, которые были у этого документа при открытии. Выберите формат для сохранения документа.
+
+“{}” already exists. Replace it?
+«{}» уже существует. Заменить?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+«{}» является папкой. Выберите другое имя или откройте папку, чтобы сохранить в ней.
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+«{}» не является файлом, поэтому его нельзя заменить. Выберите другое имя.
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+Не удалось выяснить, существует ли «{}» в этой папке, поэтому ничего не сохранено. Выберите другое имя или другую папку.
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+one: StyledEdit не может сохранить {n} документ в его собственном файле, поэтому сохраняет его рядом с оригиналом под указанным именем.
+few: StyledEdit не может сохранить {n} документа в их собственных файлах, поэтому сохраняет их рядом с оригиналами под указанными именами.
+many: StyledEdit не может сохранить {n} документов в их собственных файлах, поэтому сохраняет их рядом с оригиналами под указанными именами.
+other: StyledEdit не может сохранить {n} документа в их собственных файлах, поэтому сохраняет их рядом с оригиналами под указанными именами.
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit не может определить, изменился ли «{}» вне этого окна.
+
+The picture “{}” can’t be read.
+Не удаётся прочитать изображение «{}».
+
+{n} pictures in this document can’t be read.
+one: Не удаётся прочитать {n} изображение в этом документе.
+few: Не удаётся прочитать {n} изображения в этом документе.
+many: Не удаётся прочитать {n} изображений в этом документе.
+other: Не удаётся прочитать изображения в этом документе: {n}.
+
+“{}” is a link to a file that isn’t there.
+«{}» является ссылкой на несуществующий файл.
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit не может определить, изменился ли «{}» вне этого окна. Сохраните документ под другим именем или замените файл.

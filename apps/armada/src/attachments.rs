@@ -388,7 +388,7 @@ impl ArmadaApp {
                 let files = match held {
                     Clipboard::Files(paths) => paths.into_iter().map(Attached::file).collect(),
                     Clipboard::Picture { mime, bytes } => vec![Attached::picture(&mime, bytes)],
-                    Clipboard::Text(_) | Clipboard::Nothing => return,
+                    Clipboard::Text(_) | Clipboard::TextTooLarge | Clipboard::Nothing => return,
                 };
                 self.message_attach(from, &key, files);
                 cx.invalidate();

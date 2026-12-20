@@ -247,6 +247,7 @@ struct Model {
     mark: Option<Option<usize>>,
     typing: TypeSelect,
     drag: Option<Drag>,
+    rows_revision: u64,
     /// How many rows it had and how tall each was, as last shown.
     rows: usize,
     row_height: f32,
@@ -304,6 +305,7 @@ impl ListModel {
             mark: None,
             typing: TypeSelect::default(),
             drag: None,
+            rows_revision: 0,
             rows: 0,
             row_height: m::LIST_ROW,
             over: Vec::new(),
@@ -557,6 +559,17 @@ impl ListModel {
         self.0.borrow_mut().drag = None;
     }
 
+    /// Put away the held interaction and invalidate input handlers built
+    /// for the previous rows. The view redraws after replacing them.
+    pub(crate) fn rows_replaced(&self) {
+        self.let_go();
+        self.0.borrow_mut().rows_revision += 1;
+    }
+
+    fn has_rows_revision(&self, revision: u64) -> bool {
+        self.0.borrow().rows_revision == revision
+    }
+
     /// Gives the list the keyboard (none, where it never takes it:
     /// [`ColumnListView::keyboard`]).
     pub fn focus(&self, cx: &mut WindowCx) {
@@ -704,6 +717,14 @@ impl Cell<'_> {
         let text = text.into();
         cell_text(g, self.bounds, self.align, text.clone(), font, color);
         self.texts.push(text);
+    }
+
+    /// Its text in `font` and `color`, which agents read as `read`, where
+    /// that says what the cell shows beside it too: "Cedar Market, Teal"
+    /// for a project's name drawn after its accent colour's chip.
+    pub fn text_read_as(&mut self, g: &mut Painter, text: impl Into<SharedString>, read: impl Into<SharedString>, font: Font, color: Hsla) {
+        cell_text(g, self.bounds, self.align, text.into(), font, color);
+        self.texts.push(read.into());
     }
 
     /// A file's name in `font` and `color`: too long, it is cut in its
@@ -1188,9 +1209,9 @@ impl<V: View> IntoElement for ColumnListView<V> {
         let (rows, row_h, columns, handlers, focused, bare) = (self.rows, self.row_height, self.columns.clone(), self.handlers.clone(), self.focused && self.keyboard, self.bare);
         // (A bare list has no frame, nor one told it has none.)
         let framed = self.framed && !bare;
-        let (scroll, focus) = {
+        let (scroll, focus, revision) = {
             let m = model.0.borrow();
-            (m.scroll.clone(), m.focus.clone())
+            (m.scroll.clone(), m.focus.clone(), m.rows_revision)
         };
         let total: f32 = widths(&model.0.borrow(), &columns).iter().sum();
         let first_width = shown_widths(&model.0.borrow(), &columns).first().copied().unwrap_or(0.0);
@@ -1332,9 +1353,21 @@ impl<V: View> IntoElement for ColumnListView<V> {
         .paint_key(style::key(model.0.borrow().mark))
         .absolute()
         .inset_0()
-        .on_any_mouse_down(move |e, cx| rows_pressed(&down_model, &down_handlers, e, cx))
-        .on_drag_move(move |e, cx| rows_dragged(&move_model, &move_handlers, first_width, e, cx))
-        .on_window_mouse_up(move |e, cx| rows_released(&up_model, &up_handlers, e, cx));
+        .on_any_mouse_down(move |e, cx| {
+            if down_model.has_rows_revision(revision) {
+                rows_pressed(&down_model, &down_handlers, e, cx);
+            }
+        })
+        .on_drag_move(move |e, cx| {
+            if move_model.has_rows_revision(revision) {
+                rows_dragged(&move_model, &move_handlers, revision, first_width, e, cx);
+            }
+        })
+        .on_window_mouse_up(move |e, cx| {
+            if up_model.has_rows_revision(revision) {
+                rows_released(&up_model, &up_handlers, e, cx);
+            }
+        });
 
         // Behind the rows (where layout put them, as it put the header):
         // what's said when there are none.
@@ -1472,9 +1505,30 @@ impl<V: View> IntoElement for ColumnListView<V> {
         let key_model = model.clone();
         root.on_key_down(move |e: &KeyDownEvent, cx| {
             let k = &e.keystroke;
+            let key = k.key.as_str();
             let command = k.modifiers.control || k.modifiers.platform;
-            if !command && !k.modifiers.alt && key_model.0.borrow().header_cursor.is_some() {
-                header_key(&key_model, &handlers, &k.key, cx);
+            let on_header = !command && !k.modifiers.alt && key_model.0.borrow().header_cursor.is_some();
+            if !key_model.has_rows_revision(revision) {
+                // A stale activation must not fall through to the window's
+                // default button. Leave keys the list does not own alone.
+                let taken = if on_header {
+                    matches!(key, "left" | "right" | "down" | "enter" | "space")
+                } else {
+                    match (key, command, k.modifiers.alt) {
+                        ("up" | "down" | "pageup" | "pagedown" | "home" | "end", false, false) => true,
+                        ("enter", false, false) => !k.modifiers.shift && handlers.open.is_some(),
+                        ("space", false, false) => names.is_some() && key_model.typing(),
+                        ("a", true, false) => !k.modifiers.shift,
+                        _ => false,
+                    }
+                };
+                if taken {
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            if on_header {
+                header_key(&key_model, &handlers, key, cx);
                 return;
             }
             let page = ((f32::from(key_model.scroll().bounds().size.height) - 4.0) / row_h).floor().max(1.0) as isize;
@@ -1499,7 +1553,7 @@ impl<V: View> IntoElement for ColumnListView<V> {
                     return;
                 }
             }
-            let (by, to): (Option<isize>, Option<usize>) = match (k.key.as_str(), command, k.modifiers.alt) {
+            let (by, to): (Option<isize>, Option<usize>) = match (key, command, k.modifiers.alt) {
                 ("down", false, false) => (Some(1), None),
                 ("up", false, false) => (Some(-1), None),
                 ("pagedown", false, false) => (Some(page), None),
@@ -1720,7 +1774,7 @@ fn rows_pressed(model: &ListModel, h: &Handlers, e: &MouseDownEvent, cx: &mut Wi
 }
 
 /// The pointer moved with something of the rows held.
-fn rows_dragged(model: &ListModel, h: &Handlers, first_width: f32, e: &MouseMoveEvent, cx: &mut WindowCx) {
+fn rows_dragged(model: &ListModel, h: &Handlers, revision: u64, first_width: f32, e: &MouseMoveEvent, cx: &mut WindowCx) {
     if !e.dragging() {
         return;
     }
@@ -1767,13 +1821,16 @@ fn rows_dragged(model: &ListModel, h: &Handlers, first_width: f32, e: &MouseMove
             h.selected(cx);
         }
         cx.repaint();
-        band_scroll(model, h, cx);
+        band_scroll(model, h, revision, cx);
     }
 }
 
 /// A band held near or past the top or bottom of the rows: on they
 /// scroll, a step a frame, while it is.
-fn band_scroll(model: &ListModel, h: &Handlers, cx: &mut WindowCx) {
+fn band_scroll(model: &ListModel, h: &Handlers, revision: u64, cx: &mut WindowCx) {
+    if !model.has_rows_revision(revision) {
+        return;
+    }
     let Some(node) = cx.listener_node() else { return };
     let body = cx.listener_bounds();
     let (now, scroll, row_h) = {
@@ -1793,7 +1850,7 @@ fn band_scroll(model: &ListModel, h: &Handlers, cx: &mut WindowCx) {
     }
     cx.repaint();
     let (model, h) = (model.clone(), h.clone());
-    cx.on_next_frame(move |cx| cx.with_node(node, |cx| band_scroll(&model, &h, cx)));
+    cx.on_next_frame(move |cx| cx.with_node(node, |cx| band_scroll(&model, &h, revision, cx)));
 }
 
 /// The left button came up, wherever.
@@ -1872,6 +1929,7 @@ fn header_key(model: &ListModel, handlers: &Handlers, key: &str, cx: &mut Window
 /// The header: each column's title, sorted or not; dividers to drag;
 /// titles to drag sideways.
 fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers: &Handlers, parts: Parts, sideways: bool) -> Element {
+    let revision = model.0.borrow().rows_revision;
     // What shows of it: above the rows, to the edge they end on, so a
     // column's title keeps to its cells' edge at any scale.
     let shown_of = move |b: Bounds<Pixels>| Bounds::from_corners(b.origin, point(b.right() - px(parts.bar - parts.edge), b.bottom()));
@@ -1971,6 +2029,9 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
     .cursor(CursorStyle::Arrow)
     .watch_scroll_x(&model.scroll())
     .on_mouse_down(MouseButton::Left, move |e, cx| {
+        if !down_model.has_rows_revision(revision) {
+            return;
+        }
         let b = cx.listener_bounds();
         if down_model.0.borrow_mut().header_cursor.take().is_some() {
             cx.invalidate_owner();
@@ -1997,6 +2058,9 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
         cx.stop_propagation();
     })
     .on_drag_move(move |e, cx| {
+        if !move_model.has_rows_revision(revision) {
+            return;
+        }
         let drag = move_model.0.borrow().drag.clone();
         match drag {
             // (A column the list has: its columns can change while the
@@ -2033,7 +2097,7 @@ fn header(id: &SharedString, model: &ListModel, columns: &Rc<[Column]>, handlers
         }
     })
     .on_window_mouse_up(move |e, cx| {
-        if e.button != MouseButton::Left {
+        if !up_model.has_rows_revision(revision) || e.button != MouseButton::Left {
             return;
         }
         let drag = up_model.0.borrow().drag.clone();

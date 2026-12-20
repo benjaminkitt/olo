@@ -4,6 +4,8 @@ use super::*;
 use olo_armada_proto::PtyKey;
 use std::collections::VecDeque;
 
+pub(crate) const PASTE_QUEUE_BYTES: usize = 64 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ticket {
     visit: u64,
@@ -55,12 +57,12 @@ impl Pastes {
     fn push(&mut self, part: Part) -> bool {
         self.bytes += part.cost();
         self.queue.push_back(part);
-        self.bytes <= 64 * 1024
+        self.bytes <= PASTE_QUEUE_BYTES
     }
 }
 
 impl TerminalView {
-    fn expire_paste(&mut self) {
+    pub(crate) fn expire_paste(&mut self) {
         self.pastes.clear();
         if let Some(hold) = &mut self.held {
             hold.discard();
@@ -130,7 +132,7 @@ impl TerminalView {
         let Part::Waiting(_, asked) = *slot else { unreachable!() };
         *slot = Part::Paste(text.unwrap_or_default(), asked);
         self.pastes.bytes += slot.cost() - 1;
-        if self.pastes.bytes > 64 * 1024 {
+        if self.pastes.bytes > PASTE_QUEUE_BYTES {
             return self.expire_paste();
         }
         while !matches!(self.pastes.queue.front(), None | Some(Part::Waiting(..))) {

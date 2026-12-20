@@ -402,6 +402,27 @@ impl MacClient {
             }
         });
     }
+
+    /// A group raised as one act is Olo's app_server's (olo-raise-group-v1):
+    /// on macOS a window added to one is activated by itself
+    /// (`PlatformWindow::raise_with`), and there is nothing to settle.
+    pub(crate) fn raise_group_skip(&self, _at: crate::raise::RaiseAt) {}
+
+    pub(crate) fn raise_group_count(&self, _group: u64, _count: u32) {}
+
+    pub(crate) fn raise_group_told(&self, _at: crate::raise::RaiseAt, _told: crate::raise::Told) {}
+
+    /// The window a new window opened with `params` names as its parent:
+    /// on macOS, which doesn't hand the keyboard's window to a new one,
+    /// only the window it was opened from, unless it asked for none.
+    pub(crate) fn parent_for(&self, params: &WindowParams) -> Option<crate::WindowId> {
+        params.opener.filter(|_| !params.no_parent)
+    }
+
+    /// A window's parent stays the one it opened with on macOS.
+    pub(crate) fn set_parent(&self, _child: crate::WindowId, _parent: Option<crate::WindowId>) -> bool {
+        false
+    }
 }
 
 impl LinuxClient for MacClient {

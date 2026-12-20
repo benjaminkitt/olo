@@ -2,14 +2,17 @@
 //! that add up to the text's), edited through [`Doc::edit`] (the editor's
 //! typing), plus undo. Positions and selections are bytes.
 //!
-//! On disk it is plain UTF-8 text; the styles, alignment and wrapping go in
-//! extended attributes beside it, as BeOS kept them in BFS attributes, so
-//! other programs see an ordinary text file.
+//! On disk a styled document is a Rich Text or Markdown file, which holds
+//! its styles itself, or plain text. Only Wrap Lines and the header and
+//! footer go in small extended attributes beside a file, where the file
+//! system keeps them. The styles, paragraphs and alignment older builds
+//! kept in attributes beside plain text (as BeOS kept them in BFS
+//! attributes) are still read, and never written.
 
 use std::{
     cell::Cell,
     fs::File,
-    io::{self, Read, Write},
+    io::{self, Read},
     ops::Range,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -18,6 +21,7 @@ use std::{
 use olo_kit::{
     Font, Hsla, Rgba,
     editor::{self, PICTURE, Span},
+    files::Identity,
     widgets::ruler,
 };
 use serde::{Deserialize, Serialize};
@@ -389,6 +393,41 @@ pub struct Doc {
     edits: Option<Vec<olo_kit::code::Edit>>,
 }
 
+/// The most characters a part of the header or footer takes (Header &
+/// Footer's fields). Six parts with no control character in them stay
+/// under 3 KiB as JSON, so the attribute beside a Markdown or plain text
+/// file fits ext4's room for a file's attributes.
+pub const PAGE_PART: usize = 120;
+
+/// The longest header and footer, as JSON, kept beside a file: what six
+/// parts of `PAGE_PART` characters make at most (JSON writes a character
+/// past U+FFFF in four bytes, `"` and `\` in two, and the fields drop
+/// the control characters it writes in six), with the JSON around them.
+/// A longer one (an older document's, or one another program wrote) is
+/// kept only in the window and in Rich Text.
+pub const PAGE_BYTES: usize = 6 * PAGE_PART * 4 + r#"{"header":["","",""],"footer":["","",""]}"#.len();
+
+/// Paragraph `i`'s number in its numbered list, as the editor shows it
+/// (and Markdown's writer counts, in one pass): items at its level
+/// before it, back to one of another kind there or to a paragraph
+/// outside the list.
+pub fn list_number(paras: &[Para], i: usize) -> usize {
+    let Some(level) = paras.get(i).map(|p| p.level) else { return 1 };
+    let mut n = 1;
+    for p in paras[..i].iter().rev() {
+        if p.list == List::None || p.level < level {
+            break;
+        }
+        if p.level == level {
+            if p.list != List::Number {
+                break;
+            }
+            n += 1;
+        }
+    }
+    n
+}
+
 /// What each printed page shows above and below its text: left, centre
 /// and right parts, where `{page}` and `{pages}` stand for the page's
 /// number and how many there are (as `olo_richtext::Document` has them).
@@ -401,6 +440,12 @@ pub struct Page {
 }
 
 impl Page {
+    /// Its JSON, when that is no longer than `PAGE_BYTES`: what is kept
+    /// beside a file.
+    pub fn small(&self) -> Option<Vec<u8>> {
+        serde_json::to_vec(self).ok().filter(|v| v.len() <= PAGE_BYTES)
+    }
+
     /// Page `page` of `pages`'s text for `part`.
     pub fn fill(part: &str, page: usize, pages: usize) -> String {
         part.replace("{page}", &page.to_string()).replace("{pages}", &pages.to_string())
@@ -559,20 +604,7 @@ impl Doc {
     /// Paragraph `i`'s number in its list (1 for the first of a numbered
     /// list at its level, counting on past deeper items under it).
     pub fn number(&self, i: usize) -> usize {
-        let level = self.paras[i].level;
-        let mut n = 1;
-        for p in self.paras[..i].iter().rev() {
-            if p.list == List::None || p.level < level {
-                break;
-            }
-            if p.level == level {
-                if p.list != List::Number {
-                    break;
-                }
-                n += 1;
-            }
-        }
-        n
+        list_number(&self.paras, i)
     }
 
     /// How paragraph `i` is drawn: indents, spacing, alignment, marker.
@@ -654,10 +686,12 @@ impl Doc {
             normalize(&mut self.runs);
             self.index_runs();
         }
-        // Typed next in an empty one: in its style.
+        // Typed next in an empty one: in its style. (Text typed beside a
+        // picture is text.)
         if bytes.is_empty() {
             let mut style = self.style_at(bytes.start);
             kind.apply(&mut style);
+            style.picture = None;
             self.typing = Some((bytes.start, style));
         }
         self.redo.clear();
@@ -930,6 +964,8 @@ impl Doc {
         if range.is_empty() {
             let mut style = self.style_at(range.start);
             f(&mut style);
+            // (Text typed beside a picture is text.)
+            style.picture = None;
             self.typing = Some((range.start, style));
             return;
         }
@@ -1199,7 +1235,6 @@ pub fn find_all(hay: &str, needle: &str, case: bool) -> Vec<Range<usize>> {
 // ---- files ----------------------------------------------------------------
 
 mod attributes;
-pub use attributes::style_error;
 #[cfg(test)]
 pub use attributes::testing;
 
@@ -1224,8 +1259,24 @@ pub struct Loaded {
     pub styles_unreadable: bool,
     /// The file's own place, its links followed: its pictures' paths are
     /// taken from its folder (a link to a document in another folder).
-    /// None when there is none, or its name isn't UTF-8 (`real_place`).
+    /// None when there is none, or its name isn't UTF-8 (`real_folder`).
     pub real: Option<PathBuf>,
+    /// Which file was read (`Identity`), as it was when read.
+    pub identity: Option<Identity>,
+    /// The name's entry, its links followed (`files::entry`), whatever
+    /// its folder is called.
+    pub entry: Option<PathBuf>,
+    /// It holds styles, paragraph settings or alignment in the old
+    /// attributes beside it (an old document, part 4a of the
+    /// file-attributes design).
+    pub legacy: bool,
+    /// Read as Rich Text: whether its mark stands (`olo_richtext::
+    /// check_mark`), so the file is one StyledEdit wrote, unchanged
+    /// since. One whose mark doesn't is another program's file, or was
+    /// changed: opened, it comes in as a copy, and a window that reads
+    /// it as its own asks before it replaces it. None: not read as Rich
+    /// Text.
+    pub marked: Option<bool>,
 }
 
 #[derive(Default)]
@@ -1249,32 +1300,68 @@ fn formatting(file: &File) -> io::Result<Formatting> {
     })
 }
 
+#[cfg(test)]
 pub fn styles_unreadable(path: &Path) -> io::Result<bool> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let file = match File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+    styles_seen(path).map(|seen| seen.unreadable)
+}
+
+/// What a file holds beside its text, as a window restored with unsaved
+/// changes looks at it (`styles_seen`).
+#[derive(Debug, Default)]
+pub struct Seen {
+    /// Its styles are there and can't be read.
+    pub unreadable: bool,
+    /// It holds styles, paragraph settings or alignment in the old
+    /// attributes (an old document; one whose styles can't be read is
+    /// taken for one).
+    pub legacy: bool,
+    /// Which file it is, as it was looked at.
+    pub identity: Option<Identity>,
+    /// The name's entry, its links followed, as that look found it: the
+    /// file whose identity it gives.
+    pub entry: Option<PathBuf>,
+}
+
+/// What the file at `path` holds beside its text (`Seen`): nothing for a
+/// name that holds no plain file. An error that isn't the styles' own:
+/// the file couldn't be looked at. The name is looked up once and what
+/// that found is opened, as a read does (`load`). On a worker.
+pub fn styles_seen(path: &Path) -> io::Result<Seen> {
+    let (file, entry) = match open_entry(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(libc::EISDIR | libc::ENXIO)) => return Ok(Seen::default()),
         result => result?,
     };
-    if !file.metadata()?.is_file() {
-        return Ok(false);
-    }
+    let (identity, entry) = (identity_of(&file), Some(entry.path()));
     match formatting(&file) {
-        Ok(_) => Ok(false),
+        Ok(f) => Ok(Seen { unreadable: false, legacy: f.runs.is_some() || f.paras.is_some() || f.align != Align::Left, identity, entry }),
         Err(e) if e.raw_os_error().is_some() => Err(e),
-        Err(_) => Ok(true),
+        Err(_) => Ok(Seen { unreadable: true, legacy: true, identity, entry }),
     }
 }
 
 /// Read a file (on a worker thread). An error keeps its kind: a file
 /// that isn't there is a new document, and any other failure is a file
 /// that couldn't be opened.
+///
+/// The name is looked up once (`entry::Entry::open`), and what that
+/// lookup found is opened (`Entry::read_file`): the file read, its
+/// identity, whether it may be written, the entry a save protects and
+/// the folder its pictures are read from all come from that one file. A
+/// link put at that entry meanwhile is looked up once more, and refused
+/// if it comes again. The name as given still says the format.
 pub fn load(path: &Path) -> io::Result<Loaded> {
-    let mut file = File::open(path)?;
+    let (mut file, entry) = open_entry(path)?;
+    // (Which file it is, before it is read: a change while it is read
+    // then counts as another file's.)
+    let identity = identity_of(&file);
+    #[cfg(test)]
+    testing::opened(path);
+    let place = Place { real: real_folder(&entry.path()).map(|_| entry.path()), read_only: !entry.may_write(&file), entry: entry.path() };
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     // A Rich Text file, as StyledEdit saves one: the document in it.
     if is_rich_text(path) && bytes.starts_with(b"{\\rtf") {
-        return load_rich_text(path, &file, &bytes);
+        return load_rich_text(&file, &bytes, identity, place);
     }
     let (text, latin1) = match String::from_utf8(bytes) {
         Ok(t) => (t, false),
@@ -1283,32 +1370,101 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let styles = formatting(&file);
     let styles_unreadable = styles.is_err();
     let Formatting { mut runs, paras, align, wrap, page } = styles.unwrap_or_default();
+    let legacy = runs.is_some() || paras.is_some() || align != Align::Left;
     let wrap = wrap.unwrap_or(true);
-    let real = real_place(path);
     if let Some(runs) = &mut runs {
-        crate::pictures::absolute(runs, real.as_deref().unwrap_or(path));
+        crate::pictures::absolute(runs, place.real.as_deref().unwrap_or(path));
     }
-    Ok(Loaded { text, runs: if latin1 { None } else { runs }, paras: if latin1 { None } else { paras }, align, wrap, page, latin1, read_only: read_only(path), styles_unreadable, real })
+    Ok(Loaded {
+        text,
+        runs: if latin1 { None } else { runs },
+        paras: if latin1 { None } else { paras },
+        align,
+        wrap,
+        page,
+        latin1,
+        read_only: place.read_only,
+        styles_unreadable,
+        real: place.real,
+        identity,
+        entry: Some(place.entry),
+        legacy,
+        marked: None,
+    })
+}
+
+/// Where a file read is: its entry, the same with its folder's name
+/// UTF-8 (`real_folder`), and whether it may be written.
+struct Place {
+    entry: PathBuf,
+    real: Option<PathBuf>,
+    read_only: bool,
+}
+
+/// The file `path` leads to, opened (`load`), with its entry, whose
+/// folder needs only to be searched. A link at the entry when it is
+/// opened sends it to look the name up again, once. A name that leads
+/// nowhere is a file that isn't there.
+fn open_entry(path: &Path) -> io::Result<(File, crate::entry::Entry)> {
+    let mut tries = 2;
+    loop {
+        let Some(entry) = crate::entry::Entry::open_to_read(path)? else { return Err(io::ErrorKind::NotFound.into()) };
+        #[cfg(test)]
+        testing::opening(path);
+        match entry.read_file() {
+            Ok(file) => return Ok((file, entry)),
+            Err(e) if e.raw_os_error() == Some(libc::ELOOP) && tries > 1 => tries -= 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The bytes of the file `path` leads to, read whole as `load` reads
+/// them, and the entry they were read from: the file a copy made of them
+/// came from, whatever `path` leads to by the time the copy is saved.
+pub fn read_through(path: &Path) -> io::Result<(Vec<u8>, PathBuf)> {
+    let (mut file, entry) = open_entry(path)?;
+    #[cfg(test)]
+    testing::opened(path);
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok((bytes, entry.path()))
 }
 
 /// A Rich Text file (`bytes`, read from `file`) as the document it holds:
 /// its text, styles, paragraphs, pictures (kept as files till it is
-/// saved), header and footer, and Wrap Lines from beside it.
-fn load_rich_text(path: &Path, file: &File, bytes: &[u8]) -> io::Result<Loaded> {
+/// saved), header and footer, and Wrap Lines from beside it. Whether
+/// its mark stands is checked on the same bytes.
+fn load_rich_text(file: &File, bytes: &[u8], identity: Option<Identity>, place: Place) -> io::Result<Loaded> {
+    let marked = olo_richtext::check_mark(bytes, &|| false).is_ok();
     let doc = olo_richtext::read_rtf(bytes).map_err(io::Error::other)?;
     let page = crate::convert::page_of(&doc);
-    let (text, runs, paras) = crate::convert::from_rich(doc)?;
-    let real = real_place(path);
-    Ok(Loaded { text, runs: Some(runs), paras: Some(paras), align: Align::Left, wrap: wrap_of(file), page, latin1: false, read_only: read_only(path), styles_unreadable: false, real })
+    let (text, runs, paras) = if marked { crate::convert::from_own_rich(doc)? } else { crate::convert::from_rich(doc)? };
+    Ok(Loaded {
+        text,
+        runs: Some(runs),
+        paras: Some(paras),
+        align: Align::Left,
+        wrap: wrap_of(file),
+        page,
+        latin1: false,
+        read_only: place.read_only,
+        styles_unreadable: false,
+        real: place.real,
+        identity,
+        entry: Some(place.entry),
+        legacy: false,
+        marked: Some(marked),
+    })
 }
 
-/// The file at `path`, its links followed, when its folder's name is
-/// UTF-8: its pictures' paths are taken from that folder. (A picture's
-/// path is a string, so one in a folder named otherwise would be read from
-/// a name changed in the reading; the document's own folder, as before
-/// links were followed, is used then.)
-pub fn real_place(path: &Path) -> Option<PathBuf> {
-    std::fs::canonicalize(path).ok().filter(|real| real.parent().and_then(Path::to_str).is_some())
+/// The folder of `real` (a file's path, its links followed) when that
+/// folder's name is UTF-8: its pictures' paths are taken from that
+/// folder. (A picture's path is a string, so one in a folder named
+/// otherwise would be read from a name changed in the reading; the
+/// document's own folder, as before links were followed, is used then.)
+pub fn real_folder(real: &Path) -> Option<&Path> {
+    real.parent().filter(|folder| folder.to_str().is_some())
 }
 
 /// Whether `path` has a Rich Text file's name: a document saved there is
@@ -1322,25 +1478,11 @@ fn wrap_of(file: &File) -> bool {
     attributes::names(file).and_then(|names| attributes::get::<bool>(file, &names, ATTR_WRAP)).ok().flatten().unwrap_or(true)
 }
 
-/// Wrap Lines as kept beside the file at `path` (a Rich Text file read
-/// in as a copy). On a worker.
-pub fn wrap_at(path: &Path) -> bool {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok().is_none_or(|file| wrap_of(&file))
-}
-
-/// Whether we may not write the file at `path`.
-fn read_only(path: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    std::ffi::CString::new(path.as_os_str().as_bytes())
-        // SAFETY: a valid C string.
-        .is_ok_and(|p| unsafe { libc::access(p.as_ptr(), libc::W_OK) } != 0)
-}
-
-/// The document's styles, paragraph settings and alignment, which the
-/// file needs to be the document: if they can't be kept, nothing is
-/// saved.
-fn styles(file: &File, path: &Path, runs: &[Run], paras: &[Para], align: Align) -> io::Result<()> {
+/// The styles, paragraph settings and alignment older builds kept beside
+/// a document's text, as they wrote them: for the tests, to make the
+/// files those builds left (this build never writes them).
+#[cfg(test)]
+pub fn legacy(path: &Path, text: &str, runs: &[Run], paras: &[Para], align: Align, wrap: bool, page: Option<&Page>) -> io::Result<()> {
     let mut values = Vec::new();
     let plain = runs.len() <= 1 && runs.first().is_none_or(|r| r.style == Style::default());
     if !plain {
@@ -1352,123 +1494,122 @@ fn styles(file: &File, path: &Path, runs: &[Run], paras: &[Para], align: Align) 
     if paras.iter().any(|p| *p != Para::default()) {
         values.push((ATTR_PARAS, serde_json::to_vec(paras)?));
     }
-    attributes::set(file, &values)
+    let Some(entry) = crate::entry::Entry::open(path)? else { return Err(io::ErrorKind::NotFound.into()) };
+    let mode = entry.mode();
+    let mut draft = entry.draft(0o666)?;
+    draft.write(text.as_bytes())?;
+    attributes::set(draft.file(), &values)?;
+    small(draft.file(), wrap, page);
+    draft.seal(mode)?;
+    entry.put_in_place(draft, &crate::entry::System).map_err(refused)?;
+    Ok(())
 }
 
 /// Wrap Lines and the header and footer: small attributes, kept where
 /// the file system keeps them and never a reason the save fails (FAT32,
 /// exFAT and NFSv3 have none). Whether the header and footer were kept
-/// (true when there are none).
-fn small(file: &File, wrap: bool, page: Option<&Page>) -> bool {
+/// (yes when there are none; an empty one, which prints no page number,
+/// is one).
+fn small(file: &File, wrap: bool, page: Option<&Page>) -> PageKept {
     if !wrap && let Err(error) = attributes::set_raw(file, ATTR_WRAP, b"false") {
         tracing::debug!(%error, "StyledEdit couldn't keep Wrap Lines with the file");
     }
-    let Some(page) = page else { return true };
-    match serde_json::to_vec(page).map_err(io::Error::from).and_then(|value| attributes::set_raw(file, ATTR_PAGE, &value)) {
-        Ok(()) => true,
+    let Some(page) = page else { return PageKept::Yes };
+    let Some(value) = page.small() else { return PageKept::TooLong };
+    match attributes::set_raw(file, ATTR_PAGE, &value) {
+        Ok(()) => PageKept::Yes,
         Err(error) => {
             tracing::debug!(%error, "StyledEdit couldn't keep the header and footer with the file");
-            false
+            PageKept::NotHere
         }
     }
 }
 
-/// What a save could keep of what it was given.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Whether a save kept the header and footer beside its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageKept {
+    /// Kept, or there are none.
+    Yes,
+    /// The file system there can't keep them.
+    NotHere,
+    /// Longer than `PAGE_BYTES` as JSON: kept nowhere beside a file.
+    TooLong,
+}
+
+/// What a save wrote: which file, where (the name's entry, its links
+/// followed), and whether the header and footer are beside it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Written {
-    /// The header and footer are in the file's attributes (true when the
-    /// document has none).
-    pub page_kept: bool,
+    pub page: PageKept,
+    pub identity: Identity,
+    pub entry: PathBuf,
 }
 
-struct Draft {
-    path: PathBuf,
-    file: File,
-    published: bool,
+/// `bytes` written into `draft`, Wrap Lines and the header and footer
+/// beside them (`page` None for a Rich Text file, which holds its own),
+/// given `mode` (a replaced file's) and synced: whether the header and
+/// footer were kept, and which file the draft is.
+pub fn write_draft(draft: &mut crate::entry::Draft<'_>, bytes: &[u8], wrap: bool, page: Option<&Page>, mode: Option<u32>) -> io::Result<(PageKept, Identity)> {
+    draft.write(bytes)?;
+    let kept = small(draft.file(), wrap, page);
+    Ok((kept, draft.seal(mode)?))
 }
 
-impl Draft {
-    fn create(path: PathBuf, mode: u32) -> io::Result<Self> {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        let file = File::options().write(true).create_new(true).mode(mode).open(&path)?;
-        Ok(Self { path, file, published: false })
-    }
+/// How much a draft that can be stopped writes at a time.
+pub const PIECE: usize = 1 << 20;
 
-    // A crash can leave a hidden .olo-*.saving file, so each save takes a fresh name.
-    fn sibling(path: &Path, mode: u32) -> io::Result<Self> {
-        loop {
-            let mut bytes = [0; 16];
-            getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
-            let tmp = path.with_file_name(format!(".olo-{:032x}.saving", u128::from_ne_bytes(bytes)));
-            match Self::create(tmp, mode) {
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                other => return other,
-            }
+/// [`write_draft`] for a save that can be stopped (Save All's Stop):
+/// written a piece of [`PIECE`] at a time, `stopped` asked between
+/// pieces and once more before the sync. None once it says so: nothing
+/// is sealed, and the draft, dropped, removes its hidden name.
+pub fn write_draft_unless(
+    draft: &mut crate::entry::Draft<'_>,
+    bytes: &[u8],
+    wrap: bool,
+    page: Option<&Page>,
+    mode: Option<u32>,
+    stopped: &dyn Fn() -> bool,
+) -> io::Result<Option<(PageKept, Identity)>> {
+    for piece in bytes.chunks(PIECE) {
+        if stopped() {
+            return Ok(None);
         }
+        draft.write(piece)?;
     }
+    let kept = small(draft.file(), wrap, page);
+    if stopped() {
+        return Ok(None);
+    }
+    Ok(Some((kept, draft.seal(mode)?)))
+}
 
-    fn in_place(&self) -> bool {
-        use std::os::unix::fs::MetadataExt as _;
-        match (self.file.metadata(), std::fs::symlink_metadata(&self.path)) {
-            (Ok(open), Ok(named)) => open.dev() == named.dev() && open.ino() == named.ino(),
-            _ => false,
-        }
+/// A road refused as an error (a road that checks nothing refuses only
+/// when a call fails).
+pub fn refused(r: crate::entry::Refused) -> io::Error {
+    match r {
+        crate::entry::Refused::Failed { error, .. } => error,
+        other => io::Error::other(format!("{other:?}")),
     }
 }
 
-impl Drop for Draft {
-    fn drop(&mut self) {
-        if !self.published && self.in_place() {
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
+/// Write a Markdown, plain text or code document's text in place, whole
+/// (a draft beside its file, moved over it, keeping its permissions; a
+/// link at the name followed, never replaced), Wrap Lines and the header
+/// and footer beside it. Nothing at the name is checked first, as ever.
+/// A folder that couldn't be synced once the file was there says which
+/// file that is (`Refused::Failed`'s `put`). On a worker thread.
+pub fn save(path: &Path, text: &str, wrap: bool, page: Option<&Page>) -> Result<Written, crate::entry::Refused> {
+    let Some(entry) = crate::entry::Entry::open(path)? else { return Err(io::Error::from(io::ErrorKind::NotFound).into()) };
+    let mode = entry.mode();
+    let mut draft = entry.draft(if mode.is_some() { 0o600 } else { 0o666 })?;
+    let (kept, identity) = write_draft(&mut draft, text.as_bytes(), wrap, page, mode)?;
+    entry.put_in_place(draft, &crate::entry::System)?;
+    Ok(Written { page: kept, identity, entry: entry.path() })
 }
 
-/// Write a file whole (beside it, then renamed over it, keeping its
-/// permissions), styles in its attributes. On a worker thread.
-pub fn save(path: &Path, text: &str, runs: &[Run], paras: &[Para], align: Align, wrap: bool, page: Option<&Page>) -> io::Result<Written> {
-    let mut page_kept = true;
-    save_as(path, text.as_bytes(), |file| {
-        styles(file, path, runs, paras, align)?;
-        page_kept = small(file, wrap, page);
-        Ok(())
-    })?;
-    Ok(Written { page_kept })
-}
-
-/// Write a Rich Text file whole, as `save` writes any file: `bytes` are
-/// the document, its header and footer inside them. Only Wrap Lines goes
-/// beside it, as on every file. On a worker thread.
-pub fn save_rich(path: &Path, bytes: &[u8], wrap: bool) -> io::Result<()> {
-    save_as(path, bytes, |file| {
-        small(file, wrap, None);
-        Ok(())
-    })
-}
-
-fn save_as(path: &Path, bytes: &[u8], attributes: impl FnOnce(&File) -> io::Result<()>) -> io::Result<()> {
-    if path.file_name().is_none() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let mode = match std::fs::metadata(path) {
-        Ok(meta) => Some(meta.permissions()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    let mut draft = Draft::sibling(path, if mode.is_some() { 0o600 } else { 0o666 })?;
-    draft.file.write_all(bytes)?;
-    attributes(&draft.file)?;
-    if let Some(mode) = mode
-        && let Err(error) = draft.file.set_permissions(mode)
-    {
-        tracing::warn!(%error, "StyledEdit could not copy the original file's permissions");
-    }
-    if !draft.in_place() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    std::fs::rename(&draft.path, path)?;
-    draft.published = true;
-    Ok(())
+/// Read a file's identity as it was read (`Loaded::identity`).
+fn identity_of(file: &File) -> Option<Identity> {
+    file.metadata().ok().filter(std::fs::Metadata::is_file).map(|m| Identity::of(&m))
 }
 
 #[cfg(test)]
@@ -1767,7 +1908,7 @@ mod tests {
         for count in [200, 4_000] {
             let mut runs = (0..count).map(|i| Run { len: 1, style: if i % 2 == 0 { bold() } else { Style::default() } }).collect::<Vec<_>>();
             let text = "x".repeat(count);
-            save(&path, &text, &runs, &[], Align::Center, true, None).unwrap();
+            legacy(&path, &text, &runs, &[], Align::Center, true, None).unwrap();
             let loaded = load(&path).unwrap();
             assert_eq!(loaded.text, text);
             assert_eq!(loaded.runs.as_deref().map(<[Run]>::len), Some(count));
@@ -1793,9 +1934,9 @@ mod tests {
             for (i, run) in runs.iter_mut().enumerate() {
                 run.style.link = Some(format!("https://example.org/{:x}", i.wrapping_mul(2654435761)));
             }
-            let result = save_as(&path, text.as_bytes(), |file| styles(file, &path, &runs, &[], Align::Left));
+            let result = legacy(&path, &text, &runs, &[], Align::Left, true, None);
             if let Err(error) = result {
-                assert!(style_error(&error));
+                assert!(attributes::style_error(&error));
                 assert!(load(&path).unwrap().styles_unreadable);
             } else {
                 assert!(load(&path).unwrap().runs.unwrap() == runs);
@@ -1810,37 +1951,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_refused_picture_attribute_keeps_the_original() {
-        let scratch = tempfile::tempdir().unwrap();
-        let dir = scratch.path();
-        let path = dir.join("page.txt");
-        std::fs::write(&path, "original").unwrap();
-        let error = save_as(&path, "\u{fffc}".as_bytes(), |file| attributes::set(file, &[("unsupported.olo.styles", b"picture".to_vec())])).unwrap_err();
-        assert!(style_error(&error));
-        assert!(!style_error(&io::Error::from_raw_os_error(libc::ENOSPC)));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original");
-    }
-
+    /// A draft an older build left beside the file (its draft name) is
+    /// neither taken for the save's nor removed by it, and gives the file
+    /// none of its styles.
     #[test]
     fn a_leftover_draft_does_not_block_a_save_or_supply_old_styles() {
         let dir = styled_folder();
         let path = dir.path().join("page.txt");
         let draft = File::create(dir.path().join(".page.txt.saving")).unwrap();
         attributes::set_raw(&draft, "user.olo.styles.1", b"left over").unwrap();
-        save(&path, "plain", &[], &[], Align::Left, true, None).unwrap();
+        save(&path, "plain", true, None).unwrap();
         let file = File::open(&path).unwrap();
         assert_eq!(attributes::raw(&file, "user.olo.styles.1").unwrap(), None);
         assert_eq!(load(&path).unwrap().text, "plain");
         assert_eq!(attributes::raw(&draft, "user.olo.styles.1").unwrap().unwrap(), b"left over");
-        save_as(&path, b"outer", |_| {
-            let inner = save_as(&path, b"inner", |_| Err(io::ErrorKind::Interrupted.into()));
-            assert_eq!(inner.unwrap_err().kind(), io::ErrorKind::Interrupted);
-            assert_eq!(load(&path).unwrap().text, "plain");
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(load(&path).unwrap().text, "outer");
     }
 
     #[test]
@@ -1860,7 +1984,7 @@ mod tests {
         let dir = styled_folder();
         let path = dir.path().join("page.txt");
         let runs = (0..7).map(|i| Run { len: 1, style: if i % 2 == 0 { bold() } else { Style::default() } }).collect::<Vec<_>>();
-        save(&path, "example", &runs, &[], Align::Left, true, None).unwrap();
+        legacy(&path, "example", &runs, &[], Align::Left, true, None).unwrap();
         let file = File::open(&path).unwrap();
         let json = attributes::raw(&file, ATTR_STYLES).unwrap().unwrap();
         assert_eq!(serde_json::from_slice::<Vec<Run>>(&json).unwrap(), runs);
@@ -1898,7 +2022,7 @@ mod tests {
         std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../crates/richtext/testdata/printer.png"), &picture).unwrap();
         let style = Style { picture: Some(Picture { path: picture.to_string_lossy().into_owned(), width: 48.0, height: 48.0, alt: String::new() }), ..Style::default() };
         let path = real.join("note.txt");
-        save(&path, "\u{FFFC}", &[Run { len: 3, style: style.clone() }], &[], Align::Left, true, None).unwrap();
+        legacy(&path, "\u{FFFC}", &[Run { len: 3, style: style.clone() }], &[], Align::Left, true, None).unwrap();
         let link = elsewhere.join("note.txt");
         std::os::unix::fs::symlink(&path, &link).unwrap();
         let shown = load(&link).unwrap().runs.unwrap()[0].style.picture.clone().unwrap().path;
@@ -1906,7 +2030,7 @@ mod tests {
         // A link to a file whose own name isn't UTF-8, in a folder whose
         // name is, with another picture of that name beside the link.
         let target = real.join(std::ffi::OsStr::from_bytes(b"Caf\xe9.txt"));
-        save(&target, "\u{FFFC}", &[Run { len: 3, style }], &[], Align::Left, true, None).unwrap();
+        legacy(&target, "\u{FFFC}", &[Run { len: 3, style }], &[], Align::Left, true, None).unwrap();
         let links = scratch.path().join("links");
         std::fs::create_dir_all(&links).unwrap();
         let mut other = std::io::Cursor::new(Vec::new());
@@ -1918,11 +2042,99 @@ mod tests {
         assert_eq!(Path::new(&shown), picture.canonicalize().unwrap(), "the picture beside the link taken for the document’s");
     }
 
+    /// A read takes what it reads, the file's identity and the entry a
+    /// save protects from one lookup of the name. A link removed between
+    /// the lookup and the open leaves the read on the file it led to
+    /// (before, the entry came from a second lookup after the read, and
+    /// named the link's own place). A link put at that file meanwhile
+    /// sends the read to look again, and it reads where the name leads
+    /// now. A pipe put there is refused, never waited on.
+    #[test]
+    fn a_read_takes_everything_from_the_one_file_it_opened() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let scratch = styled_folder();
+        let dir = scratch.path().canonicalize().unwrap();
+        let bold = Style { bold: true, ..Style::default() };
+        let made = |name: &str, text: &str| {
+            let target = dir.join(name);
+            legacy(&target, text, &[Run { len: text.len(), style: bold.clone() }], &[], Align::Left, true, None).unwrap();
+            let link = dir.join(format!("Link to {name}"));
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            (target, link)
+        };
+        // The link removed meanwhile.
+        let (target, link) = made("Note.txt", "Target");
+        let gone = link.clone();
+        testing::when_opening(&link, move || std::fs::remove_file(&gone).unwrap());
+        let l = load(&link).unwrap();
+        assert_eq!((l.text.as_str(), l.entry.as_deref(), l.identity, l.legacy), ("Target", Some(target.as_path()), Identity::at(&target).unwrap(), true));
+        // The file it led to made a link meanwhile.
+        let (second, link) = made("Second.txt", "Second");
+        let elsewhere = dir.join("Elsewhere.txt");
+        std::fs::write(&elsewhere, "Elsewhere").unwrap();
+        let (from, to) = (second.clone(), elsewhere.clone());
+        testing::when_opening(&link, move || {
+            std::fs::remove_file(&from).unwrap();
+            std::os::unix::fs::symlink(&to, &from).unwrap();
+        });
+        let l = load(&link).unwrap();
+        assert_eq!((l.text.as_str(), l.entry.as_deref(), l.identity, l.legacy), ("Elsewhere", Some(elsewhere.as_path()), Identity::at(&elsewhere).unwrap(), false));
+        // A pipe put there.
+        let (third, link) = made("Third.txt", "Third");
+        testing::when_opening(&link, move || {
+            std::fs::remove_file(&third).unwrap();
+            let c = std::ffi::CString::new(third.as_os_str().as_bytes()).unwrap();
+            // SAFETY: a C string, alive for the call.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(load(&link).map(|_| ()).map_err(|e| e.kind())));
+        let read = rx.recv_timeout(std::time::Duration::from_secs(75)).expect("hit the hang guard: the read waited on the pipe");
+        assert!(matches!(read, Err(kind) if kind != io::ErrorKind::NotFound), "{read:?}");
+    }
+
+    /// A read needs only to search the file's folder, as opening a file
+    /// by its name does: a folder that can be searched and not listed
+    /// gives the text and its styles. Whether the file may be written is
+    /// asked of the file opened: a file put at the name meanwhile that
+    /// may be written leaves the read-only one read-only. Before, such a
+    /// folder couldn't be opened, and the name was asked.
+    #[test]
+    fn a_read_needs_only_a_folder_it_can_search_and_asks_the_file_it_opened() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // (Permissions mean nothing to root.)
+        // SAFETY: no arguments.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let scratch = styled_folder();
+        let dir = scratch.path().canonicalize().unwrap();
+        let shut = dir.join("Shut");
+        std::fs::create_dir(&shut).unwrap();
+        let bold = Style { bold: true, ..Style::default() };
+        let path = shut.join("Notes.txt");
+        legacy(&path, "Notes", &[Run { len: 5, style: bold.clone() }], &[], Align::Left, true, None).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o111)).unwrap();
+        let read = load(&path);
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let l = read.unwrap();
+        assert_eq!((l.text.as_str(), l.runs.map(|r| r[0].style.bold)), ("Notes", Some(true)));
+        let fixed = dir.join("Fixed.txt");
+        std::fs::write(&fixed, "fixed").unwrap();
+        std::fs::set_permissions(&fixed, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let (open, new) = (fixed.clone(), dir.join("Open.txt"));
+        testing::when_opened(&fixed, move || {
+            std::fs::write(&new, "open").unwrap();
+            std::fs::rename(&new, &open).unwrap();
+        });
+        let l = load(&fixed).unwrap();
+        assert_eq!((l.text.as_str(), l.read_only), ("fixed", true), "the read-only file read was taken for the one put there after");
+    }
+
     /// Through a link into a folder whose name isn't UTF-8, a styled
     /// document's picture is read beside the link, as it was before links
-    /// were followed, and is still its picture once saved there. (Read from
-    /// the real folder, the picture's path, a string, lost that name's
-    /// bytes and led to another file.)
+    /// were followed. (Read from the real folder, the picture's path, a
+    /// string, lost that name's bytes and led to another file.)
     #[test]
     fn a_document_through_a_link_into_a_folder_named_beyond_utf8_keeps_its_picture() {
         use std::os::unix::ffi::OsStrExt as _;
@@ -1938,7 +2150,7 @@ mod tests {
             std::fs::write(dir.join("printer.png"), picture).unwrap();
         }
         let style = Style { picture: Some(Picture { path: "printer.png".into(), width: 48.0, height: 48.0, alt: String::new() }), ..Style::default() };
-        save(&folder.join("note.txt"), "\u{FFFC}", &[Run { len: 3, style }], &[], Align::Left, true, None).unwrap();
+        legacy(&folder.join("note.txt"), "\u{FFFC}", &[Run { len: 3, style }], &[], Align::Left, true, None).unwrap();
         let reports = scratch.path().join("Reports");
         std::os::unix::fs::symlink(&folder, &reports).unwrap();
         let link = reports.join("note.txt");
@@ -1946,10 +2158,6 @@ mod tests {
         let shown = PathBuf::from(&runs[0].style.picture.as_ref().unwrap().path);
         assert_eq!(std::fs::read(&shown).unwrap(), printer, "another file taken for its picture: {shown:?}");
         assert!(crate::pictures::decode_sized(&shown).is_ok(), "its picture doesn’t draw");
-        save(&link, "\u{FFFC}", &runs, &[], Align::Left, true, None).unwrap();
-        let again = load(&link).unwrap().runs.unwrap();
-        let kept = PathBuf::from(&again[0].style.picture.as_ref().unwrap().path);
-        assert_eq!(std::fs::read(&kept).unwrap(), printer, "saved with another file for its picture: {kept:?}");
     }
 
     #[test]
@@ -1963,18 +2171,57 @@ mod tests {
             s.color = Some([200, 0, 0]);
         });
         let page = Page { header: [String::new(), "Notes".into(), String::new()], footer: [String::new(), String::new(), "{page} of {pages}".into()] };
-        save(&path, d.text(), d.runs(), d.paras(), Align::Center, false, Some(&page)).unwrap();
+        legacy(&path, d.text(), d.runs(), d.paras(), Align::Center, false, Some(&page)).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "Hello, world");
         let l = load(&path).unwrap();
         assert_eq!(l.text, "Hello, world");
         assert_eq!(l.runs.unwrap(), d.runs);
         assert_eq!(l.align, Align::Center);
         assert!(!l.wrap);
+        assert_eq!(l.page, Some(page.clone()));
+        // Saved now, the file holds its text with the small settings
+        // beside it, and none of the styles its older build stored.
+        save(&path, "Hello, world", false, Some(&page)).unwrap();
+        let file = File::open(&path).unwrap();
+        for name in [ATTR_STYLES, ATTR_ALIGN] {
+            assert_eq!(attributes::raw(&file, name).unwrap(), None, "{name} still beside the file");
+        }
+        let l = load(&path).unwrap();
+        assert!(l.runs.is_none() && l.align == Align::Left && !l.wrap);
         assert_eq!(l.page, Some(page));
         std::fs::write(&path, [b'c', b'a', b'f', 0xE9]).unwrap();
         let l = load(&path).unwrap();
         assert_eq!(l.text, "café");
         assert!(l.latin1);
+    }
+
+    /// The biggest header and footer a person can type (each of the six
+    /// parts held to `PAGE_PART` characters, control characters dropped:
+    /// the widest characters, or those JSON writes twice) are kept beside
+    /// the file, in well under the roughly 4 KiB ext4 gives a file's
+    /// attributes, with room left for Wrap Lines. An older document's
+    /// part longer than a field takes is kept whole while the whole fits
+    /// that bound; past it, the text is saved and nothing beside it.
+    #[test]
+    fn the_biggest_header_and_footer_fit_beside_a_file() {
+        let scratch = styled_folder();
+        let path = scratch.path().join("note.txt");
+        for c in ['😀', '"', '\\'] {
+            let part: String = std::iter::repeat_n(c, PAGE_PART).collect();
+            let page = Page { header: [part.clone(), part.clone(), part.clone()], footer: [part.clone(), part.clone(), part] };
+            assert!(page.small().is_some_and(|v| v.len() < 3 * 1024), "{c}");
+            assert_eq!(save(&path, "x", false, Some(&page)).unwrap().page, PageKept::Yes, "{c}");
+            let l = load(&path).unwrap();
+            assert_eq!((l.page, l.wrap), (Some(page), false), "{c}");
+        }
+        let long = Page { header: [String::new(), "a".repeat(130), String::new()], ..Page::default() };
+        assert_eq!(save(&path, "x", true, Some(&long)).unwrap().page, PageKept::Yes);
+        assert_eq!(load(&path).unwrap().page, Some(long));
+        // (The biggest that fits, one character longer.)
+        let over = Page { header: std::array::from_fn(|i| "😀".repeat(PAGE_PART + usize::from(i == 1))), footer: std::array::from_fn(|_| "😀".repeat(PAGE_PART)) };
+        assert_eq!(save(&path, "words", true, Some(&over)).unwrap().page, PageKept::TooLong);
+        let l = load(&path).unwrap();
+        assert_eq!((l.text.as_str(), l.page), ("words", None));
     }
 
     #[test]
@@ -2051,7 +2298,7 @@ mod tests {
         let mut d = Doc::new("Head\nitem".into(), None);
         d.set_kind(0..0, 0..0, Kind::Title);
         d.set_paras(5..5, 0..0, |p| p.list = List::Bullet);
-        save(&path, d.text(), d.runs(), d.paras(), Align::Left, true, None).unwrap();
+        legacy(&path, d.text(), d.runs(), d.paras(), Align::Left, true, None).unwrap();
         let l = load(&path).unwrap();
         let back = Doc::with_paras(l.text, l.runs, l.paras);
         assert_eq!(back.paras(), d.paras());

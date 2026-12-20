@@ -1,9 +1,14 @@
-//! Writes try the complete plain JSON attribute set first on a fresh draft.
-//! If a size or space limit stops that attempt, the attributes written so
-//! far are removed and every attribute is compressed. Wrap Lines and the
-//! header and footer are written apart, plain, and only where the file
-//! system keeps them (`doc::small`). Older StyledEdit builds read and save
-//! these files as plain text and can lose their styles.
+//! Older StyledEdit builds kept a document's styles, paragraphs and
+//! alignment in attributes beside its text. This build reads them and
+//! never writes them again: a styled document is saved as Rich Text or
+//! Markdown, which hold it in the file. Only Wrap Lines and the header
+//! and footer are written, apart, plain, and only where the file system
+//! keeps them (`doc::small`). The writer of the large attributes is kept
+//! for the tests, to make the files older builds left.
+//!
+//! Those builds tried the complete plain JSON attribute set first on a
+//! fresh draft. If a size or space limit stopped that attempt, the
+//! attributes written so far were removed and every attribute compressed.
 //!
 //! Each compressed value starts with "OSZ", version byte 1, the uncompressed
 //! JSON and compressed payload sizes (little-endian u32), and the SHA-256 of
@@ -25,63 +30,40 @@ const PART: usize = 8192;
 const MAX_PARTS: usize = 256;
 const MAX_JSON: usize = 16 * 1024 * 1024;
 
+#[cfg(test)]
 #[derive(Debug)]
 struct StyleError(io::Error);
 
+#[cfg(test)]
 impl std::fmt::Display for StyleError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
     }
 }
 
+#[cfg(test)]
 impl std::error::Error for StyleError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.0)
     }
 }
 
+#[cfg(test)]
 pub fn style_error(error: &io::Error) -> bool {
     error.get_ref().is_some_and(|e| e.is::<StyleError>())
 }
 
+#[cfg(test)]
 pub(super) fn set(file: &File, values: &[(&str, Vec<u8>)]) -> io::Result<()> {
     store(file, values).map_err(refused)
 }
 
+#[cfg(test)]
 fn refused(e: io::Error) -> io::Error {
     io::Error::new(e.kind(), StyleError(e))
 }
 
 #[cfg(test)]
-pub mod testing {
-    use super::*;
-
-    pub fn style_error() -> io::Error {
-        refused(io::Error::from_raw_os_error(libc::ENOSPC))
-    }
-
-    /// Folders whose files take no attribute from StyledEdit, as on a
-    /// file system without user.* attributes (FAT32, exFAT, NFSv3).
-    static REFUSING: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
-
-    pub fn refuse_attributes_in(folder: &std::path::Path) {
-        REFUSING.lock().unwrap_or_else(|e| e.into_inner()).push(folder.canonicalize().unwrap());
-    }
-
-    pub(super) fn refuses(file: &File) -> bool {
-        let Ok(at) = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) else { return false };
-        REFUSING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|folder| at.starts_with(folder))
-    }
-
-    pub fn damage_styles(path: &std::path::Path) {
-        let file = File::open(path).unwrap();
-        let name = super::super::ATTR_STYLES;
-        let mut value = raw(&file, name).unwrap().unwrap();
-        value[0] ^= 1;
-        set_raw(&file, name, &value).unwrap();
-    }
-}
-
 fn store(file: &File, values: &[(&str, Vec<u8>)]) -> io::Result<()> {
     if values.iter().all(|(_, value)| value.len() <= 65536) {
         for (i, (name, value)) in values.iter().enumerate() {
@@ -105,6 +87,7 @@ fn store(file: &File, values: &[(&str, Vec<u8>)]) -> io::Result<()> {
     compress(file, values)
 }
 
+#[cfg(test)]
 fn compress(file: &File, values: &[(&str, Vec<u8>)]) -> io::Result<()> {
     for (name, value) in values {
         write(file, name, value)?;
@@ -112,6 +95,7 @@ fn compress(file: &File, values: &[(&str, Vec<u8>)]) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn write(file: &File, name: &str, value: &[u8]) -> io::Result<()> {
     if value.len() > MAX_JSON {
         return Err(ErrorKind::FileTooLarge.into());
@@ -227,4 +211,70 @@ pub(super) fn get<T: serde::de::DeserializeOwned>(file: &File, names: &[u8], nam
         return Err(ErrorKind::InvalidData.into());
     }
     Ok(Some(serde_json::from_slice(&json)?))
+}
+
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+
+    /// Folders whose files take no attribute from StyledEdit, as on a
+    /// file system without user.* attributes (FAT32, exFAT, NFSv3).
+    static REFUSING: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub fn refuse_attributes_in(folder: &std::path::Path) {
+        REFUSING.lock().unwrap_or_else(|e| e.into_inner()).push(folder.canonicalize().unwrap());
+    }
+
+    pub(super) fn refuses(file: &File) -> bool {
+        let Ok(at) = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())) else { return false };
+        REFUSING.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|folder| at.starts_with(folder))
+    }
+
+    /// What to do to a name between a read's lookup of it and its open
+    /// (`doc::load`), once, for the read of that name.
+    type Opening = (std::path::PathBuf, Box<dyn FnOnce() + Send>);
+    static OPENING: std::sync::Mutex<Vec<Opening>> = std::sync::Mutex::new(Vec::new());
+
+    pub fn when_opening(path: &std::path::Path, then: impl FnOnce() + Send + 'static) {
+        OPENING.lock().unwrap_or_else(|e| e.into_inner()).push((path.to_path_buf(), Box::new(then)));
+    }
+
+    pub(crate) fn opening(path: &std::path::Path) {
+        run(&OPENING, path);
+    }
+
+    /// What to do to a name between a read's open of the file there and
+    /// its look at whether that file may be written, once.
+    static OPENED: std::sync::Mutex<Vec<Opening>> = std::sync::Mutex::new(Vec::new());
+
+    pub fn when_opened(path: &std::path::Path, then: impl FnOnce() + Send + 'static) {
+        OPENED.lock().unwrap_or_else(|e| e.into_inner()).push((path.to_path_buf(), Box::new(then)));
+    }
+
+    pub(crate) fn opened(path: &std::path::Path) {
+        run(&OPENED, path);
+    }
+
+    fn run(list: &std::sync::Mutex<Vec<Opening>>, path: &std::path::Path) {
+        let then = {
+            let mut waiting = list.lock().unwrap_or_else(|e| e.into_inner());
+            waiting.iter().position(|(p, _)| p == path).map(|i| waiting.remove(i).1)
+        };
+        if let Some(then) = then {
+            then();
+        }
+    }
+
+    /// The bytes of the styles stored on `path`, as they are.
+    pub fn stored_styles(path: &std::path::Path) -> Option<Vec<u8>> {
+        raw(&File::open(path).unwrap(), super::super::ATTR_STYLES).unwrap()
+    }
+
+    pub fn damage_styles(path: &std::path::Path) {
+        let file = File::open(path).unwrap();
+        let name = super::super::ATTR_STYLES;
+        let mut value = raw(&file, name).unwrap().unwrap();
+        value[0] ^= 1;
+        set_raw(&file, name, &value).unwrap();
+    }
 }

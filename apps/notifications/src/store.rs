@@ -1125,6 +1125,21 @@ mod tests {
     }
 
     #[test]
+    fn restored_styled_edit_notes_cannot_open_paths_from_history() {
+        let dir = crate::test_dir::new("saved-history-");
+        let path = dir.path().join("history.json");
+        let good = vec![format!("--show-saved={}", "a".repeat(64))];
+        let mut e = entry(1, "Saved");
+        e.desktop_entry = Some("olo-styled-edit".into());
+        e.show = vec![good[0].clone(), "/work/injected".into()];
+        e.runs = vec![("show".into(), good.clone()), ("other".into(), good.clone()), ("show".into(), vec!["/work/other".into()])];
+        std::fs::write(&path, serde_json::to_vec(&[e]).unwrap()).unwrap();
+        let back = History::load(Some(path));
+        assert!(back.entries[0].show.is_empty());
+        assert_eq!(back.entries[0].runs, [("show".to_owned(), good)]);
+    }
+
+    #[test]
     fn what_the_window_holds_stays_as_it_was() {
         let mut h = History::load(None);
         h.put(entry(1, "One"));

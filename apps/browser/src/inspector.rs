@@ -32,6 +32,7 @@ pub struct Handle {
     window: WindowHandle<Inspector>,
     frames: Arc<AtomicU64>,
     target: Target,
+    reload_enabled: bool,
 }
 
 impl Handle {
@@ -43,6 +44,13 @@ impl Handle {
 
     pub fn presented(&self) {
         self.frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn set_reload_enabled(&mut self, enabled: bool) {
+        if self.reload_enabled != enabled {
+            self.reload_enabled = enabled;
+            self.window.messenger().send(Message::ReloadEnabled(enabled));
+        }
     }
 }
 
@@ -86,13 +94,14 @@ impl Browser {
         let target = Target { profile: self.profile.clone(), id: self.tab().id, view: self.tab().view, run: self.tab().run, session };
         let frames = Arc::new(AtomicU64::new(0));
         let back = cx.messenger();
+        let reload_enabled = self.tab().can_reload_live();
         let options = WindowOptions::new(tr("Web Inspector"), 820., 538.).min_size(312., 182.).keep_size("browser-inspector");
         let window = olo_kit::open_window(options, {
             let frames = frames.clone();
             let target = target.clone();
-            move |cx| Inspector::new(target, frames, back, cx)
+            move |cx| Inspector::new(target, frames, back, reload_enabled, cx)
         });
-        self.tab_mut().inspector = Some(Handle { session, window, frames, target });
+        self.tab_mut().inspector = Some(Handle { session, window, frames, target, reload_enabled });
         self.reschedule(cx);
     }
 }
@@ -274,6 +283,7 @@ struct Inspector {
     target: Target,
     frames: Arc<AtomicU64>,
     owner: Messenger<Msg>,
+    reload_enabled: bool,
     shown: bool,
     document: Document,
     panel: usize,
@@ -296,6 +306,7 @@ enum Message {
     Event(Box<Event>),
     Panel(usize),
     Refresh,
+    ReloadEnabled(bool),
     Clear,
     Run,
     Selected,
@@ -304,7 +315,7 @@ enum Message {
 }
 
 impl Inspector {
-    fn new(target: Target, frames: Arc<AtomicU64>, owner: Messenger<Msg>, cx: &mut Cx<Self>) -> Self {
+    fn new(target: Target, frames: Arc<AtomicU64>, owner: Messenger<Msg>, reload_enabled: bool, cx: &mut Cx<Self>) -> Self {
         agent::protect(cx, true);
         let console = text_field(cx, |f| f.name("JavaScript").hint("Evaluate in this page").max_len(4096));
         cx.subscribe(&console, |v, event: &TextFieldEvent, cx| {
@@ -316,6 +327,7 @@ impl Inspector {
             target,
             frames,
             owner,
+            reload_enabled,
             shown: false,
             document: (0, 0),
             panel: DOM,
@@ -603,7 +615,7 @@ impl Inspector {
             } else {
                 tr("Refresh")
             };
-            row = row.child(Button::new(label).on_click(cx.msg_with(|_| Message::Refresh)));
+            row = row.child(Button::new(label).enabled(self.panel != NETWORK || self.reload_enabled).on_click(cx.msg_with(|_| Message::Refresh)));
         }
         if self.panel >= CONSOLE {
             row = row.child(Button::new("Clear").on_click(cx.msg_with(|_| Message::Clear)));
@@ -622,9 +634,15 @@ impl View for Inspector {
             Message::Panel(i) => self.change(i, cx),
             Message::Run => self.evaluate(cx),
             Message::Selected => self.selected(cx),
+            Message::ReloadEnabled(enabled) => {
+                self.reload_enabled = enabled;
+                cx.invalidate();
+            }
             Message::Refresh => {
                 if self.panel == NETWORK {
-                    let _ = self.target.profile.send(self.target.run, Some(self.target.id), self.target.view, next_id(), Action::Reload { bypass: false });
+                    if self.reload_enabled {
+                        self.owner.send(Msg::InspectorReload(self.target.id, self.target.run, self.target.view, self.target.session));
+                    }
                 } else {
                     self.change(DOM, cx);
                     self.listen(5, 0, String::new(), cx);

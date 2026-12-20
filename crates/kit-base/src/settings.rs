@@ -1,16 +1,27 @@
 //! app_server's settings (what Preferences changes) for apps that follow
 //! some of them. Outside Olo (no `$OLO_SOCKET`) there are none.
 
-use std::time::Duration;
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Mutex, mpsc},
+    time::{Duration, Instant},
+};
 
-use olo_protocol::{Client, Event, EventKind, PowerStatus, Reply, Request, Settings};
+use olo_protocol::{Client, ClientError, Event, EventKind, PowerStatus, Reply, Request, Settings};
 
 pub mod light_sites;
 
+fn connect_for_snapshot() -> Option<Client> {
+    Client::connect_until(Instant::now() + Duration::from_secs(3)).ok()
+}
+
 /// The settings now, asked once (a local round trip; fine at startup).
 pub fn current() -> Option<Settings> {
-    olo_protocol::socket_path()?;
-    match Client::connect().ok()?.answers_within(Duration::from_secs(3)).request(&Request::GetSettings).ok()? {
+    read_settings(&mut connect_for_snapshot()?)
+}
+
+fn read_settings(client: &mut Client) -> Option<Settings> {
+    match client.request(&Request::GetSettings).ok()? {
         Reply::Settings { settings } => Some(settings),
         _ => None,
     }
@@ -18,8 +29,11 @@ pub fn current() -> Option<Settings> {
 
 /// app_server's power status now, asked once (a local round trip).
 pub fn power_now() -> Option<PowerStatus> {
-    olo_protocol::socket_path()?;
-    match Client::connect().ok()?.answers_within(Duration::from_secs(3)).request(&Request::PowerStatus).ok()? {
+    read_power(&mut connect_for_snapshot()?)
+}
+
+fn read_power(client: &mut Client) -> Option<PowerStatus> {
+    match client.request(&Request::PowerStatus).ok()? {
         Reply::Power { status } => Some(status),
         _ => None,
     }
@@ -45,16 +59,9 @@ pub fn watch_status(f: impl Fn(Option<Settings>) + Send + 'static) {
         .name("settings-watch".into())
         .spawn(move || {
             loop {
-                // Subscribe before reading the snapshot so a change
-                // between GetSettings and SubscribeTo is queued on the
-                // event stream instead of missed. Drop the subscription
-                // and retry if the initial snapshot fails.
-                if let Ok(client) = Client::connect()
-                    && let Ok(events) = client.into_events_of(&[EventKind::Settings])
-                    && let Some(s) = current()
-                {
+                if let Some((client, s)) = subscribed_snapshot(EventKind::Settings, read_settings) {
                     f(Some(s));
-                    for event in events {
+                    for event in client.into_subscribed_events() {
                         if let Ok(Event::SettingsChanged { settings }) = event {
                             f(Some(settings));
                         }
@@ -79,15 +86,9 @@ pub fn watch_power(f: impl Fn(PowerStatus) + Send + 'static) {
         .name("power-watch".into())
         .spawn(move || {
             loop {
-                if let Ok(mut c) = Client::connect()
-                    && let Ok(Reply::Power { status }) = c.request(&Request::PowerStatus)
-                {
+                if let Some((client, status)) = power_feed() {
                     f(status);
-                }
-                if let Ok(client) = Client::connect()
-                    && let Ok(events) = client.into_events_of(&[EventKind::Power])
-                {
-                    for event in events {
+                    for event in client.into_subscribed_events() {
                         if let Ok(Event::PowerChanged { status }) = event {
                             f(status);
                         }
@@ -99,9 +100,24 @@ pub fn watch_power(f: impl Fn(PowerStatus) + Send + 'static) {
         .ok();
 }
 
-/// Change the settings: `edit` is given the current ones and app_server
-/// gets the result (and tells every app that follows them). On a thread,
-/// so it never holds up the UI; false outside Olo.
+fn power_feed() -> Option<(Client, PowerStatus)> {
+    subscribed_snapshot(EventKind::Power, read_power)
+}
+
+fn subscribed_snapshot<T>(kind: EventKind, read: impl FnOnce(&mut Client) -> Option<T>) -> Option<(Client, T)> {
+    let mut client = connect_for_snapshot()?;
+    match client.subscribe_to(&[kind]) {
+        Ok(()) => {}
+        Err(ClientError::Server(_)) => client.subscribe().ok()?,
+        Err(_) => return None,
+    }
+    // On this socket the snapshot covers events that precede it.
+    // Later events stay in the same reader for the watch loop.
+    let snapshot = read(&mut client)?;
+    client.clear_deadline().ok()?;
+    Some((client, snapshot))
+}
+
 /// Whether `app_id`'s windows are grouped (share one frame, a tab each:
 /// the default) in `settings`.
 pub fn groups_windows(settings: &Settings, app_id: &str) -> bool {
@@ -120,28 +136,51 @@ pub fn set_groups_windows(app_id: &str, on: bool) -> bool {
     })
 }
 
+type Edit = Box<dyn FnOnce(&mut Settings) + Send>;
+
+/// Queue a settings edit on this process's worker. Each edit reads fresh
+/// settings after the previous write has replied or failed. Outside Olo,
+/// the edit cannot be queued and this returns false.
 pub fn update(edit: impl FnOnce(&mut Settings) + Send + 'static) -> bool {
     if olo_protocol::socket_path().is_none() {
         return false;
     }
-    std::thread::Builder::new()
-        .name("settings-update".into())
-        .spawn(move || {
-            if let Some(mut s) = current() {
-                edit(&mut s);
-                if let Ok(mut c) = Client::connect() {
-                    let _ = c.request(&Request::SetSettings { settings: s });
-                }
-            }
-        })
-        .is_ok()
+    static WORKER: Mutex<Option<mpsc::Sender<Edit>>> = Mutex::new(None);
+    let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+    let mut edit: Edit = Box::new(edit);
+    if let Some(queue) = worker.as_ref() {
+        match queue.send(edit) {
+            Ok(()) => return true,
+            Err(mpsc::SendError(pending)) => edit = pending,
+        }
+    }
+
+    let (queue, pending) = mpsc::channel();
+    if std::thread::Builder::new().name("settings-update".into()).spawn(move || pending.into_iter().for_each(write_edit)).is_err() {
+        return false;
+    }
+    let queued = queue.send(edit).is_ok();
+    *worker = Some(queue);
+    queued
+}
+
+fn write_edit(edit: Edit) {
+    let Some(mut client) = connect_for_snapshot() else { return };
+    let Some(mut settings) = read_settings(&mut client) else { return };
+    // A panicking edit used to end only its own thread. Leave queued edits intact.
+    if catch_unwind(AssertUnwindSafe(|| edit(&mut settings))).is_ok() {
+        let _ = client.request(&Request::SetSettings { settings });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::{
         io::{BufRead, BufReader, Read, Write},
-        os::unix::net::{UnixListener, UnixStream},
+        os::{
+            fd::AsRawFd,
+            unix::net::{UnixListener, UnixStream},
+        },
         sync::mpsc,
         time::Duration,
     };
@@ -173,15 +212,15 @@ mod tests {
     fn run_in_child(child_env: &str, test_name: &str, body: impl FnOnce(&std::path::Path)) {
         if std::env::var_os(child_env).is_none() {
             let dir = tempfile::tempdir().unwrap();
-            let sock = dir.path().join("o");
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test_name, "--nocapture"])
+                .current_dir(dir.path())
                 .env_clear()
                 .env(child_env, "1")
                 .env("HOME", dir.path())
                 .env("TMPDIR", dir.path())
                 .env("XDG_RUNTIME_DIR", dir.path())
-                .env("OLO_SOCKET", &sock)
+                .env("OLO_SOCKET", "settings.sock")
                 .output()
                 .unwrap();
             let report = String::from_utf8_lossy(&output.stdout);
@@ -196,72 +235,205 @@ mod tests {
         body(&sock);
     }
 
-    /// A settings change that lands right after the initial GetSettings
-    /// snapshot must still reach `watch`, not fall into a gap before
-    /// SubscribeTo.
+    fn accept_settings_client(listener: &UnixListener) -> UnixStream {
+        let (client, _) = listener.accept().unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(7))).unwrap();
+        client
+    }
+
+    fn snapshot_for_edit(client: &mut UnixStream, settings: Settings) {
+        assert!(matches!(read_request(client), Some(Request::GetSettings)));
+        send_reply(client, &Reply::Settings { settings }).unwrap();
+    }
+
+    // Also accept the old two-connection flow so the controls can reach its write.
+    fn landed_edit(client: UnixStream, listener: &UnixListener) -> (UnixStream, Settings) {
+        if let Some(Request::SetSettings { settings }) = read_request(&client) {
+            return (client, settings);
+        }
+        let client = accept_settings_client(listener);
+        let Some(Request::SetSettings { settings }) = read_request(&client) else { panic!("expected a settings write") };
+        (client, settings)
+    }
+
     #[test]
-    fn watch_does_not_miss_a_change_between_snapshot_and_subscription() {
-        run_in_child("OLO_TEST_SETTINGS_WATCH_GAP", std::thread::current().name().unwrap(), |sock| {
-            enum Note {
-                Saw(PasswordManager),
-                MissedGap,
-            }
+    fn settings_edits_wait_for_the_previous_write_before_taking_a_snapshot() {
+        run_in_child("OLO_TEST_SETTINGS_EDIT_ORDER", std::thread::current().name().unwrap(), |sock| {
             let listener = UnixListener::bind(sock).unwrap();
+            let initial = Settings { tip_delay_ms: 300, ..Settings::default() };
+            assert!(update(|s| s.tip_delay_ms = 321));
+            let mut first = accept_settings_client(&listener);
+            snapshot_for_edit(&mut first, initial.clone());
+            let (mut first, changed) = landed_edit(first, &listener);
+            assert_eq!(changed.tip_delay_ms, 321);
+            assert!(update(|s| s.clock.twenty_four_hour = true));
+
+            let mut pending = libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: The listener stays open and `pending` is initialized.
+            let ready = unsafe { libc::poll(&mut pending, 1, 1000) };
+            assert!(ready >= 0);
+            let overlapping = if ready == 0 {
+                None
+            } else {
+                let mut client = accept_settings_client(&listener);
+                snapshot_for_edit(&mut client, initial);
+                Some(client)
+            };
+            send_reply(&mut first, &Reply::Ok).unwrap();
+            let second = overlapping.unwrap_or_else(|| {
+                let mut client = accept_settings_client(&listener);
+                snapshot_for_edit(&mut client, changed);
+                client
+            });
+            let (mut second, final_settings) = landed_edit(second, &listener);
+            send_reply(&mut second, &Reply::Ok).unwrap();
+            assert_eq!(final_settings.tip_delay_ms, 321, "the second edit replaced the first with an older snapshot");
+            assert!(final_settings.clock.twenty_four_hour);
+        });
+    }
+
+    #[test]
+    fn a_settings_edit_can_write_when_the_accept_queue_fills_after_its_read() {
+        run_in_child("OLO_TEST_SETTINGS_EDIT_FULL_QUEUE", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            // SAFETY: The listener owns a live socket. Linux queues one connection with this backlog.
+            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+            assert!(update(|s| s.tip_delay_ms = 321));
+            let mut client = accept_settings_client(&listener);
+            assert!(matches!(read_request(&client), Some(Request::GetSettings)));
+            let _queued = UnixStream::connect(sock).unwrap();
+            send_reply(&mut client, &Reply::Settings { settings: Settings::default() }).unwrap();
+            assert!(matches!(read_request(&client), Some(Request::SetSettings { settings }) if settings.tip_delay_ms == 321), "the edit left the accepted socket before writing");
+            send_reply(&mut client, &Reply::Ok).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_silent_settings_write_releases_the_next_edit() {
+        run_in_child("OLO_TEST_SETTINGS_EDIT_TIMEOUT", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            assert!(update(|s| s.tip_delay_ms = 321));
+            let mut first = accept_settings_client(&listener);
+            snapshot_for_edit(&mut first, Settings::default());
+            let (mut first, changed) = landed_edit(first, &listener);
+            assert_eq!(changed.tip_delay_ms, 321);
+            assert!(update(|s| s.clock.twenty_four_hour = true));
+            assert_eq!(first.read(&mut [0]).expect("the settings writer waited forever for its reply"), 0);
+
+            let mut second = accept_settings_client(&listener);
+            snapshot_for_edit(&mut second, Settings { tip_delay_ms: 432, ..Settings::default() });
+            let (mut second, recovered) = landed_edit(second, &listener);
+            send_reply(&mut second, &Reply::Ok).unwrap();
+            assert_eq!(recovered.tip_delay_ms, 432);
+            assert!(recovered.clock.twenty_four_hour);
+        });
+    }
+
+    #[test]
+    fn settings_and_power_reads_report_a_full_socket_queue() {
+        run_in_child("OLO_TEST_SETTINGS_QUEUE", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            // SAFETY: The listener owns a live Unix socket. Linux queues one connection with this backlog.
+            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+            let _queued = UnixStream::connect(sock).unwrap();
             let (tx, rx) = mpsc::channel();
-            let server_tx = tx.clone();
+            let settings_tx = tx.clone();
             std::thread::spawn(move || {
-                let mut subscribers: Vec<UnixStream> = Vec::new();
-                let mut got_settings = false;
-                let mut subscribed = false;
-                for mut stream in listener.incoming().flatten() {
-                    let Some(req) = read_request(&stream) else { continue };
-                    match req {
-                        Request::SubscribeTo { .. } | Request::Subscribe => {
-                            let _ = send_reply(&mut stream, &Reply::Ok);
-                            subscribed = true;
-                            if got_settings {
-                                // Client fetched the snapshot before subscribing, so
-                                // the broadcast to OnePassword reached no subscriber.
-                                drop(stream);
-                                let _ = server_tx.send(Note::MissedGap);
-                                break;
-                            }
-                            subscribers.push(stream);
-                        }
-                        Request::GetSettings => {
-                            let _ = send_reply(&mut stream, &Reply::Settings { settings: settings_with(PasswordManager::Olo) });
-                            got_settings = true;
-                            let changed = Reply::Event { event: Event::SettingsChanged { settings: settings_with(PasswordManager::OnePassword) } };
-                            for sub in &mut subscribers {
-                                let _ = send_reply(sub, &changed);
-                            }
-                            if subscribed {
-                                drop(subscribers);
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                let _ = settings_tx.send(("current", current().is_none()));
+            });
+            let power_tx = tx.clone();
+            std::thread::spawn(move || {
+                let _ = power_tx.send(("power_now", power_now().is_none()));
+            });
+            watch_status(move |s| {
+                let _ = tx.send(("watch_status", s.is_none()));
             });
 
-            watch(move |s| {
-                let _ = tx.send(Note::Saw(s.security.passwords.manager));
-            });
-
-            let mut seen = Vec::new();
-            loop {
-                match rx.recv_timeout(HANG_GUARD).expect("settings watch stalled") {
-                    Note::Saw(m) => {
-                        seen.push(m);
-                        if m == PasswordManager::OnePassword {
-                            break;
-                        }
-                    }
-                    Note::MissedGap => panic!("watch missed change between initial GetSettings and SubscribeTo (saw only {seen:?})"),
-                }
+            let deadline = Instant::now() + Duration::from_secs(7);
+            let mut first = std::collections::BTreeMap::new();
+            while first.len() < 3 {
+                let remaining = deadline.checked_duration_since(Instant::now()).expect("a settings read blocked on a full accept queue");
+                let (name, absent) = rx.recv_timeout(remaining).expect("a settings read blocked on a full accept queue");
+                first.entry(name).or_insert(absent);
             }
-            assert_eq!(seen.last(), Some(&PasswordManager::OnePassword));
+            let seen = first.into_iter().collect::<Vec<_>>();
+            assert_eq!(seen, [("current", true), ("power_now", true), ("watch_status", true)]);
+        });
+    }
+
+    #[test]
+    fn watch_status_starts_at_its_snapshot_and_keeps_the_buffered_change() {
+        run_in_child("OLO_TEST_SETTINGS_WATCH_ORDER", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut subscribed, _) = listener.accept().unwrap();
+                subscribed.set_read_timeout(Some(HANG_GUARD)).unwrap();
+                assert!(matches!(read_request(&subscribed), Some(Request::SubscribeTo { events }) if events == [EventKind::Settings]));
+                let sample = |tip_delay_ms| Settings { tip_delay_ms, ..Settings::default() };
+                let changed = |tip_delay_ms| Reply::Event { event: Event::SettingsChanged { settings: sample(tip_delay_ms) } };
+                send_reply(&mut subscribed, &Reply::Ok).unwrap();
+                send_reply(&mut subscribed, &changed(301)).unwrap();
+
+                let mut ready = [libc::pollfd { fd: subscribed.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+                // SAFETY: Both sockets stay open and the array has two initialized entries.
+                assert!(unsafe { libc::poll(ready.as_mut_ptr(), ready.len() as libc::nfds_t, HANG_GUARD.as_millis() as i32) } > 0);
+                let snapshot = Reply::Settings { settings: sample(302) };
+                if ready[0].revents & libc::POLLIN != 0 {
+                    assert!(matches!(read_request(&subscribed), Some(Request::GetSettings)));
+                    let mut batch = Vec::new();
+                    for reply in [snapshot, changed(303)] {
+                        serde_json::to_writer(&mut batch, &reply).unwrap();
+                        batch.push(b'\n');
+                    }
+                    subscribed.write_all(&batch).unwrap();
+                } else {
+                    assert_ne!(ready[1].revents & libc::POLLIN, 0);
+                    let (mut separate, _) = listener.accept().unwrap();
+                    separate.set_read_timeout(Some(HANG_GUARD)).unwrap();
+                    assert!(matches!(read_request(&separate), Some(Request::GetSettings)));
+                    send_reply(&mut separate, &snapshot).unwrap();
+                    send_reply(&mut subscribed, &changed(303)).unwrap();
+                }
+            });
+            let (tx, rx) = mpsc::channel();
+            watch_status(move |s| {
+                let _ = tx.send(s.map(|s| s.tip_delay_ms));
+            });
+            server.join().unwrap();
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), Some(302));
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), Some(303), "the snapshot was followed by an older event");
+        });
+    }
+
+    fn settings_subscription(listener: &UnixListener, legacy: bool) -> UnixStream {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        assert!(matches!(read_request(&stream), Some(Request::SubscribeTo { events }) if events == [EventKind::Settings]));
+        if legacy {
+            send_reply(&mut stream, &Reply::Error { message: "unknown subscribe_to".into() }).unwrap();
+            assert!(matches!(read_request(&stream), Some(Request::Subscribe)));
+        }
+        send_reply(&mut stream, &Reply::Ok).unwrap();
+        assert!(matches!(read_request(&stream), Some(Request::GetSettings)));
+        stream
+    }
+
+    #[test]
+    fn watch_follows_settings_from_a_server_with_only_the_legacy_subscription() {
+        run_in_child("OLO_TEST_SETTINGS_WATCH_LEGACY", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut stream = settings_subscription(&listener, true);
+                send_reply(&mut stream, &Reply::Settings { settings: settings_with(PasswordManager::Olo) }).unwrap();
+                send_reply(&mut stream, &Reply::Event { event: Event::SettingsChanged { settings: settings_with(PasswordManager::OnePassword) } }).unwrap();
+            });
+            let (tx, rx) = mpsc::channel();
+            watch(move |s| {
+                let _ = tx.send(s.security.passwords.manager);
+            });
+            server.join().unwrap();
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), PasswordManager::Olo);
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), PasswordManager::OnePassword);
         });
     }
 
@@ -271,71 +443,145 @@ mod tests {
     #[test]
     fn watch_retries_when_initial_snapshot_fails() {
         run_in_child("OLO_TEST_SETTINGS_WATCH_RETRY", std::thread::current().name().unwrap(), |sock| {
-            enum Note {
-                Saw(PasswordManager),
-                SubDropped,
-                SubscribedAfterFailedSnapshot,
-            }
             let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut wrong = settings_subscription(&listener, false);
+                send_reply(&mut wrong, &Reply::Ok).unwrap();
+                assert_eq!(wrong.read(&mut [0]).unwrap(), 0);
+
+                let mut closed = settings_subscription(&listener, false);
+                closed.shutdown(std::net::Shutdown::Write).unwrap();
+                assert_eq!(closed.read(&mut [0]).unwrap(), 0);
+
+                let mut stream = settings_subscription(&listener, false);
+                send_reply(&mut stream, &Reply::Settings { settings: settings_with(PasswordManager::OnePassword) }).unwrap();
+            });
             let (tx, rx) = mpsc::channel();
-            let server_tx = tx.clone();
+            watch_status(move |s| {
+                let _ = tx.send(s.map(|s| s.security.passwords.manager));
+            });
+            server.join().unwrap();
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), None);
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), None);
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), Some(PasswordManager::OnePassword));
+        });
+    }
+
+    fn power_subscription(listener: &UnixListener) -> BufReader<UnixStream> {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
+        assert!(matches!(read_request(&stream), Some(Request::SubscribeTo { events }) if events == [EventKind::Power]));
+        send_reply(&mut stream, &Reply::Ok).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(matches!(serde_json::from_str(&line).unwrap(), Request::PowerStatus));
+        reader
+    }
+
+    #[test]
+    fn power_watch_keeps_a_change_queued_after_the_snapshot() {
+        run_in_child("OLO_TEST_POWER_WATCH_ORDER", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut conn = power_subscription(&listener);
+                let sample = |idle_seconds| PowerStatus { idle_seconds, ..PowerStatus::default() };
+                for reply in [Reply::Event { event: Event::PowerChanged { status: sample(4) } }, Reply::Power { status: sample(5) }, Reply::Event { event: Event::PowerChanged { status: sample(6) } }]
+                {
+                    send_reply(conn.get_mut(), &reply).unwrap();
+                }
+            });
+            let (tx, rx) = mpsc::channel();
+            watch_power(move |status| {
+                let _ = tx.send(status.idle_seconds);
+            });
+            server.join().unwrap();
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), 5);
+            assert_eq!(rx.recv_timeout(HANG_GUARD).unwrap(), 6);
+        });
+    }
+
+    #[test]
+    fn power_watch_drops_failed_snapshots_and_retries() {
+        run_in_child("OLO_TEST_POWER_WATCH_RETRY", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut wrong = power_subscription(&listener);
+                send_reply(wrong.get_mut(), &Reply::Ok).unwrap();
+                assert_eq!(wrong.read(&mut [0]).unwrap(), 0);
+
+                let mut closed = power_subscription(&listener);
+                closed.get_ref().shutdown(std::net::Shutdown::Write).unwrap();
+                assert_eq!(closed.read(&mut [0]).unwrap(), 0);
+
+                let mut silent = power_subscription(&listener);
+                assert_eq!(silent.read(&mut [0]).unwrap(), 0);
+
+                let mut recovered = power_subscription(&listener);
+                let status = PowerStatus { locked: true, ..PowerStatus::default() };
+                send_reply(recovered.get_mut(), &Reply::Power { status }).unwrap();
+            });
+            let (tx, rx) = mpsc::channel();
+            watch_power(move |status| {
+                let _ = tx.send(status);
+            });
+            server.join().unwrap();
+            assert!(rx.recv_timeout(HANG_GUARD).unwrap().locked);
+        });
+    }
+
+    #[test]
+    fn power_watch_connecting_to_a_full_socket_queue_times_out() {
+        run_in_child("OLO_TEST_POWER_WATCH_QUEUE", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            // SAFETY: listener owns a live Unix socket. Linux allows one
+            // connection to wait to be accepted with this backlog.
+            assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+            let queued = UnixStream::connect(sock).unwrap();
+            let (sent, result) = mpsc::channel();
             std::thread::spawn(move || {
-                let mut subs = 0usize;
-                let mut gets = 0usize;
-                let mut failed_first = false;
-                let mut active_subs = Vec::new();
-                for mut stream in listener.incoming().flatten() {
-                    let Some(req) = read_request(&stream) else { continue };
-                    match req {
-                        Request::SubscribeTo { .. } | Request::Subscribe => {
-                            let _ = send_reply(&mut stream, &Reply::Ok);
-                            if failed_first && subs == 0 {
-                                let _ = server_tx.send(Note::SubscribedAfterFailedSnapshot);
-                                break;
-                            }
-                            subs += 1;
-                            if subs == 1 {
-                                let mut watch_eof = stream.try_clone().unwrap();
-                                let eof_tx = server_tx.clone();
-                                std::thread::spawn(move || {
-                                    let mut buf = [0u8; 1];
-                                    let _ = watch_eof.read(&mut buf);
-                                    let _ = eof_tx.send(Note::SubDropped);
-                                });
-                            }
-                            active_subs.push(stream);
-                        }
-                        Request::GetSettings => {
-                            gets += 1;
-                            if gets == 1 {
-                                failed_first = true;
-                                // Close without replying so current() returns None.
-                                drop(stream);
-                            } else {
-                                let _ = send_reply(&mut stream, &Reply::Settings { settings: settings_with(PasswordManager::OnePassword) });
-                            }
-                        }
-                        _ => {}
-                    }
-                }
+                sent.send(power_feed().is_none()).unwrap();
             });
+            assert!(result.recv_timeout(Duration::from_secs(7)).expect("power watch blocked on a full accept queue"));
 
-            watch(move |s| {
-                let _ = tx.send(Note::Saw(s.security.passwords.manager));
+            let (tx, rx) = mpsc::channel();
+            watch_power(move |status| {
+                let _ = tx.send(status);
             });
+            drop(queued);
+            drop(listener.accept().unwrap());
+            let mut recovered = power_subscription(&listener);
+            let status = PowerStatus { locked: true, ..PowerStatus::default() };
+            send_reply(recovered.get_mut(), &Reply::Power { status }).unwrap();
+            assert!(rx.recv_timeout(HANG_GUARD).unwrap().locked);
+        });
+    }
 
-            let mut sub_dropped = false;
-            loop {
-                match rx.recv_timeout(HANG_GUARD).expect("settings watch retry stalled") {
-                    Note::SubDropped => sub_dropped = true,
-                    Note::SubscribedAfterFailedSnapshot => panic!("watch subscribed without retrying after failed initial GetSettings"),
-                    Note::Saw(m) => {
-                        assert_eq!(m, PasswordManager::OnePassword);
-                        assert!(sub_dropped, "first subscription should be dropped before retry");
-                        break;
+    #[test]
+    fn power_watch_times_out_when_only_events_arrive() {
+        run_in_child("OLO_TEST_POWER_WATCH_EVENTS", std::thread::current().name().unwrap(), |sock| {
+            let listener = UnixListener::bind(sock).unwrap();
+            let server = std::thread::spawn(move || {
+                let mut flooding = power_subscription(&listener);
+                let event = Reply::Event { event: Event::PowerChanged { status: PowerStatus::default() } };
+                let closed = (0..7).any(|_| {
+                    if send_reply(flooding.get_mut(), &event).is_err() {
+                        return true;
                     }
-                }
-            }
+                    std::thread::sleep(Duration::from_millis(650));
+                    false
+                });
+                assert!(closed, "the power watch kept reading events after its snapshot deadline");
+                let mut recovered = power_subscription(&listener);
+                let status = PowerStatus { locked: true, ..PowerStatus::default() };
+                send_reply(recovered.get_mut(), &Reply::Power { status }).unwrap();
+            });
+            let (tx, rx) = mpsc::channel();
+            watch_power(move |status| {
+                let _ = tx.send(status);
+            });
+            server.join().unwrap();
+            assert!(rx.recv_timeout(HANG_GUARD).unwrap().locked);
         });
     }
 }

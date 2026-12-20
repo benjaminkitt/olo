@@ -47,11 +47,117 @@ pub struct PointerMoveSurfaceGrab<BackendData: Backend + 'static> {
     pub unzoomed: bool,
     /// Where it was as the move began (Escape puts it back).
     pub back_to: Option<Point<i32, Logical>>,
+    /// Taken from inside with the drag key held (`begin_press_drag`), not
+    /// by its tab or its own title bar: its top stays on the display
+    /// (`below_display_top`), and out of a tile or a zoom it comes back
+    /// with the pointer where it was on it (`snap::keeping_share`).
+    pub inside: bool,
+    /// Its window was put away while in hand (`abandon`): the move is
+    /// over, and the press does nothing more till it's let go.
+    pub abandoned: bool,
+    /// How many times its window had been put away as the grab began
+    /// (`WindowMeta::parkings`): `put_away` tells by it.
+    pub parkings: u64,
 }
 
 /// `delta` is past `distance` (a move, not a click).
 fn past(delta: Point<f64, Logical>, distance: f64) -> bool {
     delta.x.hypot(delta.y) >= distance
+}
+
+/// `window`, in hand since it had been put away `since` times, was put
+/// away (minimized or its workspace left: `park` takes it out of the
+/// space and counts it), whether or not it's back by now. Its move or
+/// resize is over at the next event, so the drag doesn't show it again or
+/// go on resizing it. The press or touch stays in hand, doing nothing,
+/// till it's let go: its release reaches no other window, the hidden app
+/// hears nothing more, and a window restored meanwhile stays where it is.
+/// (The grab does this itself: `park` can run inside the pointer's own
+/// dispatch, where the pointer can't be asked.)
+fn put_away<BackendData: Backend>(data: &AnvilState<BackendData>, window: &WindowElement, since: u64) -> bool {
+    data.space.element_location(window).is_none() || parked(window, since)
+}
+
+/// `window` was put away (`park`) since it had been `since` times: what a
+/// move or resize of it held went then (`put_down`), so a grab from
+/// before touches none of it, nor whatever has taken the window since.
+fn parked(window: &WindowElement, since: u64) -> bool {
+    window.meta().parkings.get() != since
+}
+
+impl<BackendData: Backend + 'static> AnvilState<BackendData> {
+    /// `window` is put away (`park`): a move or resize of it in hand is
+    /// over now. Its grab holds the press or touch till it's let go and
+    /// does nothing more (`put_away`, `parked`), so what the move or
+    /// resize held goes here, by `window` alone and touching no pointer or
+    /// touch (this can run inside the pointer's own dispatch): its guide,
+    /// placing nothing; the auto-tiler's hold of it; the drop mark it
+    /// showed over another window of its app; and a resize. The window
+    /// keeps the size it was last asked for, where it is, anchored to no
+    /// edge, so where it's put next holds; its app is told the resize
+    /// ended; its own neighbours are let go of; and another resize of it
+    /// may begin.
+    pub(crate) fn put_down(&mut self, window: &WindowElement) {
+        self.snap_discard(window);
+        self.auto_stop_moving(window);
+        if window.meta().ghost.replace(false) {
+            crate::window_drop::tell(window, None, false);
+        }
+        window.meta().resize_in_hand.set(false);
+        let Some(surface) = window.wl_surface() else { return };
+        // (A resize let go a moment ago waits to place the app's late
+        // drawing by its edge: anchored to nothing now, too.)
+        let resize = with_states(&surface, |states| match states.data_map.get::<RefCell<SurfaceData>>().map(|d| std::mem::take(&mut d.borrow_mut().resize_state)) {
+            Some(ResizeState::Resizing(resize)) => Some(resize),
+            _ => None,
+        });
+        let Some(resize) = resize else { return };
+        let WindowSurface::Wayland(xdg) = window.0.underlying_surface();
+        let asked = xdg.with_pending_state(|state| {
+            state.states.unset(xdg_toplevel::State::Resizing);
+            state.size
+        });
+        if asked.is_some_and(|size| size != resize.initial_window_size) {
+            window.meta().counted_move();
+        }
+        // (With neighbours following, it goes with theirs, in the drag's
+        // last round.)
+        if !self.drag_in_rounds_of(window) {
+            xdg.send_pending_configure();
+        }
+        self.tile_drag_end_of(window);
+    }
+}
+
+/// The end of a move whose window was put away: its guide goes with
+/// nothing placed, and the auto-tiler stops moving it, its tile still its
+/// own.
+fn moved_away<BackendData: Backend>(data: &mut AnvilState<BackendData>, window: &WindowElement) {
+    data.move_cancelled = false;
+    data.snap_discard(window);
+    data.auto_stop_moving(window);
+}
+
+impl<BackendData: Backend> PointerMoveSurfaceGrab<BackendData> {
+    /// Its window was put away while in hand, whether the grab has seen it
+    /// yet or not (Escape reads it: `escape_drag`).
+    pub(crate) fn away(&self, data: &AnvilState<BackendData>) -> bool {
+        self.abandoned || put_away(data, &self.window, self.parkings)
+    }
+
+    /// Its window was put away: the move is over, once. Put away by `park`,
+    /// what it held went then (`put_down`); taken out of the space some
+    /// other way, it goes now (`moved_away`).
+    fn abandon(&mut self, data: &mut AnvilState<BackendData>) {
+        if std::mem::replace(&mut self.abandoned, true) || !self.started || parked(&self.window, self.parkings) {
+            return;
+        }
+        self.window.meta().ghost.set(false);
+        if self.over.take().is_some() {
+            crate::window_drop::tell(&self.window, None, false);
+        }
+        moved_away(data, &self.window);
+    }
 }
 
 impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveSurfaceGrab<BackendData> {
@@ -65,6 +171,12 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
         // While the grab is active, no client has pointer focus
         handle.motion(data, None, event);
         self.last_location = event.location;
+        if put_away(data, &self.window, self.parkings) {
+            self.abandon(data);
+        }
+        if self.abandoned {
+            return;
+        }
 
         let delta = event.location - self.start_data.location;
         if !self.started {
@@ -82,11 +194,13 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             self.window.meta().moved_on_purpose.set(true);
             self.back_to = data.space.element_location(&self.window);
             let from = data.space.element_geometry(&self.window).unwrap_or_default();
-            // The drag guide comes up (`snap`): out of a tile or a zoom,
-            // it glides to its own size again, its tab still under the
-            // pointer. One without the guide, zoomed, unzooms as it's
+            // The drag guide comes up (`snap`; with the guide off, all the
+            // same, the guide not shown): out of a tile or a zoom, it
+            // glides to its own size again, its tab still under the
+            // pointer (taken from inside, the pointer where it was on it).
+            // One with no places (`snap_begin`), zoomed, unzooms as it's
             // taken away, under the pointer.
-            match data.snap_begin(&self.window, from, self.start_data.location, event.location) {
+            match data.snap_begin(&self.window, from, self.start_data.location, event.location, self.inside) {
                 Some(at) => self.initial_window_location = at,
                 None => {
                     if data.unzoom_to_move(&self.window) {
@@ -96,11 +210,19 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
                 }
             }
         }
-        let new_location = self.initial_window_location.to_f64() + delta;
-        // (An auto-tiled window keeps its tile till let go.)
-        if new_location.to_i32_round() != self.initial_window_location && !data.auto_moving(&self.window) {
+        let moved = self.initial_window_location.to_f64() + delta;
+        // (An auto-tiled window keeps its tile till let go. Moved from
+        // inside, whether it moved is told before its top is kept on the
+        // display: taken straight up from a tile at the top, it still
+        // leaves the tile.)
+        if moved.to_i32_round() != self.initial_window_location && !data.auto_moving(&self.window) {
             data.forget_tile(&self.window);
         }
+        // Taken from inside, its top stays in reach. Each motion clamps
+        // where the pointer's travel takes it: the tab stops at the top
+        // while the pointer goes on, and the window comes away again once
+        // the pointer is back where it took hold.
+        let new_location = if self.inside { data.below_display_top(moved, event.location) } else { moved };
         // Move the guide to another display if the pointer crossed onto
         // one; pointer position never places or resizes the window.
         data.snap_motion(&self.window, event.location);
@@ -139,9 +261,11 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
     fn button(&mut self, data: &mut AnvilState<BackendData>, handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, event: &ButtonEvent) {
         handle.button(data, event);
         if handle.current_pressed().is_empty() {
+            // (Not a click once its window was put away: `away`.)
             if let Some(id) = self.bundle_tab
                 && !self.started
                 && event.button == self.start_data.button
+                && !self.away(data)
             {
                 let w = self.window.clone();
                 let at = self.last_location;
@@ -210,6 +334,13 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             data.move_cancelled = false;
             return;
         }
+        // (Put away: over already, or now. An Escape meanwhile is for
+        // nothing.)
+        if self.away(data) {
+            self.abandon(data);
+            data.move_cancelled = false;
+            return;
+        }
         // Escape: back where it was, as it was (zoomed again; an
         // auto-tiled one in its tile), nothing told it was let go anywhere.
         if std::mem::take(&mut data.move_cancelled) {
@@ -260,6 +391,29 @@ pub struct TouchMoveSurfaceGrab<BackendData: Backend + 'static> {
     /// The touch was taken away (a gesture began, the screen went): the
     /// window is as it was, not let go where it is.
     pub cancelled: bool,
+    /// Its window was put away while in hand (`abandon`): the move is
+    /// over, and the finger does nothing more till it's lifted.
+    pub abandoned: bool,
+    /// How many times its window had been put away as the grab began
+    /// (`WindowMeta::parkings`): `put_away` tells by it.
+    pub parkings: u64,
+}
+
+impl<BackendData: Backend> TouchMoveSurfaceGrab<BackendData> {
+    /// Its window was put away while in hand, whether the grab has seen it
+    /// yet or not (a guide's letter reads it: `snap_key`).
+    pub(crate) fn away(&self, data: &AnvilState<BackendData>) -> bool {
+        self.abandoned || put_away(data, &self.window, self.parkings)
+    }
+
+    /// Its window was put away: the move is over, once (as a pointer's,
+    /// `PointerMoveSurfaceGrab::abandon`).
+    fn abandon(&mut self, data: &mut AnvilState<BackendData>) {
+        if std::mem::replace(&mut self.abandoned, true) || !self.started || parked(&self.window, self.parkings) {
+            return;
+        }
+        moved_away(data, &self.window);
+    }
 }
 
 impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfaceGrab<BackendData> {
@@ -291,6 +445,12 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
         if event.slot != self.start_data.slot {
             return;
         }
+        if put_away(data, &self.window, self.parkings) {
+            self.abandon(data);
+        }
+        if self.abandoned {
+            return;
+        }
 
         self.last_location = event.location;
         let delta = event.location - self.start_data.location;
@@ -307,7 +467,7 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
             // (Its places come up, as when it's moved by the pointer:
             // `snap`.)
             let from = data.space.element_geometry(&self.window).unwrap_or_default();
-            match data.snap_begin(&self.window, from, self.start_data.location, event.location) {
+            match data.snap_begin(&self.window, from, self.start_data.location, event.location, false) {
                 Some(at) => self.initial_window_location = at,
                 None => {
                     if data.unzoom_to_move(&self.window) {
@@ -353,6 +513,10 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
     fn unset(&mut self, data: &mut AnvilState<BackendData>) {
         // A tap: nothing moved.
         if !self.started {
+            return;
+        }
+        if self.abandoned || put_away(data, &self.window, self.parkings) {
+            self.abandon(data);
             return;
         }
         // Let go in a place's pad: it's there; taken away: as it was
@@ -464,7 +628,7 @@ fn end_resize<BackendData: Backend>(
     last: Size<i32, Logical>,
     serial: Serial,
 ) {
-    // (A resize finished; a cancelled one never comes here.)
+    // (A resize ended, let go or taken away: it keeps the size it got to.)
     if last != initial.1 {
         window.meta().counted_move();
     }
@@ -475,7 +639,7 @@ fn end_resize<BackendData: Backend>(
     });
     // (With neighbours following, it goes with theirs, in the drag's last
     // round: `tile_drag_end`.)
-    if !data.drag_in_rounds() {
+    if !data.drag_in_rounds_of(window) {
         xdg.send_pending_configure();
     }
     let mut anchored_at = data.space.element_location(window);
@@ -544,6 +708,32 @@ pub struct PointerResizeSurfaceGrab<BackendData: Backend + 'static> {
     pub initial_window_location: Point<i32, Logical>,
     pub initial_window_size: Size<i32, Logical>,
     pub last_window_size: Size<i32, Logical>,
+    /// The resize is over (`finish`): let go, or its window put away, the
+    /// press doing nothing more till it's let go.
+    pub finished: bool,
+    /// How many times its window had been put away as the grab began
+    /// (`WindowMeta::parkings`): `put_away` tells by it.
+    pub parkings: u64,
+}
+
+impl<BackendData: Backend> PointerResizeSurfaceGrab<BackendData> {
+    /// The resize is over, once: its window asked for the size it got to,
+    /// and its neighbours let go of (`end_resize`, `tile_drag_end`). Put
+    /// away (`park`), all that was done then (`put_down`), and the window
+    /// may be another resize's since.
+    fn finish(&mut self, data: &mut AnvilState<BackendData>, serial: Serial) {
+        if std::mem::replace(&mut self.finished, true) || parked(&self.window, self.parkings) {
+            return;
+        }
+        // If toplevel is dead, we can't resize it.
+        if self.window.alive() {
+            end_resize(data, &self.window, self.edges, (self.initial_window_location, self.initial_window_size), self.last_window_size, serial);
+        }
+        // After its last size went: the neighbours keep their parts,
+        // and an auto-tiled split moves just there, asking the window for
+        // the size that gives it.
+        data.tile_drag_end_of(&self.window);
+    }
 }
 
 impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerResizeSurfaceGrab<BackendData> {
@@ -560,6 +750,12 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerResiz
         // It is impossible to get `min_size` and `max_size` of dead toplevel, so we return early.
         if !self.window.alive() {
             handle.unset_grab(self, data, event.serial, event.time, true);
+            return;
+        }
+        if put_away(data, &self.window, self.parkings) {
+            self.finish(data, event.serial);
+        }
+        if self.finished {
             return;
         }
         let e = self.edges;
@@ -644,16 +840,9 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerResiz
     fn button(&mut self, data: &mut AnvilState<BackendData>, handle: &mut PointerInnerHandle<'_, AnvilState<BackendData>>, event: &ButtonEvent) {
         handle.button(data, event);
         if handle.current_pressed().is_empty() {
+            self.finish(data, event.serial);
             // No more buttons are pressed, release the grab.
             handle.unset_grab(self, data, event.serial, event.time, true);
-            // If toplevel is dead, we can't resize it.
-            if self.window.alive() {
-                end_resize(data, &self.window, self.edges, (self.initial_window_location, self.initial_window_size), self.last_window_size, event.serial);
-            }
-            // After its last size went: the neighbours keep their parts,
-            // and an auto-tiled split moves just there, asking the
-            // window for the size that gives it.
-            data.tile_drag_end();
         }
     }
 
@@ -701,7 +890,17 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerResiz
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut AnvilState<BackendData>) {}
+    fn unset(&mut self, data: &mut AnvilState<BackendData>) {
+        // However it ends (let go, taken away, another grab in its place),
+        // the resize is over, and its window free to be resized again: the
+        // two stay in step (`WindowMeta::resize_in_hand`). Put away since
+        // it began, the window was freed then (`put_down`), and another
+        // resize may hold it now.
+        self.finish(data, smithay::utils::SERIAL_COUNTER.next_serial());
+        if !parked(&self.window, self.parkings) {
+            self.window.meta().resize_in_hand.set(false);
+        }
+    }
 }
 
 pub struct TouchResizeSurfaceGrab<BackendData: Backend + 'static> {
@@ -711,6 +910,26 @@ pub struct TouchResizeSurfaceGrab<BackendData: Backend + 'static> {
     pub initial_window_location: Point<i32, Logical>,
     pub initial_window_size: Size<i32, Logical>,
     pub last_window_size: Size<i32, Logical>,
+    /// The resize is over (`finish`): lifted, or its window put away, the
+    /// finger doing nothing more till it's lifted.
+    pub finished: bool,
+    /// How many times its window had been put away as the grab began
+    /// (`WindowMeta::parkings`): `put_away` tells by it.
+    pub parkings: u64,
+}
+
+impl<BackendData: Backend> TouchResizeSurfaceGrab<BackendData> {
+    /// The resize is over, once (as a pointer's,
+    /// `PointerResizeSurfaceGrab::finish`).
+    fn finish(&mut self, data: &mut AnvilState<BackendData>, serial: Serial) {
+        if std::mem::replace(&mut self.finished, true) || parked(&self.window, self.parkings) {
+            return;
+        }
+        if self.window.alive() {
+            end_resize(data, &self.window, self.edges, (self.initial_window_location, self.initial_window_size), self.last_window_size, serial);
+        }
+        data.tile_drag_end_of(&self.window);
+    }
 }
 
 impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchResizeSurfaceGrab<BackendData> {
@@ -727,13 +946,10 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchResizeSur
         if event.slot != self.start_data.slot {
             return;
         }
+        // Its app is told the finger lifted, as a move's is.
+        handle.up(data, event);
+        self.finish(data, event.serial);
         handle.unset_grab(self, data);
-        // If toplevel is dead, we can't resize it.
-        if self.window.alive() {
-            end_resize(data, &self.window, self.edges, (self.initial_window_location, self.initial_window_size), self.last_window_size, event.serial);
-        }
-        // (As a pointer's, `PointerResizeSurfaceGrab::button`.)
-        data.tile_drag_end();
     }
 
     fn motion(
@@ -750,6 +966,12 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchResizeSur
         // It is impossible to get `min_size` and `max_size` of dead toplevel, so we return early.
         if !self.window.alive() {
             handle.unset_grab(self, data);
+            return;
+        }
+        if put_away(data, &self.window, self.parkings) {
+            self.finish(data, smithay::utils::SERIAL_COUNTER.next_serial());
+        }
+        if self.finished {
             return;
         }
         let e = self.edges;
@@ -840,5 +1062,15 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchResizeSur
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut AnvilState<BackendData>) {}
+    fn unset(&mut self, data: &mut AnvilState<BackendData>) {
+        // However it ends (let go, taken away, another grab in its place),
+        // the resize is over, and its window free to be resized again: the
+        // two stay in step (`WindowMeta::resize_in_hand`). Put away since
+        // it began, the window was freed then (`put_down`), and another
+        // resize may hold it now.
+        self.finish(data, smithay::utils::SERIAL_COUNTER.next_serial());
+        if !parked(&self.window, self.parkings) {
+            self.window.meta().resize_in_hand.set(false);
+        }
+    }
 }

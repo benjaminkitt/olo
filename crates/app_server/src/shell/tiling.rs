@@ -1489,6 +1489,19 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.tile_drag.as_ref().is_some_and(|t| !t.links.is_empty())
     }
 
+    /// `window`'s own drag, its neighbours following (`drag_in_rounds`):
+    /// another window's drag is that window's to end.
+    pub fn drag_in_rounds_of(&self, window: &WindowElement) -> bool {
+        self.tile_drag.as_ref().is_some_and(|t| t.window == *window && !t.links.is_empty())
+    }
+
+    /// `window`'s own drag let go (`tile_drag_end`), if it has one.
+    pub fn tile_drag_end_of(&mut self, window: &WindowElement) {
+        if self.tile_drag.as_ref().is_some_and(|t| t.window == *window) {
+            self.tile_drag_end();
+        }
+    }
+
     /// The next round of a drag, unless one is on its way: the dragged
     /// window's size (its pending state, the grab's) and its neighbours',
     /// for where the drag has got to, asked at once.

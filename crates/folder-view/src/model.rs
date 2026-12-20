@@ -8,7 +8,7 @@ use std::{
 };
 
 use olo_kit::{Cx, Messenger, widgets::TextFieldEvent};
-use olo_kit_base::list::ListState;
+use olo_kit_base::list::{ListState, matching_rows};
 
 use crate::{
     ViewMode,
@@ -66,7 +66,7 @@ fn reorder(entries: &mut Vec<Entry>, list: &mut ListState, replacement: Option<V
         *entries = v;
     }
     sort_entries(entries, sort);
-    list.selected = entries.iter().enumerate().filter(|(_, e)| keep.contains(&e.path)).map(|(i, _)| i).collect();
+    list.selected = matching_rows(keep.iter().map(PathBuf::as_path), entries.iter().map(|e| e.path.as_path())).collect();
     let row = |p: Option<PathBuf>| p.and_then(|p| entries.iter().position(|e| e.path == p));
     list.anchor = row(anchor);
     list.cursor = row(cursor);
@@ -563,7 +563,7 @@ impl FolderWin {
     /// any), the columns after it following; whether it lists them all.
     fn select_in(&mut self, k: usize, paths: &[PathBuf]) -> bool {
         let (_, entries, list) = self.column_at(k);
-        let rows: Vec<usize> = (0..entries.len()).filter(|&i| paths.contains(&entries[i].path)).collect();
+        let rows: Vec<usize> = matching_rows(paths.iter().map(PathBuf::as_path), entries.iter().map(|e| e.path.as_path())).collect();
         let Some(&first) = rows.first() else { return paths.is_empty() };
         list.select(first);
         list.selected.extend(rows.iter().copied());
@@ -634,7 +634,12 @@ impl FolderWin {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, UNIX_EPOCH};
+    use std::{
+        ffi::OsString,
+        os::unix::ffi::OsStringExt,
+        sync::mpsc,
+        time::{Duration, UNIX_EPOCH},
+    };
 
     use super::*;
 
@@ -695,14 +700,21 @@ mod tests {
             let mut lint = olo_kit::lint::Lint::new();
             let dir = crate::test_dir::new("kinds-");
             let path = dir.path().to_owned();
+            let document = path.join(OsString::from_vec(b"report-\xff".to_vec()));
+            let text = path.join(OsString::from_vec(b"report-\xfe".to_vec()));
+            let name = document.file_name().unwrap().to_string_lossy();
+            assert_eq!(name, text.file_name().unwrap().to_string_lossy());
+            let image = path.join("b.png");
             let entries = vec![
-                Entry { kind: fs::Kind::Document, ..item("a.bin", false, 1) },
+                Entry { kind: fs::Kind::Document, path: document.clone(), ..item(&name, false, 1) },
                 Entry { is_link: true, broken: true, leads_out: Some("/etc".into()), ..item("outside", false, 0) },
-                Entry { kind: fs::Kind::Image, ..item("b.png", false, 1) },
+                Entry { kind: fs::Kind::Image, path: image.clone(), ..item("b.png", false, 1) },
                 Entry { kind: fs::Kind::Archive, ..item("c.zip", false, 1) },
                 Entry { kind: fs::Kind::Pdf, downloading: Some(Some(100)), ..item("d.pdf.part", false, 5) },
-                item("last.txt", false, 1),
+                Entry { path: text.clone(), ..item(&name, false, 1) },
             ];
+            let (restored, selection) = mpsc::channel();
+            let (image_row, text_row) = (image.clone(), text.clone());
             let nodes = lint.tree_after(
                 &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
                 move |cx| FolderWin::new(1, path.clone(), ViewMode::List, false, cx),
@@ -714,8 +726,17 @@ mod tests {
                     view.resort();
                     assert_eq!(view.entries[1].shown().kind.as_str(), "Document");
                     view.list.select(1);
+                    let row_of = |path| view.entries.iter().position(|entry| &entry.path == path).unwrap();
+                    view.list.selected.insert(row_of(&image_row));
+                    view.list.move_cursor(row_of(&text_row));
                     olo_kit::words::set("de");
                     cx.invalidate();
+                    cx.after_flush(move |cx| {
+                        cx.update_main_view(|view: &mut FolderWin, _| {
+                            let path_at = |row: Option<usize>| row.map(|i| view.entries[i].path.clone());
+                            restored.send((view.selected_paths(), path_at(view.list.anchor), path_at(view.list.cursor()))).unwrap();
+                        });
+                    });
                 },
             );
             let rows = nodes.iter().filter(|node| node.role == "Row").collect::<Vec<_>>();
@@ -724,7 +745,45 @@ mod tests {
             for (row, kind) in rows.iter().zip(expected) {
                 assert!(row.name.as_deref().unwrap().ends_with(kind), "expected {kind} in {:?}", row.name);
             }
+            assert_eq!(rows[1].selected, Some(true));
             assert_eq!(rows[2].selected, Some(true));
+            assert_ne!(rows[5].selected, Some(true));
+            assert_eq!(selection.try_recv().unwrap(), (vec![image, document.clone()], Some(document), Some(text)));
+        });
+    }
+
+    #[test]
+    fn a_replacement_listing_restores_selection_waiting_for_missing_rows() {
+        crate::test_language::in_language("en", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::new("selection-restore-");
+            let path = dir.path().to_owned();
+            let (built, drive) = (path.clone(), path.clone());
+            let (restored, selection) = mpsc::channel();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                move |cx| FolderWin::new(1, built.clone(), ViewMode::List, false, cx),
+                move |view, cx| {
+                    let entry = |name: &str| Entry { path: drive.join(name), ..item(name, false, 1) };
+                    let (new, kept) = (entry("first"), entry("middle"));
+                    view.entries = vec![kept.clone(), entry("removed")];
+                    view.sort = Some((SortKey::Name, true));
+                    view.root_generation += 1;
+                    view.loading = true;
+                    view.dirty = false;
+                    view.select_paths(&[kept.path.clone(), new.path.clone()]);
+                    let waiting = (view.selected_paths(), view.pending_select.len());
+                    view.listed(&drive, view.root_generation, Ok(vec![entry("last"), kept, new]), None, None, None);
+                    let path_at = |row: Option<usize>| row.map(|i| view.entries[i].path.clone());
+                    restored.send((waiting, view.selected_paths(), view.pending_select.is_empty(), path_at(view.list.anchor), path_at(view.list.cursor()))).unwrap();
+                    cx.invalidate();
+                },
+            );
+            let (waiting, paths, restored, anchor, cursor) = selection.try_recv().unwrap();
+            assert_eq!(waiting, (vec![path.join("middle")], 1));
+            assert_eq!(paths, [path.join("first"), path.join("middle")]);
+            assert!(restored);
+            assert_eq!((anchor, cursor), (Some(path.join("first")), Some(path.join("first"))));
         });
     }
 

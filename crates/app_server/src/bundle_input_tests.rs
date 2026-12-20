@@ -6,7 +6,8 @@ use crate::{
     test_panels::{Rig, isolated},
 };
 
-fn bundle(rig: &mut Rig) -> ([Window; 2], [crate::shell::WindowElement; 2]) {
+/// Two windows bundled in one frame on the first test panel.
+pub(super) fn bundle(rig: &mut Rig) -> ([Window; 2], [crate::shell::WindowElement; 2]) {
     bundle_on(rig, 0)
 }
 
@@ -26,6 +27,64 @@ fn bundle_on(rig: &mut Rig, panel: i32) -> ([Window; 2], [crate::shell::WindowEl
     let ids = state.bundle_frame(blue).unwrap().candidates(None).unwrap();
     state.bundle_tabs(blue, &ids).unwrap();
     (clients, [amber.clone(), blue.clone()])
+}
+
+#[test]
+fn hiding_a_bundle_hands_off_only_when_its_frame_has_the_keyboard() {
+    isolated("input_handler::bundle_input_tests::hiding_a_bundle_hands_off_only_when_its_frame_has_the_keyboard", || {
+        use olo_protocol::Request;
+
+        let mut rig = Rig::start();
+        let (_clients, tabs) = bundle(&mut rig);
+        let frame = rig.state.focused_bundle().unwrap();
+        let _keeper = Window::framed(&mut rig, 3);
+        let _editor = Window::framed(&mut rig, 5);
+        let id = |app: &str| rig.state.space.elements().find(|w| w.app_id() == app).unwrap().id();
+        let (above, editor) = (id("olo.test.touch-3"), id("olo.test.touch-5"));
+        rig.request_ok(Request::SetOnTop { id: above, on: Some(true) });
+        rig.request_ok(Request::Activate { id: editor });
+        assert_eq!(rig.state.space.elements().last().unwrap().id(), above);
+        assert_eq!(rig.state.focused_window().unwrap().id(), editor);
+
+        rig.state.hide_bundle_group(&frame).unwrap();
+        let after_background = rig.state.focused_window().map(|w| w.id());
+        assert!(tabs.iter().all(|w| w.meta().minimized.get()));
+
+        rig.request_ok(Request::ActivateAll { ids: tabs.iter().map(|w| w.id()).collect() });
+        rig.state.tick();
+        panel_choice(&mut rig, None, olo_protocol::TabChoice::HideGroup);
+        assert!(tabs.iter().all(|w| w.meta().minimized.get()));
+        assert_eq!(rig.state.focused_window().map(|w| w.id()), Some(above), "the hidden frame passes on its keyboard focus");
+        assert_eq!(after_background, Some(editor), "hiding the background bundle leaves the editor's keyboard alone");
+    });
+}
+
+#[test]
+fn closing_a_window_menu_skips_the_bundle_frame_hidden_while_it_was_open() {
+    isolated("input_handler::bundle_input_tests::closing_a_window_menu_skips_the_bundle_frame_hidden_while_it_was_open", || {
+        use olo_protocol::Request;
+
+        let mut rig = Rig::start();
+        let (_clients, tabs) = bundle(&mut rig);
+        let mut menu_owner = Window::framed(&mut rig, 3);
+        let owner_id = rig.state.space.elements().find(|w| w.app_id() == "olo.test.touch-3").unwrap().id();
+        rig.request_ok(Request::ActivateAll { ids: tabs.iter().map(|w| w.id()).collect() });
+        assert!(rig.state.focused_bundle().is_some());
+        let menu = menu_owner.open_menu(&mut rig);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let popup = keyboard.current_focus();
+
+        for tab in &tabs {
+            rig.request_ok(Request::Minimize { id: tab.id() });
+        }
+        assert!(tabs.iter().all(|w| w.meta().minimized.get()));
+        assert_eq!(keyboard.current_focus(), popup);
+        assert!(keyboard.is_grabbed() && rig.state.pointer.is_grabbed(), "the window menu keeps both grabs while it is open");
+        menu_owner.close_menu(&mut rig, menu);
+        rig.step();
+
+        assert_eq!(rig.state.focused_window().map(|w| w.id()), Some(owner_id), "the menu returns focus to its window after the bundle frame is hidden");
+    });
 }
 
 #[test]
@@ -196,7 +255,7 @@ fn a_bundle_on_another_display_comes_back_as_on_the_same_one() {
     });
 }
 
-fn click(rig: &mut Rig, pos: smithay::utils::Point<f64, smithay::utils::Logical>) {
+pub(super) fn click(rig: &mut Rig, pos: smithay::utils::Point<f64, smithay::utils::Logical>) {
     use super::{InputTime, wl_pointer::ButtonState};
     rig.state.warp_pointer(pos);
     for phase in [ButtonState::Pressed, ButtonState::Released] {
@@ -1097,7 +1156,7 @@ fn dragging_the_bundle_tab_moves_the_frame_and_escape_puts_it_back() {
 fn a_window_drop_over_a_panel_cannot_reach_the_app_behind_it() {
     isolated("input_handler::bundle_input_tests::a_window_drop_over_a_panel_cannot_reach_the_app_behind_it", || {
         let mut rig = Rig::start();
-        let (_clients, _) = bundle(&mut rig);
+        let (mut clients, _) = bundle(&mut rig);
         let panel = rig.state.focused_bundle().unwrap();
         let _other = Window::framed(&mut rig, 3);
         let other = rig.state.space.elements().find(|w| w.app_id() == "olo.test.touch-3").unwrap().clone();
@@ -1107,6 +1166,12 @@ fn a_window_drop_over_a_panel_cannot_reach_the_app_behind_it() {
         let over = (32., 70.).into();
         assert!(rig.state.own_window_under(&other, over).is_none(), "the panel offered an app drop");
         rig.state.restore(&panel);
+        rig.state.sync_groups();
+        // (Its program draws at its group's size, as one does within a
+        // frame: till then only its tab shows, `Decoration::fronting`.)
+        for client in &mut clients {
+            client.follow_sizes(&mut rig);
+        }
         rig.state.sync_groups();
         assert_eq!(rig.state.own_window_under(&other, over).map(|(w, _)| w), Some(panel.clone()));
 
@@ -1302,7 +1367,7 @@ fn a_shortened_bundle_name_shows_above_the_open_document() {
         use crate::shell::{WindowRenderElement, groups};
         use smithay::backend::renderer::{element::Element, pixman::PixmanRenderer};
         let mut rig = Rig::start();
-        let (_clients, [amber, _]) = bundle(&mut rig);
+        let (mut clients, [amber, _]) = bundle(&mut rig);
         panel_choice(&mut rig, None, olo_protocol::TabChoice::Rename);
         for _ in 0..40 {
             rig.state.press_physical(&[50]);
@@ -1311,6 +1376,11 @@ fn a_shortened_bundle_name_shows_above_the_open_document() {
         rig.state.restore(&amber);
         rig.state.sync_groups();
         rig.state.sync_bundles(&rig.state.window_infos(), true);
+        // (Drawn at its group's size, as a program does within a frame:
+        // till then only its tab shows, `Decoration::fronting`.)
+        for client in &mut clients {
+            client.follow_sizes(&mut rig);
+        }
         groups::mark_behind(&rig.state.space);
         rig.state.deco_motion(&amber, (28., 10.).into());
         let origin = (0, 0).into();
@@ -1333,7 +1403,14 @@ fn a_shortened_bundle_name_shows_above_the_open_document() {
 fn overview_names_and_picks_the_panel_instead_of_its_backing_client() {
     isolated("input_handler::bundle_input_tests::overview_names_and_picks_the_panel_instead_of_its_backing_client", || {
         let mut rig = Rig::start();
-        let (_clients, _) = bundle(&mut rig);
+        let (mut clients, _) = bundle(&mut rig);
+        // (Both drawn at the group's size, as programs do within a frame:
+        // a tab come forward and not drawn so shows only its tab,
+        // `Decoration::fronting`, and the one before it is listed too.)
+        for client in &mut clients {
+            client.follow_sizes(&mut rig);
+        }
+        rig.state.sync_groups();
         panel_choice(&mut rig, None, olo_protocol::TabChoice::NamesOnly);
         let state = &mut rig.state;
         let front = state.focused_bundle().unwrap();

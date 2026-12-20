@@ -91,8 +91,8 @@ const SCREEN_MARGIN: f32 = 24.0;
 const ARROW_HEIGHT: f32 = 16.0;
 const ARROW_SPEED: f32 = 480.0;
 /// Item icons, and the room between one and its label.
-const ICON_SIZE: f32 = 16.0;
-const ICON_GAP: f32 = olo_kit_base::metrics::MARK_GAP;
+pub(crate) const ICON_SIZE: f32 = 16.0;
+pub(crate) const ICON_GAP: f32 = olo_kit_base::metrics::MARK_GAP;
 
 /// Where a popup's item icons go (their left edge, if the menu has any)
 /// and where the labels start, from the item's left. Check marks keep
@@ -131,7 +131,11 @@ pub struct Menu {
     pub items: Vec<MenuItem>,
     /// Drawn beside the title where this is a submenu (an icon name).
     pub icon: Option<SharedString>,
+    /// Where this is a submenu, what its row says at its right, quiet,
+    /// before its triangle ([`Menu::detail`]): why it can't be opened.
+    pub detail: Option<SharedString>,
     opener: Option<Opener>,
+    pub(crate) disabled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -265,6 +269,9 @@ pub struct Action {
     /// A colour it stands for, drawn as a swatch in the icons' column (a
     /// Color menu's choices).
     pub swatch: Option<Hsla>,
+    /// The swatch's colour by name, which agents read as the row's value
+    /// ([`Menu::swatch_named`]): a project's accent colour beside its name.
+    pub swatch_name: Option<SharedString>,
     /// It stands for a minimized window, in a list of windows: a hollow
     /// diamond where the check mark goes, as a Mac's Window menu shows
     /// one. It can still be chosen (to bring it back), so its label is
@@ -275,7 +282,7 @@ pub struct Action {
 
 impl Menu {
     pub fn new(title: impl Into<SharedString>) -> Menu {
-        Menu { title: crate::words::ellipsis(crate::words::of(title)), items: Vec::new(), icon: None, opener: None }
+        Menu { title: crate::words::ellipsis(crate::words::of(title)), ..Menu::default() }
     }
 
     /// Give the submenu itself a command. Handle it with
@@ -467,6 +474,18 @@ impl Menu {
         self
     }
 
+    /// The last item's colour, shown as a swatch, and its name, which
+    /// agents read as the row's value: for a row named for something
+    /// else that has a colour (a project's row in Agent Armada's location
+    /// field, its chip the project's accent colour).
+    pub fn swatch_named(mut self, color: Hsla, name: impl Into<SharedString>) -> Menu {
+        if let Some(MenuItem::Action(a)) = self.items.last_mut() {
+            a.swatch = Some(color);
+            a.swatch_name = Some(name.into());
+        }
+        self
+    }
+
     /// Marks the last item a minimized window (see [`Action::minimized`]).
     pub fn minimized(mut self, on: bool) -> Menu {
         if let Some(MenuItem::Action(a)) = self.items.last_mut() {
@@ -504,10 +523,12 @@ impl Menu {
         self
     }
 
-    /// The last item can be chosen or not.
+    /// Enable or disable the last action or submenu.
     pub fn enabled(mut self, on: bool) -> Menu {
-        if let Some(MenuItem::Action(a)) = self.items.last_mut() {
-            a.enabled = on;
+        match self.items.last_mut() {
+            Some(MenuItem::Action(a)) => a.enabled = on,
+            Some(MenuItem::Submenu(m)) => m.disabled = !on,
+            _ => {}
         }
         self
     }
@@ -531,9 +552,13 @@ impl Menu {
     }
 
     /// Quiet right-aligned secondary metadata on the last item (e.g. live status).
+    /// On a submenu's row, before its triangle: why it can't be opened
+    /// ("update the host first").
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Menu {
-        if let Some(MenuItem::Action(a)) = self.items.last_mut() {
-            a.detail = Some(DetailText { prefix: detail.into(), status: None });
+        match self.items.last_mut() {
+            Some(MenuItem::Action(a)) => a.detail = Some(DetailText { prefix: detail.into(), status: None }),
+            Some(MenuItem::Submenu(m)) => m.detail = Some(detail.into()),
+            _ => {}
         }
         self
     }
@@ -584,6 +609,9 @@ impl Menu {
 
     /// The command its keys press, searching submenus too.
     pub fn find_shortcut(&self, k: &olo_interface::Keystroke) -> Option<&str> {
+        if self.disabled {
+            return None;
+        }
         self.items.iter().find_map(|item| match item {
             MenuItem::Action(a) if a.enabled && a.shortcut.is_some_and(|s| keys::pressed(&s, k)) => Some(a.command.as_str()),
             MenuItem::Submenu(m) => m.opener.as_ref().filter(|o| o.shortcut.is_some_and(|s| keys::pressed(&s, k)) && m.any_enabled()).map(|o| o.command).or_else(|| m.find_shortcut(k)),
@@ -619,20 +647,43 @@ impl Menu {
     }
 
     fn contains_opener(&self, command: &str) -> bool {
-        self.opening(command).is_some_and(|(_, enabled)| enabled) || self.items.iter().any(|item| matches!(item, MenuItem::Submenu(m) if m.contains_opener(command)))
+        !self.disabled && (self.opening(command).is_some_and(|(_, enabled)| enabled) || self.items.iter().any(|item| matches!(item, MenuItem::Submenu(m) if m.contains_opener(command))))
     }
 
     fn any_enabled(&self) -> bool {
-        self.items.iter().any(|i| match i {
-            MenuItem::Action(a) => a.enabled,
-            MenuItem::Submenu(m) => m.any_enabled(),
-            MenuItem::Separator => false,
-        })
+        !self.disabled
+            && self.items.iter().any(|i| match i {
+                MenuItem::Action(a) => a.enabled,
+                MenuItem::Submenu(m) => m.any_enabled(),
+                MenuItem::Separator => false,
+            })
+    }
+
+    /// Whether any item for `command` is enabled, or None if none names it.
+    fn command_enabled(&self, command: &str, parent_enabled: bool) -> Option<bool> {
+        let enabled = parent_enabled && !self.disabled;
+        let mut found = None;
+        for item in &self.items {
+            let row = match item {
+                MenuItem::Action(a) if !a.informational && a.command == command => Some(enabled && a.enabled),
+                MenuItem::Submenu(m) => match m.opening(command) {
+                    Some((_, true)) if enabled => Some(true),
+                    opener => m.command_enabled(command, enabled).or(opener.map(|_| false)),
+                },
+                _ => None,
+            };
+            if row == Some(true) {
+                return row;
+            }
+            found = found.or(row);
+        }
+        found
     }
 
     /// Its commands for the command palette, flattened (`agent::set_menus`).
     pub fn entries(&self, app_id: &str) -> olo_kit_base::commands::Menus {
-        fn walk(menu: &Menu, path: &mut Vec<String>, out: &mut Vec<olo_kit_base::commands::Entry>) {
+        fn walk(menu: &Menu, parent_enabled: bool, path: &mut Vec<String>, out: &mut Vec<olo_kit_base::commands::Entry>) {
+            let enabled = parent_enabled && !menu.disabled;
             path.push(menu.title.to_string());
             for item in &menu.items {
                 match item {
@@ -641,7 +692,7 @@ impl Menu {
                         label: a.label.to_string(),
                         command: a.command.to_string(),
                         keys: a.keys.as_ref().map(|k| k.to_string()),
-                        enabled: a.enabled,
+                        enabled: enabled && a.enabled,
                         checked: a.checked,
                     }),
                     MenuItem::Submenu(m) => {
@@ -651,11 +702,11 @@ impl Menu {
                                 label: o.label.to_string(),
                                 command: o.command.to_owned(),
                                 keys: o.keys.as_ref().map(ToString::to_string),
-                                enabled: m.any_enabled(),
+                                enabled: enabled && m.any_enabled(),
                                 checked: false,
                             });
                         }
-                        walk(m, path, out);
+                        walk(m, enabled, path, out);
                     }
                     MenuItem::Separator => {}
                 }
@@ -663,7 +714,7 @@ impl Menu {
             path.pop();
         }
         let mut entries = Vec::new();
-        walk(self, &mut Vec::new(), &mut entries);
+        walk(self, true, &mut Vec::new(), &mut entries);
         olo_kit_base::commands::Menus { app_id: app_id.into(), entries }
     }
 }
@@ -745,7 +796,7 @@ fn detail_columns(menu: &Menu) -> (f32, f32) {
     let (mut pref_w, mut stat_w) = (0.0f32, 0.0f32);
     for item in &menu.items {
         if let MenuItem::Action(a) = item
-            && let Some(detail) = &a.detail
+            && let Some(detail) = a.detail.as_ref().filter(|_| shown_keys(a, !menu.disabled && a.enabled).is_none())
         {
             if !detail.prefix.is_empty() {
                 pref_w = pref_w.max(f32::from(style::text_width(detail.prefix.clone(), style::SMALL_SIZE, font.clone())).ceil());
@@ -834,7 +885,19 @@ impl Pitch {
 }
 
 fn arrow_column(menu: &Menu) -> f32 {
-    if menu.items.iter().any(|i| matches!(i, MenuItem::Submenu(m) if m.opener.as_ref().is_some_and(|o| o.keys.is_some()))) { olo_kit_base::metrics::SPACING } else { 0.0 }
+    if menu.items.iter().any(|i| matches!(i, MenuItem::Submenu(m) if m.detail.is_some() || m.opener.as_ref().is_some_and(|o| o.keys.is_some()))) { olo_kit_base::metrics::SPACING } else { 0.0 }
+}
+
+/// An item's keys as its row shows them: none while it is dimmed with a
+/// detail, which says why in their place (keys do nothing then).
+fn shown_keys(a: &Action, enabled: bool) -> Option<&SharedString> {
+    a.keys.as_ref().filter(|_| enabled || a.detail.is_none())
+}
+
+/// A submenu's keys as its row shows them, by the same rule: its opener's, unless every
+/// item in it is dimmed and its row says why.
+fn shown_opener_keys(m: &Menu, parent_enabled: bool) -> Option<&SharedString> {
+    m.opener.as_ref().and_then(|o| o.keys.as_ref()).filter(|_| (parent_enabled && m.any_enabled()) || m.detail.is_none())
 }
 
 /// A popup's size for `menu`, at `scale` (its window's: [`Pitch`]).
@@ -865,7 +928,7 @@ fn popup_size_hung(menu: &Menu, scale: f32, least: f32, snug: bool) -> (f32, f32
                 let indent = a.tree.as_ref().map_or(0.0, TreeBranch::indent);
                 let mark = a.window_emoji.as_ref().map_or(0.0, |emoji| crate::window_emoji::advance(emoji, scale));
                 let w = indent + mark + f32::from(style::text_width(a.label.clone(), style::PLAIN_SIZE, font.clone()));
-                if let Some(keys) = &a.keys {
+                if let Some(keys) = shown_keys(a, !menu.disabled && a.enabled) {
                     has_keys = true;
                     key_w = key_w.max(style::key_combo_column_width(keys));
                     label_w = label_w.max(w);
@@ -879,7 +942,11 @@ fn popup_size_hung(menu: &Menu, scale: f32, least: f32, snug: bool) -> (f32, f32
             MenuItem::Submenu(m) => {
                 label_w = label_w.max(f32::from(style::text_width(m.title.clone(), style::PLAIN_SIZE, font.clone())));
                 has_keys = true;
-                key_w = key_w.max(m.opener.as_ref().and_then(|o| o.keys.as_ref()).map_or(10.0, |keys| style::key_combo_column_width(keys)));
+                // (Its keys, or where it has none its detail, as its row draws one or the other.)
+                key_w = key_w.max(match shown_opener_keys(m, !menu.disabled) {
+                    Some(keys) => style::key_combo_column_width(keys),
+                    None => m.detail.as_ref().map_or(10.0, |detail| f32::from(style::text_width(detail.clone(), style::SMALL_SIZE, font.clone())).ceil().max(10.0)),
+                });
             }
             MenuItem::Separator => {}
         }
@@ -1001,7 +1068,7 @@ pub(crate) fn popup_hung(
 ) -> Option<LocalWindow<MenuPopup>> {
     // (As it's shown, so the lit item's place is its place there.)
     let menu = menu.tidied();
-    let lit = lit.and_then(|command| menu.items.iter().position(|item| matches!(item, MenuItem::Action(a) if a.enabled && a.command == command)));
+    let lit = lit.filter(|_| !menu.disabled).and_then(|command| menu.items.iter().position(|item| matches!(item, MenuItem::Action(a) if a.enabled && a.command == command)));
     let place = Place { anchor: field, corner: Corner::BottomLeft, min_width: f32::from(field.size.width).round(), least: hung_from(field), lit, ..Place::default() };
     let handle = open_first(cx, menu, place, Rc::new(on_choose), None)?;
     if let Some(kept) = kept {
@@ -1208,27 +1275,66 @@ pub fn shown(cx: &mut WindowCx) -> Option<Menu> {
 /// can be chosen now.
 pub fn choose_shown(cx: &mut WindowCx, command: &str) -> bool {
     let Some(handle) = cx.window_state::<Popped>().menu.as_ref().map(|(handle, _)| *handle) else { return false };
+    let can_choose = |popup: &MenuPopup, needs_kept: bool| {
+        popup.menu.items.iter().enumerate().any(|(i, item)| matches!(item, MenuItem::Action(a) if a.command == command && (!needs_kept || a.stays)) && popup.selectable(i))
+    };
     // (One that stays, in a menu that stays open for it: handed over with
     // the menu, which stays. `MenuPopup::take`.)
     let stays = handle.update(cx, |popup, _| {
         let kept = popup.kept.clone()?;
-        popup.menu.items.iter().any(|item| matches!(item, MenuItem::Action(a) if a.enabled && a.stays && a.command == command)).then(|| (kept, popup.menu.clone()))
+        can_choose(popup, true).then(|| (kept, popup.menu.clone()))
     });
     if let Some(Some((kept, mut menu))) = stays {
         kept(command, &mut menu, cx);
         handle.update(cx, |popup, cx| {
-            popup.keep(menu);
+            popup.keep(menu, cx);
             cx.invalidate();
         });
         return true;
     }
-    let chosen = handle.update(cx, |popup, _| popup.menu.items.iter().any(|item| matches!(item, MenuItem::Action(a) if a.enabled && a.command == command)).then(|| popup.on_choose.clone()));
+    let chosen = handle.update(cx, |popup, _| can_choose(popup, false).then(|| popup.on_choose.clone()));
     let Some(Some(on_choose)) = chosen else { return false };
     // (Handed here, in the window it opened over: `MenuPopup::take` reaches this window
     // from the menu's own, which it can't from inside it.)
     on_choose(command, cx);
     handle.update(cx, |popup, cx| popup.close_all(cx));
     true
+}
+
+/// Puts away every menu open over `cx`'s window, as Escape puts one
+/// away, and chooses nothing: its menu bar's menu with the submenus open
+/// from it, and a menu button's, a context menu or a pop-up field's. A
+/// menu open over another window stays. A window calls it when it comes
+/// to show something else than its open menus speak of. Agent Armada
+/// calls it when another project comes into the window: until then,
+/// Project's commands chosen after the change acted on the new project.
+pub fn put_away(cx: &mut WindowCx) {
+    if cx.window_state::<Bar>().open.is_some() {
+        close_bar_menu(cx);
+    }
+    if let Some((popup, _)) = cx.window_state::<Popped>().menu.take() {
+        popup.update(cx, |m, cx| m.close(cx));
+    }
+}
+
+/// The menus open over `cx`'s window, as they were given: the one
+/// opened first (its menu bar's, a menu button's, a context menu, a
+/// pop-up field's), then each submenu open from it in turn. Empty while
+/// none is. What a person sees over the window, for a test of what opens
+/// and puts away its menus.
+pub fn open_menus(cx: &mut WindowCx) -> Vec<Menu> {
+    let bar = cx.window_state::<Bar>().open.map(|(_, popup, _)| popup);
+    let popped = cx.window_state::<Popped>().menu.as_ref().map(|(popup, _)| *popup);
+    let mut open = Vec::new();
+    for first in [bar, popped].into_iter().flatten() {
+        let mut next = Some(first);
+        while let Some(popup) = next.filter(|p| p.is_open(cx)) {
+            let Some((menu, sub)) = popup.update(cx, |m, _| (m.menu.clone(), m.sub.map(|(_, child)| child))) else { break };
+            open.push(menu);
+            next = sub;
+        }
+    }
+    open
 }
 
 enum Parent {
@@ -1416,11 +1522,12 @@ pub enum PopupMessage {
 
 impl MenuPopup {
     fn selectable(&self, i: usize) -> bool {
-        match &self.menu.items[i] {
-            MenuItem::Action(a) => a.enabled,
-            MenuItem::Submenu(m) => m.any_enabled(),
-            MenuItem::Separator => false,
-        }
+        !self.menu.disabled
+            && match &self.menu.items[i] {
+                MenuItem::Action(a) => a.enabled,
+                MenuItem::Submenu(m) => m.any_enabled(),
+                MenuItem::Separator => false,
+            }
     }
 
     fn step(&self, dir: isize) -> Option<usize> {
@@ -1584,22 +1691,25 @@ impl MenuPopup {
     /// One that stays, in a menu that stays open for it, is handed over
     /// with the menu to change, and the menu stays.
     fn take(&mut self, i: usize, cx: &mut Cx<Self>) {
+        if !self.selectable(i) {
+            return;
+        }
         match self.menu.items[i].clone() {
-            MenuItem::Action(a) if a.enabled && a.stays && self.kept.is_some() => {
+            MenuItem::Action(a) if a.stays && self.kept.is_some() => {
                 let Some(kept) = self.kept.clone() else { return };
                 let origin = self.origin;
                 let mut menu = self.menu.clone();
                 olo_interface::with_window_on(cx.looper(), origin, |cx| kept(&a.command, &mut menu, cx));
-                self.keep(menu);
+                self.keep(menu, cx);
                 cx.invalidate();
             }
-            MenuItem::Action(a) if a.enabled => {
+            MenuItem::Action(a) => {
                 let on_choose = self.on_choose.clone();
                 let origin = self.origin;
                 olo_interface::with_window_on(cx.looper(), origin, |cx| on_choose(&a.command, cx));
                 self.close_all(cx);
             }
-            MenuItem::Submenu(_) if self.selectable(i) => self.open_sub(i, cx),
+            MenuItem::Submenu(_) => self.open_sub(i, cx),
             _ => {}
         }
     }
@@ -1608,13 +1718,16 @@ impl MenuPopup {
     /// words and whether they can be chosen. Its rows are the ones it
     /// opened with (a popup is as tall as it opened, and its lit row is
     /// counted among them), so one with other rows is not taken.
-    fn keep(&mut self, menu: Menu) {
+    fn keep(&mut self, menu: Menu, cx: &mut WindowCx) {
         let line = |item: &MenuItem| matches!(item, MenuItem::Separator);
         if menu.items.len() == self.menu.items.len() && menu.items.iter().zip(&self.menu.items).all(|(new, old)| line(new) == line(old)) {
             self.menu = menu;
         }
         if self.selected.is_some_and(|i| !self.selectable(i)) {
             self.selected = None;
+        }
+        if self.sub.is_some_and(|(i, _)| !self.selectable(i)) {
+            self.close_sub(cx);
         }
     }
 
@@ -1663,7 +1776,7 @@ impl MenuPopup {
     }
 
     fn open_sub(&mut self, i: usize, cx: &mut Cx<Self>) {
-        if self.sub.is_some_and(|(s, handle)| s == i && handle.is_open(cx)) {
+        if !self.selectable(i) || self.sub.is_some_and(|(s, handle)| s == i && handle.is_open(cx)) {
             return;
         }
         self.close_sub(cx);
@@ -1903,17 +2016,17 @@ impl MenuPopup {
                         if lit {
                             style::fill_rect(g, face, style::c(p.menu_selected_background));
                         }
-                        let ink = if a.informational { style::secondary_text(&p) } else { text(a.enabled) };
+                        let ink = if a.informational { style::secondary_text(&p) } else { text(selectable) };
                         if a.checked {
                             menu_check(g, point(mark_x, caps), ink);
                         } else if a.minimized {
                             diamond(g, Bounds::centered_at(point(mark_x, caps), size(px(9.0), px(9.0))), ink);
                         }
                         if let (Some(left), Some(icon)) = (icon_left, &a.icon) {
-                            item_icon(g, row, caps, left, icon, a.enabled);
+                            item_icon(g, row, caps, left, icon, selectable);
                         } else if let (Some(left), Some(color)) = (icon_left, a.swatch) {
                             let r = style::snap_centred(g, point(row.left() + px(left + ICON_SIZE / 2.0), caps), ICON_SIZE - 2.0, ICON_SIZE - 2.0);
-                            g.with_element_opacity((!a.enabled).then_some(110.0 / 255.0), |g| style::paint_swatch(g, r, color, &p));
+                            g.with_element_opacity((!selectable).then_some(110.0 / 255.0), |g| style::paint_swatch(g, r, color, &p));
                         }
                         let mut text_left = label_left;
                         if let Some(tr) = &a.tree {
@@ -1948,7 +2061,7 @@ impl MenuPopup {
                         // a grey between the items' and a dimmed one's.)
                         let size = if a.informational { style::DETAIL_SIZE } else { style::PLAIN_SIZE };
                         style::label(g, row.left() + px(text_left), cy, style::Align::Left, a.label.clone(), size, font.clone(), ink);
-                        if let Some(keys) = &a.keys {
+                        if let Some(keys) = shown_keys(a, selectable) {
                             style::key_combo_column(g, point(row.right() - px(key_right), cy), keys, ink);
                         } else if let Some(detail) = &a.detail {
                             let base = style::baseline_at(g, cy, style::PLAIN_SIZE);
@@ -1994,10 +2107,13 @@ impl MenuPopup {
                                 "MenuItem"
                             },
                             name: Some(a.label.clone()),
-                            value: a.window_emoji.as_ref().and_then(|e| emojis::get(e)).map(|e| e.name().into()),
+                            // (A dimmed item's detail, why it is dimmed, is read where it has no other value.)
+                            value: a.swatch_name.clone().or_else(|| a.window_emoji.as_ref().and_then(|e| emojis::get(e)).map(|e| e.name().into())).or_else(|| {
+                                a.detail.as_ref().filter(|_| !selectable).map(|d| d.status.as_ref().map_or_else(|| d.prefix.clone(), |(status, _)| format!("{}{status}", d.prefix).into()))
+                            }),
                             bounds: row,
-                            enabled: a.enabled,
-                            clickable: a.enabled,
+                            enabled: selectable,
+                            clickable: selectable,
                             checked: a.checked.then_some(true),
                             selected: Some(lit),
                             minimized: a.minimized,
@@ -2013,8 +2129,13 @@ impl MenuPopup {
                             item_icon(g, row, caps, left, icon, selectable);
                         }
                         style::label(g, row.left() + px(label_left), cy, style::Align::Left, m.title.clone(), style::PLAIN_SIZE, font.clone(), ink);
-                        if let Some(keys) = m.opener.as_ref().and_then(|o| o.keys.as_ref()) {
+                        if let Some(keys) = shown_opener_keys(m, !menu.disabled) {
                             style::key_combo_column(g, point(row.right() - px(key_right), cy), keys, ink);
+                        } else if let Some(detail) = &m.detail {
+                            // (Where keys go, as an item's detail is said: quiet, on the label's baseline.)
+                            let base = style::baseline_at(g, cy, style::PLAIN_SIZE);
+                            let detail_ink = if lit { ink } else { style::secondary_text(&p) };
+                            style::label_on_baseline(g, row.right() - px(key_right), base, style::Align::Right, detail.clone(), style::SMALL_SIZE, font.clone(), detail_ink);
                         }
                         // A triangle pointing right, on the label's line.
                         let tx = row.right() - px(ITEM_RIGHT);
@@ -2029,6 +2150,7 @@ impl MenuPopup {
                         g.agent(agent::Node {
                             role: "MenuItem",
                             name: Some(SharedString::from(m.title.clone())),
+                            value: m.detail.clone().filter(|_| !selectable),
                             bounds: row,
                             enabled: selectable,
                             clickable: selectable,
@@ -2461,6 +2583,11 @@ impl MenuBar {
     }
 }
 
+struct MenusCurrent {
+    bar: bool,
+    offered: bool,
+}
+
 /// The window's bar's menus as things are now, said outside its body and
 /// without drawing it: BeOS's `MenusBeginning`, for a view that looks a
 /// shortcut up itself ([`shortcut_command`]). A bar's menus are as the
@@ -2473,7 +2600,7 @@ impl MenuBar {
 /// The bar's menus brought up to date, where its window says them on
 /// demand ([`MenuBar::of`]): before a key is looked up in them, one
 /// opens, or they're told to the palette or an agent.
-fn menus_now(cx: &mut WindowCx) {
+fn menus_now(cx: &mut WindowCx) -> MenusCurrent {
     let in_use = cx.view_in_use();
     let bar = cx.window_state::<Bar>();
     // (A view that makes no bar any more: none, its keys not taken.)
@@ -2489,11 +2616,14 @@ fn menus_now(cx: &mut WindowCx) {
     // chord's are said as it comes, before anything has it:
     // `chord_coming`.)
     if in_use {
-        return;
+        let bar = bar.now.is_none();
+        return MenusCurrent { bar, offered: cx.window_state::<Offered>().1.is_none() };
     }
+    let mut current = MenusCurrent { bar: bar.now.is_none(), offered: true };
     if let (Some(now), raw) = (bar.now.clone(), bar.raw)
         && let Some(mut menus) = now(cx)
     {
+        current.bar = true;
         resolve(&mut menus, raw);
         let pinned = cx.window_state::<BarPinned>().0;
         let bar = cx.window_state::<Bar>();
@@ -2504,12 +2634,15 @@ fn menus_now(cx: &mut WindowCx) {
         }
     }
     // (And what a window offers without a bar: `offer`.)
-    if let Some(now) = cx.window_state::<Offered>().1.clone()
-        && let Some(mut menus) = now(cx)
-    {
-        resolve(&mut menus, olo_kit_base::keys::terminal_app());
-        cx.window_state::<Offered>().0 = menus;
+    if let Some(now) = cx.window_state::<Offered>().1.clone() {
+        current.offered = false;
+        if let Some(mut menus) = now(cx) {
+            current.offered = true;
+            resolve(&mut menus, olo_kit_base::keys::terminal_app());
+            cx.window_state::<Offered>().0 = menus;
+        }
     }
+    current
 }
 
 /// Whether the window keeps its menus current ([`MenuBar::of`],
@@ -2687,6 +2820,28 @@ pub(crate) fn window_menus(cx: &mut WindowCx) -> Vec<Menu> {
         return bar;
     }
     cx.window_state::<Offered>().0.clone()
+}
+
+/// Refresh the menu before choosing an item through the commands socket.
+pub(crate) fn invocation_refusal(cx: &mut WindowCx, command: &str) -> Option<olo_kit_base::commands::InvocationResult> {
+    use olo_kit_base::commands::InvocationResult;
+
+    let current = menus_now(cx);
+    let bar = &cx.window_state::<Bar>().menus;
+    let (menus, current) = if bar.is_empty() { (&cx.window_state::<Offered>().0, current.offered) } else { (bar, current.bar) };
+    let mut found = false;
+    for m in menus {
+        if let Some(enabled) = m.command_enabled(command, true) {
+            if !current {
+                return Some(InvocationResult::MenusUnavailable);
+            }
+            if enabled {
+                return None;
+            }
+            found = true;
+        }
+    }
+    found.then_some(InvocationResult::Disabled)
 }
 
 /// The menus a window with no menu bar offers the command palette and
@@ -2978,6 +3133,94 @@ impl IntoElement for MenuBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabled_submenu_withholds_its_commands_and_settings() {
+        use crate::app_menu::{first_settings, settings_command};
+
+        let shortcut = key("ctrl-k").keystroke;
+        let child = Menu::new("Account").submenu(Menu::new("Manage").open_with("Manage", "manage").item("Account Settings", settings_command("account")).item("Edit", "edit-account").key("k"));
+        let menu = Menu::new("File").submenu(child);
+        assert!(menu.any_enabled());
+        assert_eq!(menu.find_shortcut(&shortcut), Some("edit-account"));
+        assert!(menu.contains_opener("manage"));
+        assert_eq!(first_settings(std::slice::from_ref(&menu)).as_deref(), Some("account"));
+
+        let disabled = menu.enabled(false);
+        assert!(!disabled.any_enabled());
+        assert_eq!(disabled.find_shortcut(&shortcut), None);
+        assert!(!disabled.contains_opener("manage"));
+        assert_eq!(disabled.command_enabled("edit-account", true), Some(false));
+        assert_eq!(
+            disabled.entries("test").entries.into_iter().map(|row| (row.command, row.enabled)).collect::<Vec<_>>(),
+            [("manage".to_owned(), false), (settings_command("account"), false), ("edit-account".to_owned(), false)]
+        );
+
+        let fallback = Menu::new("Edit").item("Display Settings", settings_command("display"));
+        assert_eq!(first_settings(&[disabled.clone(), fallback]).as_deref(), Some("display"));
+        let MenuItem::Submenu(root) = &disabled.items[0] else { unreachable!() };
+        assert_eq!(first_settings(std::slice::from_ref(root)), None);
+    }
+
+    #[test]
+    fn a_popup_skips_disabled_submenus_and_reports_a_disabled_root() {
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        let (sent, received) = std::sync::mpsc::channel();
+        asked(&window, move |cx| {
+            let hidden = Menu::new("Unavailable").item("Hidden Action", "hidden").detail("Choose a document first").keys("Ctrl+K");
+            let menu = Menu::new("Actions").submenu(hidden).enabled(false).item("Continue", "continue");
+            context_menu(cx, menu, point(px(40.0), px(60.0)), |_, _| {}).unwrap();
+        });
+        let rows = menu_nodes(&window).expect("the menu is open");
+        let unavailable = rows.iter().find(|node| node.name.as_deref() == Some("Unavailable")).unwrap();
+        assert!(!unavailable.enabled && !unavailable.clickable);
+        assert_eq!(
+            in_menu(&window, |popup, cx| {
+                popup.select_first(cx);
+                popup.open_sub(0, cx);
+                (popup.selected, popup.sub.is_none())
+            }),
+            Some((Some(1), true))
+        );
+        asked(&window, move |cx| {
+            put_away(cx);
+            let menu = Menu::new("Actions").submenu(Menu::new("Unavailable").item("Hidden Action", "hidden").detail("Choose a document first").keys("Ctrl+K")).enabled(false);
+            let MenuItem::Submenu(root) = menu.items.into_iter().next().unwrap() else { unreachable!() };
+            context_menu(cx, root, point(px(40.0), px(60.0)), move |command, _| sent.send(command.to_owned()).unwrap()).unwrap();
+        });
+        let rows = menu_nodes(&window).expect("the root menu is open");
+        let hidden = rows.iter().find(|node| node.name.as_deref() == Some("Hidden Action")).unwrap();
+        assert_eq!((hidden.enabled, hidden.clickable, hidden.value.as_deref()), (false, false, Some("Choose a document first")));
+        assert!(!asked(&window, |cx| choose_shown(cx, "hidden")));
+        assert!(received.try_recv().is_err());
+        asked(&window, put_away);
+        window.close();
+    }
+
+    #[test]
+    fn a_menu_refuses_known_commands_when_disabled_or_unavailable() {
+        use olo_kit_base::commands::InvocationResult::{Disabled, MenusUnavailable};
+
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        asked(&window, |cx| {
+            let menus = || {
+                vec![
+                    Menu::new("File").item("Save", "save").enabled(false).submenu(Menu::new("Export").item("Picture", "picture")).enabled(false),
+                    Menu::new("Edit").item("Copy", "copy").enabled(false).item("Copy Selection", "copy"),
+                ]
+            };
+            offer_asked(cx, menus(), move |_| Some(menus()));
+            assert_eq!(invocation_refusal(cx, "save"), Some(Disabled));
+            assert_eq!(invocation_refusal(cx, "picture"), Some(Disabled));
+            assert_eq!(invocation_refusal(cx, "copy"), None);
+            offer_asked(cx, menus(), |_| None);
+            assert_eq!(invocation_refusal(cx, "copy"), Some(MenusUnavailable));
+            assert_eq!(invocation_refusal(cx, "unlisted"), None);
+        });
+        window.close();
+    }
 
     #[test]
     fn deep_tree_rows_keep_the_sixth_indent_and_five_visible_guides() {
@@ -3576,6 +3819,133 @@ mod tests {
         }
         assert_eq!(lit(&window).as_deref(), Some("Color 80"), "Up reaches the last choice");
         press(&window, &["escape"]);
+        window.close();
+    }
+
+    /// A dimmed item says why it is dimmed where its keys go, and an
+    /// enabled one shows its keys and not its detail; so does a submenu
+    /// whose opener has keys, and one whose items are all dimmed says why
+    /// before its triangle. Agents read each reason as its row's value,
+    /// and a swatch's name as its row's, in the language the menu is in.
+    /// (Agent Armada's Project Folder… drew its keys in place of "update
+    /// the host first", so the menu didn't say why it was dimmed; a dimmed
+    /// submenu still drew its opener's keys.)
+    #[test]
+    fn a_dimmed_row_says_why_where_its_keys_go() {
+        use crate::words::tr;
+        // (The language chosen before any menu is made. The kit chooses it as its first window
+        // opens, so a menu made before another test had opened one was in English, and the
+        // same menu made after it was in the test's language.)
+        crate::words::choose();
+        let why = "update the host first";
+        let folder = move |menu: Menu| menu.item("Project Folder…", "folder").keys("Cmd+D G").detail(why);
+        let (said, keyed) = (Menu::new("Project").item("Project Folder…", "folder").detail(why), Menu::new("Project").item("Project Folder…", "folder").keys("Cmd+D G"));
+        // (An opener's keys come from the shortcuts it is known by: given here.)
+        let colours = |enabled: bool, keys: Option<&'static str>| {
+            let mut colours = Menu::new("Accent Colour").open_with("Accent Colour…", "accent").item("None", "none").enabled(enabled);
+            colours.opener.as_mut().expect("its opener").keys = keys.map(SharedString::from);
+            colours
+        };
+        let project = |colours: Menu, why: Option<&'static str>| {
+            let menu = Menu::new("Project").submenu(colours);
+            match why {
+                Some(why) => menu.detail(why),
+                None => menu,
+            }
+        };
+        for scale in [1.0, 1.5, 2.0] {
+            assert_eq!(popup_size(&folder(Menu::new("Project")).enabled(false), scale, 0.0), popup_size(&said, scale, 0.0), "dimmed, at {scale}×: room for its reason, none for its keys");
+            assert_eq!(popup_size(&folder(Menu::new("Project")), scale, 0.0), popup_size(&keyed, scale, 0.0), "enabled, at {scale}×: room for its keys alone");
+            // (Keys wider than the reason, and a reason wider than the keys: each is room for one.)
+            assert_eq!(
+                popup_size(&project(colours(false, Some("Ctrl+Alt+Shift+F12")), Some("busy")), scale, 0.0),
+                popup_size(&project(colours(false, None), Some("busy")), scale, 0.0),
+                "a dimmed submenu, at {scale}×: room for its reason, none for its keys"
+            );
+            assert_eq!(popup_size(&project(colours(true, Some("Cmd+D A")), Some(why)), scale, 0.0), popup_size(&project(colours(true, Some("Cmd+D A")), None), scale, 0.0), "an enabled submenu, at {scale}×: room for its keys alone");
+        }
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        let teal = crate::style::c(crate::theme::palette().hue(olo_theme::Hue::Teal));
+        asked(&window, move |cx| {
+            let mut colours = Menu::new("Accent Colour").open_with("Accent Colour…", "accent").item("None", "none").enabled(false).item("Teal", "teal").swatch(teal).enabled(false);
+            colours.opener.as_mut().expect("its opener").keys = Some("Cmd+D A".into());
+            let menu = folder(Menu::new("Project")).enabled(false).item("Rename Project…", "rename").keys("Cmd+R").detail("renamed today").submenu(colours).detail(why).item("Cedar Market", "cedar").swatch_named(teal, "Teal");
+            popup(cx, menu, Bounds::default(), Corner::BottomLeft, |_, _| ()).expect("the menu opens");
+        });
+        let nodes = menu_nodes(&window).expect("the menu is open");
+        let row = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("no row {name}")).clone();
+        // (Its rows' words in the menu's language; a detail and a swatch's name as the app gave them.)
+        for (name, value, enabled) in [("Project Folder…", Some(why), false), ("Rename Project…", None, true), ("Accent Colour", Some(why), false), ("Cedar Market", Some("Teal"), true)] {
+            let row = row(tr(name));
+            assert_eq!((row.value.as_deref(), row.enabled), (value, enabled), "{name}");
+        }
+        press(&window, &["escape"]);
+        window.close();
+    }
+
+    /// `put_away` takes every menu open over its window, as Escape takes
+    /// one, the submenu open from it too, and chooses nothing. A menu open
+    /// over another window stays. (Agent Armada's Project menu stayed open
+    /// as another project came into the window, and its commands acted on
+    /// that one.)
+    #[test]
+    fn put_away_takes_every_menu_over_its_window_and_no_other() {
+        struct Looks(std::sync::mpsc::Sender<String>);
+        impl View for Looks {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let choices = Menu::new("Look").open_with("Look…", "looks").item("Light", "light").item("Dark", "dark").checked(true);
+                let send = self.0.clone();
+                MenuBar::with(cx, vec![Menu::new("View").submenu(choices)], move |id, _| send.send(id.to_owned()).unwrap(), false).into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let (send, received) = std::sync::mpsc::channel();
+        let looks = |name: &'static str, send: std::sync::mpsc::Sender<String>| crate::open_window(crate::WindowOptions::new(name, 320.0, 200.0), move |_| Looks(send));
+        let (window, other) = (looks("Looks", send.clone()), looks("Other", send));
+        for window in [&window, &other] {
+            crate::lint::drawn(window, |_| ());
+        }
+        assert!(asked(&window, |cx| open_submenu(cx, "looks")));
+        asked(&other, |cx| context_menu(cx, Menu::new("Edit").item("Copy", "copy"), point(px(40.0), px(60.0)), |_, _| ()).is_some());
+        let open = |window: &olo_interface::WindowHandle<Looks>| asked(window, |cx| open_menus(cx).iter().map(|m| m.title.to_string()).collect::<Vec<_>>());
+        let titles = |titles: &[&'static str]| titles.iter().map(|t| crate::words::tr(t).to_owned()).collect::<Vec<_>>();
+        assert_eq!((open(&window), open(&other)), (titles(&["View", "Look"]), titles(&["Edit"])));
+        asked(&window, put_away);
+        assert_eq!((open(&window), open(&other)), (Vec::new(), titles(&["Edit"])), "the menus over its window aren't all gone, or another window's went");
+        assert!(received.try_recv().is_err(), "putting the menus away chose {:?}", received.try_recv());
+        asked(&other, put_away);
+        assert!(open(&other).is_empty(), "a context menu stayed");
+        window.close();
+        other.close();
+    }
+
+    /// A field's label names it for agents without its colon, as each
+    /// language writes one: French's after a narrow space, Chinese's full
+    /// width. Spotlight finds the field by its label either way. (Agent
+    /// Armada's New Project named its colour field “Couleur d’accent ” in
+    /// French and “强调色：” in Chinese, and a search for its words found
+    /// neither.)
+    #[test]
+    fn a_labels_colon_is_no_part_of_its_fields_name_in_any_language() {
+        struct Labelled;
+        impl View for Labelled {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                use crate::widgets::MenuField;
+                let field = |id: &'static str, label: &'static str| MenuField::new(id, vec![SharedString::from("Teal")], 0).label(label);
+                div().size_full().flex().flex_col().gap(px(8.0)).p(px(12.0)).child(field("fr", "Couleur d’accent\u{202f}:")).child(field("zh", "强调色：")).into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Labels", 420.0, 120.0), |_| Labelled);
+        let names = crate::lint::drawn(&window, |cx| crate::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "ComboBox").filter_map(|n| n.name.map(|s| s.to_string())).collect::<Vec<_>>());
+        assert_eq!(names, ["Couleur d’accent", "强调色"]);
+        let found = crate::lint::drawn(&window, |cx| (crate::spotlight::show(cx, None, "Couleur d’accent\u{202f}:"), crate::spotlight::show(cx, None, "强调色")));
+        assert_eq!(found, (true, true), "spotlight didn't find the fields by their labels");
         window.close();
     }
 

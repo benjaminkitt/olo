@@ -38,7 +38,7 @@ use olo_sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    export, history,
+    export, history, moving,
     picture::{PictureWell, Shot},
     replay::{self, Replay, ReplayUpdated},
     screens,
@@ -1395,8 +1395,8 @@ pub enum PaneMsg {
     /// The person's display-workspaces (display, index, name), where a
     /// screen's windows can be given.
     Spaces(Vec<(String, u32, String)>),
-    /// A screen's windows given to the person: what didn't go, and why.
-    Given(Result<Vec<String>, String>),
+    /// A screen's windows given to the person and the chosen workspace's label.
+    Given(Option<String>, Result<moving::Outcome, String>),
     /// Where the history's video goes (the file panel's answer), carrying the
     /// screen, source, and selected action indices captured when opening the
     /// panel so later selection or filter changes cannot redirect the export.
@@ -2003,7 +2003,7 @@ impl ScreenPane {
                 m = m.separator();
             }
             last = Some(output);
-            m = m.item(name.clone(), format!("give:{index}:{output}")).enabled(running && !self.state.giving);
+            m = m.item(name.clone(), format!("give:{index}:{output}\t{name}")).enabled(running && !self.state.giving);
         }
         if self.state.spaces.is_empty() {
             m = m.item("Your Display", "give-here").enabled(running && !self.state.giving);
@@ -2061,9 +2061,8 @@ impl ScreenPane {
             }
             "give-here" => self.give(None, cx),
             c if c.starts_with("give:") => {
-                let mut parts = c["give:".len()..].splitn(2, ':');
-                if let (Some(Ok(index)), Some(output)) = (parts.next().map(str::parse::<u32>), parts.next()) {
-                    self.give(Some((index, output.to_owned())), cx);
+                if let Some(place) = workspace_choice(&c["give:".len()..], &self.state.spaces) {
+                    self.give(Some(place), cx);
                 }
             }
             _ => return false,
@@ -2558,14 +2557,18 @@ impl ScreenPane {
 
     /// Every window on the chosen screen to the person's workspace
     /// `index` of `output` (None: wherever they come), on a worker.
-    fn give(&mut self, to: Option<(u32, String)>, cx: &mut Cx<Self>) {
+    fn give(&mut self, to: Option<WorkspaceChoice>, cx: &mut Cx<Self>) {
         if self.state.giving || !self.state.is_running() {
             return;
         }
         let Some(source) = self.state.source().cloned() else { return };
+        let expected_started = source.session_started();
         self.state.giving = true;
         let me = self.me.clone();
-        std::thread::spawn(move || me.send(PaneMsg::Given(source.give_windows(to))));
+        std::thread::spawn(move || {
+            let (label, target) = to.map_or((None, None), |place| (Some(place.label), Some((place.index, place.output))));
+            me.send(PaneMsg::Given(label, source.give_windows(expected_started, target)))
+        });
         cx.invalidate();
     }
 
@@ -3661,20 +3664,10 @@ impl ScreenPane {
                 self.sync_history(cx);
                 self.exported(&result, cx);
             }
-            PaneMsg::Given(r) => {
+            PaneMsg::Given(label, r) => {
                 self.state.giving = false;
-                match r {
-                    Ok(stayed) if stayed.is_empty() => {}
-                    Ok(stayed) => self.alert(&format!("{}\n\n{}", tr!("Some windows stayed on the agent screen."), stayed.join("\n\n")), cx),
-                    Err(e) => {
-                        let mut message = tr!("The windows couldn’t be moved.").to_owned();
-                        let detail = e.trim();
-                        if !detail.is_empty() {
-                            message.push_str("\n\n");
-                            message.push_str(detail);
-                        }
-                        self.alert(&message, cx);
-                    }
+                if let Some(message) = give_result_alert(label.as_deref(), r) {
+                    self.alert(&message, cx);
                 }
             }
             PaneMsg::Started(orig_id, r) => match *r {
@@ -3733,6 +3726,118 @@ impl ScreenPane {
         self.sync_history(cx);
         cx.invalidate();
     }
+}
+
+struct WorkspaceChoice {
+    index: u32,
+    output: String,
+    label: String,
+}
+
+fn workspace_choice(command: &str, spaces: &[(String, u32, String)]) -> Option<WorkspaceChoice> {
+    let (target, label) = command.split_once('\t').map_or((command, None), |(target, label)| (target, Some(label)));
+    let (index, output) = target.split_once(':')?;
+    let index = index.parse::<u32>().ok()?;
+    let label = label
+        .or_else(|| spaces.iter().find(|(name, i, _)| name == output && *i == index).map(|(_, _, label)| label.as_str()))
+        .map(str::to_owned)
+        .unwrap_or_else(|| tr!("Workspace {}", u64::from(index) + 1));
+    Some(WorkspaceChoice { index, output: output.into(), label })
+}
+
+#[cfg(test)]
+fn workspace_alert_report(failures: &[(u64, &str, bool)], stayed: bool) -> moving::Outcome {
+    let went = moving::Went {
+        pid: 40,
+        now: 40,
+        app_id: "olo.tracker".into(),
+        windows: vec![101, 102, 103],
+        how: "kit",
+        note: None,
+        not_placed: failures.iter().map(|&(window, why, confirmed_absent)| moving::NotPlaced { window, why: why.into(), confirmed_absent }).collect(),
+    };
+    let stayed = if stayed { [1, 2].map(|window| moving::Stayed { window, app_id: "olo.tracker".into(), why: "Tracker refused the move".into(), code: None }).into() } else { Vec::new() };
+    moving::Outcome { went: vec![went], stayed }
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_alerts_keep_the_chosen_place_and_show_each_reason_once() {
+    if olo_kit::lint::own_program("pane::workspace_alerts_keep_the_chosen_place_and_show_each_reason_once").is_some() {
+        return;
+    }
+    let german = std::env::var("OLO_LANGUAGE").is_ok_and(|language| language == "de");
+    olo_kit::words::set(if german { "de" } else { "en" });
+    let place = workspace_choice("1:DP:2\tD1 Workspace 2: Work", &[]).unwrap();
+    assert_eq!((place.index, place.output.as_str(), place.label.as_str()), (1, "DP:2", "D1 Workspace 2: Work"));
+    let legacy = workspace_choice("1:DP:2", &[("DP:2".into(), 1, "D1 Workspace 2".into())]).unwrap();
+    assert_eq!(legacy.label, "D1 Workspace 2");
+
+    let all = if german {
+        format!("Die Fenster haben {} nicht erreicht. Sie liegen auf Ihrem Desktop.", place.label)
+    } else {
+        format!("The windows didn’t reach {}. They are on your desktop.", place.label)
+    };
+    let some = if german {
+        format!("Einige Fenster haben {} nicht erreicht. Sie liegen auf Ihrem Desktop.", place.label)
+    } else {
+        format!("Some windows didn’t reach {}. They are on your desktop.", place.label)
+    };
+    let report = |failures: &[(u64, &str, bool)], stayed| give_result_alert(Some(&place.label), Ok(workspace_alert_report(failures, stayed)));
+    let all_failed = [(101, "display disconnected", false), (102, "display disconnected", false), (103, "window closed after arrival", true)];
+    assert_eq!(report(&all_failed, false).unwrap(), format!("{all}\n\ndisplay disconnected"));
+    assert_eq!(report(&all_failed[..1], false).unwrap(), format!("{some}\n\ndisplay disconnected"));
+    let stayed = tr!("Some windows stayed on the agent screen.");
+    let mixed = [(101, "display disconnected", false), (102, "display disconnected", false), (103, "compositor request timed out", false)];
+    assert_eq!(report(&mixed, true).unwrap(), format!("{stayed}\n\nTracker refused the move\n\n{some}\n\ndisplay disconnected\n\ncompositor request timed out"));
+    assert!(report(&all_failed[2..], false).is_none());
+    assert!(give_result_alert(None, Ok(workspace_alert_report(&mixed, false))).is_none());
+}
+
+pub(crate) fn give_result_alert(place: Option<&str>, result: Result<moving::Outcome, String>) -> Option<String> {
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let mut message = tr!("The windows couldn’t be moved.").to_owned();
+            let detail = error.trim();
+            if !detail.is_empty() {
+                message.push_str("\n\n");
+                message.push_str(detail);
+            }
+            return Some(message);
+        }
+    };
+    let mut parts = Vec::new();
+    let mut seen = HashSet::new();
+    if !outcome.stayed.is_empty() {
+        parts.push(tr!("Some windows stayed on the agent screen.").to_owned());
+        parts.extend(outcome.stayed.iter().filter(|s| seen.insert(&s.why)).map(|s| s.why.clone()));
+    }
+    if let Some(place) = place {
+        let mut on_desktop: usize = outcome.went.iter().map(|went| went.windows.len()).sum();
+        let mut failed = 0;
+        let mut reasons = Vec::new();
+        seen.clear();
+        for failure in outcome.went.iter().flat_map(|went| &went.not_placed) {
+            if failure.confirmed_absent {
+                on_desktop -= 1;
+            } else {
+                failed += 1;
+                if seen.insert(&failure.why) {
+                    reasons.push(failure.why.clone());
+                }
+            }
+        }
+        if failed != 0 {
+            parts.push(if outcome.stayed.is_empty() && failed == on_desktop {
+                tr!("The windows didn’t reach {}. They are on your desktop.", place)
+            } else {
+                tr!("Some windows didn’t reach {}. They are on your desktop.", place)
+            });
+            parts.extend(reasons);
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 impl View for ScreenPane {

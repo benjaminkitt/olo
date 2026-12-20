@@ -85,6 +85,11 @@ enum Editing {
     Mark(usize),
 }
 
+pub(super) struct QuestionEdits {
+    model: Model,
+    typing: Option<(Editing, String)>,
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Drag {
     /// Moving a mark: where it was, where the pointer grabbed (user space).
@@ -123,6 +128,8 @@ pub struct PdfView {
     pub model: Model,
     /// The model as last saved (or opened).
     saved: Model,
+    next_mark: u64,
+    next_save: u64,
     pub editable: bool,
     pages: HashMap<usize, PageImg>,
     /// Scale last asked of the worker, per page.
@@ -255,6 +262,8 @@ impl PdfView {
             geoms: Vec::new(),
             model: Model::default(),
             saved: Model::default(),
+            next_mark: 0,
+            next_save: 0,
             editable: false,
             pages: HashMap::new(),
             asked: HashMap::new(),
@@ -581,21 +590,18 @@ impl PdfView {
                 self.pages.insert(page, PageImg { scale, size, tiles, uploaded });
                 false
             }
-            Event::Saved { adopted, .. } => {
-                self.saving = false;
+            Event::Saved { id, adopted, .. } => {
+                self.saving = id + 1 != self.next_save;
                 if let Some(model) = adopted {
-                    // Same values; the marks now have object ids.
-                    self.end_editing(cx);
-                    self.saved = model.clone();
-                    self.model = model;
-                    self.sel = None;
+                    self.saved = model;
                 }
                 false
             }
-            Event::SaveFailed(_) | Event::Failed(_) => {
-                self.saving = false;
+            Event::SaveFailed { id, .. } => {
+                self.saving = id + 1 != self.next_save;
                 false
             }
+            Event::Failed(_) => false,
         };
         cx.invalidate();
         opened
@@ -607,17 +613,42 @@ impl PdfView {
 
     fn editing_changed(&self) -> bool {
         match self.editing {
-            Some(Editing::Field(f, _)) => self.model.fields.get(f).is_some_and(|f| f.value != Value::Text(self.buffer.clone())),
+            Some(Editing::Field(f, _)) => self.model.fields.get(f).is_some_and(|f| !matches!(&f.value, Value::Text(text) if text == &self.buffer)),
             Some(Editing::Mark(i)) => self.model.marks.get(i).is_some_and(|m| !matches!(&m.kind, MarkKind::Text { text, .. } if *text == self.buffer)),
             None => false,
         }
     }
 
-    /// Ask the worker to save (the edit in progress included).
-    pub fn save(&mut self, to: PathBuf, flatten: bool, adopt: bool, cx: &mut Cx<Self>) {
+    fn question_typing(&self) -> Option<(Editing, &str)> {
+        self.editing.filter(|_| self.editing_changed()).map(|at| (at, self.buffer.as_str()))
+    }
+
+    pub(super) fn question_edits(&self) -> QuestionEdits {
+        QuestionEdits { model: self.model.clone(), typing: self.question_typing().map(|(at, text)| (at, text.to_owned())) }
+    }
+
+    pub(super) fn matches_question_edits(&self, asked: &QuestionEdits) -> bool {
+        self.model.fields == asked.model.fields && self.model.marks == asked.model.marks && self.question_typing() == asked.typing.as_ref().map(|(at, text)| (*at, text.as_str()))
+    }
+
+    /// Capture the PDF as it stands when Save is requested, including typing.
+    pub fn edits_to_save(&mut self, cx: &mut Cx<Self>) -> Model {
         self.end_editing(cx);
+        self.model.clone()
+    }
+
+    /// Ask the worker to write a captured PDF model.
+    pub fn save_snapshot(&mut self, to: PathBuf, model: Model, flatten: bool) -> Result<u64, String> {
+        let id = self.next_save;
+        self.tx.send(Request::Save { id, model, to, flatten, adopt: !flatten }).map_err(|e| e.to_string())?;
+        self.next_save += 1;
         self.saving = true;
-        let _ = self.tx.send(Request::Save { model: self.model.clone(), to, flatten, adopt });
+        Ok(id)
+    }
+
+    fn add_mark(&mut self, page: usize, rect: pdfdoc::PdfRect, kind: MarkKind) {
+        self.model.marks.push(Mark { id: None, edit_id: Some(self.next_mark), page, rect, color: self.ink, kind });
+        self.next_mark += 1;
     }
 
     /// The window size that shows the first page whole, within the screen
@@ -865,7 +896,7 @@ impl PdfView {
         let p = apply(&inv, (centre[0] - pr.x0) / self.zoom, (centre[1] - pr.y0) / self.zoom);
         let rect = [p[0] - width / 2.0, p[1] - height / 2.0, p[0] + width / 2.0, p[1] + height / 2.0];
         self.push_undo("Signature");
-        self.model.marks.push(Mark { id: None, page, rect, color: self.ink, kind: MarkKind::Ink { strokes, width: 1.6, signature: true } });
+        self.add_mark(page, rect, MarkKind::Ink { strokes, width: 1.6, signature: true });
         self.sel = Some(Sel::Mark(self.model.marks.len() - 1));
         self.tool = Tool::Select;
         cx.invalidate();
@@ -1308,7 +1339,7 @@ impl PdfView {
         let h = pdfdoc::text_mark_height("", size, width);
         self.push_undo("Text Box");
         self.snapshot_taken = true;
-        self.model.marks.push(Mark { id: None, page, rect: [u[0], u[1] - h / 2.0, u[0] + width, u[1] + h / 2.0], color: self.ink, kind: MarkKind::Text { text: String::new(), size } });
+        self.add_mark(page, [u[0], u[1] - h / 2.0, u[0] + width, u[1] + h / 2.0], MarkKind::Text { text: String::new(), size });
         let i = self.model.marks.len() - 1;
         self.buffer.clear();
         self.editing = Some(Editing::Mark(i));
@@ -1335,7 +1366,7 @@ impl PdfView {
         let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
         let stroke = pts.iter().map(|p| [(p[0] - rect[0]) / w, (p[1] - rect[1]) / h]).collect();
         self.push_undo("Drawing");
-        self.model.marks.push(Mark { id: None, page, rect, color: self.ink, kind: MarkKind::Ink { strokes: vec![stroke], width, signature: false } });
+        self.add_mark(page, rect, MarkKind::Ink { strokes: vec![stroke], width, signature: false });
     }
 
     // ---- drawing -----------------------------------------------------------
@@ -2161,6 +2192,73 @@ fn wants_exact(have: Option<f32>, asked: Option<f32>, want: f32, max_scale: f32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewer_keeps_pdf_typing_during_save() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("typing.pdf");
+        std::fs::write(&path, pdfdoc::tests::sample_form()).unwrap();
+        let (events, replies) = std::sync::mpsc::channel();
+        let work = crate::pdfwork::start(path.clone(), move |event| {
+            let _ = events.send(event);
+        });
+        let guard = std::time::Duration::from_secs(30);
+        let opened = replies.recv_timeout(guard).unwrap();
+        assert!(matches!(&opened, Event::Opened { editable: true, .. }));
+        let view = olo_kit::open_window(olo_kit::WindowOptions::new("PDF typing", 560.0, 630.0), move |cx| {
+            let mut view = PdfView::new(work);
+            view.event(opened, cx);
+            view
+        });
+        let save_to = path.clone();
+        view.update(move |v, cx| {
+            v.add_mark(0, [72.0, 500.0, 272.0, 520.0], MarkKind::Text { text: "Before".into(), size: 12.0 });
+            v.start_field(0, 0, cx);
+            v.buffer = "First".into();
+            let model = v.edits_to_save(cx);
+            v.start_field(0, 0, cx);
+            v.buffer = "Second".into();
+            v.save_snapshot(save_to, model, false).unwrap();
+            v.model.marks[0].kind = MarkKind::Text { text: "After".into(), size: 12.0 };
+        });
+        let saved = || {
+            let until = std::time::Instant::now() + guard;
+            loop {
+                match replies.recv_timeout(until.saturating_duration_since(std::time::Instant::now())).expect("PDF save reply") {
+                    event @ Event::Saved { .. } => break event,
+                    Event::SaveFailed { reason, .. } | Event::Failed(reason) => panic!("PDF save failed: {reason}"),
+                    _ => {}
+                }
+            }
+        };
+        let first = saved();
+        let first_bytes = std::fs::read(&path).unwrap();
+        let first_doc = lopdf::Document::load_mem(&first_bytes).unwrap();
+        assert_eq!(pdfdoc::read_model(&first_doc).fields[0].value, Value::Text("First".into()));
+        let (observed, actual) = std::sync::mpsc::channel();
+        let save_to = path.clone();
+        view.update(move |v, cx| {
+            v.event(first, cx);
+            observed.send((v.dirty(), v.buffer.clone())).unwrap();
+            let model = v.edits_to_save(cx);
+            v.save_snapshot(save_to, model, false).unwrap();
+        });
+        assert_eq!(actual.recv_timeout(guard).unwrap(), (true, "Second".into()), "the later field edit remains in the editor");
+        let second = saved();
+        let second_bytes = std::fs::read(&path).unwrap();
+        assert!(second_bytes.starts_with(&first_bytes));
+        let second_doc = lopdf::Document::load_mem(&second_bytes).unwrap();
+        let second_model = pdfdoc::read_model(&second_doc);
+        assert_eq!(second_model.fields[0].value, Value::Text("Second".into()));
+        assert_eq!(second_model.marks.len(), 1);
+        assert_eq!(second_model.marks[0].id, pdfdoc::read_model(&first_doc).marks[0].id);
+        assert_eq!(second_model.marks[0].kind, MarkKind::Text { text: "After".into(), size: 12.0 });
+        view.update(move |v, cx| {
+            v.event(second, cx);
+        });
+        view.close();
+    }
 
     /// Shown a page at a time: the current page is in the middle of the
     /// view and the only one in sight; its neighbours are within a

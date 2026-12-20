@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use super::load::{Body, Update};
+use super::load::{Body, Update, open_regular_file};
 use olo_kit_base::files as fs;
 
 /// List at most this many items (the count still covers everything).
@@ -59,13 +59,15 @@ fn sort(items: &mut [Item]) {
 /// 7-Zip, RAR, disc images, cpio), or what a single compressed file holds.
 pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
     let _ = name;
-    let Some(kind) = olo_archive::kind(path) else {
-        return Ok(Update::Body(Body::Card { note: "Archive (this kind can't be looked inside)".into() }));
+    let unsupported = || Ok(Update::Body(Body::Card { note: "Archive (this kind can't be looked inside)".into() }));
+    let Ok((file, _)) = open_regular_file(path) else { return unsupported() };
+    let Some(kind) = olo_archive::kind_of_file(&file, path) else {
+        return unsupported();
     };
     let mut items: Vec<Item> = if let olo_archive::Kind::Single(codec) = kind {
         // One file: say what it unpacks to, and how big (counting as we go).
         let mut size = 0u64;
-        if let Ok(mut r) = std::fs::File::open(path).map_err(|e| e.to_string()).and_then(|f| codec.reader(f).map_err(|e| e.to_string())) {
+        if let Ok(mut r) = codec.reader(file) {
             let mut buf = vec![0u8; 1 << 16];
             while !cancel.load(Ordering::Relaxed) {
                 match r.read(&mut buf) {
@@ -76,7 +78,7 @@ pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Upda
         }
         vec![Item { name: olo_archive::base_name(path, kind), is_dir: false, size, mode: 0o644 }]
     } else {
-        match olo_archive::list(path, None, cancel) {
+        match olo_archive::list_file(&file, path, kind, None, cancel) {
             Ok(entries) => entries
                 .into_iter()
                 .map(|e| {
@@ -88,6 +90,7 @@ pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Upda
                 .collect(),
             Err(olo_archive::Error::Password(_)) => return Ok(Update::Body(Body::Card { note: format!("{}, protected by a password", kind.name()) })),
             Err(olo_archive::Error::Cancelled) => Vec::new(),
+            Err(olo_archive::Error::Unsupported(_)) if kind == olo_archive::Kind::Rar => return unsupported(),
             Err(e) => return Err(format!("This archive can't be read ({e}).")),
         }
     };
@@ -100,8 +103,38 @@ pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Upda
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    /// A RAR4 first volume with a one-byte piece of a split file.
+    pub(crate) fn write_first_rar_volume(path: &Path) {
+        let mut data = b"Rar!\x1a\x07\x00".to_vec();
+        let mut header = |bytes: &[u8]| {
+            let mut crc = flate2::Crc::new();
+            crc.update(bytes);
+            data.extend((crc.sum() as u16).to_le_bytes());
+            data.extend(bytes);
+        };
+        // Main header: first of several volumes, with new-style part names.
+        header(&[0x73, 0x11, 0x01, 13, 0, 0, 0, 0, 0, 0, 0]);
+        // File header: one stored byte of a two-byte file, continuing in part 2.
+        header(&[0x74, 0x02, 0x80, 33, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0x30, 1, 0, 0xa4, 0x81, 0, 0, b'a']);
+        data.push(b'a');
+        std::fs::write(path, data).unwrap();
+    }
+
+    #[test]
+    fn a_single_volume_rar_lists_through_an_open_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("packed.rar");
+        std::fs::write(&path, include_bytes!("../../archive/tests/data/solid.rar")).unwrap();
+        let (file, _) = open_regular_file(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let kind = olo_archive::kind_of_file(&file, &path).unwrap();
+        let entries = olo_archive::list_file(&file, &path, kind, None, &AtomicBool::new(false)).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, ".gitignore");
+    }
 
     #[test]
     fn zip_and_targz() {

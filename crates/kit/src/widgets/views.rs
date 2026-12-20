@@ -420,6 +420,27 @@ pub fn inline_error(text: impl Into<SharedString>) -> Element {
         .into_element()
 }
 
+/// A warning in place, built as [`inline_error`] is: the amber triangle
+/// ([`warning_mark`]) on the first line's baseline, then the words in the
+/// panel's own ink, wrapping under themselves. For what a choice will
+/// cost, said while it can still be changed (a Save panel's format that
+/// loses some of the document). Agents read the row as one "Warning"
+/// with the words as its name.
+pub fn inline_warning(text: impl Into<SharedString>) -> Element {
+    let text: SharedString = crate::words::of(text);
+    let said = text.clone();
+    let line = style::PLAIN_SIZE * style::LINE_HEIGHT;
+    let mark = canvas(move |g, b| {
+        let baseline = style::paragraph_baseline(g, b.top(), line, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+        warning_mark(g, b.left(), baseline);
+    })
+    .paint_key(style::key("inline-warning-mark"))
+    .w(px(ERROR_MARK))
+    .h(px(line))
+    .flex_shrink_0();
+    div().flex().flex_row().items_start().gap(px(ERROR_GAP)).agent("Warning", said).child(mark).child(div().flex_1().min_w_0().child(StringView::new(text).wrap(true).unlabelled())).into_element()
+}
+
 /// An error's mark for beside text: a disc in the error's red (as a
 /// field with an error is ringed: `TextControl::error`), a white "!" on
 /// it, [`ERROR_MARK`] across at most, its foot on `baseline` and its top a

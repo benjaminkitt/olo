@@ -8,11 +8,12 @@
 
 use std::{
     path::PathBuf,
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
 use olo_interface::{Bounds, Pixels, SharedString, WindowCx, px};
-use olo_kit_base::commands::{self, FieldLabel, FrameMark, FrameTimes, Menus, Query, UiNode, WindowReview, WindowTree};
+use olo_kit_base::commands::{self, FieldLabel, FrameMark, FrameTimes, InvocationResult, Menus, Query, UiNode, WindowReview, WindowTree};
 
 pub use olo_interface::agent::Node;
 
@@ -43,7 +44,12 @@ struct Shown {
     /// ([`about_from`]).
     about: Option<std::rc::Rc<dyn Fn(&mut WindowCx) -> Option<String>>>,
     extend: Option<ExtendTree>,
-    reply: Option<std::sync::mpsc::Sender<bool>>,
+    reply: Option<mpsc::Sender<CommandReply>>,
+}
+
+enum CommandReply {
+    Done(InvocationResult),
+    Deferred(mpsc::Receiver<bool>),
 }
 
 /// Keep a window off the commands socket while it shows private data.
@@ -483,33 +489,47 @@ fn taker<W>(mut windows: Vec<(bool, W, Option<u32>)>, surface: Option<u32>) -> O
 }
 
 /// Gives `command` to the window that takes it ([`taker`]).
-fn invoke(command: String, surface: Option<u32>) -> Option<bool> {
+fn invoke(command: String, surface: Option<u32>) -> Option<InvocationResult> {
     // Skip menu popups (`NotReviewed`): a popup is active while open, so
     // targeting it instead of its owner attaches any opened alert/dialog to
     // the popup, which then closes the alert when the popup dismisses.
     let windows = olo_interface::ask_windows(WAIT, |cx| (!cx.window_state::<crate::review::NotReviewed>().0).then(|| (cx.is_window_active(), cx.window_id(), cx.surface_id())));
-    let Some(id) = taker(windows, surface) else { return Some(false) };
+    let Some(id) = taker(windows, surface) else { return Some(InvocationResult::Handled(false)) };
     let page = commands::page_key(&command).is_some();
     let wait = if page { commands::PAGE_ACTION_WAIT } else { WAIT };
-    let deadline = page.then(|| Instant::now() + wait);
-    olo_interface::ask_windows_with(wait, move |cx, reply| {
-        if cx.window_id() == id {
-            if protected(cx) || deadline.is_some_and(|due| Instant::now() >= due) {
-                let _ = reply.send(false);
-                return;
-            }
-            cx.window_state::<Shown>().reply = Some(reply);
-            INVOKING.with(|i| i.set(true));
-            // (About, Keyboard Shortcuts, a settings item: the kit's own.)
-            let taken = crate::app_menu::run(&command, cx) || cx.command(&command);
-            INVOKING.with(|i| i.set(false));
-            if let Some(reply) = cx.window_state::<Shown>().reply.take() {
-                let _ = reply.send(taken);
-            }
+    let deadline = Instant::now() + wait;
+    let replies = olo_interface::ask_windows_with(wait, move |cx, reply| {
+        if cx.window_id() != id {
+            return;
         }
-    })
-    .into_iter()
-    .next()
+        let blocked = |cx: &mut WindowCx| protected(cx) || (page && Instant::now() >= deadline);
+        let declined = CommandReply::Done(InvocationResult::Handled(false));
+        if blocked(cx) {
+            let _ = reply.send(declined);
+            return;
+        }
+        let refusal = crate::menu::invocation_refusal(cx, &command);
+        if blocked(cx) {
+            let _ = reply.send(declined);
+            return;
+        }
+        if let Some(refusal) = refusal {
+            let _ = reply.send(CommandReply::Done(refusal));
+            return;
+        }
+        cx.window_state::<Shown>().reply = Some(reply);
+        INVOKING.with(|i| i.set(true));
+        // The kit runs commands such as About and Keyboard Shortcuts.
+        let taken = crate::app_menu::run(&command, cx) || cx.command(&command);
+        INVOKING.with(|i| i.set(false));
+        if let Some(reply) = cx.window_state::<Shown>().reply.take() {
+            let _ = reply.send(CommandReply::Done(InvocationResult::Handled(taken)));
+        }
+    });
+    match replies.into_iter().next()? {
+        CommandReply::Done(result) => Some(result),
+        CommandReply::Deferred(reply) => reply.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok().map(InvocationResult::Handled),
+    }
 }
 
 thread_local! {
@@ -532,7 +552,10 @@ pub fn invoking() -> bool {
 /// worker's answer through this sender before the caller's timeout. A
 /// dropped sender leaves a page action unconfirmed. The looper never waits.
 pub fn defer_invocation(cx: &mut WindowCx) -> Option<std::sync::mpsc::Sender<bool>> {
-    cx.window_state::<Shown>().reply.take()
+    let reply = cx.window_state::<Shown>().reply.take()?;
+    let (send, receive) = mpsc::channel();
+    let _ = reply.send(CommandReply::Deferred(receive));
+    Some(send)
 }
 
 /// Starts answering on the app's socket.
@@ -548,6 +571,82 @@ pub(crate) fn init() {
 mod tests {
     use super::*;
     use olo_interface::{point, size};
+
+    #[test]
+    fn invocation_uses_the_current_window_menu() {
+        use crate::{
+            Cx, Element, Menu, View, WindowOptions, div,
+            lint::{Lint, on},
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering::Relaxed},
+        };
+
+        #[derive(Default)]
+        struct MenuState {
+            busy: bool,
+            asked: usize,
+        }
+
+        struct Document(Arc<AtomicUsize>);
+
+        impl View for Document {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div()
+            }
+
+            fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
+                self.0.fetch_add(1, Relaxed);
+                if command.starts_with("web ") {
+                    let reply: std::sync::mpsc::Sender<bool> = defer_invocation(cx).unwrap();
+                    if command == "web finish" {
+                        std::thread::spawn(move || reply.send(true).unwrap());
+                    }
+                }
+                true
+            }
+        }
+
+        fn offered() -> Vec<Menu> {
+            vec![Menu::new("File").item("Save", "save").enabled(false).item("Print", "print").item("Copy", "copy").enabled(false), Menu::new("Edit").item("Copy", "copy")]
+        }
+
+        let _lint = Lint::new();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let window = crate::open_window(WindowOptions::new("Document", 360.0, 230.0), move |_| Document(counted));
+        on(&window, |cx| {
+            cx.headless_active(true);
+            crate::menu::offer_asked(cx, offered(), |cx| {
+                let state = cx.window_state::<MenuState>();
+                state.asked += 1;
+                (!state.busy).then(offered)
+            });
+        })
+        .unwrap();
+        let ask = |command: &str| invoke(command.into(), None);
+        assert_eq!(ask("save"), Some(InvocationResult::Disabled));
+        assert_eq!(calls.load(Relaxed), 0);
+        assert_eq!(ask("copy"), Some(InvocationResult::Handled(true)));
+        on(&window, |cx| cx.window_state::<MenuState>().busy = true).unwrap();
+        assert_eq!(ask("print"), Some(InvocationResult::MenusUnavailable));
+        assert_eq!(ask("unlisted"), Some(InvocationResult::Handled(true)));
+        assert_eq!(ask("web finish"), Some(InvocationResult::Handled(true)));
+        assert_eq!(ask("web drop"), None);
+
+        let before = on(&window, |cx| {
+            protect(cx, true);
+            cx.window_state::<MenuState>().asked
+        })
+        .unwrap();
+        assert_eq!(ask("save"), Some(InvocationResult::Handled(false)));
+        assert_eq!(on(&window, |cx| cx.window_state::<MenuState>().asked), Some(before));
+        assert_eq!(calls.load(Relaxed), 4);
+        window.close();
+    }
 
     #[test]
     fn a_refused_move_names_the_app_and_keeps_the_system_error() {
@@ -621,7 +720,7 @@ mod tests {
         assert!(on(&window, |cx| tree(cx).nodes.iter().all(|n| n.role != "PasswordInput" || n.value.is_none())).unwrap());
         let field = shown.nodes.iter().find(|n| n.name.as_deref() == Some("Destination")).unwrap().id;
         assert_eq!(on(&window, move |cx| focus_node(cx, field)), Some(true));
-        assert_eq!(invoke("show-ticket".into(), None), Some(true));
+        assert_eq!(invoke("show-ticket".into(), None), Some(InvocationResult::Handled(true)));
         assert!(!menus(None).entries.is_empty());
 
         let popup = on(&window, |cx| {
@@ -641,12 +740,12 @@ mod tests {
         assert!(!reviews(true).iter().any(|r| matches!(r.title.as_str(), "Trip options" | "Travel plans")));
         assert!(!frames().iter().any(|f| matches!(f.title.as_str(), "Trip options" | "Travel plans")));
         assert_eq!(on(&window, move |cx| focus_node(cx, field)), Some(false));
-        assert_eq!(invoke("show-ticket".into(), None), Some(false));
+        assert_eq!(invoke("show-ticket".into(), None), Some(InvocationResult::Handled(false)));
 
         olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == popup).then(|| cx.close_window()));
         on(&window, |cx| protect(cx, false)).unwrap();
         assert!(visible("Travel plans"));
-        assert_eq!(invoke("show-ticket".into(), None), Some(true));
+        assert_eq!(invoke("show-ticket".into(), None), Some(InvocationResult::Handled(true)));
         window.close();
     }
 

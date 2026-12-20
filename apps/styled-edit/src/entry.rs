@@ -1,0 +1,1404 @@
+//! Where a save puts a document, and how (the roads of part 8 of the
+//! file-attributes design). An [`Entry`] is a name in a real folder: the
+//! folder is opened once, and every check and change goes through it
+//! and the name, never through a link at the name. A save writes a
+//! whole [`Draft`] beside the name, under a hidden name of its own, and
+//! puts it under the name by one road:
+//!
+//! - [`Entry::put_new`], a new name: a move that refuses a taken name,
+//!   or a hard link, which never replaces. Neither: refused.
+//! - [`Entry::replace`], another file's name, after the person was asked
+//!   about that file: the two names exchanged and what came out checked
+//!   to be that file, else the exchange undone. Where names can't be
+//!   exchanged, one last check and the move.
+//! - [`Entry::replace_keeping`], the document's own name for a document
+//!   its file can't hold: the original kept beside it under a second
+//!   name, pinned by a hidden spare name while the save runs.
+//! - [`Entry::put_in_place`], the document's own file as it was read
+//!   (Markdown, plain text, code): the move, with no check, as before.
+//!
+//! What StyledEdit may do to a name: it removes only names it made for
+//! itself (its draft and its spare name: hidden, and chosen at random,
+//! so no other program picks the same one, though any can find it in
+//! the folder once it is there), and never removes, empties or writes
+//! into anything under a name a person or another program can see.
+//!
+//! Each road looks at the draft's hidden name once more just before it
+//! moves the draft, and again before a fallback when the file system
+//! can't make the first move: a draft that isn't there as it was sealed
+//! goes under no name, and the save fails. After an exchange, the roads
+//! that exchange names check both files and undo the exchange when
+//! either is wrong. A change made between a look and the move after it
+//! isn't seen.
+//!
+//! The calls that change names go through [`Calls`]: the system's
+//! ([`System`]), or a test's, which refuses one as a file system without
+//! it would, or lets another program act before a step.
+
+use std::{
+    ffi::{CString, OsStr, OsString},
+    fs::File,
+    io,
+    os::{
+        fd::{AsFd as _, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd},
+        unix::ffi::{OsStrExt as _, OsStringExt as _},
+    },
+    path::{Path, PathBuf},
+};
+
+use olo_kit::files::{self, Identity};
+
+/// How a move treats the name it moves to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    /// Replace what is there.
+    Replace,
+    /// Refuse a name that is taken (`RENAME_NOREPLACE`).
+    NoReplace,
+    /// Exchange the two names (`RENAME_EXCHANGE`).
+    Exchange,
+}
+
+/// The points between a road's steps where a test lets another program
+/// act ([`Calls::before`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Before the road's last look at the draft and its move under the
+    /// name.
+    Put,
+    /// Before a new document's last look at its folder for its number
+    /// under another ending, its draft written.
+    Look,
+    /// Before an exchange that put another file out is undone.
+    Undo,
+    /// Road c: before the original gets its second name.
+    SecondName,
+    /// Road c: before the spare name is let go.
+    LetGo,
+}
+
+/// The calls a road makes that change names, in the folder open.
+pub trait Calls {
+    fn rename(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr, how: How) -> io::Result<()>;
+    /// A second name, `to`, for the file named `from`: never replaces.
+    fn link(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr) -> io::Result<()>;
+    fn unlink(&self, dir: BorrowedFd, name: &OsStr) -> io::Result<()>;
+    /// The folder synced, once, so the names a save made last.
+    fn fsync(&self, dir: BorrowedFd) -> io::Result<()> {
+        // SAFETY: an open folder.
+        done(unsafe { libc::fsync(dir.as_raw_fd()) })
+    }
+    /// Before `step` of a road.
+    fn before(&self, _step: Step) {}
+}
+
+/// The system's calls.
+pub struct System;
+
+fn c_name(name: &OsStr) -> io::Result<CString> {
+    CString::new(name.as_bytes()).map_err(|_| io::ErrorKind::InvalidInput.into())
+}
+
+fn done(result: libc::c_int) -> io::Result<()> {
+    if result == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+impl Calls for System {
+    fn rename(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr, how: How) -> io::Result<()> {
+        let (from, to) = (c_name(from)?, c_name(to)?);
+        let flags = match how {
+            How::Replace => 0,
+            How::NoReplace => libc::RENAME_NOREPLACE,
+            How::Exchange => libc::RENAME_EXCHANGE,
+        };
+        // SAFETY: an open folder and two C strings, alive for the call.
+        done(unsafe { libc::renameat2(dir.as_raw_fd(), from.as_ptr(), dir.as_raw_fd(), to.as_ptr(), flags) })
+    }
+
+    fn link(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
+        let (from, to) = (c_name(from)?, c_name(to)?);
+        // SAFETY: as above. (No AT_SYMLINK_FOLLOW: the name's own file.)
+        done(unsafe { libc::linkat(dir.as_raw_fd(), from.as_ptr(), dir.as_raw_fd(), to.as_ptr(), 0) })
+    }
+
+    fn unlink(&self, dir: BorrowedFd, name: &OsStr) -> io::Result<()> {
+        let name = c_name(name)?;
+        // SAFETY: as above.
+        done(unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), 0) })
+    }
+}
+
+/// Whether `e` says the file system has no such call: a road then takes
+/// the way the design gives for it, and the call did nothing.
+fn unsupported(e: &io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP))
+}
+
+/// Whether a hard link failed because the file system makes none.
+fn no_links(e: &io::Error) -> bool {
+    unsupported(e) || matches!(e.raw_os_error(), Some(libc::EPERM | libc::EMLINK))
+}
+
+/// What a name holds, looked at in the folder, a link there not followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    Nothing,
+    /// A plain file.
+    File(Identity),
+    /// Anything else: a link, a folder, a pipe.
+    Other,
+}
+
+/// A save that was done: where the original is, for a save that kept it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Saved {
+    Done,
+    /// Road c: the original under the second name the card showed.
+    Kept(OsString),
+    /// Road c: the original under another name than the card showed
+    /// (another save took that one), to be said.
+    KeptElsewhere(OsString),
+}
+
+/// A save refused: nothing under the name was replaced. `kept` is where
+/// road c left the original once it had its second name, to be said.
+#[derive(Debug)]
+pub enum Refused {
+    /// A new name is taken now: the panel asks the ordinary question.
+    Taken,
+    /// A new name, where the file system can't make a file without the
+    /// risk of replacing one (neither the move that refuses a taken name
+    /// nor a hard link).
+    NoSafeNew,
+    /// The name holds another file than the one the save checks for.
+    Changed { kept: Option<OsString> },
+    /// Road c: the original can't be kept beside the new file here (no
+    /// hard links, or no exchange).
+    CantKeep,
+    /// Road c: the second name the card showed is taken now.
+    SecondTaken,
+    /// An exchange put another program's file out, and its undo left a
+    /// file under the hidden name `displaced`, kept there. `back`: the
+    /// undo was made, so the other program's file is back under the name,
+    /// and what is left is a third file, the draft written into, or the
+    /// draft whose removal failed. Otherwise it is the other program's
+    /// file, and the draft is under the name.
+    Unfinished { displaced: OsString, back: bool, kept: Option<OsString> },
+    /// A call failed. (Or the folder couldn't be synced once the new
+    /// file was under the name: it isn't saved for sure, and the window
+    /// keeps its changes. `put` is then the entry and the new file there,
+    /// as the draft was sealed.)
+    Failed { error: io::Error, kept: Option<OsString>, put: Option<(PathBuf, Identity)> },
+}
+
+impl Refused {
+    fn failed(error: io::Error) -> Refused {
+        Refused::Failed { error, kept: None, put: None }
+    }
+
+    /// Where road c left the original, when it says.
+    pub fn kept(&self) -> Option<&OsStr> {
+        match self {
+            Refused::Changed { kept } | Refused::Unfinished { kept, .. } | Refused::Failed { kept, .. } => kept.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for Refused {
+    fn from(e: io::Error) -> Refused {
+        Refused::failed(e)
+    }
+}
+
+/// A name in a real folder, the folder open.
+pub struct Entry {
+    dir: OwnedFd,
+    folder: PathBuf,
+    name: OsString,
+}
+
+/// A hidden name, chosen at random (128 bits in it): no other program
+/// picks the same one, though any can find it in the folder once it is
+/// made.
+fn hidden(ending: &str) -> io::Result<OsString> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(OsString::from(format!(".olo-{:032x}.{ending}", u128::from_ne_bytes(bytes))))
+}
+
+impl Entry {
+    /// `path`'s entry: links in its folder followed, and one at its name
+    /// too (`files::entry`). None for a link to a file that isn't there.
+    pub fn open(path: &Path) -> io::Result<Option<Entry>> {
+        Self::open_with(path, libc::O_RDONLY)
+    }
+
+    /// `name` in `folder`, for a new file: links in the folder's path
+    /// followed, and none at the name. A link put at the name, even one
+    /// that leads nowhere, takes the name as anything else there does:
+    /// road a refuses it, so the new file never goes where a link put
+    /// there late leads.
+    pub fn leaf(folder: &Path, name: &OsStr) -> io::Result<Entry> {
+        let real = std::fs::canonicalize(folder)?;
+        let c = c_name(real.as_os_str())?;
+        // SAFETY: a C string, alive for the call.
+        let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a descriptor just opened, owned from here.
+        let dir = unsafe { OwnedFd::from_raw_fd(fd) };
+        Ok(Entry { dir, folder: real, name: name.to_os_string() })
+    }
+
+    /// `open`, for a read: the folder opened only to find names in
+    /// (`O_PATH`), so one that can be searched but not listed serves. An
+    /// entry opened so is never saved through: a save syncs its folder.
+    pub fn open_to_read(path: &Path) -> io::Result<Option<Entry>> {
+        Self::open_with(path, libc::O_PATH)
+    }
+
+    fn open_with(path: &Path, access: libc::c_int) -> io::Result<Option<Entry>> {
+        let real = match files::entry(path)? {
+            files::Entry::At(real) => real,
+            files::Entry::Dangling => return Ok(None),
+        };
+        let (Some(folder), Some(name)) = (real.parent(), real.file_name()) else { return Err(io::ErrorKind::InvalidInput.into()) };
+        let c = c_name(folder.as_os_str())?;
+        // SAFETY: a C string, alive for the call.
+        let fd = unsafe { libc::open(c.as_ptr(), access | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a descriptor just opened, owned from here.
+        let dir = unsafe { OwnedFd::from_raw_fd(fd) };
+        Ok(Some(Entry { dir, folder: folder.to_path_buf(), name: name.to_os_string() }))
+    }
+
+    /// The real folder.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    pub fn name(&self) -> &OsStr {
+        &self.name
+    }
+
+    /// The entry as a path.
+    pub fn path(&self) -> PathBuf {
+        self.folder.join(&self.name)
+    }
+
+    fn fd(&self) -> BorrowedFd<'_> {
+        self.dir.as_fd()
+    }
+
+    /// What `name`, in this folder, holds.
+    pub fn look_at(&self, name: &OsStr) -> io::Result<Held> {
+        let c = c_name(name)?;
+        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: an open folder, a C string and room for the answer.
+        if unsafe { libc::fstatat(self.dir.as_raw_fd(), c.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+            let e = io::Error::last_os_error();
+            return if e.kind() == io::ErrorKind::NotFound { Ok(Held::Nothing) } else { Err(e) };
+        }
+        // SAFETY: filled by the call that succeeded.
+        let st = unsafe { st.assume_init() };
+        if st.st_mode & libc::S_IFMT != libc::S_IFREG {
+            return Ok(Held::Other);
+        }
+        #[allow(clippy::unnecessary_cast)]
+        Ok(Held::File(Identity { dev: st.st_dev as u64, ino: st.st_ino as u64, size: st.st_size as u64, written: (st.st_mtime as i64, st.st_mtime_nsec as i64) }))
+    }
+
+    /// What the name holds.
+    pub fn look(&self) -> io::Result<Held> {
+        self.look_at(&self.name)
+    }
+
+    /// The permissions of the plain file at the name, for the file that
+    /// replaces it.
+    pub fn mode(&self) -> Option<u32> {
+        let c = c_name(&self.name).ok()?;
+        let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: an open folder, a C string and room for the answer.
+        if unsafe { libc::fstatat(self.dir.as_raw_fd(), c.as_ptr(), st.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+            return None;
+        }
+        // SAFETY: filled by the call that succeeded.
+        let st = unsafe { st.assume_init() };
+        (st.st_mode & libc::S_IFMT == libc::S_IFREG).then_some(st.st_mode & 0o7777)
+    }
+
+    /// The plain file at the name, opened to read: no link at the name
+    /// followed (ELOOP: one was put there since the name was looked up),
+    /// and opened without waiting, so a pipe or a device there holds up no
+    /// worker. Anything but a plain file is refused (EISDIR for a folder,
+    /// ENXIO for the rest).
+    pub fn read_file(&self) -> io::Result<File> {
+        let c = c_name(&self.name)?;
+        // SAFETY: an open folder and a C string, alive for the call.
+        let fd = unsafe { libc::openat(self.dir.as_raw_fd(), c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a descriptor just opened, owned from here.
+        let file = File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+        let kind = file.metadata()?.file_type();
+        match (kind.is_file(), kind.is_dir()) {
+            (true, _) => Ok(file),
+            (false, true) => Err(io::Error::from_raw_os_error(libc::EISDIR)),
+            (false, false) => Err(io::Error::from_raw_os_error(libc::ENXIO)),
+        }
+    }
+
+    /// Whether this process may write the file at the name (no link at
+    /// the name followed).
+    pub fn writable(&self) -> bool {
+        c_name(&self.name)
+            // SAFETY: an open folder and a C string, alive for the call.
+            .is_ok_and(|c| unsafe { libc::faccessat(self.dir.as_raw_fd(), c.as_ptr(), libc::W_OK, libc::AT_SYMLINK_NOFOLLOW) } == 0)
+    }
+
+    /// Whether `name` holds `draft`'s own file, as it was sealed.
+    fn holds_draft(&self, name: &OsStr, draft: &Draft<'_>) -> bool {
+        matches!(self.look_at(name), Ok(Held::File(id)) if draft.is(&id))
+    }
+
+    /// The draft still under its hidden name as it was sealed, looked at
+    /// just before a road puts it under a name. When another program has
+    /// written into it, or put another file at its hidden name, the save
+    /// fails (as a call that couldn't be made, `EAGAIN`) and the hidden
+    /// name is left as it is: their bytes may be under it.
+    fn unchanged(&self, draft: &mut Draft<'_>) -> Result<(), Refused> {
+        if self.holds_draft(&draft.name, draft) {
+            return Ok(());
+        }
+        draft.settled = true;
+        Err(Refused::failed(io::Error::from_raw_os_error(libc::EAGAIN)))
+    }
+
+    /// Whether this process may write `file`, opened from this entry
+    /// (`read_file`). The file itself is asked (`faccessat2` on it), not
+    /// the name, which may hold another file by now. Where the kernel has
+    /// no such call, the name's answer counts while the name still holds
+    /// `file`; else it may not.
+    pub fn may_write(&self, file: &File) -> bool {
+        // SAFETY: an open file and an empty C string, alive for the call.
+        let asked = unsafe { libc::syscall(libc::SYS_faccessat2, file.as_raw_fd(), c"".as_ptr(), libc::W_OK, libc::AT_EMPTY_PATH) };
+        if asked == 0 {
+            return true;
+        }
+        match io::Error::last_os_error().raw_os_error() {
+            // (Asked again after the name's answer: a file put at the
+            // name meanwhile would have answered for this one.)
+            Some(libc::ENOSYS | libc::EINVAL | libc::EPERM) => file.metadata().is_ok_and(|m| {
+                let id = Identity::of(&m);
+                self.holds(&self.name, &id) && self.writable() && self.holds(&self.name, &id)
+            }),
+            _ => false,
+        }
+    }
+
+    /// Whether `name` holds the file `id` (by its device, inode, size and
+    /// time of last writing).
+    fn holds(&self, name: &OsStr, id: &Identity) -> bool {
+        matches!(self.look_at(name), Ok(Held::File(found)) if found == *id)
+    }
+
+    /// A draft beside the name, under a hidden name of its own, made
+    /// with `mode` (the umask applies).
+    pub fn draft(&self, mode: u32) -> io::Result<Draft<'_>> {
+        loop {
+            let name = hidden("saving")?;
+            let c = c_name(&name)?;
+            // SAFETY: an open folder and a C string, alive for the call.
+            let fd = unsafe { libc::openat(self.dir.as_raw_fd(), c.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC, mode as libc::c_uint) };
+            if fd < 0 {
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    continue;
+                }
+                return Err(e);
+            }
+            // SAFETY: a descriptor just opened, owned from here.
+            let file = unsafe { File::from_raw_fd(fd) };
+            let id = Identity::of(&file.metadata()?);
+            let own = (id.dev, id.ino);
+            return Ok(Draft { entry: self, name, file, own, sealed: None, settled: false });
+        }
+    }
+
+    /// Sync the folder, so the names a save made last: again when a
+    /// signal broke in, and as synced as it can be where its file system
+    /// can't sync a folder (EINVAL, or ENOTSUP, which is EOPNOTSUPP on
+    /// Linux). A file put under its name whose folder then can't be synced
+    /// isn't saved for sure: that save fails, and says why.
+    fn sync(&self, calls: &dyn Calls) -> io::Result<()> {
+        loop {
+            match calls.fsync(self.fd()) {
+                Ok(()) => return Ok(()),
+                Err(e) => match e.raw_os_error() {
+                    Some(libc::EINTR) => continue,
+                    Some(libc::EINVAL | libc::ENOTSUP) => return Ok(()),
+                    _ => return Err(e),
+                },
+            }
+        }
+    }
+
+    /// The folder synced once `draft` is under the name: a sync that
+    /// fails says which file is there.
+    fn synced(&self, draft: &Draft<'_>, calls: &dyn Calls) -> Result<(), Refused> {
+        self.sync(calls).map_err(|error| Refused::Failed { error, kept: None, put: draft.sealed.map(|id| (self.path(), id)) })
+    }
+
+    /// Road a: the draft under a new name. A move that refuses a taken
+    /// name; where there is none, a hard link (which never replaces) and
+    /// the draft's own name removed; where there are no hard links
+    /// either, refused, and nothing is made under the name.
+    pub fn put_new(&self, mut draft: Draft<'_>, calls: &dyn Calls) -> Result<Saved, Refused> {
+        calls.before(Step::Put);
+        self.unchanged(&mut draft)?;
+        match calls.rename(self.fd(), &draft.name, &self.name, How::NoReplace) {
+            Ok(()) => {
+                draft.settled = true;
+                self.synced(&draft, calls)?;
+                return Ok(Saved::Done);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(Refused::Taken),
+            Err(e) if unsupported(&e) => {}
+            Err(e) => return Err(e.into()),
+        }
+        // (Looked at again: the move refused may have taken a while.)
+        self.unchanged(&mut draft)?;
+        match calls.link(self.fd(), &draft.name, &self.name) {
+            Ok(()) => {
+                // (The file is under the name now: the draft's own name
+                // only adds to it.)
+                draft.remove_extra_name();
+                self.synced(&draft, calls)?;
+                Ok(Saved::Done)
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(Refused::Taken),
+            Err(e) if no_links(&e) => Err(Refused::NoSafeNew),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Road b: the draft under the name of `asked`, the file the person
+    /// was asked about. The two names are exchanged, what came out is
+    /// checked to be `asked` and what went in the draft as it was sealed;
+    /// otherwise the exchange is undone. Where the file system can't exchange, one last check and
+    /// the move (a file put there between the two is replaced, and
+    /// nothing can tell: that window is the file system's).
+    pub fn replace(&self, mut draft: Draft<'_>, asked: &Identity, calls: &dyn Calls) -> Result<Saved, Refused> {
+        calls.before(Step::Put);
+        self.unchanged(&mut draft)?;
+        match calls.rename(self.fd(), &draft.name, &self.name, How::Exchange) {
+            Ok(()) => {}
+            // (Nothing is under the name now: asked again, as a new name.)
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Refused::Changed { kept: None }),
+            Err(e) if unsupported(&e) => {
+                self.unchanged(&mut draft)?;
+                if !self.holds(&self.name, asked) {
+                    return Err(Refused::Changed { kept: None });
+                }
+                calls.rename(self.fd(), &draft.name, &self.name, How::Replace)?;
+                draft.settled = true;
+                self.synced(&draft, calls)?;
+                return Ok(Saved::Done);
+            }
+            Err(e) => return Err(e.into()),
+        }
+        // The draft is under the name; what was there is under the
+        // draft's hidden name. (What went in is looked at too, while the
+        // exchange can still be undone.)
+        if self.holds(&draft.name, asked) && self.holds_draft(&self.name, &draft) {
+            let _ = calls.unlink(self.fd(), &draft.name);
+            draft.settled = true;
+            self.synced(&draft, calls)?;
+            return Ok(Saved::Done);
+        }
+        match self.undo(&mut draft, calls) {
+            Ok(()) => Err(Refused::Changed { kept: None }),
+            Err((displaced, back)) => Err(Refused::Unfinished { displaced, back, kept: None }),
+        }
+    }
+
+    /// An exchange that put the wrong file out, or put the draft in
+    /// written into, undone: the draft is
+    /// removed when one last look finds its hidden name holding it again,
+    /// as it was sealed. When the undo can't be made, the hidden name
+    /// holds anything else after it (another file, or the draft written
+    /// over in place), or the removal fails, that name is kept for good
+    /// (another program's bytes may be under it), and is the error, with
+    /// whether the undo was made. (The refusal is said as it is, synced or
+    /// not.)
+    fn undo(&self, draft: &mut Draft<'_>, calls: &dyn Calls) -> Result<(), (OsString, bool)> {
+        calls.before(Step::Undo);
+        let undone = calls.rename(self.fd(), &draft.name, &self.name, How::Exchange).is_ok();
+        let removed = undone && draft.remove_own();
+        // (Its name is the draft's no longer, removed or kept.)
+        draft.settled = true;
+        let _ = self.sync(calls);
+        if removed { Ok(()) } else { Err((draft.name.clone(), undone)) }
+    }
+
+    /// Road c: the draft under the document's own name, `read` the file
+    /// the window read (or last wrote), the original kept beside it as
+    /// `second`, the name the card showed. When `second` is taken by
+    /// then, refused (`SecondTaken`), and the panel opens again with the
+    /// card naming the next free one. `next` gives the second names to
+    /// try after it, in order, for where the original goes when another
+    /// save took `second` while this one ran.
+    pub fn replace_keeping(&self, mut draft: Draft<'_>, read: &Identity, second: &OsStr, next: &mut dyn Iterator<Item = OsString>, calls: &dyn Calls) -> Result<Saved, Refused> {
+        // 1. Hard links and exchange, found out with two hidden files of
+        // its own, before anything a person can see is made.
+        if !self.keeps_beside(calls)? {
+            return Err(Refused::CantKeep);
+        }
+        // 2. Still the file that was read, and a plain file.
+        if !self.holds(&self.name, read) {
+            return Err(Refused::Changed { kept: None });
+        }
+        // 3. (The draft is written and synced.)
+        // 4. A hidden spare name pins the original from here on.
+        let spare = hidden("original")?;
+        match calls.link(self.fd(), &self.name, &spare) {
+            Ok(()) => {}
+            Err(e) if no_links(&e) => return Err(Refused::CantKeep),
+            Err(e) => return Err(e.into()),
+        }
+        if !self.holds(&spare, read) {
+            // (It only added a name to another file.)
+            let _ = calls.unlink(self.fd(), &spare);
+            return Err(Refused::Changed { kept: None });
+        }
+        let pin = Pin { entry: self, spare, read: *read, second: second.to_os_string() };
+        // 5. The original's second name, the one the card showed. Taken
+        // meanwhile, steps 7 and 8 all the same: while the original is
+        // still under its own name, the card asks again; when another
+        // program has replaced it there too, the original goes under the
+        // next free second name a person can see, which is said.
+        calls.before(Step::SecondName);
+        match calls.link(self.fd(), &pin.spare, second) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let (home, kept) = pin.let_go(next, calls);
+                let _ = self.sync(calls);
+                return Err(if home { Refused::SecondTaken } else { Refused::Changed { kept } });
+            }
+            Err(e) => {
+                let (_, kept) = pin.let_go(next, calls);
+                let _ = self.sync(calls);
+                return Err(Refused::Failed { error: e, kept, put: None });
+            }
+        }
+        // 6. The draft and the name exchanged, and what came out and what
+        // went in checked.
+        calls.before(Step::Put);
+        let refusal = match self.unchanged(&mut draft) {
+            Err(refused) => Some(refused),
+            Ok(()) => match calls.rename(self.fd(), &draft.name, &self.name, How::Exchange) {
+                Ok(()) if self.holds(&draft.name, read) && self.holds_draft(&self.name, &draft) => {
+                    // (The original, still pinned by the spare name.)
+                    let _ = calls.unlink(self.fd(), &draft.name);
+                    draft.settled = true;
+                    None
+                }
+                Ok(()) => Some(match self.undo(&mut draft, calls) {
+                    Ok(()) => Refused::Changed { kept: None },
+                    Err((displaced, back)) => Refused::Unfinished { displaced, back, kept: None },
+                }),
+                Err(e) => Some(Refused::failed(e)),
+            },
+        };
+        // 7. The pin let go, on every road that reached step 4.
+        calls.before(Step::LetGo);
+        let (home, kept) = pin.let_go(next, calls);
+        // 8. (Saved only once the names are synced: the new file is under
+        // the name by now, so a sync that fails says where the original
+        // is.)
+        let synced = self.synced(&draft, calls);
+        match (refusal, kept) {
+            // The original back under its own name: nothing of this save
+            // is there, whatever second name still holds it too.
+            (None, _) if home => Err(Refused::Changed { kept: None }),
+            // The new file no longer under the name (taken away, or
+            // another program's put over it): no save, the original
+            // where it is said.
+            (None, Some(name)) if !self.holds_draft(&self.name, &draft) => Err(Refused::Changed { kept: Some(name) }),
+            (None, Some(name)) => match synced {
+                Ok(()) if name == second => Ok(Saved::Kept(name)),
+                Ok(()) => Ok(Saved::KeptElsewhere(name)),
+                Err(Refused::Failed { error, put, .. }) => Err(Refused::Failed { error, kept: Some(name), put }),
+                Err(other) => Err(other),
+            },
+            // (Never: away from its own name, the original keeps a name.)
+            (None, None) => Err(Refused::Changed { kept: None }),
+            (Some(Refused::Changed { .. }), kept) => Err(Refused::Changed { kept }),
+            (Some(Refused::Unfinished { displaced, back, .. }), kept) => Err(Refused::Unfinished { displaced, back, kept }),
+            (Some(Refused::Failed { error, .. }), kept) => Err(Refused::Failed { error, kept, put: None }),
+            (Some(other), _) => Err(other),
+        }
+    }
+
+    /// Whether this folder can make hard links and exchange two names:
+    /// tried with hidden files of StyledEdit's own, removed after.
+    fn keeps_beside(&self, calls: &dyn Calls) -> io::Result<bool> {
+        let (a, b, c) = (hidden("probe")?, hidden("probe")?, hidden("probe")?);
+        let made = |name: &OsStr| -> io::Result<()> {
+            let n = c_name(name)?;
+            // SAFETY: an open folder and a C string, alive for the call.
+            let fd = unsafe { libc::openat(self.dir.as_raw_fd(), n.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC, 0o600) };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: a descriptor just opened.
+            unsafe { libc::close(fd) };
+            Ok(())
+        };
+        made(&a)?;
+        let result = (|| {
+            made(&b)?;
+            match calls.rename(self.fd(), &a, &b, How::Exchange) {
+                Ok(()) => {}
+                Err(e) if unsupported(&e) => return Ok(false),
+                Err(e) => return Err(e),
+            }
+            match calls.link(self.fd(), &a, &c) {
+                Ok(()) => Ok(true),
+                Err(e) if no_links(&e) => Ok(false),
+                Err(e) => Err(e),
+            }
+        })();
+        for name in [&a, &b, &c] {
+            let _ = calls.unlink(self.fd(), name);
+        }
+        result
+    }
+
+    /// The draft under the document's own name with no check of what is
+    /// there, as a Markdown, plain text or code file is saved in place.
+    pub fn put_in_place(&self, mut draft: Draft<'_>, calls: &dyn Calls) -> Result<Saved, Refused> {
+        calls.before(Step::Put);
+        self.unchanged(&mut draft)?;
+        calls.rename(self.fd(), &draft.name, &self.name, How::Replace)?;
+        draft.settled = true;
+        self.synced(&draft, calls)?;
+        Ok(Saved::Done)
+    }
+
+    /// The first of `names` that holds nothing now. None when a name
+    /// can't be looked at (too long, the folder gone): those after it
+    /// couldn't be either.
+    pub fn first_free(&self, names: impl IntoIterator<Item = OsString>) -> Option<OsString> {
+        for name in names.into_iter().take(NAMES_TRIED) {
+            match self.look_at(&name) {
+                Ok(Held::Nothing) => return Some(name),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+}
+
+/// The original of road c, pinned by a hidden spare name from step 4.
+struct Pin<'e> {
+    entry: &'e Entry,
+    spare: OsString,
+    read: Identity,
+    second: OsString,
+}
+
+impl Pin<'_> {
+    /// Step 7: the spare name is removed only once the original is found
+    /// under a name a person can see: its own name, the second name, or
+    /// a fresh second name (the first of `next` free), linked from the
+    /// spare by a link that never replaces. Whether the original is under
+    /// its own name then, and the second name that holds it (the second
+    /// name it has, or, away from its own name, a fresh one, or the spare
+    /// name when no other could be made).
+    fn let_go(self, next: &mut dyn Iterator<Item = OsString>, calls: &dyn Calls) -> (bool, Option<OsString>) {
+        let (e, fd) = (self.entry, self.entry.fd());
+        let home = e.holds(&e.name, &self.read);
+        let second = e.holds(&self.second, &self.read).then(|| self.second.clone());
+        if home || second.is_some() {
+            let _ = calls.unlink(fd, &self.spare);
+            return (home, second);
+        }
+        for name in next.take(NAMES_TRIED) {
+            match calls.link(fd, &self.spare, &name) {
+                Ok(()) => {
+                    let _ = calls.unlink(fd, &self.spare);
+                    return (false, Some(name));
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(_) => break,
+            }
+        }
+        (false, Some(self.spare))
+    }
+}
+
+/// A document being written beside its name, under a hidden name.
+pub struct Draft<'e> {
+    entry: &'e Entry,
+    name: OsString,
+    file: File,
+    /// Its own device and inode: what tells it from any other file.
+    own: (u64, u64),
+    /// Which file it is once sealed: written whole and synced.
+    sealed: Option<Identity>,
+    /// Its name is no longer the draft's to remove: put under the name,
+    /// or holding another program's file.
+    settled: bool,
+}
+
+impl Draft<'_> {
+    pub fn file(&self) -> &File {
+        &self.file
+    }
+
+    /// Whether `id` is this draft: as it was sealed (nothing written
+    /// into it since), or its own file before then.
+    fn is(&self, id: &Identity) -> bool {
+        self.sealed.map_or((id.dev, id.ino) == self.own, |sealed| *id == sealed)
+    }
+
+    /// Its hidden name removed, when one look finds it holding this
+    /// draft (`is`): whether it was. The name is the draft's no longer
+    /// either way.
+    fn remove_own(&mut self) -> bool {
+        self.settled = true;
+        matches!(self.entry.look_at(&self.name), Ok(Held::File(id)) if self.is(&id)) && System.unlink(self.entry.fd(), &self.name).is_ok()
+    }
+
+    /// Its hidden name removed, once the file is under another name too:
+    /// only a name of that file goes, whatever was written into it since.
+    fn remove_extra_name(&mut self) {
+        self.settled = true;
+        if matches!(self.entry.look_at(&self.name), Ok(Held::File(id)) if (id.dev, id.ino) == self.own) {
+            let _ = System.unlink(self.entry.fd(), &self.name);
+        }
+    }
+
+    /// `bytes` written.
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write as _;
+        self.file.write_all(bytes)
+    }
+
+    /// Done: given `mode` (a replaced file's), once its attributes are
+    /// set, and synced. Which file it is now.
+    pub fn seal(&mut self, mode: Option<u32>) -> io::Result<Identity> {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Some(mode) = mode
+            && let Err(error) = self.file.set_permissions(std::fs::Permissions::from_mode(mode))
+        {
+            tracing::warn!(%error, "StyledEdit could not copy the original file's permissions");
+        }
+        self.file.sync_all()?;
+        let identity = Identity::of(&self.file.metadata()?);
+        self.sealed = Some(identity);
+        Ok(identity)
+    }
+}
+
+impl Drop for Draft<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            let _ = self.remove_own();
+        }
+    }
+}
+
+/// How many names are tried for a free one, at most.
+pub const NAMES_TRIED: usize = 10_000;
+
+/// The second names to try after `second`, the one the card showed:
+/// those that follow it, or all of them from the first when it isn't one
+/// of them (the card was shown in another language). At most
+/// `NAMES_TRIED`.
+pub fn second_names_after(name: &OsStr, second: &OsStr) -> impl Iterator<Item = OsString> + use<> {
+    let at = second_names(name).take(NAMES_TRIED).position(|n| n == second);
+    second_names(name).take(NAMES_TRIED).skip(at.map_or(0, |i| i + 1))
+}
+
+/// The names to try for a document's second name, in the person's
+/// language: “STEM (original).EXT”, then “STEM (original 2).EXT” and on.
+/// A name with no extension gets the words at its end.
+pub fn second_names(name: &OsStr) -> impl Iterator<Item = OsString> + use<> {
+    let path = Path::new(name);
+    let (stem, ext) = match (path.file_stem(), path.extension()) {
+        (Some(stem), Some(ext)) if !stem.is_empty() => (stem.to_os_string(), Some(ext.to_os_string())),
+        _ => (name.to_os_string(), None),
+    };
+    (1..).map(move |n: u32| {
+        let lossy = stem.to_string_lossy();
+        let words = if n == 1 { olo_kit::tr!("{} (original)", lossy) } else { olo_kit::tr!("{} (original {})", lossy, n) };
+        // (The stem's own bytes kept, whatever they are: only the words
+        // are new.)
+        let mut out = original_bytes(&lossy, &words, &stem);
+        if let Some(ext) = &ext {
+            out.push(".");
+            out.push(ext);
+        }
+        out
+    })
+}
+
+/// `words` with the stem as the person's name has it, byte for byte:
+/// a stem that isn't UTF-8 was put in the words lossily.
+fn original_bytes(lossy: &str, words: &str, stem: &OsStr) -> OsString {
+    match words.find(lossy) {
+        Some(at) if stem.to_str().is_none() => {
+            let mut out = words.as_bytes()[..at].to_vec();
+            out.extend_from_slice(stem.as_bytes());
+            out.extend_from_slice(&words.as_bytes()[at + lossy.len()..]);
+            OsString::from_vec(out)
+        }
+        _ => OsString::from(words),
+    }
+}
+
+/// The names to try after a refused save for another name: “STEM 2.EXT”,
+/// “STEM 3.EXT” and on.
+pub fn next_names(name: &OsStr) -> impl Iterator<Item = OsString> + use<> {
+    let path = Path::new(name);
+    let (stem, ext) = match (path.file_stem(), path.extension()) {
+        (Some(stem), Some(ext)) if !stem.is_empty() => (stem.to_os_string(), Some(ext.to_os_string())),
+        _ => (name.to_os_string(), None),
+    };
+    (2..).map(move |n: u32| {
+        let mut out = stem.clone();
+        out.push(format!(" {n}"));
+        if let Some(ext) = &ext {
+            out.push(".");
+            out.push(ext);
+        }
+        out
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::*;
+
+    /// The system's calls, but for those a test refuses as a file system
+    /// without them would, and with another program's act before a step.
+    #[derive(Default)]
+    struct Test {
+        /// Moves of these kinds fail as unsupported.
+        no: Vec<How>,
+        /// Hard links fail as unsupported.
+        no_links: bool,
+        /// Exchanges that work before the rest fail (an undo that can't be made).
+        exchanges: Option<Cell<usize>>,
+        /// Another program's acts, each before its step.
+        act: RefCell<Vec<Act>>,
+        /// Another program's acts, each right after the next exchange of
+        /// the draft's name or move of it that refuses a taken name, made
+        /// or failed.
+        after_move: RefCell<Vec<Box<dyn FnOnce()>>>,
+        /// What the folder's syncs answer, in turn (errno), before they
+        /// work.
+        syncs: RefCell<Vec<i32>>,
+    }
+
+    type Act = (Step, Box<dyn FnOnce()>);
+
+    impl Calls for Test {
+        fn rename(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr, how: How) -> io::Result<()> {
+            let renamed = self.renamed(dir, from, to, how);
+            if matches!(how, How::Exchange | How::NoReplace) && from.as_bytes().ends_with(b".saving") {
+                let act = {
+                    let mut acts = self.after_move.borrow_mut();
+                    (!acts.is_empty()).then(|| acts.remove(0))
+                };
+                if let Some(act) = act {
+                    act();
+                }
+            }
+            renamed
+        }
+
+        fn link(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr) -> io::Result<()> {
+            if self.no_links {
+                return Err(io::Error::from_raw_os_error(libc::EPERM));
+            }
+            System.link(dir, from, to)
+        }
+
+        fn unlink(&self, dir: BorrowedFd, name: &OsStr) -> io::Result<()> {
+            System.unlink(dir, name)
+        }
+
+        fn fsync(&self, dir: BorrowedFd) -> io::Result<()> {
+            let mut syncs = self.syncs.borrow_mut();
+            match syncs.is_empty() {
+                true => System.fsync(dir),
+                false => Err(io::Error::from_raw_os_error(syncs.remove(0))),
+            }
+        }
+
+        fn before(&self, step: Step) {
+            let mut act = self.act.borrow_mut();
+            if let Some(at) = act.iter().position(|(s, _)| *s == step) {
+                let (_, f) = act.remove(at);
+                drop(act);
+                f();
+            }
+        }
+    }
+
+    impl Test {
+        fn renamed(&self, dir: BorrowedFd, from: &OsStr, to: &OsStr, how: How) -> io::Result<()> {
+            if self.no.contains(&how) {
+                return Err(io::Error::from_raw_os_error(libc::EINVAL));
+            }
+            if how == How::Exchange
+                && let Some(left) = &self.exchanges
+            {
+                if left.get() == 0 {
+                    return Err(io::Error::from_raw_os_error(libc::EIO));
+                }
+                left.set(left.get() - 1);
+            }
+            System.rename(dir, from, to, how)
+        }
+
+        fn before(mut self, step: Step, f: impl FnOnce() + 'static) -> Test {
+            self.act.get_mut().push((step, Box::new(f)));
+            self
+        }
+
+        /// And another program's `f` right after the next exchange of the
+        /// draft's name or move of it that refuses a taken name, made or
+        /// failed.
+        fn after_move(mut self, f: impl FnOnce() + 'static) -> Test {
+            self.after_move.get_mut().push(Box::new(f));
+            self
+        }
+
+        fn syncs(self, errors: &[i32]) -> Test {
+            Test { syncs: RefCell::new(errors.to_vec()), ..self }
+        }
+    }
+
+    /// What the folder holds, by name, the save's hidden names among them.
+    fn listed(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    fn read(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    /// `text` saved at `path` by `road`, its draft written as a save's.
+    fn save(path: &Path, text: &str, road: impl FnOnce(&Entry, Draft<'_>) -> Result<Saved, Refused>) -> Result<Saved, Refused> {
+        let entry = Entry::open(path).unwrap().expect("a name, not a link to nothing");
+        let mut draft = entry.draft(0o644).unwrap();
+        draft.write(text.as_bytes()).unwrap();
+        draft.seal(None).unwrap();
+        road(&entry, draft)
+    }
+
+    /// Another program's write at `path`: a new file moved over it, as
+    /// editors save.
+    fn theirs(path: &Path, text: &str) {
+        let new = path.with_extension("theirs");
+        std::fs::write(&new, text).unwrap();
+        std::fs::rename(&new, path).unwrap();
+    }
+
+    fn identity(path: &Path) -> Identity {
+        Identity::at(path).unwrap().expect("a plain file")
+    }
+
+    /// The save's draft in `folder`, under its hidden name.
+    fn draft_in(folder: &Path) -> Option<PathBuf> {
+        listed(folder).into_iter().find(|n| n.ends_with(".saving")).map(|n| folder.join(n))
+    }
+
+    /// Another program's bytes added to the file at `at`, in place.
+    fn append(at: &Path) {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new().append(true).open(at).unwrap().write_all(b" and theirs").unwrap();
+    }
+
+    /// Road a never writes over a file: one made at the name meanwhile
+    /// is left as it is and the save refused (the panel then asks whether
+    /// to replace it). Where the move that refuses a taken name is missing
+    /// a hard link stands in; where both are, nothing is made. A save
+    /// leaves no name of its own behind.
+    #[test]
+    fn a_new_name_is_never_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Notes.txt");
+        let at = path.clone();
+        let taken = Test::default().before(Step::Put, move || std::fs::write(&at, "theirs").unwrap());
+        assert!(matches!(save(&path, "mine", |e, d| e.put_new(d, &taken)), Err(Refused::Taken)));
+        assert_eq!(read(&path), "theirs");
+        assert_eq!(listed(dir.path()), ["Notes.txt"]);
+        std::fs::remove_file(&path).unwrap();
+        let linked = Test { no: vec![How::NoReplace], ..Test::default() };
+        assert!(matches!(save(&path, "mine", |e, d| e.put_new(d, &linked)), Ok(Saved::Done)));
+        assert_eq!(read(&path), "mine");
+        assert_eq!(listed(dir.path()), ["Notes.txt"]);
+        let other = dir.path().join("Other.txt");
+        let neither = Test { no: vec![How::NoReplace], no_links: true, ..Test::default() };
+        assert!(matches!(save(&other, "mine", |e, d| e.put_new(d, &neither)), Err(Refused::NoSafeNew)));
+        assert_eq!(listed(dir.path()), ["Notes.txt"]);
+    }
+
+    /// A file put under its name is saved only once its folder is synced:
+    /// a sync broken in on by a signal is made again, a sync that fails
+    /// fails the save (the file is there, but not for sure), and where the
+    /// file system can't sync a folder at all the save is done. Before,
+    /// the sync's answer was never read, and a failed one was a save.
+    #[test]
+    fn a_save_is_done_only_once_its_folder_is_synced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Notes.txt");
+        let failed = Test::default().syncs(&[libc::EINTR, libc::EIO]);
+        let Err(Refused::Failed { error, kept: None, .. }) = save(&path, "mine", |e, d| e.put_new(d, &failed)) else { panic!("a failed sync was a save") };
+        assert_eq!(error.raw_os_error(), Some(libc::EIO));
+        assert!(failed.syncs.borrow().is_empty(), "the sync a signal broke in on wasn't made again");
+        assert_eq!(read(&path), "mine");
+        let none = Test::default().syncs(&[libc::EINVAL]);
+        assert!(matches!(save(&path, "again", |e, d| e.put_in_place(d, &none)), Ok(Saved::Done)));
+        // Road c: the original is said where it is.
+        let second = second_names(OsStr::new("Notes.txt")).next().unwrap();
+        let read_as = identity(&path);
+        let failed = Test::default().syncs(&[libc::EIO]);
+        let Err(Refused::Failed { kept: Some(kept), .. }) = save(&path, "new", |e, d| e.replace_keeping(d, &read_as, &second, &mut std::iter::empty(), &failed)) else {
+            panic!("a failed sync was a save, or didn't say where the original is")
+        };
+        assert_eq!((kept.as_os_str(), read(&dir.path().join(&second)).as_str()), (second.as_os_str(), "again"));
+    }
+
+    /// Road b replaces only the file the person was asked about. Another
+    /// file put at the name after the question comes back to it and the
+    /// save is refused; when that can't be undone, the other file stays,
+    /// under the name the save says, and so does whatever the undo left
+    /// under that name, said as an undo that was made. A new file another
+    /// program wrote into as it went in comes out again, and is kept and
+    /// said; a draft another program wrote into is never removed. Through
+    /// a link, the file it leads to is replaced and the link stays.
+    #[test]
+    fn a_replace_puts_back_a_file_that_changed_after_the_question() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Plan.txt");
+        std::fs::write(&path, "asked about").unwrap();
+        let asked = identity(&path);
+        let at = path.clone();
+        let changed = Test::default().before(Step::Put, move || theirs(&at, "theirs"));
+        assert!(matches!(save(&path, "mine", |e, d| e.replace(d, &asked, &changed)), Err(Refused::Changed { kept: None })));
+        assert_eq!(read(&path), "theirs");
+        assert_eq!(listed(dir.path()), ["Plan.txt"]);
+        // The undo refused: the other program's file is kept, and named.
+        let asked = identity(&path);
+        let at = path.clone();
+        let stuck = Test { exchanges: Some(Cell::new(1)), ..Test::default() }.before(Step::Put, move || theirs(&at, "theirs again"));
+        let Err(Refused::Unfinished { displaced, back: false, .. }) = save(&path, "mine", |e, d| e.replace(d, &asked, &stuck)) else { panic!("an exchange that couldn't be undone wasn't said") };
+        assert_eq!(read(&dir.path().join(&displaced)), "theirs again");
+        assert_eq!(read(&path), "mine");
+        std::fs::remove_file(dir.path().join(&displaced)).unwrap();
+        // A third program's file put at the name before the undo: the
+        // second program's file comes back to the name, and the third's
+        // is kept, under the name the save says.
+        std::fs::write(&path, "asked about").unwrap();
+        let asked = identity(&path);
+        let (at, at_too) = (path.clone(), path.clone());
+        let third = Test::default().before(Step::Put, move || theirs(&at, "second")).before(Step::Undo, move || theirs(&at_too, "third"));
+        let Err(Refused::Unfinished { displaced, back: true, .. }) = save(&path, "mine", |e, d| e.replace(d, &asked, &third)) else { panic!("a third file at the undo wasn't said") };
+        assert_eq!((read(&path), read(&dir.path().join(&displaced))), ("second".into(), "third".into()));
+        std::fs::remove_file(dir.path().join(&displaced)).unwrap();
+        // A third program's bytes written into the new file, under the
+        // name, before the undo: kept too, not removed as the save's.
+        std::fs::write(&path, "asked about").unwrap();
+        let asked = identity(&path);
+        let (at, at_too) = (path.clone(), path.clone());
+        let written = Test::default().before(Step::Put, move || theirs(&at, "second")).before(Step::Undo, move || std::fs::write(&at_too, "third writer").unwrap());
+        let Err(Refused::Unfinished { displaced, back: true, .. }) = save(&path, "mine", |e, d| e.replace(d, &asked, &written)) else { panic!("a draft written into before the undo wasn't said") };
+        assert_eq!((read(&path), read(&dir.path().join(&displaced))), ("second".into(), "third writer".into()));
+        std::fs::remove_file(dir.path().join(&displaced)).unwrap();
+        // The exchange failing, and another program writing into the
+        // draft after the save looked at it: the draft isn't removed with
+        // their bytes in it.
+        let asked = identity(&path);
+        let folder = dir.path().to_owned();
+        let failing = Test { exchanges: Some(Cell::new(0)), ..Test::default() }.after_move(move || append(&draft_in(&folder).unwrap()));
+        assert!(matches!(save(&path, "mine", |e, d| e.replace(d, &asked, &failing)), Err(Refused::Failed { .. })));
+        let left = draft_in(dir.path()).expect("a draft written into was removed");
+        assert_eq!((read(&path), read(&left)), ("second".into(), "mine and theirs".into()));
+        std::fs::remove_file(&left).unwrap();
+        // Another program's bytes written into the new file as it went in:
+        // the exchange undone, the file asked about back under the name,
+        // and the new file with their bytes kept and said.
+        let asked = identity(&path);
+        let at = path.clone();
+        let written = Test::default().after_move(move || append(&at));
+        let Err(Refused::Unfinished { displaced, back: true, .. }) = save(&path, "mine", |e, d| e.replace(d, &asked, &written)) else { panic!("a new file written into as it went in was the save") };
+        assert_eq!((read(&path), read(&dir.path().join(&displaced))), ("second".into(), "mine and theirs".into()));
+        std::fs::remove_file(dir.path().join(&displaced)).unwrap();
+        // Changed after the question where there is no exchange: refused,
+        // theirs as it is.
+        let asked = identity(&path);
+        let at = path.clone();
+        let plain = Test { no: vec![How::Exchange], ..Test::default() }.before(Step::Put, move || theirs(&at, "theirs plainly"));
+        assert!(matches!(save(&path, "mine", |e, d| e.replace(d, &asked, &plain)), Err(Refused::Changed { kept: None })));
+        assert_eq!(read(&path), "theirs plainly");
+        assert_eq!(listed(dir.path()), ["Plan.txt"]);
+        // Asked about and still there: replaced, also with no exchange.
+        let link = dir.path().join("Link.txt");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        for calls in [Test::default(), Test { no: vec![How::Exchange], ..Test::default() }] {
+            let asked = identity(&path);
+            assert!(matches!(save(&link, "replaced", |e, d| e.replace(d, &asked, &calls)), Ok(Saved::Done)));
+            assert_eq!(read(&path), "replaced");
+            assert!(link.is_symlink());
+            assert_eq!(listed(dir.path()), ["Link.txt", "Plan.txt"]);
+            std::fs::write(&path, "again").unwrap();
+        }
+    }
+
+    /// Road c is no save when the original is back under its own name by
+    /// the time it lets go of it: another program moved the second name
+    /// over the new file, or linked the original there again with the
+    /// second name still holding it. Nor when the new file is no longer
+    /// under the name then as it was written (removed, another file moved
+    /// over it, or other bytes written into it, then or as it went in):
+    /// where the original is kept is said, and the new file written into
+    /// as it went in comes out again and is kept and said too. Before, the
+    /// first was said as kept under the second name, the second as saved,
+    /// and the last four as saved with the original kept.
+    #[test]
+    fn the_original_back_under_its_own_name_is_no_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Trip plan.txt");
+        // (Made once: the run's language is set by the first window test,
+        // which can run beside this one.)
+        let names: Vec<OsString> = second_names(OsStr::new("Trip plan.txt")).take(8).collect();
+        let second = names[0].clone();
+        let keeping = |calls: &Test| {
+            let read = identity(&path);
+            save(&path, "new", |e, d| e.replace_keeping(d, &read, &second, &mut names[1..].iter().cloned(), calls))
+        };
+        // The second name moved over the new file.
+        std::fs::write(&path, "original").unwrap();
+        let (from, to) = (dir.path().join(&second), path.clone());
+        let moved = Test::default().before(Step::LetGo, move || std::fs::rename(&from, &to).unwrap());
+        assert!(matches!(keeping(&moved), Err(Refused::Changed { kept: None })));
+        assert_eq!(read(&path), "original");
+        assert_eq!(listed(dir.path()), ["Trip plan.txt"]);
+        // The original linked under its own name again, the second name
+        // still holding it.
+        let (from, to, spare) = (dir.path().join(&second), path.clone(), dir.path().join("spare"));
+        let linked = Test::default().before(Step::LetGo, move || {
+            std::fs::hard_link(&from, &spare).unwrap();
+            std::fs::rename(&spare, &to).unwrap();
+        });
+        assert!(matches!(keeping(&linked), Err(Refused::Changed { kept: None })));
+        assert_eq!((read(&path), read(&dir.path().join(&second))), ("original".into(), "original".into()));
+        // The new file taken from the name, another program's moved over
+        // it, or other bytes written into it, before the save let go of
+        // the original.
+        for how in ["removed", "moved over", "written in place"] {
+            std::fs::remove_file(dir.path().join(&second)).unwrap();
+            std::fs::write(&path, "original").unwrap();
+            let at = path.clone();
+            let gone = Test::default().before(Step::LetGo, move || match how {
+                "removed" => std::fs::remove_file(&at).unwrap(),
+                "moved over" => theirs(&at, "theirs"),
+                _ => std::fs::write(&at, "theirs, in place").unwrap(),
+            });
+            assert!(matches!(keeping(&gone), Err(Refused::Changed { kept: Some(n) }) if n == second), "{how}");
+            assert_eq!(read(&dir.path().join(&second)), "original", "{how}");
+        }
+        // Other bytes written into the new file as it went in.
+        std::fs::remove_file(dir.path().join(&second)).unwrap();
+        std::fs::write(&path, "original").unwrap();
+        let at = path.clone();
+        let written = Test::default().after_move(move || append(&at));
+        let Err(Refused::Unfinished { displaced, back: true, kept: Some(kept) }) = keeping(&written) else { panic!("a new file written into as it went in was the save") };
+        assert_eq!(kept, second);
+        assert_eq!((read(&path), read(&dir.path().join(&second)), read(&dir.path().join(&displaced))), ("original".into(), "original".into(), "new and theirs".into()));
+        let mut left: Vec<String> = [displaced, second.clone(), "Trip plan.txt".into()].into_iter().map(|n| n.into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(listed(dir.path()), left);
+    }
+
+    /// Road c puts the new file under the document's own name only with
+    /// the original kept beside it under a second name: the one the
+    /// question named, or, when another save took that while this one
+    /// ran, the next, which is said. A second name taken before, a file
+    /// that changed, or a folder that can't keep both, refuse the save with
+    /// the original where it was. No name of its own is left behind.
+    #[test]
+    fn the_original_is_kept_beside_its_own_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Trip plan.txt");
+        // (The person's language's: German's in a German desktop. Made
+        // once: the run's language is set by the first window test, which
+        // can run beside this one.)
+        let names: Vec<String> = second_names(OsStr::new("Trip plan.txt")).take(8).map(|n| n.into_string().unwrap()).collect();
+        let second = OsString::from(&names[0]);
+        let next = || names[1..].iter().map(OsString::from);
+        let keeping = |calls: &Test| {
+            let read = identity(&path);
+            save(&path, "new", |e, d| e.replace_keeping(d, &read, &second, &mut next(), calls))
+        };
+        std::fs::write(&path, "original").unwrap();
+        assert!(matches!(keeping(&Test::default()), Ok(Saved::Kept(n)) if n == second));
+        assert_eq!((read(&path), read(&dir.path().join(&second))), ("new".into(), "original".into()));
+        assert_eq!(listed(dir.path()), [names[0].as_str(), "Trip plan.txt"]);
+        // The second name taken before the original got it.
+        std::fs::remove_file(dir.path().join(&second)).unwrap();
+        std::fs::write(&path, "original").unwrap();
+        let at = dir.path().join(&second);
+        let taken = Test::default().before(Step::SecondName, move || std::fs::write(&at, "theirs").unwrap());
+        assert!(matches!(keeping(&taken), Err(Refused::SecondTaken)));
+        assert_eq!((read(&path), read(&dir.path().join(&second))), ("original".into(), "theirs".into()));
+        // Taken from it before the save let go of the original: the next.
+        let at = dir.path().join(&second);
+        let moved = Test::default().before(Step::LetGo, move || theirs(&at, "theirs too"));
+        std::fs::remove_file(dir.path().join(&second)).unwrap();
+        let Ok(Saved::KeptElsewhere(elsewhere)) = keeping(&moved) else { panic!("the original's other name wasn't said") };
+        assert_eq!(elsewhere, names[1].as_str());
+        assert_eq!(read(&dir.path().join(&elsewhere)), "original");
+        assert_eq!(listed(dir.path()), [names[1].as_str(), names[0].as_str(), "Trip plan.txt"]);
+        // Changed by another program once the original had its second name.
+        for name in &names[..2] {
+            std::fs::remove_file(dir.path().join(name)).unwrap();
+        }
+        std::fs::write(&path, "original").unwrap();
+        let at = path.clone();
+        let changed = Test::default().before(Step::Put, move || theirs(&at, "theirs"));
+        assert!(matches!(keeping(&changed), Err(Refused::Changed { kept: Some(n) }) if n == second));
+        assert_eq!((read(&path), read(&dir.path().join(&second))), ("theirs".into(), "original".into()));
+        // No hard links here: nothing is made.
+        std::fs::remove_file(dir.path().join(&second)).unwrap();
+        assert!(matches!(keeping(&Test { no_links: true, ..Test::default() }), Err(Refused::CantKeep)));
+        assert_eq!(listed(dir.path()), ["Trip plan.txt"]);
+        // The second name taken and the file replaced, both before the
+        // original got its second name: the original goes under the next,
+        // which is said, and nothing hidden is left. Before, it was left
+        // under a hidden name nobody was told of.
+        std::fs::write(&path, "original").unwrap();
+        let (at, primary) = (dir.path().join(&second), path.clone());
+        let both = Test::default().before(Step::SecondName, move || {
+            std::fs::write(&at, "theirs").unwrap();
+            theirs(&primary, "theirs too");
+        });
+        let Err(Refused::Changed { kept: Some(kept) }) = keeping(&both) else { panic!("where the original went wasn't said") };
+        assert_eq!(kept, names[1].as_str());
+        assert_eq!((read(&path), read(&dir.path().join(&kept))), ("theirs too".into(), "original".into()));
+        assert_eq!(listed(dir.path()), [names[1].as_str(), names[0].as_str(), "Trip plan.txt"]);
+        for name in &names[..2] {
+            std::fs::remove_file(dir.path().join(name)).unwrap();
+        }
+        // Replaced as the draft went in, the undo refused, and the
+        // original's second name taken over before the pin was let go:
+        // both are said, the other program's file and the original, under
+        // the next second name.
+        std::fs::write(&path, "original").unwrap();
+        let (at, at_second) = (path.clone(), dir.path().join(&second));
+        let stuck = Test { exchanges: Some(Cell::new(2)), ..Test::default() }.before(Step::Put, move || theirs(&at, "theirs")).before(Step::LetGo, move || theirs(&at_second, "theirs too"));
+        let Err(Refused::Unfinished { displaced, back: false, kept: Some(kept) }) = keeping(&stuck) else { panic!("an undo refused in road c didn't say both names") };
+        assert_eq!(kept, names[1].as_str());
+        assert_eq!((read(&dir.path().join(&displaced)), read(&dir.path().join(&kept))), ("theirs".into(), "original".into()));
+        assert_eq!((read(&path), read(&dir.path().join(&second))), ("new".into(), "theirs too".into()));
+    }
+
+    /// No road puts a draft under a name once another program has written
+    /// into it, or put another file at its hidden name, after the save
+    /// sealed it, before the road's move or, where the file system
+    /// refused that, before its fallback: the save fails, the name holds
+    /// what it held, and their bytes stay under the hidden name. Before,
+    /// the draft went under the name with their bytes in it, as the save.
+    #[test]
+    fn a_draft_changed_before_it_goes_in_is_no_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Plan.txt");
+        // (Made once: the run's language is set by the first window test,
+        // which can run beside this one.)
+        let names: Vec<OsString> = second_names(OsStr::new("Plan.txt")).take(2).collect();
+        for road in ["a", "a, linked", "b", "b, no exchange", "c", "d", "d, moved over"] {
+            if !road.starts_with('a') {
+                std::fs::write(&path, "theirs before").unwrap();
+            }
+            let folder = dir.path().to_owned();
+            let no = match road {
+                "a, linked" => vec![How::NoReplace],
+                "b, no exchange" => vec![How::Exchange],
+                _ => vec![],
+            };
+            let changed = move || match road {
+                "d, moved over" => theirs(&draft_in(&folder).unwrap(), "theirs at the draft"),
+                _ => append(&draft_in(&folder).unwrap()),
+            };
+            // (A fallback's draft changed once the first move is refused.)
+            let calls = match road {
+                "a, linked" | "b, no exchange" => Test { no, ..Test::default() }.after_move(changed),
+                _ => Test { no, ..Test::default() }.before(Step::Put, changed),
+            };
+            let there = Identity::at(&path).unwrap();
+            let done = save(&path, "mine", |e, d| match road {
+                "a" | "a, linked" => e.put_new(d, &calls),
+                "b" | "b, no exchange" => e.replace(d, &there.unwrap(), &calls),
+                "c" => e.replace_keeping(d, &there.unwrap(), &names[0], &mut names[1..].iter().cloned(), &calls),
+                _ => e.put_in_place(d, &calls),
+            });
+            let kept = (road == "c").then(|| names[0].clone());
+            assert!(matches!(&done, Err(Refused::Failed { put: None, kept: k, .. }) if *k == kept), "{road}: {done:?}");
+            let draft = draft_in(dir.path()).unwrap_or_else(|| panic!("{road}: their bytes were removed"));
+            let theirs = if road == "d, moved over" { "theirs at the draft" } else { "mine and theirs" };
+            assert_eq!(read(&draft), theirs, "{road}");
+            std::fs::remove_file(&draft).unwrap();
+            if let Some(kept) = kept {
+                std::fs::remove_file(dir.path().join(kept)).unwrap();
+            }
+            match road.starts_with('a') {
+                true => assert_eq!(listed(dir.path()), Vec::<String>::new(), "{road}"),
+                false => {
+                    assert_eq!((listed(dir.path()), read(&path)), (vec!["Plan.txt".to_owned()], "theirs before".to_owned()), "{road}");
+                    std::fs::remove_file(&path).unwrap();
+                }
+            }
+        }
+    }
+
+    /// The second names are in the person's language, and a question
+    /// shown in another (English, before the desktop's language changed)
+    /// leads to the first of them: the names after it are found. Before,
+    /// the search for the English name among German ones never ended.
+    #[test]
+    fn the_names_after_a_question_in_another_language_are_found() {
+        crate::test_language::in_language("de", || {
+            let name = OsStr::new("Trip plan.txt");
+            let german = ["Trip plan (Original).txt", "Trip plan (Original 2).txt"];
+            assert_eq!(second_names(name).take(2).collect::<Vec<_>>(), german);
+            assert_eq!(second_names_after(name, OsStr::new("Trip plan (original).txt")).take(2).collect::<Vec<_>>(), german);
+            assert_eq!(second_names_after(name, OsStr::new(german[0])).next().unwrap(), german[1]);
+        });
+    }
+
+    /// A link to a file that isn't there is no name to save at: a save
+    /// through it would make a file where the person didn't look.
+    #[test]
+    fn a_link_to_nothing_is_no_place_to_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("Notes.txt");
+        std::os::unix::fs::symlink(dir.path().join("gone.txt"), &link).unwrap();
+        assert!(Entry::open(&link).unwrap().is_none());
+    }
+}

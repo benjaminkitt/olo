@@ -65,6 +65,11 @@ impl Pushed {
         }
     }
 
+    /// Whether the host's projects were pushed since a request asked at `asked`.
+    pub(crate) fn trees_since(&self, asked: u64) -> bool {
+        self.trees > asked
+    }
+
     /// The project's jobs, slots and locks asked for again, for the push just applied (a job or a
     /// place changed, which is told, not pushed): the answer is newer than a listing's.
     pub(crate) fn jobs_asked(&mut self) {

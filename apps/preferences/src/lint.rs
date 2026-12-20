@@ -595,6 +595,52 @@ fn ui_lint_terminal_appearance() {
     }
 }
 
+/// StyledEdit's Saving section with its chosen folder gone: the problem
+/// note under the menu, which the panel lint, at the defaults, never
+/// draws. The folder is looked at as the page draws, on a worker; here it
+/// is looked at first, so the page is drawn with the answer.
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_styled_edit_saving_with_its_folder_missing() {
+    let mut lint = Lint::new();
+    fresh();
+    let (w, h) = Panel::StyledEdit.design();
+    let options = WindowOptions::new(Panel::StyledEdit.window_title(), w, h).fits_content();
+    let at = Panel::StyledEdit.sections().iter().position(|section| section.name == "Saving").unwrap();
+    let gone = std::path::Path::new("/run/media/ada/Scratch Disk for the Residents’ Association");
+    crate::styled_edit::look_now(gone);
+    let mut settings = Settings::default();
+    olo_kit::save_folder::choose(&mut settings, "olo-styled-edit", Some(gone));
+    lint.keeps_room((h - Page::StyledEdit.size().1 as f32).max(0.0), "a pane's shorter sections");
+    lint.keeps_size("a pane is one size, whichever of its sections shows");
+    let found = lint.window(&options, move |cx| PanelView::at(Panel::StyledEdit, at, settings.clone(), cx));
+    assert_clean("StyledEdit's Saving with its folder missing", &found);
+}
+
+/// StyledEdit's Saving section while the usual folders are read on a
+/// worker: the menu turned off with the folder in use in it, as wide as
+/// it will be. (Read at once on most computers, so the panel lint never
+/// draws it.) Its chosen folder is gone too, so the problem note is
+/// under it.
+#[ignore = "live: rendering, headless windows"]
+#[test]
+fn ui_lint_styled_edit_saving_while_its_folders_are_read() {
+    let mut lint = Lint::new();
+    fresh();
+    let (w, h) = Panel::StyledEdit.design();
+    let options = WindowOptions::new(Panel::StyledEdit.window_title(), w, h).fits_content();
+    let at = Panel::StyledEdit.sections().iter().position(|section| section.name == "Saving").unwrap();
+    let gone = std::path::Path::new("/run/media/ada/Minutes of the residents’ association, November 2026");
+    crate::styled_edit::look_now(gone);
+    let _held = crate::styled_edit::hold_folders();
+    let mut settings = Settings::default();
+    olo_kit::save_folder::choose(&mut settings, "olo-styled-edit", Some(gone));
+    lint.keeps_room((h - Page::StyledEdit.size().1 as f32).max(0.0), "a pane's shorter sections");
+    lint.keeps_size("a pane is one size, whichever of its sections shows");
+    let found = lint.window(&options, move |cx| PanelView::at(Panel::StyledEdit, at, settings.clone(), cx));
+    assert_clean("StyledEdit's Saving while its folders are read", &found);
+}
+
 /// Deskbar's widget editor for each kind of widget, chosen (the panel
 /// lint sees the list alone, none chosen): the made-up machine's devices
 /// as long as real ones' names, and a Token Manager widget of each look

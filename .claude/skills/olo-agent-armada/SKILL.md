@@ -130,7 +130,7 @@ oa project rename <TREE_ID> NAME
 oa project folder <TREE_ID> DIR [--make-folder]            # Agents already running stay where they are
 oa project accent <TREE_ID> teal|purple|pink|none
 ```
-`oa project accent TREE teal|purple|pink|none` sets or clears a project's accent colour on the host. `oa project list` shows it as `accent=teal`, and `--json` as `"accent"`. A person or the project's named lead can change it, unless that lead is a fork.
+`oa project accent TREE teal|purple|pink|none` sets or clears a project's accent colour on the host. `oa project list` shows it as `accent=teal`, and `--json` as `"accent"`. A person or the project's named lead can change it, unless that lead is a fork. Everyone who opens the project sees it: a chip before the project's name and a strip under the window's menu bar.
 On a host updated from before projects, the tree the app made for terminals opened with no project (`terminals`) is the project "Terminals" while it holds terminals, and gone once it holds nothing (its events stay for retention). Updated from a release before v2026.12.07, whose runs the update ends, its terminals go with their shells, and the tree with the last.
 
 ### Persistent Agent Trees & Lifecycle

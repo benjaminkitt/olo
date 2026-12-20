@@ -618,7 +618,7 @@ impl Composer {
             let name = { self.subject.read(cx).text().trim().to_owned() };
             let name = if name.is_empty() { olo_kit::words::tr("New Message").to_owned() } else { name };
             let send = cx.messenger();
-            olo_kit::widgets::ask_to_save(cx, "Mail", &name, "closing", move |answer, _| {
+            olo_kit::widgets::ask_to_save(cx, "Mail", &name, olo_kit::widgets::Leaving::Closing, move |answer, _| {
                 send.send(Said::Closing(*answer));
             });
             return;

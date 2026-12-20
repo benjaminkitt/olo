@@ -7537,9 +7537,6 @@ Hold duration:
 Hold it there…
 그대로 대고 계세요…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-키를 누른 채 Olo 테두리가 있는 창 안쪽을 드래그하세요. 왼쪽 버튼으로 창을 이동하고 오른쪽 버튼으로 크기를 조절합니다. 키를 누르는 동안 앱에는 왼쪽이나 오른쪽 버튼의 클릭이 전달되지 않습니다.
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 말하는 동안 마이크 버튼을 길게 누르세요. 한 번 클릭해 녹음을 시작하고 ‘보내기’를 클릭해 마칠 수도 있습니다.
 
@@ -15465,6 +15462,9 @@ Saving {}…
 
 Saving…
 저장 중…
+
+Exporting…
+내보내는 중…
 
 Scala
 Scala
@@ -23895,6 +23895,9 @@ other: {n}개 작업 중
 
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {}이(가) 이 컴퓨터가 알고 있는 키와 다른 키로 응답했습니다(현재 {}; 알려진 키는 {}번째 줄, {}). 누군가 나와 호스트 사이에 있거나, 호스트가 다시 설치되었을 수 있습니다. 아무것도 보내지 않았습니다. 다시 설치되었다면 다음 명령으로 이전 키를 지우세요: ssh-keygen -R {}
+
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{}이(가) 이 컴퓨터에서 폐기된 키로 응답했습니다({}, 폐기 기록은 {}번째 줄, 파일은 {}). 호스트에 아무것도 보내지 않았습니다. 이 줄이 남아 있는 동안에는 키가 거부됩니다.
 
 {} answered {} (not a speed test server?)
 {} 응답: {} (속도 측정 서버인지 확인하세요)
@@ -34978,6 +34981,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 일부 창이 에이전트 화면에 남았습니다.
 
+The windows didn’t reach {}. They are on your desktop.
+창이 {}에 도착하지 못했습니다. 창은 데스크톱에 있습니다.
+
+Some windows didn’t reach {}. They are on your desktop.
+일부 창이 {}에 도착하지 못했습니다. 해당 창은 데스크톱에 있습니다.
+
 The windows couldn’t be moved.
 창을 옮길 수 없습니다.
 
@@ -35161,12 +35170,6 @@ Olo의 설정 폴더와 상태 폴더가 겹칩니다({1} 안에 {0}). 백업이
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 두 경로가 같은 보호 대상 파일이나 폴더로 이어져({} 및 {}) 백업이 이를 구분할 수 없습니다. 아무것도 쓰지 않았습니다.
 
-“{}” can’t be saved here with its styles.
-‘{}’을(를) 스타일과 함께 여기에 저장할 수 없습니다.
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-이 디스크에는 문서의 글꼴, 색상, 이미지를 저장할 수 없어 아무것도 저장되지 않았습니다. 이를 유지하려면 파일 ▸ 내보내기에서 OpenDocument 같은 형식을 선택하거나 다른 디스크에 문서를 저장하세요.
-
 The styles of “{}” couldn’t be read.
 ‘{}’의 스타일을 읽을 수 없습니다.
 
@@ -35209,6 +35212,12 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: 로컬 파일이 하나도 없으면 이 컴퓨터의 키 교체를 백업으로 되돌릴 수 없습니다. 아무것도 변경하지 않았습니다. 먼저 로컬 파일을 복원하거나 Token Manager 선택을 해제하세요.
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: 여기에 “passwords.vault”가 없으면 이 컴퓨터의 키 교체를 백업으로 되돌릴 수 없습니다. 아무것도 변경하지 않았습니다. 파일을 되돌려 놓거나 Passwords를 열어 새 보관함을 만든 뒤 다시 가져오세요. 또는 Passwords 선택을 해제하세요.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: 로그인 키 모음에 쓰지 못했고 값이 바뀌었는지 백업이 확인하지 못했습니다. 이전 상태로 복원하려면 “{}”에서 {}만 선택해 가져오세요.
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: 로그인 키 모음에 쓰지 못했고 값이 바뀌었는지 백업이 확인하지 못했습니다. 이전 상태로 복원하려면 “{}” 항목을 가져오세요.
 
@@ -35236,8 +35245,8 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 이 로그인은 {}의 Token Manager에 속하며 다른 세션에 영향을 주지 않습니다.
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit가 문서를 아직 읽거나 저장하는 중이어서 사본이 저장되지 않았습니다.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit가 문서를 읽거나 저장하거나 내보내는 중이어서 사본이 저장되지 않았습니다.
 
 The document closed before the copy could be saved.
 사본을 저장하기 전에 문서가 닫혔습니다.
@@ -35248,8 +35257,14 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
 문서 파일을 읽을 수 없어 아무것도 내보내지 않았습니다.
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit가 문서를 아직 읽는 중이었거나 창이 닫혀서 아무것도 내보내지 않았습니다.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit가 업그레이드를 위해 곧 재시작하므로 아무것도 내보내지 않았습니다. 재시작한 후 다시 내보내세요.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit가 문서를 읽거나 저장하거나 내보내는 중이어서 아무것도 내보내지 않았습니다.
+
+The document closed before it could be exported.
+내보내기 전에 문서가 닫혔습니다.
 
 Import stopped part-way
 가져오기가 중간에 중단되었습니다
@@ -35535,3 +35550,324 @@ Its pictures couldn’t be stored. Free some space in your home folder, then ope
 
 Its pictures couldn’t be stored. {}
 그림을 저장할 수 없습니다. {}
+
+Save changes to “{}” before closing?
+닫기 전에 ‘{}’의 변경 내용을 저장할까요?
+
+Save changes to “{}” before quitting?
+종료하기 전에 ‘{}’의 변경 내용을 저장할까요?
+
+Save changes to “{}” before reverting?
+되돌리기 전에 ‘{}’의 변경 내용을 저장할까요?
+
+Save changes to “{}” before moving on?
+계속하기 전에 ‘{}’의 변경 내용을 저장할까요?
+
+Your changes will be lost if you don’t save them.
+저장하지 않으면 변경 내용이 사라집니다.
+
+Save changes to {n} documents before quitting?
+other: 종료하기 전에 문서 {n}개의 변경 내용을 저장할까요?
+
+Save changes to {n} documents before closing?
+other: 닫기 전에 문서 {n}개의 변경 내용을 저장할까요?
+
+Save changes to {n} files before quitting?
+other: 종료하기 전에 파일 {n}개의 변경 내용을 저장할까요?
+
+Save changes to {n} files before closing?
+other: 닫기 전에 파일 {n}개의 변경 내용을 저장할까요?
+
+Save {n} messages as drafts before quitting?
+other: 종료하기 전에 메시지 {n}개를 임시보관함에 저장할까요?
+
+Save {n} messages as drafts before closing?
+other: 닫기 전에 메시지 {n}개를 임시보관함에 저장할까요?
+
+Messages you don’t save will be lost.
+저장하지 않은 메시지는 사라집니다.
+
+The {n} that were never saved go to {} under the names shown.
+other: 한 번도 저장하지 않은 문서 {n}개는 표시된 이름으로 {}에 저장됩니다.
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+other: ‘{0}’을(를) 찾을 수 없어 한 번도 저장하지 않은 문서 {n}개는 표시된 이름으로 {1}에 저장됩니다.
+
+Saving {n} documents…
+other: 문서 {n}개 저장 중…
+
+Saving {n} files…
+other: 파일 {n}개 저장 중…
+
+Saving {n} messages as drafts…
+other: 메시지 {n}개를 임시보관함에 저장 중…
+
+{n} documents couldn’t be saved.
+other: 문서 {n}개를 저장할 수 없습니다.
+
+{n} files couldn’t be saved.
+other: 파일 {n}개를 저장할 수 없습니다.
+
+{n} messages couldn’t be saved as drafts.
+other: 메시지 {n}개를 임시보관함에 저장할 수 없습니다.
+
+The other {n} documents were saved.
+other: 나머지 문서 {n}개는 저장되었습니다.
+
+The other {n} files were saved.
+other: 나머지 파일 {n}개는 저장되었습니다.
+
+The other {n} messages were saved as drafts.
+other: 나머지 메시지 {n}개는 임시보관함에 저장되었습니다.
+
+{} is still open, and nothing was closed.
+{}은(는) 아직 열려 있으며 아무것도 닫히지 않았습니다.
+
+Saved
+저장됨
+
+{} · Not saved
+{} · 저장되지 않음
+
+Not saved
+저장되지 않음
+
+There isn’t enough room on the disk for “{}”.
+디스크에 ‘{}’을(를) 저장할 공간이 부족합니다.
+
+You don’t have permission to change “{}”.
+‘{}’을(를) 변경할 권한이 없습니다.
+
+You don’t have permission to save in “{}”.
+‘{}’에 저장할 권한이 없습니다.
+
+“{}” is on a read-only disk.
+‘{}’은(는) 읽기 전용 디스크에 있습니다.
+
+The folder “{}” can’t be found.
+‘{}’ 폴더를 찾을 수 없습니다.
+
+“{0}” is on “{1}”, which isn’t connected.
+‘{0}’이(가) 있는 ‘{1}’이(가) 연결되어 있지 않습니다.
+
+“{}” changed outside this window.
+‘{}’이(가) 이 창 밖에서 변경되었습니다.
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+다른 파일을 덮어쓸 위험이 있어 ‘{}’에 새 파일을 저장할 수 없습니다.
+
+It couldn’t be written ({}).
+쓸 수 없습니다({}).
+
+Untitled
+제목 없음
+
+Untitled {}
+제목 없음 {}
+
+Saved in {}
+{}에 저장됨
+
+Saved in {n} folders
+other: 폴더 {n}개에 저장됨
+
+Save new documents in:
+새 문서 저장 위치:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+‘{0}’을(를) 찾을 수 없습니다. 해당 폴더가 돌아올 때까지 새 문서는 {1}에 저장됩니다.
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+‘모두 저장’을 선택하면 한 번도 저장하지 않은 문서가 이 폴더에 저장되며, 새 문서의 저장 패널도 이 폴더에서 열립니다.
+
+Accent Colour
+강조색
+
+Accent colour:
+강조색:
+
+The project’s accent colour wasn’t changed: {}
+프로젝트 강조색을 바꾸지 못했습니다: {}
+
+The accent colour of “{}” wasn’t changed: {}
+“{}”의 강조색을 바꾸지 못했습니다: {}
+
+{} on {}, {}
+{}({}), {}
+
+{} changed the accent colour of the project “{}” to {}
+{} 님이 “{}” 프로젝트의 강조색을 {}(으)로 바꿨습니다
+
+{} removed the accent colour of the project “{}”
+{} 님이 “{}” 프로젝트의 강조색을 제거했습니다
+
+Rich Text (RTF)
+서식 있는 텍스트(RTF)
+
+fonts
+글꼴
+
+text sizes
+텍스트 크기
+
+colours
+색상
+
+underline
+밑줄
+
+alignment
+정렬
+
+indents
+들여쓰기
+
+tab stops
+탭 정지
+
+table column widths
+표 열 너비
+
+picture sizes
+그림 크기
+
+header and footer
+머리글 및 바닥글
+
+spaces or tabs at the start of a line
+줄 앞의 공백이나 탭
+
+unreadable pictures
+읽을 수 없는 그림
+
+List join: {}, {}
+{}, {}
+
+Markdown can’t keep: {}.
+Markdown에서 유지할 수 없는 항목: {}.
+
+Plain Text keeps only the text of this document.
+일반 텍스트는 이 문서의 텍스트만 유지합니다.
+
+Markdown keeps everything in this document.
+Markdown은 이 문서의 모든 내용을 유지합니다.
+
+Rich Text keeps everything in this document.
+서식 있는 텍스트는 이 문서의 모든 내용을 유지합니다.
+
+Plain Text keeps everything in this document.
+일반 텍스트는 이 문서의 모든 내용을 유지합니다.
+
+Checking what each format keeps…
+각 형식이 유지하는 항목을 확인하는 중…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+‘{}’은(는) 일반 텍스트 파일이므로 이 문서의 스타일을 유지할 수 없습니다. 저장할 형식을 선택하세요.
+
+“{}” changed outside this window. Save it under another name, or replace it.
+‘{}’이(가) 이 창 밖에서 변경되었습니다. 다른 이름으로 저장하거나 대체하세요.
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+다른 파일을 덮어쓸 위험이 있어 StyledEdit는 ‘{}’에 새 파일을 저장할 수 없습니다. 다른 폴더를 선택하세요.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 파일이 이 창 밖에서 변경되었습니다. 원본 파일은 ‘{}’ 이름으로 보관되었습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 파일이 이 창 밖에서 변경되었습니다. 원본 파일은 ‘{}’에 ‘{}’ 이름으로 보관되었습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 파일이 이 창 밖에서 변경되었습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 파일을 읽을 수 없습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. 이 폴더에서는 원본 파일을 새 파일 옆에 보관할 수 없습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+‘{}’이(가) 대체되지 않았습니다. ‘{}’에서는 원본 파일을 새 파일 옆에 보관할 수 없습니다. 다른 이름으로 저장하세요.
+
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+‘{}’이(가) 저장되지 않았습니다. 저장하면 이 문서는 텍스트로 기록되며, ‘{}’(으)로 끝나는 이름은 다른 종류의 문서로 읽힙니다. 다른 이름을 선택하거나 파일 ▸ 내보내기로 해당 형식의 사본을 만드세요.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+‘{}’이(가) 저장되는 동안 변경되어 StyledEdit가 파일을 그 이름으로 되돌리지 못했습니다. 그 자리에 있던 파일은 이제 같은 폴더에서 ‘{}’ 이름으로 되어 있습니다.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+‘{0}’이(가) 저장되는 동안 변경되어 StyledEdit가 파일을 그 이름으로 되돌리지 못했습니다. 그 자리에 있던 파일은 이제 ‘{2}’에서 ‘{1}’ 이름으로 되어 있습니다.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+‘{}’이(가) 저장되는 동안 변경되어 문서가 저장되지 않았습니다. 그 자리에 있던 파일은 다시 그 이름으로 돌아왔습니다. 저장 후 남은 파일에는 다른 프로그램의 변경 내용이 있을 수 있으며, 이제 같은 폴더에서 ‘{}’ 이름으로 되어 있습니다.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+‘{0}’이(가) 저장되는 동안 변경되어 문서가 저장되지 않았습니다. 그 자리에 있던 파일은 다시 그 이름으로 돌아왔습니다. 저장 후 남은 파일에는 다른 프로그램의 변경 내용이 있을 수 있으며, 이제 ‘{2}’에서 ‘{1}’ 이름으로 되어 있습니다.
+
+The original file was kept as “{}”.
+원본 파일은 ‘{}’ 이름으로 보관되었습니다.
+
+Couldn’t finish saving “{}”.
+‘{}’ 저장을 마치지 못했습니다.
+
+The original file was kept in this folder as “{}”.
+원본 파일은 이 폴더에 ‘{}’ 이름으로 보관되었습니다.
+
+The original file was kept in “{}” as “{}”.
+원본 파일은 ‘{}’에 ‘{}’ 이름으로 보관되었습니다.
+
+Replace “{}”?
+‘{}’을(를) 대체하시겠습니까?
+
+The original file will be kept in this folder as “{}”.
+원본 파일은 이 폴더에 ‘{}’ 이름으로 보관됩니다.
+
+The original file will be kept in “{}” as “{}”.
+원본 파일은 ‘{}’에 ‘{}’ 이름으로 보관됩니다.
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+‘{}’은(는) 없는 파일에 대한 링크이므로 아무것도 저장되지 않았습니다. 다른 이름을 선택하세요.
+
+{} (original)
+{} (원본)
+
+{} (original {})
+{} (원본 {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+일부가 120자를 넘어 ‘{}’와(과) 함께 보관할 수 없습니다. 텍스트는 저장되었으며, 머리글 및 바닥글은 이 창에 남아 있습니다. 보관하려면 머리글 및 바닥글에서 그 부분을 줄이거나 문서를 서식 있는 텍스트로 저장하세요.
+
+styles and links in code
+코드 안의 스타일과 링크
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+‘{}’에는 이 문서를 열었을 때의 스타일이 아직 남아 있습니다. 문서를 저장할 형식을 선택하세요.
+
+“{}” already exists. Replace it?
+‘{}’이(가) 이미 있습니다. 대체하시겠습니까?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+‘{}’은(는) 폴더입니다. 다른 이름을 선택하거나, 폴더를 열어 그 안에 저장하세요.
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+‘{}’은(는) 파일이 아니므로 대체할 수 없습니다. 다른 이름을 선택하세요.
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+‘{}’이(가) 이 폴더에 이미 있는지 확인할 수 없어 아무것도 저장되지 않았습니다. 다른 이름이나 다른 폴더를 선택하세요.
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+other: StyledEdit는 문서 {n}개를 원래 파일에 저장할 수 없어 원본 옆에 표시된 이름으로 저장합니다.
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit는 ‘{}’이(가) 이 창 밖에서 변경되었는지 알 수 없습니다.
+
+The picture “{}” can’t be read.
+그림 ‘{}’을(를) 읽을 수 없습니다.
+
+{n} pictures in this document can’t be read.
+other: 이 문서의 그림 {n}개를 읽을 수 없습니다.
+
+“{}” is a link to a file that isn’t there.
+‘{}’은(는) 없는 파일에 대한 링크입니다.
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit는 ‘{}’이(가) 이 창 밖에서 변경되었는지 알 수 없습니다. 다른 이름으로 저장하거나 대체하세요.

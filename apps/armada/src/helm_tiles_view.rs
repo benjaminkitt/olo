@@ -266,6 +266,9 @@ pub struct Heading<'a> {
     pub fixed: bool,
     pub status: &'a str,
     pub dot: crate::StatusMark,
+    /// A chip's column before the project's name, where any tile has an accent colour, and
+    /// this project's colour in it where it has one.
+    pub chip: Option<Option<olo_theme::Rgba>>,
 }
 
 impl Heading<'_> {
@@ -290,6 +293,15 @@ impl Heading<'_> {
         let handle = style::text_width(self.handle.to_owned(), style::DETAIL_SIZE, plain.clone());
         if !self.fixed && !self.handle.is_empty() && right - left > handle + px(96. + badge_width) {
             right = style::label(g, right, y, style::Align::Right, self.handle.to_owned(), style::DETAIL_SIZE, plain.clone(), muted).left() - gap;
+        }
+        if let Some(chip) = self.chip {
+            // (At the head's inset, on the name's capitals' middle; the name 22 pt later.)
+            if let Some(fill) = chip {
+                let caps = style::baseline_at(g, y, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.);
+                let r = style::snap_centred(g, point(left + px(8.), caps), 14., 14.);
+                style::paint_swatch(g, r, style::c(fill), &p);
+            }
+            left += px(16. + m::MARK_GAP);
         }
         let room = right - left - px(badge_width) - gap;
         let host = style::text_width(self.host.to_owned(), style::DETAIL_SIZE, plain.clone());

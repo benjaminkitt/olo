@@ -1275,6 +1275,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn styled_edit_actions_accept_one_receipt_and_no_file_arguments() {
+        let word = format!("--show-saved={}", "01abcdef".repeat(8));
+        let make = |args: Vec<String>| {
+            let mut hints = HashMap::new();
+            hints.insert("desktop-entry".into(), s("olo-styled-edit.desktop"));
+            let runs: HashMap<String, _> = ["default", "show", "other"].into_iter().map(|k| (k.to_owned(), args.clone())).collect();
+            hints.insert(hint::RUNS.into(), OwnedValue::try_from(zbus::zvariant::Value::from(runs)).unwrap());
+            let actions = ["default", "Open", "show", "Show in Tracker", "other", "Other"].map(String::from).to_vec();
+            note(1, false, "StyledEdit".into(), String::new(), String::new(), String::new(), actions, &hints, -1)
+        };
+        let good = make(vec![word.clone()]);
+        assert_eq!(good.show, std::slice::from_ref(&word));
+        assert_eq!(good.runs, [("show".to_owned(), vec![word.clone()])]);
+        for args in [
+            vec![word.clone(), "/work/other".into()],
+            vec!["--show-saved".into(), "01abcdef".repeat(8)],
+            vec![word[..word.len() - 1].into()],
+            vec![format!("{word}0")],
+            vec![word.replace('f', "F")],
+            vec![word.replace('f', "/")],
+            vec!["--show-saved=".into()],
+        ] {
+            let bad = make(args);
+            assert!(bad.show.is_empty() && bad.runs.is_empty());
+        }
+    }
+
     /// Olo's apps are started again for a note only as they are for one: the option they show (or do) a
     /// note's thing with, and its words, none of them another option; never another mode, nor anything for
     /// an app that isn't one of Olo's.

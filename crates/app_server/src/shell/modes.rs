@@ -228,11 +228,13 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     /// Alerts over the window Focus shows, and among themselves in the
     /// order they are (as over auto-tiling's tiles, `keep_alerts_above`:
-    /// no other floating window is kept there).
+    /// no other floating window is kept there). Not one of an act a newer
+    /// one superseded, placed behind (`WindowMeta::kept_back`), or one
+    /// not raised yet (`RaiseGroups::quiet`).
     pub(crate) fn keep_alerts_over_focus(&mut self) {
         let order: Vec<WindowElement> = self.space.elements().cloned().collect();
         let Some(top) = order.iter().rposition(|w| w.meta().focus_on.get().is_some()) else { return };
-        let alert = |w: &&WindowElement| w.meta().focus_on.get().is_none() && super::groups::is_alert(w);
+        let alert = |w: &&WindowElement| w.meta().focus_on.get().is_none() && super::groups::is_alert(w) && !w.meta().kept_back.get() && !self.quiet(w);
         if !order[..top].iter().any(|w| alert(&w)) {
             return;
         }

@@ -264,7 +264,9 @@ impl Listener {
             return None;
         }
         let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).ok()?;
+        // (A path past the 107 bytes a Unix socket takes fails here: the
+        // app then takes no launches, and each starts a copy of its own.)
+        let listener = UnixListener::bind(&path).inspect_err(|e| tracing::warn!(path = %path.display(), "can't take launches: {e}")).ok()?;
         if let Ok(m) = std::fs::metadata(&path) {
             LISTENING.lock().unwrap_or_else(|e| e.into_inner()).push((path, m.ino()));
         }

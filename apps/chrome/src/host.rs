@@ -22,10 +22,9 @@
 //! socket for agents: the host that has it asks the others for their
 //! profiles' windows too (each on its own socket, `hosts_dir`), and when
 //! it goes another takes the socket (`keep_answering`).
-//! There too, the command `open-in-front URL` (choose.rs: Open in Which
-//! Window?) has the extension open a link in a new tab of the window
-//! Chrome had the focus in last (`{open_in_front: URL}`): Chrome's own
-//! hand-over opens one in a window of its choosing, not the one in front.
+//! The command `open-in-front URL` has the extension open a link in a
+//! regular window. The link picker uses the profile sockets for an
+//! explicit window choice (`{resolve_pick: …}`, then `{open_picked: …}`).
 //!
 //! One-time codes texted to the person's phone reach the tab waiting for
 //! one through it (codes.rs): `{code: …}` to the extension, `{code_waiting}`
@@ -91,7 +90,7 @@ static PROFILE_DIR: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
 /// Links the extension was asked to open in a window of its profile's
 /// (`open_in_window`), waiting for whether it did, by number.
-type Opening = Arc<Mutex<HashMap<u64, mpsc::Sender<bool>>>>;
+type Opening = Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>;
 
 /// How long the extension has to say whether it opened a link.
 const OPEN_WAIT: Duration = Duration::from_millis(800);
@@ -123,11 +122,22 @@ fn own_socket() -> std::path::PathBuf {
 ///   says it can (`{can: ["open_in_window"]}`, `can_open`): an older one
 ///   opens the link whatever it's asked and never answers, so it's
 ///   answered `{"ok": false}` for, and whoever asked goes on to the next.
+/// - `picked` asks the extension to resolve a window without opening it.
+///   The launcher can send the returned `ticket` with the URL to open a tab.
+///   Only Olo's Chrome launcher can use either picker request.
 ///
 /// A socket a host, not the one Chrome's process has for agents
 /// (`commands::serve`, which one host has): a window is one profile's,
 /// so whoever opens a link asks each in turn.
-fn own_socket_answered(out: Arc<Mutex<std::io::Stdout>>, opening: Opening, waiting: Waiting, windows_waiting: WindowsWaiting, can_open: Arc<AtomicBool>, can_windows: Arc<AtomicBool>) {
+fn own_socket_answered(
+    out: Arc<Mutex<std::io::Stdout>>,
+    opening: Opening,
+    waiting: Waiting,
+    windows_waiting: WindowsWaiting,
+    can_open: Arc<AtomicBool>,
+    can_windows: Arc<AtomicBool>,
+    can_pick: Arc<AtomicBool>,
+) {
     let dir = hosts_dir();
     let path = own_socket();
     let listening = std::fs::create_dir_all(&dir).and_then(|()| {
@@ -184,17 +194,37 @@ fn own_socket_answered(out: Arc<Mutex<std::io::Stdout>>, opening: Opening, waiti
                 });
                 continue;
             }
-            let web = ask["url"].as_str().is_some_and(|u| ["http://", "https://"].iter().any(|p| u.starts_with(p)));
-            let ok = web && can_open.load(Ordering::Relaxed) && {
+            let route = match (ask.get("picked"), ask.get("ticket")) {
+                (Some(mode), None) if matches!(mode.as_str(), Some("match" | "focused")) && ask.get("url").is_none() => Some("resolve_pick"),
+                (None, Some(ticket)) if ticket.is_string() => Some("open_picked"),
+                (None, None) => Some("open_in_front"),
+                _ => None,
+            };
+            let mut answer = json!({ "ok": false });
+            if let Some(key) = route {
+                let picker = key != "open_in_front";
+                let allowed = !picker
+                    || rustix::net::sockopt::socket_peercred(&s)
+                        .is_ok_and(|peer| peer.uid == rustix::process::getuid() && olo_protocol::passwords_link::sibling(peer.pid.as_raw_nonzero().get(), &["olo-chrome"]));
+                let capable = if picker { &can_pick } else { &can_open };
+                if !allowed || !capable.load(Ordering::Relaxed) || (key != "resolve_pick" && !ask["url"].as_str().is_some_and(crate::choose::is_web_link)) {
+                    let _ = (&s).write_all(b"{\"ok\":false}\n");
+                    continue;
+                }
                 let n = next.fetch_add(1, Ordering::Relaxed);
                 let (tx, rx) = mpsc::channel();
                 opening.lock().unwrap_or_else(|e| e.into_inner()).insert(n, tx);
-                send(&out, &json!({ "open_in_front": ask, "n": n }));
-                let ok = rx.recv_timeout(OPEN_WAIT).unwrap_or(false);
+                let mut command = json!({ "n": n });
+                command[key] = ask;
+                send(&out, &command);
+                if let Ok(reply) = rx.recv_timeout(OPEN_WAIT) {
+                    answer = reply;
+                } else if picker {
+                    answer = json!({ "ok": null });
+                }
                 opening.lock().unwrap_or_else(|e| e.into_inner()).remove(&n);
-                ok
-            };
-            let _ = (&s).write_all(format!("{}\n", json!({ "ok": ok })).as_bytes());
+            }
+            let _ = (&s).write_all(format!("{answer}\n").as_bytes());
         }
     });
 }
@@ -354,10 +384,11 @@ pub fn run() {
     let opening: Opening = Arc::default();
     let can_open = Arc::new(AtomicBool::new(false));
     let can_windows = Arc::new(AtomicBool::new(false));
+    let can_pick = Arc::new(AtomicBool::new(false));
     let mut slack = slack_here.map(|here| Slack::new(here, out.clone()));
     // (Before Chrome's socket for agents: whoever has that asks this.)
     let _own = slack.is_none().then(|| {
-        own_socket_answered(out.clone(), opening.clone(), trees.clone(), windows_waiting.clone(), can_open.clone(), can_windows.clone());
+        own_socket_answered(out.clone(), opening.clone(), trees.clone(), windows_waiting.clone(), can_open.clone(), can_windows.clone(), can_pick.clone());
         OwnSocket
     });
     serve_trees(out.clone(), trees.clone(), slack.as_ref());
@@ -401,6 +432,9 @@ pub fn run() {
             if can.iter().any(|c| c == "window_profiles") {
                 can_windows.store(true, Ordering::Relaxed);
             }
+            if can.iter().any(|c| c == "pick_ticket") {
+                can_pick.store(true, Ordering::Relaxed);
+            }
             continue;
         }
         // This profile's windows and token for the Open Link picker.
@@ -414,12 +448,13 @@ pub fn run() {
             }
             continue;
         }
-        // Whether the extension opened a link it was asked to.
+        // The picker's opaque ticket or the result of an open request.
         if let Ok(m) = &message
-            && let Some(n) = m.get("opened_in_front").and_then(Value::as_u64)
+            && let Some((n, reply)) =
+                m["resolved_pick"].as_u64().map(|n| (n, json!({ "ticket": m["ticket"].as_str() }))).or_else(|| m["opened_in_front"].as_u64().map(|n| (n, json!({ "ok": m["ok"].as_bool() }))))
         {
             if let Some(tx) = opening.lock().unwrap_or_else(|e| e.into_inner()).remove(&n) {
-                let _ = tx.send(m.get("ok").and_then(Value::as_bool).unwrap_or(false));
+                let _ = tx.send(reply);
             }
             continue;
         }
@@ -538,7 +573,7 @@ fn serve_trees(out: Arc<Mutex<std::io::Stdout>>, waiting: Waiting, slack: Option
                     return true;
                 }
                 let Some(ask) = command.strip_prefix("open-in-front ").and_then(|a| serde_json::from_str::<Value>(a).ok()) else { return false };
-                let web = ask["url"].as_str().is_some_and(|u| ["http://", "https://"].iter().any(|p| u.starts_with(p)));
+                let web = ask["url"].as_str().is_some_and(crate::choose::is_web_link);
                 if web {
                     send(&out, &json!({ "open_in_front": ask }));
                 }

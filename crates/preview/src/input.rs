@@ -27,9 +27,8 @@ impl Input {
         let p = path.to_owned();
         Input {
             open: Arc::new(move || {
-                let f = std::fs::File::open(&p)?;
-                let size = f.metadata()?.len();
-                Ok((Box::new(f) as Box<dyn ReadSeek>, size))
+                let (file, metadata) = crate::load::open_regular_file_io(&p)?;
+                Ok((Box::new(file) as Box<dyn ReadSeek>, metadata.len()))
             }),
             ext: path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default(),
             name: path.display().to_string(),

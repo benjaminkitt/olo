@@ -256,15 +256,67 @@ pub fn until_drawn<V: View>(window: &WindowHandle<V>, what: &str, ready: impl Fn
 /// name`) in a program of its own, for a test that needs a whole one
 /// (`program_that_ends`). There it answers None and the test goes on; in
 /// the test's own program it answers what the other one wrote, once that
-/// test has passed. The hang guard is for each thing heard from the
-/// program, never for the whole run, so a busy machine fails nothing: the
-/// test writes a line as it goes (a file shown, a key taken). It runs on
-/// till the program has ended and its output and its errors have closed,
-/// so a program that closes its output and stays, or leaves its errors
-/// open to a process it started, meets the guard too.
+/// test has passed. The program is followed as [`follow`] says, its
+/// errors shown if the test fails.
 pub fn own_program(test: &str) -> Option<String> {
+    own_program_with(test, |_| {})
+}
+
+/// [`own_program`], the program set up by `setup` first (its own `HOME`,
+/// its own settings), for a test of what a process reads as it starts.
+pub fn own_program_with(test: &str, setup: impl FnOnce(&mut std::process::Command)) -> Option<String> {
     const CHILD: &str = "OLO_LINT_OWN_PROGRAM";
-    const LINE_GUARD: Duration = Duration::from_secs(75);
+    if std::env::var_os(CHILD).is_some() {
+        return None;
+    }
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", test, "--nocapture"]).env(CHILD, "1").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    setup(&mut command);
+    let mut said = String::new();
+    let followed = follow(command.spawn().unwrap(), HANG_GUARD, |line| {
+        said.push_str(line);
+        said.push('\n');
+    });
+    match followed {
+        Ok(Followed { status, errors }) => {
+            assert!(status.success() && said.contains("1 passed"), "{test} failed in its own program:\n{said}\n{errors}");
+            Some(said)
+        }
+        Err(Hung(waited)) => panic!("{test} hit the hang guard in its own program, waiting {waited}, after:\n{said}"),
+    }
+}
+
+/// The longest a test waits for each thing it hears from a program it
+/// started ([`follow`]): only a program that hangs reaches it.
+pub const HANG_GUARD: Duration = Duration::from_secs(75);
+
+/// How a program a test started went ([`follow`]).
+#[derive(Debug)]
+pub struct Followed {
+    pub status: std::process::ExitStatus,
+    /// What it wrote to its errors, where they were piped.
+    pub errors: String,
+}
+
+/// What [`follow`] waited for past its guard. The program was ended and
+/// reaped.
+#[derive(Debug)]
+pub struct Hung(pub &'static str);
+
+/// Follows `child`, a program a test started with its output piped (and
+/// its errors, or not), till it has ended and its output and errors have
+/// closed. Each line it writes is given to `line` as it comes, read as
+/// bytes, so a line that isn't UTF-8 is shown with those bytes replaced.
+///
+/// Its end is heard without reaping it (`waitid` with `WNOWAIT`), so
+/// its process number stays its own till it is reaped here, and the kill
+/// can reach nothing else. `guard` is for each thing heard, never
+/// for the whole run, so a busy machine fails nothing. Past it, the
+/// program is killed and reaped here, and the answer says what was
+/// awaited: a program that closes its output and stays, or one that ends
+/// while a process it started holds its output or errors, meets the guard
+/// too.
+pub fn follow(mut child: std::process::Child, guard: Duration, mut line: impl FnMut(&str)) -> Result<Followed, Hung> {
     /// What is heard from the program: a line it wrote, the end of its
     /// output, its errors once they close, its end (or why it can't be
     /// heard).
@@ -274,39 +326,35 @@ pub fn own_program(test: &str) -> Option<String> {
         Errors(String),
         Ended(std::io::Result<()>),
     }
-    if std::env::var_os(CHILD).is_some() {
-        return None;
-    }
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--nocapture"])
-        .env(CHILD, "1")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let (out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let (tx, heard) = mpsc::channel();
+    let out = child.stdout.take().expect("follow: the program's output piped");
     std::thread::spawn({
         let tx = tx.clone();
         move || {
-            for line in std::io::BufRead::lines(std::io::BufReader::new(out)).map_while(Result::ok) {
-                if tx.send(Heard::Line(line)).is_err() {
+            let mut out = std::io::BufReader::new(out);
+            let mut line = Vec::new();
+            while std::io::BufRead::read_until(&mut out, b'\n', &mut line).is_ok_and(|n| n > 0) {
+                let text = String::from_utf8_lossy(&line).trim_end_matches(['\n', '\r']).to_owned();
+                if tx.send(Heard::Line(text)).is_err() {
                     return;
                 }
+                line.clear();
             }
             let _ = tx.send(Heard::Said);
         }
     });
-    std::thread::spawn({
-        let tx = tx.clone();
-        move || {
-            let mut said = String::new();
-            let _ = std::io::Read::read_to_string(&mut err, &mut said);
-            let _ = tx.send(Heard::Errors(said));
+    let mut errors = match child.stderr.take() {
+        Some(mut err) => {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut said = Vec::new();
+                let _ = std::io::Read::read_to_end(&mut err, &mut said);
+                let _ = tx.send(Heard::Errors(String::from_utf8_lossy(&said).into_owned()));
+            });
+            None
         }
-    });
-    // Its end, heard without reaping it: its process number stays its
-    // own till `child.wait`, for the kill below.
+        None => Some(String::new()),
+    };
     let id = child.id();
     std::thread::spawn(move || {
         let ended = loop {
@@ -324,40 +372,35 @@ pub fn own_program(test: &str) -> Option<String> {
         };
         let _ = tx.send(Heard::Ended(ended));
     });
-    let (mut said, mut errors, mut closed, mut ended) = (String::new(), None, false, false);
+    // (The program this test started, and nothing else: it is reaped only
+    // here.)
+    let mut give_up = |waited| {
+        let _ = child.kill();
+        let _ = child.wait();
+        Err(Hung(waited))
+    };
+    let (mut closed, mut ended) = (false, false);
     while !(closed && ended && errors.is_some()) {
-        match heard.recv_timeout(LINE_GUARD) {
-            Ok(Heard::Line(line)) => {
-                said.push_str(&line);
-                said.push('\n');
-            }
+        match heard.recv_timeout(guard) {
+            Ok(Heard::Line(said)) => line(&said),
             Ok(Heard::Said) => closed = true,
-            Ok(Heard::Errors(e)) => errors = Some(e),
+            Ok(Heard::Errors(said)) => errors = Some(said),
             Ok(Heard::Ended(Ok(()))) => ended = true,
             // (Its end can't be heard, so `child.wait` could wait past
             // any guard.)
-            Ok(Heard::Ended(Err(e))) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("{test}: its own program's end couldn't be waited for ({e}), after:\n{said}");
-            }
+            Ok(Heard::Ended(Err(_))) => return give_up("for its end, which couldn't be waited for"),
             Err(_) => {
-                // (The program this test started, and nothing else.)
-                let _ = child.kill();
-                let _ = child.wait();
-                let waited = match (closed, ended) {
-                    (false, _) => "for a line",
+                return give_up(match (closed, ended) {
+                    (false, false) => "for a line",
                     (true, false) => "for it to end, its output closed",
+                    (false, true) => "for its output to close, after it ended (a process it started has it?)",
                     (true, true) => "for its errors to close, after it ended (a process it started has them?)",
-                };
-                panic!("{test} hit the hang guard in its own program, waiting {waited}, after:\n{said}");
+                });
             }
         }
     }
-    let status = child.wait().unwrap();
-    let errors = errors.unwrap_or_default();
-    assert!(status.success() && said.contains("1 passed"), "{test} failed in its own program:\n{said}\n{errors}");
-    Some(said)
+    let status = child.wait().expect("follow: the program's end, heard");
+    Ok(Followed { status, errors: errors.unwrap_or_default() })
 }
 
 /// Waits until `done` says so of the window (asked on its looper, a few
@@ -761,5 +804,39 @@ mod tests {
         // shorter: nothing.
         assert_eq!(grown(&disk_backup, 662.0), None);
         assert_eq!(grown(&disk_backup, 596.0).as_deref(), Some("Files tab: it grew to 608.0 pt tall for what it shows, from the 596 it is to keep: open it 608 tall"));
+    }
+
+    /// A program that closes its output before it ends is followed to its
+    /// end, its errors kept. One that ends while its output is still open
+    /// elsewhere (as a process it started would hold it) is reaped at the
+    /// guard, never waited on for good, and the answer says what was
+    /// awaited.
+    #[test]
+    fn a_program_is_followed_to_its_end_and_reaped() {
+        use std::process::{Command, Stdio};
+        let child = Command::new("/bin/sh").args(["-c", "echo one; exec >&-; sleep 0.2; echo two >&2; exit 3"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut lines = Vec::new();
+        let followed = follow(child, HANG_GUARD, |line| lines.push(line.to_owned())).unwrap();
+        assert_eq!((lines, followed.status.code(), followed.errors.as_str()), (vec!["one".to_owned()], Some(3), "two\n"));
+
+        // (The test holds the output's other end, as a process the program
+        // started would.)
+        let (out, held) = std::io::pipe().unwrap();
+        let mut child = Command::new("/bin/true").stdout(held.try_clone().unwrap()).spawn().unwrap();
+        child.stdout = Some(std::process::ChildStdout::from(std::os::fd::OwnedFd::from(out)));
+        let id = child.id();
+        // (Its output can't close while the test holds it, so its end is
+        // the first thing heard; then nothing is, and the guard ends it.
+        // Short, as what it ends is the point.)
+        const OUTPUT_HANG_GUARD: Duration = Duration::from_secs(2);
+        let hung = follow(child, OUTPUT_HANG_GUARD, |_| {});
+        drop(held);
+        assert!(matches!(hung, Err(Hung(waited)) if waited.starts_with("for its output to close, after it ended")), "{hung:?}");
+        // SAFETY: an all-zero siginfo_t is valid, and waitid only writes
+        // into it.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is writable for the call.
+        let waited = unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOHANG) };
+        assert_eq!((waited, std::io::Error::last_os_error().raw_os_error()), (-1, Some(libc::ECHILD)), "the program left unreaped");
     }
 }

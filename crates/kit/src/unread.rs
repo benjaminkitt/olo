@@ -30,8 +30,9 @@ pub fn mark_program(unread: bool, clear_on_focus: bool) {
     send(Request::SetWindowUnread { pid: Some(std::process::id()), surface: None, app_id: None, unread, clear_on_focus });
 }
 
-/// Every window of the app `app_id` (a program that isn't the windows'
-/// own: Slack's host for its Chrome).
+/// Every window of `app_id`, for callers that act on behalf of that app.
+/// app_server accepts `olo.doctor` from `olo-doctor` and `olo.slack` from
+/// `olo-chrome`. This selector supplies neither a process nor a surface.
 pub fn mark_app(app_id: &str, unread: bool, clear_on_focus: bool) {
     send(Request::SetWindowUnread { pid: None, surface: None, app_id: Some(app_id.to_owned()), unread, clear_on_focus });
 }

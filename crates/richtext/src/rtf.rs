@@ -721,9 +721,12 @@ struct Pict {
     alt: String,
 }
 
+/// What [`read`] says of bytes that aren't RTF.
+pub const NOT_RTF: &str = "This isn't an RTF document.";
+
 pub fn read(bytes: &[u8]) -> Result<Document, String> {
     if !bytes.starts_with(b"{\\rtf") {
-        return Err("This isn't an RTF document.".into());
+        return Err(NOT_RTF.into());
     }
     let mut r = Reader {
         st: State::new(),

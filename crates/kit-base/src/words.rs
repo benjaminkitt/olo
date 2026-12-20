@@ -27,6 +27,10 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Display,
+    fs::File,
+    io::Read,
+    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    path::Path,
     sync::{
         Arc, Mutex, OnceLock, RwLock,
         atomic::{AtomicBool, Ordering},
@@ -112,19 +116,43 @@ pub struct Language {
 /// costs a program in that language 0.2 ms more than it did (the read,
 /// 268 KB; making its table is the same 1 ms: `what_a_catalog_costs`),
 /// and one in English nothing, as before.
-fn text_of(code: &str) -> &'static str {
-    static READ: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
-    let mut read = READ.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(text) = read.get(code) {
+fn text_of(code: &'static str) -> &'static str {
+    static READ: OnceLock<Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let read = READ.get_or_init(Default::default);
+    if let Some(&text) = read.lock().unwrap_or_else(|e| e.into_inner()).get(code) {
         return text;
     }
-    let found = olo_xdg::data_dirs().iter().map(|d| d.join("words").join(format!("{code}.txt"))).find_map(|p| std::fs::read_to_string(p).ok());
-    if found.is_none() {
+    #[cfg(test)]
+    tests::before_catalog_read();
+    let name = format!("{code}.txt");
+    let found = olo_xdg::data_dirs().iter().map(|d| d.join("words").join(&name)).find_map(|p| read_catalog_file(&p));
+    let missing = found.is_none();
+    let text = {
+        let mut kept = read.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(&text) = kept.get(code) {
+            return text;
+        }
+        let text: &'static str = found.map_or("", |t| Box::leak(t.into_boxed_str()));
+        kept.insert(code, text);
+        text
+    };
+    if missing {
         tracing::warn!("words: no catalog for {code} in Olo's data (words/{code}.txt): its words stay English");
     }
-    let text: &'static str = found.map_or("", |t| Box::leak(t.into_boxed_str()));
-    read.insert(code.to_owned(), text);
     text
+}
+
+fn read_catalog_file(path: &Path) -> Option<String> {
+    // Inspect the inode without invoking a device's open routine.
+    let pinned = File::options().read(true).custom_flags(libc::O_PATH).open(path).ok()?;
+    if !pinned.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut file = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(format!("/proc/self/fd/{}", pinned.as_raw_fd())).ok()?;
+    drop(pinned);
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    Some(text)
 }
 
 /// English first (what the code is written in), then by their English
@@ -331,7 +359,12 @@ fn best<'p, 't>(patterns: &'p [Pattern], text: &'t str) -> Option<(&'p Pattern, 
 /// `text` with `\n` made a new line (kept as it is where there's none:
 /// nearly always).
 fn plain(text: &'static str) -> &'static str {
-    if text.contains("\\n") { Box::leak(text.replace("\\n", "\n").into_boxed_str()) } else { text }
+    static ESCAPED: OnceLock<Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    if !text.contains("\\n") {
+        return text;
+    }
+    let plain = text.replace("\\n", "\n");
+    ESCAPED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(text).or_insert_with(|| Box::leak(plain.into_boxed_str()))
 }
 
 /// A catalog's text read: each block's English, and what it is here.
@@ -370,36 +403,107 @@ fn read(text: &'static str) -> HashMap<&'static str, Entry> {
     words
 }
 
-/// The language chosen, if it isn't English.
-static NOW: RwLock<Option<Arc<Catalog>>> = RwLock::new(None);
+struct ChosenLanguage {
+    catalog: Option<Arc<Catalog>>,
+    explicit: u64,
+}
+
+impl ChosenLanguage {
+    fn code(&self) -> Option<&'static str> {
+        self.catalog.as_ref().map(|c| c.language.code)
+    }
+
+    fn publish(&mut self, catalog: Option<Arc<Catalog>>) -> bool {
+        if self.code() == catalog.as_ref().map(|c| c.language.code) {
+            return false;
+        }
+        self.catalog = catalog;
+        TRANSLATING.store(self.catalog.is_some(), Ordering::Release);
+        true
+    }
+}
+
+static NOW: RwLock<ChosenLanguage> = RwLock::new(ChosenLanguage { catalog: None, explicit: 0 });
 /// Whether there is one: English asks nothing more than this.
 static TRANSLATING: AtomicBool = AtomicBool::new(false);
 
-/// Each language's catalog, read once.
+/// The retained catalog for each language.
 fn catalog(language: &'static Language) -> Arc<Catalog> {
     static READ: OnceLock<Mutex<HashMap<&'static str, Arc<Catalog>>>> = OnceLock::new();
-    let mut read_already = READ.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
-    read_already.entry(language.code).or_insert_with(|| Arc::new(Catalog::new(language))).clone()
+    let read = READ.get_or_init(Default::default);
+    if let Some(catalog) = read.lock().unwrap_or_else(|e| e.into_inner()).get(language.code) {
+        return catalog.clone();
+    }
+    let candidate = Arc::new(Catalog::new(language));
+    read.lock().unwrap_or_else(|e| e.into_inner()).entry(language.code).or_insert_with(|| candidate.clone()).clone()
 }
 
 /// The language set: `code` ("de"; empty or one Olo hasn't: English).
 /// Whether that changed anything (the windows are then drawn again).
 pub fn set(code: &str) -> bool {
-    let wanted = language(code).filter(|l| l.code != "en");
+    select(translated_language(code))
+}
+
+fn translated_language(code: &str) -> Option<&'static Language> {
+    language(code).filter(|l| l.code != "en")
+}
+
+fn select(wanted: Option<&'static Language>) -> bool {
+    let request = {
+        let mut now = NOW.write().unwrap_or_else(|e| e.into_inner());
+        // A request for the current language also supersedes an earlier load.
+        now.explicit = now.explicit.wrapping_add(1);
+        if now.code() == wanted.map(|l| l.code) {
+            return false;
+        }
+        now.explicit
+    };
+    let catalog = wanted.map(catalog);
     let mut now = NOW.write().unwrap_or_else(|e| e.into_inner());
-    if now.as_ref().map(|c| c.language.code) == wanted.map(|l| l.code) {
-        return false;
-    }
-    *now = wanted.map(catalog);
-    TRANSLATING.store(now.is_some(), Ordering::Release);
-    true
+    now.explicit == request && now.publish(catalog)
 }
 
 /// The language as a program starts: `$OLO_LANGUAGE` (tests, pictures),
 /// else what `setting` says.
 pub fn start(setting: &str) {
+    select(starting_language(setting));
+}
+
+fn starting_language(setting: &str) -> Option<&'static Language> {
     let named = std::env::var("OLO_LANGUAGE").ok().filter(|v| !v.is_empty());
-    set(named.as_deref().unwrap_or(setting));
+    translated_language(named.as_deref().unwrap_or(setting))
+}
+
+/// The explicit language revision at the start of a settings read.
+pub struct StartupLanguage(u64);
+
+impl StartupLanguage {
+    /// Capture before reading the startup settings so later explicit choices take precedence.
+    pub fn capture() -> Self {
+        Self(NOW.read().unwrap_or_else(|e| e.into_inner()).explicit)
+    }
+
+    /// Read the starting catalog without changing the active language.
+    pub fn prepare(self, setting: &str) -> PreparedLanguage {
+        PreparedLanguage { catalog: starting_language(setting).map(catalog), explicit: self.0 }
+    }
+}
+
+/// Startup words ready to publish alongside settings that have already been read.
+pub struct PreparedLanguage {
+    catalog: Option<Arc<Catalog>>,
+    explicit: u64,
+}
+
+impl PreparedLanguage {
+    /// Publish if the explicit language revision still matches. The caller
+    /// orders competing startup snapshots.
+    pub fn apply(self) {
+        let mut now = NOW.write().unwrap_or_else(|e| e.into_inner());
+        if now.explicit == self.explicit {
+            now.publish(self.catalog);
+        }
+    }
 }
 
 /// The language chosen.
@@ -407,7 +511,7 @@ pub fn current() -> &'static Language {
     if !TRANSLATING.load(Ordering::Acquire) {
         return &LANGUAGES[0];
     }
-    NOW.read().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(&LANGUAGES[0], |c| c.language)
+    NOW.read().unwrap_or_else(|e| e.into_inner()).catalog.as_ref().map_or(&LANGUAGES[0], |c| c.language)
 }
 
 /// Every word asked for is written to the file `$OLO_WORDS_SEEN` names,
@@ -512,7 +616,7 @@ pub fn audit(text: &str) -> Option<Audit> {
     if !auditing() || remembered(&RESOLVED, text) {
         return None;
     }
-    let catalog = NOW.read().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let catalog = NOW.read().unwrap_or_else(|e| e.into_inner()).catalog.clone()?;
     // Adjacent facts use a middle dot. Look at each clause as well as the
     // whole so an untranslated forecast can still be found in a line of facts.
     let starts_with_path = |line: &str| line.starts_with('/') || line.starts_with("~/");
@@ -612,7 +716,7 @@ pub fn tr(text: &'static str) -> &'static str {
 pub fn tr_keyed(key: &'static str, english: &'static str) -> &'static str {
     let translated = if TRANSLATING.load(Ordering::Acquire) {
         let now = NOW.read().unwrap_or_else(|e| e.into_inner());
-        now.as_ref().and_then(|c| c.words.get(key)).map(|e| e.text).filter(|t| !t.is_empty())
+        now.catalog.as_ref().and_then(|c| c.words.get(key)).map(|e| e.text).filter(|t| !t.is_empty())
     } else {
         None
     };
@@ -630,13 +734,39 @@ pub fn tr_keyed(key: &'static str, english: &'static str) -> &'static str {
     out
 }
 
+/// `texts`, each as [`tr`] gives it, all from one catalog, and that
+/// catalog's language: words compared together (“Untitled” and
+/// “Untitled {}” against the names in a folder) are never in two
+/// languages when the language changes while they are read, as calls to
+/// [`current`] and [`tr`] one after another could be. Nothing is held
+/// once it returns.
+pub fn tr_together<const N: usize>(texts: [&'static str; N]) -> (&'static Language, [&'static str; N]) {
+    let now = if TRANSLATING.load(Ordering::Acquire) { NOW.read().unwrap_or_else(|e| e.into_inner()).catalog.clone() } else { None };
+    let language = now.as_ref().map_or(&LANGUAGES[0], |c| c.language);
+    let words = texts.map(|text| {
+        let translated = now.as_ref().and_then(|c| c.words.get(text)).map(|e| e.text).filter(|t| !t.is_empty());
+        let out = translated.unwrap_or(text);
+        if watched() {
+            seen(text);
+            said(out);
+            if translated.is_some() {
+                remember_resolved(out);
+            } else if auditing() && now.is_some() {
+                remember(&MISSING, out);
+            }
+        }
+        out
+    });
+    (language, words)
+}
+
 /// The translation of words given by what they say, not as a literal
 /// (an alert's message, handed on as `&str`): None in English, and
 /// where the language has none.
 pub fn lookup(text: &str) -> Option<&'static str> {
     let out = if TRANSLATING.load(Ordering::Acquire) {
         let now = NOW.read().unwrap_or_else(|e| e.into_inner());
-        now.as_ref().and_then(|c| c.words.get(text)).map(|e| e.text).filter(|t| !t.is_empty())
+        now.catalog.as_ref().and_then(|c| c.words.get(text)).map(|e| e.text).filter(|t| !t.is_empty())
     } else {
         None
     };
@@ -727,7 +857,7 @@ pub fn en_with(pattern: &'static str, parts: &[&dyn Display]) -> String {
 /// English, and where it's none of Olo's sentences.
 pub fn of_said(text: &str) -> String {
     let found = if TRANSLATING.load(Ordering::Acquire) {
-        let now = NOW.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let now = NOW.read().unwrap_or_else(|e| e.into_inner()).catalog.clone();
         now.and_then(|c| c.retell(text))
     } else {
         None
@@ -791,7 +921,7 @@ fn count_in(n: u64, one: &'static str, other: &'static str, digits: &str) -> Str
         return said(if n == 1 { one } else { other });
     }
     let now = NOW.read().unwrap_or_else(|e| e.into_inner());
-    let Some(catalog) = now.as_ref() else { return said(if n == 1 { one } else { other }) };
+    let Some(catalog) = now.catalog.as_ref() else { return said(if n == 1 { one } else { other }) };
     let Some(entry) = catalog.words.get(other) else { return said(if n == 1 { one } else { other }) };
     let form = catalog.language.counting.form(n);
     let pattern = entry
@@ -818,7 +948,11 @@ fn count_in(n: u64, one: &'static str, other: &'static str, digits: &str) -> Str
 /// for saying how far a translation has got and as what's to translate.
 pub fn english() -> &'static [&'static str] {
     static LIST: OnceLock<Vec<&'static str>> = OnceLock::new();
-    LIST.get_or_init(|| text_of("en").lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(plain).collect())
+    if let Some(words) = LIST.get() {
+        return words;
+    }
+    let words = text_of("en").lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(plain).collect();
+    LIST.get_or_init(|| words)
 }
 
 /// How many of a language's words `asked` (the English) has: for
@@ -862,6 +996,114 @@ macro_rules! tr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{process::Command, sync::mpsc, thread, time::Duration};
+
+    const CATALOG_GUARD: Duration = Duration::from_secs(7);
+
+    thread_local! {
+        static BEFORE_CATALOG_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
+    }
+
+    pub(super) fn before_catalog_read() {
+        let wait = BEFORE_CATALOG_READ.with(|before| before.borrow_mut().take());
+        if let Some(wait) = wait {
+            wait();
+        }
+    }
+
+    fn with_private_catalogs(test: impl FnOnce()) {
+        const CHILD: &str = "OLO_TEST_CATALOG_PUBLICATION";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let words = dir.path().join("words");
+            std::fs::create_dir(&words).unwrap();
+            std::fs::write(dir.path().join("german.txt"), "Save\nSichern\n").unwrap();
+            std::os::unix::fs::symlink("../german.txt", words.join("de.txt")).unwrap();
+            std::fs::write(words.join("fr.txt"), "Save\nEnregistrer\n").unwrap();
+            std::fs::write(words.join("it.txt"), "Save\nSalva\n").unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+                .env_clear()
+                .env(CHILD, "1")
+                .env("HOME", dir.path())
+                .env("OLO_DATA", dir.path())
+                .output()
+                .unwrap();
+            let report = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && report.contains("test result: ok. 1 passed;"), "{report}{}", String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+        thread::spawn(|| {
+            thread::sleep(CATALOG_GUARD * 2);
+            std::process::exit(2);
+        });
+        test();
+    }
+
+    fn pause_catalog<T: Send + 'static>(load: impl FnOnce() -> T + Send + 'static) -> (mpsc::Sender<()>, thread::JoinHandle<T>) {
+        let (reading, reading_rx) = mpsc::channel();
+        let (resume, resume_rx) = mpsc::channel();
+        let pending = thread::spawn(move || {
+            BEFORE_CATALOG_READ.with(|before| {
+                before.replace(Some(Box::new(move || {
+                    reading.send(()).unwrap();
+                    resume_rx.recv_timeout(CATALOG_GUARD).unwrap();
+                })));
+            });
+            load()
+        });
+        reading_rx.recv_timeout(CATALOG_GUARD).unwrap();
+        (resume, pending)
+    }
+
+    #[test]
+    fn a_catalog_loading_in_the_background_cannot_overwrite_a_newer_choice() {
+        with_private_catalogs(|| {
+            assert!(set("de"));
+            let (resume, old) = pause_catalog(|| set("fr"));
+            let (current, current_rx) = mpsc::channel();
+            let newer = thread::spawn(move || {
+                let word = tr("Save");
+                let coverage = covered(language("it").unwrap(), ["Save"].into_iter());
+                let changed = set("de");
+                let _ = current.send((word, coverage, changed));
+            });
+            let while_loading = current_rx.recv_timeout(Duration::from_secs(3));
+            resume.send(()).unwrap();
+            let old_changed = old.join().unwrap();
+            newer.join().unwrap();
+            assert_eq!(while_loading, Ok(("Sichern", (1, 1), false)), "the pending catalog held up translation or a different catalog");
+            assert!(!old_changed, "the old choice was published after the newer one");
+            assert_eq!(tr("Save"), "Sichern");
+        });
+    }
+
+    #[test]
+    fn startup_words_keep_an_explicit_choice_of_the_current_language() {
+        with_private_catalogs(|| {
+            assert!(set("de"));
+            let (resume, startup) = pause_catalog(|| StartupLanguage::capture().prepare("fr"));
+            assert!(!set("de"));
+            resume.send(()).unwrap();
+            startup.join().unwrap().apply();
+            assert_eq!(tr("Save"), "Sichern");
+        });
+    }
+
+    #[test]
+    fn startup_words_do_not_cancel_a_newer_explicit_catalog_load() {
+        with_private_catalogs(|| {
+            assert!(set("de"));
+            let (resume_startup, startup) = pause_catalog(|| StartupLanguage::capture().prepare("fr"));
+            let (resume_explicit, explicit) = pause_catalog(|| start("it"));
+            resume_startup.send(()).unwrap();
+            startup.join().unwrap().apply();
+            let while_loading = tr("Save");
+            resume_explicit.send(()).unwrap();
+            explicit.join().unwrap();
+            assert_eq!((while_loading, tr("Save")), ("Sichern", "Salva"));
+        });
+    }
 
     #[test]
     fn german_refusals_keep_the_agent_and_the_stop_command() {

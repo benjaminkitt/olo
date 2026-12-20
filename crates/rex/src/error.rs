@@ -67,6 +67,12 @@ pub enum RexError {
     /// by itself.
     #[error("ssh error: the key of {0} isn’t known to this computer")]
     SshHostUnknown(String),
+    /// The host answered with a different key from the one on this line.
+    #[error("ssh error: the key of {host} isn’t the one this computer knows for it (line {line} of {path})")]
+    SshHostChanged { host: String, line: usize, path: std::path::PathBuf },
+    /// The host key or its certificate signer was revoked on this line.
+    #[error("ssh error: the key of {host} is revoked on this computer (line {line} of {path})")]
+    SshHostRevoked { host: String, line: usize, path: std::path::PathBuf },
     /// The host's SSH server explicitly refused agent forwarding
     /// (`AllowAgentForwarding no`, `ChannelMsg::Failure`, or missing
     /// `$SSH_AUTH_SOCK` exit status 42 in `AGENT_KEPT`).

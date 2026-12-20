@@ -3,11 +3,9 @@
 //! cancellation) what the speakers play. All on one thread: PipeWire's
 //! loop; the sound itself on PipeWire's real-time thread.
 //!
-//! The source stays for as long as the service runs, whatever changes
-//! behind it (another microphone, other settings: [`Engine::reconfigure`]),
-//! so a call in progress never loses its device. The captures exist only
-//! while the source streams: nothing records the microphone, and nothing
-//! runs, while no one listens.
+//! The source keeps its node across microphone and settings changes and
+//! when a capture is repaired. Captures run while a recording app is
+//! linked to the source.
 //!
 //! Nothing waits that needn't (Ben, 2026-11-07, of 40 ms: "we need that to
 //! be way more optimized so that it is not introducing any kind of
@@ -31,11 +29,12 @@
 //! and 30.0 ms. (An earlier pw-record probe had said 10 ms more of each,
 //! and so had this service.)
 
-use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
 use olo_protocol::voice::{Mode, NODE, Settings, gain};
 use olo_sync::Mutex;
@@ -109,6 +108,7 @@ type Trigger = Arc<std::sync::atomic::AtomicPtr<pw::sys::pw_stream>>;
 /// What the engine has been doing, for the state file.
 #[derive(Debug, Default)]
 pub struct Stats {
+    pub ready: AtomicBool,
     pub active: AtomicBool,
     pub frames: AtomicU64,
     pub frame_ns: AtomicU64,
@@ -150,6 +150,11 @@ pub enum Message {
     Quit,
 }
 
+pub enum Notice {
+    Changed,
+    Exited(String),
+}
+
 pub struct Engine {
     tx: pw::channel::Sender<Message>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -157,17 +162,20 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Start, telling `changed` (from PipeWire's thread) when the source
-    /// starts or stops streaming.
-    pub fn start(config: Config, changed: impl Fn() + Send + 'static) -> Engine {
+    pub fn start(config: Config, notify: impl Fn(Notice) + Send + 'static) -> Engine {
         let (tx, rx) = pw::channel::channel();
         let stats = Arc::new(Stats::default());
         let s = stats.clone();
         let thread = std::thread::Builder::new()
             .name("pipewire".into())
             .spawn(move || {
-                if let Err(e) = run(config, rx, s, changed) {
+                let notify = Rc::new(notify);
+                if let Err(e) = run(config, rx, s, {
+                    let notify = notify.clone();
+                    move || notify(Notice::Changed)
+                }) {
                     tracing::warn!("voice: {e}");
+                    notify(Notice::Exited(e));
                 }
             })
             .expect("thread");
@@ -289,21 +297,89 @@ fn samples_mut(bytes: &mut [u8]) -> &mut [f32] {
     s
 }
 
-/// The captures (microphone, speakers) for one configuration.
-struct Captures {
-    _streams: Vec<(pw::stream::StreamRc, Box<dyn std::any::Any>)>,
-    weak: Vec<pw::stream::StreamWeak>,
-}
-
-fn capture(
-    core: &pw::core::CoreRc,
-    target: &str,
-    monitor: bool,
-    latency: &str,
+struct CaptureFactory {
+    core: pw::core::CoreRc,
     processing: Arc<Mutex<Processing>>,
     stats: Arc<Stats>,
-    trigger: Option<Trigger>,
-) -> Result<(pw::stream::StreamRc, Box<dyn std::any::Any>), String> {
+    trigger: Trigger,
+    changed: Rc<Cell<bool>>,
+}
+
+struct CaptureLink {
+    active: Rc<Cell<bool>>,
+    _listener: pw::link::LinkListener,
+    _proxy: pw::link::Link,
+}
+
+struct CaptureStream {
+    links: HashMap<u32, CaptureLink>,
+    _listener: pw::stream::StreamListener<()>,
+    stream: pw::stream::StreamRc,
+}
+
+/// Give the policy manager time to make a link or finish a profile change.
+const LINK_GRACE: Duration = Duration::from_secs(1);
+const MAX_RETRY: Duration = Duration::from_secs(8);
+
+struct Capture {
+    target: String,
+    monitor: bool,
+    stream: Option<CaptureStream>,
+    retry_at: Option<Instant>,
+    retry_delay: Duration,
+}
+
+impl Capture {
+    fn open(&mut self, factory: &CaptureFactory, config: &Config, active: bool) {
+        match capture(factory, &self.target, self.monitor, &config.latency()) {
+            Ok(stream) => {
+                if active {
+                    let _ = stream.stream.set_active(true);
+                }
+                self.stream = Some(stream);
+            }
+            Err(e) => tracing::warn!("voice: capture from {}: {e}", self.target),
+        }
+    }
+
+    fn reset_retry(&mut self) {
+        self.retry_at = None;
+        self.retry_delay = LINK_GRACE;
+    }
+
+    fn check(&mut self, factory: &CaptureFactory, config: &Config, active: bool, now: Instant) -> Option<Instant> {
+        if !active {
+            return None;
+        }
+        let linked = self.stream.as_ref().is_some_and(|s| s.links.values().any(|l| l.active.get()) && matches!(s.stream.state(), pw::stream::StreamState::Streaming));
+        if linked {
+            self.reset_retry();
+            return None;
+        }
+
+        let deadline = *self.retry_at.get_or_insert(now + self.retry_delay);
+        if now >= deadline {
+            // Drop the node and its links before asking WirePlumber to link
+            // the replacement. Discard any partial frame from the old route.
+            self.stream = None;
+            {
+                let mut processing = factory.processing.lock().unwrap();
+                if self.monitor {
+                    processing.far.clear();
+                } else {
+                    processing.reset();
+                }
+            }
+            tracing::debug!("voice: reopening capture from {}", self.target);
+            self.open(factory, config, true);
+            self.retry_delay = (2 * self.retry_delay).min(MAX_RETRY);
+            self.retry_at = Some(Instant::now() + self.retry_delay);
+        }
+        self.retry_at
+    }
+}
+
+fn capture(factory: &CaptureFactory, target: &str, monitor: bool, latency: &str) -> Result<CaptureStream, String> {
     let name = if monitor { "Olo Voice: echo reference" } else { "Olo Voice: microphone" };
     let mut props = properties! {
         *pw::keys::MEDIA_TYPE => "Audio",
@@ -316,14 +392,21 @@ fn capture(
         *pw::keys::TARGET_OBJECT => target,
         // Ours alone: not something for the person to move about.
         "node.dont-reconnect" => "true",
+        "node.dont-fallback" => "true",
         "stream.dont-remix" => "false",
     };
     if monitor {
         props.insert("stream.capture.sink", "true");
     }
-    let stream = pw::stream::StreamRc::new(core.clone(), name, props).map_err(|e| e.to_string())?;
+    let stream = pw::stream::StreamRc::new(factory.core.clone(), name, props).map_err(|e| e.to_string())?;
+    let (processing, stats) = (factory.processing.clone(), factory.stats.clone());
+    let trigger = (!monitor).then(|| factory.trigger.clone());
     let listener = stream
         .add_local_listener_with_user_data(())
+        .state_changed({
+            let changed = factory.changed.clone();
+            move |_, _, _, _| changed.set(true)
+        })
         .process(move |stream, _| {
             let Some(mut buffer) = stream.dequeue_buffer() else { return };
             let data = &mut buffer.datas_mut()[0];
@@ -393,32 +476,68 @@ fn capture(
             &mut params,
         )
         .map_err(|e| e.to_string())?;
-    Ok((stream, Box::new(listener)))
+    Ok(CaptureStream { links: HashMap::new(), _listener: listener, stream })
 }
 
-fn captures(core: &pw::core::CoreRc, config: &Config, processing: &Arc<Mutex<Processing>>, stats: &Arc<Stats>, trigger: &Trigger) -> Result<Captures, String> {
-    let latency = config.latency();
-    let mut streams = vec![capture(core, &config.microphone, false, &latency, processing.clone(), stats.clone(), Some(trigger.clone()))?];
-    if let (Some(speakers), true) = (&config.speakers, config.settings.echo_cancellation) {
-        streams.push(capture(core, speakers, true, &latency, processing.clone(), stats.clone(), None)?);
-    }
-    let weak = streams.iter().map(|(s, _)| s.downgrade()).collect();
-    Ok(Captures { _streams: streams, weak })
+fn captures(factory: &CaptureFactory, config: &Config, active: bool) -> Vec<Capture> {
+    let microphone = (&config.microphone, false);
+    let monitor = config.speakers.as_ref().filter(|_| config.settings.echo_cancellation).map(|speakers| (speakers, true));
+    std::iter::once(microphone)
+        .chain(monitor)
+        .map(|(target, monitor)| {
+            let mut c = Capture { target: target.clone(), monitor, stream: None, retry_at: None, retry_delay: LINK_GRACE };
+            c.open(factory, config, active);
+            c
+        })
+        .collect()
 }
 
-fn set_active(weak: &[pw::stream::StreamWeak], on: bool) {
-    for w in weak {
-        if let Some(s) = w.upgrade() {
-            let _ = s.set_active(on);
-        }
-    }
+struct PendingCoreSync {
+    seq: spa::utils::result::AsyncSeq,
+    deadline: Instant,
+    error: String,
 }
 
-fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, changed: impl Fn() + Send + 'static) -> Result<(), String> {
+fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, changed: impl Fn() + 'static) -> Result<(), String> {
     pw::init();
     let mainloop = pw::main_loop::MainLoopRc::new(None).map_err(|e| e.to_string())?;
     let context = pw::context::ContextRc::new(&mainloop, None).map_err(|e| e.to_string())?;
     let core = context.connect_rc(None).map_err(|e| format!("can't reach PipeWire: {e}"))?;
+    let exit = Rc::new(Cell::new(None));
+    let pending_sync = Rc::new(RefCell::new(None::<PendingCoreSync>));
+    let _core_listener = core
+        .add_listener_local()
+        .error({
+            let (core, exit, pending_sync) = (core.clone(), exit.clone(), pending_sync.clone());
+            move |id, _, result, error| {
+                if id != pw::core::PW_ID_CORE {
+                    return;
+                }
+                if result == -libc::EPIPE {
+                    exit.set(Some(Err(format!("PipeWire: {error}"))));
+                    return;
+                }
+                // A node or link can vanish before a queued request reaches
+                // it. Check whether the core can still answer after an error.
+                let mut pending = pending_sync.borrow_mut();
+                if pending.is_none() {
+                    match core.sync(0) {
+                        Ok(seq) => *pending = Some(PendingCoreSync { seq, deadline: Instant::now() + Duration::from_secs(2), error: error.into() }),
+                        Err(e) => exit.set(Some(Err(format!("PipeWire: {error} ({e})")))),
+                    }
+                }
+            }
+        })
+        .done({
+            let pending_sync = pending_sync.clone();
+            move |id, seq| {
+                let mut pending = pending_sync.borrow_mut();
+                if id == pw::core::PW_ID_CORE && pending.as_ref().is_some_and(|p| seq == p.seq) {
+                    *pending = None;
+                }
+            }
+        })
+        .register();
 
     let processing = Arc::new(Mutex::new(Processing::new(&config)?));
     stats.latency_samples.store(processing.lock().unwrap().latency(), Relaxed);
@@ -450,11 +569,13 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
     .map_err(|e| e.to_string())?;
     // (The captures, made after it, trigger it; it goes after them.)
     trigger.store(source.as_raw_ptr(), std::sync::atomic::Ordering::Release);
-    let current = Rc::new(RefCell::new((config.clone(), captures(&core, &config, &processing, &stats, &trigger)?)));
+    let factory = Rc::new(CaptureFactory { core: core.clone(), processing: processing.clone(), stats: stats.clone(), trigger, changed: Rc::default() });
+    let current = Rc::new(RefCell::new((config.clone(), captures(&factory, &config, false))));
+    let changed = Rc::new(changed);
     // Recording or not: the captures (and so the microphone) on only while
     // something records from the source.
     let recording = Rc::new({
-        let (current, processing, stats) = (current.clone(), processing.clone(), stats.clone());
+        let (current, processing, stats, changed, capture_changed) = (current.clone(), processing.clone(), stats.clone(), changed.clone(), factory.changed.clone());
         move |on: bool| {
             if stats.active.load(Relaxed) == on {
                 return;
@@ -462,16 +583,30 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
             if on {
                 processing.lock().unwrap().reset();
             }
-            set_active(&current.borrow().1.weak, on);
+            for c in &mut current.borrow_mut().1 {
+                if !on {
+                    c.reset_retry();
+                }
+                if let Some(s) = &c.stream {
+                    let _ = s.stream.set_active(on);
+                }
+            }
             stats.active.store(on, Relaxed);
+            capture_changed.set(true);
             changed();
         }
     });
     let _source_listener = source
         .add_local_listener_with_user_data(())
         .state_changed({
-            let recording = recording.clone();
-            move |_, _, _, new| recording(matches!(new, pw::stream::StreamState::Streaming))
+            use pw::stream::StreamState;
+            let (exit, stats) = (exit.clone(), stats.clone());
+            move |_, _, _, new| match new {
+                StreamState::Paused | StreamState::Streaming if !stats.ready.swap(true, Relaxed) => changed(),
+                StreamState::Error(error) => exit.set(Some(Err(format!("processed source: {error}")))),
+                StreamState::Unconnected => exit.set(Some(Err("processed source disconnected".into()))),
+                _ => {}
+            }
         })
         .process({
             let (processing, stats) = (processing.clone(), stats.clone());
@@ -551,41 +686,68 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
     // paused again after the first call, the microphone open and the noise
     // model running for good.
     let registry = core.get_registry_rc().map_err(|e| e.to_string())?;
-    let readers: Rc<RefCell<std::collections::HashSet<u32>>> = Rc::default();
+    let readers: Rc<RefCell<HashSet<u32>>> = Rc::default();
     let _links = registry
         .add_listener_local()
         .global({
             let (readers, recording, source) = (readers.clone(), recording.clone(), source.downgrade());
+            let (registry, current, capture_changed) = (registry.clone(), current.clone(), factory.changed.clone());
             move |g| {
-                let ours = source.upgrade().map(|s| s.node_id());
-                let from = g.props.and_then(|p| p.get("link.output.node")).and_then(|n| n.parse::<u32>().ok());
-                if g.type_ == pw::types::ObjectType::Link && from.is_some() && from == ours {
+                if g.type_ != pw::types::ObjectType::Link {
+                    return;
+                }
+                let Some(props) = g.props else { return };
+                let from = props.get("link.output.node").and_then(|n| n.parse::<u32>().ok());
+                if from.is_some() && from == source.upgrade().map(|s| s.node_id()) {
                     readers.borrow_mut().insert(g.id);
                     recording(true);
+                }
+                let Some(to) = props.get("link.input.node").and_then(|n| n.parse::<u32>().ok()) else { return };
+                let mut cur = current.borrow_mut();
+                if let Some(capture) = cur.1.iter_mut().filter_map(|c| c.stream.as_mut()).find(|s| s.stream.node_id() == to)
+                    && let Ok(link) = registry.bind::<pw::link::Link, _>(g)
+                {
+                    let active = Rc::new(Cell::new(false));
+                    let listener = link
+                        .add_listener_local()
+                        .info({
+                            let (active, capture_changed) = (active.clone(), capture_changed.clone());
+                            move |info| {
+                                let linked = matches!(info.state(), pw::link::LinkState::Active);
+                                if active.replace(linked) != linked {
+                                    capture_changed.set(true);
+                                }
+                            }
+                        })
+                        .register();
+                    capture.links.insert(g.id, CaptureLink { active, _listener: listener, _proxy: link });
+                    capture_changed.set(true);
                 }
             }
         })
         .global_remove({
             let (readers, recording) = (readers.clone(), recording.clone());
+            let (current, capture_changed) = (current.clone(), factory.changed.clone());
             move |id| {
                 let mut r = readers.borrow_mut();
                 if r.remove(&id) && r.is_empty() {
                     drop(r);
                     recording(false);
                 }
+                for s in current.borrow_mut().1.iter_mut().filter_map(|c| c.stream.as_mut()) {
+                    if s.links.remove(&id).is_some() {
+                        capture_changed.set(true);
+                    }
+                }
             }
         })
         .register();
 
-    let weak = mainloop.downgrade();
     let _rx = rx.attach(mainloop.loop_(), {
-        let (core, processing, stats, source, trigger) = (core.clone(), processing.clone(), stats.clone(), source.downgrade(), trigger.clone());
+        let (factory, current, stats, source, exit) = (factory.clone(), current.clone(), stats.clone(), source.downgrade(), exit.clone());
+        let processing = processing.clone();
         move |message| match message {
-            Message::Quit => {
-                if let Some(l) = weak.upgrade() {
-                    l.quit();
-                }
-            }
+            Message::Quit => exit.set(Some(Ok(()))),
             Message::Reconfigure(config) => {
                 let mut cur = current.borrow_mut();
                 if cur.0 == *config {
@@ -616,14 +778,9 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
                     }
                 }
                 // Drop the old captures before making the new.
-                cur.1 = Captures { _streams: Vec::new(), weak: Vec::new() };
-                match captures(&core, &config, &processing, &stats, &trigger) {
-                    Ok(c) => {
-                        set_active(&c.weak, stats.active.load(Relaxed));
-                        cur.1 = c;
-                    }
-                    Err(e) => tracing::warn!("voice: {e}"),
-                }
+                cur.1.clear();
+                cur.1 = captures(&factory, &config, stats.active.load(Relaxed));
+                factory.changed.set(true);
                 // Named after the microphone it listens to now, and at the
                 // mode's quantum.
                 if (cur.0.description() != config.description() || cur.0.settings.mode != config.settings.mode)
@@ -643,8 +800,31 @@ fn run(config: Config, rx: pw::channel::Receiver<Message>, stats: Arc<Stats>, ch
         }
     });
     tracing::info!("voice: source {NODE}, listening to {}", config.microphone);
-    mainloop.run();
-    Ok(())
+    let mut deadline = None;
+    loop {
+        if let Some(result) = exit.take() {
+            return result;
+        }
+        let now = Instant::now();
+        let core_deadline = {
+            let pending = pending_sync.borrow();
+            if let Some(p) = pending.as_ref().filter(|p| now >= p.deadline) {
+                return Err(format!("PipeWire stopped responding after: {}", p.error));
+            }
+            pending.as_ref().map(|p| p.deadline)
+        };
+        if factory.changed.replace(false) || deadline.is_some_and(|t| now >= t) {
+            let (config, captures) = &mut *current.borrow_mut();
+            let active = stats.active.load(Relaxed);
+            deadline = captures.iter_mut().filter_map(|c| c.check(&factory, config, active, now)).min();
+        }
+        let next = deadline.into_iter().chain(core_deadline).min();
+        let wait = next.map_or(pw::loop_::Timeout::Infinite, |at| pw::loop_::Timeout::Finite(at.saturating_duration_since(Instant::now()).max(Duration::from_millis(1))));
+        let result = mainloop.loop_().iterate(wait);
+        if result < 0 && result != -libc::EINTR {
+            return Err(format!("PipeWire loop: {}", std::io::Error::from_raw_os_error(-result)));
+        }
+    }
 }
 
 #[cfg(test)]

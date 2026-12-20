@@ -18,6 +18,7 @@ olo-interface.workspace = true
 olo-crash.workspace = true
 olo-sync.workspace = true
 olo-kit-base.workspace = true
+olo-files.workspace = true
 olo-protocol.workspace = true
 olo-theme.workspace = true
 olo-syntax.workspace = true

@@ -732,11 +732,10 @@ pub trait ScreenSource: Send + Sync {
         self.delete()
     }
 
-    /// Move all movable windows on this screen to the person's display
-    /// (`to`: `Some((workspace_index, output_name))`, or `None` for active
-    /// workspace). Returns descriptions of windows that stayed.
-    fn give_windows(&self, to: Option<(u32, String)>) -> Result<Vec<String>, String> {
-        let _ = to;
+    /// Move all movable windows to the person's display and return the move and
+    /// placement report. `expected_started` identifies the session chosen by the
+    /// caller. `to` names the workspace and output, or is `None` for the active workspace.
+    fn give_windows(&self, _expected_started: Option<u64>, _to: Option<(u32, String)>) -> Result<crate::moving::Outcome, String> {
         Err("moving windows isn't supported for this screen".into())
     }
 

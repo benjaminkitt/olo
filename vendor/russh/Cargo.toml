@@ -363,6 +363,9 @@ version = "4"
 [target.'cfg(not(target_os = "windows"))'.dev-dependencies.tokio-fd]
 version = "0.3"
 
+[target.'cfg(unix)'.dependencies.libc]
+version = "0.2"
+
 [target."cfg(windows)".dependencies.pageant]
 version = "0.2"
 

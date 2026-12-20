@@ -7579,9 +7579,6 @@ Duur van indrukken:
 Hold it there…
 Houd zo vast…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-Houd de toets ingedrukt en sleep binnen een venster met een Olo-kader. Met de linkerknop verplaats je het venster en met de rechterknop wijzig je de grootte. Zolang je de toets ingedrukt houdt, krijgt de app geen klikken met de linker- of rechterknop.
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 Houd de microfoonknop ingedrukt terwijl u spreekt. U kunt ook eenmaal klikken om op te nemen en daarna op Verzenden klikken.
 
@@ -15523,6 +15520,9 @@ Saving {}…
 
 Saving…
 Opslaan…
+
+Exporting…
+Exporteren…
 
 Scala
 Scala
@@ -24134,6 +24134,9 @@ In de prullenbak gebleven: {} en {} meer.
 
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {} antwoordde met een andere sleutel dan deze computer van hem kent (nu {}; de bekende staat op regel {} van {}). Misschien zit iemand tussen jou en de host, of is de host opnieuw geïnstalleerd. Er is niets naar hem gestuurd. Als hij opnieuw is geïnstalleerd, vergeet dan de oude sleutel met: ssh-keygen -R {}
+
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} antwoordde met een sleutel die op deze computer is ingetrokken ({}, ingetrokken op regel {} van {}). Er is niets naar de host gestuurd. Zolang die regel er staat, wordt de sleutel geweigerd.
 
 {} answered {} (not a speed test server?)
 {} antwoordde {} (geen snelheidstestserver?)
@@ -35278,6 +35281,12 @@ Agentschermen kon niet vaststellen bij welke app dat venster hoort.
 Some windows stayed on the agent screen.
 Sommige vensters zijn op het agentscherm gebleven.
 
+The windows didn’t reach {}. They are on your desktop.
+De vensters zijn niet in {} terechtgekomen. Ze staan op uw bureaublad.
+
+Some windows didn’t reach {}. They are on your desktop.
+Sommige vensters zijn niet in {} terechtgekomen. Ze staan op uw bureaublad.
+
 The windows couldn’t be moved.
 De vensters konden niet worden verplaatst.
 
@@ -35461,12 +35470,6 @@ De instellingen- en statusmap van Olo overlappen elkaar ({} ligt in {}), zodat B
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Twee paden leiden naar hetzelfde beveiligde bestand of dezelfde beveiligde map ({} is hetzelfde als {}), zodat Back-up ze niet uit elkaar kan houden. Er is niets geschreven.
 
-“{}” can’t be saved here with its styles.
-‘{}’ kan hier niet met zijn stijlen worden opgeslagen.
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-Deze schijf kan de lettertypen, kleuren en afbeeldingen van het document niet bewaren, dus er is niets opgeslagen. Kies Bestand ▸ Exporteren voor een indeling zoals OpenDocument om ze te behouden, of sla het document op een andere schijf op.
-
 The styles of “{}” couldn’t be read.
 De stijlen van ‘{}’ konden niet worden gelezen.
 
@@ -35509,6 +35512,12 @@ Er is al een andere import bezig. Wacht tot die klaar is en probeer het dan opni
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Back-up kan het vervangen van de sleutel van deze computer niet ongedaan maken zonder ten minste één lokaal bestand ervan hier. Er is niets gewijzigd. Zet eerst de lokale bestanden terug of laat Token Manager uitgevinkt.
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: Back-up kan het vervangen van de sleutel van deze computer niet ongedaan maken zonder ‘passwords.vault’ hier. Er is niets gewijzigd. Zet het bestand terug, of open Passwords om een nieuwe kluis te starten, en importeer opnieuw. Of laat Passwords uitgevinkt.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: schrijven naar de aanmeldsleutelbos is mislukt en Back-up kon niet controleren of de waarde is gewijzigd. Importeer ‘{}’ met alleen {} aangevinkt om terug te zetten wat er eerder stond.
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: schrijven naar de aanmeldsleutelbos is mislukt en Back-up kon niet controleren of de waarde is gewijzigd. Importeer ‘{}’ om terug te zetten wat er eerder stond.
 
@@ -35536,8 +35545,8 @@ Deze aanmelding hoort bij Token Manager en verstoort uw andere sessies niet.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Deze aanmelding hoort bij Token Manager op {} en verstoort uw andere sessies niet.
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit was het document nog aan het lezen of opslaan, dus de kopie is niet opgeslagen.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit was het document nog aan het lezen, opslaan of exporteren. De kopie is daarom niet opgeslagen.
 
 The document closed before the copy could be saved.
 Het document is gesloten voordat de kopie kon worden opgeslagen.
@@ -35548,8 +35557,14 @@ Het bestand van het document kon niet worden gelezen, dus de kopie is niet opges
 The document’s file couldn’t be read, so nothing was exported.
 Het bestand van het document kon niet worden gelezen, dus er is niets geëxporteerd.
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit was het document nog aan het lezen of het venster is gesloten, dus er is niets geëxporteerd.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit staat op het punt te herstarten voor een upgrade, dus er is niets geëxporteerd. Exporteer opnieuw na de herstart.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit was het document nog aan het lezen, opslaan of exporteren. Er is daarom niets geëxporteerd.
+
+The document closed before it could be exported.
+Het document is gesloten voordat het kon worden geëxporteerd.
 
 Import stopped part-way
 Importeren halverwege gestopt
@@ -35836,3 +35851,344 @@ De afbeeldingen ervan konden niet worden opgeslagen. Maak ruimte vrij in uw thui
 
 Its pictures couldn’t be stored. {}
 De afbeeldingen ervan konden niet worden opgeslagen. {}
+
+Save changes to “{}” before closing?
+Wijzigingen in ‘{}’ opslaan voordat u sluit?
+
+Save changes to “{}” before quitting?
+Wijzigingen in ‘{}’ opslaan voordat u afsluit?
+
+Save changes to “{}” before reverting?
+Wijzigingen in ‘{}’ opslaan voordat u terugkeert naar de opgeslagen versie?
+
+Save changes to “{}” before moving on?
+Wijzigingen in ‘{}’ opslaan voordat u verdergaat?
+
+Your changes will be lost if you don’t save them.
+Uw wijzigingen gaan verloren als u ze niet opslaat.
+
+Save changes to {n} documents before quitting?
+one: Wijzigingen in {n} document opslaan voordat u afsluit?
+other: Wijzigingen in {n} documenten opslaan voordat u afsluit?
+
+Save changes to {n} documents before closing?
+one: Wijzigingen in {n} document opslaan voordat u sluit?
+other: Wijzigingen in {n} documenten opslaan voordat u sluit?
+
+Save changes to {n} files before quitting?
+one: Wijzigingen in {n} bestand opslaan voordat u afsluit?
+other: Wijzigingen in {n} bestanden opslaan voordat u afsluit?
+
+Save changes to {n} files before closing?
+one: Wijzigingen in {n} bestand opslaan voordat u sluit?
+other: Wijzigingen in {n} bestanden opslaan voordat u sluit?
+
+Save {n} messages as drafts before quitting?
+one: {n} bericht als concept opslaan voordat u afsluit?
+other: {n} berichten als concept opslaan voordat u afsluit?
+
+Save {n} messages as drafts before closing?
+one: {n} bericht als concept opslaan voordat u sluit?
+other: {n} berichten als concept opslaan voordat u sluit?
+
+Messages you don’t save will be lost.
+Berichten die u niet opslaat, gaan verloren.
+
+The {n} that were never saved go to {} under the names shown.
+one: Het document dat nog nooit is opgeslagen komt onder de getoonde naam in {}.
+other: De {n} documenten die nog nooit zijn opgeslagen komen onder de getoonde namen in {}.
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: De map ‘{0}’ is niet gevonden; het document dat nog nooit is opgeslagen komt onder de getoonde naam in {1}.
+other: De map ‘{0}’ is niet gevonden; de {n} documenten die nog nooit zijn opgeslagen komen onder de getoonde namen in {1}.
+
+Saving {n} documents…
+one: {n} document opslaan…
+other: {n} documenten opslaan…
+
+Saving {n} files…
+one: {n} bestand opslaan…
+other: {n} bestanden opslaan…
+
+Saving {n} messages as drafts…
+one: {n} bericht als concept opslaan…
+other: {n} berichten als concept opslaan…
+
+{n} documents couldn’t be saved.
+one: {n} document kon niet worden opgeslagen.
+other: {n} documenten konden niet worden opgeslagen.
+
+{n} files couldn’t be saved.
+one: {n} bestand kon niet worden opgeslagen.
+other: {n} bestanden konden niet worden opgeslagen.
+
+{n} messages couldn’t be saved as drafts.
+one: {n} bericht kon niet als concept worden opgeslagen.
+other: {n} berichten konden niet als concept worden opgeslagen.
+
+The other {n} documents were saved.
+one: Het andere document is opgeslagen.
+other: De andere {n} documenten zijn opgeslagen.
+
+The other {n} files were saved.
+one: Het andere bestand is opgeslagen.
+other: De andere {n} bestanden zijn opgeslagen.
+
+The other {n} messages were saved as drafts.
+one: Het andere bericht is als concept opgeslagen.
+other: De andere {n} berichten zijn als concept opgeslagen.
+
+{} is still open, and nothing was closed.
+{} is nog geopend en er is niets gesloten.
+
+Saved
+Opgeslagen
+
+{} · Not saved
+{} · Niet opgeslagen
+
+Not saved
+Niet opgeslagen
+
+There isn’t enough room on the disk for “{}”.
+Er is niet genoeg ruimte op de schijf voor ‘{}’.
+
+You don’t have permission to change “{}”.
+U hebt geen rechten om ‘{}’ te wijzigen.
+
+You don’t have permission to save in “{}”.
+U hebt geen rechten om in ‘{}’ op te slaan.
+
+“{}” is on a read-only disk.
+‘{}’ staat op een alleen-lezen schijf.
+
+The folder “{}” can’t be found.
+De map ‘{}’ is niet gevonden.
+
+“{0}” is on “{1}”, which isn’t connected.
+‘{0}’ staat op ‘{1}’, dat niet is verbonden.
+
+“{}” changed outside this window.
+‘{}’ is buiten dit venster gewijzigd.
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+Nieuwe bestanden kunnen niet in ‘{}’ worden opgeslagen zonder het risico een ander bestand te vervangen.
+
+It couldn’t be written ({}).
+Kon niet worden geschreven ({}).
+
+Untitled
+Naamloos
+
+Untitled {}
+Naamloos {}
+
+Saved in {}
+Opgeslagen in {}
+
+Saved in {n} folders
+one: Opgeslagen in {n} map
+other: Opgeslagen in {n} mappen
+
+Save new documents in:
+Nieuwe documenten opslaan in:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+De map ‘{0}’ is niet gevonden. Nieuwe documenten gaan naar {1} totdat die map weer beschikbaar is.
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+Wanneer u ‘Alles opslaan’ kiest, gaan documenten die nog nooit zijn opgeslagen naar deze map en opent het venster Opslaan hier voor nieuwe documenten.
+
+Accent Colour
+Accentkleur
+
+Accent colour:
+Accentkleur:
+
+The project’s accent colour wasn’t changed: {}
+De accentkleur van het project is niet gewijzigd: {}
+
+The accent colour of “{}” wasn’t changed: {}
+De accentkleur van ‘{}’ is niet gewijzigd: {}
+
+{} on {}, {}
+{} op {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{} heeft de accentkleur van project ‘{}’ gewijzigd in {}
+
+{} removed the accent colour of the project “{}”
+{} heeft de accentkleur van project ‘{}’ verwijderd
+
+Rich Text (RTF)
+Opgemaakte tekst (RTF)
+
+fonts
+lettertypen
+
+text sizes
+tekstgrootten
+
+colours
+kleuren
+
+underline
+onderstreping
+
+alignment
+uitlijning
+
+indents
+inspringingen
+
+tab stops
+tabstops
+
+table column widths
+kolombreedten van tabellen
+
+picture sizes
+afbeeldingsgrootten
+
+header and footer
+kop- en voettekst
+
+spaces or tabs at the start of a line
+spaties of tabs aan het begin van een regel
+
+unreadable pictures
+onleesbare afbeeldingen
+
+List join: {}, {}
+{}, {}
+
+Markdown can’t keep: {}.
+Markdown kan dit niet bewaren: {}.
+
+Plain Text keeps only the text of this document.
+Platte tekst bewaart alleen de tekst van dit document.
+
+Markdown keeps everything in this document.
+Markdown bewaart alles in dit document.
+
+Rich Text keeps everything in this document.
+Opgemaakte tekst bewaart alles in dit document.
+
+Plain Text keeps everything in this document.
+Platte tekst bewaart alles in dit document.
+
+Checking what each format keeps…
+Controleren wat elke indeling bewaart…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+‘{}’ is een bestand met platte tekst en kan de opmaak van dit document niet bewaren. Kies een indeling om het in op te slaan.
+
+“{}” changed outside this window. Save it under another name, or replace it.
+‘{}’ is buiten dit venster gewijzigd. Sla het onder een andere naam op of vervang het.
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+StyledEdit kan geen nieuw bestand in ‘{}’ opslaan zonder het risico een ander bestand te vervangen. Kies een andere map.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+‘{}’ is niet vervangen. Het bestand is buiten dit venster gewijzigd. Het oorspronkelijke bestand is bewaard als ‘{}’. Sla het onder een andere naam op.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+‘{}’ is niet vervangen. Het bestand is buiten dit venster gewijzigd. Het oorspronkelijke bestand is in ‘{}’ bewaard als ‘{}’. Sla het onder een andere naam op.
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+‘{}’ is niet vervangen. Het bestand is buiten dit venster gewijzigd. Sla het onder een andere naam op.
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+‘{}’ is niet vervangen. Het bestand kan niet worden gelezen. Sla het onder een andere naam op.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+‘{}’ is niet vervangen. Het oorspronkelijke bestand kan in deze map niet naast het nieuwe bestand worden bewaard. Sla het onder een andere naam op.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+‘{}’ is niet vervangen. Het oorspronkelijke bestand kan in ‘{}’ niet naast het nieuwe bestand worden bewaard. Sla het onder een andere naam op.
+
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+‘{}’ is niet opgeslagen. Bij opslaan wordt dit document als tekst geschreven, en een naam die eindigt op ‘{}’ wordt gelezen als een ander soort document. Kies een andere naam of maak met Bestand ▸ Exporteren een kopie in die indeling.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+‘{}’ is gewijzigd terwijl het werd opgeslagen, en StyledEdit kon het bestand niet onder die naam terugzetten. Wat daar stond, heet nu ‘{}’ in dezelfde map.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+‘{}’ is gewijzigd terwijl het werd opgeslagen, en StyledEdit kon het bestand niet onder die naam terugzetten. Wat daar stond, heet nu ‘{}’ in ‘{}’.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+‘{}’ is gewijzigd terwijl het werd opgeslagen, dus het document is niet opgeslagen. Wat daar stond, heeft die naam weer. Een bestand dat van het opslaan is overgebleven en wijzigingen van een ander programma kan bevatten, heet nu ‘{}’ in dezelfde map.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+‘{}’ is gewijzigd terwijl het werd opgeslagen, dus het document is niet opgeslagen. Wat daar stond, heeft die naam weer. Een bestand dat van het opslaan is overgebleven en wijzigingen van een ander programma kan bevatten, heet nu ‘{}’ in ‘{}’.
+
+The original file was kept as “{}”.
+Het oorspronkelijke bestand is bewaard als ‘{}’.
+
+Couldn’t finish saving “{}”.
+‘{}’ kon niet volledig worden opgeslagen.
+
+The original file was kept in this folder as “{}”.
+Het oorspronkelijke bestand is in deze map bewaard als ‘{}’.
+
+The original file was kept in “{}” as “{}”.
+Het oorspronkelijke bestand is in ‘{}’ bewaard als ‘{}’.
+
+Replace “{}”?
+‘{}’ vervangen?
+
+The original file will be kept in this folder as “{}”.
+Het oorspronkelijke bestand wordt in deze map bewaard als ‘{}’.
+
+The original file will be kept in “{}” as “{}”.
+Het oorspronkelijke bestand wordt in ‘{}’ bewaard als ‘{}’.
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+‘{}’ is een koppeling naar een bestand dat er niet is, dus er is niets opgeslagen. Kies een andere naam.
+
+{} (original)
+{} (origineel)
+
+{} (original {})
+{} (origineel {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+Een deel ervan is langer dan 120 tekens, dus ze kunnen niet bij ‘{}’ bewaard worden. De tekst is opgeslagen, en de kop- en voettekst blijven in dit venster. Maak dat deel korter in Kop- en voettekst of sla het document op als opgemaakte tekst om ze te bewaren.
+
+styles and links in code
+opmaak en links in code
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+‘{}’ heeft nog de opmaak die dit document had toen het werd geopend. Kies een indeling om het document in op te slaan.
+
+“{}” already exists. Replace it?
+‘{}’ bestaat al. Vervangen?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+‘{}’ is een map. Kies een andere naam, of open de map om erin op te slaan.
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+‘{}’ is geen bestand, dus het kan niet worden vervangen. Kies een andere naam.
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+Er kon niet worden vastgesteld of ‘{}’ al in deze map bestaat, dus er is niets opgeslagen. Kies een andere naam of een andere map.
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+one: StyledEdit kan {n} document niet in het eigen bestand opslaan, dus het wordt naast het origineel opgeslagen onder de getoonde naam.
+other: StyledEdit kan {n} documenten niet in hun eigen bestanden opslaan, dus ze worden naast de originelen opgeslagen onder de getoonde namen.
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit kan niet zien of ‘{}’ buiten dit venster is gewijzigd.
+
+The picture “{}” can’t be read.
+De afbeelding ‘{}’ kan niet worden gelezen.
+
+{n} pictures in this document can’t be read.
+one: {n} afbeelding in dit document kan niet worden gelezen.
+other: {n} afbeeldingen in dit document kunnen niet worden gelezen.
+
+“{}” is a link to a file that isn’t there.
+‘{}’ is een koppeling naar een bestand dat er niet is.
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit kan niet zien of ‘{}’ buiten dit venster is gewijzigd. Sla het onder een andere naam op of vervang het.

@@ -5,9 +5,13 @@
 //! its pre-scaled pictures; then freedesktop icon themes) and decoding.
 
 use std::{
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
+
+#[cfg(test)]
+mod open_tests;
 
 #[cfg(test)]
 #[path = "../../../tools/dev/test_dir.rs"]
@@ -54,7 +58,7 @@ pub fn own_icon(theme: &str, name: &str) -> Option<PathBuf> {
 /// of its own (the icon theme other programs read, a web page).
 pub fn render_own_icon(theme: &str, name: &str, px: u32) -> Option<Image> {
     let path = own_icon(theme, name)?;
-    let drawing = std::fs::read(&path).ok()?;
+    let drawing = icon_bytes(&path, ICON_LIMIT)?;
     match themes::recolour(theme).filter(|_| !themes::is_its_own(theme, &path)) {
         Some(rules) => svg::render(rules.apply(name, std::str::from_utf8(&drawing).ok()?).as_bytes(), px, true),
         None => svg::render(&drawing, px, true),
@@ -78,6 +82,7 @@ pub fn own_icons_stamp<'a>(theme: &str, names: impl Iterator<Item = &'a str>) ->
 
 /// Directories holding Olo's data (icons/, backgrounds/, ...).
 pub fn data_dirs() -> &'static [PathBuf] {
+    const BUILD_DIR_LIMIT: u64 = 16 * 1024;
     static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
     DIRS.get_or_init(|| {
         let mut v = Vec::new();
@@ -132,7 +137,7 @@ pub fn data_dirs() -> &'static [PathBuf] {
             let installed = Path::new(&home).join(".local/share/olo");
             // The tree it was built from (recorded by the installer): new
             // data shows up there before an upgrade copies it over.
-            let tree = std::fs::read_to_string(installed.join("build-dir")).ok().and_then(|t| Path::new(t.trim()).ancestors().nth(2).map(|r| r.join("data")));
+            let tree = reference::read_text(&installed.join("build-dir"), BUILD_DIR_LIMIT).and_then(|t| Path::new(t.trim()).ancestors().nth(2).map(|r| r.join("data")));
             if !v.contains(&installed) {
                 v.push(installed);
             }
@@ -331,22 +336,41 @@ impl Image {
 const ICON_LIMIT: usize = 4 * 1024 * 1024;
 
 fn icon_bytes(path: &Path, limit: usize) -> Option<Vec<u8>> {
-    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
-    if !path.is_file() {
-        return None;
-    }
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > limit as u64 {
-        return None;
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
-    (bytes.len() <= limit).then_some(bytes)
+    #[cfg(test)]
+    open_tests::before_read(path);
+    reference::read_bytes(path, limit as u64)
 }
 
 pub fn decode_png(path: &Path) -> Option<Image> {
-    decode_pixels(std::io::BufReader::new(std::fs::File::open(path).ok()?), usize::MAX)
+    let (file, length) = reference::open_regular(path)?;
+    decode_pixels(io::BufReader::new(PngInput { file, length, position: 0 }), usize::MAX)
+}
+
+// Stream the PNG with a fixed end even if the opened file keeps growing.
+struct PngInput {
+    file: std::fs::File,
+    length: u64,
+    position: u64,
+}
+
+impl Read for PngInput {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let available = self.length.saturating_sub(self.position).min(bytes.len() as u64) as usize;
+        let read = self.file.read(&mut bytes[..available])?;
+        self.position += read as u64;
+        Ok(read)
+    }
+}
+
+impl Seek for PngInput {
+    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+        let position = match position {
+            SeekFrom::End(offset) => SeekFrom::Start(self.length.checked_add_signed(offset).ok_or(io::ErrorKind::InvalidInput)?),
+            other => other,
+        };
+        self.position = self.file.seek(position)?;
+        Ok(self.position)
+    }
 }
 
 fn decode_pixels(input: impl std::io::BufRead + std::io::Seek, max_pixels: usize) -> Option<Image> {
@@ -487,14 +511,11 @@ pub fn exec_self(cmd: &std::process::Command) -> std::io::Error {
 /// Check the installed replacement before passing it a reader at exec.
 /// The reader still has to authenticate every packet.
 pub fn supports_reader(program: &Path, marker: &[u8]) -> bool {
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
     if marker.is_empty() || marker.len() > 32768 {
         return false;
     }
-    let Ok(mut file) = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(program) else { return false };
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return false;
-    }
+    let Some((file, length)) = reference::open_regular(program) else { return false };
+    let mut file = file.take(length);
     let mut buf = [0u8; 32768];
     let mut kept = 0;
     while let Ok(n) = file.read(&mut buf[kept..]) {
@@ -809,9 +830,10 @@ pub fn display_path(p: &Path) -> String {
 /// A user folder from `user-dirs.dirs` (`"PICTURES"`, `"DESKTOP"`, ...), if
 /// it is set and exists; otherwise None (callers fall back to home).
 pub fn user_dir(name: &str) -> Option<PathBuf> {
+    const USER_DIRS_LIMIT: u64 = 128 * 1024;
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
-    let text = std::fs::read_to_string(config.join("user-dirs.dirs")).ok()?;
+    let text = reference::read_text(&config.join("user-dirs.dirs"), USER_DIRS_LIMIT)?;
     parse_user_dir(&text, name, &home).filter(|d| d.is_dir())
 }
 
@@ -897,6 +919,10 @@ mod op_link_tests {
     }
 }
 
+// The shell launch test makes its pipe writer inheritable while it spawns.
+#[cfg(test)]
+static TEST_CHILD_SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod user_dir_tests {
     use super::*;
@@ -914,12 +940,13 @@ mod user_dir_tests {
         assert_eq!(unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) }, 0, "{}", std::io::Error::last_os_error());
         // SAFETY: the pipe's two ends, just made, owned by nothing else.
         let (read, write) = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
-        // (Its writing end kept open across exec for the shell alone: no other test of this
-        // crate starts a program that would hold it too.)
+        let spawning = TEST_CHILD_SPAWN.lock().unwrap();
+        // Keep the writing end open across exec for this shell.
         // SAFETY: a descriptor of ours, open.
         assert_eq!(unsafe { libc::fcntl(write.as_raw_fd(), libc::F_SETFD, 0) }, 0, "{}", std::io::Error::last_os_error());
         spawn_detached(&format!("printf %s \"$PATH\" > /dev/fd/{}", write.as_raw_fd())).unwrap();
         drop(write);
+        drop(spawning);
         let mut path = String::new();
         std::io::Read::read_to_string(&mut std::fs::File::from(read), &mut path).unwrap();
         let ours = std::env::current_exe().unwrap().parent().unwrap().to_owned();
@@ -934,5 +961,139 @@ mod user_dir_tests {
         assert_eq!(parse_user_dir(text, "MUSIC", home), None);
         assert_eq!(parse_user_dir(text, "VIDEOS", home), Some(PathBuf::from("/srv/videos")));
         assert_eq!(parse_user_dir(text, "TEMPLATES", home), None);
+    }
+}
+
+#[cfg(test)]
+mod config_read_tests {
+    use super::*;
+    use std::{
+        ffi::CString,
+        fs,
+        os::unix::{fs::symlink, net::UnixListener},
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    fn in_private_config(cases: &[&str], run: impl FnOnce(&str, &Path)) {
+        const CASE: &str = "OLO_TEST_XDG_CONFIG_READ";
+        if let Ok(case) = std::env::var(CASE) {
+            let root = std::env::current_dir().unwrap();
+            assert_eq!(std::env::var_os("HOME").map(PathBuf::from), Some(root.join("home")));
+            assert_eq!(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from), Some(root.join("config")));
+            assert_eq!(std::env::var_os("OLO_DATA").map(PathBuf::from), Some(root.join("data")));
+            run(&case, &root);
+            return;
+        }
+
+        for case in cases {
+            let scratch = crate::test_dir::new("xdg-config-");
+            let root = scratch.path();
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .current_dir(root)
+                .env_clear()
+                .env(CASE, case)
+                .env("HOME", root.join("home"))
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env("OLO_DATA", root.join("data"))
+                .env("TMPDIR", root);
+            let mut child = {
+                let _spawning = TEST_CHILD_SPAWN.lock().unwrap();
+                command.spawn().unwrap()
+            };
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    assert!(status.success(), "{case}: {status}");
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    child.wait().unwrap();
+                    panic!("{case}: the XDG lookup did not return");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    fn fifo(path: &Path) {
+        let name = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: The name is NUL-terminated and points inside the test's private directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    #[test]
+    fn data_dirs_skip_a_fifo_build_marker_even_with_an_override() {
+        in_private_config(&["FIFO build-dir"], |_, root| {
+            let installed = root.join("home/.local/share/olo");
+            let override_data = root.join("data");
+            fs::create_dir_all(&installed).unwrap();
+            fs::create_dir_all(override_data.join("words")).unwrap();
+            fs::write(override_data.join("words/fr.txt"), "Save\nEnregistrer\n").unwrap();
+            fifo(&installed.join("build-dir"));
+            let dirs = data_dirs();
+            assert_eq!(dirs.first(), Some(&override_data));
+            assert!(dirs.contains(&installed));
+        });
+    }
+
+    #[test]
+    fn user_dirs_skip_a_fifo_or_socket_config() {
+        in_private_config(&["nonregular user-dirs.dirs"], |_, root| {
+            let path = root.join("config/user-dirs.dirs");
+            fs::create_dir_all(root.join("config")).unwrap();
+            fifo(&path);
+            assert_eq!(user_dir("DOWNLOAD"), None);
+            fs::remove_file(&path).unwrap();
+            let _socket = UnixListener::bind("config/user-dirs.dirs").unwrap();
+            assert!(reference::read_text(&path, 128 * 1024).is_none());
+            assert_eq!(user_dir("DOWNLOAD"), None);
+        });
+    }
+
+    #[test]
+    fn data_dirs_follow_a_regular_build_marker_and_skip_an_oversized_one() {
+        in_private_config(&["symlinked build-dir", "oversized build-dir"], |case, root| {
+            let installed = root.join("home/.local/share/olo");
+            let tree_data = root.join("project/data");
+            let build = root.join("project/target/release");
+            fs::create_dir_all(&installed).unwrap();
+            fs::create_dir_all(&tree_data).unwrap();
+            let oversized = case == "oversized build-dir";
+            let mut marker = format!("{}\n", build.display());
+            if oversized {
+                marker.push_str(&" ".repeat(16 * 1024 + 1 - marker.len()));
+            }
+            fs::write(installed.join("build-location"), marker).unwrap();
+            symlink("build-location", installed.join("build-dir")).unwrap();
+            let dirs = data_dirs();
+            assert!(dirs.contains(&installed));
+            assert_eq!(dirs.contains(&tree_data), !oversized);
+        });
+    }
+
+    #[test]
+    fn user_dirs_follow_regular_config_symlinks_and_skip_oversized_input() {
+        in_private_config(&["user-dirs.dirs limits"], |_, root| {
+            let downloads = root.join("home/My Downloads");
+            let config = root.join("config");
+            let source = config.join("folders");
+            fs::create_dir_all(&downloads).unwrap();
+            fs::create_dir_all(&config).unwrap();
+            let mut text = "XDG_DOWNLOAD_DIR=\"$HOME/My Downloads\"\nXDG_MUSIC_DIR=\"$HOME/\"\nXDG_PICTURES_DIR=\"$HOME/Missing\"\n".to_owned();
+            fs::write(&source, &text).unwrap();
+            symlink("folders", config.join("user-dirs.dirs")).unwrap();
+            assert_eq!(user_dir("DOWNLOAD"), Some(downloads));
+            assert_eq!(user_dir("MUSIC"), None);
+            assert_eq!(user_dir("PICTURES"), None);
+
+            text.push('#');
+            text.push_str(&" ".repeat(128 * 1024 + 1 - text.len()));
+            fs::write(source, text).unwrap();
+            assert_eq!(user_dir("DOWNLOAD"), None);
+        });
     }
 }

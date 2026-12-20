@@ -13,6 +13,7 @@ getrandom = "0.4"
 olo-crash.workspace = true
 olo-net = { workspace = true, features = ["ureq"] }
 olo-kit.workspace = true
+olo-protocol.workspace = true
 olo-theme.workspace = true
 olo-xdg.workspace = true
 # Pictures on the web, fetched (`pictures::fetch`).
@@ -32,6 +33,7 @@ libc = "0.2"
 zstd = "0.14"
 
 [dev-dependencies]
+lopdf = { version = "0.46", default-features = false }
 # The kit's test windows (`olo_kit::lint`), for tests of a document's window.
 olo-kit = { workspace = true, features = ["lint"] }
 tempfile = "3"

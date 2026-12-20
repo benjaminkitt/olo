@@ -7537,9 +7537,6 @@ Hold duration:
 Hold it there…
 请保持不动…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-按住该键，在带有 Olo 边框的窗口内拖动。鼠标左键移动窗口，右键调整窗口大小。按住该键时，应用不会收到鼠标左键或右键的点击。
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 说话时按住麦克风按钮，也可以点一下开始录制，录完后点“发送”。
 
@@ -15465,6 +15462,9 @@ Saving {}…
 
 Saving…
 正在保存…
+
+Exporting…
+正在导出…
 
 Scala
 Scala
@@ -23895,6 +23895,9 @@ other: {n} 个工作中
 
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {0} 用一把与此电脑所知不同的密钥作了回答（现在是 {1}；已知的那把在 {3} 的第 {2} 行）。可能有人在你和主机之间，或者主机已重新安装。没有向它发送任何内容。如果它已重新安装，请用以下命令忘掉旧密钥：ssh-keygen -R {4}
+
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} 使用在此计算机上已撤销的密钥响应（{}，撤销记录在第 {} 行，文件为 {}）。未向该主机发送任何内容。只要该行仍在，就会拒绝此密钥。
 
 {} answered {} (not a speed test server?)
 {} 响应：{}（可能不是测速服务器）
@@ -34978,6 +34981,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 部分窗口仍在智能体屏幕上。
 
+The windows didn’t reach {}. They are on your desktop.
+窗口未能移到{}。它们现在位于您的桌面上。
+
+Some windows didn’t reach {}. They are on your desktop.
+部分窗口未能移到{}。它们现在位于您的桌面上。
+
 The windows couldn’t be moved.
 无法移动窗口。
 
@@ -35161,12 +35170,6 @@ Olo 的设置文件夹和状态文件夹重叠（{} 位于 {} 内），备份无
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 两个路径指向同一个受保护的文件或文件夹（{} 与 {} 相同），备份无法区分它们。未写入任何内容。
 
-“{}” can’t be saved here with its styles.
-无法在此处保留“{}”的样式并保存。
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-此磁盘无法保存文档的字体、颜色和图片，因此未保存任何内容。要保留它们，请选择 文件 ▸ 导出 以使用 OpenDocument 等格式，或将文档保存到另一块磁盘。
-
 The styles of “{}” couldn’t be read.
 无法读取“{}”的样式。
 
@@ -35209,6 +35212,12 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager：本地缺少相关文件时，备份无法撤销替换此计算机密钥的操作。未作任何更改。请先恢复本地文件，或取消勾选 Token Manager。
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords：本地缺少“passwords.vault”时，备份无法撤销替换此计算机密钥的操作。未作任何更改。请放回该文件，或打开 Passwords 新建一个保管库，然后重新导入。也可以取消勾选 Passwords。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}：写入登录密钥环失败，且备份无法确认该值是否已更改。要恢复原有内容，请导入“{}”并仅勾选 {}。
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}：写入登录密钥环失败，且备份无法确认该值是否已更改。请导入“{}”以恢复原有内容。
 
@@ -35236,8 +35245,8 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 此登录属于 {} 上的 Token Manager，不会影响你的其他会话。
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit 当时仍在读取或保存文档，因此未能保存副本。
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit 当时仍在读取、保存或导出文档，因此未保存副本。
 
 The document closed before the copy could be saved.
 在保存副本之前，文档已关闭。
@@ -35248,8 +35257,14 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
 未能读取文档文件，因此未导出任何内容。
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit 当时仍在读取文档，或文档窗口已关闭，因此未导出任何内容。
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit 即将重启以完成升级，因此未导出任何内容。重启后再重新导出。
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit 当时仍在读取、保存或导出文档，因此未导出任何内容。
+
+The document closed before it could be exported.
+文档在导出前已关闭。
 
 Import stopped part-way
 导入中途停止
@@ -35535,3 +35550,324 @@ Its pictures couldn’t be stored. Free some space in your home folder, then ope
 
 Its pictures couldn’t be stored. {}
 无法存放它的图片。{}
+
+Save changes to “{}” before closing?
+关闭前要保存对“{}”的更改吗？
+
+Save changes to “{}” before quitting?
+退出前要保存对“{}”的更改吗？
+
+Save changes to “{}” before reverting?
+恢复前要保存对“{}”的更改吗？
+
+Save changes to “{}” before moving on?
+继续前要保存对“{}”的更改吗？
+
+Your changes will be lost if you don’t save them.
+如果不保存，你的更改将会丢失。
+
+Save changes to {n} documents before quitting?
+other: 退出前要保存对 {n} 份文档的更改吗？
+
+Save changes to {n} documents before closing?
+other: 关闭前要保存对 {n} 份文档的更改吗？
+
+Save changes to {n} files before quitting?
+other: 退出前要保存对 {n} 个文件的更改吗？
+
+Save changes to {n} files before closing?
+other: 关闭前要保存对 {n} 个文件的更改吗？
+
+Save {n} messages as drafts before quitting?
+other: 退出前要将 {n} 条消息存为草稿吗？
+
+Save {n} messages as drafts before closing?
+other: 关闭前要将 {n} 条消息存为草稿吗？
+
+Messages you don’t save will be lost.
+未保存的消息将会丢失。
+
+The {n} that were never saved go to {} under the names shown.
+other: 从未保存过的 {n} 份文档将以显示的名称保存到 {}。
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+other: 找不到“{0}”，因此从未保存过的 {n} 份文档将以显示的名称保存到 {1}。
+
+Saving {n} documents…
+other: 正在保存 {n} 份文档…
+
+Saving {n} files…
+other: 正在保存 {n} 个文件…
+
+Saving {n} messages as drafts…
+other: 正在将 {n} 条消息存为草稿…
+
+{n} documents couldn’t be saved.
+other: 有 {n} 份文档无法保存。
+
+{n} files couldn’t be saved.
+other: 有 {n} 个文件无法保存。
+
+{n} messages couldn’t be saved as drafts.
+other: 有 {n} 条消息无法存为草稿。
+
+The other {n} documents were saved.
+other: 其余 {n} 份文档已保存。
+
+The other {n} files were saved.
+other: 其余 {n} 个文件已保存。
+
+The other {n} messages were saved as drafts.
+other: 其余 {n} 条消息已存为草稿。
+
+{} is still open, and nothing was closed.
+{} 仍保持打开，未关闭任何窗口。
+
+Saved
+已保存
+
+{} · Not saved
+{} · 未保存
+
+Not saved
+未保存
+
+There isn’t enough room on the disk for “{}”.
+磁盘空间不足，无法保存“{}”。
+
+You don’t have permission to change “{}”.
+你没有权限更改“{}”。
+
+You don’t have permission to save in “{}”.
+你没有权限保存到“{}”。
+
+“{}” is on a read-only disk.
+“{}”位于只读磁盘上。
+
+The folder “{}” can’t be found.
+找不到文件夹“{}”。
+
+“{0}” is on “{1}”, which isn’t connected.
+“{0}”所在的“{1}”未连接。
+
+“{}” changed outside this window.
+“{}”已在此窗口外更改。
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+在“{}”中保存新文件可能会替换其他文件，因此无法保存在此文件夹中。
+
+It couldn’t be written ({}).
+无法写入（{}）。
+
+Untitled
+未命名
+
+Untitled {}
+未命名 {}
+
+Saved in {}
+已保存到 {}
+
+Saved in {n} folders
+other: 已保存到 {n} 个文件夹
+
+Save new documents in:
+新文档保存到：
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+找不到“{0}”。在该文件夹恢复之前，新文档将保存到 {1}。
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+选择“全部保存”时，从未保存过的文档会保存到此文件夹，新文档的保存面板也会默认在此打开。
+
+Accent Colour
+强调色
+
+Accent colour:
+强调色：
+
+The project’s accent colour wasn’t changed: {}
+项目强调色未更改：{}
+
+The accent colour of “{}” wasn’t changed: {}
+“{}”的强调色未更改：{}
+
+{} on {}, {}
+{}（{}），{}
+
+{} changed the accent colour of the project “{}” to {}
+{} 将项目“{}”的强调色更改为 {}
+
+{} removed the accent colour of the project “{}”
+{} 移除了项目“{}”的强调色
+
+Rich Text (RTF)
+富文本 (RTF)
+
+fonts
+字体
+
+text sizes
+文字大小
+
+colours
+颜色
+
+underline
+下划线
+
+alignment
+对齐方式
+
+indents
+缩进
+
+tab stops
+制表位
+
+table column widths
+表格列宽
+
+picture sizes
+图片大小
+
+header and footer
+页眉与页脚
+
+spaces or tabs at the start of a line
+行首的空格或制表符
+
+unreadable pictures
+无法读取的图片
+
+List join: {}, {}
+{}、{}
+
+Markdown can’t keep: {}.
+Markdown 无法保留：{}。
+
+Plain Text keeps only the text of this document.
+纯文本只保留此文档的文本。
+
+Markdown keeps everything in this document.
+Markdown 可保留此文档中的所有内容。
+
+Rich Text keeps everything in this document.
+富文本可保留此文档中的所有内容。
+
+Plain Text keeps everything in this document.
+纯文本可保留此文档中的所有内容。
+
+Checking what each format keeps…
+正在检查每种格式可保留的内容…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+“{}”是纯文本文件，无法保留此文档的样式。请选择保存格式。
+
+“{}” changed outside this window. Save it under another name, or replace it.
+“{}”已在此窗口外更改。请换用其他名称保存，或将其替换。
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+在“{}”中保存新文件可能会替换其他文件，因此 StyledEdit 无法保存在此文件夹中。请选择其他文件夹。
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+未替换“{}”。文件已在此窗口外更改。原文件已保留为“{}”。请换用其他名称保存。
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+未替换“{}”。文件已在此窗口外更改。原文件已在“{}”中保留为“{}”。请换用其他名称保存。
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+未替换“{}”。文件已在此窗口外更改。请换用其他名称保存。
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+未替换“{}”。无法读取该文件。请换用其他名称保存。
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+未替换“{}”。此文件夹无法在新文件旁保留原文件。请换用其他名称保存。
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+未替换“{}”。无法在“{}”中的新文件旁保留原文件。请换用其他名称保存。
+
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+未保存“{}”。保存会将此文档写为文本，而以“{}”结尾的名称会被读作另一种文档。请选择其他名称，或通过 文件 ▸ 导出 制作该格式的副本。
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+“{}”在保存时被更改，StyledEdit 无法将文件恢复到该名称。原来在那里的文件现在在同一文件夹中名为“{}”。
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+“{0}”在保存时被更改，StyledEdit 无法将文件恢复到该名称。原来在那里的文件现在在“{2}”中名为“{1}”。
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+“{}”在保存时被更改，因此文档未保存。原来在那里的文件已恢复为该名称。保存后留下的一个文件可能包含其他程序的更改，现在在同一文件夹中名为“{}”。
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+“{0}”在保存时被更改，因此文档未保存。原来在那里的文件已恢复为该名称。保存后留下的一个文件可能包含其他程序的更改，现在在“{2}”中名为“{1}”。
+
+The original file was kept as “{}”.
+原文件已保留为“{}”。
+
+Couldn’t finish saving “{}”.
+无法完成保存“{}”。
+
+The original file was kept in this folder as “{}”.
+原文件已在此文件夹中保留为“{}”。
+
+The original file was kept in “{}” as “{}”.
+原文件已在“{}”中保留为“{}”。
+
+Replace “{}”?
+要替换“{}”吗？
+
+The original file will be kept in this folder as “{}”.
+原文件将在此文件夹中保留为“{}”。
+
+The original file will be kept in “{}” as “{}”.
+原文件将在“{}”中保留为“{}”。
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+“{}”是指向不存在文件的链接，因此未保存任何内容。请选择其他名称。
+
+{} (original)
+{} (原文件)
+
+{} (original {})
+{} (原文件 {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+其中一部分超过 120 个字符，因此无法随“{}”保留。文本已保存，页眉与页脚仍保留在此窗口中。若要保留它们，请在“页眉与页脚”中缩短该部分，或将文档保存为富文本。
+
+styles and links in code
+代码中的样式和链接
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+“{}”仍保留着此文档打开时的样式。请选择保存此文档的格式。
+
+“{}” already exists. Replace it?
+“{}”已存在。要替换吗？
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+“{}”是一个文件夹。请选择其他名称，或打开该文件夹以保存在其中。
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+“{}”不是文件，因此无法替换。请选择其他名称。
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+无法确定此文件夹中是否已有“{}”，因此未保存任何内容。请选择其他名称或其他文件夹。
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+other: StyledEdit 无法将 {n} 份文档保存在原文件中，因此会以显示的名称保存在原文件旁边。
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit 无法判断“{}”是否已在此窗口外更改。
+
+The picture “{}” can’t be read.
+无法读取图片“{}”。
+
+{n} pictures in this document can’t be read.
+other: 此文档中有 {n} 张图片无法读取。
+
+“{}” is a link to a file that isn’t there.
+“{}”是指向不存在文件的链接。
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit 无法判断“{}”是否已在此窗口外更改。请换用其他名称保存，或将其替换。

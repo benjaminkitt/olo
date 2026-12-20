@@ -52,9 +52,12 @@ failing run on the old code is made only when the lead asks.
 5. Check your work (below), then send `READY CODE` with your report.
 6. The lead reads every line of a snapshot of the working tree, looks at
    every picture, and checks all prose and copy against the humanizer
-   skill. On the Armada host `olo/code-review` reads the same package,
-   and where you changed the UX its designer looks at your pictures
-   (`CLAUDE.md`, "Reviews"). What they find comes back as `FIX CODE`.
+   skill. What it finds comes back as `FIX CODE`. Only when its reading
+   is clean does it send the package on: on the Armada host to
+   `olo/code-review`, and where you changed the UX to its designer for
+   your pictures (`CLAUDE.md`, "Reviews"). What they find comes back as
+   `FIX CODE` too. Send every review package and every fix to the lead
+   alone.
 7. Once it is right the lead sends `COMMIT CODE`. Make **one commit**
    on `main` with only that item's paths, and answer `COMMITTED CODE
    HASH`.
@@ -197,8 +200,12 @@ Write `READY CODE` in this order:
   (`rex: Copy Reference on every row in Activity`).
 - The body says what changed and why, the item's code, the numbers
   measured, and what the lead's review found and what was done.
-- End it with:
+- Where the item has a GitHub issue, name it in the body: `Ref #N` for
+  one stage of the item, `Fixes #N` in the commit that finishes it.
+- End it with your model's trailer:
   `Co-Authored-By: GPT-6.2 Sol <noreply@openai.com>`
+  On the Armada host, `CLAUDE.md` ("Which model") gives each builder
+  model's trailer.
 - Commit only after `COMMIT CODE`, with only the paths approved. If
   anything changed after `READY`, tell the lead before committing.
 

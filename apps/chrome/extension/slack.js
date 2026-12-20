@@ -76,6 +76,7 @@
   // A link that would open a new tab here (a click, a middle click, ⌘ or
   // Ctrl and a click): opened by Olo instead.
   function outward(e) {
+    if (chrome.extension.inIncognitoContext) return;
     if (e.defaultPrevented || (e.type === "click" && e.button !== 0) || (e.type === "auxclick" && e.button !== 1)) return;
     const a = e.composedPath().find((n) => n instanceof HTMLAnchorElement && n.href);
     if (!a) return;

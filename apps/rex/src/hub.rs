@@ -3544,6 +3544,13 @@ fn agent_reforward_delay(healthy_for: Option<Duration>, backoff: &mut Duration) 
     delay
 }
 
+fn agent_reforward_permanent(error: &olo_rex_client::RexError, silent_retry: bool) -> bool {
+    use olo_rex_client::RexError;
+    error.is_agent_forwarding_unsupported()
+        || matches!(error, RexError::SshHostChanged { .. } | RexError::SshHostRevoked { .. })
+        || (silent_retry && matches!(error, RexError::SshRefused(_) | RexError::SshHostUnknown(_)))
+}
+
 /// A terminal's stream being opened as far as its upgrade, before the
 /// ticket that says whose it is has come (`TerminalUpgrade`): begun
 /// while the control connection says its own hello and asks for the
@@ -3742,7 +3749,7 @@ fn attach_again(e: &olo_rex_client::RexError) -> bool {
     match e {
         E::Api(api) => !matches!(api.status, 400 | 403 | 404),
         E::DataRejected(Reject::MalformedHandshake | Reject::WrongSubprotocol) => false,
-        E::InvalidEndpoint(_) | E::SshRefused(_) | E::SshHostUnknown(_) | E::Tls(_) => false,
+        E::InvalidEndpoint(_) | E::SshRefused(_) | E::SshHostUnknown(_) | E::SshHostChanged { .. } | E::SshHostRevoked { .. } | E::Tls(_) => false,
         _ => true,
     }
 }
@@ -9311,7 +9318,7 @@ impl RexHubInner {
         let (hub, host_key) = (self.clone(), host_key.to_owned());
         let mut net_rx = hub.agent_net_gen.subscribe();
         tokio::spawn(async move {
-            use olo_rex_client::{AgentForwardEnd, RexError};
+            use olo_rex_client::AgentForwardEnd;
             struct Cleanup {
                 hub: Arc<RexHubInner>,
                 host_key: String,
@@ -9425,7 +9432,7 @@ impl RexHubInner {
                             return;
                         }
                         tracing::info!("Rex: the SSH agent couldn't be given to {host_key}: {e}");
-                        let permanent = e.is_agent_forwarding_unsupported() || (silent_retry && matches!(e, RexError::SshRefused(_) | RexError::SshHostUnknown(_))) || !pool.has_agent(&target);
+                        let permanent = agent_reforward_permanent(&e, silent_retry) || !pool.has_agent(&target);
                         if permanent {
                             clear_sock_if_owner(&hub);
                             return;
@@ -15101,6 +15108,35 @@ mod tests {
         // After a healthy channel (>= 10 s), recover in 250 ms and reset failure backoff to 1 s.
         assert_eq!(agent_reforward_delay(Some(Duration::from_secs(15)), &mut backoff), Duration::from_millis(250));
         assert_eq!(agent_reforward_delay(None, &mut backoff), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn terminal_reattach_stops_after_host_key_refusal() {
+        use olo_rex_client::RexError;
+
+        let host = "ssh.example:22".to_owned();
+        let errors = [
+            RexError::SshHostUnknown(host.clone()),
+            RexError::SshHostChanged { host: host.clone(), line: 1, path: "known_hosts".into() },
+            RexError::SshHostRevoked { host, line: 2, path: "known_hosts".into() },
+            RexError::Timeout,
+        ];
+        assert_eq!(errors.each_ref().map(attach_again), [false, false, false, true]);
+    }
+
+    #[test]
+    fn agent_reforward_stops_after_changed_or_revoked_host_key() {
+        use olo_rex_client::RexError;
+
+        let host = "ssh.example:22".to_owned();
+        let errors = [
+            RexError::SshHostUnknown(host.clone()),
+            RexError::SshHostChanged { host: host.clone(), line: 1, path: "known_hosts".into() },
+            RexError::SshHostRevoked { host, line: 2, path: "known_hosts".into() },
+            RexError::Timeout,
+        ];
+        let outcomes = errors.each_ref().map(|error| (agent_reforward_permanent(error, true), agent_reforward_permanent(error, false)));
+        assert_eq!(outcomes, [(true, false), (true, true), (true, true), (false, false)]);
     }
 
     /// Minimal RFC 3174 SHA-1 for in-process RFC 6455 WebSocket handshakes in

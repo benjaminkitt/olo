@@ -1458,12 +1458,18 @@ fn lone_symbol(t: &Text) -> bool {
 
 /// Left edges down a column: almost lined up.
 fn near_edges(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
-    // (A label of a character or three is centred in a cell: a date, a key.)
-    let mut items: Vec<(Rect, f32, String)> = p.texts.iter().filter(|t| t.label.chars().count() > 3 && !centred(p, t)).map(|t| (t.rect, t.left, quote(t))).collect();
-    items.extend(p.icons.iter().map(|i| i.rect).map(|r| (r, r.min.x, "an icon".to_owned())));
     // Text set from its right starts on a device pixel, so its right
     // edge is up to one off another's.
     let right = SAME.max(1.0 / ppp + 0.01);
+    // (A piece of a line set in pieces starts where the piece before it
+    // on its line ends, so where it starts is that piece's length, and
+    // lines up with nothing: Save All's report, “Trip notes.md · Not
+    // saved” over “Draft.md · Not saved”, 2026-12-19.)
+    let touching = SAME.max(1.0 / ppp);
+    let continues = |t: &Text| p.texts.iter().any(|u| u.left < t.left && (u.rect.max.x - t.left).abs() <= right && (u.baseline - t.baseline).abs() <= touching);
+    // (A label of a character or three is centred in a cell: a date, a key.)
+    let mut items: Vec<(Rect, f32, String)> = p.texts.iter().filter(|t| t.label.chars().count() > 3 && !centred(p, t) && !continues(t)).map(|t| (t.rect, t.left, quote(t))).collect();
+    items.extend(p.icons.iter().map(|i| i.rect).map(|r| (r, r.min.x, "an icon".to_owned())));
     // One of a column set from the right (a list's sizes: "1 file, 199
     // bytes" over "sealed"): another over or under it ends where it does
     // and starts elsewhere, so where it starts is its length's doing, and
@@ -1660,6 +1666,26 @@ mod tests {
 
     fn text(label: &str, x: f32, width: f32) -> Text {
         Text { rect: Rect::from_min_max(pos2(x, 20.0), pos2(x + width, 52.0)), baseline: 44.0, middle: 36.0, left: x, label: label.into(), size: 26.0 }
+    }
+
+    /// A line set in pieces (a name, then its status) starts its second
+    /// piece where the name ends: two such lines, one under the other,
+    /// don't “almost line up” by their names' lengths. The same pieces
+    /// each starting a line of their own, 4 points apart, are found.
+    #[test]
+    fn a_line_set_in_pieces_lines_up_by_where_it_starts() {
+        let piece = |label: &str, x0: f32, x1: f32, top: f32| Text {
+            rect: Rect::from_min_max(pos2(x0, top), pos2(x1, top + 32.0)),
+            baseline: top + 24.0,
+            middle: top + 16.0,
+            left: x0,
+            label: label.into(),
+            size: 26.0,
+        };
+        let found = |texts: Vec<Text>| review(&Parts { texts, ..Parts::default() }, 400.0, 300.0, 2.0).into_iter().filter(|f| f.kind == "near-edge").count();
+        let lines = vec![piece("Trip notes.md", 20.0, 120.0, 20.0), piece("· Not saved", 120.0, 200.0, 20.0), piece("Draft.md", 20.0, 124.0, 56.0), piece("· Not saved", 124.0, 204.0, 56.0)];
+        assert_eq!(found(lines), 0, "a status after its name was taken for the start of a column");
+        assert_eq!(found(vec![piece("· Not saved", 120.0, 200.0, 20.0), piece("· Not saved", 124.0, 204.0, 56.0)]), 1);
     }
 
     /// A dimmed control stands in its row: the stretch across it is no

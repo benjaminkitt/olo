@@ -63,7 +63,7 @@ use olo_rex_vt::{
 mod copied;
 mod picture;
 mod pastes;
-pub(crate) use pastes::Ticket;
+pub(crate) use pastes::{PASTE_QUEUE_BYTES, Ticket};
 mod links;
 pub use links::{FoundPath, PathAsk, PathLook};
 mod scroll_bar;

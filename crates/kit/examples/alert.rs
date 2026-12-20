@@ -13,7 +13,7 @@
 
 use olo_kit::{
     Cx, Element, ParentElement as _, Styled as _, View, WindowOptions, div, metrics as m, px,
-    widgets::{Button, StringView, ask_to_save, open_alert},
+    widgets::{Button, Leaving, StringView, ask_to_save, open_alert},
 };
 
 struct Asks {
@@ -33,7 +33,7 @@ impl View for Asks {
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
             Msg::Ask if self.three => {
-                ask_to_save(cx, "StyledEdit", "Notes for the Week.txt", "closing", |_, _| {});
+                ask_to_save(cx, "StyledEdit", "Notes for the Week.txt", Leaving::Closing, |_, _| {});
             }
             Msg::Ask => {
                 let answered = cx.msg_with(|choice: &Option<usize>| Msg::Answered(*choice));

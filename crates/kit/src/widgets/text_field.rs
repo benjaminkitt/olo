@@ -81,11 +81,19 @@ pub struct TextField {
     reversed: bool,
     /// What an input method is composing.
     marked: Option<Range<usize>>,
+    /// The text and selection from before the input method began
+    /// composing: what it ends with goes in over that selection, one undo
+    /// step back to them, and a composition taken away leaves them as
+    /// they were. None for a password, which keeps no copies.
+    before_marked: Option<(String, Range<usize>)>,
     font_size: f32,
     /// Its face, if not the UI's (a PDF form's text).
     font: Option<olo_interface::Font>,
     /// The most characters it takes (a PDF field's limit).
     max_len: Option<usize>,
+    /// Takes no control characters: a tab becomes a space, the rest
+    /// are left out ([`TextField::no_controls`]).
+    no_controls: bool,
     color: Option<Hsla>,
     align: Align,
     name: SharedString,
@@ -171,9 +179,11 @@ impl TextField {
             selected: 0..0,
             reversed: false,
             marked: None,
+            before_marked: None,
             font_size: style::PLAIN_SIZE,
             font: None,
             max_len: None,
+            no_controls: false,
             color: None,
             align: Align::Left,
             name: SharedString::default(),
@@ -302,6 +312,9 @@ impl TextField {
     pub fn set_password(&mut self, on: bool, cx: &mut Cx<Self>) {
         if self.password != on {
             self.password = on;
+            if on {
+                self.forget_before_marked();
+            }
             cx.notify();
         }
     }
@@ -336,6 +349,7 @@ impl TextField {
         self.redo.clear();
         self.selected = 0..0;
         self.marked = None;
+        self.forget_before_marked();
         cx.notify();
     }
 
@@ -351,7 +365,12 @@ impl TextField {
 
     /// Byte `i` of what's shown, in the text.
     fn from_shown(&self, i: usize) -> usize {
-        if self.password { self.text.char_indices().nth(i / BULLET.len_utf8()).map_or(self.text.len(), |(b, _)| b) } else { i }
+        if self.password {
+            self.text.char_indices().nth(i / BULLET.len_utf8()).map_or(self.text.len(), |(b, _)| b)
+        } else {
+            // The line used for hit testing can still show the old text.
+            self.text.floor_char_boundary(i)
+        }
     }
 
     pub fn font_size(mut self, size: f32) -> Self {
@@ -368,6 +387,15 @@ impl TextField {
     /// Takes at most `n` characters.
     pub fn max_len(mut self, n: usize) -> Self {
         self.max_len = Some(n);
+        self
+    }
+
+    /// Takes no control characters, typed, pasted or put in by an input
+    /// method: a tab becomes a space and the others are left out (a line
+    /// break is already a space in one line). For text kept where a
+    /// control character would break it or cost more than it says.
+    pub fn no_controls(mut self) -> Self {
+        self.no_controls = true;
         self
     }
 
@@ -409,6 +437,7 @@ impl TextField {
         if text != self.text {
             self.text = text;
             self.marked = None;
+            self.forget_before_marked();
         }
         self.move_to(self.text.len(), cx);
         cx.notify();
@@ -424,13 +453,14 @@ impl TextField {
     }
 
     /// Its own Undo and Redo, for an app's menus (the palette, agents):
-    /// what ⌘Z and ⇧⌘Z do in it.
+    /// what ⌘Z and ⇧⌘Z do in it. Neither while an input method composes:
+    /// the input method ends its own composition first.
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.marked.is_none() && !self.undo.is_empty()
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.marked.is_none() && !self.redo.is_empty()
     }
 
     pub fn undo_step(&mut self, cx: &mut Cx<Self>) {
@@ -521,10 +551,17 @@ impl TextField {
     }
 
     /// Replaces `range` with `new`, as an undo step, the caret after it.
-    fn replace(&mut self, range: Range<usize>, new: &str, cx: &mut Cx<Self>) {
+    fn replace(&mut self, range: Range<usize>, new: &str, cx: &mut Cx<Self>) -> bool {
         if !self.enabled {
-            return;
+            return false;
         }
+        let cleaned;
+        let new = if self.no_controls && new.chars().any(char::is_control) {
+            cleaned = new.chars().filter_map(|c| if c == '\t' { Some(' ') } else { (!c.is_control()).then_some(c) }).collect::<String>();
+            cleaned.as_str()
+        } else {
+            new
+        };
         // Past its limit, what's typed is cut short.
         let new = match self.max_len {
             Some(n) => {
@@ -536,6 +573,9 @@ impl TextField {
             }
             None => new,
         };
+        if range.is_empty() && new.is_empty() {
+            return false;
+        }
         // A letter typed where the last one went, soon after: the same
         // step (a space starts the next, as words do).
         let typing = range.is_empty() && new.chars().count() == 1 && !new.chars().any(char::is_whitespace);
@@ -554,9 +594,11 @@ impl TextField {
         self.selected = at..at;
         self.reversed = false;
         self.marked = None;
+        self.before_marked = None;
         self.show_caret(cx);
         cx.emit(TextFieldEvent::Changed);
         cx.notify();
+        true
     }
 
     fn backspace(&mut self, cx: &mut Cx<Self>) {
@@ -720,9 +762,9 @@ impl TextField {
     }
 
     /// Pastes `text` as if from the clipboard (the app's Paste command):
-    /// in one line, a line break becomes a space.
+    /// in one line, a line break becomes a space (`one_line`).
     pub fn insert(&mut self, text: &str, cx: &mut Cx<Self>) {
-        let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n") } else { text.replace(['\n', '\r'], " ") };
+        let text = if self.multiline { text.replace("\r\n", "\n").replace('\r', "\n").into() } else { one_line(text) };
         self.replace(self.selected.clone(), &text, cx);
     }
 
@@ -898,6 +940,11 @@ impl TextField {
     }
 
     fn undo(&mut self, cx: &mut Cx<Self>) {
+        // (Nothing while an input method composes: the text, what it
+        // marks and both stacks stay as they are.)
+        if self.marked.is_some() {
+            return;
+        }
         self.typed = None;
         if let Some((text, selected)) = self.undo.pop() {
             self.redo.push((std::mem::replace(&mut self.text, text), self.selected.clone()));
@@ -908,6 +955,9 @@ impl TextField {
     }
 
     fn redo(&mut self, cx: &mut Cx<Self>) {
+        if self.marked.is_some() {
+            return;
+        }
         if let Some((text, selected)) = self.redo.pop() {
             self.undo.push((std::mem::replace(&mut self.text, text), self.selected.clone()));
             self.selected = selected;
@@ -1075,30 +1125,120 @@ impl TextField {
     }
 }
 
+impl TextField {
+    /// Ends what the input method was composing with nothing put in: the
+    /// text and selection from before it began come back, and the range
+    /// what it ends with goes in over. (A password, which keeps no copy
+    /// of them: the composition taken out, and its place.)
+    fn end_marked(&mut self) -> Range<usize> {
+        let marked = self.marked.take();
+        match (self.before_marked.take(), marked) {
+            (Some((text, selected)), _) => {
+                self.text = text;
+                self.selected = selected.clone();
+                selected
+            }
+            (None, Some(marked)) => {
+                self.text.replace_range(marked.clone(), "");
+                self.selected = marked.start..marked.start;
+                marked.start..marked.start
+            }
+            (None, None) => self.selected.clone(),
+        }
+    }
+
+    /// What an input method commits, put in as an undo step of its own:
+    /// letters typed just before or after it never join it.
+    fn commit(&mut self, range: Range<usize>, text: &str, cx: &mut Cx<Self>) {
+        self.typed = None;
+        if !self.replace(range, text, cx) {
+            // The restored text still has to replace the painted preedit.
+            self.show_caret(cx);
+            cx.notify();
+        }
+        self.typed = None;
+    }
+
+    /// Text from an input method as it goes in: on one line in a
+    /// single-line field, as Paste puts it (`one_line`), then cleaned in a
+    /// field that keeps no control characters.
+    fn input_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        let text = if self.multiline { text.into() } else { one_line(text) };
+        if self.no_controls && text.chars().any(char::is_control) {
+            text.chars().filter_map(|c| if c == '\t' { Some(' ') } else { (!c.is_control()).then_some(c) }).collect::<String>().into()
+        } else {
+            text
+        }
+    }
+
+    /// Lets the text from before a composition go, leaving no copy of it
+    /// in freed memory (it may be a password's).
+    fn forget_before_marked(&mut self) {
+        if let Some((mut text, _)) = self.before_marked.take() {
+            // SAFETY: zero bytes keep the string valid UTF-8.
+            unsafe { text.as_bytes_mut().fill(0) };
+        }
+    }
+}
+
+/// Text put in a field of one line, pasted or from an input method: each
+/// line break (CR LF, CR or LF) one space, before a field that keeps no
+/// control characters drops what is left of them.
+fn one_line(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(['\n', '\r']) {
+        return text.into();
+    }
+    text.replace("\r\n", " ").replace(['\n', '\r'], " ").into()
+}
+
 impl TextInput for TextField {
     fn insert_text(&mut self, text: &str, cx: &mut Cx<Self>) {
-        let range = self.marked.clone().unwrap_or(self.selected.clone());
-        self.replace(range, text, cx);
+        let cleaned = self.input_text(text);
+        let text: &str = &cleaned;
+        // (Over what was composing, without an Unmark first: in place of
+        // it, over the selection it began on, as a commit.)
+        if self.marked.is_some() {
+            let range = self.end_marked();
+            self.commit(range, text, cx);
+        } else {
+            self.replace(self.selected.clone(), text, cx);
+        }
         if !text.is_empty() {
             cx.emit(TextFieldEvent::Typed(text.to_string().into()));
         }
     }
 
     fn set_marked_text(&mut self, text: &str, cx: &mut Cx<Self>) {
+        // (Shown as it would go in.)
+        let cleaned = self.input_text(text);
+        let text: &str = &cleaned;
+        if text.is_empty() {
+            return self.delete_marked_text(cx);
+        }
+        if self.marked.is_none() && !self.password {
+            self.before_marked = Some((self.text.clone(), self.selected.clone()));
+        }
         let range = self.marked.clone().unwrap_or(self.selected.clone());
         self.text.replace_range(range.clone(), text);
-        self.marked = (!text.is_empty()).then(|| range.start..range.start + text.len());
+        self.marked = Some(range.start..range.start + text.len());
         self.selected = range.start + text.len()..range.start + text.len();
         cx.notify();
     }
 
-    fn unmark_text(&mut self, _: &mut Cx<Self>) {
-        self.marked = None;
+    /// What was being composed is kept, as typed text is: cleaned and
+    /// held to the field's limit, an undo step back to the text from
+    /// before it began, and said as a change.
+    fn unmark_text(&mut self, cx: &mut Cx<Self>) {
+        let Some(composed) = self.marked.clone().and_then(|marked| self.text.get(marked).map(str::to_owned)) else { return };
+        let range = self.end_marked();
+        self.commit(range, &composed, cx);
     }
 
     fn delete_marked_text(&mut self, cx: &mut Cx<Self>) {
-        if let Some(marked) = self.marked.clone() {
-            self.replace(marked, "", cx);
+        if self.marked.is_some() {
+            self.end_marked();
+            self.show_caret(cx);
+            cx.notify();
         }
     }
 
@@ -1121,6 +1261,8 @@ impl TextInput for TextField {
         if start == end && text.is_empty() {
             return;
         }
+        let cleaned = self.input_text(text);
+        let text: &str = &cleaned;
         self.replace(start..end, text, cx);
         if !text.is_empty() {
             cx.emit(TextFieldEvent::Typed(text.to_string().into()));
@@ -1613,6 +1755,55 @@ mod input_method_tests {
         rx.try_recv().expect("the window answers")
     }
 
+    #[test]
+    fn a_discarded_ime_commit_removes_the_mark_and_keeps_click_offsets_valid() {
+        use olo_interface::{MouseButton, point, px};
+
+        let wait = crate::lint::DRAWN_GUARD;
+        let deadline = Instant::now() + wait;
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Field", 240.0, 80.0), |cx| {
+            let field = text_field(cx, |f| f.with_text("123").max_len(3));
+            cx.subscribe(&field, |form: &mut Form, event: &TextFieldEvent, _| {
+                if matches!(event, TextFieldEvent::Changed) {
+                    form.changes += 1;
+                }
+            });
+            Form { field, changes: 0 }
+        });
+        on(&window, deadline, |form, cx| form.field.focus(cx));
+        let painted = |form: &mut Form, cx: &mut Cx<Form>| {
+            let field = form.field.read(cx);
+            field.line.borrow().as_ref().unwrap().text.to_string()
+        };
+        let mark = |_: &mut Form, cx: &mut Cx<Form>| cx.headless_text_input(TextInputEvent::Mark("x".into()));
+        on(&window, deadline, mark);
+        assert_eq!(on(&window, deadline, painted), "123x");
+        on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("x".into())));
+        let after_commit = on(&window, deadline, painted);
+        on(&window, deadline, mark);
+        let at = on(&window, deadline, |form, cx| {
+            let field = form.field.read(cx);
+            let drawn = field.drawn.get().unwrap();
+            point(drawn.origin.x + field.line.borrow().as_ref().unwrap().width + px(4.0), drawn.center().y)
+        });
+        let (queued, ready) = mpsc::channel();
+        window.update(move |_, cx| {
+            cx.headless_text_input(TextInputEvent::Unmark);
+            for down in [true, false] {
+                cx.headless_button(at, MouseButton::Left, down).recv_timeout(wait).unwrap();
+            }
+            queued.send(()).unwrap();
+        });
+        ready.recv_timeout(wait).unwrap();
+        let (selection, changes) = crate::lint::drawn(&window, |cx| cx.update_main_view(|form: &mut Form, cx| (form.field.read(cx).selection(), form.changes)).unwrap());
+        assert_eq!((after_commit.as_str(), selection, changes), ("123", 3..3, 0));
+        on(&window, deadline, |_, cx| cx.headless_key("backspace")).recv_timeout(wait).unwrap();
+        on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("4".into())));
+        assert_eq!(on(&window, deadline, painted), "124");
+        window.close();
+    }
+
     /// An input method's replacement round the caret (app_server putting
     /// a held letter's accent in its place) counts bytes, as text-input-v3
     /// does, and a field of letters of two bytes takes whole letters out
@@ -1653,6 +1844,168 @@ mod input_method_tests {
         assert_eq!(on(&window, deadline, |form, _| form.changes), 3);
         on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.undo_step(cx)));
         assert_eq!(on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned()), "Aøé");
+        window.close();
+    }
+
+    /// A field that keeps no control characters (`no_controls`, as for a
+    /// header kept beside a file) turns a tab put in into a space and
+    /// drops the rest before its length is counted: what is pasted can't
+    /// make the value longer than its limit allows, or break it over
+    /// lines. What an input method composed and left is held to the same,
+    /// where it was kept raw. In a field of one line, with control
+    /// characters kept or not, each line break pasted or put in by an
+    /// input method is one space, a CR LF too. Before, an input method's
+    /// line break was dropped in such a field, and a CR LF was two spaces.
+    #[test]
+    fn a_field_without_control_characters_keeps_what_is_put_in_on_one_line() {
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let deadline = Instant::now() + HANG_GUARD;
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Field", 240.0, 80.0), |cx| {
+            let field = text_field(cx, |f| f.max_len(6).no_controls());
+            Form { field, changes: 0 }
+        });
+        on(&window, deadline, |form, cx| form.field.focus(cx));
+        on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("a\tb\r\nc\u{7}d\u{1b}efgh".into())));
+        assert_eq!(on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned()), "a b cd");
+        on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.set_text(String::new(), cx)));
+        on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Mark("x\ty\nzwvu".into())));
+        on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Unmark));
+        assert_eq!(on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned()), "x y zw");
+        window.close();
+        for clean in [false, true] {
+            let window = crate::open_window(crate::WindowOptions::new("Field", 240.0, 80.0), move |cx| {
+                let field = text_field(cx, |f| if clean { f.no_controls() } else { f });
+                Form { field, changes: 0 }
+            });
+            on(&window, deadline, |form, cx| form.field.focus(cx));
+            for line_end in ["\n", "\r", "\r\n"] {
+                for pasted in [true, false] {
+                    let text = format!("North{line_end}West");
+                    on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.set_text(String::new(), cx)));
+                    on(&window, deadline, move |form, cx| match pasted {
+                        true => form.field.update(cx, |f, cx| f.insert(&text, cx)),
+                        false => cx.headless_text_input(TextInputEvent::Insert(text)),
+                    });
+                    let got = on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned());
+                    assert_eq!(got, "North West", "{line_end:?}, pasted: {pasted}, without control characters: {clean}");
+                }
+            }
+            window.close();
+        }
+    }
+
+    /// While an input method composes, Undo and Redo do nothing and say
+    /// so (`can_undo` and `can_redo` false, so a menu dims them): the
+    /// input method ends its own composition. What it commits is an undo
+    /// step of its own, ended with an Unmark or put in without one,
+    /// whatever was typed just before or after it. In a single-line
+    /// field what it commits stays on one line. Before, Undo during a
+    /// composition left the range it marked pointing into the text it
+    /// brought back, for the next Mark to replace; a letter committed
+    /// joined the letters typed beside it; and a committed line break
+    /// went into a field of one line.
+    #[test]
+    fn undo_waits_for_a_composition_and_takes_what_it_commits_back_alone() {
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let deadline = Instant::now() + HANG_GUARD;
+        let _lint = crate::lint::Lint::new();
+        let field = || {
+            let window = crate::open_window(crate::WindowOptions::new("Field", 240.0, 80.0), |cx| Form { field: text_field(cx, |f| f), changes: 0 });
+            on(&window, deadline, |form, cx| form.field.focus(cx));
+            window
+        };
+        let input = |window: &WindowHandle<Form>, event: TextInputEvent| on(window, deadline, move |_, cx| cx.headless_text_input(event));
+        let undo = |window: &WindowHandle<Form>| on(window, deadline, |form, cx| form.field.update(cx, |f, cx| f.undo_step(cx)));
+        let state = |window: &WindowHandle<Form>| {
+            on(window, deadline, |form, cx| {
+                let f = form.field.read(cx);
+                (f.text().to_owned(), f.marked.clone(), f.can_undo(), f.can_redo())
+            })
+        };
+        let window = field();
+        input(&window, TextInputEvent::Insert("x".into()));
+        input(&window, TextInputEvent::Mark("に".into()));
+        undo(&window);
+        on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.redo_step(cx)));
+        assert_eq!(state(&window), ("xに".to_owned(), Some(1..4), false, false), "Undo or Redo changed a composition under way");
+        input(&window, TextInputEvent::Mark("にほ".into()));
+        input(&window, TextInputEvent::Unmark);
+        assert_eq!(state(&window), ("xにほ".to_owned(), None, true, false));
+        undo(&window);
+        assert_eq!(state(&window).0, "x");
+        undo(&window);
+        assert_eq!(state(&window).0, "");
+        window.close();
+        for unmarked in [true, false] {
+            let window = field();
+            input(&window, TextInputEvent::Insert("x".into()));
+            input(&window, TextInputEvent::Mark("日".into()));
+            input(&window, if unmarked { TextInputEvent::Unmark } else { TextInputEvent::Insert("日".into()) });
+            input(&window, TextInputEvent::Insert("!".into()));
+            let mut steps = vec![state(&window).0];
+            for _ in 0..3 {
+                undo(&window);
+                steps.push(state(&window).0);
+            }
+            assert_eq!(steps, ["x日!", "x日", "x", ""], "unmarked: {unmarked}");
+            input(&window, TextInputEvent::Insert("a\nb".into()));
+            input(&window, TextInputEvent::ReplaceSurrounding { before: 0, after: 0, text: "\r\nc".into() });
+            assert_eq!(state(&window).0, "a b c", "unmarked: {unmarked}");
+            window.close();
+        }
+    }
+
+    /// What an input method composes over a selection goes in as one
+    /// step, ended with an Unmark or put in without one: Undo brings back
+    /// the words the selection held, selected, not a text with them gone,
+    /// and a letter typed after it is a step of its own. A composition
+    /// taken away leaves the field as it was, its selection kept.
+    #[test]
+    fn what_an_input_method_composes_over_a_selection_undoes_in_one_step() {
+        const HANG_GUARD: Duration = Duration::from_secs(75);
+        let deadline = Instant::now() + HANG_GUARD;
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Field", 240.0, 80.0), |cx| {
+            let field = text_field(cx, |f| f.with_text("one two"));
+            Form { field, changes: 0 }
+        });
+        let shown = |window: &WindowHandle<Form>| {
+            on(window, deadline, |form, cx| {
+                let f = form.field.read(cx);
+                (f.text().to_owned(), f.selection())
+            })
+        };
+        let input = |window: &WindowHandle<Form>, event: TextInputEvent| on(window, deadline, move |_, cx| cx.headless_text_input(event));
+        let undo = |window: &WindowHandle<Form>| on(window, deadline, |form, cx| form.field.update(cx, |f, cx| f.undo_step(cx)));
+        let two_selected = |window: &WindowHandle<Form>| {
+            on(window, deadline, |form, cx| {
+                form.field.focus(cx);
+                form.field.update(cx, |f, cx| {
+                    f.set_text("one two", cx);
+                    f.set_selection(4..7, cx);
+                });
+            });
+        };
+        for unmarked in [true, false] {
+            two_selected(&window);
+            input(&window, TextInputEvent::Mark("に".into()));
+            input(&window, TextInputEvent::Mark("日本".into()));
+            input(&window, if unmarked { TextInputEvent::Unmark } else { TextInputEvent::Insert("日本".into()) });
+            assert_eq!(shown(&window), ("one 日本".to_owned(), 10..10), "unmarked: {unmarked}");
+            input(&window, TextInputEvent::Insert("!".into()));
+            assert_eq!(shown(&window).0, "one 日本!", "unmarked: {unmarked}");
+            undo(&window);
+            assert_eq!(shown(&window).0, "one 日本", "unmarked: {unmarked}");
+            undo(&window);
+            assert_eq!(shown(&window), ("one two".to_owned(), 4..7), "unmarked: {unmarked}");
+        }
+        for taken_away in [TextInputEvent::Mark(String::new()), TextInputEvent::DeleteMarked] {
+            two_selected(&window);
+            input(&window, TextInputEvent::Mark("に".into()));
+            input(&window, taken_away);
+            assert_eq!(shown(&window), ("one two".to_owned(), 4..7));
+        }
         window.close();
     }
 }

@@ -28,8 +28,8 @@ const GOING: f32 = 0.45;
 /// for "Mail to …"). False if there's neither.
 pub fn show(cx: &mut WindowCx, group: Option<&str>, name: &str) -> bool {
     let tree = crate::agent::tree(cx);
-    let (group, name) = (group.filter(|g| !g.is_empty()), name.trim_end_matches(':').trim());
-    let named = |n: &&UiNode| n.role != "Group" && n.role != "Window" && !n.offscreen && n.name.as_deref().map(|s| s.trim_end_matches(':').trim()) == Some(name);
+    let (group, name) = (group.filter(|g| !g.is_empty()), crate::words::label_name(name).trim_start());
+    let named = |n: &&UiNode| n.role != "Group" && n.role != "Window" && !n.offscreen && n.name.as_deref().map(|s| crate::words::label_name(s).trim_start()) == Some(name);
     let inside = |n: &UiNode, o: &UiNode| {
         let (x, y) = (n.x + n.width / 2.0, n.y + n.height / 2.0);
         o.x <= x && x <= o.x + o.width && o.y <= y && y <= o.y + o.height

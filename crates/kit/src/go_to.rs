@@ -210,8 +210,10 @@ fn completion<N: Names>(matches: &[N::Entry]) -> Option<String> {
     Some(N::name(first).chars().take(agree).collect())
 }
 
-/// A path for showing: the home folder written `~`.
-fn shown(path: &Path) -> String {
+/// A path as Olo shows one to a person: the home folder written `~`.
+/// (What the panel's go-to window reads back, and an app names a
+/// folder with when it isn't the one a panel shows.)
+pub fn shown(path: &Path) -> String {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/".into());
     match path.strip_prefix(&home) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".into(),

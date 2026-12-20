@@ -2510,7 +2510,6 @@ Hold Fn (🌐) for F1 to F12.
 Hold a letter for its accents
 Hold duration:
 Hold it there…
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
 Hold the microphone button down while you speak, or click it to record until you click Send.
 Holding at least
 Holds
@@ -5153,6 +5152,7 @@ Saving the video…
 Saving {} of {}: {}…
 Saving {}…
 Saving…
+Exporting…
 Scala
 Scale:
 Scan
@@ -7963,6 +7963,7 @@ your own picture
 {} and {} more stayed in the Trash.
 {} and {} others
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
 {} answered {} (not a speed test server?)
 {} answering now
 {} applications are keeping the display awake.
@@ -11657,6 +11658,8 @@ Agent Screens couldn’t tell which app that window belongs to.
 {} was sent to the agent screen but hasn’t opened a window there yet.
 {} was sent to the desktop but hasn’t opened a window there yet.
 Some windows stayed on the agent screen.
+The windows didn’t reach {}. They are on your desktop.
+Some windows didn’t reach {}. They are on your desktop.
 The windows couldn’t be moved.
 Account Details
 Actions…
@@ -11718,8 +11721,6 @@ Stop Agents and Jobs…
 Olo’s settings and state folders are the same place ({}), so Backup can’t tell their files apart. No files were read or written.
 Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t tell their files apart. No files were read or written.
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
-“{}” can’t be saved here with its styles.
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
 The styles of “{}” couldn’t be read.
 They are incomplete or damaged, so the document is shown as plain text and can’t be changed here. To work on it, choose File ▸ Save As… and save a copy.
 Styles unreadable
@@ -11734,6 +11735,8 @@ Login keyring: its own files in this backup weren’t imported, so this computer
 {}: Backup couldn’t save a copy from the login keyring first. Nothing was changed, since the import couldn’t be undone.
 Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value was saved. Import the backup again once the login keyring answers.
 Tokens
@@ -11743,11 +11746,15 @@ Token Manager: “{}” couldn’t be written: {}
 Token Manager: “{}” couldn’t be taken away: {}
 This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
 The document closed before the copy could be saved.
 The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+The document closed before it could be exported.
 Import stopped part-way
 Import stopped part-way.
 Token Manager’s key in the login keyring changed while Backup wrote Token Manager’s files.
@@ -11843,3 +11850,110 @@ The header and footer weren’t saved
 This disk can’t keep them with “{}”. The text was saved, and the header and footer stay in this window. To keep them, save the document as Rich Text or on another disk.
 Its pictures couldn’t be stored. Free some space in your home folder, then open it again.
 Its pictures couldn’t be stored. {}
+Save changes to “{}” before closing?
+Save changes to “{}” before quitting?
+Save changes to “{}” before reverting?
+Save changes to “{}” before moving on?
+Your changes will be lost if you don’t save them.
+Save changes to {n} documents before quitting?
+Save changes to {n} documents before closing?
+Save changes to {n} files before quitting?
+Save changes to {n} files before closing?
+Save {n} messages as drafts before quitting?
+Save {n} messages as drafts before closing?
+Messages you don’t save will be lost.
+The {n} that were never saved go to {} under the names shown.
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+Saving {n} documents…
+Saving {n} files…
+Saving {n} messages as drafts…
+{n} documents couldn’t be saved.
+{n} files couldn’t be saved.
+{n} messages couldn’t be saved as drafts.
+The other {n} documents were saved.
+The other {n} files were saved.
+The other {n} messages were saved as drafts.
+{} is still open, and nothing was closed.
+Saved
+{} · Not saved
+Not saved
+There isn’t enough room on the disk for “{}”.
+You don’t have permission to change “{}”.
+You don’t have permission to save in “{}”.
+“{}” is on a read-only disk.
+The folder “{}” can’t be found.
+“{0}” is on “{1}”, which isn’t connected.
+“{}” changed outside this window.
+New files can’t be saved in “{}” without the risk of replacing another file.
+It couldn’t be written ({}).
+Untitled
+Untitled {}
+Saved in {}
+Saved in {n} folders
+Save new documents in:
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+Accent Colour
+Accent colour:
+The project’s accent colour wasn’t changed: {}
+The accent colour of “{}” wasn’t changed: {}
+{} on {}, {}
+{} changed the accent colour of the project “{}” to {}
+{} removed the accent colour of the project “{}”
+Rich Text (RTF)
+fonts
+text sizes
+colours
+underline
+alignment
+indents
+tab stops
+table column widths
+picture sizes
+header and footer
+spaces or tabs at the start of a line
+unreadable pictures
+List join: {}, {}
+Markdown can’t keep: {}.
+Plain Text keeps only the text of this document.
+Markdown keeps everything in this document.
+Rich Text keeps everything in this document.
+Plain Text keeps everything in this document.
+Checking what each format keeps…
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+“{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+The original file was kept as “{}”.
+Couldn’t finish saving “{}”.
+The original file was kept in this folder as “{}”.
+The original file was kept in “{}” as “{}”.
+Replace “{}”?
+The original file will be kept in this folder as “{}”.
+The original file will be kept in “{}” as “{}”.
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+{} (original)
+{} (original {})
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+styles and links in code
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+“{}” already exists. Replace it?
+“{}” is a folder. Choose another name, or open the folder to save in it.
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+StyledEdit can’t tell whether “{}” changed outside this window.
+The picture “{}” can’t be read.
+{n} pictures in this document can’t be read.
+“{}” is a link to a file that isn’t there.
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.

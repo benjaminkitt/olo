@@ -34,10 +34,14 @@ use olo_kit::{
 };
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
+/// The extensions of a Markdown file's name, without the dot, in lower
+/// case: the first is the one a name is given. The one list StyledEdit
+/// knows a Markdown name by, opening a file and saving one.
+pub const EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdtxt", "mdtext", "mdx", "ronn"];
+
 /// A Markdown file, by its name.
 pub fn is_markdown(path: &Path) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-    matches!(ext.as_deref(), Some("md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdwn" | "mdtxt" | "mdtext" | "mdx" | "ronn"))
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTENSIONS.iter().any(|m| e.eq_ignore_ascii_case(m)))
 }
 
 /// The size body text is set at, as it looks.

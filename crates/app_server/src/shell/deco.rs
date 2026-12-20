@@ -92,8 +92,14 @@ pub struct Decoration {
     pub behind: bool,
     /// It has been its group's front window (a window new to a group
     /// waits to have drawn at the group's size before it is, as one
-    /// brought from behind does: `groups::mark_behind`).
+    /// brought from behind does: `groups::mark_behind`). Cleared when it
+    /// leaves the screen (`AnvilState::park`) or its group, so it decides
+    /// again as it comes back or joins one.
     pub fronted: bool,
+    /// Drawn whole as last marked: its group's front, or a window on its
+    /// own. What a group's frame shows, as one begins to wait to show
+    /// (`showing_meanwhile`, `groups::mark_behind`).
+    pub shown_front: bool,
     /// Its tab's width when the window is in a group (each window's tab
     /// gets its place along the shared top, `groups`); else as wide as its
     /// title wants.
@@ -107,12 +113,24 @@ pub struct Decoration {
     pub docked_since: Option<Instant>,
     /// Come to the front of its group with something new to draw (its
     /// client waiting for a frame callback, which a window showing only
-    /// its tab gets once a second): only its tab shows, and the window
-    /// that was in front stays drawn, until it commits or `FRONTING`
-    /// passes (`groups::mark_behind`). Its last buffer was up to a second
-    /// old: a Terminal tab clicked showed what it had printed then, and
-    /// jumped to now a frame or two later, a flash.
+    /// its tab gets once a second), or not drawn at its group's size yet
+    /// (`fronting_size`): only its tab shows, and the window that was in
+    /// front stays drawn, until it commits (at the group's size, for the
+    /// second) or `FRONTING` passes (`groups::mark_behind`). Its last
+    /// buffer was up to a second old: a Terminal tab clicked showed what
+    /// it had printed then, and jumped to now a frame or two later, a
+    /// flash. Not at the group's size, it showed small in the group's
+    /// frame (design review, 2026-12-19, finding 16).
     pub fronting: Option<Instant>,
+    /// Its `fronting` wait is for a commit at its group's size: one at
+    /// another size neither ends it nor starts it again.
+    pub fronting_size: bool,
+    /// The window (by id) its group's frame keeps showing while it waits
+    /// (`fronting`): the one shown when the wait began, not the next one
+    /// down (design review, 2026-12-19, FIX 3's finding 3). If that one
+    /// goes, leaves the group or is hidden, the next one that can show
+    /// does.
+    pub showing_meanwhile: Option<u64>,
     /// Its group is where the tab being dragged would go: lit up.
     pub target: bool,
     title_width: Option<(String, usize, i32)>,
@@ -468,11 +486,14 @@ impl Default for Decoration {
             fixed: false,
             behind: false,
             fronted: false,
+            shown_front: false,
             tab_width: None,
             group: None,
             docked: false,
             docked_since: None,
             fronting: None,
+            fronting_size: false,
+            showing_meanwhile: None,
             target: false,
             title_width: None,
             strip: None,

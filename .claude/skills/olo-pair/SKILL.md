@@ -9,7 +9,7 @@ description: >
   PLAN, GO, READY, FIX, COMMIT, COMMITTED), writing item files, snapshotting
   and reading every line, picture, and piece of prose itself (with
   olo/code-review on GPT 6.3 Astra xhigh giving a second code review and the
-  designer on Claude Fable 5.2 xhigh reviewing UX changes), landing, and
+  designer on Claude Fable 5.2 high reviewing UX changes), landing, and
   triaging QA findings within the hour. Use at the start of every lead
   session and whenever a builder or QA agent needs anything.
 ---
@@ -86,7 +86,9 @@ other work (`MAIL-M2`).
 1. **A new builder says `HELLO`.** Answer what it asks before the first item.
 2. **`ITEM CODE`:** size it to one commit you can review in one sitting
    (split a large `docs/TODO.md` entry first). Move it to "Working on
-   now" in `docs/TODO.md` and commit that file alone. Write
+   now" in `docs/TODO.md` and commit that file alone. Where it has a
+   Work board card, move the card to In flight and its GitHub issue to
+   `olo: in progress` (`.claude/skills/github-issues/`, section 8). Write
    `/var/tmp/olo-pair/items/CODE.md` from `item.md`; send it with
    `tools/dev/pair tell builder /var/tmp/olo-pair/items/CODE.md`.
 3. **`PLAN CODE` → `GO CODE`:** the builder reads the code, changing
@@ -103,12 +105,13 @@ other work (`MAIL-M2`).
    ```
    Look at every picture it lists, zoomed in, as a designer would (the
    CLAUDE.md rules on pixels, scales, windows that fit, tiling). You read
-   everything (code, pictures, and prose/copy under the humanizer skill);
-   the code reviewer and, where the UX changed, the designer read beside
-   you (§ 3), and you start no separate copy reviewer. Put every finding,
+   everything first (code, pictures, and prose/copy under the humanizer
+   skill), and you start no separate copy reviewer. Put every finding,
    checked against the code, in `CODE-fix.md` and send `FIX CODE`; read
-   the fix's snapshot the same way. Twice back with findings: stop and
-   agree the design again before a third pass. When it is right,
+   the fix's snapshot the same way. Only when it is clean to you, send it
+   on to the code reviewer and, where the UX changed, the designer
+   (§ 3). Twice back with findings: stop and agree the design again
+   before a third pass. When it is right,
    keep the snapshot's id in the item's folder and send `COMMIT CODE`
    naming the paths.
 6. **`COMMITTED CODE HASH`:** `tools/dev/pair same "$SNAP"` (the
@@ -122,16 +125,32 @@ Gemini 4 Neon at `xhigh`) reviews all work itself, including all prose,
 copy, and prompts under the humanizer skill (no separate copy reviewer).
 `olo/code-review` (Codex, GPT 6.3 Astra at `xhigh`) gives the code its
 second review. Where the UX changed, the designer (Claude Fable 5.2 at
-`xhigh`, up to 1 lane) checks the pictures against its design.
+`high`, up to 1 lane) checks the pictures against its design. Both read
+a package only after your own review has passed.
 
 The builder (Claude Opus 5.5 at `xhigh`, up to 3 lanes: 1 features, 2
-bugs) sends its review package (the patch or commit ids with a SHA-256,
+bugs; or GPT 6.2 Sol at `xhigh` on Codex, up to 3 more lanes for bugs
+only) sends its review package (the patch or commit ids with a SHA-256,
 the base commit, what it is for, the tests run, and pictures where the
-UX or the words changed) to `olo/olo-lead`, `olo/code-review`, and the
-designer (where the UX changed), all at once. `olo/code-review` answers
-`CODE OK` or findings, and the designer answers `DESIGN OK` or what
-differs from its design, each to the sender and to `olo/olo-lead`. The
-lead decides which findings go back as `FIX`. If anything does not align
+UX or the words changed) to `olo/olo-lead` alone, never straight to
+`olo/code-review` or the designer. Ben, 2026-12-19 at 21:39 UTC: "btw,
+to save on fable/astra quota, when things are ready for review i want
+you to review first and send back with any issues, and only send to
+fable/astra once everything looks good to you."
+
+1. You review the package first: the code, the tests, security, the
+   pictures against the design, and the prose under the humanizer
+   skill. What you find goes straight back to the builder as `FIX`.
+2. When everything looks right to you, and only then, send the package
+   on to `olo/code-review` and, where the UX changed, to the designer.
+   `olo/code-review` answers `CODE OK` or findings, and the designer
+   answers `DESIGN OK` or what differs from its design, each to the
+   builder and to you. You decide which of their findings go back as
+   `FIX`.
+3. A `FIX` package comes to you alone too. Read the fix, and send it on
+   to `olo/code-review` and the designer only when it is clean.
+
+If anything does not align
 with adopted decisions, rules, or direction and the fix is not obvious,
 or if a review turns into a rabbit hole or becomes controversial, put it
 in "Needs You" (`decisions` pin and Status Board).
@@ -142,7 +161,7 @@ with `CODE OK` and, where the UX changed, `DESIGN OK` in hand. The
 builder then commits, and its `READY` gives the commit id and names the
 lead's approval, `CODE OK`, and `DESIGN OK` (or says that the UX did not
 change). Design spikes and all UX design are done only by the designer
-(Claude Fable 5.2 at `xhigh`). A builder writes all code to that design
+(Claude Fable 5.2 at `high`). A builder writes all code to that design
 and decides no UX itself. You design nothing yourself: assign every
 design to the designer. As each change lands on `main`, both QA agents
 (`qa-opus` on Claude Opus 5.5 `xhigh` and `qa-neon` on Antigravity
@@ -192,7 +211,12 @@ worth is what you put into it:
      GIT_CONFIG_KEY_1='credential.helper' GIT_CONFIG_VALUE_1='!gh auth git-credential' tools/dev/push
    ```
    (the pre-push hook builds the release workspace: run it in the
-   background and hand over the next item meanwhile).
+   background and hand over the next item meanwhile). Where the item
+   has a GitHub issue, move it on: `olo: on main` and a comment naming
+   the commit once its `Fixes #N` has closed it, or a comment on the
+   stage that landed (`Ref #N`) while more stages are to come. An issue
+   or pull request that lands for the coming release goes in the
+   `Next release` milestone.
 2. **QA, right after the push (Armada workflow):** Send `LANDED: HASH`
    with what changed and what to try via `oa tell` to both `qa-opus` and
    `qa-neon` (`.claude/skills/olo-pair/qa.md`). Each checks out `HASH`,
@@ -230,7 +254,11 @@ worth is what you put into it:
      commit made between the push and its first step). The host's agents
      service is replaced only by `tools/dev/host-upgrade` after the
      timed note (`CLAUDE.md`, "Leave the host's agents alone too"). Read
-     its last line when it ends.
+     its last line when it ends. Once it is published, roll the
+     `Next release` milestone over for the tag
+     (`.claude/skills/github-issues/comments.md`). It decides what
+     shipped, and its last step moves each issue and pull request that
+     shipped to `olo: released` with a comment naming the tag.
 4. A release that fails, or a push the hook refuses: that is the
    builder's next item.
 

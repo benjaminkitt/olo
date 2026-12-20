@@ -1134,44 +1134,53 @@ pub fn place_prefix(olo: &Path, prefix: &Path, retire: &[String], release: Optio
             Err(e) => return Err(err(&gone, e)),
         }
     }
-    std::fs::create_dir_all(&share).map_err(|e| err(&share, e))?;
-    placement.record_install(release)?;
     for (name, ours) in [("op", "olo-op"), ("pbcopy", "olo-pbcopy"), ("pbpaste", "olo-pbpaste")] {
         let link = bin.join(name);
         if bin.join(ours).is_file() && std::fs::symlink_metadata(&link).is_err() {
             let _ = std::os::unix::fs::symlink(ours, &link);
         }
     }
+    placement.record_install(release)?;
     Ok(changed)
 }
 
-/// Keep the rollback choice across Setup's remaining steps. Dropping
-/// this without committing leaves all the older Browser sets in place.
+/// Keep the writer lock and rollback choice across Setup's remaining steps.
+/// Dropping this without committing leaves older Browser sets in place.
 pub struct Placement {
     prefix: PathBuf,
     version: String,
-    browser: Option<std::io::Result<browser::Update>>,
+    share_lock: std::fs::File,
+    browser: Option<browser::Pending>,
 }
 
 impl Placement {
     fn begin(olo: &Path, prefix: &Path) -> Result<Self, PlacementError> {
+        use std::fs::TryLockError;
+
+        let err = |e: std::io::Error| format!("{}: {e}", prefix.join("share/olo").display());
+        let share_lock = browser::install_dir(prefix).map_err(err)?;
+        match share_lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(PlacementError::Busy),
+            Err(TryLockError::Error(error)) => return Err(err(error).into()),
+        }
         let version = version_of(olo);
-        let browser = browser::begin(olo, prefix, &version)?;
-        Ok(Self { prefix: prefix.to_owned(), version, browser })
+        let browser = browser::begin(olo, &share_lock, &version)?;
+        Ok(Self { prefix: prefix.to_owned(), version, share_lock, browser })
     }
 
     /// Older sessions still read the version file. Publish the receipt last.
     pub fn record_install(self, release: Option<&Release>) -> Result<(), String> {
         use olo_protocol::updates::write_atomic;
-        let Self { prefix, version, browser } = self;
+        let Self { prefix, version, share_lock, browser } = self;
         let share = prefix.join("share/olo");
         let mut record = serde_json::json!({
             "recorded": true, "version": version, "tag": release.map(|r| &r.tag),
             "repo": release.map(|r| &r.repo), "committed": release.and_then(|r| r.committed),
             "published": release.map(|r| r.published),
         });
-        if let Some(Ok(update)) = &browser {
-            update.record(&mut record);
+        if let Some(pending) = &browser {
+            pending.record(&mut record);
         }
         let put = |name: &str, body: &str| write_atomic(&share.join(name), body.as_bytes()).map_err(|e| format!("{name}: {e}"));
         let previous = ["version", "release.sha256"].map(|name| (share.join(name), std::fs::read(share.join(name)).ok()));
@@ -1186,8 +1195,8 @@ impl Placement {
             }
             return Err(e);
         }
-        if let Some(update) = browser {
-            browser::finish(update, &prefix, &record);
+        if let Some(pending) = browser {
+            browser::finish(pending, &share_lock, &record);
         }
         Ok(())
     }

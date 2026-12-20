@@ -283,6 +283,33 @@ impl ArmadaApp {
         self.board_rows().into_iter().filter(|e| self.selected_board_entries.contains(&e.id)).collect()
     }
 
+    /// Whether the window shows the selected entries: Status has its List or its Board up,
+    /// and the Helm, the sidebar alone in a narrow window or the notice that the host is
+    /// gone isn't in the page's place. Dismiss, the Moves and Show Selected Items act only
+    /// then. The selection itself is kept while something covers it: Back comes to it.
+    pub(crate) fn board_selection_shown(&self) -> bool {
+        let covered = self.helm.active || self.is_disconnected() || (self.side_pane.alone() && self.side_pane.showing());
+        self.tab == MainTab::Board && reading_view(self.board_pane.view) && !covered
+    }
+
+    /// What is selected becomes `ids`. Where that changes it, an open question about
+    /// dismissing the entries selected before is put away: its card names them by count,
+    /// and would dismiss entries no longer highlighted.
+    pub(crate) fn select_board_entries(&mut self, ids: Vec<String>) {
+        if ids != self.selected_board_entries && matches!(self.pending_confirm, Some(ConfirmAction::DismissBoardEntries { .. })) {
+            self.pending_confirm = None;
+        }
+        self.selected_board_entries = ids;
+    }
+
+    /// An entry gone from the board is selected no more, once the board has changed: by a
+    /// refresh, or by the host's news of it. Nothing is selected for the person: what is
+    /// selected is what a message from Status's bar is said to be about.
+    pub(crate) fn keep_board_selection(&mut self) {
+        let still = self.selected_board_entries.iter().filter(|id| self.board.iter().any(|e| &e.id == *id)).cloned().collect();
+        self.select_board_entries(still);
+    }
+
     /// Whom Status's bar writes to, and what its message is said to be about: the owner
     /// of what is selected (one owner of all of it), where that is an agent of the project;
     /// else its lead (`not_here` naming the owner that isn't an agent of it, or is a
@@ -355,19 +382,25 @@ impl ArmadaApp {
     pub(crate) fn board_message(&mut self, msg: BoardMsg, cx: &mut Cx<Self>) {
         match msg {
             BoardMsg::View(i) => {
-                self.board_pane.view = BoardView::from_index(i);
+                // (Another view chosen puts the page's question away, as another page
+                // chosen does: the List's stood over Jobs, and Jobs' over the List.)
+                let view = BoardView::from_index(i);
+                if view != self.board_pane.view {
+                    self.pending_confirm = None;
+                }
+                self.board_pane.view = view;
                 self.board_pane.drag = None;
                 self.give_tab_keyboard(cx);
                 cx.invalidate();
             }
             BoardMsg::Selected => {
-                self.selected_board_entries = Self::selected_in(&self.board_pane.list, &self.board_rows());
+                self.select_board_entries(Self::selected_in(&self.board_pane.list, &self.board_rows()));
                 cx.invalidate();
             }
             BoardMsg::SelectedIn(col) => {
                 // (Within one column: a column's selection is all that is selected, and the
                 // others' go.)
-                self.selected_board_entries = Self::selected_in(&self.board_pane.columns[col], &self.board_column(SECTIONS[col]));
+                self.select_board_entries(Self::selected_in(&self.board_pane.columns[col], &self.board_column(SECTIONS[col])));
                 cx.invalidate();
             }
             BoardMsg::Context(col, row, at) => {
@@ -379,13 +412,15 @@ impl ArmadaApp {
                 // (Its menu is of what is selected where the row is among it; else of the row
                 // alone, selected.)
                 if !self.selected_board_entries.contains(&id) {
-                    self.selected_board_entries = vec![id];
+                    self.select_board_entries(vec![id]);
                 }
                 let mut menu = Menu::new("Entry");
                 for to in SECTIONS.iter().filter(|s| **s != section) {
                     menu = menu.item(move_label(*to), format!("move:{}", to.as_str()));
                 }
-                menu = menu.separator().item(dismiss_label(self.selected_board_entries.len()), "dismiss");
+                // (Dismiss as the footer's button has it: with the host there, and no
+                // question open.)
+                menu = menu.separator().item(dismiss_label(self.selected_board_entries.len()), "dismiss").enabled(self.conn.is_some() && self.pending_confirm.is_none());
                 let view = cx.view_ref();
                 olo_kit::menu::context_menu(cx, menu, at, move |command, wcx| match command.strip_prefix("move:").and_then(BoardSection::parse) {
                     Some(to) => view.send(wcx, Msg::Board(BoardMsg::MoveTo(to))),
@@ -395,6 +430,10 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             BoardMsg::MoveTo(section) => {
+                // (A menu left open over a page since left sends this too.)
+                if !self.board_selection_shown() {
+                    return;
+                }
                 let Some(tree_id) = self.active_tree.clone() else { return };
                 let moves: Vec<Request> = self
                     .selected_board_items()
@@ -409,7 +448,7 @@ impl ArmadaApp {
             BoardMsg::Reader => cx.invalidate(),
             BoardMsg::Drag(col, row) => {
                 if let Some(id) = self.board_column(SECTIONS[col]).get(row).map(|e| e.id.clone()) {
-                    self.selected_board_entries = vec![id.clone()];
+                    self.select_board_entries(vec![id.clone()]);
                     self.board_pane.drag = Some((id, cx.mouse_position()));
                     cx.invalidate();
                 }
@@ -1264,6 +1303,463 @@ mod tests {
         let (draft, away) = ask(&window, |app, cx| (app.status_message.field.read(cx).text().to_owned(), app.status_split.collapsed()));
         assert_eq!((draft.as_str(), away), ("Kept for later", true));
         window.close();
+    }
+
+    /// A connection to the test daemon at `sock`, as sam's.
+    fn local_conn(sock: std::path::PathBuf) -> Arc<ArmadaConn> {
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT })
+    }
+
+    /// The entries of [`status_window`], as the List orders them: e1 a decision, e2 being
+    /// done, e3 next.
+    fn three_entries() -> Vec<BoardEntry> {
+        vec![
+            entry("e1", BoardSection::DecisionsForOwner, "a", "Push to origin?", 3_000),
+            entry("e2", BoardSection::Doing, "a", "Writing the release notes", 2_000),
+            entry("e3", BoardSection::Next, "a", "Tidy the build folder", 1_000),
+        ]
+    }
+
+    /// The host's news that the project's board now holds `entries`.
+    fn board_news(app: &mut ArmadaApp, entries: Vec<BoardEntry>, cx: &mut Cx<ArmadaApp>) {
+        app.message(Msg::Push(Box::new(olo_armada_proto::ServerPush::BoardUpdated { tree_id: "site".into(), entries })), cx);
+    }
+
+    /// A window `width` points wide on Status ▸ List, with [`three_entries`] and the
+    /// selected items' pane shut.
+    fn status_window(conn: &Arc<ArmadaConn>, width: f32) -> WindowHandle<ArmadaApp> {
+        let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", width, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
+        let conn = conn.clone();
+        ask(&window, move |app, cx| {
+            app.conn = Some(conn);
+            app.active_tree = Some("site".into());
+            app.trees = vec![crate::projects::test_host::project("site", "Site", 1)];
+            app.agents = vec![agent("a")];
+            app.board = three_entries();
+            app.status = Some(status(true));
+            app.tab = MainTab::Board;
+            app.board_pane.view = BoardView::List;
+            if !app.status_split.collapsed() {
+                app.status_split.toggle();
+            }
+            cx.invalidate();
+        });
+        ask(&window, |_, _| ());
+        window
+    }
+
+    /// The List's `rows` selected, as a press on them selects.
+    fn select_rows(window: &WindowHandle<ArmadaApp>, rows: &'static [usize]) {
+        ask(window, move |app, cx| {
+            let mut state = app.board_pane.list.state_mut();
+            state.selected = rows.iter().copied().collect();
+            drop(state);
+            app.message(Msg::Board(BoardMsg::Selected), cx);
+        });
+    }
+
+    /// The entries the open Dismiss question names, where one is open.
+    fn dismiss_asked(app: &ArmadaApp) -> Option<Vec<String>> {
+        match &app.pending_confirm {
+            Some(ConfirmAction::DismissBoardEntries { ids }) => Some(ids.clone()),
+            _ => None,
+        }
+    }
+
+    /// Dismiss, the Moves and Show Selected Items act only on items the window shows: on
+    /// Status's List or Board, with nothing in the page's place. The selection is kept while
+    /// another page, another Status view, the Helm or the sidebar alone covers it. (Fault,
+    /// QA's finding 096: Project ▸ Dismiss Item stayed on with a Status item selected, and
+    /// chosen on Vault it dismissed that item unseen, with no question.)
+    #[test]
+    fn dismiss_and_move_act_only_on_items_the_window_shows() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = TestDir::new("status-hidden-test");
+        let sock = dir.join("d.sock");
+        let asked = serve(&sock, |req| match req {
+            Request::BoardRemove { .. } | Request::BoardMove { .. } => Ok(ResponseData::Ok),
+            _ => Err(("not_here".into(), "not in this test".into())),
+        });
+        let conn = local_conn(sock);
+        // (Dismiss as the menus have it, its words and whether it can be chosen; and whether
+        // a Move or Show Selected Items can be.)
+        let offered = |window: &WindowHandle<ArmadaApp>| {
+            ask(window, |app, cx| {
+                let menus = app.menus(cx);
+                let find = |command: &str| menus.iter().find_map(|m| m.find_action(command)).map(|a| (a.label.to_string(), a.enabled));
+                (find("board.dismiss"), ["board.decisions", "board.blocked", "board.doing", "board.next", "board.reader"].iter().any(|c| find(c).is_some_and(|(_, on)| on)))
+            })
+        };
+        // (Each sent as a menu left open sends it, and as the page's own controls do. Then:
+        // the entries selected, whether a question opened, whether the items' pane opened.
+        // A question or a pane that did open is put away, so the next case starts as this.)
+        let try_all = |window: &WindowHandle<ArmadaApp>| {
+            ask(window, |app, cx| {
+                for command in ["board.dismiss", "board.doing", "board.reader"] {
+                    app.command(command, cx);
+                }
+                app.message(Msg::DismissSelectedBoardEntries, cx);
+                app.message(Msg::Board(BoardMsg::MoveTo(BoardSection::BlockedOn)), cx);
+                let came = (app.selected_board_entries.clone(), app.pending_confirm.is_some(), !app.status_split.collapsed());
+                app.message(Msg::CancelConfirm, cx);
+                if !app.status_split.collapsed() {
+                    app.status_split.toggle();
+                }
+                came
+            })
+        };
+        let list = |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| {
+            app.message(Msg::SelectTab(MainTab::Board.index()), cx);
+            app.message(Msg::Board(BoardMsg::View(BoardView::List.index())), cx);
+        };
+        let view = |view: BoardView| move |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| app.message(Msg::Board(BoardMsg::View(view.index())), cx);
+        type Step = Arc<dyn Fn(&mut ArmadaApp, &mut Cx<ArmadaApp>) + Send + Sync>;
+        let wide = status_window(&conn, 1060.0);
+        let narrow = status_window(&conn, 407.0);
+        let kept = conn.clone();
+        let hidden: Vec<(&str, &WindowHandle<ArmadaApp>, Step, Step)> = vec![
+            ("on Vault", &wide, Arc::new(|app, cx| app.message(Msg::SelectTab(MainTab::Vault.index()), cx)), Arc::new(list)),
+            ("on Status ▸ Fleet", &wide, Arc::new(view(BoardView::Fleet)), Arc::new(list)),
+            ("on Status ▸ Jobs", &wide, Arc::new(view(BoardView::Jobs)), Arc::new(list)),
+            ("on Status ▸ Ports", &wide, Arc::new(view(BoardView::Ports)), Arc::new(list)),
+            (
+                "under the Helm",
+                &wide,
+                Arc::new(|app, cx| {
+                    app.command("helm", cx);
+                    assert!(app.helm.active, "the Helm didn't open");
+                }),
+                Arc::new(|app, cx| {
+                    app.command("project", cx);
+                }),
+            ),
+            (
+                "with the host gone",
+                &wide,
+                Arc::new(|app, cx| {
+                    app.conn = None;
+                    cx.invalidate();
+                }),
+                Arc::new(move |app, cx| {
+                    app.conn = Some(kept.clone());
+                    cx.invalidate();
+                }),
+            ),
+            (
+                "behind the sidebar alone",
+                &narrow,
+                Arc::new(|app, cx| {
+                    app.message(Msg::ShowSidebar, cx);
+                    assert!(app.side_pane.alone() && app.side_pane.showing(), "at 407 points the sidebar doesn't stand alone in front");
+                }),
+                Arc::new(|app, cx| app.message(Msg::SidePagePressed, cx)),
+            ),
+        ];
+        // (Every case that went wrong, said together.)
+        let mut wrong = Vec::new();
+        for (case, window, hide, show) in hidden {
+            for (rows, ids) in [(&[0usize][..], vec!["e1"]), (&[0, 2][..], vec!["e1", "e3"])] {
+                let (hide, show) = (hide.clone(), show.clone());
+                // Shown and selected: Dismiss says how many, and it and the Moves can be chosen.
+                select_rows(window, rows);
+                assert_eq!(offered(window), (Some((dismiss_label(ids.len()), true)), true), "{case}, {} selected: before the page is left", ids.len());
+                ask(window, move |app, cx| hide(app, cx));
+                ask(window, |_, _| ());
+                // Covered: Dismiss reads as with nothing selected and is off; the Helm's
+                // menus have none. Nothing that acts on the items can be chosen.
+                let (dismiss, acts) = offered(window);
+                if dismiss != (case != "under the Helm").then(|| (dismiss_label(0), false)) {
+                    wrong.push(format!("{case}, {} selected: Dismiss is {dismiss:?}", ids.len()));
+                }
+                if acts {
+                    wrong.push(format!("{case}, {} selected: a Move or Show Selected Items can be chosen", ids.len()));
+                }
+                // Sent all the same: nothing asked, nothing opened, the selection kept.
+                let came = try_all(window);
+                if came != (ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>(), false, false) {
+                    wrong.push(format!("{case}, {} selected: what is selected, a question, the items' pane: {came:?}", ids.len()));
+                }
+                ask(window, move |app, cx| show(app, cx));
+                ask(window, |_, _| ());
+            }
+        }
+        // The Board shows them too: Dismiss is on there.
+        ask(&wide, view(BoardView::Board));
+        assert_eq!(offered(&wide), (Some((dismiss_label(2), true)), true), "on Status ▸ Board");
+        ask(&wide, view(BoardView::List));
+
+        // Shown again, each acts: the pane opens, e2 is moved, then dismissed. Until then
+        // the daemon has heard of no entry, from either window.
+        select_rows(&wide, &[1]);
+        let mut heard = Vec::new();
+        let hear = |heard: &mut Vec<String>| loop {
+            match asked.recv_timeout(WAIT).expect("the daemon is asked") {
+                Request::BoardMove { entry_id, section, .. } => break heard.push(format!("move {entry_id} to {}", section.as_str())),
+                Request::BoardRemove { entry_id, .. } => break heard.push(format!("remove {entry_id}")),
+                _ => {}
+            }
+        };
+        assert!(
+            ask(&wide, |app, cx| {
+                app.command("board.reader", cx);
+                app.command("board.next", cx);
+                !app.status_split.collapsed()
+            }),
+            "Show Selected Items didn't open the pane on the List"
+        );
+        hear(&mut heard);
+        ask(&wide, |app, cx| {
+            app.command("board.dismiss", cx);
+        });
+        hear(&mut heard);
+        assert_eq!((wrong, heard), (Vec::new(), vec![format!("move e2 to {}", BoardSection::Next.as_str()), "remove e2".to_owned()]));
+        wide.close();
+        narrow.close();
+    }
+
+    /// The question about dismissing several entries goes with what it asks about. Another
+    /// Status view chosen puts it away, as another selection does, and Jobs' question goes
+    /// when the List is chosen. The view already shown, chosen again from the menu, leaves
+    /// it. An entry it names gone from the host's board puts it away, and so does the
+    /// connection lost. Behind the sidebar alone it stands unanswered until the page is
+    /// back. A row's menu offers Dismiss only with the host there and nothing asked.
+    /// (Faults, from the reviews of finding 096's fix: the card stood over Fleet, Jobs and
+    /// Ports and dismissed entries they don't show; it dismissed entries no longer selected,
+    /// or that another person had dismissed since; an answer sent while the page was
+    /// covered was taken.)
+    #[test]
+    fn a_dismiss_question_is_answered_only_over_the_entries_it_names() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = TestDir::new("status-question-test");
+        let sock = dir.join("d.sock");
+        let asked = serve(&sock, |req| match req {
+            Request::BoardRemove { .. } | Request::JobCancel { .. } => Ok(ResponseData::Ok),
+            _ => Err(("not_here".into(), "not in this test".into())),
+        });
+        let conn = local_conn(sock);
+        let wide = status_window(&conn, 1060.0);
+        let narrow = status_window(&conn, 407.0);
+        let both = || vec!["e1".to_owned(), "e3".to_owned()];
+        let last = || vec!["e2".to_owned(), "e3".to_owned()];
+        // (The question about two entries, opened as Project ▸ Dismiss opens it: about e1 and
+        // e3 where it must not be answered, about e2 and e3 where it is in the end.)
+        let ask_of = |window: &WindowHandle<ArmadaApp>, rows: &'static [usize], ids: Vec<String>| {
+            select_rows(window, rows);
+            let asked = ask(window, |app, cx| {
+                app.command("board.dismiss", cx);
+                dismiss_asked(app)
+            });
+            assert_eq!(asked, Some(ids), "Dismiss asked nothing of two entries on the List");
+        };
+        let ask_both = |window: &WindowHandle<ArmadaApp>| ask_of(window, &[0, 2], both());
+        let ask_last = |window: &WindowHandle<ArmadaApp>| ask_of(window, &[1, 2], last());
+        // (A late answer sent, then the question put away, so the next case starts clean.)
+        let answer_late = |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| {
+            app.message(Msg::ExecuteConfirm, cx);
+            app.message(Msg::CancelConfirm, cx);
+        };
+        // (Every case that went wrong, said together.)
+        let mut wrong = Vec::new();
+
+        // Another view chosen: the question goes and the selection stays. The view already
+        // shown, chosen again, changes nothing.
+        for to in [BoardView::Board, BoardView::Fleet, BoardView::Jobs, BoardView::Ports] {
+            ask_both(&wide);
+            let came = ask(&wide, move |app, cx| {
+                app.message(Msg::Board(BoardMsg::View(BoardView::List.index())), cx);
+                let stood = dismiss_asked(app).is_some();
+                app.message(Msg::Board(BoardMsg::View(to.index())), cx);
+                let came = (stood, app.pending_confirm.is_some(), app.selected_board_entries.clone());
+                answer_late(app, cx);
+                app.message(Msg::Board(BoardMsg::View(BoardView::List.index())), cx);
+                came
+            });
+            if came != (true, false, both()) {
+                wrong.push(format!("{to:?} chosen: the question stood over the List chosen again, stands now, what is selected: {came:?}"));
+            }
+        }
+        // Jobs' question goes when the List is chosen.
+        let stands = ask(&wide, move |app, cx| {
+            app.message(Msg::Board(BoardMsg::View(BoardView::Jobs.index())), cx);
+            app.pending_confirm = Some(ConfirmAction::CancelJobs { jobs: vec![("j1".into(), "build".into())] });
+            app.message(Msg::Board(BoardMsg::View(BoardView::List.index())), cx);
+            let stands = app.pending_confirm.is_some();
+            answer_late(app, cx);
+            stands
+        });
+        if stands {
+            wrong.push("Cancel Job's question stands over the List".to_owned());
+        }
+        // From View's menu: the view already shown leaves the question, the List's and
+        // Jobs'; another view puts it away, the selection kept.
+        ask_both(&wide);
+        let came = ask(&wide, move |app, cx| {
+            app.command("status.list", cx);
+            let list = dismiss_asked(app).is_some();
+            app.command("status.fleet", cx);
+            let fleet = (app.pending_confirm.is_some(), app.selected_board_entries.clone());
+            answer_late(app, cx);
+            app.command("status.jobs", cx);
+            app.pending_confirm = Some(ConfirmAction::CancelJobs { jobs: vec![("j1".into(), "build".into())] });
+            app.command("status.jobs", cx);
+            let jobs = app.pending_confirm.is_some();
+            app.message(Msg::CancelConfirm, cx);
+            app.command("status.list", cx);
+            (list, fleet, jobs)
+        });
+        if came != (true, (false, both()), true) {
+            wrong.push(format!("View's menu: the question stands over the List chosen again; over Fleet, and what is selected; Jobs' over Jobs chosen again: {came:?}"));
+        }
+
+        // The host's news of the board. With every entry asked about still there, the
+        // question stands. With e1 gone, e3 alone is selected and the question goes.
+        ask_both(&wide);
+        let came = ask(&wide, move |app, cx| {
+            board_news(app, three_entries(), cx);
+            let stood = dismiss_asked(app).is_some();
+            board_news(app, three_entries().split_off(1), cx);
+            let came = (stood, app.pending_confirm.is_some(), app.selected_board_entries.clone());
+            answer_late(app, cx);
+            board_news(app, three_entries(), cx);
+            came
+        });
+        if came != (true, false, vec!["e3".to_owned()]) {
+            wrong.push(format!("the board's news: the question stood with every entry there, stands with e1 gone, what is selected: {came:?}"));
+        }
+        // The one entry selected gone, with nothing asked: Dismiss is off.
+        select_rows(&wide, &[0]);
+        let dismiss = ask(&wide, move |app, cx| {
+            board_news(app, three_entries().split_off(1), cx);
+            let dismiss = app.menus(cx).iter().find_map(|m| m.find_action("board.dismiss")).map(|a| (a.label.to_string(), a.enabled));
+            board_news(app, three_entries(), cx);
+            dismiss
+        });
+        if dismiss != Some((dismiss_label(0), false)) {
+            wrong.push(format!("the selected entry gone from the board: Dismiss is {dismiss:?}"));
+        }
+
+        // Another selection puts the question away. The same one said again doesn't.
+        ask_both(&wide);
+        select_rows(&wide, &[0, 2]);
+        let stood = ask(&wide, |app, _| dismiss_asked(app).is_some());
+        select_rows(&wide, &[1]);
+        let stands = ask(&wide, move |app, cx| {
+            let stands = app.pending_confirm.is_some();
+            answer_late(app, cx);
+            stands
+        });
+        if (stood, stands) != (true, false) {
+            wrong.push(format!("the question stood over the same selection, stands over another: {:?}", (stood, stands)));
+        }
+
+        // A row's menu offers Dismiss with the host there and nothing asked: not while a
+        // question is open, and not while the host is away.
+        let row_menu = |window: &WindowHandle<ArmadaApp>| {
+            ask(window, |app, cx| {
+                app.message(Msg::Board(BoardMsg::Context(None, 0, point(px(300.0), px(200.0)))), cx);
+                let dismiss = olo_kit::menu::shown(cx).and_then(|menu| menu.find_action("dismiss").map(|a| a.enabled));
+                olo_kit::menu::put_away(cx);
+                dismiss
+            })
+        };
+        select_rows(&wide, &[0]);
+        assert_eq!(row_menu(&wide), Some(true), "a row's menu doesn't offer Dismiss");
+        ask_both(&wide);
+        let offered = row_menu(&wide);
+        let stood = ask(&wide, move |app, cx| {
+            let stood = dismiss_asked(app).is_some();
+            app.message(Msg::CancelConfirm, cx);
+            stood
+        });
+        if (offered, stood) != (Some(false), true) {
+            wrong.push(format!("a question open: a row's menu offers Dismiss, the question stood: {:?}", (offered, stood)));
+        }
+        let kept = conn.clone();
+        ask(&wide, |app, cx| {
+            app.conn = None;
+            app.connecting = true;
+            cx.invalidate();
+        });
+        let offered = row_menu(&wide);
+        let opened = ask(&wide, move |app, cx| {
+            app.command("board.dismiss", cx);
+            app.message(Msg::DismissSelectedBoardEntries, cx);
+            let opened = app.pending_confirm.is_some();
+            app.message(Msg::CancelConfirm, cx);
+            app.conn = Some(kept);
+            app.connecting = false;
+            cx.invalidate();
+            opened
+        });
+        if (offered, opened) != (Some(false), false) {
+            wrong.push(format!("the host away: a row's menu offers Dismiss, Dismiss opened a question: {:?}", (offered, opened)));
+        }
+
+        // What the daemon hears next of a removal or a cancelled job.
+        let hear = || loop {
+            match asked.recv_timeout(WAIT).expect("the daemon is asked") {
+                Request::BoardRemove { entry_id, .. } => break format!("remove {entry_id}"),
+                Request::JobCancel { job_id } => break format!("cancel {job_id}"),
+                _ => {}
+            }
+        };
+        let mut heard = Vec::new();
+
+        // Behind the sidebar alone: Return answers nothing, and an answer sent is not taken.
+        // The question stands, and with the page back it is answered.
+        ask_both(&narrow);
+        ask(&narrow, |app, cx| {
+            app.message(Msg::ShowSidebar, cx);
+            assert!(app.side_pane.alone() && app.side_pane.showing(), "at 407 points the sidebar doesn't stand alone in front");
+        });
+        crate::projects::test_host::press_key(&narrow, "enter");
+        ask(&narrow, |app, cx| {
+            app.message(Msg::CancelConfirm, cx);
+            app.message(Msg::SidePagePressed, cx);
+        });
+        ask_last(&narrow);
+        let stands = ask(&narrow, |app, cx| {
+            app.message(Msg::ShowSidebar, cx);
+            app.message(Msg::ExecuteConfirm, cx);
+            let stands = dismiss_asked(app);
+            app.message(Msg::SidePagePressed, cx);
+            stands
+        });
+        if stands != Some(last()) {
+            wrong.push(format!("behind the sidebar alone, an answer sent: the question is {stands:?}"));
+        }
+        ask(&narrow, |app, cx| app.message(Msg::ExecuteConfirm, cx));
+        heard.extend([hear(), hear()]);
+
+        // The connection lost, as the app loses it: the question goes, the selection stays,
+        // and an answer sent is not taken. (The stand-in daemon takes no second connection:
+        // the first is put back by hand, and the question asked again to be answered.)
+        ask_both(&wide);
+        let kept = conn.clone();
+        let came = ask(&wide, move |app, cx| {
+            let which = Arc::downgrade(app.conn.as_ref().expect("connected"));
+            app.message(Msg::PushEnded(which), cx);
+            let came = (app.conn.is_none(), app.pending_confirm.is_some(), app.selected_board_entries.clone());
+            answer_late(app, cx);
+            app.conn = Some(kept);
+            cx.invalidate();
+            came
+        });
+        if came != (true, false, both()) {
+            wrong.push(format!("the connection lost: it is gone, the question stands, what is selected: {came:?}"));
+        }
+        ask_last(&wide);
+        ask(&wide, |app, cx| app.message(Msg::ExecuteConfirm, cx));
+        heard.extend([hear(), hear()]);
+
+        // Until those two answers the daemon heard of no entry and no job, from either
+        // window: e1 was asked about only where no answer may be taken.
+        let twice: Vec<String> = ["remove e2", "remove e3", "remove e2", "remove e3"].map(str::to_owned).into();
+        assert_eq!((wrong, heard), (Vec::new(), twice));
+        wide.close();
+        narrow.close();
     }
 
     /// Status's List and Board are laid out for the page's own width, its tabs folded into

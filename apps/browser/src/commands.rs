@@ -639,7 +639,7 @@ impl Browser {
         if editable || selected {
             menu = menu.item("Select All", "select-all");
         } else {
-            menu = menu.item("Back", "back").enabled(tab.state.back).item("Forward", "forward").enabled(tab.state.forward).item("Reload", "reload");
+            menu = menu.item("Back", "back").enabled(tab.can_go_back()).item("Forward", "forward").enabled(tab.can_go_forward()).item("Reload", "reload").enabled(tab.can_reload());
             if let (checked, true) = self.darkening_item() {
                 menu = menu.separator().item("Darken This Site", "darken-site").checked(checked);
             }
@@ -788,13 +788,11 @@ impl Browser {
             }
             "back" => self.action(Action::Back, cx),
             "forward" => self.action(Action::Forward, cx),
-            "reload" | "hard-reload" if self.tab().error.is_some() || !self.tab().requested => {
-                if let Some(url) = session::address(self.tab().url()) {
-                    self.navigate(url.into(), cx);
-                }
-            }
-            "reload" => self.action(Action::Reload { bypass: false }, cx),
-            "hard-reload" => self.action(Action::Reload { bypass: true }, cx),
+            "reload" | "hard-reload" => match self.tab().reload_command(command == "hard-reload") {
+                Some(Action::Navigate { url }) => self.navigate(url, cx),
+                Some(action) => self.action(action, cx),
+                None => {}
+            },
             "stop" if self.preparing_files().is_some() => self.cancel_upload(cx),
             "stop" if !self.tab().committed.is_empty() || !self.tab().state.loading => self.action(Action::Stop, cx),
             "wait" => {

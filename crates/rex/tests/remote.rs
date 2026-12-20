@@ -144,12 +144,43 @@ case!(ssh_direct_exec_and_known_host, {
 
 case!(ssh_changed_key, {
     let known = Path::new("/fixture/home/.ssh/known_hosts");
-    let wrong = format!("[127.0.0.1]:2222 {}", fs::read_to_string("/fixture/identity.pub")?);
+    let wrong = format!("# an old pin\n\n[127.0.0.1]:2222 {}", fs::read_to_string("/fixture/identity.pub")?);
     fs::write(known, &wrong)?;
-    let r = connect(&endpoint("fixture", Some(Ask::new(true, None))), None).await;
-    let error = r.err().ok_or("accepted a changed host key")?.to_string();
-    assert!(error.to_lowercase().contains("changed"), "{error}");
+    let ask = Ask::new(true, None);
+    let r = connect(&endpoint("fixture", Some(ask.clone())), None).await;
+    let error = r.err().ok_or("accepted a changed host key")?;
+    assert!(matches!(error.downcast_ref::<RexError>(), Some(RexError::SshHostChanged { line: 3, .. })), "{error}");
+    assert_eq!(error.to_string(), format!("ssh error: the key of 127.0.0.1:2222 isn’t the one this computer knows for it (line 3 of {})", known.display()));
+    assert!(ask.keys.lock().unwrap().is_empty());
     assert_eq!(fs::read_to_string(known)?, wrong);
+    Ok(())
+});
+
+case!(ssh_revoked_key, {
+    let known = Path::new("/fixture/home/.ssh/known_hosts");
+    let key = fs::read_to_string("/fixture/host.pub")?;
+    let contents = format!("# revoked\n@revoked * {}", key);
+    fs::write(known, &contents)?;
+    let ask = Ask::new(true, None);
+    for ep in [endpoint("fixture", Some(ask.clone())), endpoint("fixture", None)] {
+        let error = connect(&ep, None).await.err().ok_or("accepted a revoked host key")?;
+        assert!(matches!(error.downcast_ref::<RexError>(), Some(RexError::SshHostRevoked { line: 2, .. })), "{error}");
+        assert_eq!(error.to_string(), format!("ssh error: the key of 127.0.0.1:2222 is revoked on this computer (line 2 of {})", known.display()));
+        assert!(ask.keys.lock().unwrap().is_empty());
+        assert_eq!(fs::read_to_string(known)?, contents);
+    }
+    Ok(())
+});
+
+case!(ssh_unreadable_known_hosts, {
+    let known = Path::new("/fixture/home/.ssh/known_hosts");
+    std::os::unix::fs::symlink("known_hosts", known)?;
+    let os_error = fs::File::open(known).unwrap_err();
+    let ask = Ask::new(true, None);
+    let error = connect(&endpoint("fixture", Some(ask.clone())), None).await.err().map(|e| e.to_string());
+    assert_eq!(error, Some(format!("ssh error: the key of 127.0.0.1:2222 couldn’t be checked ({os_error})")));
+    assert!(ask.keys.lock().unwrap().is_empty());
+    assert_eq!(fs::read_link(known)?, Path::new("known_hosts"));
     Ok(())
 });
 

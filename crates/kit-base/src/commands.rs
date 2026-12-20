@@ -47,13 +47,16 @@
 //! and let go there (`App::window_dropped`);
 //! `{"move":MoveTo}` → [`crate::moving::Moved`]: the app, or one of its
 //! windows, to another display's app_server (an agent screen's).
+//!
+//! A kit window includes `error` with `ok: false` when it refuses a
+//! disabled menu item or cannot refresh the menu that lists it.
 
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -359,13 +362,21 @@ pub struct WindowAt {
     pub y: f64,
 }
 
+/// The result of giving a command to a kit window.
+#[derive(Debug, PartialEq, Eq)]
+pub enum InvocationResult {
+    Handled(bool),
+    Disabled,
+    MenusUnavailable,
+}
+
 /// A question for the UI thread, answered through `reply`.
 pub enum Query {
     Menus(mpsc::Sender<Menus>),
-    Invoke(String, mpsc::Sender<bool>),
+    Invoke(String, mpsc::Sender<InvocationResult>),
     /// The same in the window with the surface with this protocol id.
     MenusIn(u32, mpsc::Sender<Menus>),
-    InvokeIn(InvokeIn, mpsc::Sender<bool>),
+    InvokeIn(InvokeIn, mpsc::Sender<InvocationResult>),
     Tree(mpsc::Sender<Vec<WindowTree>>),
     TreeAfterInput(mpsc::Sender<Option<Vec<WindowTree>>>),
     WindowPicture(u32, mpsc::Sender<bool>),
@@ -427,17 +438,21 @@ pub fn page_key(command: &str) -> Option<&str> {
     command.starts_with("web ").then(|| command.split('\t').next().unwrap_or_default())
 }
 
-fn invocation_result(page: bool, reply: mpsc::Receiver<bool>) -> serde_json::Result<String> {
+fn invocation_result(page: bool, reply: mpsc::Receiver<InvocationResult>) -> serde_json::Result<String> {
     let result = reply.recv_timeout(if page { PAGE_ACTION_WAIT } else { WAIT });
-    match result {
-        Err(_) if page => serde_json::to_string(&serde_json::json!({ "unconfirmed": true })),
-        _ => serde_json::to_string(&serde_json::json!({ "ok": result.unwrap_or(false) })),
-    }
+    let answer = match result {
+        Ok(InvocationResult::Handled(ok)) => serde_json::json!({ "ok": ok }),
+        Ok(InvocationResult::Disabled) => serde_json::json!({ "ok": false, "error": "menu item is disabled" }),
+        Ok(InvocationResult::MenusUnavailable) => serde_json::json!({ "ok": false, "error": "menu is temporarily unavailable" }),
+        Err(_) if page => serde_json::json!({ "unconfirmed": true }),
+        Err(_) => serde_json::json!({ "ok": false }),
+    };
+    serde_json::to_string(&answer)
 }
 
 /// How long a move may take to be under way (its state saved, a copy
 /// started).
-const MOVE_WAIT: Duration = Duration::from_secs(4);
+pub(crate) const MOVE_REQUEST_LIMIT: Duration = Duration::from_secs(4).saturating_add(WAIT);
 
 fn socket_path(pid: u32) -> PathBuf {
     let rt = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -749,7 +764,6 @@ fn ask(pid: u32, ask: &Ask) -> Option<String> {
         Ask::WindowPicture(_) => TREE_WAIT + WAIT,
         Ask::Tree(_) | Ask::FieldLabels(_) | Ask::Review(_) | Ask::ReviewMenus(_) => TREE_WAIT + WAIT,
         Ask::Invoke(command) | Ask::InvokeIn(InvokeIn { command, .. }) | Ask::InvokeWindow(InvokeIn { command, .. }) if page_key(command).is_some() => PAGE_ACTION_WAIT + TREE_WAIT,
-        Ask::Move(_) => MOVE_WAIT + WAIT,
         _ => WAIT * 2,
     }))
     .ok()?;
@@ -873,9 +887,22 @@ pub fn about(pid: u32, surface: u32) -> Option<String> {
     answer["about"].as_str().map(str::to_owned)
 }
 
-/// Ask the kit app with process id `pid` to move ([`crate::moving::ask`]).
-pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo) -> Option<crate::moving::Moved> {
-    serde_json::from_str(&ask(pid, &Ask::Move(to.clone()))?).ok()
+/// Ask the Kit app to move within both the caller's deadline and the Move allowance.
+pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo, deadline: Instant) -> Option<crate::moving::Moved> {
+    let now = Instant::now();
+    if now >= deadline {
+        return None;
+    }
+    let deadline = deadline.min(now + MOVE_REQUEST_LIMIT);
+    let mut line = serde_json::to_vec(&Ask::Move(to.clone())).ok()?;
+    line.push(b'\n');
+    let mut stream = olo_protocol::UnixDeadlineStream::connect_until(&socket_path(pid), deadline).ok()?;
+    stream.write_all(&line).ok()?;
+    let mut reader = BufReader::new(stream);
+    let mut answer = String::new();
+    reader.read_line(&mut answer).ok()?;
+    reader.get_ref().check_deadline().ok()?;
+    serde_json::from_str(&answer).ok()
 }
 
 /// The layout review of each window of the kit app with process id
@@ -888,6 +915,59 @@ pub fn review(pid: u32) -> Option<Vec<WindowReview>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invocation_replies_keep_their_wire_meaning() {
+        use serde_json::{Value, json};
+
+        const CHILD: &str = "OLO_TEST_INVOKE_REPLIES";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = crate::test_dir::with_limit("invoke-", 107 - "/olo-menus-4294967295.sock".len());
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .env("XDG_RUNTIME_DIR", dir.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+
+        let _listener = listen(|query| {
+            let (command, reply) = match query {
+                Query::Invoke(command, reply) => (command, reply),
+                Query::InvokeIn(ask, reply) => {
+                    assert_eq!(ask.surface, 42);
+                    (ask.command, reply)
+                }
+                _ => panic!("expected an invocation"),
+            };
+            let result = match command.as_str() {
+                "save" => InvocationResult::Handled(true),
+                "unknown" => InvocationResult::Handled(false),
+                "copy" => InvocationResult::Disabled,
+                "print" => InvocationResult::MenusUnavailable,
+                "web submit" => return,
+                _ => panic!("unexpected command"),
+            };
+            reply.send(result).unwrap();
+        })
+        .unwrap();
+        let pid = std::process::id();
+        for (command, expected) in [
+            ("save", json!({"ok": true})),
+            ("unknown", json!({"ok": false})),
+            ("copy", json!({"ok": false, "error": "menu item is disabled"})),
+            ("print", json!({"ok": false, "error": "menu is temporarily unavailable"})),
+            ("web submit", json!({"unconfirmed": true})),
+        ] {
+            let scoped = InvokeIn { surface: 42, command: command.into() };
+            for request in [Ask::Invoke(command.into()), Ask::InvokeIn(scoped.clone()), Ask::InvokeWindow(scoped)] {
+                let reply = ask(pid, &request).expect("the socket replies");
+                assert_eq!(serde_json::from_str::<Value>(&reply).unwrap(), expected, "{command}");
+            }
+        }
+    }
 
     /// An app moving whole replaces its process image before its move
     /// handler returns. The caller must already have the complete line.

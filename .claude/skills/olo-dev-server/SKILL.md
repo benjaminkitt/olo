@@ -137,6 +137,10 @@ it starts, then every six hours: `crates/session/src/upgrade.rs`).
 
 ## The helpers' sign-ins
 
+The roles in this list are those of the old `olo agent` helpers, which
+are retired. Which agents run now, on which model and at what effort,
+is in `CLAUDE.md` ("Which model"). The sign-in steps still hold.
+
 - **Codex** (one of the agents Olo supports, and its live tests run
   it; it reviews nothing: since 2026-12-07 the lead alone reviews its
   subagents' work, and `tools/dev/astra-review` is retired):

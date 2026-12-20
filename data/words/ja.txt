@@ -7537,9 +7537,6 @@ Hold duration:
 Hold it there…
 そのまま保持してください…
 
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-キーを押したまま、Olo の枠があるウィンドウの内側をドラッグします。左ボタンでウィンドウを移動し、右ボタンでサイズを変更します。キーを押している間は、左右どちらのクリックもアプリに届きません。
-
 Hold the microphone button down while you speak, or click it to record until you click Send.
 マイクボタンを押しながら話してください。クリックで録音を始め、「送信」を押して終えることもできます。
 
@@ -15465,6 +15462,9 @@ Saving {}…
 
 Saving…
 保存中…
+
+Exporting…
+エクスポート中…
 
 Scala
 Scala
@@ -23895,6 +23895,9 @@ other: {n} 作業中
 
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {} は、このコンピュータが知っている鍵とは別の鍵で応答しました（現在 {}、既知の鍵は {} 行目、{} 内）。あなたとホストの間に誰かがいるか、ホストが再インストールされた可能性があります。何も送っていません。再インストールされた場合は、次のコマンドで古い鍵を消してください: ssh-keygen -R {}
+
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} が、このコンピューターで失効している鍵で応答しました（{}、失効の記録は {} 行目、ファイルは {}）。ホストには何も送信していません。この行が残っている間は鍵が拒否されます。
 
 {} answered {} (not a speed test server?)
 {}の応答：{}（速度測定サーバーか確認してください）
@@ -34978,6 +34981,12 @@ Agent Screens couldn’t tell which app that window belongs to.
 Some windows stayed on the agent screen.
 一部のウィンドウがエージェント画面に残りました。
 
+The windows didn’t reach {}. They are on your desktop.
+ウィンドウは{}に移動できませんでした。デスクトップにあります。
+
+Some windows didn’t reach {}. They are on your desktop.
+一部のウィンドウは{}に移動できませんでした。デスクトップにあります。
+
 The windows couldn’t be moved.
 ウィンドウを移動できませんでした。
 
@@ -35161,12 +35170,6 @@ Olo の設定フォルダーと状態フォルダーが重なっているため�
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 2 つのパスが同じ保護対象のファイルまたはフォルダーを指しているため（{} は {} と同じです）、バックアップはそれらを区別できません。何も書き込まれていません。
 
-“{}” can’t be saved here with its styles.
-「{}」はスタイルを保ったままここへ保存できません。
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-このディスクはドキュメントのフォント、色、画像を保持できないため、何も保存されませんでした。これらを保つには、ファイル ▸ エクスポート で OpenDocument などの形式を選ぶか、別のディスクに保存してください。
-
 The styles of “{}” couldn’t be read.
 「{}」のスタイルを読み込めませんでした。
 
@@ -35209,6 +35212,12 @@ Another import is already running. Wait for it to finish, then try again.
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager：ローカルファイルが1つもない状態では、このコンピューターの鍵の置き換えをバックアップで元に戻せません。何も変更していません。先にローカルファイルを復元するか、Token Managerのチェックを外してください。
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords：「passwords.vault」がここにない状態では、このコンピューターの鍵の置き換えをバックアップで元に戻せません。何も変更していません。ファイルを戻すか、Passwordsを開いて新しい保管庫を作成してからもう一度インポートしてください。またはPasswordsのチェックを外してください。
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}：ログインキーリングへの書き込みに失敗し、値が変更されたかどうかをバックアップで確認できませんでした。元の状態に戻すには、「{}」を{}だけチェックしてインポートしてください。
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}：ログインキーリングへの書き込みに失敗し、値が変更されたかどうかをバックアップで確認できませんでした。元の状態に戻すには「{}」をインポートしてください。
 
@@ -35236,8 +35245,8 @@ This sign-in belongs to Token Manager and won’t disturb your other sessions.
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 このサインインは {} の Token Manager 専用で、ほかのセッションには影響しません。
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEditがドキュメントを読み込み中または保存中だったため、コピーは保存されませんでした。
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEditがドキュメントを読み込み、保存、またはエクスポートしている途中だったため、コピーは保存されませんでした。
 
 The document closed before the copy could be saved.
 コピーを保存する前にドキュメントが閉じました。
@@ -35248,8 +35257,14 @@ The document’s file couldn’t be read, so the copy wasn’t saved.
 The document’s file couldn’t be read, so nothing was exported.
 ドキュメントのファイルを読み込めなかったため、何もエクスポートされませんでした。
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEditがドキュメントを読み込み中だったか、ウィンドウが閉じたため、何もエクスポートされませんでした。
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEditはアップグレードのため間もなく再起動するため、何もエクスポートされませんでした。再起動後にもう一度エクスポートしてください。
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEditがドキュメントを読み込み、保存、またはエクスポートしている途中だったため、何もエクスポートされませんでした。
+
+The document closed before it could be exported.
+エクスポートする前にドキュメントが閉じました。
 
 Import stopped part-way
 インポートが途中で停止しました
@@ -35535,3 +35550,324 @@ Its pictures couldn’t be stored. Free some space in your home folder, then ope
 
 Its pictures couldn’t be stored. {}
 画像を保存できませんでした。{}
+
+Save changes to “{}” before closing?
+閉じる前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before quitting?
+終了する前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before reverting?
+元に戻す前に「{}」の変更を保存しますか？
+
+Save changes to “{}” before moving on?
+次へ進む前に「{}」の変更を保存しますか？
+
+Your changes will be lost if you don’t save them.
+保存しないと変更内容は失われます。
+
+Save changes to {n} documents before quitting?
+other: 終了する前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} documents before closing?
+other: 閉じる前に {n} 件のドキュメントの変更を保存しますか？
+
+Save changes to {n} files before quitting?
+other: 終了する前に {n} 件のファイルの変更を保存しますか？
+
+Save changes to {n} files before closing?
+other: 閉じる前に {n} 件のファイルの変更を保存しますか？
+
+Save {n} messages as drafts before quitting?
+other: 終了する前に {n} 件のメッセージを下書きとして保存しますか？
+
+Save {n} messages as drafts before closing?
+other: 閉じる前に {n} 件のメッセージを下書きとして保存しますか？
+
+Messages you don’t save will be lost.
+保存しないメッセージは失われます。
+
+The {n} that were never saved go to {} under the names shown.
+other: 一度も保存されていない {n} 件は、表示された名前で {} に保存されます。
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+other: 「{0}」が見つからないため、一度も保存されていない {n} 件は表示された名前で {1} に保存されます。
+
+Saving {n} documents…
+other: {n} 件のドキュメントを保存中…
+
+Saving {n} files…
+other: {n} 件のファイルを保存中…
+
+Saving {n} messages as drafts…
+other: {n} 件のメッセージを下書きとして保存中…
+
+{n} documents couldn’t be saved.
+other: {n} 件のドキュメントを保存できませんでした。
+
+{n} files couldn’t be saved.
+other: {n} 件のファイルを保存できませんでした。
+
+{n} messages couldn’t be saved as drafts.
+other: {n} 件のメッセージを下書きとして保存できませんでした。
+
+The other {n} documents were saved.
+other: ほかの {n} 件のドキュメントは保存されました。
+
+The other {n} files were saved.
+other: ほかの {n} 件のファイルは保存されました。
+
+The other {n} messages were saved as drafts.
+other: ほかの {n} 件のメッセージは下書きとして保存されました。
+
+{} is still open, and nothing was closed.
+{} は開いたままで、何も閉じられていません。
+
+Saved
+保存済み
+
+{} · Not saved
+{} · 未保存
+
+Not saved
+未保存
+
+There isn’t enough room on the disk for “{}”.
+ディスクに「{}」を保存する空き容量がありません。
+
+You don’t have permission to change “{}”.
+「{}」を変更する権限がありません。
+
+You don’t have permission to save in “{}”.
+「{}」に保存する権限がありません。
+
+“{}” is on a read-only disk.
+「{}」は読み取り専用のディスク上にあります。
+
+The folder “{}” can’t be found.
+フォルダー「{}」が見つかりません。
+
+“{0}” is on “{1}”, which isn’t connected.
+「{0}」がある「{1}」は接続されていません。
+
+“{}” changed outside this window.
+「{}」はこのウィンドウの外で変更されました。
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+他のファイルを置き換える恐れがあるため、「{}」には新しいファイルを保存できません。
+
+It couldn’t be written ({}).
+書き込めませんでした（{}）。
+
+Untitled
+名称未設定
+
+Untitled {}
+名称未設定 {}
+
+Saved in {}
+{} に保存済み
+
+Saved in {n} folders
+other: {n}個のフォルダーに保存
+
+Save new documents in:
+新規ドキュメントの保存先：
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+「{0}」が見つかりません。そのフォルダーが戻るまで、新規ドキュメントは {1} に保存されます。
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+「すべて保存」を選ぶと一度も保存されていないドキュメントはこのフォルダーに保存され、新規ドキュメントの保存パネルもこのフォルダーで開きます。
+
+Accent Colour
+アクセントカラー
+
+Accent colour:
+アクセントカラー:
+
+The project’s accent colour wasn’t changed: {}
+プロジェクトのアクセントカラーは変更されませんでした：{}
+
+The accent colour of “{}” wasn’t changed: {}
+「{}」のアクセントカラーは変更されませんでした：{}
+
+{} on {}, {}
+{}（{}）、{}
+
+{} changed the accent colour of the project “{}” to {}
+{} がプロジェクト「{}」のアクセントカラーを {} に変更しました
+
+{} removed the accent colour of the project “{}”
+{} がプロジェクト「{}」のアクセントカラーを解除しました
+
+Rich Text (RTF)
+リッチテキスト (RTF)
+
+fonts
+フォント
+
+text sizes
+文字サイズ
+
+colours
+色
+
+underline
+下線
+
+alignment
+配置
+
+indents
+インデント
+
+tab stops
+タブ位置
+
+table column widths
+表の列幅
+
+picture sizes
+画像のサイズ
+
+header and footer
+ヘッダーとフッター
+
+spaces or tabs at the start of a line
+行頭のスペースやタブ
+
+unreadable pictures
+読み込めない画像
+
+List join: {}, {}
+{}、{}
+
+Markdown can’t keep: {}.
+Markdown では保持できないもの: {}。
+
+Plain Text keeps only the text of this document.
+プレーンテキストでは、このドキュメントのテキストだけが保持されます。
+
+Markdown keeps everything in this document.
+Markdown では、このドキュメントのすべてが保持されます。
+
+Rich Text keeps everything in this document.
+リッチテキストでは、このドキュメントのすべてが保持されます。
+
+Plain Text keeps everything in this document.
+プレーンテキストでは、このドキュメントのすべてが保持されます。
+
+Checking what each format keeps…
+各フォーマットで保持される内容を確認しています…
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+「{}」はプレーンテキストファイルのため、このドキュメントのスタイルを保持できません。保存するフォーマットを選択してください。
+
+“{}” changed outside this window. Save it under another name, or replace it.
+「{}」はこのウィンドウの外で変更されました。別の名前で保存するか、置き換えてください。
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+他のファイルを置き換える恐れがあるため、StyledEditは「{}」に新しいファイルを保存できません。別のフォルダーを選択してください。
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+「{}」は置き換えられませんでした。ファイルはこのウィンドウの外で変更されました。元のファイルは「{}」として残っています。別の名前で保存してください。
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+「{}」は置き換えられませんでした。ファイルはこのウィンドウの外で変更されました。元のファイルは「{}」に「{}」として残っています。別の名前で保存してください。
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+「{}」は置き換えられませんでした。ファイルはこのウィンドウの外で変更されました。別の名前で保存してください。
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+「{}」は置き換えられませんでした。ファイルを読み込めません。別の名前で保存してください。
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+「{}」は置き換えられませんでした。このフォルダーでは、元のファイルを新しいファイルと並べて残すことができません。別の名前で保存してください。
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+「{}」は置き換えられませんでした。「{}」では、元のファイルを新しいファイルと並べて残すことができません。別の名前で保存してください。
+
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+「{}」は保存されませんでした。保存するとこのドキュメントはテキストとして書き込まれますが、「{}」で終わる名前は別の種類のドキュメントとして読み込まれます。別の名前を選ぶか、ファイル ▸ エクスポート でその形式のコピーを作成してください。
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+「{}」は保存中に変更されたため、StyledEditはファイルをその名前に戻せませんでした。そこにあったファイルは、同じフォルダー内で「{}」という名前になっています。
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+「{0}」は保存中に変更されたため、StyledEditはファイルをその名前に戻せませんでした。そこにあったファイルは、「{2}」内で「{1}」という名前になっています。
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+「{}」は保存中に変更されたため、ドキュメントは保存されませんでした。そこにあったファイルは元の名前に戻っています。保存で残ったファイルには、ほかのプログラムによる変更が含まれている可能性があり、同じフォルダー内で「{}」という名前になっています。
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+「{0}」は保存中に変更されたため、ドキュメントは保存されませんでした。そこにあったファイルは元の名前に戻っています。保存で残ったファイルには、ほかのプログラムによる変更が含まれている可能性があり、「{2}」内で「{1}」という名前になっています。
+
+The original file was kept as “{}”.
+元のファイルは「{}」として残っています。
+
+Couldn’t finish saving “{}”.
+「{}」の保存を完了できませんでした。
+
+The original file was kept in this folder as “{}”.
+元のファイルはこのフォルダーに「{}」として残っています。
+
+The original file was kept in “{}” as “{}”.
+元のファイルは「{}」に「{}」として残っています。
+
+Replace “{}”?
+「{}」を置き換えますか?
+
+The original file will be kept in this folder as “{}”.
+元のファイルはこのフォルダーに「{}」として残ります。
+
+The original file will be kept in “{}” as “{}”.
+元のファイルは「{}」に「{}」として残ります。
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+「{}」は存在しないファイルへのリンクのため、何も保存されませんでした。別の名前を選択してください。
+
+{} (original)
+{} (オリジナル)
+
+{} (original {})
+{} (オリジナル {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+一部が120文字を超えているため、「{}」と一緒に保持できません。テキストは保存され、ヘッダーとフッターはこのウィンドウに残ります。保持するには、「ヘッダーとフッター」でその部分を短くするか、ドキュメントをリッチテキストとして保存してください。
+
+styles and links in code
+コード内のスタイルとリンク
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+「{}」には、このドキュメントを開いたときのスタイルが残っています。ドキュメントを保存するフォーマットを選択してください。
+
+“{}” already exists. Replace it?
+「{}」はすでに存在します。置き換えますか?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+「{}」はフォルダーです。別の名前を選択するか、フォルダーを開いてその中に保存してください。
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+「{}」はファイルではないため、置き換えられません。別の名前を選択してください。
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+「{}」がこのフォルダーにすでに存在するかどうかを確認できなかったため、何も保存されませんでした。別の名前か別のフォルダーを選択してください。
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+other: StyledEditは{n}件のドキュメントを元のファイルに保存できないため、元のファイルの横に、表示された名前で保存します。
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEditは、「{}」がこのウィンドウの外で変更されたかどうかを判断できません。
+
+The picture “{}” can’t be read.
+画像「{}」を読み込めません。
+
+{n} pictures in this document can’t be read.
+other: このドキュメントの画像{n}個を読み込めません。
+
+“{}” is a link to a file that isn’t there.
+「{}」は存在しないファイルへのリンクです。
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEditは、「{}」がこのウィンドウの外で変更されたかどうかを判断できません。別の名前で保存するか、置き換えてください。

@@ -248,7 +248,13 @@ impl ArmadaApp {
 
     pub(super) fn project_shortcut(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
         if let Some(i) = STATUS.iter().position(|&name| name == command) {
-            self.message(Msg::SelectTab(Board.index()), cx);
+            // (On Status already, the page is only brought in front of the sidebar:
+            // choosing the page again put away a question over the view already shown.)
+            if self.tab == Board {
+                self.side_pane.show_rest();
+            } else {
+                self.message(Msg::SelectTab(Board.index()), cx);
+            }
             self.message(Msg::Board(board::BoardMsg::View(i)), cx);
         } else if let Some(tab) = SECTIONS.iter().find(|tab| tab.command() == command) {
             self.message(Msg::SelectTab(tab.index()), cx);

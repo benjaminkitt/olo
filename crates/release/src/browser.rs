@@ -37,6 +37,28 @@ fn directory(parent: &File, name: &str) -> io::Result<File> {
     open(parent, name, OFlags::RDONLY | OFlags::DIRECTORY)
 }
 
+fn create_dir(parent: &File, name: &str) -> io::Result<File> {
+    match fs::mkdirat(parent, name, Mode::from_raw_mode(0o755)) {
+        Ok(()) | Err(Errno::EXIST) => {}
+        Err(error) => return Err(error.into()),
+    }
+    // Open one component at a time. A real directory may be mounted here.
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(File::from(fs::openat(parent, name, flags, Mode::empty())?))
+}
+
+fn create_owned_dir(parent: &File, name: &str) -> io::Result<File> {
+    let dir = create_dir(parent, name)?;
+    require(dir.metadata()?.uid() == geteuid().as_raw())?;
+    Ok(dir)
+}
+
+/// Open Olo's directory for placement without following links under the prefix.
+pub(super) fn install_dir(prefix: &Path) -> io::Result<File> {
+    let share = create_dir(&File::open(prefix)?, "share")?;
+    create_owned_dir(&share, "olo")
+}
+
 fn read(file: &File, limit: u64) -> io::Result<Vec<u8>> {
     let info = file.metadata()?;
     require(info.is_file() && info.nlink() == 1 && info.len() <= limit)?;
@@ -84,8 +106,7 @@ impl Receipt {
     }
 }
 
-pub(super) struct Update {
-    releases: File,
+struct Update {
     installed: Receipt,
     previous: Receipt,
 }
@@ -93,15 +114,17 @@ pub(super) struct Update {
 impl Update {
     // Take the old selection before copying any receipts. A reinstall
     // carries forward the last distinct version, even after a downgrade.
-    fn prepare(source: &Path, prefix: &Path, version: &str, releases: File) -> io::Result<Self> {
+    fn prepare(source: &Path, share: &File, version: &str, releases: &File) -> io::Result<Option<Self>> {
+        let name = match contents(share, "version", 256) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        let old = std::str::from_utf8(&name).ok().and_then(|s| s.strip_suffix('\n')).ok_or(ErrorKind::InvalidData)?;
         let incoming = directory(&directory(&File::open(source)?, ENGINE)?, "Releases")?;
         let (installed, _) = Receipt::open(&incoming, version)?;
-        let share = directory(&File::open(prefix)?, "share/olo")?;
-        let name = contents(&share, "version", 256)?;
-        let old = std::str::from_utf8(&name).ok().and_then(|s| s.strip_suffix('\n')).ok_or(ErrorKind::InvalidData)?;
         // Older updaters wrote only version for a local archive. If both
         // records exist they must agree before we discard any engine.
-        let record = match contents(&share, "release.json", 65536) {
+        let record = match contents(share, "release.json", 65536) {
             Ok(bytes) => {
                 let record: Value = serde_json::from_slice(&bytes)?;
                 require(record["version"] == old)?;
@@ -110,7 +133,7 @@ impl Update {
             Err(error) if error.kind() == ErrorKind::NotFound => Value::Null,
             Err(error) => return Err(error),
         };
-        let (receipt, _) = Receipt::open(&releases, old)?;
+        let (receipt, _) = Receipt::open(releases, old)?;
         if let Some(digest) = record.get("browser_digest") {
             require(digest == &receipt.digest)?;
         }
@@ -121,29 +144,41 @@ impl Update {
             receipt
         };
         require(previous.version != version)?;
-        Ok(Self { releases, installed, previous })
-    }
-
-    pub(super) fn record(&self, record: &mut Value) {
-        record["browser_digest"] = Value::String(self.installed.digest.clone());
-        record["previous_browser"] = serde_json::json!(self.previous);
+        Ok(Some(Self { installed, previous }))
     }
 }
 
-pub(super) fn begin(olo: &Path, prefix: &Path, version: &str) -> Result<Option<io::Result<Update>>, PlacementError> {
-    if !olo.join(ENGINE).is_dir() || !prefix.join(ENGINE).is_dir() {
+/// Keep the lock older installers use even when cleanup cannot proceed.
+pub(super) struct Pending {
+    releases: File,
+    update: io::Result<Option<Update>>,
+}
+
+impl Pending {
+    pub(super) fn record(&self, record: &mut Value) {
+        if let Ok(Some(update)) = &self.update {
+            record["browser_digest"] = Value::String(update.installed.digest.clone());
+            record["previous_browser"] = serde_json::json!(update.previous);
+        }
+    }
+}
+
+pub(super) fn begin(olo: &Path, share: &File, version: &str) -> Result<Option<Pending>, PlacementError> {
+    if !olo.join(ENGINE).is_dir() {
         return Ok(None);
     }
-    let releases = match File::open(prefix).and_then(|dir| directory(&dir, "share/olo/Browser/Engine/Releases")) {
-        Ok(dir) => dir,
-        Err(error) => return Ok(Some(Err(error))),
-    };
-    // Serialize writers before copying into Releases. Only a competing
-    // install can stop placement. Cleanup itself is always optional.
+    // Older installers use Releases alone to decide whether they can copy.
+    let err = |error: io::Error| format!("{ENGINE}/Releases: {error}");
+    let browser = create_owned_dir(share, "Browser").map_err(err)?;
+    let engine = create_owned_dir(&browser, "Engine").map_err(err)?;
+    let releases = create_owned_dir(&engine, "Releases").map_err(err)?;
     match releases.try_lock() {
-        Ok(()) => Ok(Some(Update::prepare(olo, prefix, version, releases))),
+        Ok(()) => {
+            let update = Update::prepare(olo, share, version, &releases);
+            Ok(Some(Pending { releases, update }))
+        }
         Err(TryLockError::WouldBlock) => Err(PlacementError::Busy),
-        Err(TryLockError::Error(error)) => Ok(Some(Err(error))),
+        Err(TryLockError::Error(error)) => Err(err(error).into()),
     }
 }
 
@@ -154,9 +189,14 @@ struct Report {
     sets: Vec<String>,
 }
 
-pub(super) fn finish(update: io::Result<Update>, prefix: &Path, record: &Value) {
+pub(super) fn finish(pending: Pending, share: &File, record: &Value) {
     let mut report = Report::default();
-    if let Err(error) = update.and_then(|update| update.clean(prefix, record, &mut report)) {
+    let outcome = match pending.update {
+        Ok(None) => return,
+        Ok(Some(update)) => update.clean(share, &pending.releases, record, &mut report),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = outcome {
         report.sets.push(format!("cleanup skipped ({:?})", error.kind()));
     }
     let noun = if report.receipts == 1 { "receipt" } else { "receipts" };
@@ -179,15 +219,14 @@ impl Group {
 }
 
 impl Update {
-    fn clean(&self, prefix: &Path, record: &Value, report: &mut Report) -> io::Result<()> {
-        let share = directory(&File::open(prefix)?, "share/olo")?;
-        let engine = directory(&share, "Browser/Engine")?;
+    fn clean(&self, share: &File, releases: &File, record: &Value, report: &mut Report) -> io::Result<()> {
+        let engine = directory(share, "Browser/Engine")?;
         // Standalone activation holds this lock while replacing Current.
         engine.try_lock()?;
         let versions = directory(&engine, "Versions")?;
-        still_here(&engine, "Releases", &self.releases)?;
-        require(contents(&share, "release.json", 65536)? == record.to_string().as_bytes())?;
-        require(contents(&share, "version", 256)? == format!("{}\n", self.installed.version).as_bytes())?;
+        still_here(&engine, "Releases", releases)?;
+        require(contents(share, "release.json", 65536)? == record.to_string().as_bytes())?;
+        require(contents(share, "version", 256)? == format!("{}\n", self.installed.version).as_bytes())?;
         let current = match fs::readlinkat(&engine, "Current", Vec::new()) {
             Ok(link) => Some(link.to_str().ok().and_then(|s| s.strip_prefix("Versions/")).filter(|s| digest_name(s)).ok_or(ErrorKind::InvalidData)?.to_owned()),
             Err(Errno::NOENT) => None,
@@ -195,8 +234,8 @@ impl Update {
         };
 
         let mut by_digest = BTreeMap::<String, Group>::new();
-        for version in names(&self.releases)? {
-            match Receipt::open(&self.releases, &version) {
+        for version in names(releases)? {
+            match Receipt::open(releases, &version) {
                 Ok((receipt, file)) => by_digest.entry(receipt.digest).or_default().names.push((version, file)),
                 Err(_) => report.sets.push("ignored invalid receipt".into()),
             }
@@ -223,10 +262,10 @@ impl Update {
                 // the directory and unlinking its receipts.
                 _ if matches!(fs::statat(&versions, digest.as_str(), AtFlags::SYMLINK_NOFOLLOW), Err(Errno::NOENT)) => {
                     report.sets.push(format!("already absent {digest}"));
-                    self.remove_receipts(&engine, group, report)?;
+                    self.remove_receipts(&engine, releases, group, report)?;
                     continue;
                 }
-                _ => match self.retire(&engine, &versions, &digest, &group, &mut report.bytes) {
+                _ => match retire(&engine, releases, &versions, &digest, &group, &mut report.bytes) {
                     Ok(()) => None,
                     Err(e) if e.kind() == ErrorKind::WouldBlock => Some("locked"),
                     Err(error) => {
@@ -245,32 +284,32 @@ impl Update {
             } else {
                 report.sets.push(format!("retired {digest}"));
             }
-            self.remove_receipts(&engine, group, report)?;
+            self.remove_receipts(&engine, releases, group, report)?;
         }
         Ok(())
     }
 
-    fn remove_receipts(&self, engine: &File, group: Group, report: &mut Report) -> io::Result<()> {
+    fn remove_receipts(&self, engine: &File, releases: &File, group: Group, report: &mut Report) -> io::Result<()> {
         for (name, file) in group.names {
             if name != self.installed.version && name != self.previous.version {
-                still_here(engine, "Releases", &self.releases)?;
-                still_here(&self.releases, &name, &file)?;
-                fs::unlinkat(&self.releases, name.as_str(), AtFlags::empty())?;
+                still_here(engine, "Releases", releases)?;
+                still_here(releases, &name, &file)?;
+                fs::unlinkat(releases, name.as_str(), AtFlags::empty())?;
                 report.receipts += 1;
             }
         }
         Ok(())
     }
+}
 
-    fn retire(&self, engine: &File, versions: &File, digest: &str, receipts: &Group, bytes: &mut u64) -> io::Result<()> {
-        let set = directory(versions, digest)?;
-        set.try_lock()?;
-        let plan = Directory::check(set, digest)?;
-        still_here(engine, "Versions", versions)?;
-        still_here(engine, "Releases", &self.releases)?;
-        receipts.check(&self.releases)?;
-        plan.remove(versions, digest, bytes)
-    }
+fn retire(engine: &File, releases: &File, versions: &File, digest: &str, receipts: &Group, bytes: &mut u64) -> io::Result<()> {
+    let set = directory(versions, digest)?;
+    set.try_lock()?;
+    let plan = Directory::check(set, digest)?;
+    still_here(engine, "Versions", versions)?;
+    still_here(engine, "Releases", releases)?;
+    receipts.check(releases)?;
+    plan.remove(versions, digest, bytes)
 }
 
 // An old set has its own release signing key. The updater uses the
@@ -405,6 +444,113 @@ mod tests {
         fs::write(source.join("bin/olo-browser"), label).unwrap();
         fs::write(source.join("VERSION"), version).unwrap();
         (source, home.join(".local").join(ENGINE).join("Versions").join(digest))
+    }
+
+    #[test]
+    fn first_install_excludes_other_writers_until_publication() {
+        let scratch = crate::test_dir::new("install-lock-");
+        let home = scratch.path();
+        let prefix = home.join(".local");
+        let (first, first_set) = release(home, "1", "first");
+        let (second, second_set) = release(home, "2", "second");
+        assert!(!prefix.join(ENGINE).exists());
+
+        let receipts = prefix.join(ENGINE).join("Releases");
+        let mut held_at_first_copy = None;
+        let pending = place_files(&first, home, &mut |_, _| {
+            held_at_first_copy.get_or_insert_with(|| File::open(&receipts).is_ok_and(|dir| matches!(dir.try_lock(), Err(TryLockError::WouldBlock))));
+        })
+        .unwrap();
+        let legacy = File::open(&receipts).unwrap();
+        assert!(matches!(legacy.try_lock(), Err(TryLockError::WouldBlock)));
+        assert_eq!(held_at_first_copy, Some(true));
+        let mut copied = false;
+        let other = place_prefix(&second, &prefix, &[], None, &mut |_, _| copied = true);
+        assert_eq!(other, Err(PlacementError::Busy.into()));
+        assert!(!copied);
+        assert!(first_set.exists() && !second_set.exists());
+        pending.record_install(None).unwrap();
+        legacy.try_lock().unwrap();
+        drop(legacy);
+        assert_eq!(fs::read_to_string(prefix.join("share/olo/version")).unwrap(), "1\n");
+        let record: Value = serde_json::from_slice(&fs::read(prefix.join("share/olo/release.json")).unwrap()).unwrap();
+        assert_eq!(record["version"], "1");
+        assert_eq!(fs::read_to_string(prefix.join("bin/olo-browser")).unwrap(), "first");
+        assert_eq!(fs::read_to_string(first_set.join("bin/olo-browser")).unwrap(), "first");
+
+        place_prefix(&second, &prefix, &[], None, &mut |_, _| {}).unwrap();
+        assert_eq!(fs::read_to_string(prefix.join("bin/olo-browser")).unwrap(), "second");
+        assert_eq!(crate::installed_in(&prefix).version.as_deref(), Some("2"));
+        assert!(second_set.exists());
+    }
+
+    #[test]
+    fn skipped_cleanup_keeps_new_and_legacy_installers_out() {
+        let scratch = crate::test_dir::new("install-lock-");
+        let home = scratch.path();
+        let prefix = home.join(".local");
+        let (first, _) = release(home, "1", "first");
+        let (second, second_set) = release(home, "2", "second");
+        place(&first, home, &mut |_, _| {}).unwrap();
+        let record: Value = serde_json::from_slice(&fs::read(prefix.join("share/olo/release.json")).unwrap()).unwrap();
+        assert!(record.get("previous_browser").is_none());
+
+        let mut during_copy = None;
+        let pending = place_files(&first, home, &mut |_, _| {
+            if during_copy.is_none() {
+                during_copy = Some(place_prefix(&second, &prefix, &[], None, &mut |_, _| {}));
+            }
+        })
+        .unwrap();
+        let after_copy = place_files(&second, home, &mut |_, _| {});
+        assert_eq!(during_copy, Some(Err(PlacementError::Busy.into())));
+        assert!(matches!(after_copy, Err(PlacementError::Busy)));
+        let releases = File::open(prefix.join(ENGINE).join("Releases")).unwrap();
+        assert!(matches!(releases.try_lock(), Err(TryLockError::WouldBlock)));
+        assert_eq!(fs::read_to_string(prefix.join("bin/olo-browser")).unwrap(), "first");
+        assert!(!second_set.exists());
+
+        drop(pending);
+        releases.try_lock().unwrap();
+        drop(releases);
+        place_prefix(&second, &prefix, &[], None, &mut |_, _| {}).unwrap();
+        assert_eq!(crate::installed_in(&prefix).version.as_deref(), Some("2"));
+        assert_eq!(fs::read_to_string(prefix.join("bin/olo-browser")).unwrap(), "second");
+    }
+
+    #[test]
+    fn placement_lock_does_not_follow_a_symlinked_share() {
+        let scratch = crate::test_dir::new("install-lock-");
+        let home = scratch.path();
+        let (source, _) = release(home, "1", "first");
+        let outside = home.join("outside");
+        fs::create_dir(&outside).unwrap();
+        let prefix = home.join(".local");
+        fs::create_dir(&prefix).unwrap();
+        symlink(&outside, prefix.join("share")).unwrap();
+
+        assert!(matches!(place_files(&source, home, &mut |_, _| {}), Err(PlacementError::Copy(_))));
+        assert!(!outside.join("olo").exists());
+        assert!(!prefix.join("bin/olo-browser").exists());
+    }
+
+    #[test]
+    fn placement_lock_does_not_follow_a_symlink_in_the_browser_chain() {
+        for path in ["Browser", "Browser/Engine", "Browser/Engine/Releases"] {
+            let scratch = crate::test_dir::new("install-lock-");
+            let home = scratch.path();
+            let (source, _) = release(home, "1", "first");
+            let prefix = home.join(".local");
+            let outside = home.join("outside");
+            let link = prefix.join("share/olo").join(path);
+            fs::create_dir(&outside).unwrap();
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(&outside, &link).unwrap();
+
+            assert!(matches!(place_files(&source, home, &mut |_, _| {}), Err(PlacementError::Copy(_))), "{path}");
+            assert!(fs::read_dir(&outside).unwrap().next().is_none());
+            assert!(!prefix.join("bin/olo-browser").exists());
+        }
     }
 
     #[test]

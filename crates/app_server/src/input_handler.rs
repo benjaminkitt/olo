@@ -436,12 +436,23 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// dropped (its source told it was cancelled, the window it was over
     /// that it left), a window being moved goes back where it was. False
     /// when nothing is.
+    ///
+    /// A move whose window was put away is over already (`grabs.rs`,
+    /// `put_away`): its press stays in hand till it's let go, so its
+    /// release reaches no other window, and the Escape goes nowhere.
     fn escape_drag(&mut self) -> bool {
         if self.cancel_bundle_drag() {
             return true;
         }
         let pointer = self.pointer.clone();
-        let moving = pointer.with_grab(|_, g| g.downcast_ref::<crate::shell::PointerMoveSurfaceGrab<BackendData>>().is_some_and(|m| m.started || m.bundle_tab.is_some())).unwrap_or(false);
+        let (moving, away) = pointer
+            .with_grab(|_, g| g.downcast_ref::<crate::shell::PointerMoveSurfaceGrab<BackendData>>().map(|m| (m.started || m.bundle_tab.is_some(), m.away(self))))
+            .flatten()
+            .unwrap_or((false, false));
+        if away {
+            info!("Escape: the window moved is away, its press held till let go");
+            return true;
+        }
         if !(moving || self.dragging) {
             return false;
         }
@@ -584,10 +595,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 // theirs to hide.
                 let Some(focused) = focused else { return };
                 let (app, here) = (focused.app_id(), self.window_output(&focused));
-                let windows: Vec<_> = self.all_windows().into_iter().filter(|w| w.app_id() == app && self.shows(w) && self.window_output(w) == here).collect();
-                for w in &windows {
-                    self.minimize_window(w);
-                }
+                let windows: Vec<_> = self.space.elements().filter(|w| w.app_id() == app && self.window_output(w) == here).cloned().collect();
+                self.minimize_mapped(&windows);
             }
             S::SendToBack => {
                 if let Some(w) = focused {
@@ -3319,6 +3328,10 @@ mod twitch_input_tests;
 #[cfg(all(test, feature = "udev"))]
 #[path = "places_input_tests.rs"]
 mod places_input_tests;
+
+#[cfg(all(test, feature = "udev"))]
+#[path = "press_drag_tests.rs"]
+mod press_drag_tests;
 
 #[cfg(all(test, feature = "udev"))]
 #[path = "places_ask_tests.rs"]

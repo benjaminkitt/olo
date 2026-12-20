@@ -117,6 +117,8 @@ pub enum Page {
     Updates,
     /// Camera's: other programs' requests, and mirroring what it saves.
     Camera,
+    /// StyledEdit's: where its new documents are saved.
+    StyledEdit,
     /// Integrations' tabs named, and no other (one alone: its page with
     /// no tab over it).
     Accounts(&'static [&'static str]),
@@ -148,6 +150,7 @@ impl Page {
             Page::Chrome => Panel::Chrome,
             Page::Updates => Panel::Updates,
             Page::Camera => Panel::Camera,
+            Page::StyledEdit => Panel::StyledEdit,
             Page::Accounts(_) => Panel::Integrations,
             Page::Ai(_) => Panel::Ai,
             Page::Security(_) => Panel::Security,
@@ -174,6 +177,8 @@ impl Page {
             Page::Updates => (360, 80),
             Page::DeskbarWidgets => Panel::Deskbar.size(),
             Page::Camera => (440, 228),
+            // (As wide as Default Apps beside it in its pane.)
+            Page::StyledEdit => (Panel::DefaultApps.size().0, 150),
             Page::Accounts(tabs) => integrations::page_size(tabs),
             Page::Ai(parts) => ai::page_size(parts),
             Page::Security(_) => Panel::Security.size(),
@@ -261,6 +266,10 @@ impl Page {
                     settings.camera.save_as_previewed = Some(from.camera.saves_as_previewed());
                 }
             }
+            // (Its own entry alone, and only where it differs: other
+            // apps' folders stay, and the page at its defaults offers no
+            // Defaults.)
+            Page::StyledEdit => crate::styled_edit::reset(settings, from),
             Page::Accounts(_) => {}
             Page::Ai(parts) => ai::reset(parts, settings, from),
             Page::Security(tab) => tab.reset(settings, from),
@@ -391,7 +400,8 @@ impl Panel {
         const TELEGRAM: &[Section] = &[section("Account", "integrations", Accounts(&["Telegram"])), section("Notifications", "notifications", Whole(Panel::Notifications))];
         const WEATHER: &[Section] = &[section("Assistant", "ai", Ai(&[ai::Part::Weather]))];
         const VIEWER: &[Section] = &[section("Default Apps", "default-apps", Whole(Panel::DefaultApps)), section("AirPlay", "airplay", Whole(Panel::AirPlay))];
-        const STYLED_EDIT: &[Section] = &[section("Default Apps", "default-apps", Whole(Panel::DefaultApps)), section("Appearance", "appearance", Whole(Panel::Appearance))];
+        const STYLED_EDIT: &[Section] =
+            &[section("Saving", "save-document", Page::StyledEdit), section("Default Apps", "default-apps", Whole(Panel::DefaultApps)), section("Appearance", "appearance", Whole(Panel::Appearance))];
         const DOCTOR: &[Section] = &[section("Performance", "performance", Whole(Panel::Performance)), section("Power", "power", Whole(Panel::Power))];
         const UPDATES: &[Section] = &[section("General", "software-update", Page::Updates)];
         const PASSWORDS: &[Section] = &[section("Passwords", "passwords", Page::Passwords)];
@@ -1133,6 +1143,7 @@ pub fn render(v: &mut PanelView, cx: &mut Cx<PanelView>) -> Element {
             (Page::Browser(page), State::Browser(state)) => page.ui(&mut ui, state),
             (Page::Chrome, _) => crate::chrome::ui(&mut ui),
             (Page::Camera, _) => crate::camera::ui(&mut ui),
+            (Page::StyledEdit, _) => crate::styled_edit::ui(&mut ui),
             (Page::Updates, _) => ui.check_wrapped("Check for system updates automatically", s.check_for_system_updates.unwrap_or(true), |s, on| s.check_for_system_updates = Some(on)),
             (Page::Accounts(tabs), State::Integrations(st)) => integrations::ui_of(&mut ui, st, tabs),
             (Page::Ai(parts), _) => ai::ui_of(&mut ui, parts),

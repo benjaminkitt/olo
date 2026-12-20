@@ -6,7 +6,8 @@ changed modules' live ones.
   tools/dev/test-changed --populated-home [BASE]  (extra fast pass under stay-home)
   tools/dev/test-changed --self-test   (print commands for a fixture without building)
 
-Group the files in `git diff --name-only BASE` by Cargo workspace.
+Group the files in `git diff --name-only BASE`, and the new files git
+doesn't track yet, by Cargo workspace.
 Run the changed packages together in each workspace. For a separate
 workspace such as tools/armada-elevation, pass its root Cargo.toml to
 Jato with `--manifest-path`. A vendored change still runs the tests of
@@ -74,6 +75,7 @@ live_helpers = {
     "apps/phone/tests/service.rs": [("olo-system", "phone-standin")],
     "apps/portal/src/session_tests.rs": [("olo-bus", "olo-bus")],
     "apps/screenshot/src/bubble.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
+    "apps/tracker/tests/reveal_several.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
     "apps/tracker/tests/trash_from_others.rs": [("app_server", "olo-app-server"), ("olo-bus", "olo-bus")],
 }
 
@@ -88,7 +90,7 @@ def self_test():
         tool.parent.mkdir(parents=True)
         shutil.copyfile(__file__, tool)
         (root / "Cargo.toml").write_text('[workspace]\nmembers = ["apps/*"]\nexclude = ["apps/alone", "tools/helper"]\n')
-        changed = []
+        changed, untracked = [], []
         for path, name, extra in [
             ("apps/one", "one", ""),
             ("apps/alone", "alone", ""),
@@ -102,15 +104,28 @@ def self_test():
         jato = """echo "jato $*"
 [ "$CARGO_TARGET_DIR" = "$PWD/dev" ] || exit 2
 if [ "$1" = build ] && [ "$FAIL" = yes ]; then exit 1; fi"""
-        for program, command in [("git", 'echo "$CHANGED"'), ("jato", jato)]:
+        # git as it lists paths: with -z whole, each ended by a NUL;
+        # without, one a line, a name with bytes past ASCII quoted and
+        # each such byte in octal ("r\303\251s.rs").
+        git = """import os, sys
+paths = [p for p in os.environ["UNTRACKED" if sys.argv[1] == "ls-files" else "CHANGED"].split("\\n") if p]
+plain = lambda b: 32 <= b < 127 and b not in b'"\\\\'
+def quoted(raw):
+    return raw.decode() if all(map(plain, raw)) else '"' + "".join(chr(b) if plain(b) else f"\\\\{b:03o}" for b in raw) + '"'
+if "-z" in sys.argv:
+    sys.stdout.buffer.write(b"".join(os.fsencode(p) + b"\\0" for p in paths))
+else:
+    print("\\n".join(quoted(os.fsencode(p)) for p in paths))"""
+        for program, command in [("git", git), ("jato", jato)]:
             stub = root / program
-            stub.write_text("#!/bin/sh\n" + command + "\n")
+            shell = "#!/usr/bin/python3\n" if program == "git" else "#!/bin/sh\n"
+            stub.write_text(shell + command + "\n")
             stub.chmod(0o700)
 
         tool.with_name("stay-home").write_text('import sys\nprint("stay-home", *sys.argv[1:])\n')
 
         def check(expected, fail=False, extra=False):
-            env = {"PATH": folder, "CHANGED": "\n".join(changed), "FAIL": "yes" if fail else "no", "CARGO_TARGET_DIR": "dev"}
+            env = {"PATH": folder, "CHANGED": "\n".join(changed), "UNTRACKED": "\n".join(untracked), "FAIL": "yes" if fail else "no", "CARGO_TARGET_DIR": "dev"}
             args = ["--populated-home"] if extra else []
             run = subprocess.run([sys.executable, tool, *args], cwd=root, env=env, capture_output=True, text=True)
             commands = [line for line in run.stdout.splitlines() if line.startswith(("jato ", "stay-home "))]
@@ -165,16 +180,33 @@ if [ "$1" = build ] && [ "$FAIL" = yes ]; then exit 1; fi"""
         (root / "apps/deskbar/src/tests.rs").write_text('fn german() { olo_kit::words::set("de"); }\n')
         (root / changed[0]).unlink()
         check(["jato test --no-fail-fast -p armada -p deskbar -p olo-kit-base -p one -p phone"])
+        # A new file git doesn't track yet is changed too: its live test
+        # runs (a new test file was left out of the run it was written for).
+        changed[:] = []
+        untracked[:] = ["apps/one/lib.rs"]
+        (root / "apps/one/lib.rs").write_text('#[ignore = "live: fixture"]\nfn check_new() {}\n')
+        check(["jato test --no-fail-fast -p olo-crash -p one", "jato test --no-fail-fast -p olo-crash -p one -- --ignored --show-output check_new"])
+        # A name past ASCII, changed or new, is read whole (git quotes it
+        # on a line of its own, and the quoted name is in no package).
+        changed[:] = ["apps/one/résumé.rs"]
+        untracked[:] = ["apps/one/naïve.rs"]
+        (root / "apps/one/résumé.rs").write_text('#[ignore = "live: fixture"]\nfn check_résumé() {}\n')
+        (root / "apps/one/naïve.rs").write_text('#[ignore = "live: fixture"]\nfn check_naive() {}\n')
+        check(["jato test --no-fail-fast -p olo-crash -p one", "jato test --no-fail-fast -p olo-crash -p one -- --ignored --show-output check_naive check_résumé"])
         print("test-changed self-test: PASS")
 
 if base == "--self-test":
     self_test()
     sys.exit(0)
 
-def git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True).stdout
+def git_paths(*args: str) -> list[str]:
+    """The paths a git command lists with `-z`: each whole, as the file
+    system names it (without it, git quotes a name past ASCII, and a
+    name may hold a newline)."""
+    listed = subprocess.run(["git", *args], cwd=repo, capture_output=True, check=True).stdout
+    return [os.fsdecode(p) for p in listed.split(b"\0") if p]
 
-changed = [p for p in git("diff", "--name-only", base).splitlines() if p]
+changed = sorted(set(git_paths("diff", "--name-only", "-z", base) + git_paths("ls-files", "-z", "--others", "--exclude-standard")))
 if not changed:
     print(f"test-changed: nothing changed since {base}")
     sys.exit(0)

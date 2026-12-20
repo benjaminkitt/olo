@@ -314,6 +314,21 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn activate_with_token(&self, _token: &str) {
         self.activate()
     }
+    /// Olo: the window, open already, at its place in a group raised as
+    /// one act ([`crate::RaiseGroup::add`]): whether it is in the group
+    /// now. One that can't be (no compositor protocol for it, a window
+    /// nothing shows) asks for an ordinary activation instead.
+    fn raise_with(&self, _at: crate::raise::RaiseAt) -> bool {
+        self.activate();
+        false
+    }
+    /// Olo: [`raise_with`](Self::raise_with), its place left for the
+    /// caller to settle (`OnDisplay::raise_group_settled`): what must
+    /// reach the compositor before the group is done is sent between.
+    fn raise_add(&self, _at: crate::raise::RaiseAt) -> bool {
+        self.activate();
+        false
+    }
     fn set_title(&mut self, title: &str);
     /// Olo: keeps the screen from dimming, locking or sleeping while the
     /// window shows (a playing video), until called with `false`.
@@ -1125,6 +1140,17 @@ pub(crate) struct WindowParams {
 
     pub window_min_size: Option<Size<Pixels>>,
     pub window_max_size: Option<Size<Pixels>>,
+
+    /// Olo: its place in a group raised as one act (`WindowSpec::raise_group`).
+    pub raise_group: Option<crate::RaisePlace>,
+
+    /// Olo: it names no parent (`WindowSpec::no_parent`): neither its
+    /// opener nor the window with the keyboard.
+    pub no_parent: bool,
+
+    /// Olo: it closes with the window it names as its parent
+    /// (`WindowSpec::closes_with_parent`).
+    pub closes_with_parent: bool,
 }
 
 /// Represents the status of how a window should be opened.

@@ -169,6 +169,14 @@ pub fn keep_in_own_folders() -> PathBuf {
     OWN_FOLDERS.get_or_init(fresh_folders).clone()
 }
 
+/// Use paths relative to the isolated test process's private working directory.
+#[cfg(test)]
+pub(crate) fn keep_in_test_folders(root: PathBuf) {
+    std::fs::create_dir_all(root.join("runtime")).unwrap();
+    std::fs::create_dir_all(root.join("state/screens")).unwrap();
+    OWN_FOLDERS.set(root).expect("a fresh test process");
+}
+
 /// Where screens are listed (and their logs and settings kept).
 pub fn dir() -> PathBuf {
     olo_xdg::legacy::runtime_file(&runtime_dir(), "olo-screens")
@@ -797,35 +805,66 @@ impl Screen {
 /// single monotonic deadline (nonblocking connect + poll-driven write/read so a
 /// wedged compositor or full accept queue can never hang under a lifecycle lock).
 pub(crate) fn request_unix_deadline(socket: &Path, request: &Request, limit: Duration) -> Result<Reply, String> {
-    let deadline = Instant::now() + limit;
-    let stream = crate::rex_sock::connect_compositor_verified(socket, deadline).map_err(|e| format!("compositor isn't answering: {e}"))?;
-    let mut line = serde_json::to_vec(request).map_err(|e| e.to_string())?;
-    line.push(b'\n');
-    crate::rex_sock::write_all_deadline(&stream, &line, deadline, None, None).map_err(|e| format!("compositor write failed: {e}"))?;
-    let mut leftover = Vec::new();
-    loop {
-        let raw = if let Some(pos) = leftover.iter().position(|&b| b == b'\n') {
-            let tail = leftover.split_off(pos + 1);
-            let mut l = std::mem::replace(&mut leftover, tail);
-            l.pop();
-            l
-        } else {
-            let Some((mut l, tail)) = crate::rex_sock::read_line_deadline(&stream, 4 * 1024 * 1024, deadline, None, None).map_err(|e| format!("compositor read failed: {e}"))? else {
-                return Err("compositor closed connection without replying".into());
+    request_unix_until(socket, request, Instant::now() + limit)
+}
+
+pub(crate) fn request_unix_until(socket: &Path, request: &Request, deadline: Instant) -> Result<Reply, String> {
+    match CompositorClient::connect_until(socket, deadline)?.request(request)? {
+        Reply::Error { message } => Err(message),
+        other => Ok(other),
+    }
+}
+
+/// Requests to one compositor connection with a shared deadline.
+pub(crate) struct CompositorClient {
+    stream: std::os::unix::net::UnixStream,
+    deadline: Instant,
+    leftover: Vec<u8>,
+}
+
+const COMPOSITOR_TIMEOUT: &str = "compositor request timed out";
+
+fn compositor_error(context: &str, error: std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::TimedOut { COMPOSITOR_TIMEOUT.into() } else { format!("{context}: {error}") }
+}
+
+impl CompositorClient {
+    pub(crate) fn connect_until(socket: &Path, deadline: Instant) -> Result<Self, String> {
+        if Instant::now() >= deadline {
+            return Err(COMPOSITOR_TIMEOUT.into());
+        }
+        let stream = crate::rex_sock::connect_compositor_verified(socket, deadline).map_err(|e| compositor_error("compositor isn't answering", e))?;
+        Ok(Self { stream, deadline, leftover: Vec::new() })
+    }
+
+    pub(crate) fn request(&mut self, request: &Request) -> Result<Reply, String> {
+        let mut line = serde_json::to_vec(request).map_err(|e| e.to_string())?;
+        line.push(b'\n');
+        crate::rex_sock::write_all_deadline(&self.stream, &line, self.deadline, None, None).map_err(|e| compositor_error("compositor write failed", e))?;
+        loop {
+            let raw = if let Some(pos) = self.leftover.iter().position(|&b| b == b'\n') {
+                let tail = self.leftover.split_off(pos + 1);
+                let mut line = std::mem::replace(&mut self.leftover, tail);
+                line.pop();
+                line
+            } else {
+                let Some((mut line, tail)) =
+                    crate::rex_sock::read_line_deadline(&self.stream, 4 * 1024 * 1024, self.deadline, None, None).map_err(|e| compositor_error("compositor read failed", e))?
+                else {
+                    return Err("compositor closed connection without replying".into());
+                };
+                if !self.leftover.is_empty() {
+                    let mut combined = std::mem::take(&mut self.leftover);
+                    combined.append(&mut line);
+                    line = combined;
+                }
+                self.leftover = tail;
+                line
             };
-            if !leftover.is_empty() {
-                let mut combined = std::mem::take(&mut leftover);
-                combined.extend_from_slice(&l);
-                l = combined;
+            let reply = serde_json::from_slice(&raw).map_err(|e| format!("invalid compositor reply: {e}"))?;
+            if !matches!(reply, Reply::Event { .. }) {
+                return Ok(reply);
             }
-            leftover = tail;
-            l
-        };
-        let reply: Reply = serde_json::from_slice(&raw).map_err(|e| format!("invalid compositor reply: {e}"))?;
-        match reply {
-            Reply::Event { .. } => continue,
-            Reply::Error { message } => return Err(message),
-            other => return Ok(other),
         }
     }
 }

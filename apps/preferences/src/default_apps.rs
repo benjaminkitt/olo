@@ -298,7 +298,7 @@ fn run(job: Job) -> std::io::Result<()> {
             }
         }
         Job::AddKind { name, extensions, app } => {
-            let mut kinds: Vec<OwnKind> = mime::own_kinds().to_vec();
+            let mut kinds = mime::own_kinds_for_edit()?;
             // Its extensions are this kind's alone now.
             for k in &mut kinds {
                 k.extensions.retain(|e| !extensions.contains(e));
@@ -312,7 +312,7 @@ fn run(job: Job) -> std::io::Result<()> {
             }
         }
         Job::RemoveKind(kind) => {
-            let mut kinds: Vec<OwnKind> = mime::own_kinds().to_vec();
+            let mut kinds = mime::own_kinds_for_edit()?;
             if let Some(i) = kinds.iter().position(|k| *k == kind) {
                 let gone = kinds.remove(i);
                 mime::set_own_kinds(&kinds)?;
@@ -572,4 +572,61 @@ fn offered(ui: &mut Ui, st: &State, found: &Found) {
             })
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, process::Command};
+
+    #[test]
+    fn adding_a_kind_preserves_an_oversized_list() {
+        const CHILD: &str = "OLO_TEST_OVERSIZED_KINDS_EDIT";
+        if std::env::var_os(CHILD).is_some() {
+            let path = mime::own_kinds_file();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut original = String::from("Existing|kept|application/x-olo-kind-kept\n#");
+            original.extend(std::iter::repeat_n('x', 4 * 1024 * 1024));
+            original.push('\n');
+            fs::write(&path, &original).unwrap();
+            let edit = || run(Job::AddKind { name: "New kind".into(), extensions: vec!["newkind".into()], app: None });
+            let result = edit();
+            let preserved = fs::read(&path).unwrap() == original.as_bytes();
+            assert!(result.is_err() && preserved, "edit returned {result:?}, original bytes preserved: {preserved}");
+
+            fs::remove_file(&path).unwrap();
+            let missing = path.with_file_name("missing-kinds");
+            std::os::unix::fs::symlink(&missing, &path).unwrap();
+            assert!(edit().is_err());
+            assert_eq!(fs::read_link(&path).unwrap(), missing);
+
+            fs::remove_file(&path).unwrap();
+            edit().unwrap();
+            assert_eq!(mime::own_kinds()[0].name, "New kind");
+
+            let kept = OwnKind { name: "Existing".into(), extensions: vec!["kept".into()], mime: "text/x-kept".into() };
+            fs::write(&path, b"Existing|kept|text/x-kept\n").unwrap();
+            edit().unwrap();
+            assert_eq!(mime::own_kinds()[0], kept);
+
+            // The old row on screen may be removed after the file has changed.
+            fs::write(&path, b"Existing|kept|text/x-kept\nAlso here|other|text/x-other\n").unwrap();
+            run(Job::RemoveKind(kept)).unwrap();
+            let kinds = mime::own_kinds();
+            assert_eq!(kinds.len(), 1);
+            assert_eq!(kinds[0].name, "Also here");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env_clear()
+            .env(CHILD, "1")
+            .env("HOME", dir.path().join("home"))
+            .env("XDG_CONFIG_HOME", dir.path().join("config"))
+            .env("XDG_DATA_DIRS", "")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+    }
 }

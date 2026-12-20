@@ -3178,7 +3178,7 @@ mod tests {
                     let mut trees = app.trees.clone();
                     trees.push(crate::projects::test_host::project("jade", "Jade", 0));
                     let generation = app.project_generation;
-                    app.message(Msg::ProjectMade(from, "jade".into(), trees, Some(generation)), cx);
+                    app.message(Msg::ProjectMade(from, "jade".into(), app.pushed.count(), trees, Some(generation)), cx);
                 }
             });
             let after = screen_tree_ask(&window, |app, cx| (app.tab, app.screens_pane.pane.as_ref().is_some_and(|p| p.read(cx).controlling()), app.terminal.is_focused(cx)));

@@ -117,6 +117,9 @@ pub enum Error {
     /// The server key has changed
     #[error("The server key changed at line {}", line)]
     KeyChanged { line: usize },
+    /// The server key or its certificate signer is revoked.
+    #[error("The server key is revoked at line {line}")]
+    KeyRevoked { line: usize },
     /// The key uses an unsupported algorithm
     #[error("Unknown key algorithm: {0}")]
     UnknownAlgorithm(::pkcs8::ObjectIdentifier),
@@ -258,11 +261,25 @@ pub fn load_secret_key<P: AsRef<Path>>(
     decode_secret_key(&secret, password)
 }
 
-/// Load a openssh certificate
+/// Load an OpenSSH certificate with the same nesting limit as an SSH peer's certificate.
 pub fn load_openssh_certificate<P: AsRef<Path>>(cert_: P) -> Result<Certificate, ssh_key::Error> {
+    use ssh_encoding::{Base64Reader, Reader as _};
+
     let mut cert_file = std::fs::File::open(cert_)?;
     let mut cert = String::new();
     cert_file.read_to_string(&mut cert)?;
+
+    // The OpenSSH envelope separates the type and blob with one space.
+    let mut fields = cert.trim_end().splitn(3, ' ');
+    let kind = fields.next().unwrap_or_default();
+    let encoded = fields.next().unwrap_or_default();
+    if kind.is_empty() || encoded.is_empty() {
+        return Err(ssh_encoding::Error::Length.into());
+    }
+    let mut reader = Base64Reader::new(encoded.as_bytes())?;
+    let mut blob = vec![0; reader.remaining_len()];
+    reader.read(&mut blob)?;
+    key::check_cert_nesting(&blob)?;
 
     Certificate::from_openssh(&cert)
 }
@@ -365,6 +382,57 @@ QR+u0AypRPmzHnOPAAAAEXJvb3RAMTQwOTExNTQ5NDBkAQ==
             std::fs::write(&path, bad).unwrap();
             assert!(load_public_key(&path).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn local_certificate_files_use_the_certificate_nesting_limit() {
+        use ssh_key::{certificate, private::Ed25519Keypair};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cert.pub");
+        let signer = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let leaf = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        let make = |nonce: Vec<u8>| {
+            let mut builder =
+                certificate::Builder::new(nonce, leaf.public_key(), 0, u64::MAX).unwrap();
+            builder.valid_principal("fixture").unwrap();
+            let mut cert = builder.sign(&signer).unwrap();
+            cert.set_comment("test certificate");
+            cert.to_openssh().unwrap()
+        };
+        let good = make(vec![3; 32]);
+        let (kind, rest) = good.split_once(' ').unwrap();
+        let data = rest.split_once(' ').unwrap().0;
+        for line in [
+            good.clone(),
+            format!("{good} \t\r\n"),
+            format!(" {good}"),
+            format!("{kind}  {rest}"),
+            format!("{kind}\t{rest}"),
+            format!("ssh-ed25519 {rest}"),
+            format!("{kind} !bad!"),
+            format!("{kind} {}", &data[..4]),
+            kind.to_owned(),
+            data.to_owned(),
+        ] {
+            std::fs::write(&path, &line).unwrap();
+            assert_eq!(
+                load_openssh_certificate(&path).ok(),
+                Certificate::from_openssh(&line).ok(),
+                "{line:?}"
+            );
+        }
+        std::fs::write(&path, make(b"-cert-v01@".repeat(9))).unwrap();
+        let limited = load_openssh_certificate(&path);
+        assert!(
+            matches!(
+                limited,
+                Err(ssh_key::Error::CertificateFieldInvalid(
+                    certificate::Field::SignatureKey
+                ))
+            ),
+            "the local loader skipped the nesting limit"
+        );
     }
 
     #[test]

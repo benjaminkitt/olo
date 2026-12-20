@@ -5446,7 +5446,7 @@ Don’t Make It
 Nicht erstellen
 
 Don’t Save
-Nicht speichern
+Nicht sichern
 
 Don’t Trust
 Nicht vertrauen
@@ -7578,9 +7578,6 @@ Haltedauer:
 
 Hold it there…
 Halten Sie sie dort …
-
-Hold the key and drag inside a window with an Olo frame. The left button moves it and the right button resizes it. Apps don't get left or right clicks made with the key held.
-Ziehen Sie mit gedrückter Taste im Fenster mit Olo-Rahmen. Die linke Maustaste verschiebt es, die rechte ändert seine Größe. Die App erhält dabei keine Links- oder Rechtsklicks.
 
 Hold the microphone button down while you speak, or click it to record until you click Send.
 Halten Sie die Mikrofontaste beim Sprechen gedrückt, oder klicken Sie darauf, um aufzunehmen, bis Sie auf „Senden“ klicken.
@@ -15441,7 +15438,7 @@ Save it first: it is opened from this computer.
 Sichern Sie es zuerst: Es wird von diesem Computer aus geöffnet.
 
 Save photos and videos as the preview shows them
-Fotos und Videos so speichern, wie die Vorschau sie zeigt
+Fotos und Videos so sichern, wie die Vorschau sie zeigt
 
 Save the {n} files of this list not saved yet.
 one: Die {n} noch nicht gesicherte Datei dieser Liste sichern.
@@ -15495,7 +15492,7 @@ Save…
 Sichern …
 
 Saving
-Speichern
+Sichern
 
 Saving Power
 Energiesparen
@@ -15523,6 +15520,9 @@ Saving {}…
 
 Saving…
 Wird gesichert …
+
+Exporting…
+Wird exportiert …
 
 Scala
 Scala
@@ -21115,7 +21115,7 @@ When pressed:
 Beim Drücken:
 
 When this is off, Camera saves what the camera sees, so text reads the right way round. When it is on, photos and videos are mirrored whenever the preview is.
-Ist dies aus, speichert „Kamera“, was die Kamera sieht, sodass Text richtig herum lesbar ist. Ist es an, werden Fotos und Videos gespiegelt, wann immer die Vorschau gespiegelt ist.
+Ist dies aus, sichert „Kamera“, was die Kamera sieht, sodass Text richtig herum lesbar ist. Ist es an, werden Fotos und Videos gespiegelt, wann immer die Vorschau gespiegelt ist.
 
 When to Back Up
 Wann gesichert wird
@@ -24134,6 +24134,9 @@ Im Papierkorb geblieben: {} und {} weitere.
 
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
 {} hat mit einem anderen Schlüssel geantwortet als dem, den dieser Computer für ihn kennt (jetzt {}; der bekannte steht in Zeile {} von {}). Jemand könnte zwischen Ihnen und dem Host sein, oder der Host wurde neu installiert. Es wurde nichts an ihn gesendet. Wenn er neu installiert wurde, vergessen Sie den alten Schlüssel mit: ssh-keygen -R {}
+
+{} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
+{} hat mit einem Schlüssel geantwortet, der auf diesem Computer widerrufen ist ({}, widerrufen in Zeile {} von {}). Es wurde nichts an den Host gesendet. Solange diese Zeile vorhanden ist, wird der Schlüssel abgelehnt.
 
 {} answered {} (not a speed test server?)
 {} antwortete {} (kein Geschwindigkeitstest-Server?)
@@ -35278,6 +35281,12 @@ Agenten-Bildschirme konnte nicht feststellen, zu welcher App dieses Fenster geh�
 Some windows stayed on the agent screen.
 Einige Fenster sind auf dem Agenten-Bildschirm geblieben.
 
+The windows didn’t reach {}. They are on your desktop.
+Die Fenster haben {} nicht erreicht. Sie liegen auf Ihrem Desktop.
+
+Some windows didn’t reach {}. They are on your desktop.
+Einige Fenster haben {} nicht erreicht. Sie liegen auf Ihrem Desktop.
+
 The windows couldn’t be moved.
 Die Fenster konnten nicht verschoben werden.
 
@@ -35461,12 +35470,6 @@ Olos Einstellungs- und Zustandsordner überschneiden sich ({} liegt in {}), soda
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
 Zwei Pfade führen zu derselben geschützten Datei oder demselben geschützten Ordner ({} ist dasselbe wie {}), sodass Backup sie nicht auseinanderhalten kann. Es wurde nichts geschrieben.
 
-“{}” can’t be saved here with its styles.
-„{}“ kann hier nicht mit seinen Stilen gesichert werden.
-
-This disk can’t hold the document’s fonts, colours and pictures, so nothing was saved. To keep them, choose File ▸ Export for a format such as OpenDocument, or save the document on another disk.
-Dieses Laufwerk kann die Schriften, Farben und Bilder des Dokuments nicht aufnehmen, daher wurde nichts gesichert. Um sie zu behalten, wählen Sie Ablage ▸ Exportieren für ein Format wie OpenDocument oder sichern Sie das Dokument auf einem anderen Laufwerk.
-
 The styles of “{}” couldn’t be read.
 Die Stile von „{}“ konnten nicht gelesen werden.
 
@@ -35509,6 +35512,12 @@ Ein anderer Import läuft bereits. Warten Sie, bis er fertig ist, und versuchen 
 Token Manager: Backup can’t undo replacing this computer’s key without at least one of its files here. Nothing was changed. Restore the local files first, or leave Token Manager unchecked.
 Token Manager: Backup kann das Ersetzen des Schlüssels auf diesem Computer ohne mindestens eine seiner Dateien nicht rückgängig machen. Es wurde nichts geändert. Stellen Sie zuerst die lokalen Dateien wieder her oder entfernen Sie die Markierung bei Token Manager.
 
+Passwords: Backup can’t undo replacing this computer’s key without “passwords.vault” here. Nothing was changed. Put the file back, or open Passwords to start a new vault, then import again. Or leave Passwords unchecked.
+Passwords: Backup kann das Ersetzen des Schlüssels auf diesem Computer ohne „passwords.vault“ nicht rückgängig machen. Es wurde nichts geändert. Legen Sie die Datei wieder zurück oder öffnen Sie Passwords, um einen neuen Tresor anzulegen, und importieren Sie dann erneut. Oder entfernen Sie die Markierung bei Passwords.
+
+{}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. To restore what was here before, import “{}” with only {} checked.
+{}: Das Schreiben in den Anmelde-Schlüsselbund ist fehlgeschlagen, und Backup konnte nicht prüfen, ob sich der Wert geändert hat. Um den vorherigen Zustand wiederherzustellen, importieren Sie „{}“ und lassen dabei nur {} markiert.
+
 {}: writing to the login keyring failed, and Backup couldn’t check whether the value changed. Import “{}” to restore what was here before.
 {}: Das Schreiben in den Anmelde-Schlüsselbund ist fehlgeschlagen, und Backup konnte nicht prüfen, ob sich der Wert geändert hat. Importieren Sie „{}“, um den vorherigen Zustand wiederherzustellen.
 
@@ -35536,8 +35545,8 @@ Diese Anmeldung gehört zu Token Manager und stört Ihre anderen Sitzungen nicht
 This sign-in belongs to Token Manager on {} and won’t disturb your other sessions.
 Diese Anmeldung gehört zu Token Manager auf {} und stört Ihre anderen Sitzungen nicht.
 
-StyledEdit was still reading or saving the document, so the copy wasn’t saved.
-StyledEdit hat das Dokument noch gelesen oder gesichert, daher wurde die Kopie nicht gesichert.
+StyledEdit was still reading, saving or exporting the document, so the copy wasn’t saved.
+StyledEdit hat das Dokument noch gelesen, gesichert oder exportiert. Die Kopie wurde deshalb nicht gesichert.
 
 The document closed before the copy could be saved.
 Das Dokument wurde geschlossen, bevor die Kopie gesichert werden konnte.
@@ -35548,8 +35557,14 @@ Die Datei des Dokuments konnte nicht gelesen werden, daher wurde die Kopie nicht
 The document’s file couldn’t be read, so nothing was exported.
 Die Datei des Dokuments konnte nicht gelesen werden, daher wurde nichts exportiert.
 
-StyledEdit was still reading the document, or its window closed, so nothing was exported.
-StyledEdit hat das Dokument noch gelesen oder das Fenster wurde geschlossen, daher wurde nichts exportiert.
+StyledEdit is about to restart for an upgrade, so nothing was exported. Export again after it restarts.
+StyledEdit wird für ein Upgrade gleich neu gestartet, daher wurde nichts exportiert. Exportieren Sie das Dokument nach dem Neustart erneut.
+
+StyledEdit was still reading, saving or exporting the document, so nothing was exported.
+StyledEdit hat das Dokument noch gelesen, gesichert oder exportiert. Deshalb wurde nichts exportiert.
+
+The document closed before it could be exported.
+Das Dokument wurde geschlossen, bevor es exportiert werden konnte.
 
 Import stopped part-way
 Import auf halbem Weg angehalten
@@ -35836,3 +35851,344 @@ Seine Bilder konnten nicht gespeichert werden. Geben Sie Platz in Ihrem Benutzer
 
 Its pictures couldn’t be stored. {}
 Seine Bilder konnten nicht gespeichert werden. {}
+
+Save changes to “{}” before closing?
+Änderungen an „{}“ vor dem Schließen sichern?
+
+Save changes to “{}” before quitting?
+Änderungen an „{}“ vor dem Beenden sichern?
+
+Save changes to “{}” before reverting?
+Änderungen an „{}“ vor dem Zurücksetzen sichern?
+
+Save changes to “{}” before moving on?
+Änderungen an „{}“ sichern, bevor es weitergeht?
+
+Your changes will be lost if you don’t save them.
+Ohne Sichern gehen Ihre Änderungen verloren.
+
+Save changes to {n} documents before quitting?
+one: Änderungen an {n} Dokument vor dem Beenden sichern?
+other: Änderungen an {n} Dokumenten vor dem Beenden sichern?
+
+Save changes to {n} documents before closing?
+one: Änderungen an {n} Dokument vor dem Schließen sichern?
+other: Änderungen an {n} Dokumenten vor dem Schließen sichern?
+
+Save changes to {n} files before quitting?
+one: Änderungen an {n} Datei vor dem Beenden sichern?
+other: Änderungen an {n} Dateien vor dem Beenden sichern?
+
+Save changes to {n} files before closing?
+one: Änderungen an {n} Datei vor dem Schließen sichern?
+other: Änderungen an {n} Dateien vor dem Schließen sichern?
+
+Save {n} messages as drafts before quitting?
+one: {n} Nachricht vor dem Beenden als Entwurf sichern?
+other: {n} Nachrichten vor dem Beenden als Entwürfe sichern?
+
+Save {n} messages as drafts before closing?
+one: {n} Nachricht vor dem Schließen als Entwurf sichern?
+other: {n} Nachrichten vor dem Schließen als Entwürfe sichern?
+
+Messages you don’t save will be lost.
+Nicht gesicherte Nachrichten gehen verloren.
+
+The {n} that were never saved go to {} under the names shown.
+one: Das noch nie gesicherte Dokument kommt unter dem gezeigten Namen in den Ordner „{}“.
+other: Die {n} noch nie gesicherten Dokumente kommen unter den gezeigten Namen in den Ordner „{}“.
+
+“{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
+one: „{0}“ wurde nicht gefunden, daher kommt das noch nie gesicherte Dokument unter dem gezeigten Namen in den Ordner „{1}“.
+other: „{0}“ wurde nicht gefunden, daher kommen die {n} noch nie gesicherten Dokumente unter den gezeigten Namen in den Ordner „{1}“.
+
+Saving {n} documents…
+one: {n} Dokument wird gesichert …
+other: {n} Dokumente werden gesichert …
+
+Saving {n} files…
+one: {n} Datei wird gesichert …
+other: {n} Dateien werden gesichert …
+
+Saving {n} messages as drafts…
+one: {n} Nachricht wird als Entwurf gesichert …
+other: {n} Nachrichten werden als Entwürfe gesichert …
+
+{n} documents couldn’t be saved.
+one: {n} Dokument konnte nicht gesichert werden.
+other: {n} Dokumente konnten nicht gesichert werden.
+
+{n} files couldn’t be saved.
+one: {n} Datei konnte nicht gesichert werden.
+other: {n} Dateien konnten nicht gesichert werden.
+
+{n} messages couldn’t be saved as drafts.
+one: {n} Nachricht konnte nicht als Entwurf gesichert werden.
+other: {n} Nachrichten konnten nicht als Entwürfe gesichert werden.
+
+The other {n} documents were saved.
+one: Das andere Dokument wurde gesichert.
+other: Die anderen {n} Dokumente wurden gesichert.
+
+The other {n} files were saved.
+one: Die andere Datei wurde gesichert.
+other: Die anderen {n} Dateien wurden gesichert.
+
+The other {n} messages were saved as drafts.
+one: Die andere Nachricht wurde als Entwurf gesichert.
+other: Die anderen {n} Nachrichten wurden als Entwürfe gesichert.
+
+{} is still open, and nothing was closed.
+{} ist noch geöffnet, und nichts wurde geschlossen.
+
+Saved
+Gesichert
+
+{} · Not saved
+{} · Nicht gesichert
+
+Not saved
+Nicht gesichert
+
+There isn’t enough room on the disk for “{}”.
+Auf dem Laufwerk ist nicht genug Platz für „{}“.
+
+You don’t have permission to change “{}”.
+Sie dürfen „{}“ nicht ändern.
+
+You don’t have permission to save in “{}”.
+Sie dürfen in „{}“ nicht sichern.
+
+“{}” is on a read-only disk.
+„{}“ liegt auf einem schreibgeschützten Laufwerk.
+
+The folder “{}” can’t be found.
+Der Ordner „{}“ wurde nicht gefunden.
+
+“{0}” is on “{1}”, which isn’t connected.
+„{0}“ liegt auf „{1}“ (nicht verbunden).
+
+“{}” changed outside this window.
+„{}“ wurde außerhalb dieses Fensters geändert.
+
+New files can’t be saved in “{}” without the risk of replacing another file.
+Neue Dateien können in „{}“ nicht ohne das Risiko gesichert werden, eine andere Datei zu ersetzen.
+
+It couldn’t be written ({}).
+Konnte nicht geschrieben werden ({}).
+
+Untitled
+Unbenannt
+
+Untitled {}
+Unbenannt {}
+
+Saved in {}
+In „{}“ gesichert
+
+Saved in {n} folders
+one: In {n} Ordner gesichert
+other: In {n} Ordnern gesichert
+
+Save new documents in:
+Neue Dokumente sichern in:
+
+“{0}” can’t be found. New documents go to {1} until that folder is back.
+Der Ordner „{0}“ wurde nicht gefunden. Solange er fehlt, werden neue Dokumente im Ordner „{1}“ gesichert.
+
+When you choose Save All, documents that were never saved go to this folder, and the Save panel opens there for new documents.
+„Alle sichern“ legt noch nie gesicherte Dokumente in diesem Ordner ab, und für neue Dokumente öffnet sich dort der Sichern-Dialog.
+
+Accent Colour
+Akzentfarbe
+
+Accent colour:
+Akzentfarbe:
+
+The project’s accent colour wasn’t changed: {}
+Die Akzentfarbe des Projekts wurde nicht geändert: {}
+
+The accent colour of “{}” wasn’t changed: {}
+Die Akzentfarbe von „{}“ wurde nicht geändert: {}
+
+{} on {}, {}
+{} auf {}, {}
+
+{} changed the accent colour of the project “{}” to {}
+{} hat die Akzentfarbe des Projekts „{}“ auf {} geändert
+
+{} removed the accent colour of the project “{}”
+{} hat die Akzentfarbe des Projekts „{}“ entfernt
+
+Rich Text (RTF)
+Rich Text (RTF)
+
+fonts
+Schriften
+
+text sizes
+Schriftgrößen
+
+colours
+Farben
+
+underline
+Unterstreichung
+
+alignment
+Ausrichtung
+
+indents
+Einzüge
+
+tab stops
+Tabulatoren
+
+table column widths
+Tabellenspaltenbreiten
+
+picture sizes
+Bildgrößen
+
+header and footer
+Kopf- und Fußzeile
+
+spaces or tabs at the start of a line
+Leerzeichen oder Tabulatoren am Zeilenanfang
+
+unreadable pictures
+nicht lesbare Bilder
+
+List join: {}, {}
+{}, {}
+
+Markdown can’t keep: {}.
+Markdown kann nicht behalten: {}.
+
+Plain Text keeps only the text of this document.
+Reiner Text behält nur den Text dieses Dokuments.
+
+Markdown keeps everything in this document.
+Markdown behält alles in diesem Dokument.
+
+Rich Text keeps everything in this document.
+Rich Text behält alles in diesem Dokument.
+
+Plain Text keeps everything in this document.
+Reiner Text behält alles in diesem Dokument.
+
+Checking what each format keeps…
+Es wird geprüft, was jedes Format behält …
+
+“{}” is a plain text file and can’t keep this document’s styles. Choose a format to save it in.
+„{}“ ist eine reine Textdatei und kann die Formatierung dieses Dokuments nicht behalten. Wählen Sie ein Format zum Sichern.
+
+“{}” changed outside this window. Save it under another name, or replace it.
+„{}“ wurde außerhalb dieses Fensters geändert. Sichern Sie unter einem anderen Namen oder ersetzen Sie die Datei.
+
+StyledEdit can’t save a new file in “{}” without the risk of replacing another file. Choose another folder.
+StyledEdit kann in „{}“ keine neue Datei ohne das Risiko sichern, eine andere Datei zu ersetzen. Wählen Sie einen anderen Ordner.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept as “{}”. Save it under another name.
+„{}“ wurde nicht ersetzt. Die Datei wurde außerhalb dieses Fensters geändert. Die Originaldatei wurde als „{}“ behalten. Sichern Sie das Dokument unter einem anderen Namen.
+
+“{}” wasn’t replaced. The file changed outside this window. The original file was kept in “{}” as “{}”. Save it under another name.
+„{}“ wurde nicht ersetzt. Die Datei wurde außerhalb dieses Fensters geändert. Die Originaldatei wurde in „{}“ als „{}“ behalten. Sichern Sie das Dokument unter einem anderen Namen.
+
+“{}” wasn’t replaced. The file changed outside this window. Save it under another name.
+„{}“ wurde nicht ersetzt. Die Datei wurde außerhalb dieses Fensters geändert. Sichern Sie das Dokument unter einem anderen Namen.
+
+“{}” wasn’t replaced. The file can’t be read. Save it under another name.
+„{}“ wurde nicht ersetzt. Die Datei kann nicht gelesen werden. Sichern Sie das Dokument unter einem anderen Namen.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in this folder. Save it under another name.
+„{}“ wurde nicht ersetzt. Die Originaldatei kann in diesem Ordner nicht neben der neuen Datei erhalten bleiben. Sichern Sie unter einem anderen Namen.
+
+“{}” wasn’t replaced. The original file can’t be kept beside the new file in “{}”. Save it under another name.
+„{}“ wurde nicht ersetzt. Die Originaldatei kann in „{}“ nicht neben der neuen Datei erhalten bleiben. Sichern Sie unter einem anderen Namen.
+
+“{}” wasn’t saved. Save writes this document as text, and a name ending in “{}” is read as another kind of document. Choose another name, or make a copy in that format with File ▸ Export.
+„{}“ wurde nicht gesichert. Beim Sichern wird dieses Dokument als Text geschrieben, und ein Name, der auf „{}“ endet, wird als eine andere Art von Dokument gelesen. Wählen Sie einen anderen Namen oder erstellen Sie mit Ablage ▸ Exportieren eine Kopie in diesem Format.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in the same folder.
+„{}“ wurde geändert, während es gesichert wurde, und StyledEdit konnte die Datei nicht unter diesen Namen zurücklegen. Was dort war, heißt jetzt „{}“ im selben Ordner.
+
+“{}” changed while it was being saved, and StyledEdit couldn’t return the file to that name. What was there is now named “{}” in “{}”.
+„{}“ wurde geändert, während es gesichert wurde, und StyledEdit konnte die Datei nicht unter diesen Namen zurücklegen. Was dort war, heißt jetzt „{}“ in „{}“.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in the same folder.
+„{}“ wurde geändert, während es gesichert wurde, daher wurde das Dokument nicht gesichert. Was dort war, liegt wieder unter diesem Namen. Eine vom Sichern übrig gebliebene Datei, die Änderungen eines anderen Programms enthalten kann, heißt jetzt „{}“ im selben Ordner.
+
+“{}” changed while it was being saved, so the document wasn’t saved. What was there is back under that name. A file left over from the save, which may hold another program’s changes, is now named “{}” in “{}”.
+„{}“ wurde geändert, während es gesichert wurde, daher wurde das Dokument nicht gesichert. Was dort war, liegt wieder unter diesem Namen. Eine vom Sichern übrig gebliebene Datei, die Änderungen eines anderen Programms enthalten kann, heißt jetzt „{}“ in „{}“.
+
+The original file was kept as “{}”.
+Die Originaldatei wurde als „{}“ behalten.
+
+Couldn’t finish saving “{}”.
+„{}“ konnte nicht fertig gesichert werden.
+
+The original file was kept in this folder as “{}”.
+Die Originaldatei wurde in diesem Ordner als „{}“ behalten.
+
+The original file was kept in “{}” as “{}”.
+Die Originaldatei wurde in „{}“ als „{}“ behalten.
+
+Replace “{}”?
+„{}“ ersetzen?
+
+The original file will be kept in this folder as “{}”.
+Die Originaldatei bleibt in diesem Ordner als „{}“ erhalten.
+
+The original file will be kept in “{}” as “{}”.
+Die Originaldatei bleibt in „{}“ als „{}“ erhalten.
+
+“{}” is a link to a file that isn’t there, so nothing was saved. Choose another name.
+„{}“ ist ein Verweis auf eine Datei, die es nicht gibt, daher wurde nichts gesichert. Wählen Sie einen anderen Namen.
+
+{} (original)
+{} (Original)
+
+{} (original {})
+{} (Original {})
+
+A part of them is longer than 120 characters, so they can’t be kept with “{}”. The text was saved, and the header and footer stay in this window. To keep them, shorten that part in Header & Footer or save the document as Rich Text.
+Ein Teil davon ist länger als 120 Zeichen, daher können sie nicht mit „{}“ aufbewahrt werden. Der Text wurde gesichert, und Kopf- und Fußzeile bleiben in diesem Fenster. Um sie zu behalten, kürzen Sie diesen Teil unter „Kopf- und Fußzeile“ oder sichern Sie das Dokument als Rich Text.
+
+styles and links in code
+Formatierung und Links im Code
+
+“{}” still has the styles this document had when it was opened. Choose a format to save the document in.
+„{}“ hat noch die Formatierung, die dieses Dokument beim Öffnen hatte. Wählen Sie ein Format zum Sichern des Dokuments.
+
+“{}” already exists. Replace it?
+„{}“ ist bereits vorhanden. Ersetzen?
+
+“{}” is a folder. Choose another name, or open the folder to save in it.
+„{}“ ist ein Ordner. Wählen Sie einen anderen Namen, oder öffnen Sie den Ordner, um darin zu sichern.
+
+“{}” isn’t a file, so it can’t be replaced. Choose another name.
+„{}“ ist keine Datei und kann daher nicht ersetzt werden. Wählen Sie einen anderen Namen.
+
+Save couldn’t find out whether “{}” already exists in this folder, so nothing was saved. Choose another name or another folder.
+Beim Sichern ließ sich nicht feststellen, ob „{}“ in diesem Ordner bereits vorhanden ist, daher wurde nichts gesichert. Wählen Sie einen anderen Namen oder einen anderen Ordner.
+
+StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
+one: StyledEdit kann {n} Dokument nicht in seiner eigenen Datei sichern, daher wird es neben dem Original unter dem gezeigten Namen gesichert.
+other: StyledEdit kann {n} Dokumente nicht in ihren eigenen Dateien sichern, daher werden sie neben den Originalen unter den gezeigten Namen gesichert.
+
+StyledEdit can’t tell whether “{}” changed outside this window.
+StyledEdit kann nicht erkennen, ob „{}“ außerhalb dieses Fensters geändert wurde.
+
+The picture “{}” can’t be read.
+Das Bild „{}“ kann nicht gelesen werden.
+
+{n} pictures in this document can’t be read.
+one: {n} Bild in diesem Dokument kann nicht gelesen werden.
+other: {n} Bilder in diesem Dokument können nicht gelesen werden.
+
+“{}” is a link to a file that isn’t there.
+„{}“ ist ein Verweis auf eine Datei, die es nicht gibt.
+
+StyledEdit can’t tell whether “{}” changed outside this window. Save it under another name, or replace it.
+StyledEdit kann nicht erkennen, ob „{}“ außerhalb dieses Fensters geändert wurde. Sichern Sie unter einem anderen Namen oder ersetzen Sie die Datei.

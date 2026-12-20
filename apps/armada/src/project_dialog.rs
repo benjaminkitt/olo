@@ -7,6 +7,10 @@
 //! On a host whose daemon is older than projects (`DaemonStatus::projects` false) a project
 //! is made as that daemon makes a tree (`Request::TreeCreate`), its folder one that is
 //! there; such a daemon can't make a folder, nor rename a project.
+//!
+//! New Project also asks for the project's accent colour, None to begin with, where the
+//! host's daemon keeps one (`DaemonStatus::project_accents`); elsewhere, and in Rename
+//! Project, it doesn't ask.
 
 use std::sync::Arc;
 
@@ -14,8 +18,9 @@ use olo_armada_proto::project::{checked_name, name_key, project_id};
 use olo_armada_proto::{Request, ResponseData, TreeSummary};
 use olo_kit::{
     Child, Cx, Element, IntoElement as _, ParentElement as _, Styled as _, View, WindowOptions, div, metrics as m, open_window, px,
-    widgets::{Button, StringView, TextControl, TextField, TextFieldEvent, button_row, divider_for, inline_error},
+    widgets::{Button, MenuField, StringView, TextControl, TextField, TextFieldEvent, button_row, divider_for, inline_error},
 };
+use olo_theme::Hue;
 
 use crate::remote_folder_dialog::RemoteFolderDialog;
 use crate::transport::ArmadaConn;
@@ -52,6 +57,10 @@ pub struct ProjectDialog {
     ask: ProjectAsk,
     /// The daemon makes projects (`DaemonStatus::projects`).
     projects: bool,
+    /// The daemon keeps a project's accent colour (`DaemonStatus::project_accents`).
+    accents: bool,
+    /// The accent colour chosen: none, or one of [`COLOURS`] (its place there, from 1).
+    accent: usize,
     /// The host's projects as the window knew them: for the id shown as the name is typed,
     /// and a name taken said before the host is asked.
     trees: Vec<TreeSummary>,
@@ -73,6 +82,8 @@ pub enum ProjectMsg {
     FolderChanged,
     ChooseFolder,
     FolderChosen(String),
+    /// Accent colour: a choice of its pop-up (0 for None).
+    AccentChosen(usize),
     Submit,
     MakeFolder,
     DontMakeFolder,
@@ -80,13 +91,17 @@ pub enum ProjectMsg {
     Cancel,
 }
 
+/// The accent colours New Project offers after None, in the menus' order.
+const COLOURS: [Hue; 3] = [Hue::Teal, Hue::Purple, Hue::Pink];
+
 impl ProjectDialog {
-    pub fn open(conn: Arc<ArmadaConn>, host_label: crate::HostName, home: String, ask: ProjectAsk, projects: bool, trees: Vec<TreeSummary>, on_done: OnProject) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn open(conn: Arc<ArmadaConn>, host_label: crate::HostName, home: String, ask: ProjectAsk, projects: bool, accents: bool, trees: Vec<TreeSummary>, on_done: OnProject) {
         let title = match ask {
             ProjectAsk::New => "New Project",
             ProjectAsk::Rename { .. } => "Rename Project",
         };
-        open_window(Self::options(title).child(), move |cx| Self::new(conn, host_label, home, ask, projects, trees, on_done, cx));
+        open_window(Self::options(title).child(), move |cx| Self::new(conn, host_label, home, ask, projects, accents, trees, on_done, cx));
     }
 
     /// Its window, `title`'s. Its height its least: what it shows sets it. Fixed: it holds
@@ -97,7 +112,7 @@ impl ProjectDialog {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn new(conn: Arc<ArmadaConn>, host_label: crate::HostName, home: String, ask: ProjectAsk, projects: bool, trees: Vec<TreeSummary>, on_done: OnProject, cx: &mut Cx<Self>) -> Self {
+    fn new(conn: Arc<ArmadaConn>, host_label: crate::HostName, home: String, ask: ProjectAsk, projects: bool, accents: bool, trees: Vec<TreeSummary>, on_done: OnProject, cx: &mut Cx<Self>) -> Self {
         let first = match &ask {
             ProjectAsk::New => String::new(),
             ProjectAsk::Rename { name, .. } => name.clone(),
@@ -113,7 +128,18 @@ impl ProjectDialog {
             TextFieldEvent::Entered => this.message(ProjectMsg::Submit, cx),
         });
         name.focus(cx);
-        Self { conn, host_label, home, ask, projects, trees, name, folder, busy: false, name_error: None, folder_error: None, error: None, make_asked: None, on_done }
+        Self { conn, host_label, home, ask, projects, accents, accent: 0, trees, name, folder, busy: false, name_error: None, folder_error: None, error: None, make_asked: None, on_done }
+    }
+
+    /// Whether it asks for an accent colour: a new project, on a host that keeps one.
+    fn asks_accent(&self) -> bool {
+        matches!(self.ask, ProjectAsk::New) && self.projects && self.accents
+    }
+
+    /// The accent colour chosen, by the host's name for it: none for None.
+    fn accent_chosen(&self) -> Option<String> {
+        let hue = COLOURS.get(self.accent.checked_sub(1)?).filter(|_| self.asks_accent())?;
+        Some(hue.name().to_lowercase())
     }
 
     /// The project being renamed, if one is.
@@ -160,7 +186,7 @@ impl ProjectDialog {
                 cx.invalidate();
                 return;
             }
-            ProjectAsk::New if self.projects => Ok(Request::ProjectCreate { name, root_cwd: folder, make_folder, accent: None }),
+            ProjectAsk::New if self.projects => Ok(Request::ProjectCreate { name, root_cwd: folder, make_folder, accent: self.accent_chosen() }),
             ProjectAsk::New => Err((name, folder)),
         };
         self.busy = true;
@@ -257,6 +283,10 @@ impl View for ProjectDialog {
                 self.make_asked = None;
                 cx.invalidate();
             }
+            ProjectMsg::AccentChosen(i) => {
+                self.accent = i.min(COLOURS.len());
+                cx.invalidate();
+            }
             ProjectMsg::Submit => self.submit(false, cx),
             ProjectMsg::MakeFolder => self.submit(true, cx),
             ProjectMsg::DontMakeFolder => {
@@ -287,7 +317,9 @@ impl View for ProjectDialog {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let new = matches!(self.ask, ProjectAsk::New);
-        let div_x = divider_for(&["Name:", "Folder:"]);
+        let asks_accent = self.asks_accent();
+        // (The fields start after the longest label shown.)
+        let div_x = if asks_accent { divider_for(&["Name:", "Folder:", "Accent colour:"]) } else { divider_for(&["Name:", "Folder:"]) };
         let typed = self.name.read(cx).text().to_owned();
         let mut col = div()
             .w_full()
@@ -319,6 +351,18 @@ impl View for ProjectDialog {
             if let Some(why) = &self.folder_error {
                 col = col.child(div().pl(px(div_x)).mt(px(m::TIGHT - m::STACK)).w_full().child(inline_error(why.clone())));
             }
+        }
+        if asks_accent {
+            let palette = olo_kit::theme::palette();
+            let options = std::iter::once("None").chain(COLOURS.iter().map(|hue| hue.name())).map(Into::into).collect();
+            let swatches = std::iter::once(None).chain(COLOURS.iter().map(|&hue| Some((palette.hue(hue), crate::accent::said(hue))))).collect();
+            let field = MenuField::new("project-accent", options, self.accent)
+                .label("Accent colour:")
+                .divider(div_x)
+                .swatches(swatches)
+                .enabled(!self.busy)
+                .on_change(cx.msg_with(|i: &usize| ProjectMsg::AccentChosen(*i)));
+            col = col.child(div().flex().flex_row().w_full().child(field));
         }
         if let Some(folder) = &self.make_asked {
             let actions =
@@ -363,9 +407,9 @@ mod tests {
     use olo_armada_proto::{AuthLevel, DirListing, TreeManifest, UserIdentity};
     use std::sync::mpsc;
 
-    /// New Project… on `sock`'s host (one that makes projects, or one from before), its
-    /// projects `trees`; and the ids it says were made.
-    fn dialog_on(sock: &std::path::Path, projects: bool, trees: Vec<TreeSummary>) -> (olo_kit::WindowHandle<ProjectDialog>, mpsc::Receiver<String>) {
+    /// New Project… on `sock`'s host (one that makes projects, or one from before, and one
+    /// that keeps accent colours or not), its projects `trees`; and the ids it says were made.
+    fn dialog_on(sock: &std::path::Path, projects: bool, accents: bool, trees: Vec<TreeSummary>) -> (olo_kit::WindowHandle<ProjectDialog>, mpsc::Receiver<String>) {
         let user = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock.to_owned(), user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
         let (made, made_rx) = mpsc::channel();
@@ -374,7 +418,7 @@ mod tests {
             let _ = made.lock().unwrap().send(tree_id);
         });
         let opts = ProjectDialog::options("New Project");
-        let window = olo_kit::open_window(opts, move |cx| ProjectDialog::new(conn, crate::HostName::Named("build-box".into()), "/home/zoe".into(), ProjectAsk::New, projects, trees, on_done, cx));
+        let window = olo_kit::open_window(opts, move |cx| ProjectDialog::new(conn, crate::HostName::Named("build-box".into()), "/home/zoe".into(), ProjectAsk::New, projects, accents, trees, on_done, cx));
         (window, made_rx)
     }
 
@@ -405,7 +449,7 @@ mod tests {
             Request::ProjectCreate { make_folder: true, .. } => Ok(ResponseData::Project { tree_id: "été-2026".into(), trees: vec![project("site", "Site", 0), project("été-2026", "Été 2026", 0)] }),
             _ => Ok(ResponseData::Ok),
         });
-        let (window, made) = dialog_on(&sock, true, vec![project("site", "Site", 0)]);
+        let (window, made) = dialog_on(&sock, true, true, vec![project("site", "Site", 0)]);
         typed(&window, " SITE ", "~/src/site");
         // (The words in the person's language, so the test passes in German too.)
         let taken = olo_kit::tr!("There’s already a project named “{}” on this host. Choose another name.", "Site");
@@ -434,7 +478,7 @@ mod tests {
             Request::TreeList => Ok(ResponseData::Trees(vec![project("été-2026", "Été 2026", 0)])),
             _ => Ok(ResponseData::Ok),
         });
-        let (window, made) = dialog_on(&sock, false, Vec::new());
+        let (window, made) = dialog_on(&sock, false, false, Vec::new());
         typed(&window, "Été 2026", "~/src/x");
         assert_eq!(made.recv_timeout(crate::projects::test_host::WAIT).as_deref(), Ok("été-2026"));
         let manifest: TreeManifest = drained(&asked)
@@ -464,7 +508,7 @@ mod tests {
             Request::ProjectCreate { .. } => Err(("folder_missing".into(), "There’s no folder ~/src/x on this host.".into())),
             _ => Ok(ResponseData::Ok),
         });
-        let (window, _made) = dialog_on(&sock, true, Vec::new());
+        let (window, _made) = dialog_on(&sock, true, true, Vec::new());
         let height = || {
             olo_kit::lint::settle(&window);
             crate::projects::test_host::ask(&window, |_, cx| f32::from(cx.viewport_size().height))
@@ -481,5 +525,50 @@ mod tests {
         assert!(!crate::projects::test_host::shows(&window, make), "the question stays after Don’t Make It");
         assert_eq!(answered, first, "the question answered");
         window.close();
+    }
+
+    /// New Project asks for an accent colour on a host that keeps them, with None chosen
+    /// as it opens, and sends the colour chosen; on a host that makes projects but keeps no
+    /// colours it doesn't ask, and sends none. (Faults it would catch: a colour chosen and
+    /// not sent, one sent though None was left chosen, and the field offered by a host that
+    /// would answer as if it had kept the colour.)
+    #[test]
+    fn new_project_sends_the_accent_colour_chosen_where_its_host_keeps_one() {
+        use crate::projects::test_host::{choose, open_field, read_menu};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("new-project-accent");
+        let field = olo_kit::words::label_name(olo_kit::words::tr("Accent colour:")).to_owned();
+        for (i, (keeps, chosen, sent)) in [(true, Some("1"), Some("teal")), (true, None, None), (false, None, None)].into_iter().enumerate() {
+            let sock = dir.join(format!("{i}.sock"));
+            let asked = serve(&sock, |request| match request {
+                Request::ProjectCreate { name, .. } => Ok(ResponseData::Project { tree_id: "site".into(), trees: vec![project("site", name, 0)] }),
+                _ => Ok(ResponseData::Ok),
+            });
+            let (window, made) = dialog_on(&sock, true, keeps, Vec::new());
+            crate::projects::test_host::ask(&window, |_, _| ());
+            let value = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(field.as_str())).map(|n| n.value.unwrap_or_default());
+            if !keeps {
+                assert_eq!(value, None, "a host that keeps no colours is asked for one");
+            } else {
+                assert_eq!(value.as_deref(), Some(olo_kit::words::tr("None")), "the field doesn't open on None");
+                if let Some(row) = chosen {
+                    let menu = open_field(&window, &field).expect("the field opened no menu");
+                    let tr = olo_kit::words::tr;
+                    assert_eq!(read_menu(&menu), [format!("✓ {}", tr("None")), tr("Teal").to_owned(), tr("Purple").to_owned(), tr("Pink").to_owned()]);
+                    assert!(choose(&window, row), "Teal can't be chosen");
+                    assert!(comes_to_show(&window, olo_kit::words::tr("Teal")), "the field doesn't show Teal once it is chosen");
+                }
+            }
+            typed(&window, "Site", "~/src/site");
+            assert_eq!(made.recv_timeout(crate::projects::test_host::WAIT).as_deref(), Ok("site"));
+            let accents: Vec<Option<String>> = drained(&asked)
+                .into_iter()
+                .filter_map(|r| match r {
+                    Request::ProjectCreate { accent, .. } => Some(accent),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(accents, [sent.map(str::to_owned)], "case {i}");
+        }
     }
 }

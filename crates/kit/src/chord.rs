@@ -130,18 +130,43 @@ fn show(cx: &mut WindowCx) {
     }
 }
 
-fn action(menu: &Menu, choice: Choice) -> Option<Item> {
-    let command = choice.entry.command;
-    menu.items.iter().find_map(|item| match item {
-        MenuItem::Action(a) if !a.informational && crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)) == command => {
-            Some(Item { choice, command: a.command.clone(), title: a.label.clone(), enabled: a.enabled })
+fn action(menus: &[Menu], choice: Choice) -> Option<Item> {
+    fn search(menu: &Menu, choice: Choice, parent_enabled: bool, found: &mut Option<Item>) -> bool {
+        let command = choice.entry.command;
+        let enabled = parent_enabled && !menu.disabled;
+        for item in &menu.items {
+            let candidate = match item {
+                MenuItem::Action(a) if !a.informational && crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)) == command => {
+                    Some(Item { choice, command: a.command.clone(), title: a.label.clone(), enabled: enabled && a.enabled })
+                }
+                MenuItem::Submenu(m) => m.opening(command).map(|(label, opens)| Item { choice, command: command.into(), title: label.clone(), enabled: enabled && opens }),
+                _ => None,
+            };
+            if let Some(item) = candidate {
+                if item.enabled {
+                    *found = Some(item);
+                    return true;
+                }
+                if found.is_none() {
+                    *found = Some(item);
+                }
+            }
+            if let MenuItem::Submenu(m) = item
+                && search(m, choice, enabled, found)
+            {
+                return true;
+            }
         }
-        MenuItem::Submenu(m) => match m.opening(command) {
-            Some((label, enabled)) => Some(Item { choice, command: command.into(), title: label.clone(), enabled }),
-            None => action(m, choice),
-        },
-        _ => None,
-    })
+        false
+    }
+
+    let mut found = None;
+    for menu in menus {
+        if search(menu, choice, true, &mut found) {
+            break;
+        }
+    }
+    found
 }
 
 pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
@@ -162,7 +187,7 @@ pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
             && let Some(item) = pending.items.iter().find(|i| i.choice.alone == key || i.choice.held == key)
             && item.enabled
             && let Some((menus, _, choose)) = menu::chord_bar(cx)
-            && menus.iter().find_map(|menu| action(menu, item.choice)).is_some_and(|a| a.enabled && a.command == item.command)
+            && action(menus, item.choice).is_some_and(|a| a.enabled && a.command == item.command)
         {
             let choose = choose.clone();
             choose(&item.command, cx);
@@ -182,7 +207,7 @@ pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
     }
     let choices = choices.to_vec();
     let Some((menus, _, _)) = menu::chord_bar(cx) else { return false };
-    let items = choices.into_iter().filter_map(|choice| menus.iter().find_map(|menu| action(menu, choice))).collect::<Vec<_>>();
+    let items = choices.into_iter().filter_map(|choice| action(menus, choice)).collect::<Vec<_>>();
     if items.is_empty() {
         return false;
     }
@@ -197,4 +222,40 @@ pub(crate) fn press(event: &KeyDownEvent, cx: &mut WindowCx) -> bool {
     cx.window_state::<State>().pending = Some(Pending { items, generation: keys::generation(), started: Instant::now(), hint: Some(hint), timeout, layer: None, inline: None });
     cx.on_key_cancel(Some(cancel));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chord_respects_disabled_ancestors_and_finds_enabled_duplicates() {
+        let choice = |id| Choice {
+            entry: app_keys::APP_KEYS.iter().find(|entry| entry.id == id).unwrap(),
+            first: "Cmd+D".parse().unwrap(),
+            then: "L".parse().unwrap(),
+            alone: Shortcut { command: false, ..Shortcut::command(crate::keys::evdev("l")) },
+            held: Shortcut::command(crate::keys::evdev("l")),
+        };
+        let lock = choice("armada.lock");
+        let settings = choice("app.settings");
+        let nested = Menu::new("Terminal").open_with("Options", "app-settings").item("Lock Hidden Terminal", "hidden-lock").keyed_as("terminal.lock");
+        let hidden = Menu::new("View").submenu(Menu::new("Hidden Group").submenu(nested)).enabled(false);
+        let available = Menu::new("Edit").item("Lock Visible Terminal", "visible-lock").keyed_as("terminal.lock");
+        let later_opener = hidden.clone().submenu(Menu::new("Visible Options").open_with("Visible Options", "app-settings").item("View Settings", "view-settings"));
+        let resolve = |menus: &[Menu], choice| {
+            let item = action(menus, choice).unwrap();
+            (item.command.to_string(), item.title.to_string(), item.enabled)
+        };
+
+        assert_eq!(
+            [resolve(std::slice::from_ref(&hidden), lock), resolve(std::slice::from_ref(&hidden), settings), resolve(&[hidden, available], lock), resolve(&[later_opener], settings)],
+            [
+                ("hidden-lock".into(), "Lock Hidden Terminal".into(), false),
+                ("app-settings".into(), "Options".into(), false),
+                ("visible-lock".into(), "Lock Visible Terminal".into(), true),
+                ("app-settings".into(), "Visible Options".into(), true),
+            ]
+        );
+    }
 }

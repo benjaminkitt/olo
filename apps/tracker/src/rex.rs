@@ -3,7 +3,10 @@
 //! All calls are synchronous blocking I/O meant to run on Tracker's worker
 //! threads (never on the UI looper). When `OLO_TRACKER_DEMO_REX=1` is set
 //! (for headless visual QA and `ui-lint`), returns a deterministic fixture
-//! host (`dev-box`) without requiring a live Rex instance.
+//! host (`dev-box`) without requiring a live Rex instance. Its host
+//! `held-box` answers [`stat`] only once a writer opens the FIFO named by
+//! `OLO_TRACKER_DEMO_REX_HOLD`, as a slow host answers late: a test holds
+//! a request's part on a host back until it has seen something else.
 
 use std::{
     fs::File,
@@ -578,6 +581,12 @@ fn parse_list_result(val: &Value, rex: &RexPath) -> Result<ListResult, String> {
 
 pub fn stat(rex: &RexPath) -> Result<StatResult, String> {
     if demo_mode() {
+        if rex.host.eq_ignore_ascii_case("held-box")
+            && let Some(hold) = std::env::var_os("OLO_TRACKER_DEMO_REX_HOLD")
+        {
+            // (Opening a FIFO to read waits for its writer.)
+            let _ = File::open(hold);
+        }
         return demo_stat(rex);
     }
     let val = call(json!({ "op": "stat", "host": rex.host, "path": rex.path }))?;

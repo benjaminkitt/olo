@@ -38,8 +38,10 @@ pub mod views;
 pub mod wrap_table;
 
 pub use alert::{
-    ALERT_ICON, ALERT_TEXT_X, ALERT_WIDTH, Alert, AlertFrame, Conversation, ConversationField, Timeout, Unsaved, WAYS_IN, alert_height, alert_title, alert_width, ask_to_save, button_row, open_alert,
-    open_app_alert, open_app_alert_escaping, open_timed_alert, paragraph, paragraph_height, ways_in,
+    ALERT_ICON, ALERT_TEXT_X, ALERT_WIDTH, Alert, AlertChain, AlertFrame, AppAlert, ChainPlaces, Conversation, ConversationField, Leaving, Timeout, Unsaved, WAYS_IN, alert_height, alert_title, alert_width, ask_to_save, button_row,
+    open_alert, open_app_alert, open_app_alert_escaping, open_timed_alert, paragraph, paragraph_height,
+    save_all::{Goes, Kind, Reason, Report, SaveAll, SaveAllAnswer, SaveAllEvent, SaveAllQuestion, UnsavedDoc, ask_to_save_all},
+    ways_in,
 };
 pub use banner::{Banner, Tone, WARNING_AMBER, alert_card, alert_card_plain, banner_back, banner_height, countdown_box, countdown_box_about, verdict_mark};
 pub use buttons::{
@@ -74,5 +76,5 @@ pub use text_view::{TextView, text_view};
 pub use thumbs::{Thumbnail, ThumbnailPicker};
 pub use timeline::Timeline;
 pub use toolbar::{TOOL, ToolBar};
-pub use views::{BBox, EmptyState, Separator, StringView, Tag, caution_mark, error_mark, heading, inline_error, separator, warning_mark};
+pub use views::{BBox, EmptyState, Separator, StringView, Tag, caution_mark, error_mark, heading, inline_error, inline_warning, separator, warning_mark};
 pub use wrap_table::{ColumnWidth, SHARE_LEAST, WrapColumn, WrapTable};

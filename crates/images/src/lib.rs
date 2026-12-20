@@ -955,6 +955,30 @@ pub fn open_wide(path: &Path) -> Result<(DynamicImage, String, bool), String> {
     Ok((img, format, p3))
 }
 
+/// Decode an open file positioned at its start, with the wide-colour
+/// handling of [`open_wide`]. Use `name` for formats identified by extension.
+pub fn open_wide_file(file: &std::fs::File, name: &Path) -> Result<(DynamicImage, String, bool), String> {
+    let (img, format, icc) = decode_file(file, name)?;
+    let (img, p3) = convert(img, icc.as_deref(), true);
+    Ok((img, format, p3))
+}
+
+/// Decode an open file positioned at its start to sRGB, as [`open`] does.
+/// Use `name` to identify formats that need an extension.
+pub fn open_file(file: &std::fs::File, name: &Path) -> Result<(DynamicImage, String), String> {
+    let (img, format, icc) = decode_file(file, name)?;
+    Ok((to_srgb(img, icc.as_deref()), format))
+}
+
+fn decode_file(file: &std::fs::File, name: &Path) -> Result<(DynamicImage, String, Option<Vec<u8>>), String> {
+    let mut reader = std::io::BufReader::new(file);
+    let mut head = [0; 12];
+    let buffered = reader.fill_buf().map_err(|e| e.to_string())?;
+    let n = buffered.len().min(head.len());
+    head[..n].copy_from_slice(&buffered[..n]);
+    decode_from(&head[..n], reader, name)
+}
+
 /// Decode `path`, returning the picture (in sRGB: one with a colour
 /// profile converted from it, [`to_srgb`]) and its format's name ("PNG").
 pub fn open(path: &Path) -> Result<(DynamicImage, String), String> {
@@ -1173,7 +1197,7 @@ mod tests {
     #[test]
     fn p3_photos_open_in_srgb() {
         use image::{ImageEncoder, codecs::png::PngEncoder};
-        let dir = std::path::Path::new("/var/tmp").join(format!("olo-images-p3-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("olo-images-p3-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p3 = [200u8, 100, 50, 255];
         let write = |name: &str, icc: Option<Vec<u8>>| {
@@ -1201,9 +1225,15 @@ mod tests {
             assert!((i32::from(got[c]) - want[c]).abs() <= 2, "got {got:?}, want {want:?}");
         }
         // Kept wide: P3's numbers as they were, said to be P3.
-        let (wide, _, p3_kept) = open_wide(&dir.join("p3.png")).unwrap();
+        let path = dir.join("p3.png");
+        let (wide, kind, p3_kept) = open_wide(&path).unwrap();
         assert!(p3_kept);
-        let got = wide.into_rgba8().get_pixel(0, 0).0;
+        let file = std::fs::File::open(&path).unwrap();
+        let (from_file, file_kind, file_p3) = open_wide_file(&file, Path::new("")).unwrap();
+        let wide = wide.into_rgba8();
+        assert_eq!(from_file.into_rgba8(), wide);
+        assert_eq!((file_kind, file_p3), (kind, p3_kept));
+        let got = wide.get_pixel(0, 0).0;
         assert!(got.iter().zip(p3.iter()).all(|(a, b)| a.abs_diff(*b) <= 1), "{got:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
