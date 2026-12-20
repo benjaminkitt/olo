@@ -9,6 +9,7 @@ use std::{
 };
 
 use olo_kit::SharedString;
+use olo_kit_base::files::display_basename;
 use olo_xdg::{mime, open as opener};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,7 +128,8 @@ impl Entry {
                 (None, false) if self.launcher.is_none() && self.leads_out.is_none() => SharedString::new_static(self.kind.display_name()),
                 _ => self.kind_text().into(),
             };
-            std::sync::Arc::new(ShownTexts { name: self.label().to_owned().into(), size: self.size_text().into(), modified: olo_sync::Mutex::new(None), kind })
+            let name = display_basename(self.label().as_ref()).into();
+            std::sync::Arc::new(ShownTexts { name, size: self.size_text().into(), modified: olo_sync::Mutex::new(None), kind })
         })
     }
 

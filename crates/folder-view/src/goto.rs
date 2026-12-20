@@ -4,7 +4,10 @@
 //! link's slant). Go: a folder opens, a file shows selected in its
 //! folder's window.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 use olo_kit::{Painter, WindowHandle, go_to, widgets::list::Cell};
 
@@ -35,6 +38,15 @@ impl go_to::Names for Names {
         &e.name
     }
 
+    fn raw_name(e: &Entry) -> &OsStr {
+        if !olo_kit_base::tracker::RexPath::is_remote_path(&e.path)
+            && let Some(name) = e.path.file_name()
+        {
+            return name;
+        }
+        OsStr::new(&e.name)
+    }
+
     fn is_dir(e: &Entry) -> bool {
         e.is_dir
     }
@@ -59,6 +71,19 @@ pub fn open(base: PathBuf) -> WindowHandle<GoToWin> {
 mod tests {
     use super::*;
     use olo_kit::go_to::Names as _;
+
+    #[test]
+    fn a_tracker_completion_keeps_the_raw_name_behind_its_single_line_label() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let scratch = crate::test_dir::new("goto-raw-label-");
+        let raw = OsStr::from_bytes(b"Draft-\xff\r\npage.txt");
+        std::fs::write(scratch.path().join(raw), "file").unwrap();
+        let entries = Names::list(scratch.path());
+        let [entry] = entries.as_slice() else { panic!("expected the file in the completion list") };
+        assert_eq!(Names::raw_name(entry), raw);
+        assert_eq!(entry.shown().name.as_ref(), "Draft-\u{fffd} page.txt");
+    }
 
     /// The names Go to File or Folder offers for a folder come by name, as
     /// a person scans them, whatever order the disk keeps them in (they

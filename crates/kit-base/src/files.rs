@@ -2,7 +2,13 @@
 //! for extension-less files, a sniff of its start), and sizes and times
 //! formatted the Olo way.
 
-use std::{path::Path, time::SystemTime};
+use std::{ffi::OsStr, path::Path, time::SystemTime};
+
+/// A file's name as a single-line label.
+pub fn display_basename(name: &OsStr) -> String {
+    let shown = name.to_string_lossy();
+    if shown.contains(['\r', '\n']) { shown.replace("\r\n", " ").replace(['\r', '\n'], " ") } else { shown.into_owned() }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {

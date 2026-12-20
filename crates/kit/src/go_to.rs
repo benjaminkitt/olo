@@ -14,6 +14,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    ffi::{OsStr, OsString},
     marker::PhantomData,
     path::{Path, PathBuf},
     sync::Arc,
@@ -59,6 +60,10 @@ pub trait Names: 'static {
     /// What's in `dir`, hidden names too (called off the looper).
     fn list(dir: &Path) -> Vec<Self::Entry>;
     fn name(e: &Self::Entry) -> &str;
+    /// The name as stored on disk, separate from its display label.
+    fn raw_name(e: &Self::Entry) -> &OsStr {
+        OsStr::new(Self::name(e))
+    }
     fn is_dir(e: &Self::Entry) -> bool;
     /// Its row: its icon and its name.
     fn cell(cell: &mut Cell, g: &mut Painter, e: &Self::Entry);
@@ -72,6 +77,7 @@ pub struct Plain;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlainName {
     pub name: String,
+    pub raw_name: OsString,
     pub is_dir: bool,
     pub kind: Kind,
 }
@@ -87,15 +93,21 @@ impl Names for Plain {
             .filter_map(|e| {
                 let meta = std::fs::metadata(e.path()).or_else(|_| e.metadata()).ok()?;
                 let is_dir = meta.is_dir();
-                Some(PlainName { name: e.file_name().to_string_lossy().into_owned(), is_dir, kind: files::kind_for(&e.path(), is_dir, meta.permissions().mode()) })
+                let raw_name = e.file_name();
+                let name = files::display_basename(&raw_name);
+                Some(PlainName { name, raw_name, is_dir, kind: files::kind_for(&e.path(), is_dir, meta.permissions().mode()) })
             })
             .collect();
-        names.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        names.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.raw_name.cmp(&b.raw_name)));
         names
     }
 
     fn name(e: &PlainName) -> &str {
         &e.name
+    }
+
+    fn raw_name(e: &PlainName) -> &OsStr {
+        &e.raw_name
     }
 
     fn is_dir(e: &PlainName) -> bool {
@@ -110,7 +122,7 @@ impl Names for Plain {
     }
 
     fn key(e: &PlainName) -> u64 {
-        style::key((&e.name, e.is_dir, e.kind.icon()))
+        style::key((&e.raw_name, e.is_dir, e.kind.icon()))
     }
 }
 
@@ -140,74 +152,98 @@ pub fn parse(text: &str, base: &Path) -> Option<PathBuf> {
 /// only one written whole (absolute, from home as written, a `file://`
 /// or `rex://` URI), not any word that could be a name here.
 fn clipboard_path(text: &str) -> Option<String> {
-    files::written_path(text).map(|(shown, _)| shown)
+    let (shown, path) = files::written_path(text)?;
+    if files::written_path(&shown).is_none_or(|(_, decoded)| decoded != path) {
+        return local_file_uri(&path);
+    }
+    Some(shown)
+}
+
+fn local_file_uri(path: &Path) -> Option<String> {
+    if path.is_absolute() { Some(files::file_uri(path)) } else { Some(files::file_uri(&std::path::absolute(path).ok()?)) }
 }
 
 /// The folder `text`'s last name is looked for in, and that name so far
 /// (a path ending in `/` is the folder itself, nothing typed in it yet).
-fn split(text: &str, base: &Path) -> Option<(PathBuf, String)> {
+fn split(text: &str, base: &Path) -> Option<(PathBuf, OsString)> {
     let t = text.trim();
     if let Some(rest) = t.strip_prefix(olo_kit_base::tracker::REX_SCHEME) {
         if !rest.contains('/') {
-            return Some((PathBuf::from(olo_kit_base::tracker::REX_SCHEME), rest.to_owned()));
+            return Some((PathBuf::from(olo_kit_base::tracker::REX_SCHEME), rest.into()));
         }
         let rex = RexPath::parse(t)?;
         if let Some(local) = rex.local_path() {
-            if t.ends_with('/') || rex.path == "~" {
-                return Some((local, String::new()));
-            }
-            let name = local.file_name()?.to_string_lossy().into_owned();
-            return Some((local.parent()?.to_owned(), name));
+            return split_local(local, t.ends_with('/') || rex.path == "~");
         }
         if t.ends_with('/') || rex.path == "~" {
-            return Some((rex.to_path_buf(), String::new()));
+            return Some((rex.to_path_buf(), OsString::new()));
         }
         let parent = rex.parent()?;
-        return Some((parent.to_path_buf(), rex.file_name().to_owned()));
+        return Some((parent.to_path_buf(), rex.file_name().into()));
     }
     let path = parse(text, base)?;
     if let Some(rex) = RexPath::from_path(&path) {
         if t.ends_with('/') {
-            return Some((rex.to_path_buf(), String::new()));
+            return Some((rex.to_path_buf(), OsString::new()));
         }
         let parent = rex.parent()?;
-        return Some((parent.to_path_buf(), rex.file_name().to_owned()));
+        return Some((parent.to_path_buf(), rex.file_name().into()));
     }
-    if t.ends_with('/') || t == "~" {
-        return Some((path, String::new()));
+    split_local(path, t.ends_with('/') || t == "~")
+}
+
+fn split_local(path: PathBuf, folder: bool) -> Option<(PathBuf, OsString)> {
+    if folder { Some((path, OsString::new())) } else { Some((path.parent()?.to_owned(), path.file_name()?.to_owned())) }
+}
+
+fn folded_bytes(name: &OsStr) -> Vec<u8> {
+    let mut folded = Vec::with_capacity(name.len());
+    for chunk in name.as_encoded_bytes().utf8_chunks() {
+        folded.extend_from_slice(chunk.valid().to_lowercase().as_bytes());
+        folded.extend_from_slice(chunk.invalid());
     }
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    Some((path.parent()?.to_owned(), name))
+    folded
 }
 
 /// The names in a folder `prefix` could be the start of: case aside, and
 /// hidden ones only for a prefix that starts with a dot, as a shell's.
-fn matching<N: Names>(entries: &[N::Entry], prefix: &str) -> Vec<N::Entry> {
-    let p = prefix.to_lowercase();
-    entries.iter().filter(|e| (p.starts_with('.') || !N::name(e).starts_with('.')) && N::name(e).to_lowercase().starts_with(&p)).cloned().collect()
+fn matching<N: Names>(entries: &[N::Entry], prefix: &OsStr) -> Vec<N::Entry> {
+    let p = folded_bytes(prefix);
+    entries
+        .iter()
+        .filter(|e| {
+            let raw = N::raw_name(e);
+            (p.starts_with(b".") || !raw.as_encoded_bytes().starts_with(b".")) && (p.is_empty() || folded_bytes(raw).starts_with(&p))
+        })
+        .cloned()
+        .collect()
 }
 
-/// A name as it goes in the field: a folder's ending in `/`.
-fn as_typed<N: Names>(e: &N::Entry) -> String {
-    if N::is_dir(e) { format!("{}/", N::name(e)) } else { N::name(e).to_owned() }
+fn leading_text(name: &OsStr) -> &str {
+    name.as_encoded_bytes().utf8_chunks().next().map_or("", |chunk| chunk.valid())
 }
 
-/// What Tab completes to among the names matching: the one (a folder's
-/// ending in `/`), or as far as they all agree, case aside, as the first
-/// spells it.
-fn completion<N: Names>(matches: &[N::Entry]) -> Option<String> {
+/// Extend incomplete matches only as far as their text agrees. A raw
+/// byte has no spelling in this prefix.
+fn common_completion<N: Names>(matches: &[N::Entry]) -> Option<String> {
     let first = matches.first()?;
-    if matches.len() == 1 {
-        return Some(as_typed::<N>(first));
-    }
     let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<Vec<char>>();
-    let f = fold(N::name(first));
+    let first = leading_text(N::raw_name(first));
+    let f = fold(first);
     let mut agree = f.len();
     for e in &matches[1..] {
-        let n = fold(N::name(e));
+        let n = fold(leading_text(N::raw_name(e)));
         agree = agree.min(f.iter().zip(&n).take_while(|(a, b)| a == b).count());
     }
-    Some(N::name(first).chars().take(agree).collect())
+    let mut used = 0;
+    let common: String = first
+        .chars()
+        .take_while(|c| {
+            used += c.to_lowercase().count();
+            used <= agree
+        })
+        .collect();
+    (!common.is_empty()).then_some(common)
 }
 
 /// A path as Olo shows one to a person: the home folder written `~`.
@@ -300,7 +336,7 @@ impl<N: Names> GoTo<N> {
     /// The names the typed path could go on to, from its folder as read
     /// (read now, on a worker, if it hasn't been).
     fn update_matches(&mut self, cx: &mut Cx<Self>) {
-        let Some((dir, prefix)) = split(&self.text(cx), &self.base) else {
+        let Some((dir, prefix)) = split(self.field.read(cx).text(), &self.base) else {
             self.matches.clear();
             cx.invalidate();
             return;
@@ -327,13 +363,19 @@ impl<N: Names> GoTo<N> {
     }
 
     /// The typed path's last name as `name` (a folder's with `/`).
-    fn put(&mut self, name: &str, cx: &mut Cx<Self>) {
+    fn put(&mut self, name: &OsStr, folder: bool, cx: &mut Cx<Self>) {
         let text = self.text(cx);
-        let keep = match text.rfind('/') {
-            Some(i) => &text[..=i],
-            None => "",
-        };
-        let new = format!("{keep}{name}");
+        let Some((dir, _)) = split(&text, &self.base) else { return };
+        let keep = text.rfind('/').map_or("", |i| &text[..=i]);
+        let slash = if folder { "/" } else { "" };
+        let mut new = format!("{keep}{}{slash}", name.to_string_lossy());
+        if !RexPath::is_rex(&dir) {
+            let target = dir.join(name);
+            if text.trim_start().starts_with("file://") || parse(&new, &self.base).as_deref() != Some(&target) {
+                let Some(uri) = local_file_uri(&target) else { return };
+                new = format!("{uri}{slash}");
+            }
+        }
         self.field.update(cx, |f, cx| {
             f.set_text(new, cx);
             f.caret_to_end(cx);
@@ -344,21 +386,23 @@ impl<N: Names> GoTo<N> {
         self.update_matches(cx);
     }
 
+    fn put_entry(&mut self, entry: &N::Entry, cx: &mut Cx<Self>) {
+        self.put(N::raw_name(entry), N::is_dir(entry), cx);
+    }
+
     /// Tab: the chosen name, else as far as the names agree. False with
     /// none to complete to (Tab goes on to the next control then).
     fn complete(&mut self, cx: &mut Cx<Self>) -> bool {
         let chosen = self.list.state().single().and_then(|i| self.matches.get(i)).cloned();
-        let name = match chosen {
-            Some(e) => Some(as_typed::<N>(&e)),
-            None => completion::<N>(&self.matches),
-        };
-        match name {
-            Some(name) => {
-                self.put(&name, cx);
-                true
-            }
-            None => false,
+        if let Some(entry) = chosen.or_else(|| (self.matches.len() == 1).then(|| self.matches[0].clone())) {
+            self.put_entry(&entry, cx);
+            return true;
         }
+        let Some((_, prefix)) = split(self.field.read(cx).text(), &self.base) else { return false };
+        let Some(prefix) = prefix.to_str() else { return false };
+        let Some(common) = common_completion::<N>(&self.matches).filter(|common| common.to_lowercase().starts_with(&prefix.to_lowercase())) else { return false };
+        self.put(OsStr::new(&common), false, cx);
+        true
     }
 
     /// ↑↓: the next name up or down.
@@ -382,7 +426,7 @@ impl<N: Names> GoTo<N> {
             && let Some(e) = chosen
         {
             self.chosen = false;
-            return self.put(&as_typed::<N>(&e), cx);
+            return self.put_entry(&e, cx);
         }
         let text = self.text(cx);
         if text.trim() == olo_kit_base::tracker::REX_SCHEME {
@@ -437,7 +481,7 @@ impl<N: Names> View for GoTo<N> {
         .on_select(cx.listener(|_: &mut GoTo<N>, _: &(), cx| cx.invalidate()))
         .on_open(cx.listener(|g: &mut GoTo<N>, i: &usize, cx| {
             if let Some(e) = g.matches.get(*i).cloned() {
-                g.put(&as_typed::<N>(&e), cx);
+                g.put_entry(&e, cx);
             }
         }));
         let note: SharedString = match &self.error {
@@ -506,8 +550,8 @@ mod tests {
         assert_eq!(clipboard_path("'~/Documents/a b'"), Some("~/Documents/a b".to_owned()));
         assert_eq!(clipboard_path("file:///tmp/a%20b"), Some("/tmp/a b".to_owned()));
         assert_eq!(clipboard_path("hello"), None);
-        assert_eq!(split("/usr/lo", base), Some((PathBuf::from("/usr"), "lo".to_owned())));
-        assert_eq!(split("/usr/", base), Some((PathBuf::from("/usr/"), String::new())));
+        assert_eq!(split("/usr/lo", base), Some((PathBuf::from("/usr"), "lo".into())));
+        assert_eq!(split("/usr/", base), Some((PathBuf::from("/usr/"), OsString::new())));
         assert_eq!(shown(&home.join("Pictures")), "~/Pictures");
         assert_eq!(shown(Path::new("/etc")), "/etc");
         // Remote rex:// paths & host completion.
@@ -515,23 +559,211 @@ mod tests {
         assert_eq!(parse("src/olo", rbase), Some(PathBuf::from("rex://dev-box/home/dev/src/olo")));
         assert_eq!(parse("rex://dev-box/var/log", base), Some(PathBuf::from("rex://dev-box/var/log")));
         assert_eq!(clipboard_path("rex://dev-box/home/dev\n"), Some("rex://dev-box/home/dev".to_owned()));
-        assert_eq!(split("rex://dev", base), Some((PathBuf::from("rex://"), "dev".to_owned())));
-        assert_eq!(split("rex://dev-box/", base), Some((PathBuf::from("rex://dev-box/"), String::new())));
-        assert_eq!(split("rex://dev-box/home/de", base), Some((PathBuf::from("rex://dev-box/home"), "de".to_owned())));
-        assert_eq!(split("rex://dev-box/home/dev/", base), Some((PathBuf::from("rex://dev-box/home/dev"), String::new())));
+        assert_eq!(split("rex://dev", base), Some((PathBuf::from("rex://"), "dev".into())));
+        assert_eq!(split("rex://dev-box/", base), Some((PathBuf::from("rex://dev-box/"), OsString::new())));
+        assert_eq!(split("rex://dev-box/home/de", base), Some((PathBuf::from("rex://dev-box/home"), "de".into())));
+        assert_eq!(split("rex://dev-box/home/dev/", base), Some((PathBuf::from("rex://dev-box/home/dev"), OsString::new())));
+    }
+
+    #[test]
+    fn copied_file_uris_keep_non_utf8_names() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let encoded = "file:///tmp/notes-%FF.txt";
+        let shown = clipboard_path(encoded).unwrap();
+        let path = parse(&shown, Path::new("/")).unwrap();
+        assert_eq!(path.as_os_str().as_bytes(), b"/tmp/notes-\xff.txt");
+    }
+
+    #[test]
+    fn choosing_the_two_namesakes_hands_back_two_different_paths() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-namesakes-");
+        let raw = dir.path().join(OsStr::from_bytes(b"Draft-\xff.txt"));
+        let twin = dir.path().join("Draft-\u{fffd}.txt");
+        std::fs::write(&raw, "original").unwrap();
+        std::fs::write(&twin, "namesake").unwrap();
+        let mut chosen = Vec::new();
+        let guard = crate::lint::DRAWN_GUARD;
+        for row in 0..2 {
+            let (send, replies) = std::sync::mpsc::channel();
+            let window = open::<Plain>(dir.path().to_owned(), "Draft", move |path| send.send(path).unwrap());
+            crate::lint::until_drawn(&window, "the two matching names", |v, _| v.matches.len() == 2);
+            for _ in 0..=row {
+                crate::lint::drawn(&window, |cx| cx.headless_key("down")).recv_timeout(guard).unwrap();
+            }
+            crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
+            crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
+            chosen.push(replies.recv_timeout(guard).unwrap());
+        }
+        assert!(chosen.contains(&raw) && chosen.contains(&twin), "{chosen:?}");
+    }
+
+    #[test]
+    fn a_file_uri_names_the_same_file_after_paste_typing_and_undo() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-raw-folder-");
+        let folder = dir.path().join(OsStr::from_bytes(b"Folder-\xff"));
+        let sub = folder.join("Sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        for parent in [&folder, &sub] {
+            std::fs::write(parent.join("A B"), "space").unwrap();
+            std::fs::write(parent.join("A%20B"), "percent").unwrap();
+        }
+        let uri = files::file_uri(&folder);
+        let guard = crate::lint::DRAWN_GUARD;
+        let mut chosen = Vec::new();
+        for edit in ["paste", "type", "undo", "subfolder", "space"] {
+            let (send, replies) = std::sync::mpsc::channel();
+            let completing_sub = edit == "subfolder";
+            let initial = if completing_sub { format!("{uri}/S") } else { "Folder".into() };
+            let window = open::<Plain>(dir.path().to_owned(), initial, move |path| send.send(path).unwrap());
+            crate::lint::until_drawn(&window, "the folder match", |v, _| v.matches.len() == 1);
+            crate::lint::drawn(&window, |cx| cx.headless_key("tab")).recv_timeout(guard).unwrap();
+            let prefix = if completing_sub { format!("{uri}/Sub/") } else { format!("{uri}/") };
+            let field = |cx: &mut WindowCx| cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.text(cx)).unwrap();
+            assert_eq!(crate::lint::drawn(&window, field), prefix);
+            match edit {
+                "paste" => {
+                    let pasted = format!("{prefix}A%20B");
+                    crate::lint::drawn(&window, move |cx| {
+                        cx.update_main_view(|v: &mut GoTo<Plain>, cx| {
+                            v.field.update(cx, |f, cx| {
+                                f.select_all_text(cx);
+                                f.insert(&pasted, cx);
+                            });
+                        });
+                    });
+                }
+                _ => {
+                    let suffix = if edit == "space" { "A B" } else { "A%20B" };
+                    crate::lint::drawn(&window, move |cx| cx.headless_text_input(olo_interface::TextInputEvent::Insert(suffix.into())));
+                    assert_eq!(crate::lint::drawn(&window, field), format!("{prefix}{suffix}"));
+                    if edit == "undo" {
+                        crate::lint::drawn(&window, |cx| {
+                            cx.update_main_view(|v: &mut GoTo<Plain>, cx| {
+                                v.field.update(cx, |f, cx| {
+                                    f.select_all_text(cx);
+                                    f.insert("x", cx);
+                                });
+                            });
+                        });
+                        assert_eq!(crate::lint::drawn(&window, field), "x");
+                        crate::lint::drawn(&window, |cx| {
+                            cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.field.update(cx, |f, cx| f.undo_step(cx)));
+                        });
+                        assert_eq!(crate::lint::drawn(&window, field), format!("{prefix}{suffix}"));
+                    }
+                }
+            }
+            crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
+            let expected = if completing_sub { sub.join("A B") } else { folder.join("A B") };
+            chosen.push((edit, replies.recv_timeout(guard).unwrap(), expected));
+        }
+        assert!(chosen.iter().all(|(_, path, expected)| path == expected), "{chosen:#?}");
+    }
+
+    #[test]
+    fn file_uri_completion_preserves_a_literal_percent_and_a_shared_space() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-uri-entries-");
+        let folder = dir.path().join(OsStr::from_bytes(b"Folder-\xff"));
+        std::fs::create_dir(&folder).unwrap();
+        for name in ["A B", "A%20B", "Report 1.txt", "Report 2.txt"] {
+            std::fs::write(folder.join(name), "file").unwrap();
+        }
+        let uri = files::file_uri(&folder);
+        let guard = crate::lint::DRAWN_GUARD;
+        for (start, completed, count, suffix, expected) in [("A%25", "A%2520B", 1, "", "A%20B"), ("Report", "Report%20", 2, "1.txt", "Report 1.txt")] {
+            let (send, replies) = std::sync::mpsc::channel();
+            let window = open::<Plain>(dir.path().to_owned(), format!("{uri}/{start}"), move |path| send.send(path).unwrap());
+            crate::lint::until_drawn(&window, "the entries for the prefix", move |v, _| v.matches.len() == count);
+            crate::lint::drawn(&window, |cx| cx.headless_key("tab")).recv_timeout(guard).unwrap();
+            let field = crate::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.text(cx)).unwrap());
+            assert_eq!(field, format!("{uri}/{completed}"));
+            if !suffix.is_empty() {
+                crate::lint::drawn(&window, move |cx| cx.headless_text_input(olo_interface::TextInputEvent::Insert(suffix.into())));
+            }
+            crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
+            assert_eq!(replies.recv_timeout(guard).unwrap(), folder.join(expected));
+        }
+    }
+
+    #[test]
+    fn completing_a_raw_name_from_a_relative_base_writes_an_absolute_uri() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+
+        let scratch = crate::test_dir::new("go-to-relative-");
+        let test = std::thread::current().name().unwrap().to_owned();
+        if crate::lint::own_program_with(&test, |cmd| {
+            cmd.current_dir(scratch.path());
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = crate::lint::Lint::new();
+        let base = PathBuf::from("pics");
+        std::fs::create_dir(&base).unwrap();
+        let file = std::env::current_dir().unwrap().join(&base).join(OsStr::from_bytes(b"Draft-\xff.txt"));
+        std::fs::write(&file, "file").unwrap();
+        let (send, replies) = std::sync::mpsc::channel();
+        let window = open::<Plain>(base.clone(), "Draft", move |path| send.send(path).unwrap());
+        crate::lint::until_drawn(&window, "the relative base's file", |v, _| v.matches.len() == 1);
+        let guard = crate::lint::DRAWN_GUARD;
+        crate::lint::drawn(&window, |cx| cx.headless_key("tab")).recv_timeout(guard).unwrap();
+        let completed = crate::lint::drawn(&window, |cx| cx.update_main_view(|v: &mut GoTo<Plain>, cx| v.text(cx)).unwrap());
+        assert_eq!(parse(&completed, &base), Some(file.clone()), "{completed}");
+        crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
+        assert_eq!(replies.recv_timeout(guard).unwrap(), file);
+    }
+
+    #[test]
+    fn clipboard_prefill_keeps_trailing_spaces_and_line_breaks() {
+        let _lint = crate::lint::Lint::new();
+        let dir = crate::test_dir::new("go-to-clipboard-");
+        let base = dir.path();
+        let uri = files::file_uri(base);
+        let mut cases = Vec::new();
+        for (name, encoded) in [("Draft ", "Draft%20"), ("First\nSecond", "First%0ASecond")] {
+            let file = base.join(name);
+            std::fs::write(&file, "file").unwrap();
+            let shown = clipboard_path(&format!("{uri}/{encoded}")).unwrap();
+            cases.push((file, shown));
+        }
+        std::fs::write(base.join("Draft"), "namesake").unwrap();
+        let parsed: Vec<_> = cases.iter().map(|(_, shown)| parse(shown, base)).collect();
+        assert_eq!(parsed, cases.iter().map(|(file, _)| Some(file.clone())).collect::<Vec<_>>());
+        for (file, shown) in cases {
+            let (send, replies) = std::sync::mpsc::channel();
+            let window = open::<Plain>(base.to_owned(), shown, move |path| send.send(path).unwrap());
+            let guard = crate::lint::DRAWN_GUARD;
+            crate::lint::drawn(&window, |cx| cx.headless_key("enter")).recv_timeout(guard).unwrap();
+            assert_eq!(replies.recv_timeout(guard).unwrap(), file);
+        }
     }
 
     #[test]
     fn names_and_completions() {
-        let e = |name: &str, is_dir: bool| PlainName { name: name.into(), is_dir, kind: if is_dir { Kind::Folder } else { Kind::Document } };
-        let all = vec![e("Documents", true), e("Downloads", true), e("dotfile", false), e(".config", true), e("Music", true)];
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let e = |name: &OsStr, is_dir: bool| PlainName { name: name.to_string_lossy().into_owned(), raw_name: name.to_owned(), is_dir, kind: if is_dir { Kind::Folder } else { Kind::Document } };
+        let e_text = |name: &str, is_dir: bool| e(OsStr::new(name), is_dir);
+        let all = vec![e_text("Documents", true), e_text("Downloads", true), e_text("dotfile", false), e_text(".config", true), e_text("Music", true)];
         let names = |v: Vec<PlainName>| v.into_iter().map(|e| e.name).collect::<Vec<_>>();
-        assert_eq!(names(matching::<Plain>(&all, "do")), ["Documents", "Downloads", "dotfile"]);
-        assert_eq!(names(matching::<Plain>(&all, ".")), [".config"]);
-        assert_eq!(names(matching::<Plain>(&all, "")), ["Documents", "Downloads", "dotfile", "Music"]);
-        assert_eq!(completion::<Plain>(&matching::<Plain>(&all, "Doc")), Some("Documents/".into()));
-        assert_eq!(completion::<Plain>(&matching::<Plain>(&all, "Do")), Some("Do".into()));
-        assert_eq!(completion::<Plain>(&matching::<Plain>(&all, "dot")), Some("dotfile".into()));
+        assert_eq!(names(matching::<Plain>(&all, "do".as_ref())), ["Documents", "Downloads", "dotfile"]);
+        assert_eq!(names(matching::<Plain>(&all, ".".as_ref())), [".config"]);
+        assert_eq!(names(matching::<Plain>(&all, "".as_ref())), ["Documents", "Downloads", "dotfile", "Music"]);
+        assert_eq!(common_completion::<Plain>(&matching::<Plain>(&all, "Do".as_ref())), Some("Do".into()));
+        let twins = [e(OsStr::from_bytes(b"Draft-\xff.txt"), false), e_text("Draft-\u{fffd}.txt", false)];
+        assert_eq!(common_completion::<Plain>(&twins), Some("Draft-".into()));
+        assert_eq!(matching::<Plain>(&twins, OsStr::from_bytes(b"dRaFt-\xff")), [twins[0].clone()]);
     }
 
     /// A folder as it is on disk: folders first, hidden names too.
