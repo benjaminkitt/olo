@@ -82,14 +82,18 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
   skipped only when its type column and blob name the type the parser
   rejected. A matching key record with a missing blob or a key parsing
   error fails the check. A missing file gives an empty set of pins.
-  Other open errors and all read errors stop verification.
+  Other open errors and all read errors stop verification. Both opens
+  use `O_NONBLOCK` on Unix and require a regular file on the descriptor
+  before reading or appending.
 
   An `@revoked` record takes precedence over an ordinary pin and can
   match the presented key or the signer of a host certificate. A
   revoked certificate record supplies its public key after decoding
   with the same nesting limit used for certificates received over
-  SSH. A hashed name matches the lowercased host, as OpenSSH writes
-  it, and the host as typed, including bracketed names with a port.
+  SSH. The local OpenSSH certificate loader checks that limit before
+  decoding the certificate. A hashed name matches the lowercased host,
+  as OpenSSH writes it, and the host as typed, including bracketed names
+  with a port.
   Rex and Armada skip `@cert-authority` records when looking for
   ordinary pins. Changed and revoked errors carry the physical line
   number, including comments and blank lines.

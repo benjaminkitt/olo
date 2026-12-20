@@ -537,7 +537,10 @@ impl client::Handler for SshClientHandler {
                     let (host, port) = (self.host.clone(), self.port);
                     let ok = ask.ask(move |ui| ui.confirm_host_key(&host, port, &fp, &kt, false)).await.map_err(io::Error::other)?;
                     if ok {
-                        learn_known_hosts_path(&self.host, self.port, &pubkey, known_hosts)?;
+                        // The file may have changed while the prompt was open.
+                        if !check_known_hosts_identity_path(&self.host, self.port, server_public_key, known_hosts)? {
+                            learn_known_hosts_path(&self.host, self.port, &pubkey, known_hosts)?;
+                        }
                         verified(openssh_key.as_deref());
                         if let Some(alg) = weak_public_key_label(&pubkey) {
                             emit_weak_crypto(WeakCryptoNotice {
@@ -4476,6 +4479,86 @@ mod dial_tests {
         }
         let rejected = || (Err("The server key is revoked at line 2".to_owned()), false);
         assert_eq!(verdicts, [rejected(), rejected(), rejected(), (Err("The server key changed at line 1".into()), false), (Ok(false), false)]);
+    }
+
+    #[tokio::test]
+    async fn accepting_an_ssh_host_rechecks_the_policy_from_the_prompt() {
+        use russh::keys::{
+            PrivateKey,
+            ssh_key::{certificate, private::Ed25519Keypair},
+        };
+
+        #[derive(Debug)]
+        struct Prompt {
+            path: std::path::PathBuf,
+            write: Option<String>,
+            yes: bool,
+        }
+
+        impl SshAskpass for Prompt {
+            fn confirm_host_key(&self, _host: &str, _port: u16, _fingerprint: &str, _key_type: &str, changed: bool) -> bool {
+                assert!(!changed);
+                if let Some(records) = &self.write {
+                    std::fs::write(&self.path, records).unwrap();
+                }
+                self.yes
+            }
+
+            fn prompt_secret(&self, _title: &str, _prompt: &str, _echo: bool) -> Option<Zeroizing<String>> {
+                panic!("unexpected authentication prompt");
+            }
+        }
+
+        let scratch = crate::test_dir::new("rex-host-confirm-");
+        let host = "ssh.example";
+        let signer = PrivateKey::from(Ed25519Keypair::from_seed(&[1; 32]));
+        let leaf = PrivateKey::from(Ed25519Keypair::from_seed(&[2; 32]));
+        let other = PrivateKey::from(Ed25519Keypair::from_seed(&[4; 32]));
+        let mut cert = certificate::Builder::new(vec![3; 32], leaf.public_key(), 0, u64::MAX).unwrap();
+        cert.cert_type(certificate::CertType::Host).unwrap();
+        cert.valid_principal(host).unwrap();
+        let presented = PublicKeyOrCertificate::from(cert.sign(&signer).unwrap());
+        let pin = format!("{host} {}\n", leaf.public_key().to_openssh().unwrap());
+        let cases = [
+            (Some(format!("{host} {}\n", other.public_key().to_openssh().unwrap())), true, Err("changed"), false),
+            (Some(format!("@revoked {host} {}\n", signer.public_key().to_openssh().unwrap())), true, Err("revoked"), false),
+            (Some(pin.clone()), true, Ok(true), false),
+            (None, true, Ok(true), true),
+            (None, false, Ok(false), false),
+        ];
+        let results = async {
+            let mut results = Vec::new();
+            for (index, (records, yes, expected, learn)) in cases.into_iter().enumerate() {
+                let known = scratch.path().join(format!("known-hosts-{index}"));
+                let ui = Arc::new(Prompt { path: known.clone(), write: records.clone(), yes });
+                let mut handler = SshClientHandler {
+                    host: host.into(),
+                    port: 22,
+                    user: "fixture".into(),
+                    askpass: Some(Prompts { ui, waiting: tokio::sync::watch::channel(false).0 }),
+                    known_hosts: Some(known.clone()),
+                    round_trip: None,
+                    came: (std::time::Instant::now(), 0),
+                    fixed: false,
+                    agent: Default::default(),
+                    verified: Default::default(),
+                    expected_key: None,
+                };
+                let verdict = match client::Handler::check_server_key(&mut handler, &presented).await {
+                    Ok(ok) => Ok(ok),
+                    Err(russh::Error::Keys(russh::keys::Error::KeyChanged { line: 1 })) => Err("changed"),
+                    Err(russh::Error::Keys(russh::keys::Error::KeyRevoked { line: 1 })) => Err("revoked"),
+                    Err(other) => panic!("unexpected host policy error: {other}"),
+                };
+                let verified = handler.verified.lock().unwrap().is_some();
+                let kept = std::fs::read_to_string(&known).ok();
+                let file_correct = if learn { kept.as_ref().is_some_and(|text| text.trim_start() == pin) } else { kept == records };
+                results.push((index, verdict, verified, file_correct, expected));
+            }
+            results
+        };
+        let results = tokio::time::timeout(Duration::from_secs(5), results).await.expect("host trust prompts did not finish");
+        assert!(results.iter().all(|(_, verdict, verified, file_correct, expected)| verdict == expected && *verified == (*expected == Ok(true)) && *file_correct), "{results:?}");
     }
 
     /// Another program of Olo's that gives an account the keys (Olo Agent Armada) keeps

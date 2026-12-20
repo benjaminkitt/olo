@@ -99,10 +99,26 @@ struct HostKeys {
     revoked: Vec<(usize, ssh_key::PublicKey)>,
 }
 
+fn open_known_hosts(options: &mut OpenOptions, path: &Path) -> std::io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "known_hosts must be a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 fn read_host_keys(host: &str, port: u16, path: &Path) -> Result<HostKeys, Error> {
     use crate::keys::parse_public_key_base64;
 
-    let file = match File::open(path) {
+    let file = match open_known_hosts(OpenOptions::new().read(true), path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HostKeys::default()),
         Err(e) => return Err(e.into()),
@@ -270,11 +286,10 @@ pub fn learn_known_hosts_path<P: AsRef<Path>>(
     if let Some(parent) = path.as_ref().parent() {
         std::fs::create_dir_all(parent)?
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(path)?;
+    let mut file = open_known_hosts(
+        OpenOptions::new().read(true).append(true).create(true),
+        path.as_ref(),
+    )?;
 
     // Test whether the known_hosts file ends with a \n
     let mut buf = [0; 1];
@@ -427,6 +442,79 @@ mod test {
             assert!(matches!(unreadable, Err(Error::IO(e)) if e.kind() == ErrorKind::PermissionDenied));
         }
         Ok(())
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn known_hosts_opens_only_regular_files() {
+        use std::io::ErrorKind;
+        use std::os::unix::fs::symlink;
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        const CHILD: &str = "OLO_KNOWN_HOSTS_FIFO_CHECK";
+        const TEST: &str = "keys::known_hosts::test::known_hosts_opens_only_regular_files";
+        let host = "example.com";
+        let key = ssh_key::PublicKey::from_openssh(HOST_KEY).unwrap();
+        if let Some(operation) = std::env::var_os(CHILD) {
+            let result = match operation.to_str().unwrap() {
+                "read" => check_known_hosts_path(host, 22, &key, "pipe").map(|_| ()),
+                "learn" => learn_known_hosts_path(host, 22, &key, "pipe"),
+                _ => unreachable!(),
+            };
+            assert!(matches!(result, Err(Error::IO(e)) if e.kind() == ErrorKind::InvalidData));
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        learn_known_hosts_path(host, 22, &key, &file).unwrap();
+        assert!(check_known_hosts_path(host, 22, &key, &file).unwrap());
+        let link = dir.path().join("linked");
+        symlink(&file, &link).unwrap();
+        learn_known_hosts_path("other.example", 2222, &key, &link).unwrap();
+        assert!(check_known_hosts_path("other.example", 2222, &key, &link).unwrap());
+        assert!(check_known_hosts_path(host, 22, &key, &link).unwrap());
+        assert!(link.is_symlink());
+        assert!(
+            Command::new("mkfifo")
+                .current_dir(dir.path())
+                .arg("pipe")
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let mut results = Vec::new();
+        for operation in ["read", "learn"] {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture"])
+                .env(CHILD, operation)
+                .current_dir(dir.path())
+                .spawn()
+                .unwrap();
+            let until = Instant::now() + Duration::from_secs(4);
+            let result = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break if status.success() {
+                        "refused FIFO"
+                    } else {
+                        "wrong FIFO result"
+                    };
+                }
+                if Instant::now() >= until {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    break "blocked on FIFO";
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            results.push((operation, result));
+        }
+        assert_eq!(
+            results,
+            [("read", "refused FIFO"), ("learn", "refused FIFO")]
+        );
     }
 
     #[test]
