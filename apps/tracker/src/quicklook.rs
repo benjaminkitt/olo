@@ -927,6 +927,45 @@ mod tests {
     /// Ends a test that would wait for ever.
     const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
 
+    #[test]
+    fn quick_look_copies_the_folder_after_showing_selected_text() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("notes.txt");
+        let folder = dir.path().join("Folder");
+        std::fs::write(&text, "words from the previous file").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        let text = entry(text.to_str().unwrap(), "notes.txt", false, 28);
+        let folder = entry(folder.to_str().unwrap(), "Folder", true, 0);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Quick Look", 480., 320.), move |cx| QuickLook::new(1, text, 1, cx));
+        olo_kit::lint::until_drawn(&window, "the plain text", |q, cx| q.preview.read(cx).has_text());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |q, cx| {
+            q.command("select-all", cx);
+            let label = q.menus(cx)[0].find_action("copy").unwrap().english.clone();
+            let text = q.preview.read(cx).selected_text(cx);
+            let _ = tx.send((label, text));
+            q.retarget(1, folder, 2, cx);
+        });
+        let (label, text) = rx.recv_timeout(HANG_GUARD).unwrap();
+        assert_eq!(label.as_ref(), "Copy");
+        assert_eq!(text, "words from the previous file");
+        olo_kit::lint::until_drawn(&window, "the folder listing", |q, cx| matches!(q.preview.read(cx).body(), Some(olo_preview::Body::Listing { .. })));
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.update(move |q, cx| {
+            let label = q.menus(cx)[0].find_action("copy").unwrap().english.clone();
+            let selected = q.preview.read(cx).has_text_selection(cx);
+            q.command("select-all", cx);
+            let _ = tx.send((label, selected, q.preview.read(cx).selected_text(cx)));
+        });
+        let (label, selected, text) = rx.recv_timeout(HANG_GUARD).unwrap();
+        window.close();
+        assert_eq!(label.as_ref(), "Copy File");
+        assert!(!selected && text.is_empty());
+    }
+
     /// Sent after a key, through the app as Quick Look's steps are: every
     /// step the key asked for has reached the app before it.
     struct Heard;

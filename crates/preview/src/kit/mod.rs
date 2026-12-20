@@ -496,12 +496,17 @@ impl PreviewView {
             self.forget_pictures();
             self.image.update(cx, |v, cx| v.clear(cx));
             self.font = None;
-            self.text = None;
+            self.clear_plain_text();
             self.items = None;
-            self.text_sel = None;
-            self.text_matches = Arc::default();
-            self.text_current = None;
         }
+    }
+
+    fn clear_plain_text(&mut self) {
+        self.text = None;
+        self.text_sel = None;
+        self.text_drag = false;
+        self.text_matches = Arc::default();
+        self.text_current = None;
     }
 
     /// Show another item in the same window (what's shown stays until it
@@ -546,11 +551,9 @@ impl PreviewView {
         self.font = None;
         self.text_size = style::MONO_SIZE;
         self.more_pixels = false;
+        self.clear_plain_text();
         match &mut b {
-            Body::Text(t) => {
-                self.text = Some(text_rows(t));
-                self.text_sel = None;
-            }
+            Body::Text(t) => self.text = Some(text_rows(t)),
             Body::Listing { items, .. } => self.items = Some(Arc::new(std::mem::take(items))),
             Body::Rich { blocks, .. } => {
                 let (blocks, generation, base) = (Arc::new(std::mem::take(blocks)), self.generation, self.item.path.parent().map(Path::to_owned));
@@ -654,6 +657,7 @@ impl PreviewView {
                 }
             }
             Update::Failed(e) => {
+                self.clear_plain_text();
                 self.body = None;
                 self.picture_source = None;
                 self.shown_path = None;
@@ -996,6 +1000,7 @@ impl PreviewView {
     /// Show an edited picture in place of the one loaded (see
     /// [`edit`](crate::edit)).
     pub fn show_edited(&mut self, image: load::Image, full: [f32; 2], note: String, cx: &mut Cx<Self>) {
+        self.clear_plain_text();
         let picture = image.clone();
         self.image.update(cx, |v, cx| v.set_picture(picture, full, cx));
         self.body = Some(Body::Image { image, full, note });
@@ -1340,9 +1345,13 @@ impl View for PreviewView {
                     && self.image.read(cx).generation() == picture
                     && !self.cancel.load(Ordering::Relaxed)
                     && let Some(source) = self.picture_source
-                    && let Some(copy) = copy
                     && let Some(Body::Image { image, full, .. }) = &mut self.body
                 {
+                    let Some(copy) = copy else {
+                        // Another zoom can try again once the picture is readable.
+                        self.more_pixels = false;
+                        return;
+                    };
                     if source == copy.source && *full == copy.full {
                         *image = copy.image.clone();
                         self.image.update(cx, |v, cx| v.sharpen(copy.image, cx));
@@ -1708,17 +1717,18 @@ impl PreviewView {
         match &self.body {
             Some(Body::Rich { .. }) => self.rich.read(cx).has_selection(),
             Some(Body::Image { .. }) => self.image.read(cx).has_text_selection(),
-            _ => self.text_sel.is_some_and(|(a, b)| a != b),
+            Some(Body::Text(_)) => self.text_sel.is_some_and(|(a, b)| a != b),
+            _ => false,
         }
     }
 
     /// The text selected, as it's copied.
     pub fn selected_text(&self, cx: &WindowCx) -> String {
-        if matches!(self.body, Some(Body::Rich { .. })) {
-            return self.rich.read(cx).selected_text();
-        }
-        if matches!(self.body, Some(Body::Image { .. })) {
-            return self.image.read(cx).selected_text();
+        match &self.body {
+            Some(Body::Rich { .. }) => return self.rich.read(cx).selected_text(),
+            Some(Body::Image { .. }) => return self.image.read(cx).selected_text(),
+            Some(Body::Text(_)) => {}
+            _ => return String::new(),
         }
         let (Some(lines), Some(sel)) = (&self.text, self.text_sel) else { return String::new() };
         let (a, b) = if sel.0 <= sel.1 { sel } else { (sel.1, sel.0) };
@@ -1743,13 +1753,11 @@ impl PreviewView {
     }
 
     pub fn select_all(&mut self, cx: &mut Cx<Self>) {
-        if matches!(self.body, Some(Body::Rich { .. })) {
-            self.rich.update(cx, |r, cx| r.select_all(cx));
-            return;
-        }
-        if matches!(self.body, Some(Body::Image { .. })) {
-            self.image.update(cx, |v, cx| v.select_all_text(cx));
-            return;
+        match &self.body {
+            Some(Body::Rich { .. }) => return self.rich.update(cx, |r, cx| r.select_all(cx)),
+            Some(Body::Image { .. }) => return self.image.update(cx, |v, cx| v.select_all_text(cx)),
+            Some(Body::Text(_)) => {}
+            _ => return,
         }
         let Some(lines) = &self.text else { return };
         let last = lines.0.len().saturating_sub(1);
@@ -1760,6 +1768,9 @@ impl PreviewView {
     // ---- find ----------------------------------------------------------------
 
     pub fn open_find(&mut self, cx: &mut Cx<Self>) {
+        if !self.has_text() {
+            return;
+        }
         if let Some(f) = &self.find {
             f.update(cx, |f, cx| f.select_all_text(cx));
             f.focus(cx);
@@ -1795,11 +1806,15 @@ impl PreviewView {
     pub fn finding(&self, cx: &WindowCx) -> bool {
         match &self.body {
             Some(Body::Rich { .. }) => self.find.is_some() && self.rich.read(cx).found().0 > 0,
-            _ => !self.text_matches.is_empty(),
+            Some(Body::Text(_)) => !self.text_matches.is_empty(),
+            _ => false,
         }
     }
 
     fn set_query(&mut self, q: String, cx: &mut Cx<Self>) {
+        if !self.has_text() {
+            return;
+        }
         self.query = q.clone();
         if matches!(self.body, Some(Body::Rich { .. })) {
             self.rich.update(cx, |r, cx| r.set_query(q, cx));
@@ -1825,6 +1840,9 @@ impl PreviewView {
     }
 
     pub fn find_step(&mut self, back: bool, cx: &mut Cx<Self>) {
+        if !self.has_text() {
+            return;
+        }
         if matches!(self.body, Some(Body::Rich { .. })) {
             self.rich.update(cx, |r, cx| r.step(back, cx));
             cx.invalidate();
@@ -1856,7 +1874,8 @@ impl PreviewView {
         let field = self.find.as_ref()?;
         let (n, current, more) = match &self.body {
             Some(Body::Rich { .. }) => self.rich.read(cx).found(),
-            _ => (self.text_matches.len(), self.text_current, false),
+            Some(Body::Text(_)) => (self.text_matches.len(), self.text_current, false),
+            _ => return None,
         };
         let said = olo_kit::widgets::find_said(&self.query, n, current, more.then(|| "laying it out".to_owned()));
         let step = cx.listener(|v: &mut PreviewView, back: &bool, cx| v.find_step(*back, cx));
@@ -1873,6 +1892,9 @@ impl PreviewView {
     /// The place in the text under window point `at`, its rows' top
     /// left at `origin` (where they are in the window now).
     fn text_at(&self, origin: Point<Pixels>, at: Point<Pixels>) -> Option<TextAt> {
+        if !matches!(self.body, Some(Body::Text(_))) {
+            return None;
+        }
         let lines = self.text.as_ref()?;
         let n = lines.0.len();
         if n == 0 {
@@ -2774,6 +2796,44 @@ mod tests {
             let _ = tx.send(f(v, cx));
         });
         rx.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("hit the hang guard asking the preview")
+    }
+
+    #[test]
+    fn repeating_actual_size_retries_after_an_image_was_unavailable() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().join("here");
+        let away = dir.path().join("away");
+        std::fs::create_dir(&here).unwrap();
+        let path = here.join("picture.bmp");
+        image::RgbImage::from_pixel(32, 24, image::Rgb([30, 140, 230])).save(&path).unwrap();
+        let item = Item::stat(&path).unwrap();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480., 320.), move |cx| {
+            let mut preview = PreviewView::new_pending(item, 1, false, cx);
+            preview.want.max_image = 8;
+            preview.quick_look(cx);
+            preview.spawn(cx);
+            preview
+        });
+        let width = |v: &PreviewView| match PreviewView::body(v) {
+            Some(Body::Image { image, .. }) => image.size[0],
+            _ => 0,
+        };
+        olo_kit::lint::until_drawn(&window, "the fitted decode", move |v, _| width(v) == 8);
+        let picture = ask(&window, |v, cx| v.image.read(cx).generation());
+
+        std::fs::rename(&here, &away).unwrap();
+        let actual = |v: &mut PreviewView, cx: &mut Cx<PreviewView>| v.image.update(cx, |image, cx| image.zoom_command("zoom-100", cx));
+        ask(&window, actual);
+        olo_kit::lint::until_drawn(&window, "the failed sharper decode to release the request", |v, cx| v.image.read(cx).actual_size() && !v.more_pixels);
+        assert_eq!(ask(&window, move |v, _| width(v)), 8);
+
+        std::fs::rename(&away, &here).unwrap();
+        assert_eq!(ask(&window, move |v, _| width(v)), 8);
+        ask(&window, actual);
+        olo_kit::lint::until_drawn(&window, "the sharper decode after repeating Actual Size", move |v, _| width(v) == 32);
+        assert_eq!(ask(&window, |v, cx| v.image.read(cx).generation()), picture);
+        window.close();
     }
 
     #[test]
