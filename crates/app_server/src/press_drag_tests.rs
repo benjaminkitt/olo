@@ -2156,3 +2156,288 @@ fn a_refused_resize_leaves_a_glide_alone() {
         rig.up(&screen, Some(0));
     });
 }
+
+/// Full screen asked partway through a glide ends the glide. The
+/// display's size is the last its app is asked, and out of full screen
+/// the window is where the glide was going, not partway there. Out of a
+/// zoom it glided into that way, it has its own frame again. A zoom
+/// whose room changed on the way is zoomed in the room it has now.
+#[test]
+fn full_screen_partway_through_a_glide_goes_back_where_the_glide_went() {
+    isolated("input_handler::press_drag_tests::full_screen_partway_through_a_glide_goes_back_where_the_glide_went", || {
+        let mut rig = Rig::start();
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 40, y: 40, width: 300, height: 200 });
+        let own = frame(&rig, &window);
+
+        // Into a zoom.
+        rig.state.toggle_zoom(&window);
+        glide_step(&mut rig, &mut app);
+        let (zoom, _) = rig.state.glide_goal(&window).expect("on its way into the zoom");
+        app.go_fullscreen(&mut rig);
+        for _ in 0..8 {
+            glide_step(&mut rig, &mut app);
+        }
+        assert_eq!(app.told(&mut rig), (Some((WIDTH, HEIGHT)), true), "in full screen, its app was asked another size");
+        app.leave_fullscreen(&mut rig);
+        app.sync(&mut rig);
+        assert!(rig.state.is_zoomed(&window), "out of full screen, it isn't zoomed");
+        assert_eq!(frame(&rig, &window), zoom, "out of full screen, it isn't in the zoom's frame");
+        rig.state.toggle_zoom(&window);
+        settle(&mut rig, &mut app, &window);
+        assert_eq!(frame(&rig, &window), own, "out of the zoom, it isn't in its own frame");
+
+        // Into a zoom whose room changes on the way (a wider margin).
+        rig.state.toggle_zoom(&window);
+        glide_step(&mut rig, &mut app);
+        let (before, _) = rig.state.glide_goal(&window).expect("on its way into the zoom");
+        rig.state.settings.tiling.margin += 40;
+        rig.state.tiling_space_changed();
+        app.go_fullscreen(&mut rig);
+        app.leave_fullscreen(&mut rig);
+        app.sync(&mut rig);
+        assert!(rig.state.is_zoomed(&window), "out of full screen, it isn't zoomed");
+        let zoomed = frame(&rig, &window);
+        assert_ne!(zoomed, before, "out of full screen, it's zoomed in the room it had before");
+        rig.state.toggle_zoom(&window);
+        settle(&mut rig, &mut app, &window);
+        assert_eq!(frame(&rig, &window), own, "out of the zoom, it isn't in its own frame");
+        rig.state.toggle_zoom(&window);
+        settle(&mut rig, &mut app, &window);
+        assert_eq!(frame(&rig, &window), zoomed, "out of full screen, it wasn't zoomed in the room it has now");
+        rig.state.toggle_zoom(&window);
+        settle(&mut rig, &mut app, &window);
+
+        // To a frame.
+        let to = Rectangle::new((200, 150).into(), (360, 260).into());
+        rig.state.glided(|s| s.set_frame(&window, to, false));
+        glide_step(&mut rig, &mut app);
+        assert_ne!(frame(&rig, &window), to, "there at its first step");
+        app.go_fullscreen(&mut rig);
+        for _ in 0..8 {
+            glide_step(&mut rig, &mut app);
+        }
+        assert_eq!(app.told(&mut rig), (Some((WIDTH, HEIGHT)), true), "in full screen, its app was asked another size");
+        app.leave_fullscreen(&mut rig);
+        app.sync(&mut rig);
+        assert_eq!(frame(&rig, &window), to, "out of full screen, it isn't where its glide went");
+    });
+}
+
+/// A window whose glide ends while the pointer resizes another window
+/// is told it's resized no longer, during that resize and after it.
+#[test]
+fn a_glide_that_ends_during_another_windows_resize_ends_resized_no_longer() {
+    isolated("input_handler::press_drag_tests::a_glide_that_ends_during_another_windows_resize_ends_resized_no_longer", || {
+        let mut rig = Rig::start();
+        let (_held, a) = framed_at(&mut rig, Frame { x: 20, y: 40, width: 260, height: 180 });
+        let other = Window::framed(&mut rig, 2);
+        let (mut other, b) = placed(&mut rig, other, 2, Frame { x: 340, y: 240, width: 260, height: 180 });
+
+        // The pointer resizes the first window by its right edge.
+        let at = frame(&rig, &a);
+        let edge = (f64::from(at.loc.x + at.size.w - 2), f64::from(at.loc.y + at.size.h / 2));
+        to(&mut rig, edge.0, edge.1);
+        button(&mut rig, BTN_LEFT, true);
+        rig.step();
+        assert!(resizing_by_pointer(&rig), "the pointer doesn't resize the first window");
+        to(&mut rig, edge.0 + 20.0, edge.1);
+
+        // Meanwhile the other glides to another frame, and gets there.
+        rig.state.glided(|s| s.set_frame(&b, Rectangle::new((300, 200).into(), (300, 220).into()), false));
+        glide_step(&mut rig, &mut other);
+        assert!(other.resizing(&mut rig), "on its way, it isn't told it's being resized");
+        glide_to_end(&mut rig, &mut other, &b);
+        assert!(!other.resizing(&mut rig), "there, it's still told it's being resized");
+        button(&mut rig, BTN_LEFT, false);
+        assert!(!other.resizing(&mut rig), "the first window's resize over, it's told it's being resized");
+    });
+}
+
+/// A window moved clear of Deskbar as Deskbar shows, partway through
+/// its glide, glides no more, and its app is told it's resized no
+/// longer.
+#[test]
+fn a_window_moved_clear_of_deskbar_partway_through_a_glide_ends_resized_no_longer() {
+    isolated("input_handler::press_drag_tests::a_window_moved_clear_of_deskbar_partway_through_a_glide_ends_resized_no_longer", || {
+        let mut rig = Rig::start();
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 300, y: 20, width: 260, height: 180 });
+
+        // On its way to a frame under the top right, where Deskbar shows.
+        rig.state.glided(|s| s.set_frame(&window, Rectangle::new((340, 10).into(), (280, 200).into()), false));
+        glide_step(&mut rig, &mut app);
+        assert!(app.resizing(&mut rig), "on its way, it isn't told it's being resized");
+        let size = frame(&rig, &window).size;
+        let _deskbar = app.open_deskbar(&mut rig, "DSI-1");
+        assert!(!rig.state.gliding(&window), "moved clear of Deskbar, it's still gliding");
+        assert_eq!(frame(&rig, &window).size, size, "moved clear of Deskbar, it was resized");
+        assert!(!app.resizing(&mut rig), "moved clear of Deskbar, it's still told it's being resized");
+    });
+}
+
+/// The same before its app has drawn the glide's first step. The size
+/// its app is last asked is the one it is drawn at where Deskbar moved
+/// it, not a larger one from the glide.
+#[test]
+fn a_window_moved_clear_of_deskbar_before_its_app_draws_keeps_its_size() {
+    isolated("input_handler::press_drag_tests::a_window_moved_clear_of_deskbar_before_its_app_draws_keeps_its_size", || {
+        let mut rig = Rig::start();
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 300, y: 20, width: 260, height: 180 });
+        let other = Window::framed(&mut rig, 2);
+        let (mut other, _) = placed(&mut rig, other, 2, Frame { x: 20, y: 260, width: 200, height: 150 });
+        let drawn = window.content_size();
+        let size = frame(&rig, &window).size;
+
+        // Growing toward the top right, two steps on, its app drawing
+        // neither.
+        rig.state.glided(|s| s.set_frame(&window, Rectangle::new((340, 10).into(), (290, 220).into()), false));
+        for _ in 0..2 {
+            rig.state.glides_later();
+            rig.state.glide_tick();
+        }
+        assert!(rig.state.gliding(&window), "there in two steps");
+
+        // Another app's Deskbar shows.
+        let _deskbar = other.open_deskbar(&mut rig, "DSI-1");
+        assert!(!rig.state.gliding(&window), "moved clear of Deskbar, it's still gliding");
+        let moved = frame(&rig, &window);
+        assert_eq!(moved.size, size, "moved clear of Deskbar, it was resized");
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        assert_eq!(app.told(&mut rig).0, Some((drawn.w, drawn.h)), "its app was last asked a size from the glide");
+        assert!(!app.resizing(&mut rig), "moved clear of Deskbar, it's still told it's being resized");
+        assert_eq!(app.own_size(&mut rig), Some((drawn.w, drawn.h)), "its app keeps a size from the glide as its own");
+        assert_eq!(frame(&rig, &window), moved, "it drew itself out of where Deskbar moved it");
+    });
+}
+
+/// A floating window that reaches the end of its glide during a drag
+/// of the edge two tiles share, its app slow to draw, is sent its last
+/// size when its app catches up, not held for the tiles' rounds.
+#[test]
+fn a_glide_that_ends_during_a_tiles_drag_is_sent_its_last_size() {
+    isolated("input_handler::press_drag_tests::a_glide_that_ends_during_a_tiles_drag_is_sent_its_last_size", || {
+        let mut rig = Rig::start();
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        rounds_wait(&mut rig);
+        let ((mut left, a), (mut right, _)) = tiled_pair(&mut rig);
+        let third = Window::framed(&mut rig, 1);
+        let (mut third, c) = placed(&mut rig, third, 1, Frame { x: 700, y: 60, width: 300, height: 200 });
+
+        // A finger drags the edge the tiles share, the right one following.
+        // (The third's app answers the configure that told it it's no
+        // longer active, which comes after the first round trip.)
+        finger_resizes_left_tile(&mut rig, &screen, &mut left, &a, &mut right);
+        third.sync(&mut rig);
+        third.sync(&mut rig);
+
+        // The third glides to a larger frame, its app drawing none of the
+        // way but the first step, and draws that once the glide is over,
+        // the drag still going.
+        let to = Rectangle::new((700, 60).into(), (360, 260).into());
+        rig.state.glided(|s| s.set_frame(&c, to, false));
+        for _ in 0..40 {
+            if !rig.state.gliding(&c) {
+                break;
+            }
+            rig.state.glides_later();
+            rig.state.glide_tick();
+        }
+        assert!(!rig.state.gliding(&c), "still gliding after 40 of its longest steps");
+        third.sync(&mut rig);
+        third.sync(&mut rig);
+        assert!(rig.state.drag_in_rounds(), "the tiles' drag is over");
+        rig.up(&screen, Some(0));
+        left.sync(&mut rig);
+        right.sync(&mut rig);
+        assert!(!third.resizing(&mut rig), "the drag over, the third is still told it's being resized");
+        assert_eq!(frame(&rig, &c), to, "the third isn't at the size its glide went to");
+    });
+}
+
+/// Escape during a finger's drag-and-drop ends the drag with nothing
+/// dropped (its source is told it was cancelled), and the edge of
+/// another window that the pointer holds meanwhile stays held.
+#[test]
+fn escape_ends_a_fingers_drag_and_drop_and_leaves_the_pointer_be() {
+    isolated("input_handler::press_drag_tests::escape_ends_a_fingers_drag_and_drop_and_leaves_the_pointer_be", || {
+        let mut rig = Rig::start();
+        let screen = test_touch_device(1, "left", "DSI-1");
+        rig.add(&screen);
+        let app = Window::framed_touch(&mut rig, 0);
+        let (mut app, a) = placed(&mut rig, app, 0, Frame { x: 20, y: 60, width: 260, height: 180 });
+        let other = Window::framed(&mut rig, 2);
+        let (_other, b) = placed(&mut rig, other, 2, Frame { x: 340, y: 60, width: 260, height: 180 });
+
+        // The pointer resizes the other window by its right edge.
+        let theirs = frame(&rig, &b);
+        let edge = (f64::from(theirs.loc.x + theirs.size.w - 2), f64::from(theirs.loc.y + theirs.size.h / 2));
+        to(&mut rig, edge.0, edge.1);
+        button(&mut rig, BTN_LEFT, true);
+        rig.step();
+        assert!(resizing_by_pointer(&rig), "the pointer doesn't resize the other window");
+
+        // A finger drags from the first window, and Escape is pressed.
+        let from = middle(&rig, &a);
+        finger_down(&mut rig, &screen, from);
+        app.begin_touch_drag(&mut rig);
+        assert!(rig.state.dragging, "the finger's drag-and-drop didn't begin");
+        finger_to(&mut rig, &screen, (from.0 + 20.0, from.1));
+        input(&mut rig, Input::Key { key: ESC, pressed: true });
+        input(&mut rig, Input::Key { key: ESC, pressed: false });
+        assert_eq!(app.drag_ends(&mut rig), (1, 0), "Escape didn't cancel the finger's drag-and-drop");
+        assert!(!rig.state.dragging, "the drag-and-drop outlived Escape");
+        assert!(resizing_by_pointer(&rig), "Escape ended the pointer's resize");
+
+        // The finger lifts, and nothing more is dropped or cancelled.
+        rig.up(&screen, Some(0));
+        assert_eq!(app.drag_ends(&mut rig), (1, 0), "the finger's lift ended the drag-and-drop again");
+        button(&mut rig, BTN_LEFT, false);
+    });
+}
+
+/// A tile let go of partway through its glide back, its size there
+/// already, is only moved into its tile, and its app is told it's
+/// resized no longer.
+#[test]
+fn a_tile_let_go_of_partway_through_a_glide_ends_resized_no_longer() {
+    isolated("input_handler::press_drag_tests::a_tile_let_go_of_partway_through_a_glide_ends_resized_no_longer", || {
+        let mut rig = Rig::start();
+        let (mut app, a) = framed_at(&mut rig, Frame { x: 40, y: 40, width: 260, height: 180 });
+        let other = Window::framed(&mut rig, 2);
+        let (mut other, _) = placed(&mut rig, other, 2, Frame { x: 340, y: 40, width: 260, height: 180 });
+        let output = rig.state.space.outputs().next().unwrap().name();
+        rig.ask(&Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: Some(output) });
+        for _ in 0..2 {
+            app.sync(&mut rig);
+            other.sync(&mut rig);
+        }
+        let tile = frame(&rig, &a);
+        assert!(rig.state.auto_tiled(&a), "it isn't a tile");
+
+        // Away from its tile and a little smaller, it glides back. Its
+        // size gets there before its place, and its app is told it's
+        // being resized at that size.
+        rig.state.set_frame(&a, Rectangle::new((tile.loc.x + 300, tile.loc.y).into(), (tile.size.w - 4, tile.size.h - 4).into()), false);
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        rig.state.glided(|s| s.set_frame(&a, tile, false));
+        for _ in 0..3 {
+            glide_step(&mut rig, &mut app);
+        }
+        assert!(rig.state.gliding(&a) && frame(&rig, &a).size == tile.size, "its size isn't there before its place");
+        assert!(app.resizing(&mut rig), "on its way, it isn't told it's being resized");
+
+        // The pointer takes it by its left side and lets it go over its
+        // own tile.
+        let at = frame(&rig, &a);
+        let from = (f64::from(at.loc.x + 12), f64::from(at.loc.y + at.size.h / 2));
+        press_with_alt(&mut rig, from);
+        to(&mut rig, from.0 - 40.0, from.1 + 20.0);
+        let_go(&mut rig);
+        app.sync(&mut rig);
+        assert!(!rig.state.gliding(&a), "let go of, it's still gliding");
+        assert_eq!(frame(&rig, &a), tile, "let go of, it isn't in its tile");
+        assert!(!app.resizing(&mut rig), "let go of, back in its tile, it's still told it's being resized");
+    });
+}

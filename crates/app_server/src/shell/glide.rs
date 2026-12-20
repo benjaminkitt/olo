@@ -179,6 +179,26 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
+    /// `window` had its glide stopped (`glide_stop`) and was only moved,
+    /// with no size asked of it. It is told now that it's resized no
+    /// longer, which otherwise only its next configure would say. It is
+    /// told the size it is drawn at where it was moved, since a step's
+    /// size it hasn't drawn yet would grow it from there. One asked a
+    /// size (`follow`) is told with that size.
+    pub(super) fn glide_stopped_in_place(&mut self, window: &WindowElement) {
+        if self.following_from(window).is_some() {
+            return;
+        }
+        let drawn = window.content_size();
+        let WindowSurface::Wayland(t) = window.0.underlying_surface();
+        if drawn.w > 0 && drawn.h > 0 {
+            t.with_pending_state(|state| state.size = Some(drawn));
+        }
+        if t.is_initial_configure_sent() {
+            t.send_pending_configure();
+        }
+    }
+
     /// `window` is where it was gliding to, at once: what's about to
     /// take hold of it or put it away (an edge dragged, its workspace
     /// left) finds it where it belongs.

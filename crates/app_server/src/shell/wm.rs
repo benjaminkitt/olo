@@ -707,10 +707,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 frame
             };
             let Some(next) = frame_clear_of_deskbar(check, bar, usable, spot) else { continue };
+            let glided = self.gliding(&w);
             self.glide_stop(&w);
             if w.rolled() || next.size == frame.size {
                 self.unfollow(&w);
                 self.space.relocate_element(&w, next.loc);
+                if glided {
+                    self.glide_stopped_in_place(&w);
+                }
             } else {
                 self.set_frame(&w, next, false);
             }

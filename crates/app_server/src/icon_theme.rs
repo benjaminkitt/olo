@@ -100,6 +100,10 @@ const ICONS: &[(&str, &str, &str)] = &[
     ("system-lock-screen", "actions", "lock-screen"),
 ];
 
+/// The longest `index.theme` read, far more than the theme's own few
+/// kilobytes. A longer one is written again.
+const INDEX_MOST: u64 = 1 << 20;
+
 const CONTEXTS: [(&str, &str); 6] = [("places", "Places"), ("mimetypes", "MimeTypes"), ("devices", "Devices"), ("apps", "Applications"), ("status", "Status"), ("actions", "Actions")];
 
 /// The theme's `index.theme` for look `look` and pointer `pointer`
@@ -154,7 +158,10 @@ pub fn write(icons: &Path, look: &str, pointer: &crate::cursor::Look) -> io::Res
     let index_path = dir.join("index.theme");
     let stamp = cursors_stamp(pointer);
     let text = index(look, &stamp);
-    let before = std::fs::read_to_string(&index_path).unwrap_or_default();
+    // (Only a regular file is read. A FIFO there would hold the toolkits'
+    // thread, and no look would be published after it. Anything else
+    // counts as no index, and the theme is written again in its place.)
+    let before = olo_xdg::reference::read_text(&index_path, INDEX_MOST).unwrap_or_default();
     if before == text {
         return Ok(());
     }
@@ -174,7 +181,7 @@ pub fn write(icons: &Path, look: &str, pointer: &crate::cursor::Look) -> io::Res
         for (name, context, ours) in ICONS {
             let file = size.join(context).join(format!("{name}.png"));
             match rendered.entry(ours).or_insert_with(|| olo_xdg::render_own_icon(look, ours, *px).and_then(|img| img.to_png())) {
-                Some(png) => put(&file, png)?,
+                Some(png) => olo_xdg::replace_file(&file, png)?,
                 None => {
                     let _ = std::fs::remove_file(&file);
                 }
@@ -182,7 +189,7 @@ pub fn write(icons: &Path, look: &str, pointer: &crate::cursor::Look) -> io::Res
         }
     }
     // Last, so a theme half written is written again.
-    put(&index_path, text.as_bytes())
+    olo_xdg::replace_file(&index_path, text.as_bytes())
 }
 
 /// A generated directory can hold copies and links to individual icons.
@@ -191,17 +198,6 @@ pub(super) fn generated_dir(dir: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dir.symlink_metadata().is_ok_and(|m| m.is_dir()) => Ok(()),
         result => result,
     }
-}
-
-/// `file` holding `bytes`: written beside and named into place, whole or
-/// not there, and in place of what was (a link to one of Olo's pictures,
-/// from when the theme was links, is replaced, never written through).
-pub(super) fn put(file: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = file.with_extension("new");
-    let _ = std::fs::remove_file(&tmp);
-    use std::io::Write as _;
-    std::fs::File::create_new(&tmp)?.write_all(bytes)?;
-    std::fs::rename(&tmp, file)
 }
 
 #[cfg(test)]
@@ -241,6 +237,38 @@ mod tests {
     }
 
     #[test]
+    fn fifos_where_the_theme_goes_hold_no_write() {
+        use std::os::unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _};
+        // A FIFO where the index or a cursor goes is written over and
+        // never read. Read, it waited for a writer that never came and
+        // held the toolkits' thread.
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().to_path_buf();
+        let index = dir.join(THEME).join("index.theme");
+        let cursor = dir.join(THEME).join("cursors/default");
+        std::fs::create_dir_all(cursor.parent().unwrap()).unwrap();
+        for fifo in [&index, &cursor] {
+            let name = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        }
+        let (done, written) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(write(&dir, olo_xdg::themes::CLASSIC, &crate::cursor::Look::default()).map_err(|e| e.to_string())));
+        // (Only a broken write waits this long.)
+        const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(75);
+        let result = written.recv_timeout(HANG_GUARD);
+        if result.is_err() {
+            // (A writer for each, so a read waiting on one ends.)
+            for fifo in [&index, &cursor] {
+                drop(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo));
+            }
+        }
+        result.expect("hit the hang guard waiting for the theme's write past a FIFO").unwrap();
+        for file in [&index, &cursor] {
+            assert!(std::fs::symlink_metadata(file).unwrap().is_file(), "{} isn't a file", file.display());
+        }
+    }
+
+    #[test]
     fn writes_the_theme_for_the_look() {
         let scratch = tempfile::tempdir().unwrap();
         let dir = scratch.path();
@@ -254,6 +282,9 @@ mod tests {
         std::os::unix::fs::symlink(&old, theme.join("index.new")).unwrap();
         write(dir, olo_xdg::themes::CLASSIC, &crate::cursor::Look::default()).unwrap();
         assert_eq!(std::fs::read_to_string(&old).unwrap(), "a picture");
+        // (A file named as the index's draft once was belongs to someone
+        // else, and is left where it is.)
+        assert!(theme.join("index.new").is_symlink(), "the link by the draft's old name was removed");
         let index = std::fs::read_to_string(theme.join("index.theme")).unwrap();
         assert!(index.contains("Inherits=Adwaita,hicolor") && index.contains("\n[48x48/places]\nSize=48\nContext=Places\nType=Fixed\n"));
         // A picture of its size, drawn by Olo: a PNG, 48 pixels a side.

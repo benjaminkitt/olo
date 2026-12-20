@@ -440,6 +440,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.cancel_bundle_drag() {
             return true;
         }
+        // A finger's drag-and-drop ends (`hold_touch` takes its grab's
+        // place, which cancels it), and the finger is held till it
+        // lifts. What the pointer holds meanwhile is left as it is.
+        if self.dragging && self.drag_by_touch {
+            info!("Escape: the finger's drag-and-drop ends");
+            self.hold_touch();
+            return true;
+        }
         let (pointer, finger) = (self.pointer_hold(), self.touch_hold());
         // A move going on, by either device, ends before what is over
         // takes the key.

@@ -926,9 +926,14 @@ fn buffer_in(states: &smithay::wayland::compositor::SurfaceData) -> bool {
 
 /// Whether `surface`, `window`'s own, transitioned into (`came`) or out
 /// of (`went`, null-buffer unmap) having a buffer on this commit; the
-/// window told whether it has one (`WindowMeta::no_buffer`).
+/// window told whether it has one (`WindowMeta::no_buffer`). Gone, it
+/// has Olo's frame again if it had it (`server_side_again`), since the
+/// null buffer forgot it and the configure that shows it again would
+/// not say so. Come, it keeps Olo's frame only if something still asks
+/// for it, since its app can destroy its decoration object after
+/// answering the configure that turned the frame on, before it draws.
 fn shown_transition(surface: &WlSurface, window: &WindowElement) -> (bool, bool) {
-    with_states(surface, |states| {
+    let (came, went) = with_states(surface, |states| {
         let shown = buffer_in(states);
         window.meta().no_buffer.set(!shown);
         let was = states.data_map.get_or_insert(|| WindowShown(std::cell::Cell::new(false))).0.replace(shown);
@@ -936,7 +941,19 @@ fn shown_transition(surface: &WlSurface, window: &WindowElement) -> (bool, bool)
             window.meta().taken_off.set(!shown);
         }
         (shown && !was, !shown && was)
-    })
+    });
+    if went && let Some(toplevel) = window.0.toplevel() {
+        crate::state::server_side_again(toplevel);
+    }
+    if came
+        && window.has_ssd()
+        && let Some(toplevel) = window.0.toplevel()
+        && !toplevel.has_decoration()
+        && !crate::state::kde_server_side(surface)
+    {
+        window.set_ssd(false);
+    }
+    (came, went)
 }
 
 fn ensure_initial_configure<B: Backend + 'static>(surface: &WlSurface, state: &mut AnvilState<B>, rounds: bool) {

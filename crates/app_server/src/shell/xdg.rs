@@ -289,8 +289,13 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
             let window = self.space.elements().find(|element| element.wl_surface().as_deref() == Some(&surface));
             if let Some(window) = window {
                 use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
-                let is_ssd = configure.state.decoration_mode.map(|mode| mode == Mode::ServerSide).unwrap_or(false) || crate::state::kde_server_side(&surface);
-                window.set_ssd(is_ssd);
+                // (Olo frames a window over xdg-decoration only while its
+                // app keeps the decoration object. One destroyed after the
+                // mode was queued, while the window was off the screen say,
+                // leaves the app drawing its own frame. KDE's mode is
+                // separate.)
+                let xdg_ssd = configure.state.decoration_mode == Some(Mode::ServerSide) && window.0.toplevel().is_some_and(|t| t.has_decoration());
+                window.set_ssd(xdg_ssd || crate::state::kde_server_side(&surface));
             }
         }
     }
@@ -357,12 +362,33 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                     self.space.raise_element_above(&window, &prev, false);
                 }
             }
+            // On its way somewhere, its glide ends now (into a zoom, it is
+            // zoomed, as the glide's last step would have done), so no step
+            // asks it another size in full screen. Out of full screen it goes
+            // back where the glide was going, not to a frame partway there.
+            // Into a zoom, it goes back where the zoom put it, at the size the
+            // zoom asked, since the room for the zoom may have changed on the
+            // way.
+            let glide = self.glide_goal(&window);
+            match glide {
+                Some((_, true)) => self.glide_finish(&window),
+                Some(_) => {
+                    self.glide_stop(&window);
+                    self.unfollow(&window);
+                }
+                None => {}
+            }
             // (Its place and size kept the first time, not again from full
             // screen.)
             if !window.meta().fullscreen.get()
                 && let Some(at) = self.space.element_location(&window).or_else(|| self.parked.0.borrow().contains(&window).then(|| window.meta().saved_location.get()))
             {
-                window.meta().before_fullscreen.set(Some(smithay::utils::Rectangle::new(at, window.0.geometry().size)));
+                let before = match glide {
+                    Some((to, false)) => Rectangle::new(to.loc, window.inner_size(to.size)),
+                    Some((_, true)) => Rectangle::new(at, surface.with_pending_state(|state| state.size).unwrap_or_else(|| window.0.geometry().size)),
+                    None => Rectangle::new(at, window.0.geometry().size),
+                };
+                window.meta().before_fullscreen.set(Some(before));
             }
             window.meta().fullscreen.set(true);
 

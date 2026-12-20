@@ -4472,8 +4472,19 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         self.auto.moving = None;
         // A grab can redirect the glide from a previous placement under the pointer.
-        // Once let go, the tiler owns the frame.
+        // Once let go, the tiler owns the frame. (A size the tiler asks
+        // tells the window it's resized no longer. If the tiler only moves
+        // it, `glide_stopped_in_place` tells it after.)
+        let glided = self.gliding(w);
         self.glide_stop(w);
+        self.auto_drop(w, pointer);
+        if glided {
+            self.glide_stopped_in_place(w);
+        }
+    }
+
+    /// `auto_dropped`, once the tile let go of is on no glide of its own.
+    fn auto_drop(&mut self, w: &WindowElement, pointer: Point<f64, Logical>) {
         let Some(from) = self.tree_of(w) else { return };
         let Some(output) = self.space.output_under(pointer).next().cloned() else {
             self.auto.dirty = true;

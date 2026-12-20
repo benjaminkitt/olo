@@ -2537,10 +2537,12 @@ nothing dropped: app_server's for a drag-and-drop (its source told it
 was cancelled, the window under it that it left: `escape_drag`) and
 for a window being moved (back where it was, zoomed again if it was,
 an auto-tiled one in its tile), the kit's Frame for a drag inside a
-window; the Escape reaches nobody. A button still down is then held
-till every button is let go (`hold_press`), so its release reaches no
-window, and a finger moving a window is held till it lifts
-(`hold_touch`). As in BeOS (the Be
+window; the Escape reaches nobody. A button still down is then held till
+every button is let go (`hold_press`), so its release reaches no window,
+and a finger moving a window is held till it lifts (`hold_touch`). A
+finger's drag-and-drop ends the same way, its finger held till it lifts,
+and what the pointer holds meanwhile (the edge of another window) is
+left as it is (`drag_by_touch`). As in BeOS (the Be
 Book's `DragAndDrop.md`), a drag carries the same data in several types
 and offers actions; where it is dropped picks the type and the action.
 
@@ -15704,9 +15706,20 @@ glide is landed at once. A glide says Resizing from its start
 sides it was held by, as it leaves a zoom, `sync_held_sides`) gives it
 no size of its own. However a glide ends (at its last step, landed at
 once, or stopped on its way by a zoom), what the window is asked next
-says it's resized no longer (`resized_no_longer`): left saying
-Resizing, an app keeps room to grow in its buffers, and the kit keeps
-no size it is given as its own.
+says it's resized no longer (`resized_no_longer`): left saying Resizing,
+an app keeps room to grow in its buffers, and the kit keeps no size it
+is given as its own. Stopped where nothing asks it a size (moved clear
+of Deskbar, or a tile let go of), the window is told so at once, at
+the size it is drawn at, not a step's size it hasn't drawn yet
+(`glide_stopped_in_place`). While a window is resized by an edge, only
+it and the neighbours that follow it are told Resizing or wait for the
+drag's rounds (`TileDrag::moves`, `in_drag_rounds`). Another window
+that ends its glide or is laid out meanwhile is given its size as its
+own, and sent it once its app catches up. Full screen asked on the way
+(`fullscreen_request`) has the window there at once, zoomed if the glide
+was into a zoom. Out of full screen it goes back where the glide was
+going, or into a zoom where the zoom put it, in the room the zoom has
+then.
 
 `crates/app_server/tests/drag_guide.rs` and `tools/dev/snap-check` test
 pointer moves through every former hotspot, every guide key (`Q W E A S
@@ -30774,7 +30787,11 @@ home, desktop, trash), kinds of file, devices, applications and their
 categories, alerts and the session's actions (`ICONS`); everything else
 comes from Adwaita and hicolor, which it inherits. It is remade when the
 look, Olo's data folder or the cursors' version changes (`index.theme`
-records them).
+records them). Only regular files of the theme are read, so a FIFO in
+the place of one can't hold the toolkits' thread, and each file is
+written under a name of its own beside it and renamed into place
+(`olo_xdg::replace_file`), so no other file there is removed or written
+through.
 
 What an Olo session says it is (`XDG_CURRENT_DESKTOP`, set by
 olo-session, `olo_xdg::CURRENT_DESKTOP`) is `Olo:GNOME`: Olo, then the
@@ -30813,9 +30830,25 @@ decorations of its own and gets Olo's tab and frame
 (`KdeDecorationHandler` in state.rs, `kde_server_side`, read in
 `shell/xdg.rs` with the xdg-decoration mode). A window that asks for
 Client (a GTK headerbar, so every libadwaita app) keeps its own,
-coloured by the theme. Test with a throwaway GTK script in a headless
-session (`tsession run NAME GDK_BACKEND=wayland python3 test.py`, the
-private bus as DBUS_SESSION_BUS_ADDRESS).
+coloured by the theme. A window whose app takes it from the screen with
+a null buffer and shows it again keeps Olo's frame. Smithay forgets the
+mode settled over xdg-decoration with the null buffer, so app_server
+sets it again (`server_side_again`) while the app keeps its decoration
+object (`ToplevelSurface::has_decoration`, in Olo's Smithay). An app
+that destroyed the object draws its own frame, so Olo's frame over
+xdg-decoration needs the object at each step that decides it, with
+KDE's mode separate at each:
+
+- `server_side_again` queues the mode only with it.
+- `will_be_decorated` leaves room for the frame in a size asked only
+  with it.
+- `ack_configure` switches the frame on only if it is still there.
+- `shown_transition` takes the frame off a window shown again whose
+  object went after that ack.
+
+Test with a throwaway GTK script in a headless session (`tsession run
+NAME GDK_BACKEND=wayland python3 test.py`, the private bus as
+DBUS_SESSION_BUS_ADDRESS).
 
 ## Tracker (apps/tracker)
 

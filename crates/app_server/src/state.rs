@@ -299,6 +299,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     pub dnd_icon: Option<DndIcon>,
     /// A Wayland drag-and-drop is under way (Escape ends it: `escape_drag`).
     pub dragging: bool,
+    /// The drag-and-drop under way is a finger's, not the pointer's.
+    pub drag_by_touch: bool,
     /// The tab a drag rests on, its window to come forward (shell/spring.rs),
     /// and the count its waits go by.
     pub spring: Option<crate::shell::spring::Spring>,
@@ -600,6 +602,7 @@ impl<BackendData: Backend> WaylandDndGrabHandler for AnvilState<BackendData> {
         });
 
         self.dragging = true;
+        self.drag_by_touch = matches!(type_, GrabType::Touch);
         match type_ {
             GrabType::Pointer => {
                 // Held: the closed hand, for as long as it's held (the
@@ -906,6 +909,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     fn drag_over(&mut self) {
         self.dnd_icon = None;
         self.dragging = false;
+        self.drag_by_touch = false;
         self.spring = None;
         if matches!(self.cursor_status, CursorImageStatus::Named(CursorIcon::Grabbing)) {
             self.cursor_status = CursorImageStatus::default_named();
@@ -1423,6 +1427,20 @@ impl<BackendData: Backend> XdgDecorationHandler for AnvilState<BackendData> {
     }
 }
 
+/// Gives `toplevel` Olo's frame again after its app took it from the
+/// screen with a null buffer, which forgets the mode settled with it.
+/// Without this, the configure that shows it again would say
+/// ClientSide, and its app would draw its own frame. This holds only
+/// while its app keeps its decoration object, over which Olo always
+/// settles ServerSide (`XdgDecorationHandler`). An app that destroyed
+/// its object draws its own frame.
+pub fn server_side_again(toplevel: &ToplevelSurface) {
+    use xdg_decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+    if toplevel.has_decoration() {
+        toplevel.with_pending_state(|state| state.decoration_mode = Some(Mode::ServerSide));
+    }
+}
+
 /// A surface's choice over KDE's server-decoration protocol: true when we
 /// draw its tab and frame.
 pub struct KdeServerSide(pub std::sync::atomic::AtomicBool);
@@ -1929,6 +1947,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             toplevel_handles: HashMap::new(),
             dnd_icon: None,
             dragging: false,
+            drag_by_touch: false,
             spring: None,
             app_chords: Vec::new(),
             chord_app: None,

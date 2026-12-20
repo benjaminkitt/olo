@@ -1489,6 +1489,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.tile_drag.as_ref().is_some_and(|t| !t.links.is_empty())
     }
 
+    /// `window` is the window dragged in rounds (`drag_in_rounds`) or a
+    /// neighbour following it. Such a window's sizes go with the rounds.
+    pub fn in_drag_rounds(&self, window: &WindowElement) -> bool {
+        self.tile_drag.as_ref().is_some_and(|t| !t.links.is_empty() && t.moves(window))
+    }
+
     /// `window`'s own drag, its neighbours following (`drag_in_rounds`):
     /// another window's drag is that window's to end.
     pub fn drag_in_rounds_of(&self, window: &WindowElement) -> bool {
@@ -1583,8 +1589,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // swapchain of GPU memory each, and each new buffer checked and
         // freed here too, which a round then waits for.)
         // (And one gliding to a frame, at each size on its way but the
-        // last: `glide`.)
-        let resizing = self.tile_drag.is_some() || self.glide_resizing;
+        // last: `glide`.) Only the drag's own window and the neighbours
+        // following it are told so. Another window, laid out or at its
+        // glide's end meanwhile, is given its size as its own, since
+        // nothing would tell it otherwise when the drag ends.
+        let resizing = self.glide_resizing || self.tile_drag.as_ref().is_some_and(|d| d.moves(window));
         let WindowSurface::Wayland(t) = window.0.underlying_surface();
         t.with_pending_state(|state| {
             state.states.unset(xdg_toplevel::State::Maximized);
@@ -1657,11 +1666,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         match window.0.underlying_surface() {
             WindowSurface::Wayland(t) => {
+                // (A drag of other windows holds nothing back. A window at
+                // its glide's end meanwhile is sent its last size, and is
+                // done once it has drawn it.)
                 if t.has_pending_changes() {
-                    if !self.drag_in_rounds() && !self.round_has(window) {
+                    if !self.in_drag_rounds(window) && !self.round_has(window) {
                         super::grabs::send_when_caught_up(t);
                     }
-                } else if self.tile_drag.is_none() && !super::grabs::awaiting_ack(t) && (geo.size == target.size || !can_be(window, target.size) || asked.elapsed() > FOLLOW_LIMIT) {
+                } else if !self.tile_drag.as_ref().is_some_and(|d| d.moves(window))
+                    && !super::grabs::awaiting_ack(t)
+                    && (geo.size == target.size || !can_be(window, target.size) || asked.elapsed() > FOLLOW_LIMIT)
+                {
                     self.tile_followers.remove(i);
                 }
             }

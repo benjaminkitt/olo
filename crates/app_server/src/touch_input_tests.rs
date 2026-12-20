@@ -10,8 +10,11 @@ use std::{
 use olo_protocol::{Event as OloEvent, EventKind, OutputInfo, Reply, Request};
 use smithay::backend::input::TouchSlot;
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop,
-    protocol::{wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface, wl_touch},
+    Connection, Dispatch, EventQueue, QueueHandle, delegate_noop, event_created_child,
+    protocol::{
+        wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+        wl_surface, wl_touch,
+    },
 };
 use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1::ExtSessionLockManagerV1, ext_session_lock_surface_v1::ExtSessionLockSurfaceV1, ext_session_lock_v1::ExtSessionLockV1,
@@ -24,7 +27,10 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
 };
 use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_swipe_v1 as swipe, zwp_pointer_gestures_v1::ZwpPointerGesturesV1};
-use wayland_protocols::xdg::decoration::zv1::client::{zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1};
+use wayland_protocols::xdg::decoration::zv1::client::{
+    zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
+    zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
+};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1};
@@ -174,6 +180,21 @@ struct Client {
     own: Option<(i32, i32)>,
     /// Answers no configure: it draws nothing more (`unmap_for_good`).
     stopped: bool,
+    /// Destroys its decoration object as it answers its next configure,
+    /// before it draws (`unmap_then_drop_decoration_at_ack`).
+    drop_decoration_at_ack: bool,
+    /// Its last configure said it fills its display (`told`).
+    fullscreen: bool,
+    /// The frame its last decoration configure said it has
+    /// (`decoration_mode`).
+    decoration_mode: Option<zxdg_toplevel_decoration_v1::Mode>,
+    data: Option<wl_data_device_manager::WlDataDeviceManager>,
+    /// The drag-and-drop it began (`begin_touch_drag`), kept alive.
+    dragged: Option<(wl_data_source::WlDataSource, wl_data_device::WlDataDevice)>,
+    /// How many times its drag-and-drop's source was told it was
+    /// cancelled, and dropped (`drag_ends`).
+    drag_cancels: usize,
+    drops: usize,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -198,6 +219,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "wl_seat" => c.seat = Some(registry.bind(name, version.min(5), qh, ())),
                 "zwp_pointer_constraints_v1" => c.constraints = Some(registry.bind(name, 1, qh, ())),
                 "zwp_pointer_gestures_v1" => c.gestures = Some(registry.bind(name, 1, qh, ())),
+                "wl_data_device_manager" => c.data = Some(registry.bind(name, version.min(3), qh, ())),
                 _ => {}
             }
         }
@@ -327,6 +349,11 @@ impl Dispatch<xdg_surface::XdgSurface, wl_surface::WlSurface> for Client {
                 return;
             }
             xdg.ack_configure(serial);
+            if std::mem::take(&mut c.drop_decoration_at_ack)
+                && let Some(decoration) = c.decoration.take()
+            {
+                decoration.destroy();
+            }
             let (w, h) = c.asked.filter(|&(w, h)| c.follows && w > 0 && h > 0).unwrap_or((WIDTH, HEIGHT));
             let file = tempfile::tempfile().unwrap();
             let size = w * h * 4;
@@ -369,7 +396,34 @@ delegate_noop!(Client: ignore XdgToplevelIconManagerV1);
 delegate_noop!(Client: ignore XdgToplevelIconV1);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore ZxdgDecorationManagerV1);
-delegate_noop!(Client: ignore ZxdgToplevelDecorationV1);
+delegate_noop!(Client: ignore wl_data_device_manager::WlDataDeviceManager);
+delegate_noop!(Client: ignore wl_data_offer::WlDataOffer);
+
+impl Dispatch<ZxdgToplevelDecorationV1, ()> for Client {
+    fn event(c: &mut Self, _: &ZxdgToplevelDecorationV1, event: zxdg_toplevel_decoration_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let zxdg_toplevel_decoration_v1::Event::Configure { mode } = event {
+            c.decoration_mode = mode.into_result().ok();
+        }
+    }
+}
+
+impl Dispatch<wl_data_source::WlDataSource, ()> for Client {
+    fn event(c: &mut Self, _: &wl_data_source::WlDataSource, event: wl_data_source::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        match event {
+            wl_data_source::Event::Cancelled => c.drag_cancels += 1,
+            wl_data_source::Event::DndDropPerformed => c.drops += 1,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_data_device::WlDataDevice, ()> for Client {
+    fn event(_: &mut Self, _: &wl_data_device::WlDataDevice, _: wl_data_device::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+
+    event_created_child!(Client, wl_data_device::WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, ()),
+    ]);
+}
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore xdg_positioner::XdgPositioner);
@@ -383,6 +437,7 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
                 c.asked = Some((width, height));
                 let said = |state: xdg_toplevel::State| states.as_chunks::<4>().0.iter().any(|b| u32::from_ne_bytes(*b) == state as u32);
                 c.resizing = said(xdg_toplevel::State::Resizing);
+                c.fullscreen = said(xdg_toplevel::State::Fullscreen);
                 if width > 0 && height > 0 && !c.resizing && !said(xdg_toplevel::State::Maximized) && !said(xdg_toplevel::State::Fullscreen) {
                     c.own = Some((width, height));
                 }
@@ -576,6 +631,63 @@ impl Window {
         self.sync(rig);
     }
 
+    pub(super) fn leave_fullscreen(&mut self, rig: &mut Rig) {
+        self._toplevel.unset_fullscreen();
+        self.sync(rig);
+    }
+
+    /// The size its app was last asked for, and whether it was told it
+    /// fills its display.
+    pub(super) fn told(&mut self, rig: &mut Rig) -> (Option<(i32, i32)>, bool) {
+        self.sync(rig);
+        (self.client.asked, self.client.fullscreen)
+    }
+
+    /// The frame its last decoration configure said it has.
+    pub(super) fn decoration_mode(&mut self, rig: &mut Rig) -> Option<zxdg_toplevel_decoration_v1::Mode> {
+        self.sync(rig);
+        self.client.decoration_mode
+    }
+
+    /// Begins a drag-and-drop of some text by its last touch down.
+    pub(super) fn begin_touch_drag(&mut self, rig: &mut Rig) {
+        self.sync(rig);
+        let qh = self.queue.handle();
+        let manager = self.client.data.as_ref().expect("the server's data device manager");
+        let source = manager.create_data_source(&qh, ());
+        source.offer("text/plain".into());
+        source.set_actions(wl_data_device_manager::DndAction::Copy);
+        let device = manager.get_data_device(self.client.seat.as_ref().unwrap(), &qh, ());
+        device.start_drag(Some(&source), &self._surface, None, self.client.touch_serial.expect("a touch down"));
+        self.client.dragged = Some((source, device));
+        self.sync(rig);
+    }
+
+    /// How many times its drag-and-drop's source was told it was
+    /// cancelled, and that it was dropped.
+    pub(super) fn drag_ends(&mut self, rig: &mut Rig) -> (usize, usize) {
+        self.sync(rig);
+        (self.client.drag_cancels, self.client.drops)
+    }
+
+    /// Shows a Deskbar column of its own at the top right of display
+    /// `name`; it stays while what this returns is kept.
+    pub(super) fn open_deskbar(&mut self, rig: &mut Rig, name: &str) -> (wl_surface::WlSurface, zwlr_layer_surface_v1::ZwlrLayerSurfaceV1) {
+        use zwlr_layer_surface_v1::Anchor;
+        let qh = self.queue.handle();
+        let output = &self.client.outputs.values().find(|o| o.name == name).expect("the display").wl;
+        let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let layer = self.client.layers.as_ref().unwrap().get_layer_surface(&surface, Some(output), zwlr_layer_shell_v1::Layer::Top, "deskbar".into(), &qh, surface.clone());
+        layer.set_anchor(Anchor::Top | Anchor::Right);
+        layer.set_size(172, 200);
+        surface.commit();
+        // (Its configure answered with a drawing, then that taken in.)
+        self.sync(rig);
+        self.sync(rig);
+        assert!(layer_shows(rig, "deskbar"), "Deskbar shows");
+        (surface, layer)
+    }
+
     pub(crate) fn confine(&mut self, rig: &mut Rig) -> ZwpConfinedPointerV1 {
         let pointer = self.client.pointer.as_ref().unwrap();
         let fence = self.client.constraints.as_ref().unwrap().confine_pointer(&self._surface, pointer, None, Lifetime::Persistent, &self.queue.handle(), ());
@@ -642,6 +754,30 @@ impl Window {
         self._toplevel.set_app_id(app_id.into());
         self._surface.commit();
         self.sync(rig);
+    }
+
+    /// Its app destroys its decoration object, keeping its toplevel.
+    pub(super) fn drop_decoration(&mut self, rig: &mut Rig) {
+        self.client.decoration.take().unwrap().destroy();
+        self._surface.commit();
+        self.sync(rig);
+    }
+
+    /// Its app takes it from the screen (a null buffer), then destroys its
+    /// decoration object before it draws again.
+    pub(super) fn unmap_then_drop_decoration(&mut self, rig: &mut Rig) {
+        self._surface.attach(None, 0, 0);
+        self._surface.commit();
+        self.client.decoration.take().unwrap().destroy();
+        self.sync(rig);
+    }
+
+    /// Its app takes it from the screen (a null buffer), and destroys its
+    /// decoration object after it answers the configure that shows it
+    /// again, before it draws.
+    pub(super) fn unmap_then_drop_decoration_at_ack(&mut self, rig: &mut Rig) {
+        self.client.drop_decoration_at_ack = true;
+        self.unmap(rig);
     }
 
     pub(crate) fn accept_close(&mut self, rig: &mut Rig) {
@@ -1346,3 +1482,63 @@ mod raise_group_tests;
 
 #[path = "icon_tests.rs"]
 mod icon_tests;
+
+/// A framed window that its app takes from the screen (a null buffer)
+/// and shows again keeps its frame.
+#[test]
+fn a_window_shown_again_after_a_null_buffer_keeps_its_frame() {
+    isolated("input_handler::touch_input_tests::a_window_shown_again_after_a_null_buffer_keeps_its_frame", || {
+        use zxdg_toplevel_decoration_v1::Mode;
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        let window = rig.state.space.elements().find(|w| w.app_id() == "olo.test.touch-0").cloned().unwrap();
+        assert!(window.has_ssd() && app.decoration_mode(&mut rig) == Some(Mode::ServerSide), "it isn't framed to begin with");
+        app.unmap(&mut rig);
+        app.sync(&mut rig);
+        assert!(window.content_size().w > 0 && !window.meta().no_buffer.get(), "it didn't show again");
+        assert_eq!(app.decoration_mode(&mut rig), Some(Mode::ServerSide), "shown again, its app was told to draw its own frame");
+        assert!(window.has_ssd(), "shown again, it has no frame");
+    });
+}
+
+/// The same after its app destroyed its decoration object, whether
+/// before it took the window from the screen, while it was off it, or
+/// after it answered the configure that shows it again but before it
+/// drew. Shown again, it isn't given Olo's frame, since its app now
+/// draws its own, and zoomed, its app is asked the whole zoom with no
+/// frame taken off.
+#[test]
+fn a_window_shown_again_without_its_decoration_object_has_no_frame() {
+    isolated("input_handler::touch_input_tests::a_window_shown_again_without_its_decoration_object_has_no_frame", || {
+        let mut rig = Rig::start();
+        let mut wrong = Vec::new();
+        for (n, destroyed) in [(0, "before the null buffer"), (1, "after the null buffer"), (2, "after the configure that shows it")] {
+            let mut app = Window::framed(&mut rig, n);
+            let window = rig.state.space.elements().find(|w| w.app_id() == format!("olo.test.touch-{n}")).cloned().unwrap();
+            assert!(window.has_ssd(), "it isn't framed to begin with");
+            match n {
+                0 => {
+                    app.drop_decoration(&mut rig);
+                    app.unmap(&mut rig);
+                }
+                1 => app.unmap_then_drop_decoration(&mut rig),
+                _ => app.unmap_then_drop_decoration_at_ack(&mut rig),
+            }
+            app.sync(&mut rig);
+            assert!(window.content_size().w > 0 && !window.meta().no_buffer.get(), "it didn't show again (destroyed {destroyed})");
+            if window.has_ssd() {
+                wrong.push(format!("destroyed {destroyed}, shown again, Olo framed it"));
+            }
+            rig.state.toggle_zoom(&window);
+            rig.state.glide_finish(&window);
+            app.sync(&mut rig);
+            app.sync(&mut rig);
+            let area = rig.state.window_output(&window).and_then(|o| rig.state.tile_area(&o)).expect("its display's room for a zoom");
+            let asked = app.told(&mut rig).0;
+            if asked != Some((area.size.w, area.size.h)) {
+                wrong.push(format!("destroyed {destroyed}, zoomed, its app was asked {asked:?} for a zoom of {:?}", (area.size.w, area.size.h)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    });
+}

@@ -133,3 +133,8 @@ What Olo changed, so far (see "Every frame on time" in
   afresh for the one that serves it now. A text-input made after its
   client has the keyboard is entered at once if served
   (`add_instance`).
+- A toplevel says whether its client has an xdg-decoration object for
+  it now (`ToplevelSurface::has_decoration`). A null buffer resets the
+  decoration mode settled with that object, but the object stays.
+  app_server sets the mode again for a window shown again only while
+  the object lives (HACKING, "Window chrome").
