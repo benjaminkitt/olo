@@ -476,7 +476,25 @@ pub fn browser_offer(apps: &Path) -> Option<String> {
 /// Write [`browser_offer`] in `apps` (or take it away once Chrome is
 /// gone). Leave unreadable offers in place. True if it changed.
 pub fn offer_browser(apps: &Path) -> io::Result<bool> {
+    // With no config folder, the person has no lists to keep clear of.
+    let lists = if crate::user_config_home().is_some() { vec![choices_file(), mirror_file(), crate::mime::own_kinds_file()] } else { Vec::new() };
+    offer_browser_in(apps, &lists.iter().map(PathBuf::as_path).collect::<Vec<_>>())
+}
+
+/// [`offer_browser`], keeping clear of the person's `lists` (their
+/// choices, the copy for others, their own kinds): the offer is left
+/// alone, not written or taken away, when it is one file with one of
+/// them, or would be made while one is a link to nothing
+/// ([`files_apart`]).
+pub fn offer_browser_in(apps: &Path, lists: &[&Path]) -> io::Result<bool> {
     let path = apps.join("olo-mimeapps.list");
+    let apart = || {
+        let apart = lists.iter().try_for_each(|list| files_apart(&[list, &path], &[&path]));
+        if let Err(error) = &apart {
+            tracing::warn!(path = %path.display(), %error, "Leaving the Chrome browser offer alone");
+        }
+        apart.is_ok()
+    };
     let current = match read_list_for_edit(&path) {
         Ok(current) => current,
         Err(error) => {
@@ -486,11 +504,12 @@ pub fn offer_browser(apps: &Path) -> io::Result<bool> {
     };
     match browser_offer(apps) {
         Some(text) if current.as_deref() == Some(text.as_str()) => Ok(false),
+        None if current.is_none() => Ok(false),
+        _ if !apart() => Ok(false),
         Some(text) => {
             crate::replace_file(&path, text.as_bytes())?;
             Ok(true)
         }
-        None if current.is_none() => Ok(false),
         None => match std::fs::remove_file(&path) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -503,14 +522,21 @@ pub fn offer_browser(apps: &Path) -> io::Result<bool> {
 /// update-desktop-database writes it (GIO finds which apps open a type
 /// only through it): each type, and the entries that open it.
 pub fn mime_cache(dir: &Path) -> String {
-    fn walk(dir: &Path, prefix: &str, out: &mut std::collections::BTreeMap<String, Vec<String>>) {
+    // (Each folder once, by its device and inode: a link to a folder
+    // above it would loop.)
+    fn walk(dir: &Path, prefix: &str, walked: &mut std::collections::HashSet<(u64, u64)>, out: &mut std::collections::BTreeMap<String, Vec<String>>) {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(folder) = std::fs::metadata(dir) else { return };
+        if !walked.insert((folder.dev(), folder.ino())) {
+            return;
+        }
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         files.sort();
         for p in files {
             let Some(name) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
             if p.is_dir() {
-                walk(&p, &format!("{prefix}{name}-"), out);
+                walk(&p, &format!("{prefix}{name}-"), walked, out);
             } else if name.ends_with(".desktop")
                 && let Some(e) = desktop_entry::parse(&p)
             {
@@ -521,7 +547,7 @@ pub fn mime_cache(dir: &Path) -> String {
         }
     }
     let mut types = std::collections::BTreeMap::new();
-    walk(dir, "", &mut types);
+    walk(dir, "", &mut std::collections::HashSet::new(), &mut types);
     let mut text = String::from("[MIME Cache]\n");
     for (t, ids) in types {
         text.push_str(&format!("{t}={};\n", ids.join(";")));
@@ -539,8 +565,7 @@ fn mimeapps_files() -> Vec<PathBuf> {
     let mut v = Vec::new();
     let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(str::to_lowercase).collect();
     let mut config_dirs = vec![config_home()];
-    let sys = std::env::var("XDG_CONFIG_DIRS").unwrap_or_else(|_| "/etc/xdg".into());
-    config_dirs.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
+    config_dirs.extend(crate::system_config_dirs());
     for dir in &config_dirs {
         for d in &desktops {
             v.push(dir.join(format!("{d}-mimeapps.list")));
@@ -884,7 +909,8 @@ pub struct Choices {
 /// it's written there or not at all.
 struct Edited {
     path: PathBuf,
-    link: Option<PathBuf>,
+    /// Where the list was read ([`crate::list_place`]).
+    place: crate::ListPlace,
     before: Option<String>,
     after: String,
     touched: Vec<(&'static str, String)>,
@@ -892,24 +918,21 @@ struct Edited {
 
 impl Edited {
     fn read(path: PathBuf) -> io::Result<Edited> {
-        let link = crate::list_link(&path)?;
-        let before = read_list_for_edit(link.as_deref().unwrap_or(&path))?;
+        let place = crate::list_place(&path)?;
+        let before = read_list_for_edit(&place.path)?;
         let after = before.clone().unwrap_or_default();
-        Ok(Edited { path, link, before, after, touched: Vec::new() })
+        Ok(Edited { path, place, before, after, touched: Vec::new() })
     }
 
-    /// Whether the list is where it was read: its link, if it has one,
-    /// names the same file.
+    /// Whether the list is where it was read ([`crate::ListPlace::check`]).
     fn check_link(&self) -> io::Result<()> {
-        if crate::list_link(&self.path)? != self.link {
-            return Err(crate::link_moved());
-        }
-        Ok(())
+        self.place.check(&self.path)
     }
 
-    /// Writes `text` where the list was read.
-    fn write(&self, text: &str) -> io::Result<()> {
-        crate::replace_listed_file(&self.path, text.as_bytes(), self.link.as_deref())
+    /// Writes `text` where the list was read, and gives where it now is
+    /// ([`crate::replace_listed_file`]), for the edit to keep.
+    fn write(&self, text: &str) -> io::Result<crate::ListPlace> {
+        crate::replace_listed_file(&self.path, text.as_bytes(), &self.place)
     }
 
     /// Lists `ids` for `mime` in `section` (none: its line goes).
@@ -930,16 +953,16 @@ impl Edited {
     /// `fit`: the choices a mirror is made to fit against. A list of
     /// choices that would be too long to read again is left as it is: an
     /// error.
-    fn take_back(&self, fit: Option<&str>) -> io::Result<()> {
+    fn take_back(&mut self, fit: Option<&str>) -> io::Result<()> {
         self.check_link()?;
-        let now = read_list_for_edit(self.link.as_deref().unwrap_or(&self.path))?;
+        let now = read_list_for_edit(&self.place.path)?;
         if now.as_deref() == Some(self.after.as_str()) {
             return match &self.before {
-                Some(text) => self.write(text),
-                None => match std::fs::remove_file(self.link.as_deref().unwrap_or(&self.path)) {
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-                    gone => gone,
-                },
+                Some(text) => {
+                    self.place = self.write(text)?;
+                    Ok(())
+                }
+                None => crate::remove_listed_file(&self.path, &self.place),
             };
         }
         let now = now.unwrap_or_default();
@@ -963,7 +986,8 @@ impl Edited {
         if text == now {
             return Ok(());
         }
-        self.write(&text)
+        self.place = self.write(&text)?;
+        Ok(())
     }
 }
 
@@ -980,16 +1004,21 @@ fn both_as_read(choices: &Edited, mirror: &Edited, writing: (bool, bool)) -> io:
 }
 
 /// Checks that none of the person's three lists (their choices, the copy
-/// for other programs and their own kinds) is one file with another, kept
-/// as a link to it, and, when a list in `writing` is to be made (nothing
-/// is there yet), that none of them is a link to nothing, which could
-/// name it and read it once it's made. Otherwise nothing may be written
-/// to any of them.
+/// for other programs and their own kinds) is one file with another
+/// ([`files_apart`]). Otherwise nothing may be written to any of them.
 pub(crate) fn lists_apart(writing: &[&Path]) -> io::Result<()> {
-    let lists = [choices_file(), mirror_file(), crate::mime::own_kinds_file()];
+    files_apart(&[&choices_file(), &mirror_file(), &crate::mime::own_kinds_file()], writing)
+}
+
+/// Checks that none of `lists` is one file with another (kept as a link
+/// to it, a hard link, or one name in one real folder) and, when a list in
+/// `writing` is to be made (nothing is there yet), that none of them is a
+/// link to nothing, which could name it and read it once it's made.
+/// Otherwise none of them may be written.
+pub fn files_apart(lists: &[&Path], writing: &[&Path]) -> io::Result<()> {
     for (i, a) in lists.iter().enumerate() {
         for b in &lists[i + 1..] {
-            if crate::same_file(a, b)? {
+            if crate::same_file(a, b)? || crate::entry_place(a)? == crate::entry_place(b)? {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "two of the person's lists are one file"));
             }
         }
@@ -1003,7 +1032,7 @@ pub(crate) fn lists_apart(writing: &[&Path]) -> io::Result<()> {
         };
     }
     if making {
-        for list in &lists {
+        for list in lists {
             let link = match std::fs::symlink_metadata(list) {
                 Ok(m) => m.file_type().is_symlink(),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => false,
@@ -1065,14 +1094,19 @@ impl Choices {
         let (choices, mirror) = (self.choices.changed(), self.mirror.changed());
         both_as_read(&self.choices, &self.mirror, (choices, mirror))?;
         if choices {
-            self.choices.write(&self.choices.after)?;
+            self.choices.place = self.choices.write(&self.choices.after)?;
         }
-        if mirror && let Err(e) = self.mirror.write(&self.mirror.after) {
-            if choices && let Err(error) = self.choices.take_back(None) {
-                tracing::warn!(path = %self.choices.path.display(), %error, "The default apps chosen were not put back");
+        if mirror {
+            match self.mirror.write(&self.mirror.after) {
+                Ok(place) => self.mirror.place = place,
+                Err(e) => {
+                    if choices && let Err(error) = self.choices.take_back(None) {
+                        tracing::warn!(path = %self.choices.path.display(), %error, "The default apps chosen were not put back");
+                    }
+                    forget_handlers();
+                    return Err(e);
+                }
             }
-            forget_handlers();
-            return Err(e);
         }
         forget_handlers();
         Ok(Saved { choices: self.choices, mirror: self.mirror, wrote: (choices, mirror) })
@@ -1098,7 +1132,7 @@ impl Saved {
     /// so the two still agree. Both lists are checked before either is
     /// written (`both_as_read`); a save that wrote neither has nothing to
     /// take back.
-    pub fn undo(self) -> io::Result<()> {
+    pub fn undo(mut self) -> io::Result<()> {
         let (choices, mirror) = self.wrote;
         if !choices && !mirror {
             return Ok(());
@@ -1201,15 +1235,12 @@ pub fn every_app() -> Vec<Handler> {
 /// What an offer was worked out from: the person's choices (which file,
 /// when its text or its permissions last changed, how long it is) and
 /// the applications installed, by when each last changed.
-type Stamp = (Option<ChoicesStamp>, Vec<Option<std::time::SystemTime>>);
-type ChoicesStamp = (std::time::SystemTime, i64, i64, u32, u64, u64, u64);
+type Stamp = (Option<crate::FileStamp>, Vec<Option<std::time::SystemTime>>);
 type Offers = Mutex<std::collections::HashMap<String, (Stamp, Offer)>>;
 static OFFERS: std::sync::OnceLock<Offers> = std::sync::OnceLock::new();
 
 fn offer_stamp() -> Stamp {
-    use std::os::unix::fs::MetadataExt;
-    let choices = std::fs::metadata(choices_file()).ok().and_then(|m| Some((m.modified().ok()?, m.ctime(), m.ctime_nsec(), m.mode(), m.dev(), m.ino(), m.len())));
-    (choices, desktop_entry::stamps())
+    (crate::file_stamp(&choices_file()), desktop_entry::stamps())
 }
 
 /// [`handlers_for`] (and the default) as last worked out by [`warm`], if
@@ -1259,14 +1290,15 @@ fn forget_handlers() {
     }
 }
 
-type Handlers = Mutex<std::collections::HashMap<String, (std::time::Instant, Option<std::time::SystemTime>, Option<Handler>)>>;
+type Handlers = Mutex<std::collections::HashMap<String, (std::time::Instant, Option<crate::FileStamp>, Option<Handler>)>>;
 static HANDLERS: std::sync::OnceLock<Handlers> = std::sync::OnceLock::new();
 
 /// [`handler`], remembered per type for a while (it reads many files),
-/// and until the person changes a choice (here or in another app).
+/// and until the person's choices change (here or in another app, by
+/// any change to the file: [`crate::FileStamp`]).
 pub fn handler_cached(mime: &str) -> Option<Handler> {
     const FRESH: std::time::Duration = std::time::Duration::from_secs(30);
-    let stamp = std::fs::metadata(choices_file()).and_then(|m| m.modified()).ok();
+    let stamp = crate::file_stamp(&choices_file());
     let cache = HANDLERS.get_or_init(Default::default);
     if let Some((at, s, h)) = cache.lock().unwrap().get(mime)
         && at.elapsed() < FRESH
@@ -1343,6 +1375,7 @@ fn command_line_for(entry: &DesktopEntry, exec: &str, target: Option<&Target>, l
             }
             "%c" => push(entry.name.as_ref())?,
             "%k" => push(entry.path.as_os_str())?,
+            "%%" => push("%".as_ref())?,
             w if w.len() == 2 && w.starts_with('%') => {}
             w => push(w.replace("%%", "%").as_ref())?,
         }
@@ -1393,6 +1426,7 @@ fn command_line_for_many(entry: &DesktopEntry, paths: &[PathBuf]) -> Option<Vec<
             }
             "%c" => argv.push(entry.name.clone().into()),
             "%k" => argv.push(entry.path.clone().into_os_string()),
+            "%%" => argv.push("%".into()),
             w if w.len() == 2 && w.starts_with('%') => {}
             w => argv.push(w.replace("%%", "%").into()),
         }
@@ -1980,6 +2014,42 @@ mod tests {
         });
     }
 
+    /// The person's choices are saved, and the save taken back, in a folder
+    /// its owner can write in and pass through but not list (mode 0300).
+    #[test]
+    fn a_list_is_saved_and_taken_back_in_a_folder_its_owner_cannot_list() {
+        use std::os::unix::fs::PermissionsExt;
+        /// Gives the folder its listing back, also when a check panics, so
+        /// the scratch folder can be removed.
+        struct Listable<'a>(&'a Path);
+        impl Drop for Listable<'_> {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o700));
+            }
+        }
+        crate::in_private_config(&["folder 0300"], |case, _| {
+            // SAFETY: geteuid has no preconditions.
+            if unsafe { libc::geteuid() } == 0 {
+                eprintln!("{case}: run as root, who lists any folder, so there is nothing to check");
+                return;
+            }
+            let choices = choices_file();
+            let olo = choices.parent().unwrap().to_owned();
+            fs::create_dir_all(&olo).unwrap();
+            let listable = Listable(&olo);
+            fs::set_permissions(&olo, fs::Permissions::from_mode(0o300)).unwrap();
+            let mut edit = Choices::read().unwrap();
+            edit.set_default("x-test/a", Some(&Handler::Ours("olo-viewer")));
+            let done = edit.save().and_then(|saved| {
+                let written = fs::read_to_string(&choices)?;
+                saved.undo().map(|()| written)
+            });
+            let gone = fs::symlink_metadata(&choices).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+            drop(listable);
+            assert!(done.as_ref().is_ok_and(|written| written.contains("x-test/a=")) && gone, "{case}: {done:?}, taken back {gone}");
+        });
+    }
+
     /// What a save of the person's choices wrote, its undo puts back
     /// (Default Apps undoes it when its kinds can't be saved after): whole
     /// when nothing else wrote since, else only its own types, so a choice
@@ -2117,6 +2187,228 @@ mod tests {
             }
             assert!(wrong.is_empty(), "{case}: {wrong:?}");
         });
+    }
+
+    /// A choice is seen at once however the person's list changes: put in
+    /// its place with the old list's time, or made readable again.
+    #[test]
+    fn a_changed_choice_is_seen_at_once() {
+        use std::os::unix::fs::PermissionsExt as _;
+        crate::in_environment(
+            &["replaced", "made readable"],
+            |_, root| crate::private_env(root),
+            |case, root| {
+                if case == "made readable" && rustix::process::geteuid().is_root() {
+                    return;
+                }
+                let apps = root.join("home/.local/share/applications");
+                fs::create_dir_all(&apps).unwrap();
+                for name in ["a", "b"] {
+                    fs::write(apps.join(format!("olo-fixture-{name}.desktop")), format!("[Desktop Entry]\nType=Application\nName={name}\nExec=olo-fixture-{name} %f\n")).unwrap();
+                }
+                let path = choices_file();
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                let list = |name: &str| format!("[Default Applications]\nx-test/t=olo-fixture-{name}.desktop;\n");
+                let chosen = || handler_cached("x-test/t").as_ref().and_then(handler_id);
+                if case == "replaced" {
+                    fs::write(&path, list("a")).unwrap();
+                    assert_eq!(chosen().as_deref(), Some("olo-fixture-a.desktop"), "{case}: the first choice");
+                    crate::replace_keeping_time(&path, list("b").as_bytes());
+                } else {
+                    fs::write(&path, list("b")).unwrap();
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+                    chosen();
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+                }
+                assert_eq!(chosen().as_deref(), Some("olo-fixture-b.desktop"), "{case}");
+            },
+        );
+    }
+
+    /// Defaults are read from the config folders `XDG_CONFIG_DIRS` names
+    /// that are absolute, and from `/etc/xdg` when it is empty.
+    #[test]
+    fn defaults_come_from_absolute_config_folders() {
+        crate::in_environment(
+            &["relative", "empty"],
+            |case, root| {
+                let mut env = crate::private_env(root);
+                env.push(("XDG_CONFIG_DIRS", if case == "relative" { "etc".into() } else { "".into() }));
+                env
+            },
+            |case, root| {
+                if case == "relative" {
+                    let apps = root.join("home/.local/share/applications");
+                    fs::create_dir_all(&apps).unwrap();
+                    fs::write(apps.join("olo-fixture-a.desktop"), "[Desktop Entry]\nType=Application\nName=A\nExec=olo-fixture-a %f\n").unwrap();
+                    fs::create_dir_all(root.join("etc")).unwrap();
+                    fs::write(root.join("etc/mimeapps.list"), "[Default Applications]\nx-test/planted=olo-fixture-a.desktop;\n").unwrap();
+                    assert_ne!(handler("x-test/planted").as_ref().and_then(handler_id).as_deref(), Some("olo-fixture-a.desktop"), "{case}");
+                } else {
+                    assert!(mimeapps_files().contains(&PathBuf::from("/etc/xdg/mimeapps.list")), "{case}");
+                }
+            },
+        );
+    }
+
+    /// A folder linked inside itself is walked once for mimeinfo.cache.
+    #[test]
+    fn a_looped_applications_folder_is_walked_once() {
+        let dir = crate::test_dir::new("xdg-mime-cache-");
+        let apps = dir.path();
+        fs::write(apps.join("x.desktop"), "[Desktop Entry]\nType=Application\nName=X\nExec=x %f\nMimeType=x-test/t;\n").unwrap();
+        symlink(".", apps.join("loop")).unwrap();
+        assert_eq!(mime_cache(apps), "[MIME Cache]\nx-test/t=x.desktop;\n");
+    }
+
+    /// The browser offer never writes or removes one of the person's lists
+    /// kept as a link to it, nor is made where a list's link points.
+    #[test]
+    fn the_browser_offer_leaves_the_persons_lists_alone() {
+        let cases = ["choices, Chrome there", "choices, Chrome gone", "copy, Chrome there", "kinds, Chrome gone", "dangling choices"];
+        crate::in_environment(
+            &cases,
+            |_, root| crate::private_env(root),
+            |case, root| {
+                let apps = root.join("home/.local/share/applications");
+                fs::create_dir_all(&apps).unwrap();
+                let offer = apps.join("olo-mimeapps.list");
+                let link = if case.starts_with("copy") {
+                    mirror_file()
+                } else if case.starts_with("kinds") {
+                    crate::mime::own_kinds_file()
+                } else {
+                    choices_file()
+                };
+                fs::create_dir_all(link.parent().unwrap()).unwrap();
+                let list = "[Default Applications]\nx-test/t=t.desktop;\n";
+                let dangling = case.starts_with("dangling");
+                if !dangling {
+                    fs::write(&offer, list).unwrap();
+                }
+                symlink(&offer, &link).unwrap();
+                if !case.ends_with("gone") {
+                    fs::write(apps.join(CHROME_ENTRY), "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=google-chrome %U\n").unwrap();
+                }
+                let offered = offer_browser(&apps);
+                let now = fs::read_to_string(&link).ok();
+                assert!(matches!(offered, Ok(false)) && now == (!dangling).then(|| list.to_owned()), "{case}: offered {offered:?}, the list {now:?}");
+            },
+        );
+    }
+
+    /// A list read through a link, to its folder or to the list itself,
+    /// is saved, and an edit is taken back, only in the folder it was read
+    /// from. Once the link names another folder, or another folder takes
+    /// that one's name, the save or the undo is refused and the folder
+    /// there now stays as it was.
+    #[test]
+    fn a_list_is_saved_only_in_the_folder_it_was_read_from() {
+        let cases = ["choices", "kinds", "choices, folder replaced", "kinds, folder replaced", "undo, folder replaced", "linked list, folder replaced", "undo, first save, folder replaced"];
+        crate::in_environment(
+            &cases,
+            |_, root| crate::private_env(root),
+            |case, root| {
+                let config = root.join("config");
+                fs::create_dir_all(&config).unwrap();
+                let profiles = root.join("profiles");
+                let (current, other, old) = (profiles.join("current"), profiles.join("other"), profiles.join("old"));
+                let fill = |dir: &Path| {
+                    fs::create_dir_all(dir).unwrap();
+                    fs::write(dir.join("default-apps.list"), "[Default Applications]\nx-test/kept=t.desktop;\n").unwrap();
+                    fs::write(dir.join("kinds.list"), "Game saves|sav|application/x-olo-kind-sav\n").unwrap();
+                };
+                fill(&current);
+                fill(&other);
+                let olo = config.join("olo");
+                let first_save = case.contains("first save");
+                if case.starts_with("linked list") {
+                    fs::create_dir_all(&olo).unwrap();
+                    symlink(current.join("default-apps.list"), olo.join("default-apps.list")).unwrap();
+                } else if !first_save {
+                    symlink(&current, &olo).unwrap();
+                }
+                let lists = |dir: &Path| ["default-apps.list", "kinds.list"].map(|f| fs::read(dir.join(f)).ok());
+                // The link is moved to another folder, or a new folder
+                // takes the old one's name (with copies of its lists when
+                // `copied`). The folder whose lists must stay comes back.
+                let elsewhere = |copied: bool| {
+                    if first_save {
+                        // The olo folder the save made goes, and another
+                        // takes its name, with a copy of the saved list.
+                        let gone = config.join("olo-old");
+                        fs::rename(&olo, &gone).unwrap();
+                        fs::create_dir(&olo).unwrap();
+                        fs::copy(gone.join("default-apps.list"), olo.join("default-apps.list")).unwrap();
+                        return olo.clone();
+                    }
+                    if !case.ends_with("folder replaced") {
+                        fs::remove_file(&olo).unwrap();
+                        symlink(&other, &olo).unwrap();
+                        return other.clone();
+                    }
+                    fs::rename(&current, &old).unwrap();
+                    fill(&current);
+                    if copied {
+                        for f in ["default-apps.list", "kinds.list"] {
+                            fs::copy(old.join(f), current.join(f)).unwrap();
+                        }
+                    }
+                    current.clone()
+                };
+                let (there, before, done) = if case.starts_with("kinds") {
+                    let mut edit = crate::mime::edit_own_kinds().unwrap();
+                    edit.kinds.push(crate::mime::OwnKind { name: "Maps".into(), extensions: vec!["map".into()], mime: "application/x-olo-kind-map".into() });
+                    let there = elsewhere(false);
+                    let before = lists(&there);
+                    (there, before, edit.list().and_then(|l| l.save()))
+                } else {
+                    let mut choices = Choices::read().unwrap();
+                    choices.set_default("x-test/t", Some(&Handler::Ours("olo-viewer")));
+                    if case.starts_with("undo") {
+                        let saved = choices.save().unwrap();
+                        let there = elsewhere(true);
+                        let before = lists(&there);
+                        (there, before, saved.undo())
+                    } else {
+                        let there = elsewhere(false);
+                        let before = lists(&there);
+                        (there, before, choices.save().map(drop))
+                    }
+                };
+                assert!(done.is_err() && lists(&there) == before, "{case}: {done:?}");
+            },
+        );
+    }
+
+    /// With no config folder (no home, an absolute XDG_DATA_HOME), Chrome's
+    /// offer is still made, and taken away once Chrome is gone.
+    #[test]
+    fn the_browser_offer_is_made_without_a_config_folder() {
+        crate::in_environment(
+            &["no config folder"],
+            |_, root| vec![("XDG_DATA_HOME", root.join("data").into())],
+            |case, root| {
+                let apps = root.join("data/applications");
+                fs::create_dir_all(&apps).unwrap();
+                let (entry, offer) = (apps.join(CHROME_ENTRY), apps.join("olo-mimeapps.list"));
+                fs::write(&entry, "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=google-chrome %U\n").unwrap();
+                let made = offer_browser(&apps);
+                let there = offer.is_file();
+                fs::remove_file(&entry).unwrap();
+                let taken = offer_browser(&apps);
+                assert!(matches!(made, Ok(true)) && there && matches!(taken, Ok(true)) && !offer.exists(), "{case}: made {made:?}, there {there}, taken away {taken:?}");
+            },
+        );
+    }
+
+    /// A lone `%%` in a command is a `%`, for one file and for many.
+    #[test]
+    fn a_lone_double_percent_is_a_percent() {
+        let one = DesktopEntry { exec: Some("app %% %f".into()), ..Default::default() };
+        assert_eq!(command_line(&one, &Target::Path("/srv/a".into())).unwrap(), ["app", "%", "/srv/a"].map(OsString::from));
+        let many = DesktopEntry { exec: Some("app %% %F".into()), ..Default::default() };
+        assert_eq!(command_line_for_many(&many, &[PathBuf::from("/srv/a"), PathBuf::from("/srv/b")]).unwrap(), ["app", "%", "/srv/a", "/srv/b"].map(OsString::from));
     }
 
     /// None of the person's lists is made where another's link points

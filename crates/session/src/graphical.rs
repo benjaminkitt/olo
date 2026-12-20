@@ -209,39 +209,48 @@ fn open_for_others(bin_dir: &Path, config: &Path, apps: &Path, choices: &Path) -
     if changed {
         put(&apps.join("mimeinfo.cache"), &olo_xdg::open::mime_cache(apps))?;
     }
+    // The copy for others is left alone when it is, or could become, one
+    // of the person's lists (one file with it, a link to it before it's
+    // there, a link that can't be followed), or two of those lists are
+    // one file: else that list would become Olo's copy.
     let mirror = config.join("olo-mimeapps.list");
-    match mirror_is_free(&[choices, &olo_xdg::mime::own_kinds_file_in(config)], &mirror) {
+    let kinds = olo_xdg::mime::own_kinds_file_in(config);
+    let lists = [choices, &mirror, &kinds];
+    match followed(&[choices, &kinds]).and_then(|()| olo_xdg::open::files_apart(&lists, &[&mirror]).map_err(|e| e.to_string())) {
         Ok(()) => {
             put(&mirror, &defaults)?;
         }
         Err(why) => log(format!("left {} as it is: {why}", mirror.display())),
     }
-    olo_xdg::open::offer_browser(apps)?;
+    olo_xdg::open::offer_browser_in(apps, &lists)?;
     Ok(())
 }
 
-/// Whether olo-session may write the copy for others, `mirror`: not when
-/// it is one of the person's `lists` (their choices, their own kinds) or
-/// could be (a link to it before it's there, a link that can't be
-/// followed, or a file that can't be looked at), else that list would
-/// become Olo's copy. Err: why not.
-fn mirror_is_free(lists: &[&Path], mirror: &Path) -> Result<(), String> {
+/// Whether each of the person's `lists` (their choices, their own kinds)
+/// can be read where it is. One that is a link that can't be followed,
+/// or is missing under a folder that is one (`olo/` kept as a link to a
+/// profile that is away), or can't be looked at, reads as no list. A
+/// copy for others made now would leave the person's choices out, and
+/// the link may name the copy once what it names is back. A list missing
+/// from a real folder, or from no folder yet, is simply none. Err: why
+/// not.
+fn followed(lists: &[&Path]) -> Result<(), String> {
     for list in lists {
-        let shown = list.display();
-        match std::fs::symlink_metadata(list) {
-            Ok(m) if m.file_type().is_symlink() => {
-                if let Err(e) = std::fs::metadata(list) {
-                    return Err(format!("{shown}, one of the person's lists, is a link that can't be followed: {e}"));
+        // The list, else each folder above it up to the first that's there.
+        for at in list.ancestors() {
+            let shown = at.display();
+            let what = if at == *list { "one of the person's lists" } else { "the folder of one of the person's lists" };
+            match std::fs::symlink_metadata(at) {
+                Ok(m) if m.file_type().is_symlink() => {
+                    if let Err(e) = std::fs::metadata(at) {
+                        return Err(format!("{shown}, {what}, is a link that can't be followed: {e}"));
+                    }
+                    break;
                 }
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("{shown}, {what}, can't be looked at: {e}")),
             }
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{shown}, one of the person's lists, can't be looked at: {e}")),
-        }
-        match olo_xdg::same_file(list, mirror) {
-            Ok(false) => {}
-            Ok(true) => return Err(format!("it is the same file as {shown}, one of the person's lists")),
-            Err(e) => return Err(format!("it can't be told apart from {shown}, one of the person's lists: {e}")),
         }
     }
     Ok(())
@@ -457,11 +466,12 @@ mod tests {
     /// The copy for others is left alone, and the rest of the setup goes
     /// on, when it is one of the person's lists (their choices, their own
     /// kinds) or could be: one file with it, a link to it before it's
-    /// there, or a link that can't be followed.
+    /// there, or a link that can't be followed (the copy there or not);
+    /// and when two of those lists are one file.
     #[test]
     fn the_copy_for_others_is_left_alone_when_it_could_be_a_persons_list() {
         let mut wrong = Vec::new();
-        for case in ["same file", "dangling", "loop", "not a folder", "kinds", "kinds dangling"] {
+        for case in ["same file", "dangling", "loop", "not a folder", "kinds", "kinds dangling", "choices are the kinds", "choices dangling, copy there", "choices' folder dangling, copy there"] {
             let scratch = crate::test_dir::new("session-alias-");
             let dir = scratch.path();
             let (config, data, runtime) = (dir.join("config"), dir.join("data"), dir.join("run"));
@@ -470,16 +480,24 @@ mod tests {
             if case == "not a folder" {
                 std::fs::create_dir_all(&config).unwrap();
                 std::fs::write(config.join("olo"), list).unwrap();
+            } else if case == "choices' folder dangling, copy there" {
+                std::fs::create_dir_all(&config).unwrap();
+                std::os::unix::fs::symlink("missing-profile", config.join("olo")).unwrap();
             } else {
                 std::fs::create_dir_all(config.join("olo")).unwrap();
                 let (link, to) = match case {
                     "loop" => (choices.clone(), "default-apps.list"),
                     "kinds" | "kinds dangling" => (config.join("olo/kinds.list"), "../olo-mimeapps.list"),
+                    "choices are the kinds" => {
+                        std::fs::write(&choices, list).unwrap();
+                        (config.join("olo/kinds.list"), "default-apps.list")
+                    }
+                    "choices dangling, copy there" => (choices.clone(), "../missing/default-apps.list"),
                     _ => (choices.clone(), "../olo-mimeapps.list"),
                 };
                 std::os::unix::fs::symlink(to, link).unwrap();
             }
-            let kept = matches!(case, "same file" | "kinds");
+            let kept = matches!(case, "same file" | "kinds" | "choices dangling, copy there" | "choices' folder dangling, copy there");
             if kept {
                 std::fs::write(&mirror, list).unwrap();
             }
@@ -491,6 +509,82 @@ mod tests {
             let copy = std::fs::read_to_string(&mirror).ok();
             if copy != kept.then(|| list.to_owned()) {
                 wrong.push(format!("{case}: the copy for others: {:?}", copy.map(|c| c.len())));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// The browser offer never takes the place of the copy for others,
+    /// even when the config folder is the applications folder.
+    #[test]
+    fn the_browser_offer_never_replaces_the_copy_for_others() {
+        let scratch = crate::test_dir::new("session-offer-");
+        let (bin, shared) = (scratch.path().join("bin"), scratch.path().join("shared"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join(olo_xdg::open::CHROME_ENTRY), "[Desktop Entry]\nType=Application\nName=Google Chrome\nExec=google-chrome %U\n").unwrap();
+        open_for_others(&bin, &shared, &shared, &olo_xdg::open::choices_file_in(&shared)).unwrap();
+        let copy = std::fs::read_to_string(shared.join("olo-mimeapps.list")).unwrap();
+        assert!(copy.starts_with("# Written by olo-session"), "{copy}");
+    }
+
+    /// The session tells what it starts the one runtime folder it uses
+    /// itself, absolute and never the folder it started in, when
+    /// `XDG_RUNTIME_DIR` or `TMPDIR` is empty or relative. (The child only
+    /// reads: no runtime file is made.)
+    #[test]
+    fn children_are_told_the_runtime_folder() {
+        const CHILD: &str = "OLO_TEST_SESSION_RUNTIME";
+        const SCRATCH: &str = "session-runtime-";
+        // XDG_RUNTIME_DIR, TMPDIR (None: the case's own `tmp`) and a
+        // resume record.
+        let cases = [("", None, None), ("run", Some("tmp"), None), ("run", Some(""), None), ("run", None, Some("{"))];
+        if let Some(case) = std::env::var_os(CHILD) {
+            let here = std::env::current_dir().unwrap();
+            let own_temp = here.join("tmp");
+            // Only in a folder of this test's own, with its case's
+            // variables, as its parent started it.
+            let scratch = here.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(SCRATCH));
+            let given = case.to_str().and_then(|c| c.parse::<usize>().ok()).and_then(|i| cases.get(i)).is_some_and(|&(runtime, temp, resume)| {
+                let var = |key: &str| std::env::var_os(key);
+                var("HOME") == Some(here.join("home").into())
+                    && var("XDG_RUNTIME_DIR") == Some(runtime.into())
+                    && var("TMPDIR") == Some(temp.map_or_else(|| own_temp.clone().into_os_string(), Into::into))
+                    && var(crate::RESUME_ENV) == resume.map(Into::into)
+            });
+            assert!(scratch && given, "{case:?}: not this test's child");
+            // The folder chosen before the session says anything: the
+            // case's own temporary folder is the one under its working
+            // folder it may be (no /run/user/UID).
+            let expected = olo_xdg::runtime_dir();
+            let resume = crate::take_resume();
+            crate::take_runtime_dir(resume.is_some());
+            let told = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_default();
+            let place = told.is_absolute() && (!told.starts_with(&here) || told == own_temp);
+            assert!(place && told == expected && told == crate::runtime_dir(), "told {told:?}, expected {expected:?}, uses {:?}", crate::runtime_dir());
+            return;
+        }
+        let mut wrong = Vec::new();
+        for (i, (runtime, temp, resume)) in cases.into_iter().enumerate() {
+            let scratch = crate::test_dir::new(SCRATCH);
+            let root = scratch.path();
+            std::fs::create_dir_all(root.join("tmp")).unwrap();
+            let temp = temp.map_or_else(|| root.join("tmp").into_os_string(), Into::into);
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env_clear()
+                .current_dir(root)
+                .env(CHILD, i.to_string())
+                .env("HOME", root.join("home"))
+                .env("TMPDIR", &temp)
+                .env("XDG_RUNTIME_DIR", runtime);
+            if let Some(resume) = resume {
+                command.env(crate::RESUME_ENV, resume);
+            }
+            let status = command.status().unwrap();
+            if !status.success() {
+                wrong.push(format!("XDG_RUNTIME_DIR={runtime:?} TMPDIR={temp:?} resume {resume:?}: {status}"));
             }
         }
         assert!(wrong.is_empty(), "{wrong:?}");

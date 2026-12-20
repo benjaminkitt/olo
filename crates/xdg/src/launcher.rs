@@ -34,12 +34,12 @@ pub fn missing_program(entry: &DesktopEntry) -> Option<String> {
     (!runnable(&program)).then_some(program)
 }
 
-/// Whether `program` (a path, or a name found as Olo finds its own and
-/// then on `PATH`) is a file that can be run.
+/// Whether `program` (a path, or a name looked for as Olo finds its own
+/// and then on `PATH`, past files that can't be run, as `execvp` does)
+/// is a file this process may run, by its own user and groups.
 fn runnable(program: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let found = if program.contains('/') { Some(PathBuf::from(program)) } else { crate::find_program(program) };
-    found.and_then(|p| std::fs::metadata(p).ok()).is_some_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    let may_run = |p: &Path| p.is_file() && fs::accessat(fs::CWD, p, fs::Access::EXEC_OK, AtFlags::EACCESS).is_ok();
+    if program.contains('/') { may_run(Path::new(program)) } else { crate::program_places(program).any(|p| may_run(&p)) }
 }
 
 /// One thing a launcher runs, its own command or one of its actions', as
@@ -449,6 +449,41 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::*;
+
+    /// A launcher's program is there only if this account can run it,
+    /// whatever execute bits others have, and a file on PATH that can't be
+    /// run doesn't hide one after it that can.
+    #[test]
+    fn a_program_is_there_only_if_it_can_be_run() {
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        crate::in_environment(
+            &["owned without its bit", "on PATH"],
+            // (Through the working folder, so a TMPDIR with `:` in it, or
+            // not UTF-8, changes no path.)
+            |_, _| vec![("PATH", "/proc/self/cwd/first:/proc/self/cwd/second".into())],
+            |case, root| {
+                let program = |dir: &str, mode: u32| {
+                    let path = root.join(dir).join("olo-fixture-program");
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(&path, "#!/bin/sh\n").unwrap();
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+                    path
+                };
+                let entry = |try_exec: &str| DesktopEntry { exec: Some("olo-fixture-program".into()), try_exec: Some(try_exec.into()), ..Default::default() };
+                if case == "on PATH" {
+                    program("first", 0o644);
+                    program("second", 0o755);
+                    assert_eq!(missing_program(&entry("olo-fixture-program")), None, "{case}");
+                } else {
+                    program("first", 0o655);
+                    let path = "/proc/self/cwd/first/olo-fixture-program";
+                    assert_eq!(missing_program(&entry(path)), Some(path.to_owned()), "{case}");
+                }
+            },
+        );
+    }
 
     #[test]
     fn launcher_ignores_writable_records_and_directories() {

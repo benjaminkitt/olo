@@ -422,9 +422,8 @@ const CACHE_PICTURES: &str = "styled-edit/pictures";
 /// Olo's picture cache. Pictures with no file of their own wait here
 /// for their document to be saved.
 pub fn holding() -> PathBuf {
-    let cache = olo_xdg::cache_dir();
-    if cache.is_absolute() {
-        return cache.join(CACHE_PICTURES);
+    if let Some(cache) = olo_xdg::user_cache_home() {
+        return cache.join("olo").join(CACHE_PICTURES);
     }
     // A document resolves relative picture paths from its own folder.
     let temp = std::path::absolute(std::env::temp_dir()).unwrap_or_else(|_| PathBuf::from("/tmp"));

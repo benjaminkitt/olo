@@ -334,8 +334,7 @@ pub fn command(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let path = olo_protocol::services::socket_path(&runtime, &olo_xdg::display_name());
+    let path = olo_protocol::services::socket_path(&crate::runtime_dir(), &olo_xdg::display_name());
     let said = (|| -> std::io::Result<Said> {
         let mut stream = UnixStream::connect(&path)?;
         stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;

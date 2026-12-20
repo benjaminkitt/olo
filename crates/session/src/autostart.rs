@@ -85,10 +85,8 @@ pub fn chosen(personal: &Path, system: &[PathBuf]) -> Vec<PathBuf> {
 /// Start the person's login items (call once, at login, off the main
 /// thread).
 pub fn start() {
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")));
-    let Some(config) = config else { return };
-    let dirs = std::env::var("XDG_CONFIG_DIRS").unwrap_or_else(|_| "/etc/xdg".into());
-    let system: Vec<PathBuf> = dirs.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join("autostart")).collect();
+    let Some(config) = olo_xdg::user_config_home() else { return };
+    let system: Vec<PathBuf> = olo_xdg::system_config_dirs().into_iter().map(|d| d.join("autostart")).collect();
     for path in chosen(&config.join("autostart"), &system) {
         let Some(entry) = olo_xdg::desktop_entry::parse_file(&path) else { continue };
         match olo_xdg::open::launch_line(&entry) {

@@ -63,11 +63,7 @@ pub fn missing(system: &str, own: &str, has: impl Fn(&str) -> bool) -> Vec<(&'st
 pub const SYSTEM_CONF: &str = "etc/locale.conf";
 
 fn own_conf() -> std::path::PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
-        .join("locale.conf")
+    crate::config_home().join("locale.conf")
 }
 
 /// What an environment that has `has(name)` lacks of the system's and

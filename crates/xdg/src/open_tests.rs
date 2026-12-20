@@ -84,7 +84,9 @@ fn icon_and_mime_readers_skip_nonregular_inputs() {
                 .env("OLO_DATA", root.join("data"))
                 .env("XDG_CONFIG_HOME", root.join("config"))
                 .env("TMPDIR", root)
-                .env("XDG_DATA_DIRS", "bad:good");
+                // (Through the working folder, so a TMPDIR with `:` in it
+                // can't split them.)
+                .env("XDG_DATA_DIRS", "/proc/self/cwd/bad:/proc/self/cwd/good");
             let child = {
                 let _spawning = TEST_CHILD_SPAWN.lock().unwrap();
                 command.spawn().unwrap()

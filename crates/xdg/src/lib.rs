@@ -74,10 +74,23 @@ pub fn own_icons_stamp<'a>(theme: &str, names: impl Iterator<Item = &'a str>) ->
     themes::recolour(theme).map(svg::Recolour::key).hash(&mut h);
     for name in names {
         let path = own_icon(theme, name);
-        let meta = path.as_ref().and_then(|p| std::fs::metadata(p).ok());
-        (path, meta.as_ref().map(std::fs::Metadata::len), meta.and_then(|m| m.modified().ok())).hash(&mut h);
+        let stamp = path.as_deref().and_then(file_stamp);
+        (path, stamp).hash(&mut h);
     }
     h.finish()
+}
+
+/// What tells a file changed: when its text and its permissions last
+/// changed, its mode, which file it is and how long it is (none: it can't
+/// be looked at). A file put in place with the old one's time, or made
+/// readable again, has another.
+pub(crate) type FileStamp = (std::time::SystemTime, i64, i64, u32, u64, u64, u64);
+
+/// [`FileStamp`] of the file at `path`, through links.
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.ctime(), m.ctime_nsec(), m.mode(), m.dev(), m.ino(), m.len()))
 }
 
 /// Directories holding Olo's data (icons/, backgrounds/, ...).
@@ -133,8 +146,8 @@ pub fn data_dirs() -> &'static [PathBuf] {
                 v.push(d);
             }
         }
-        if let Some(home) = std::env::var_os("HOME") {
-            let installed = Path::new(&home).join(".local/share/olo");
+        if let Some(home) = home_dir() {
+            let installed = home.join(".local/share/olo");
             // The tree it was built from (recorded by the installer): new
             // data shows up there before an upgrade copies it over.
             let tree = reference::read_text(&installed.join("build-dir"), BUILD_DIR_LIMIT).and_then(|t| Path::new(t.trim()).ancestors().nth(2).map(|r| r.join("data")));
@@ -182,16 +195,37 @@ pub fn fonts_dir() -> Option<PathBuf> {
     data_dirs().iter().map(|d| d.join("fonts")).find(|d| d.is_dir())
 }
 
-/// The freedesktop data directories, most important first ($HOME first).
+/// The freedesktop data directories, most important first
+/// ([`xdg_data_dirs_from`]), then Flatpak's exports.
 pub fn xdg_data_dirs() -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        v.push(Path::new(&home).join(".local/share"));
+    let mut v = xdg_data_dirs_from(|key| std::env::var_os(key));
+    let flatpak = PathBuf::from("/var/lib/flatpak/exports/share");
+    if !v.contains(&flatpak) {
+        v.push(flatpak);
     }
-    let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    v.extend(sys.split(':').filter(|s| !s.is_empty()).map(PathBuf::from));
-    v.push("/var/lib/flatpak/exports/share".into());
     v
+}
+
+/// The freedesktop data directories in the environment `var` gives, most
+/// important first: the person's ([`user_data_home`]), then the absolute
+/// ones `XDG_DATA_DIRS` names (the spec's two when it's unset or empty),
+/// each once. A relative entry is left out, as the spec says.
+pub(crate) fn xdg_data_dirs_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = user_home_from(&var, "XDG_DATA_HOME", ".local/share").into_iter().collect();
+    let system = var("XDG_DATA_DIRS").filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    for dir in std::env::split_paths(&system).filter(|d| d.is_absolute()) {
+        if !v.contains(&dir) {
+            v.push(dir);
+        }
+    }
+    v
+}
+
+/// The system's config directories, most important first: the absolute
+/// ones `XDG_CONFIG_DIRS` names, or `/etc/xdg` when it's unset or empty.
+pub fn system_config_dirs() -> Vec<PathBuf> {
+    let dirs = std::env::var_os("XDG_CONFIG_DIRS").filter(|d| !d.is_empty()).unwrap_or_else(|| "/etc/xdg".into());
+    std::env::split_paths(&dirs).filter(|d| d.is_absolute()).collect()
 }
 
 /// Find the best source file for `name` at `px` device pixels, in the
@@ -426,9 +460,16 @@ pub fn icon_for_app(app_id: &str) -> Option<String> {
 /// Where program `name` is installed: beside the running executable (so a
 /// dev build finds its sibling dev builds), then on PATH.
 pub fn find_program(name: &str) -> Option<PathBuf> {
+    program_places(name).find(|p| p.is_file())
+}
+
+/// Where program `name` may be, in the order [`find_program`] looks.
+pub(crate) fn program_places(name: &str) -> impl Iterator<Item = PathBuf> {
     let beside = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(name)));
     let path = std::env::var_os("PATH").unwrap_or_default();
-    beside.into_iter().chain(std::env::split_paths(&path).map(|d| d.join(name))).find(|p| p.is_file())
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let name = name.to_owned();
+    beside.into_iter().chain(dirs.into_iter().map(move |d| d.join(&name)))
 }
 
 /// Olo's pointer as an XCursor theme, for programs that draw their own
@@ -584,21 +625,28 @@ pub fn upgrade_env(cmd: &mut std::process::Command) {
     }
 }
 
-/// The user's runtime directory (`XDG_RUNTIME_DIR`, where the session's
-/// sockets and per-display files are). A program started with a bare
-/// environment (a coding agent's MCP server: Codex passes only HOME, PATH
-/// and a few more) finds the standard one, /run/user/UID, when it's
-/// there and the user's; else the temporary directory.
+/// The user's runtime directory (`XDG_RUNTIME_DIR` if it's absolute,
+/// where the session's sockets and per-display files are). A program
+/// started with a bare environment (a coding agent's MCP server: Codex
+/// passes only HOME, PATH and a few more) or a relative one finds the
+/// standard one, /run/user/UID, when it's there and the user's; else the
+/// temporary directory if `TMPDIR` is absolute, else /tmp. Never a
+/// relative folder.
 pub fn runtime_dir() -> std::path::PathBuf {
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) {
-        return dir.into();
+    runtime_dir_under(Path::new("/run/user"))
+}
+
+/// [`runtime_dir`], with the per-user runtime folders in `users`.
+fn runtime_dir_under(users: &Path) -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|d| d.is_absolute()) {
+        return dir;
     }
     // SAFETY: getuid can't fail.
     let uid = unsafe { libc::getuid() };
-    let standard = std::path::PathBuf::from(format!("/run/user/{uid}"));
+    let standard = users.join(uid.to_string());
     match std::fs::metadata(&standard) {
         Ok(m) if m.is_dir() && std::os::unix::fs::MetadataExt::uid(&m) == uid => standard,
-        _ => std::env::temp_dir(),
+        _ => Some(std::env::temp_dir()).filter(|d| d.is_absolute()).unwrap_or_else(|| PathBuf::from("/tmp")),
     }
 }
 
@@ -737,26 +785,59 @@ pub fn config_dir() -> PathBuf {
 }
 
 pub(crate) fn config_home() -> PathBuf {
-    user_config_home().unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config"))
+    base_dir("XDG_CONFIG_HOME", ".config")
+}
+
+/// Where Olo's folders are when there's no absolute home folder (no
+/// `$HOME`, or a relative one): under a file, where no folder can be
+/// made, by root either (ENOTDIR). Settings there can't be read or
+/// written, and never land in the folder a program started in or in the
+/// account's real home.
+const NO_HOME: &str = "/dev/null";
+
+/// The folder the XDG variable `key` names if it's absolute, else
+/// `default` in the home folder ([`user_home_from`]), else in [`NO_HOME`].
+fn base_dir(key: &str, default: &str) -> PathBuf {
+    user_home_from(|k| std::env::var_os(k), key, default).unwrap_or_else(|| Path::new(NO_HOME).join(default))
+}
+
+/// The person's home folder: `$HOME` if it's absolute; None if it's
+/// unset, empty or relative. It never falls back to the password
+/// database: a program started without HOME, such as a test kept out of
+/// the real home, must not reach the account's home.
+pub fn home_dir() -> Option<PathBuf> {
+    home_from(|key| std::env::var_os(key))
+}
+
+/// [`home_dir`], with `$HOME` from the environment `var` gives.
+fn home_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf> {
+    var("HOME").map(PathBuf::from).filter(|h| h.is_absolute())
 }
 
 /// The person's config folder: `$XDG_CONFIG_HOME` if it's absolute, else
-/// `~/.config` if the home folder is; None if neither is (the XDG spec
-/// says a relative path is to be ignored).
+/// `~/.config` in the home folder ([`home_dir`]); None if there's neither
+/// (the XDG spec says a relative path is to be ignored).
 pub fn user_config_home() -> Option<PathBuf> {
     user_home_from(|key| std::env::var_os(key), "XDG_CONFIG_HOME", ".config")
 }
 
+/// The person's cache folder: `$XDG_CACHE_HOME` if it's absolute, else
+/// `~/.cache` in the home folder ([`home_dir`]); None if there's neither.
+pub fn user_cache_home() -> Option<PathBuf> {
+    user_home_from(|key| std::env::var_os(key), "XDG_CACHE_HOME", ".cache")
+}
+
 /// The person's data folder: `$XDG_DATA_HOME` if it's absolute, else
-/// `~/.local/share` if the home folder is; None if neither is.
+/// `~/.local/share` in the home folder ([`home_dir`]); None if there's
+/// neither.
 pub fn user_data_home() -> Option<PathBuf> {
     user_home_from(|key| std::env::var_os(key), "XDG_DATA_HOME", ".local/share")
 }
 
 /// The folder variable `key` names if it's absolute, else `default` in
-/// the home folder if that is, in the environment `var` gives.
+/// the home folder ([`home_dir`]), in the environment `var` gives.
 pub(crate) fn user_home_from(var: impl Fn(&str) -> Option<std::ffi::OsString>, key: &str, default: &str) -> Option<PathBuf> {
-    var(key).map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| var("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).map(|h| h.join(default)))
+    var(key).map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| home_from(&var).map(|h| h.join(default)))
 }
 
 /// Write `bytes` to a file made for this write alone beside `path`, then
@@ -774,37 +855,66 @@ pub fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// [`replace_file`], with `after_write` run once the bytes are written,
 /// before the old file's mode is looked at again (a test's way in).
 fn replace_file_with(path: &Path, bytes: &[u8], after_write: impl FnOnce()) -> std::io::Result<()> {
-    use std::io::{ErrorKind, Write};
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let name = path.file_name().ok_or(ErrorKind::InvalidInput)?;
-    let dir = path.parent().unwrap_or(Path::new(""));
-    if !dir.as_os_str().is_empty() {
+    let (dir, name) = leaf(path)?;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
         std::fs::create_dir_all(dir)?;
+        dir
+    };
+    replace_in(&open_folder(dir)?, name, bytes, after_write, || Ok(()))
+}
+
+/// The folder `path` is in and its name there, for a file to be replaced.
+/// A path whose last part is empty, `.` or `..` (one that ends in `/`,
+/// `/.` or `/..`) names a folder, whatever `Path` drops of it, and is
+/// refused. The bytes are read as they are, so a name that isn't UTF-8
+/// stays whole.
+fn leaf(path: &Path) -> std::io::Result<(&Path, &std::ffi::OsStr)> {
+    use std::os::unix::ffi::OsStrExt;
+    let last = path.as_os_str().as_bytes().rsplit(|&b| b == b'/').next().unwrap_or_default();
+    match (path.parent(), path.file_name()) {
+        (Some(folder), Some(name)) if !matches!(last, b"" | b"." | b"..") => Ok((folder, name)),
+        _ => Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "the path of a file to replace ends in a folder")),
     }
+}
+
+/// A handle on the folder `dir`, to write in it whatever its name comes
+/// to name later. It is only a place to work from (`O_PATH`), so a folder
+/// its owner may write in but not list (mode 0300) opens too.
+fn open_folder(dir: &Path) -> std::io::Result<rustix::fd::OwnedFd> {
+    use rustix::fs::{Mode, OFlags};
+    Ok(rustix::fs::open(dir, OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty())?)
+}
+
+/// [`replace_file`] of `name` in the folder `folder` is a handle on: a new
+/// file made beside it, then renamed over it, all through that handle.
+/// `before_rename` runs once the new file is written, right before it is
+/// renamed: if it fails, the new file is removed and nothing is replaced.
+fn replace_in(folder: &rustix::fd::OwnedFd, name: &std::ffi::OsStr, bytes: &[u8], after_write: impl FnOnce(), before_rename: impl FnOnce() -> std::io::Result<()>) -> std::io::Result<()> {
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+    use std::io::{ErrorKind, Write};
+    use std::os::unix::fs::PermissionsExt;
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     // A regular file's permission bits (none: nothing there, or no
     // regular file).
-    let mode_of = || match std::fs::symlink_metadata(path) {
-        Ok(m) => Ok(m.is_file().then(|| m.permissions().mode() & 0o777)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+    let mode_of = || match rustix::fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(st) => Ok((FileType::from_raw_mode(st.st_mode) == FileType::RegularFile).then_some(st.st_mode & 0o777)),
+        Err(rustix::io::Errno::NOENT) => Ok(None),
+        Err(e) => Err(std::io::Error::from(e)),
     };
     let mode = mode_of()?;
-    let mut after_write = Some(after_write);
+    let (mut after_write, mut before_rename) = (Some(after_write), Some(before_rename));
     for _ in 0..100 {
-        let mut temporary = std::ffi::OsString::from(".");
-        temporary.push(name);
-        temporary.push(format!(".{}.{}.new", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-        let temporary = dir.join(temporary);
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        if mode.is_some() {
-            options.mode(0o600);
-        }
-        let mut file = match options.open(&temporary) {
-            Ok(file) => file,
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+        // Short, whatever the name's length (up to the 255 bytes a name may
+        // have).
+        let temporary = std::ffi::OsString::from(format!(".olo-new.{}.{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let made = Mode::from_raw_mode(if mode.is_some() { 0o600 } else { 0o666 });
+        let mut file = match rustix::fs::openat(folder, temporary.as_os_str(), flags, made) {
+            Ok(fd) => std::fs::File::from(fd),
+            Err(rustix::io::Errno::EXIST) => continue,
+            Err(e) => return Err(e.into()),
         };
         let written = file.write_all(bytes).and_then(|()| {
             if let Some(after_write) = after_write.take() {
@@ -814,25 +924,96 @@ fn replace_file_with(path: &Path, bytes: &[u8], after_write: impl FnOnce()) -> s
             mode_of()?.or(mode).map_or(Ok(()), |m| file.set_permissions(std::fs::Permissions::from_mode(m)))
         });
         drop(file);
-        let replaced = written.and_then(|()| std::fs::rename(&temporary, path));
+        let replaced = written.and_then(|()| before_rename.take().map_or(Ok(()), |check| check())).and_then(|()| Ok(rustix::fs::renameat(folder, temporary.as_os_str(), folder, name)?));
         if replaced.is_err() {
-            let _ = std::fs::remove_file(&temporary);
+            let _ = rustix::fs::unlinkat(folder, temporary.as_os_str(), AtFlags::empty());
         }
         return replaced;
     }
     Err(ErrorKind::AlreadyExists.into())
 }
 
-/// Where a list the person keeps as a link is: the file the link names,
-/// in full (none: `path` is no link, or nothing is there). A link to
-/// nothing is NotFound.
-pub(crate) fn list_link(path: &Path) -> std::io::Result<Option<PathBuf>> {
+/// Where a list the person keeps was read ([`list_place`]): its full
+/// path, and the deepest folder above that path that was there then, by
+/// its device and inode, so another folder made under that one's name is
+/// told apart from it.
+#[derive(Clone, Debug)]
+pub(crate) struct ListPlace {
+    pub(crate) path: PathBuf,
+    folder: PathBuf,
+    id: (u64, u64),
+}
+
+impl ListPlace {
+    /// Whether `list` is still where it was read: the same full path, in
+    /// the same folder. Its link or a folder's above it naming another, or
+    /// another folder in that one's place, is an error.
+    pub(crate) fn check(&self, list: &Path) -> std::io::Result<()> {
+        let (path, _) = place_of(list)?;
+        if path != self.path || folder_id(&self.folder).ok() != Some(self.id) {
+            return Err(link_moved());
+        }
+        Ok(())
+    }
+}
+
+/// Where a list the person keeps is, in full: for a link, the file the
+/// link names (a link to nothing is NotFound); else its name in the real
+/// folder it is in ([`entry_place`]). A list read through a link, to it
+/// or to a folder above it, is known by that folder, wherever the link
+/// points later and whatever folder takes that one's name.
+pub(crate) fn list_place(path: &Path) -> std::io::Result<ListPlace> {
+    let (path, folder) = place_of(path)?;
+    let id = folder_id(&folder)?;
+    Ok(ListPlace { path, folder, id })
+}
+
+/// [`list_place`]'s full path, and the deepest folder above it that is
+/// there.
+fn place_of(path: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(path).map(Some),
-        Ok(_) => Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Ok(m) if m.file_type().is_symlink() => {
+            let place = std::fs::canonicalize(path)?;
+            let folder = place.parent().unwrap_or(Path::new("/")).to_owned();
+            Ok((place, folder))
+        }
+        Ok(_) => in_real_folder(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => in_real_folder(path),
         Err(e) => Err(e),
     }
+}
+
+/// A folder's device and inode, itself and not what a link there names.
+fn folder_id(folder: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::symlink_metadata(folder)?;
+    Ok((m.dev(), m.ino()))
+}
+
+/// `path`'s name in the real folder it is in: the deepest folder above it
+/// that is there, through every link, then the rest of the path as given.
+pub(crate) fn entry_place(path: &Path) -> std::io::Result<PathBuf> {
+    in_real_folder(path).map(|(place, _)| place)
+}
+
+/// [`entry_place`], and that deepest folder.
+fn in_real_folder(path: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
+    let mut rest = Vec::new();
+    let mut at = path;
+    while let (Some(name), Some(parent)) = (at.file_name(), at.parent()) {
+        rest.push(name);
+        let folder = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
+        match std::fs::canonicalize(folder) {
+            Ok(folder) => {
+                let mut place = folder.clone();
+                place.extend(rest.iter().rev());
+                return Ok((place, folder));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => at = parent,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a list's path names no file"))
 }
 
 /// A list's link names another file than when the list was read.
@@ -841,20 +1022,72 @@ pub(crate) fn link_moved() -> std::io::Error {
 }
 
 /// [`replace_file`] for a list the person keeps (their choices, their own
-/// kinds), read where `link` says ([`list_link`]): through a link, to the
+/// kinds), read at `place` ([`list_place`]): through a link, to the
 /// regular file it names, so the link stays (a list kept in a dotfiles
-/// folder). A link that names another file than when the list was read,
-/// or what isn't a regular file, is an error, and nothing is written.
-pub(crate) fn replace_listed_file(path: &Path, bytes: &[u8], link: Option<&Path>) -> std::io::Result<()> {
-    let now = list_link(path)?;
-    if now.as_deref() != link {
+/// folder), and in the folder it was read from. A list whose place has
+/// changed since ([`ListPlace::check`]), or a link to what isn't a
+/// regular file, is an error, and nothing is written.
+///
+/// The list's own folder is made if it isn't there (`olo/`, the first
+/// time), opened, checked to be the one at its name, and written in
+/// through that handle. The place and the folder are checked again once
+/// the new text is written, right before it is published, so a folder
+/// moved meanwhile gets nothing. What comes back is where the list now
+/// is, bound to that folder, so taking the save back later finds a
+/// folder put in that one's place.
+pub(crate) fn replace_listed_file(path: &Path, bytes: &[u8], place: &ListPlace) -> std::io::Result<ListPlace> {
+    replace_listed_file_with(path, bytes, place, || ())
+}
+
+/// [`replace_listed_file`], with `after_write` run once the bytes are
+/// written (a test's way in).
+fn replace_listed_file_with(path: &Path, bytes: &[u8], place: &ListPlace, after_write: impl FnOnce()) -> std::io::Result<ListPlace> {
+    use std::io::ErrorKind;
+    place.check(path)?;
+    let linked = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if linked && !std::fs::symlink_metadata(&place.path)?.is_file() {
+        return Err(std::io::Error::new(ErrorKind::InvalidInput, "a list's link names no regular file"));
+    }
+    let (parent, name) = leaf(&place.path)?;
+    std::fs::create_dir_all(parent)?;
+    let folder = open_folder(parent)?;
+    let opened = rustix::fs::fstat(&folder)?;
+    let id = (opened.st_dev, opened.st_ino);
+    // Still where it was read, and the folder opened is the one there.
+    let still_there = || {
+        place.check(path)?;
+        if folder_id(parent).ok() != Some(id) {
+            return Err(link_moved());
+        }
+        Ok(())
+    };
+    still_there()?;
+    replace_in(&folder, name, bytes, after_write, still_there)?;
+    Ok(ListPlace { path: place.path.clone(), folder: parent.to_owned(), id })
+}
+
+/// Removes a list a save made (taking that save back), at `place`
+/// ([`ListPlace::check`]), through a handle on its folder, and only when
+/// that folder is the one the save wrote in: a folder put in its place
+/// keeps its list. Nothing there is no error.
+pub(crate) fn remove_listed_file(path: &Path, place: &ListPlace) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    place.check(path)?;
+    let (parent, name) = leaf(&place.path)?;
+    let folder = match open_folder(parent) {
+        Ok(folder) => folder,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let opened = rustix::fs::fstat(&folder)?;
+    let id = (opened.st_dev, opened.st_ino);
+    if (place.folder == parent && id != place.id) || folder_id(parent).ok() != Some(id) {
         return Err(link_moved());
     }
-    let Some(target) = now else { return replace_file(path, bytes) };
-    if !std::fs::symlink_metadata(&target)?.is_file() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "a list's link names no regular file"));
+    match rustix::fs::unlinkat(&folder, name, rustix::fs::AtFlags::empty()) {
+        Ok(()) | Err(rustix::io::Errno::NOENT) => Ok(()),
+        Err(e) => Err(e.into()),
     }
-    replace_file(&target, bytes)
 }
 
 /// Whether `a` and `b` are one file, through links and hard links alike
@@ -876,22 +1109,20 @@ pub fn terminal_welcome_path() -> PathBuf {
 
 /// Olo's cache directory (`$XDG_CACHE_HOME/olo`).
 pub fn cache_dir() -> PathBuf {
-    let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".cache")).join("olo")
+    base_dir("XDG_CACHE_HOME", ".cache").join("olo")
 }
 
 /// Olo's data directory (`$XDG_DATA_HOME/olo`): what the person makes
 /// with Olo's apps that isn't a document of theirs elsewhere (To-Do's
 /// lists).
 pub fn data_dir() -> PathBuf {
-    user_data_home().unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")).join("olo")
+    base_dir("XDG_DATA_HOME", ".local/share").join("olo")
 }
 
 /// Olo's state directory (`$XDG_STATE_HOME/olo`): what programs
 /// keep between runs that is neither a setting nor a cache (histories).
 pub fn state_dir() -> PathBuf {
-    let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".local/state")).join("olo")
+    base_dir("XDG_STATE_HOME", ".local/state").join("olo")
 }
 
 /// The variable naming the folder the screens keep their state in (a
@@ -961,9 +1192,8 @@ pub fn display_path(p: &Path) -> String {
 /// A user folder from `user-dirs.dirs` (`"PICTURES"`, `"DESKTOP"`, ...), if
 /// it is set and exists; otherwise None (callers fall back to home).
 pub fn user_dir(name: &str) -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
-    user_dir_in(name, &home, &config)
+    let home = home_dir()?;
+    user_dir_in(name, &home, &config_home())
 }
 
 /// [`user_dir`] for the home folder `home` whose settings are in
@@ -1114,6 +1344,101 @@ pub(crate) fn in_private_config_with(cases: &[&str], config: impl Fn(&str, &Path
     }
 }
 
+/// Run `run` in a child of this test for each of `cases`, with only the
+/// variables `env` gives it and a temporary folder, in a folder of its
+/// own (its working folder). Every case runs, and the test fails naming
+/// each case that failed.
+#[cfg(test)]
+pub(crate) fn in_environment(cases: &[&str], env: impl Fn(&str, &Path) -> Vec<(&'static str, std::ffi::OsString)>, run: impl FnOnce(&str, &Path)) {
+    use std::ffi::OsString;
+    const CASE: &str = "OLO_TEST_XDG_ENVIRONMENT";
+    const SCRATCH: &str = "xdg-env-";
+    // A case's whole environment: its name, its temporary folder and
+    // what `env` gives.
+    let given = |case: &str, root: &Path| {
+        let mut vars: std::collections::BTreeMap<OsString, OsString> = [(CASE.into(), case.into()), ("TMPDIR".into(), root.into())].into_iter().collect();
+        vars.extend(env(case, root).into_iter().map(|(k, v)| (OsString::from(k), v)));
+        vars
+    };
+    if let Some(case) = std::env::var_os(CASE) {
+        // A case runs only in the folder and environment its parent gave
+        // it: the variable inherited by a test run elsewhere stops here,
+        // before anything is touched.
+        let root = std::env::current_dir().unwrap();
+        let case = case.to_str().and_then(|c| cases.iter().find(|k| **k == c)).copied();
+        let scratch = root.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(SCRATCH));
+        let ours = case.is_some_and(|case| scratch && std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>() == given(case, &root));
+        assert!(ours, "{case:?}: not in the folder and environment this test gives a case");
+        run(case.unwrap(), &root);
+        return;
+    }
+    let mut failed = Vec::new();
+    for case in cases {
+        let scratch = crate::test_dir::new(SCRATCH);
+        let root = &scratch.path().canonicalize().unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command.args(["--exact", std::thread::current().name().unwrap(), "--nocapture"]).current_dir(root).env_clear().envs(given(case, root));
+        let mut child = {
+            let _spawning = TEST_CHILD_SPAWN.lock().unwrap();
+            command.spawn().unwrap()
+        };
+        // Told when the child has ended, without reaping it: only `child`
+        // reaps it, so killing it can't reach another process given its id.
+        let pid = child.id();
+        let (sent, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let waited = loop {
+                // SAFETY: waitid writes only into `info`, this thread's own.
+                let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+                // SAFETY: as above; WNOWAIT leaves the child to be reaped.
+                if unsafe { libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0 {
+                    break Ok(());
+                }
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    break Err(error);
+                }
+            };
+            let _ = sent.send(waited);
+        });
+        // A hang guard only: a case waits on nothing. The child is waited
+        // for unkilled only once waitid has said it ended.
+        let why = match ended.recv_timeout(std::time::Duration::from_secs(75)) {
+            Ok(Ok(())) => {
+                let status = child.wait().unwrap();
+                if !status.success() {
+                    failed.push(format!("{case}: {status}"));
+                }
+                continue;
+            }
+            Ok(Err(error)) => format!("waitid: {error}"),
+            Err(_) => "did not return".to_owned(),
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        failed.push(format!("{case}: {why}"));
+    }
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// What a case of [`in_environment`] needs for a home, config and data
+/// folder of its own under `root`.
+#[cfg(test)]
+pub(crate) fn private_env(root: &Path) -> Vec<(&'static str, std::ffi::OsString)> {
+    vec![("HOME", root.join("home").into()), ("XDG_CONFIG_HOME", root.join("config").into()), ("OLO_DATA", root.join("data").into())]
+}
+
+/// Put `bytes` in `path`'s place as a new file with the old one's
+/// modification time, as a sync tool or an editor that keeps times does.
+#[cfg(test)]
+pub(crate) fn replace_keeping_time(path: &Path, bytes: &[u8]) {
+    let when = std::fs::metadata(path).unwrap().modified().unwrap();
+    let new = path.with_extension("replacement");
+    std::fs::write(&new, bytes).unwrap();
+    std::fs::File::options().write(true).open(&new).unwrap().set_modified(when).unwrap();
+    std::fs::rename(&new, path).unwrap();
+}
+
 #[cfg(test)]
 mod user_dir_tests {
     use super::*;
@@ -1168,6 +1493,167 @@ mod config_read_tests {
         let name = CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
         // SAFETY: The name is NUL-terminated and points inside the test's private directory.
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    }
+
+    /// MIME types, globs, broader kinds and icons come from the data
+    /// folders the XDG variables name: an absolute `XDG_DATA_HOME`, the
+    /// absolute entries of `XDG_DATA_DIRS`, and the spec's folders when it
+    /// is empty.
+    #[test]
+    fn types_and_icons_come_from_the_xdg_data_folders() {
+        const KIND: &str = "application/x-olo-fixture-data";
+        crate::in_environment(
+            &["data home", "relative entry", "empty"],
+            |case, root| {
+                let mut env = crate::private_env(root);
+                env.push(match case {
+                    "data home" => ("XDG_DATA_HOME", root.join("share").into()),
+                    "relative entry" => ("XDG_DATA_DIRS", "share".into()),
+                    _ => ("XDG_DATA_DIRS", "".into()),
+                });
+                env
+            },
+            |case, root| {
+                let share = root.join("share");
+                fs::create_dir_all(share.join("mime")).unwrap();
+                fs::write(share.join("mime/globs2"), format!("50:{KIND}:*.olo-fixture-data\n")).unwrap();
+                fs::write(share.join("mime/types"), format!("{KIND}\n")).unwrap();
+                fs::write(share.join("mime/subclasses"), format!("{KIND} text/plain\n")).unwrap();
+                let icons = share.join("icons/hicolor/scalable/apps");
+                fs::create_dir_all(&icons).unwrap();
+                fs::write(icons.join("olo-fixture-data.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#).unwrap();
+                let seen = [
+                    mime::known().iter().any(|t| t == KIND),
+                    mime::from_name("x.olo-fixture-data").as_deref() == Some(KIND),
+                    mime::broader_of(KIND).iter().any(|t| t == "text/plain"),
+                    find_icon_in("classic", "olo-fixture-data", 32).is_some(),
+                ];
+                match case {
+                    "data home" => assert_eq!(seen, [true; 4], "{case}: types, globs, broader kinds, icons"),
+                    "relative entry" => assert_eq!(seen, [false; 4], "{case}: types, globs, broader kinds, icons"),
+                    _ => {
+                        if let Some(first) = fs::read_to_string("/usr/share/mime/types").ok().and_then(|t| t.lines().next().map(str::to_owned)) {
+                            assert!(mime::known().contains(&first), "{case}: {first} is unknown");
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    /// With no absolute home folder in the environment (none, or a relative
+    /// one) and XDG variables that aren't absolute, the person has no
+    /// folders of their own and Olo's can't be made, never under the
+    /// folder a program started in.
+    #[test]
+    fn folders_never_fall_back_to_the_working_folder() {
+        crate::in_environment(
+            &["no home", "relative home", "relative variables"],
+            |case, _| match case {
+                "no home" => Vec::new(),
+                "relative home" => vec![("HOME", "home".into())],
+                _ => ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"].into_iter().map(|k| (k, "rel".into())).chain([("HOME", "".into())]).collect(),
+            },
+            |case, root| {
+                let mut folders = vec![config_dir(), data_dir(), cache_dir(), state_dir(), open::choices_file(), mime::own_kinds_file()];
+                folders.extend(xdg_data_dirs());
+                folders.extend(cursors::icon_dirs());
+                let wrong: Vec<_> = folders.iter().filter(|f| !f.is_absolute() || f.starts_with(root)).collect();
+                let own = [home_dir(), user_config_home(), user_data_home(), user_cache_home()];
+                let made: Vec<_> = [config_dir(), data_dir(), cache_dir(), state_dir()].into_iter().filter(|f| fs::create_dir_all(f).is_ok()).collect();
+                assert!(wrong.is_empty() && own.iter().all(Option::is_none) && made.is_empty(), "{case}: {wrong:?}, {own:?}, made {made:?}");
+            },
+        );
+    }
+
+    /// The runtime folder is absolute whatever `XDG_RUNTIME_DIR` and
+    /// `TMPDIR` say: the standard one when it's there, else the temporary
+    /// folder if that is absolute, else /tmp.
+    #[test]
+    fn the_runtime_folder_is_always_absolute() {
+        let cases = ["relative variable", "empty variable, relative temporary folder", "empty temporary folder", "standard folder"];
+        crate::in_environment(
+            &cases,
+            |case, _| {
+                let runtime = if case.starts_with("empty variable") { "" } else { "run" };
+                let temp = match case {
+                    "empty variable, relative temporary folder" => Some("tmp"),
+                    "empty temporary folder" => Some(""),
+                    _ => None,
+                };
+                [("XDG_RUNTIME_DIR", runtime)].into_iter().chain(temp.map(|t| ("TMPDIR", t))).map(|(k, v)| (k, v.into())).collect()
+            },
+            |case, root| {
+                let users = root.join("users");
+                // SAFETY: getuid can't fail.
+                let mine = users.join(unsafe { libc::getuid() }.to_string());
+                let expected = match case {
+                    "relative variable" => root.to_owned(),
+                    "standard folder" => {
+                        fs::create_dir_all(&mine).unwrap();
+                        mine
+                    }
+                    _ => PathBuf::from("/tmp"),
+                };
+                assert_eq!(runtime_dir_under(&users), expected, "{case}");
+            },
+        );
+    }
+
+    /// An icon's drawing put in place with the old one's length and time
+    /// changes the stamp of Olo's icons, so it is drawn again.
+    #[test]
+    fn an_icon_replaced_with_its_time_kept_is_drawn_again() {
+        crate::in_private_config(&["replaced"], |_, root| {
+            let path = root.join("data/icons/svg/olo-fixture-stamp.svg");
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let drawing = |fill: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="{fill}"/></svg>"#);
+            fs::write(&path, drawing("red")).unwrap();
+            let before = own_icons_stamp("classic", ["olo-fixture-stamp"].into_iter());
+            crate::replace_keeping_time(&path, drawing("tan").as_bytes());
+            assert_ne!(own_icons_stamp("classic", ["olo-fixture-stamp"].into_iter()), before);
+        });
+    }
+
+    /// A path that ends in `/` or `/.` names a folder: a file of that name
+    /// is left as it is, and nothing is made beside it.
+    #[test]
+    fn a_file_is_replaced_only_at_its_own_name() {
+        let scratch = crate::test_dir::new("replace-name-");
+        let list = scratch.path().join("list");
+        fs::write(&list, "old").unwrap();
+        let mut wrong = Vec::new();
+        for end in ["/", "/."] {
+            let mut path = list.clone().into_os_string();
+            path.push(end);
+            let replaced = replace_file(Path::new(&path), b"new");
+            let names: Vec<_> = fs::read_dir(scratch.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+            if replaced.is_ok() || fs::read(&list).unwrap() != b"old" || names != ["list"] {
+                wrong.push(format!("{end:?}: {replaced:?}, now {:?}, beside it {names:?}", fs::read_to_string(&list)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    /// A list whose folder is moved, and another made under its name, while
+    /// its new text is written is published in neither, and what was
+    /// written is taken away.
+    #[test]
+    fn a_list_moved_while_it_is_written_is_not_published() {
+        let scratch = crate::test_dir::new("list-moved-");
+        let (olo, old) = (scratch.path().join("config/olo"), scratch.path().join("config/old"));
+        fs::create_dir_all(&olo).unwrap();
+        let list = olo.join("default-apps.list");
+        fs::write(&list, "old").unwrap();
+        let place = list_place(&list).unwrap();
+        let written = replace_listed_file_with(&list, b"new", &place, || {
+            fs::rename(&olo, &old).unwrap();
+            fs::create_dir(&olo).unwrap();
+        });
+        let names = |dir: &Path| fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>();
+        let (in_old, in_new) = (names(&old), names(&olo));
+        let kept = fs::read_to_string(old.join("default-apps.list")).unwrap();
+        assert!(written.is_err() && kept == "old" && in_old == ["default-apps.list"] && in_new.is_empty(), "{written:?}: old holds {in_old:?} ({kept:?}), the new folder {in_new:?}");
     }
 
     /// A file made private while its replacement is written stays private

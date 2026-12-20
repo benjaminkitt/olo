@@ -20,14 +20,10 @@ struct Glob {
     case_sensitive: bool,
 }
 
+/// shared-mime-info's folders, the person's first
+/// ([`crate::xdg_data_dirs_from`]).
 fn mime_dirs() -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
-        v.push(Path::new(&home).join(".local/share/mime"));
-    }
-    let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    v.extend(sys.split(':').filter(|s| !s.is_empty()).map(|s| Path::new(s).join("mime")));
-    v
+    crate::xdg_data_dirs_from(|key| std::env::var_os(key)).into_iter().map(|d| d.join("mime")).collect()
 }
 
 /// The glob database, indexed: most patterns are `*.ext`, found by a
@@ -228,10 +224,9 @@ pub(crate) fn broader_of(mime: &str) -> &'static [String] {
 /// of (`text/x-rust`, `text/plain`), read once: a few hundred lines.
 fn subclasses() -> &'static [(String, String)] {
     static SUBCLASSES: std::sync::LazyLock<Vec<(String, String)>> = std::sync::LazyLock::new(|| {
-        let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
         let mut v = Vec::new();
-        for dir in sys.split(':').filter(|s| !s.is_empty()) {
-            let Some(text) = reference::read_text(&Path::new(dir).join("mime/subclasses"), TABLE_LIMIT) else { continue };
+        for dir in mime_dirs() {
+            let Some(text) = reference::read_text(&dir.join("subclasses"), TABLE_LIMIT) else { continue };
             v.extend(text.lines().filter_map(|l| l.split_once(' ')).map(|(c, p)| (c.to_owned(), p.to_owned())));
         }
         v
@@ -473,7 +468,7 @@ fn write_kinds(kinds: &[OwnKind]) -> String {
     text
 }
 
-type KeptKinds = olo_sync::Mutex<Option<(std::time::Instant, Option<std::time::SystemTime>, std::sync::Arc<Vec<OwnKind>>)>>;
+type KeptKinds = olo_sync::Mutex<Option<(std::time::Instant, Option<crate::FileStamp>, std::sync::Arc<Vec<OwnKind>>)>>;
 static KEPT_KINDS: OnceLock<KeptKinds> = OnceLock::new();
 
 /// The person's own kinds, as last read (the file is looked at at most
@@ -492,7 +487,7 @@ fn own_kinds_at(now: std::time::Instant) -> std::sync::Arc<Vec<OwnKind>> {
         return kinds.clone();
     }
     let path = own_kinds_file();
-    let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let stamp = crate::file_stamp(&path);
     if let Some((_, s, kinds)) = k.as_ref()
         && *s == stamp
     {
@@ -503,8 +498,8 @@ fn own_kinds_at(now: std::time::Instant) -> std::sync::Arc<Vec<OwnKind>> {
     let (stamp, kinds) = match reference::try_read_text(&path, TABLE_LIMIT) {
         Ok(text) => (stamp, parse_kinds(&text)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => (stamp, Vec::new()),
-        // (Not kept against the file's date: a change of its mode leaves
-        // the date as it was, so the next look reads it again.)
+        // (Not kept against the file's stamp, so the next look tries
+        // again.)
         Err(_) => (None, Vec::new()),
     };
     let kinds = std::sync::Arc::new(kinds);
@@ -518,30 +513,29 @@ pub fn own_kinds_for_edit() -> io::Result<Vec<OwnKind>> {
 }
 
 /// The person's own kinds read for an edit, and where kinds.list was read
-/// when it's kept as a link: [`OwnKindsEdit::list`] is saved there or not
+/// ([`crate::list_place`]): [`OwnKindsEdit::list`] is saved there or not
 /// at all.
 pub struct OwnKindsEdit {
     pub kinds: Vec<OwnKind>,
-    link: Option<PathBuf>,
+    place: crate::ListPlace,
 }
 
 /// The current list read for an edit. A missing list starts empty.
 pub fn edit_own_kinds() -> io::Result<OwnKindsEdit> {
-    let path = own_kinds_file();
-    let link = crate::list_link(&path)?;
-    let kinds = match reference::try_read_text(link.as_deref().unwrap_or(&path), TABLE_LIMIT) {
+    let place = crate::list_place(&own_kinds_file())?;
+    let kinds = match reference::try_read_text(&place.path, TABLE_LIMIT) {
         Ok(text) => parse_kinds(&text),
-        Err(e) if e.kind() == io::ErrorKind::NotFound && path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Vec::new(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && place.path.symlink_metadata().is_err_and(|e| e.kind() == io::ErrorKind::NotFound) => Vec::new(),
         Err(e) => return Err(e),
     };
-    Ok(OwnKindsEdit { kinds, link })
+    Ok(OwnKindsEdit { kinds, place })
 }
 
 impl OwnKindsEdit {
     /// The kinds as kinds.list would hold them, to be saved where they
     /// were read; too large, an error, before anything is written.
     pub fn list(&self) -> io::Result<OwnKindsList> {
-        Ok(OwnKindsList { text: kinds_text(&self.kinds)?, link: self.link.clone() })
+        Ok(OwnKindsList { text: kinds_text(&self.kinds)?, place: self.place.clone() })
     }
 }
 
@@ -551,17 +545,16 @@ pub fn set_own_kinds(kinds: &[OwnKind]) -> io::Result<()> {
 }
 
 /// The person's own kinds as kinds.list holds them, checked to fit, and
-/// where they're saved when the list is kept as a link.
+/// where they're saved ([`crate::list_place`]).
 pub struct OwnKindsList {
     text: String,
-    link: Option<PathBuf>,
+    place: crate::ListPlace,
 }
 
 /// `kinds` as kinds.list would hold them, in place of the list there now
-/// (through its link as it is now); too large, an error, before anything
-/// is written.
+/// (where it is now); too large, an error, before anything is written.
 pub fn own_kinds_list(kinds: &[OwnKind]) -> io::Result<OwnKindsList> {
-    Ok(OwnKindsList { text: kinds_text(kinds)?, link: crate::list_link(&own_kinds_file())? })
+    Ok(OwnKindsList { text: kinds_text(kinds)?, place: crate::list_place(&own_kinds_file())? })
 }
 
 fn kinds_text(kinds: &[OwnKind]) -> io::Result<String> {
@@ -577,7 +570,8 @@ impl OwnKindsList {
     pub fn save(&self) -> io::Result<()> {
         let path = own_kinds_file();
         crate::open::lists_apart(&[&path])?;
-        crate::replace_listed_file(&path, self.text.as_bytes(), self.link.as_deref())?;
+        // (Kinds are never taken back, so where they now are isn't kept.)
+        crate::replace_listed_file(&path, self.text.as_bytes(), &self.place)?;
         // (Read again at once in this process.)
         if let Some(k) = KEPT_KINDS.get() {
             *k.lock().unwrap() = None;
@@ -724,6 +718,22 @@ mod own_kinds_tests {
             assert!(own_kinds_at(now).is_empty());
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
             assert_eq!(*own_kinds_at(now + std::time::Duration::from_secs(2)), kinds, "the list stayed empty once readable");
+        });
+    }
+
+    /// Kinds put in place with the old list's time are seen the next time
+    /// the list is looked at.
+    #[test]
+    fn kinds_replaced_with_their_time_kept_are_seen() {
+        crate::in_private_config(&["replaced"], |_, _| {
+            let path = own_kinds_file();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, write_kinds(&[kind("Game saves", &["sav"], "application/x-olo-kind-sav")])).unwrap();
+            let now = std::time::Instant::now();
+            assert_eq!(own_kinds_at(now)[0].name, "Game saves");
+            crate::replace_keeping_time(&path, write_kinds(&[kind("Maps", &["map"], "application/x-olo-kind-map")]).as_bytes());
+            let later = own_kinds_at(now + std::time::Duration::from_secs(2));
+            assert_eq!(later.iter().map(|k| k.name.as_str()).collect::<Vec<_>>(), ["Maps"]);
         });
     }
 

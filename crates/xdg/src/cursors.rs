@@ -45,13 +45,10 @@ pub struct Theme {
 
 /// Where icon themes are, the person's own first: `XDG_DATA_HOME`'s
 /// icons, `~/.icons`, each of `XDG_DATA_DIRS`' icons, and
-/// `/usr/share/pixmaps` (libXcursor's places).
+/// `/usr/share/pixmaps` (libXcursor's places), absolute ones only.
 pub fn icon_dirs() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let data_home = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| home.as_ref().map(|h| h.join(".local/share")));
-    let data = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    let mut dirs: Vec<PathBuf> = data_home.map(|d| d.join("icons")).into_iter().chain(home.map(|h| h.join(".icons"))).collect();
-    dirs.extend(data.split(':').filter(|d| d.starts_with('/')).map(|d| Path::new(d).join("icons")));
+    let mut dirs: Vec<PathBuf> = crate::user_data_home().map(|d| d.join("icons")).into_iter().chain(crate::home_dir().map(|h| h.join(".icons"))).collect();
+    dirs.extend(crate::xdg_data_dirs_from(|key| std::env::var_os(key)).into_iter().map(|d| d.join("icons")));
     dirs.push("/usr/share/pixmaps".into());
     let mut once: Vec<PathBuf> = Vec::new();
     for d in dirs {

@@ -147,8 +147,34 @@ fn log(msg: impl AsRef<str>) {
     eprintln!("olo-session: {}", msg.as_ref());
 }
 
+/// The runtime folder ([`olo_xdg::runtime_dir`]): never one relative to
+/// where the session started. A session sets it as `XDG_RUNTIME_DIR`
+/// first ([`take_runtime_dir`]), so what it starts looks there too.
 fn runtime_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    olo_xdg::runtime_dir()
+}
+
+/// Sets `XDG_RUNTIME_DIR` to the one runtime folder the session and
+/// everything it starts use, when it isn't absolute: the session binds
+/// its sockets there, and its clients (the kit, Preferences, Mail) read
+/// the variable. A session `resuming` from an older build (its record
+/// read, [`take_resume`]) keeps the folder that build used (the variable
+/// as it was, else the temporary folder, against the working folder an
+/// exec keeps), so the sockets it made are found. Called at the start,
+/// before any thread.
+fn take_runtime_dir(resuming: bool) {
+    let given = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    if given.as_deref().is_some_and(Path::is_absolute) {
+        return;
+    }
+    let dir = if resuming {
+        let old = given.unwrap_or_else(std::env::temp_dir);
+        std::path::absolute(&old).or_else(|_| std::env::current_dir()).unwrap_or_else(|_| olo_xdg::runtime_dir())
+    } else {
+        olo_xdg::runtime_dir()
+    };
+    // SAFETY: at the start, before any thread (see above).
+    unsafe { std::env::set_var("XDG_RUNTIME_DIR", dir) };
 }
 
 /// `name` in the runtime directory, or what a session that started on the
@@ -212,10 +238,12 @@ pub fn run() {
             // to one of them and end the session during a reload.
             block_signals();
             take_tmpdir();
+            let resume = take_resume();
+            take_runtime_dir(resume.is_some());
             // The session runs the shell: above apps and background work
             // (olo_protocol::performance::tier; -5, the shell's).
             let _ = olo_system::priority::raise_self(-5);
-            Session::start(args, links).run()
+            Session::start(args, links, resume).run()
         }
     }
 }
@@ -486,15 +514,22 @@ struct Session {
 
 const RESUME_ENV: &str = "OLO_SESSION_RESUME";
 
+/// What a session that upgraded in place left this one to carry on
+/// (`RESUME_ENV`), taken out of the environment so nothing this starts
+/// sees it. None when there's none or it doesn't parse: a new session
+/// starts. Read once, at the start, before any thread.
+fn take_resume() -> Option<Resume> {
+    let state = std::env::var_os(RESUME_ENV)?;
+    // SAFETY: single-threaded start-up.
+    unsafe { std::env::remove_var(RESUME_ENV) };
+    serde_json::from_str::<Resume>(&state.to_string_lossy()).ok()
+}
+
 impl Session {
-    fn start(args: Vec<String>, links: passwords::Reader) -> Session {
-        if let Some(state) = std::env::var_os(RESUME_ENV) {
-            // SAFETY: single-threaded.
-            unsafe { std::env::remove_var(RESUME_ENV) };
-            if let Ok(r) = serde_json::from_str::<Resume>(&state.to_string_lossy()) {
-                log(format!("upgraded in place; resuming session on {}", r.display));
-                return Session::resume(r, links);
-            }
+    fn start(args: Vec<String>, links: passwords::Reader, resume: Option<Resume>) -> Session {
+        if let Some(r) = resume {
+            log(format!("upgraded in place; resuming session on {}", r.display));
+            return Session::resume(r, links);
         }
         let no_shell = args.iter().any(|a| a == "--no-shell");
         // The login screen's (olo-login's greeter session): the greeter

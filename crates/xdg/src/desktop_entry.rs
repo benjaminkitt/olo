@@ -47,9 +47,7 @@ pub fn app_dirs() -> Vec<PathBuf> {
 /// ([`crate::user_data_home`]), then `XDG_DATA_DIRS`' absolute folders
 /// (the spec's two when it's unset or empty).
 fn app_dirs_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = crate::user_home_from(&var, "XDG_DATA_HOME", ".local/share").map(|d| d.join("applications")).into_iter().collect();
-    let sys = var("XDG_DATA_DIRS").filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-    v.extend(std::env::split_paths(&sys).filter(|d| d.is_absolute()).map(|d| d.join("applications")));
+    let mut v: Vec<PathBuf> = crate::xdg_data_dirs_from(var).into_iter().map(|d| d.join("applications")).collect();
     v.push("/var/lib/flatpak/exports/share/applications".into());
     // AppImages' (last: one installed wins).
     v.push(appimages_dir());
