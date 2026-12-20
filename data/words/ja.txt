@@ -18349,6 +18349,9 @@ The picture couldn’t be saved to attach it ({}).
 The pin stays as it is, and {} can set a command again.
 ピンはそのまま残り、{}はもう一度コマンドを設定できます。
 
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+「{}」の保存中にピンが削除されました。保存を中止するには、「エージェントのピン」で「表示」▸「操作」▸「保存を中止」を選んでください。
+
 The place search answered {}.
 場所検索の応答：{}。
 

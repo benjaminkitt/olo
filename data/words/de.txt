@@ -18417,6 +18417,9 @@ Das Bild konnte nicht gesichert werden, um es anzuhängen ({}).
 The pin stays as it is, and {} can set a command again.
 Der Pin bleibt, wie er ist, und {} kann wieder einen Befehl festlegen.
 
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+Der Pin wurde entfernt, während „{}“ gesichert wurde. Um das Sichern zu stoppen, wählen Sie in Agenten-Pins Darstellung ▸ Aktionen ▸ Sichern stoppen.
+
 The place search answered {}.
 Die Ortssuche antwortete {}.
 

@@ -1754,15 +1754,29 @@ impl HostKey {
     }
 
     /// The key remembered for its host, in the person's own `~/.ssh/known_hosts` (what
-    /// `ssh` and Olo Rex Client go by too): the next connection finds it known.
+    /// `ssh` and Olo Rex Client go by too): the next connection finds it known. The answer
+    /// is to a question asked when the host was refused, so the file is read again first,
+    /// as it is now. A key known there already is not written a second time. A key the
+    /// file now refuses (another key is there for the host, or this one is revoked) is not
+    /// written either, and the answer is taken: the connection made next reads the file
+    /// and says the refusal. (Before, the key was appended whatever the file had come to
+    /// say, and `ssh`, which takes any line that matches, then knew a host by both keys.)
     pub fn trust(&self) -> Result<(), String> {
+        self.trust_in(&known_hosts_file())
+    }
+
+    fn trust_in(&self, file: &std::path::Path) -> Result<(), String> {
         let key = russh::keys::PublicKey::from_openssh(&self.openssh).map_err(|e| olo_kit::en!("the host’s key couldn’t be read: {}", e))?;
-        let file = known_hosts_file();
+        match russh::keys::known_hosts::check_known_hosts_path(&self.host, self.port, &key, file) {
+            Ok(false) => {}
+            Ok(true) | Err(russh::keys::Error::KeyChanged { .. } | russh::keys::Error::KeyRevoked { .. }) => return Ok(()),
+            Err(e) => return Err(olo_kit::en!("{}’s identity couldn’t be checked ({}). Nothing was sent to it.", self.host, e)),
+        }
         if let Some(dir) = file.parent() {
             use std::os::unix::fs::DirBuilderExt as _;
             let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
         }
-        russh::keys::known_hosts::learn_known_hosts_path(&self.host, self.port, &key, &file).map_err(|e| olo_kit::en!("{} couldn’t be written: {}", file.display(), e))
+        russh::keys::known_hosts::learn_known_hosts_path(&self.host, self.port, &key, file).map_err(|e| olo_kit::en!("{} couldn’t be written: {}", file.display(), e))
     }
 }
 
@@ -3294,6 +3308,50 @@ mod tests {
         assert_eq!(settled(300_000.0, Duration::from_millis(100)), 90_000);
         assert_eq!(settled(10_000_000.0, Duration::from_millis(100)), WINDOW_MOST);
         assert_eq!(settled(20_000.0, Duration::from_millis(600)), 36_000);
+    }
+
+    /// A trust answer is taken for known_hosts as it is when the answer comes, not as it was
+    /// when the host was refused: the key is appended only where it is still unknown. A file
+    /// that can't be read is said, and nothing is written. (Fault: the key was appended
+    /// whatever the file had come to say, also beside another key for the host, beside a
+    /// line that revokes it, and a second time.)
+    #[test]
+    fn a_trust_answer_is_checked_against_known_hosts_as_it_is_now() {
+        use russh::keys::{known_hosts::check_known_hosts_path, parse_public_key_base64};
+        const ASKED: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+        const OTHER: &str = "AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
+        let dir = crate::test_dir::TestDir::new("trust-answer");
+        let asked = parse_public_key_base64(ASKED).unwrap();
+        let key = HostKey { host: "example.com".into(), port: 22, kind: "ED25519".into(), fingerprint: String::new(), openssh: format!("ssh-ed25519 {ASKED}") };
+        // (What the file came to hold while the question stood, and after the answer:
+        // whether the answer was taken, whether the file changed, and what it says of the
+        // key.)
+        let cases = [
+            ("another key for the host", Some(format!("example.com ssh-ed25519 {OTHER}\n")), (true, false, None)),
+            ("the key revoked", Some(format!("@revoked example.com ssh-ed25519 {ASKED}\n")), (true, false, None)),
+            ("the key itself", Some(format!("example.com ssh-ed25519 {ASKED}\n")), (true, false, Some(true))),
+            ("another host's key", Some(format!("other.example ssh-ed25519 {OTHER}\n")), (true, true, Some(true))),
+            ("no file", None, (true, true, Some(true))),
+        ];
+        let mut wrong = Vec::new();
+        for (n, (what, records, expected)) in cases.into_iter().enumerate() {
+            let path = dir.join(format!("known-hosts-{n}"));
+            if let Some(records) = &records {
+                std::fs::write(&path, records).unwrap();
+            }
+            let taken = key.trust_in(&path).is_ok();
+            let now = std::fs::read_to_string(&path).ok();
+            let got = (taken, now != records, check_known_hosts_path("example.com", 22, &asked, &path).ok());
+            if got != expected {
+                wrong.push(format!("{what}: {got:?}, not {expected:?}"));
+            }
+        }
+        let folder = dir.join("a-folder");
+        std::fs::create_dir(&folder).unwrap();
+        if key.trust_in(&folder).is_ok() || std::fs::read_dir(&folder).unwrap().next().is_some() {
+            wrong.push("a folder where the file is: taken, or written in".to_owned());
+        }
+        assert_eq!(wrong, Vec::<String>::new());
     }
 
     /// `ssh-keyscan` writes a host's `ssh-mldsa44-ed25519` key beside its others. The host must

@@ -18553,6 +18553,9 @@ The picture couldn’t be saved to attach it ({}).
 The pin stays as it is, and {} can set a command again.
 Пин остаётся как есть, и {} может снова задать команду.
 
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+Пин убрали, пока сохранялся файл «{}». Чтобы остановить сохранение, выберите «Вид» ▸ «Действия» ▸ «Остановить сохранение» на вкладке «Закрепы агентов».
+
 The place search answered {}.
 Ответ службы поиска мест: {}.
 

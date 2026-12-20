@@ -18417,6 +18417,9 @@ De afbeelding kon niet worden bewaard om bij te voegen ({}).
 The pin stays as it is, and {} can set a command again.
 De pin blijft zoals hij is, en {} kan opnieuw een opdracht instellen.
 
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+De pin is verwijderd terwijl ‘{}’ werd opgeslagen. Kies in Agentpins Weergave ▸ Acties ▸ Bewaren stoppen om het opslaan te stoppen.
+
 The place search answered {}.
 De locatiezoekopdracht gaf {} terug.
 

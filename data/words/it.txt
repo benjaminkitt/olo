@@ -18417,6 +18417,9 @@ Impossibile salvare l’immagine per allegarla ({}).
 The pin stays as it is, and {} can set a command again.
 Il pin resta com’è, e {} può impostare di nuovo un comando.
 
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+Il pin è stato rimosso mentre “{}” veniva salvato. Per interrompere il salvataggio, scegli Vista ▸ Azioni ▸ Interrompi salvataggio in Pin degli agenti.
+
 The place search answered {}.
 La ricerca del luogo ha restituito {}.
 

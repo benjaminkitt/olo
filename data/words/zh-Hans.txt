@@ -18349,6 +18349,9 @@ The picture couldn’t be saved to attach it ({}).
 The pin stays as it is, and {} can set a command again.
 固定项保持原样，{} 可以再次设置命令。
 
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+保存“{}”时固定项已被移除。若要停止保存，请在“智能体置顶”中选取“视图”▸“操作”▸“停止存储”。
+
 The place search answered {}.
 地点搜索响应：{}。
 

@@ -269,6 +269,12 @@ pub struct ActivityPreview {
     pub reader: Child<TextView>,
     pub mono_reader: Child<TextView>,
     pub scroll: ScrollHandle,
+    /// Whether Activity's preview pane was on screen when Activity was last in front:
+    /// false with the pane hidden, given way in a short window, or no rows to split under,
+    /// and where the page itself was not drawn (the sidebar alone in a narrow window, the
+    /// notice that no host is connected). Another tab in front leaves it as it was, for
+    /// the tab chosen again.
+    pub(crate) drawn: bool,
     last_scroll_seq: Option<u64>,
     shown_reader: Option<ReaderKey>,
     /// Bounded caches cleared on tree/host switch.
@@ -295,6 +301,7 @@ impl ActivityPreview {
             reader,
             mono_reader,
             scroll: ScrollHandle::new(),
+            drawn: false,
             last_scroll_seq: None,
             shown_reader: None,
             details: HashMap::new(),

@@ -734,6 +734,9 @@ struct FullSnapshot {
     screens: Vec<RemoteScreenInfo>,
     presence: Vec<PresenceEntry>,
     pins: Vec<olo_armada_proto::PinInfo>,
+    /// The host failed to list the project's pins: `pins` is empty, and says nothing of
+    /// which pins there are.
+    pins_failed: bool,
     active_tree: Option<String>,
     /// The daemon's status as of this snapshot (how many agents are live on the host,
     /// its version): none where it didn't say.
@@ -2724,7 +2727,13 @@ impl ArmadaApp {
             self.people.told(self.presence.clone());
             self.people_changed();
         }
-        self.pins_came(snap.pins, cx);
+        // (A listing whose pins the host failed to read shows none, as before, and removes
+        // none: a save's pin may be there still.)
+        if snap.pins_failed {
+            self.pins_replaced(snap.pins, cx);
+        } else {
+            self.pins_came(snap.pins, cx);
+        }
 
         // (The agent shown stays, while it is there; its row is lit where the tree is next
         // drawn, in the order drawn then: `keep_agent_row`. On initial load with Show Stopped
@@ -5651,6 +5660,9 @@ impl View for ArmadaApp {
         }
         self.jobs_pane.output_drawn = false;
         let active_page = if self.is_disconnected() {
+            // (The notice stands in the page's place: Activity's preview, drawn before the
+            // host went, is not on screen.)
+            self.activity.preview.drawn = false;
             self.build_disconnected_alert(cx, rest_w - self.page_insets(), tab_h)
         } else {
             match self.tab {
@@ -9719,7 +9731,7 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
         .filter(|id| projects::is_shown(&trees, id, makes_projects))
         .or_else(|| projects::shown(&trees, makes_projects).next().map(|t| t.tree_id.clone()));
 
-    let FullSnapshot { agents, board, jobs, vault, pins, .. } = match active_tree.clone() {
+    let FullSnapshot { agents, board, jobs, vault, pins, pins_failed, .. } = match active_tree.clone() {
         Some(tree) => fetch_project_until(conn, tree, asked, deadline, dial)?,
         None => {
             let vault = match call(Request::VaultList { tree_id: String::new(), agent_handle: None, from_shell: false }) {
@@ -9776,7 +9788,27 @@ fn snapshot_from_host(conn: &Arc<ArmadaConn>, requested_tree: Option<String>, as
     // Optional requests may be refused by an older host. A deadline reached
     // during one of them still means the listing did not finish.
     transport::remaining(deadline)?;
-    Ok(FullSnapshot { trees, agents, board, jobs, slots, locks, pool, providers, agy_auth, vault, screens, presence, pins, active_tree, status, asked, asked_for: requested_tree, project_only: false })
+    Ok(FullSnapshot {
+        trees,
+        agents,
+        board,
+        jobs,
+        slots,
+        locks,
+        pool,
+        providers,
+        agy_auth,
+        vault,
+        screens,
+        presence,
+        pins,
+        pins_failed,
+        active_tree,
+        status,
+        asked,
+        asked_for: requested_tree,
+        project_only: false,
+    })
 }
 
 /// Project `tree` read from the host, its own parts alone ([`ArmadaApp::refresh_project`]):
@@ -9810,8 +9842,11 @@ fn fetch_project_until(conn: &Arc<ArmadaConn>, tree: String, asked: Option<u64>,
     let board = match next() { Some(ResponseData::Board(b)) => b, _ => Vec::new() };
     let jobs = match next() { Some(ResponseData::Jobs(j)) => j, _ => Vec::new() };
     let vault = match next() { Some(ResponseData::VaultSnapshot(v)) => v, _ => VaultSnapshot::default() };
-    let pins = match next() { Some(ResponseData::Pins(p)) => p, _ => Vec::new() };
-    Ok(FullSnapshot { agents, board, jobs, vault, pins, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
+    let (pins, pins_failed) = match next() {
+        Some(ResponseData::Pins(p)) => (p, false),
+        _ => (Vec::new(), true),
+    };
+    Ok(FullSnapshot { agents, board, jobs, vault, pins, pins_failed, active_tree: Some(tree.clone()), asked, asked_for: Some(tree), project_only: true, ..FullSnapshot::default() })
 }
 
 fn agent_priority(state: &AgentState) -> u8 {

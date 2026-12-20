@@ -18417,6 +18417,9 @@ The picture couldn’t be saved to attach it ({}).
 The pin stays as it is, and {} can set a command again.
 पिन जैसा है वैसा रहता है, और {} फिर से कमांड सेट कर सकता है।
 
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+“{}” सहेजे जाने के दौरान पिन हटा दिया गया। सहेजना रोकने के लिए एजेंट पिन में दृश्य ▸ कार्रवाइयाँ ▸ सहेजना रोकें चुनें।
+
 The place search answered {}.
 स्थान की खोज का जवाब: {}।
 

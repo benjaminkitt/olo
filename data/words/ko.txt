@@ -18349,6 +18349,9 @@ The picture couldn’t be saved to attach it ({}).
 The pin stays as it is, and {} can set a command again.
 핀은 그대로 남고, {}은(는) 다시 명령을 설정할 수 있습니다.
 
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+“{}” 저장 중에 핀이 제거되었습니다. 저장을 멈추려면 에이전트 핀에서 보기 ▸ 동작 ▸ 저장 중지를 선택하세요.
+
 The place search answered {}.
 장소 검색 응답: {}.
 

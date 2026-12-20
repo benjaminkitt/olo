@@ -6114,6 +6114,7 @@ The picture on the desktop when {} is chosen. Backgrounds changes the desktop’
 The picture couldn’t be saved.
 The picture couldn’t be saved to attach it ({}).
 The pin stays as it is, and {} can set a command again.
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
 The place search answered {}.
 The place search’s answer can’t be read: {}
 The place’s time zone can’t be looked up: {}

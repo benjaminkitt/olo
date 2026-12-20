@@ -51807,7 +51807,12 @@ in it is a fixture, a demo or a painted stand-in):
   signing key can be revoked. A `@cert-authority` entry gives no ordinary
   host pin. Unknown keys can be offered for trust. Rex checks the
   presented identity against the file again after a Yes and only
-  appends a pin if the key is still unknown. Rex and Armada refuse
+  appends a pin if the key is still unknown. Armada's Trust is pressed
+  some time after the host was refused, so `HostKey::trust` reads the
+  file again too. It appends the key only if it is still unknown. For
+  a key the file now refuses it writes nothing, and the connection it
+  makes next says the refusal. A file it cannot read is an error, and
+  nothing is written. Rex and Armada refuse
   changed or revoked keys and give the line number, counting comments
   and blank lines. A line whose key type russh can't read, such as the
   `ssh-mldsa44-ed25519` key a newer
@@ -54940,7 +54945,29 @@ in it is a fixture, a demo or a painted stand-in):
   in the tab, its progress and Stop in place of Save All; what was
   saved is remembered in Activity's record (`Saved`, by host, project
   and item), and the row then offers Open (`open_saved`: a program is
-  never opened) and Show in Folder. No small picture of a file is
+  never opened) and Show in Folder. The tab reads that record from
+  memory and never asks the disk as it draws. A worker checks a
+  recorded file once when its pin is first drawn, and again each time
+  the window is activated or a tab is chosen (`check_saved_paths`,
+  which Activity's rows use too). That covers the pins on Agent Pins
+  and the pin Activity's preview draws while the preview pane is on
+  screen (`ActivityPreview::drawn`: not with the pane hidden, the
+  sidebar alone in a narrow window, or no host connected). A file
+  found gone offers Save again. Open and Show in Folder
+  run on a worker after the same check. Stop is heard within a quarter
+  second while the host has not answered and between the pieces of its
+  answer (`transfers::read_line`), and once more before the file is
+  put in its folder. A save belongs to its host, project and pin. Its
+  progress and Stop show only on that pin, and View ▸ Actions ▸ Stop
+  Saving works only where that pin is shown (`pin_save_stops_here`).
+  If the pin is removed while its file is being saved, the save goes
+  on, a toast says so once, and Stop Saving stays available on Agent
+  Pins in the save's project. The toast is said when the host tells of
+  the pins or lists them without that pin (`pins_came`). A listing
+  whose pins the host failed to read removes no pin
+  (`FullSnapshot::pins_failed`, `pins_replaced`). Remove Pin chosen
+  for that pin says the toast in place of its own “Removed …”. No
+  small picture of a file is
   made (its bytes would leave the host before a Save): an agent that
   wants one seen pins it as a picture too.
   `DaemonStatus::pins` says what the daemon's pins can do (1: places,

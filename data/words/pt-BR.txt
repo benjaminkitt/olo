@@ -18417,6 +18417,9 @@ Não foi possível salvar a imagem para anexá-la ({}).
 The pin stays as it is, and {} can set a command again.
 O pin fica como está, e {} pode definir um comando de novo.
 
+The pin was removed while “{}” was being saved. To stop saving, choose View ▸ Actions ▸ Stop Saving on Agent Pins.
+O pin foi removido enquanto “{}” era salvo. Para parar de salvar, escolha Exibir ▸ Ações ▸ Parar de salvar em Pins dos agentes.
+
 The place search answered {}.
 A busca de local retornou {}.
 
