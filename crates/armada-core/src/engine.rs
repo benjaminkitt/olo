@@ -18332,9 +18332,15 @@ exec sleep 60
     /// Down and Return trusted a folder the daemon had refused to.)
     #[test]
     fn a_folders_trust_is_a_persons_to_give_never_an_agents() {
-        let (eng, dir, folder) = trust_agents(&["other", "other-2", "stuck"]);
+        let (eng, dir) = test_engine();
+        // (The engine's clock is held, so the stuck mark's bound (`TRUST_KEY_SEEN_WITHIN`)
+        // passes only when the test turns the clock, never while the test takes its steps.
+        // Under load on 2026-12-19, more than its 5 s passed before the test looked, and the
+        // box had already gone to a person.)
+        eng.hold_clock();
+        let folder = start_trust_agents(&eng, &dir, &["other", "other-2", "stuck"], &[]);
         let standing = |handle: &str| {
-            let until = Instant::now() + Duration::from_secs(20);
+            let until = Instant::now() + Duration::from_secs(WATCH_HANG_GUARD_SECS);
             loop {
                 match eng.db.get_agent("site", handle).unwrap().state {
                     AgentState::WaitingApproval(b) if b.tool.as_deref() == Some(crate::harness::TRUST_TOOL) => return b,
@@ -18353,7 +18359,7 @@ exec sleep 60
         };
         // (What its fake has read of the keys sent, once it has read them.)
         let keys = |handle: &str, want: &str| {
-            let until = Instant::now() + Duration::from_secs(5);
+            let until = Instant::now() + Duration::from_secs(WATCH_HANG_GUARD_SECS);
             loop {
                 let got = std::fs::read_to_string(folder.join(handle).join("keys.log")).unwrap_or_default();
                 if got == want || Instant::now() >= until {
@@ -18365,11 +18371,11 @@ exec sleep 60
         let send_key =
             |caller: CallerContext, handle: &str, key: &str| eng.handle(RpcEnvelope { id: 7, caller, request: Request::SendKey { tree_id: "site".into(), handle: handle.into(), key: key.into() } });
         // (Its own folder, the daemon's move sent and its mark not moved yet: raised for
-        // nobody, its record still the start's, for 5 s. The screen says whose it is.)
-        let until = Instant::now() + Duration::from_secs(15);
-        while keys("stuck", "move\n") != "move\n" {
-            assert!(Instant::now() < until, "the daemon's move never reached it");
-        }
+        // nobody, its record still the start's, until the clock passes its bound. The screen
+        // says whose it is.)
+        until("stuck's trust dialog seen", WATCH_HANG_GUARD_SECS, &|| eng.with_run(&("site".into(), "stuck".into()), |m| matches!(m.trust, Some(TrustKey::Seen { .. }))));
+        eng.turn_clock(TRUST_FIRST_KEY_AFTER.as_millis() as i64);
+        assert_eq!(keys("stuck", "move\n"), "move\n", "the daemon's move never reached it");
         assert!(matches!(eng.db.get_agent("site", "stuck").unwrap().state, AgentState::Starting));
         let by_lead = send_key(agent_caller(&eng, "site", "lead"), "stuck", "enter");
         assert_eq!(by_lead.error_code.as_deref(), Some("persons_dialog"), "{:?}", by_lead.error);

@@ -9,10 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::{LockInfo, ResponseData, RpcReply, ServerPush, SlotInfo};
+use olo_armada_proto::{AuthLevel, LockInfo, ResponseData, RpcReply, ServerPush, SlotInfo, UserIdentity};
 
 #[path = "../src/test_dir.rs"]
 mod test_dir;
+
+/// How long a test waits for a push before the test is taken as broken. It is a hang guard
+/// and never a measure.
+const PUSH_HANG_GUARD: Duration = Duration::from_secs(75);
 
 /// A daemon on a folder of its own, ended and its folder removed as the test ends (its
 /// folder's, after the daemon is ended: fields drop after `drop`).
@@ -78,14 +82,31 @@ impl Daemon {
         self.dir.join("state/sock/armadad.sock")
     }
 
-    /// What the daemon pushes to a person's app, as it comes.
+    /// What the daemon pushes to a person's app, as it comes. The test opens a presence
+    /// channel, as the app does, and goes on only once the daemon has written the channel's
+    /// first word (`Present`), which it writes once the channel is among those it pushes to.
+    /// (A bare `SUBSCRIBE_PUSH` says nothing as it opens. Under load on 2026-12-19, a hold
+    /// taken before the daemon had read that line was pushed to nobody, and the test waited
+    /// for a push that had already gone.)
     fn pushes(&self) -> std::sync::mpsc::Receiver<ServerPush> {
+        use olo_armada_proto::presence::{PRESENT_HEADER, Presenting};
         use std::io::{BufRead as _, Write as _};
         let mut conn = std::os::unix::net::UnixStream::connect(self.sock()).unwrap();
-        conn.write_all(b"SUBSCRIBE_PUSH\n").unwrap();
+        // SAFETY: getuid can't fail.
+        let user = UserIdentity { handle: "olo-test".into(), email: String::new(), display_name: "olo-test".into(), auth_level: AuthLevel::LocalPeer { uid: unsafe { libc::getuid() } } };
+        let presenting = Presenting { user: Some(user), ..Default::default() };
+        conn.write_all(format!("{PRESENT_HEADER} {}\n", serde_json::to_string(&presenting).unwrap()).as_bytes()).unwrap();
+        conn.set_read_timeout(Some(PUSH_HANG_GUARD)).unwrap();
+        let mut reader = std::io::BufReader::new(conn);
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        assert!(matches!(serde_json::from_str::<ServerPush>(&first), Ok(ServerPush::Present { .. })), "the channel's first word: {first:?}");
+        // (From here the test's own waits bound it. A stream that is quiet for a while
+        // hasn't ended.)
+        reader.get_ref().set_read_timeout(None).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            for line in std::io::BufReader::new(conn).lines().map_while(Result::ok) {
+            for line in reader.lines().map_while(Result::ok) {
                 if let Ok(push) = serde_json::from_str::<ServerPush>(&line)
                     && tx.send(push).is_err()
                 {
@@ -208,7 +229,7 @@ fn a_holder_killed_gives_its_place_back_at_once() {
     let mut a = d.spawn("a", &["slot", "exec", "build", "--", "sleep", "60"]);
     until(10, "a holding", || d.slot("build").held_by.len() == 1);
     // (A hold writes no event: the app's Slots table is told by a push of its own.)
-    assert!(std::iter::from_fn(|| pushes.recv_timeout(Duration::from_secs(5)).ok()).any(|p| matches!(p, ServerPush::SlotsChanged)), "no SlotsChanged as a took its place");
+    assert!(std::iter::from_fn(|| pushes.recv_timeout(PUSH_HANG_GUARD).ok()).any(|p| matches!(p, ServerPush::SlotsChanged)), "no SlotsChanged as a took its place");
     let mut b = d.spawn("b", &["slot", "exec", "build", "--", "touch", "b-ran"]);
     until(10, "b waiting", || d.slot("build").queued.len() == 1);
     let c = d.spawn("c", &["slot", "exec", "build", "--", "touch", "c-ran"]);
