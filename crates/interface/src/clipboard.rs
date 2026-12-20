@@ -135,7 +135,7 @@ const PICTURE_MOST: u64 = 64 << 20;
 
 /// The most of a picture offered as one that's read (Screenshot copies
 /// one of up to 128 MiB).
-const OFFERED_MOST: usize = 128 << 20;
+pub const OFFERED_MOST: usize = 128 << 20;
 
 /// The most of a copied file list that's read for a picture.
 const FILE_LIST_MOST: usize = 64 << 10;
@@ -277,37 +277,62 @@ pub type Transfer = Result<Vec<u8>, ReadError>;
 /// fallback representation still comes from the original selection.
 /// A size refusal is distinct from a lost offer or a failed transfer.
 pub fn paste_bounded(choose: impl FnOnce(&[String]) -> Vec<(&'static str, usize)> + Send + 'static, then: impl FnOnce(Vec<(&'static str, Transfer)>) + Send + 'static) {
+    paste_receipts(choose, move |receipts| then(read_transfers(receipts).collect()));
+}
+
+/// Choose bounded representations from one offer, in the order to try them.
+/// The display thread opens them together. A worker reads and passes them to
+/// `accept` until it returns a value, then closes the remaining transfers.
+pub fn paste_bounded_first<M, T>(
+    choose: impl FnOnce(&[String]) -> Vec<(M, usize)> + Send + 'static,
+    accept: impl FnMut(M, Transfer) -> Option<T> + Send + 'static,
+    then: impl FnOnce(Option<T>) + Send + 'static,
+) where
+    M: AsRef<str> + Send + 'static,
+{
+    paste_receipts(choose, move |receipts| then(first_transfer(receipts, accept)));
+}
+
+type Receipts<M> = Vec<(M, Option<ClipboardReceipt>)>;
+
+fn paste_receipts<M: AsRef<str> + Send + 'static>(choose: impl FnOnce(&[String]) -> Vec<(M, usize)> + Send + 'static, then: impl FnOnce(Receipts<M>) + Send + 'static) {
     display().post(move |on| {
-        let Some(client) = on.client.wayland() else {
-            let offer = OFFER.read().unwrap_or_else(|e| e.into_inner());
-            let data = choose(&offer.types)
+        let receipts = match on.client.wayland() {
+            Some(client) => choose(&client.clipboard_types())
                 .into_iter()
                 .map(|(mime, limit)| {
-                    let item = offer.own.as_ref().ok_or(ReadError::Unavailable);
-                    (mime, item.and_then(|item| item.bytes_for_at_most(mime, limit)))
+                    let receipt = client.receive_clipboard(mime.as_ref(), limit);
+                    (mime, receipt)
                 })
-                .collect();
-            drop(offer);
-            olo_app::pool::run(move || then(data)).detach();
-            return;
+                .collect(),
+            None => {
+                let offer = OFFER.read().unwrap_or_else(|e| e.into_inner());
+                choose(&offer.types)
+                    .into_iter()
+                    .map(|(mime, limit)| {
+                        let receipt = offer.own.as_ref().map(|item| ClipboardReceipt::Ready(item.bytes_for_at_most(mime.as_ref(), limit)));
+                        (mime, receipt)
+                    })
+                    .collect()
+            }
         };
-        let receipts: Vec<_> = choose(&client.clipboard_types()).into_iter().map(|(mime, limit)| (mime, client.receive_clipboard(mime, limit))).collect();
-        olo_app::pool::run(move || {
-            let data = receipts
-                .into_iter()
-                .map(|(mime, receipt)| {
-                    let bytes = match receipt {
-                        Some(ClipboardReceipt::Ready(bytes)) => bytes,
-                        Some(ClipboardReceipt::Read(read)) => read(),
-                        None => Err(ReadError::Unavailable),
-                    };
-                    (mime, bytes)
-                })
-                .collect();
-            then(data);
-        })
-        .detach();
+        olo_app::pool::run(move || then(receipts)).detach();
     });
+}
+
+fn first_transfer<M, T>(receipts: Receipts<M>, mut accept: impl FnMut(M, Transfer) -> Option<T>) -> Option<T> {
+    read_transfers(receipts).find_map(|(mime, data)| accept(mime, data))
+}
+
+fn read_transfers<M>(receipts: Receipts<M>) -> impl Iterator<Item = (M, Transfer)> {
+    receipts.into_iter().map(|(mime, receipt)| {
+        let data = match receipt {
+            Some(ClipboardReceipt::Ready(data)) => data,
+            Some(ClipboardReceipt::Read(read)) => read(),
+            None => Err(ReadError::Unavailable),
+        };
+        (mime, data)
+    })
 }
 
 #[cfg(test)]
@@ -318,6 +343,17 @@ mod test_dir;
 mod tests {
     use super::*;
     use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+
+    #[test]
+    fn a_usable_transfer_does_not_read_the_later_picture() {
+        let receipts = vec![
+            ("text/uri-list", Some(ClipboardReceipt::Ready(Err(ReadError::TooLarge)))),
+            ("text/plain", Some(ClipboardReceipt::Read(Box::new(|| Ok(b"caption".to_vec()))))),
+            ("image/png", Some(ClipboardReceipt::Read(Box::new(|| panic!("pasting the caption also read the picture"))))),
+        ];
+        let result = first_transfer(receipts, |mime, data| data.ok().map(|bytes| (mime, bytes)));
+        assert_eq!(result, Some(("text/plain", b"caption".to_vec())));
+    }
 
     /// What a copied file list pastes as in a document that takes
     /// pictures, read as [`paste_with_picture`] reads it when no picture

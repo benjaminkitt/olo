@@ -4274,7 +4274,10 @@ it.
   `clipboard::paste_bounded` to choose formats and byte limits from
   one offer. The display thread opens the transfers together. A worker
   reads them and tells the caller whether a transfer exceeded its
-  limit or the clipboard contents became unavailable.
+  limit or the clipboard contents became unavailable. Armada uses
+  `clipboard::paste_bounded_first` to try files, text and pictures from
+  one offer. The worker closes the remaining transfers when it finds a
+  usable representation or one that exceeds its byte limit.
   `multiline(enter_sends)`
   makes it several lines wrapped to its width (up and down keep their
   column; Home and End are the line's; ⌘Home and ⌘End the text's;

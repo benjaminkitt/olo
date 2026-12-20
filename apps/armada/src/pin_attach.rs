@@ -219,7 +219,7 @@ impl ArmadaApp {
                 let files = match held {
                     Clipboard::Files(paths) => paths.into_iter().map(Attached::file).collect(),
                     Clipboard::Picture { mime, bytes } => vec![Attached::picture(&mime, bytes)],
-                    Clipboard::Text(_) | Clipboard::Nothing => {
+                    Clipboard::Text(_) | Clipboard::TextTooLarge | Clipboard::Nothing => {
                         self.say(olo_kit::words::tr("The clipboard holds no file or picture to attach.").to_owned(), true, cx);
                         return;
                     }

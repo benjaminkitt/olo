@@ -1377,6 +1377,16 @@ mod clipboard {
         text(&w, "k");
         assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"k");
         assert!(writer.try_recv().is_err());
+
+        let oversized_offer = ask(&w, |app, cx| {
+            let ticket = app.terminal.update(cx, |t, _| t.reserve_paste());
+            app.file_reply(ticket, cx).unwrap()
+        });
+        enter(&w);
+        oversized_offer(crate::transfers::Clipboard::TextTooLarge);
+        text(&w, "j");
+        assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"j");
+        assert!(writer.try_recv().is_err());
         w.close();
     }
 
