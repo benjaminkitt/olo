@@ -1980,6 +1980,31 @@ fn a_dialog_closed_while_held_hands_the_keyboard_back() {
     });
 }
 
+#[test]
+fn a_dialog_unmapped_while_held_hands_the_keyboard_to_a_drawn_window() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_dialog_unmapped_while_held_hands_the_keyboard_to_a_drawn_window", || {
+        let mut rig = Rig::start();
+        let mut other = Program::connect(&mut rig, "olo.test.drawn", false);
+        let fallback = other.open(&mut rig);
+        let mut notes = Program::connect(&mut rig, "olo.test.notes", true);
+        notes.heard.hold = true;
+        let (parent, dialog) = (notes.surface(), notes.surface());
+        notes.begin(&mut rig, parent);
+        let dialog_id = notes.begin_alert(&mut rig, dialog, Some(parent));
+        let held = window(&rig, dialog_id);
+        notes.draw(&mut rig, dialog);
+        assert!(rig.state.waiting_for_parent.contains(&held));
+        assert!(!held.meta().no_buffer.get());
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        assert!(keyboard.current_focus().is_some_and(|focus| focus.is_of(&held)));
+
+        notes.unmap(&mut rig, dialog);
+
+        assert!(held.meta().no_buffer.get());
+        assert!(keyboard.current_focus().is_some_and(|focus| focus.is_of(&window(&rig, fallback))), "the held dialog kept the keyboard after unmapping");
+    });
+}
+
 /// A dialog minimized before it drew stays minimized however its window
 /// came: drawn after it, already on a workspace not shown, or shown.
 /// Only being shown by the person brings it up, over its window.
@@ -2070,6 +2095,136 @@ fn a_dialog_moving_its_buffer_while_held_goes_over_its_window() {
         notes.draw(&mut rig, folder);
         tick(&mut rig);
         assert_eq!(frame(&rig, dialog_id).loc, crate::layout::over_parent(frame(&rig, folder_id), frame(&rig, dialog_id).size));
+    });
+}
+
+#[test]
+fn unmapping_passes_the_keyboard_to_a_drawn_window_only_when_it_had_it() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::unmapping_passes_the_keyboard_to_a_drawn_window_only_when_it_had_it", || {
+        let mut rig = Rig::start();
+        let mut program = Program::connect(&mut rig, "olo.test.unmap", false);
+        rig.state.settings.tiling.ungrouped_apps.push(program.app_id.into());
+        let (back, next, active, undrawn) = (program.surface(), program.surface(), program.surface(), program.surface());
+        program.make(&mut rig, back);
+        let next_id = program.make(&mut rig, next);
+        let active_id = program.make(&mut rig, active);
+        program.heard.hold = true;
+        let undrawn_id = program.begin(&mut rig, undrawn);
+        let next_window = window(&rig, next_id);
+        let active_window = window(&rig, active_id);
+        let undrawn_window = window(&rig, undrawn_id);
+        assert!(undrawn_window.meta().no_buffer.get());
+        rig.state.focus_window(&active_window);
+        rig.state.space.raise_element(&next_window, false);
+        assert_eq!(focused(&rig), Some(active_id));
+
+        program.unmap(&mut rig, back);
+        assert_eq!(focused(&rig), Some(active_id), "unmapping an unfocused window moved the keyboard");
+
+        rig.state.space.raise_element(&undrawn_window, false);
+        program.unmap(&mut rig, active);
+        assert!(active_window.meta().no_buffer.get());
+        assert_eq!(focused(&rig), Some(next_id), "the keyboard did not go to the next drawn window");
+
+        program.unmap(&mut rig, next);
+        assert!(rig.state.seat.get_keyboard().unwrap().current_focus().is_none(), "a bufferless window took the keyboard");
+    });
+}
+
+#[test]
+fn unmapping_the_bundles_keyboard_owner_hands_off_to_its_drawn_tab() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::unmapping_the_bundles_keyboard_owner_hands_off_to_its_drawn_tab", || {
+        let mut rig = Rig::start();
+        let mut one = Program::connect(&mut rig, "olo.test.unmap-one", false);
+        let mut two = Program::connect(&mut rig, "olo.test.unmap-two", false);
+        let one_id = one.open(&mut rig);
+        let two_id = two.open(&mut rig);
+        rig.request_ok(Request::GroupWindow { id: one_id, with: two_id, index: None });
+        tick(&mut rig);
+        let two_window = window(&rig, two_id);
+        let candidates = rig.state.bundle_frame(&two_window).unwrap().candidates(None).unwrap();
+        rig.state.bundle_tabs(&two_window, &candidates).unwrap();
+        let owner = rig.state.focused_bundle().unwrap();
+        let (program, surviving) = if owner.id() == one_id {
+            (&mut one, two_id)
+        } else {
+            assert_eq!(owner.id(), two_id);
+            (&mut two, one_id)
+        };
+        program.heard.hold = true;
+        program.unmap(&mut rig, 0);
+        assert!(owner.meta().no_buffer.get());
+        assert_eq!(focused(&rig), Some(surviving), "the bundle did not hand the keyboard to its drawn tab");
+        tick(&mut rig);
+        assert_eq!(focused(&rig), Some(surviving), "the bundle frame took the keyboard back");
+    });
+}
+
+#[test]
+fn unmapping_a_window_can_return_the_keyboard_to_a_bundles_panel() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::unmapping_a_window_can_return_the_keyboard_to_a_bundles_panel", || {
+        let mut rig = Rig::start();
+        let mut one = Program::connect(&mut rig, "olo.test.panel-one", false);
+        let mut two = Program::connect(&mut rig, "olo.test.panel-two", false);
+        let one_id = one.open(&mut rig);
+        let two_id = two.open(&mut rig);
+        rig.request_ok(Request::GroupWindow { id: one_id, with: two_id, index: None });
+        tick(&mut rig);
+        let two_window = window(&rig, two_id);
+        let candidates = rig.state.bundle_frame(&two_window).unwrap().candidates(None).unwrap();
+        rig.state.bundle_tabs(&two_window, &candidates).unwrap();
+        let panel = rig.state.focused_bundle().unwrap();
+        assert!(panel.decoration().bundle.as_ref().is_some_and(|s| s.panel));
+
+        let mut front = Program::connect(&mut rig, "olo.test.panel-front", false);
+        let front_id = front.open(&mut rig);
+        assert_eq!(focused(&rig), Some(front_id));
+        front.heard.hold = true;
+        front.unmap(&mut rig, 0);
+
+        assert_eq!(rig.state.focused_bundle(), Some(panel.clone()), "the keyboard did not go to the visible bundle panel");
+        tick(&mut rig);
+        assert_eq!(rig.state.focused_bundle(), Some(panel.clone()));
+        assert!(panel.decoration().bundle.as_ref().is_some_and(|s| s.panel), "focusing the panel opened a tab");
+    });
+}
+
+#[test]
+fn unmapping_a_bundles_panel_leaves_the_surviving_exposed_tab_visible() {
+    use crate::shell::bundles::Target;
+
+    isolated("input_handler::touch_input_tests::raise_group_tests::unmapping_a_bundles_panel_leaves_the_surviving_exposed_tab_visible", || {
+        let mut rig = Rig::start();
+        let mut a = Program::connect(&mut rig, "olo.test.bundle-a", false);
+        let mut b = Program::connect(&mut rig, "olo.test.bundle-b", false);
+        let mut c = Program::connect(&mut rig, "olo.test.bundle-c", false);
+        let (a_id, b_id, c_id) = (a.open(&mut rig), b.open(&mut rig), c.open(&mut rig));
+        rig.request_ok(Request::GroupWindow { id: b_id, with: a_id, index: None });
+        rig.request_ok(Request::GroupWindow { id: c_id, with: a_id, index: None });
+        tick(&mut rig);
+        let a_window = window(&rig, a_id);
+        let b_window = window(&rig, b_id);
+        let candidates = rig.state.bundle_frame(&a_window).unwrap().candidates(None).unwrap();
+        rig.state.bundle_tabs(&a_window, &candidates).unwrap();
+        rig.state.restore(&b_window);
+        rig.state.restore(&a_window);
+        rig.state.open_bundle(&a_window).unwrap();
+        assert_eq!(top(&rig, 2), [a_id, b_id]);
+        assert_eq!(rig.state.focused_bundle(), Some(a_window.clone()));
+        assert!(!b_window.frame_keyboard());
+        let bundle = rig.state.bundles.of(a_id).unwrap();
+        assert_eq!(bundle.target(), Target::Bundle);
+        assert!(bundle.contains(c_id) && !bundle.contains(b_id));
+
+        a.heard.hold = true;
+        a.unmap(&mut rig, 0);
+        tick(&mut rig);
+
+        assert_eq!(focused(&rig), Some(b_id));
+        assert!(!b_window.frame_keyboard(), "the panel came back over the surviving tab");
+        let bundle = rig.state.bundles.of(b_id).unwrap();
+        assert_eq!(bundle.target(), Target::Window(b_id));
+        assert!(bundle.contains(c_id), "the other tab came out of the bundle");
     });
 }
 

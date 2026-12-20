@@ -33,6 +33,7 @@ use smithay::{
 
 use crate::{
     ClientState,
+    focus::KeyboardFocusTarget,
     state::{AnvilState, Backend},
 };
 
@@ -334,7 +335,11 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         {
             held.0.on_commit();
             if &root == surface {
-                held.meta().no_buffer.set(!has_buffer(&root));
+                let (_, unmapped) = shown_transition(surface, held);
+                if unmapped {
+                    let held = held.clone();
+                    self.focus_after_unmap(surface, &held);
+                }
             }
         }
         if let Some(window) = mapped.as_ref().or(parked.as_ref()) {
@@ -419,6 +424,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     if tracing::enabled!(target: "olo::rounds", tracing::Level::DEBUG) && (self.tile_drag.as_ref().is_some_and(|d| d.moves(&window)) || self.round_has(&window)) {
                         tracing::debug!(target: "olo::rounds", window = window.id(), geometry = ?self.space.element_geometry(&window), "drag window committed");
                     }
+                    if unmapped {
+                        self.focus_after_unmap(surface, &window);
+                    }
                 }
             } else if let Some(window) = parked {
                 // Its size follows its content while it is put away too: a
@@ -442,6 +450,9 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                     if !window.meta().placed.get() && crate::shell::xdg::surface_initial_mapped(&root) {
                         self.place_parked(&window, &root);
                         self.raise_due();
+                    }
+                    if unmapped {
+                        self.focus_after_unmap(surface, &window);
                     }
                 }
             }
@@ -475,6 +486,42 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         ensure_initial_configure(surface, self, rounds);
         self.deskbar_drew(surface);
         self.focus_shown_layer(surface);
+    }
+
+    /// Give up the keyboard when its toplevel takes away its buffer.
+    fn focus_after_unmap(&mut self, surface: &WlSurface, window: &WindowElement) {
+        if self.lock.locked() || crate::rescue::active() {
+            return;
+        }
+        let Some(keyboard) = self.seat.get_keyboard() else { return };
+        let Some(focus) = keyboard.current_focus() else { return };
+        let popup_rooted_here = matches!(&focus, KeyboardFocusTarget::Popup(p) if smithay::desktop::find_popup_root_surface(p).ok().as_ref() == Some(surface));
+        if !focus.is_of(window) && !popup_rooted_here {
+            return;
+        }
+        if popup_rooted_here || self.own_menus_up(window) {
+            self.put_away_menus_for(None);
+        }
+
+        let bundle = self.bundles.of(window.id()).map(|b| b.id());
+        let next = self.space.elements().rev().filter(|w| live(w) && !w.meta().pip.get() && !self.passed_over(w) && w.wl_surface().as_deref().is_some_and(has_buffer)).find_map(|w| {
+            let same_bundle = bundle.is_some_and(|id| self.bundles.of(w.id()).is_some_and(|b| b.id() == id));
+            // A visible panel can use a tab whose own content is hidden.
+            let hidden_tab = w.decoration().bundle.as_ref().is_some_and(|slot| slot.hidden && !slot.panel);
+            (same_bundle || !hidden_tab).then(|| (w.clone(), same_bundle))
+        });
+        if let Some((next, same_bundle)) = next {
+            if same_bundle {
+                // Show the surviving tab's content before giving it the keyboard.
+                self.expose_bundle_window(&next);
+            }
+            self.focus_window(&next);
+        } else {
+            if keyboard.is_grabbed() {
+                keyboard.unset_grab(self);
+            }
+            keyboard.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial());
+        }
     }
 
     /// An exclusive layer (the palette, Quick Look's overlay, a window's

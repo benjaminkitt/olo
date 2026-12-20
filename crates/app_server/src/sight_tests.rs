@@ -153,6 +153,54 @@ struct Program {
     watches: Vec<Sight>,
 }
 
+#[test]
+fn unmapping_the_window_of_a_focused_popup_lets_go_of_its_grab() {
+    use crate::focus::{KeyboardFocusTarget, WaylandFocus};
+    use smithay::{
+        desktop::{PopupKeyboardGrab, PopupManager, PopupPointerGrab},
+        input::pointer::Focus,
+    };
+
+    isolated("input_handler::sight_tests::unmapping_the_window_of_a_focused_popup_lets_go_of_its_grab", || {
+        let mut rig = Rig::start();
+        let next = Program::open(&mut rig, "olo.test.unmap-next", (0, 0));
+        let mut back = Program::open(&mut rig, "olo.test.unmap-back", (0, 0));
+        let mut owner = Program::open(&mut rig, "olo.test.unmap-owner", (0, 0));
+        let next_window = next.window(&rig);
+        let owner_window = owner.window(&rig);
+        let _menu = owner.open_menu(&mut rig, (15, 15));
+        let root = owner_window.wl_surface().unwrap();
+        let (popup, _) = PopupManager::popups_for_surface(&root).next().unwrap();
+        let seat = rig.state.seat.clone();
+        let keyboard = seat.get_keyboard().unwrap();
+        let pointer = seat.get_pointer().unwrap();
+        rig.state.focus_window(&next_window);
+        assert_eq!(rig.state.focused_window(), Some(next_window.clone()));
+        let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+        let root_focus = KeyboardFocusTarget::from(owner_window.clone());
+        let grab = rig.state.popups.grab_popup(root_focus, popup.clone(), &seat, serial).unwrap();
+        rig.state.menus.begun(keyboard.current_focus());
+        keyboard.set_focus(&mut rig.state, grab.current_grab(), serial);
+        keyboard.set_grab(&mut rig.state, PopupKeyboardGrab::new(&grab), serial);
+        pointer.set_grab(&mut rig.state, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+        rig.state.popup_grab = Some(grab);
+        assert_eq!(keyboard.current_focus().and_then(|focus| focus.wl_surface().map(|s| s.into_owned())).as_ref(), Some(popup.wl_surface()));
+
+        back.surface.attach(None, 0, 0);
+        back.surface.commit();
+        back.sync(&mut rig);
+        assert!(keyboard.is_grabbed() && pointer.is_grabbed(), "unmapping another window ended the menu's grab");
+        assert_eq!(keyboard.current_focus().and_then(|focus| focus.wl_surface().map(|s| s.into_owned())).as_ref(), Some(popup.wl_surface()));
+
+        owner.surface.attach(None, 0, 0);
+        owner.surface.commit();
+        owner.sync(&mut rig);
+        assert!(owner_window.meta().no_buffer.get());
+        assert!(!keyboard.is_grabbed() && !pointer.is_grabbed() && rig.state.popup_grab.is_none(), "the menu kept its grab after its window unmapped");
+        assert_eq!(rig.state.focused_window(), Some(next_window));
+    });
+}
+
 impl Program {
     /// Its window `app_id`, drawn, at `at` on the panels.
     fn open(rig: &mut Rig, app_id: &str, at: (i32, i32)) -> Self {
