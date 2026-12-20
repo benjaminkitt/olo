@@ -32531,6 +32531,13 @@ normal Olo build only builds the Rust side.
 
 ### Old Browser engines
 
+Setup and the updater lock the installation's `share/olo` directory
+before copying files and hold it through publication of `version` and
+`release.json`, even on a first install. For a bundled engine, they create
+and lock `Browser/Engine/Releases` before copying so an older installer
+can see the lock. The locks stay held when cleanup is skipped. A competing
+installer is asked to try again after the current one finishes.
+
 After Setup or `olo-release install` commits `~/.local/share/olo/release.json`,
 it keeps the Browser engine for the installed Olo version and the one
 it replaced. Reinstalling the same version leaves that rollback choice
