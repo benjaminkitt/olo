@@ -501,7 +501,16 @@ impl DragWindow {
         Self::open_with_key(server, title, app_id, w, h, None)
     }
 
+    /// A window that draws its own title bar, so Olo gives it no frame.
+    fn open_frameless(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32) -> Self {
+        Self::open_as(server, title, app_id, w, h, None, false)
+    }
+
     fn open_with_key(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32, key: Option<&str>) -> Self {
+        Self::open_as(server, title, app_id, w, h, key, true)
+    }
+
+    fn open_as(server: &TestServer, title: &str, app_id: &str, w: i32, h: i32, key: Option<&str>, framed: bool) -> Self {
         let stream = UnixStream::connect(&server.wayland_socket).expect("connect wayland");
         let conn = Connection::from_socket(stream).expect("wayland connection");
         let mut queue = conn.new_event_queue::<ClientState>();
@@ -514,7 +523,7 @@ impl DragWindow {
         let surface = app.compositor.as_ref().unwrap().create_surface(&qh, ());
         let xdg_surface = app.wm.as_ref().unwrap().get_xdg_surface(&surface, &qh, ());
         let toplevel = xdg_surface.get_toplevel(&qh, ());
-        let deco = app.deco.as_ref().map(|dm| {
+        let deco = app.deco.as_ref().filter(|_| framed).map(|dm| {
             let d = dm.get_toplevel_decoration(&toplevel, &qh, ());
             d.set_mode(zxdg_toplevel_decoration_v1::Mode::ServerSide);
             d
@@ -735,6 +744,54 @@ fn modifier_drag_uses_the_contents_buttons_and_leaves_altgr_available() {
         SyntheticEvent::Key { key: KEY_LEFT_ALT, pressed: false },
     ]);
     assert_eq!(wait_settled(&server, &mut [&mut a, &mut b], id).content.unwrap().width, width + 55);
+}
+
+#[test]
+fn modifier_drag_moves_and_resizes_a_window_without_a_frame() {
+    let server = TestServer::start("2560x1600");
+    let mut win = DragWindow::open_frameless(&server, "Plain", "olo.test.plain", 360, 240);
+    let id = wait_until(&server, &mut [&mut win], "frameless window mapped", |s| s.list_windows().into_iter().find(|w| w.title == "Plain" && w.frame.is_some()).map(|w| w.id));
+    let (area, _) = server.arrangement();
+    assert!(matches!(server.request(&Request::Place { id, frame: Frame { x: area.x + 440, y: area.y + 200, width: 360, height: 240 } }), Reply::Ok));
+    let before = wait_settled(&server, &mut [&mut win], id);
+    assert_eq!(before.tab_frame, None, "Olo draws no tab for it");
+    let Frame { x, y, width, height } = before.content.unwrap();
+    let mid = (x + width / 2, y + height / 2);
+
+    set_drag_key(&server, DragKey::Off);
+    modifier_drag(&server, KEY_LEFT_ALT, BTN_LEFT, mid, (mid.0 + 45, mid.1 + 30));
+    win.sync("press with the setting off");
+    assert_eq!(win.app.pressed_buttons, [BTN_LEFT]);
+    assert_eq!(find_win(&server, id).content, before.content);
+
+    set_drag_key(&server, DragKey::Alt);
+    modifier_drag(&server, KEY_LEFT_ALT, BTN_LEFT, mid, (mid.0 + 45, mid.1 + 30));
+    let moved = wait_settled(&server, &mut [&mut win], id).content.unwrap();
+    assert_eq!(moved, Frame { x: x + 45, y: y + 30, width, height });
+
+    // From the upper left, the lower right corner stays in place.
+    let corner = (moved.x + width / 6, moved.y + height / 6);
+    modifier_drag(&server, KEY_LEFT_ALT, BTN_RIGHT, corner, (corner.0 - 40, corner.1 - 30));
+    let wanted = Frame { x: moved.x - 40, y: moved.y - 30, width: width + 40, height: height + 30 };
+    wait_until(&server, &mut [&mut win], "right drag resized the window", |s| (find_win(s, id).content.unwrap() == wanted).then_some(()));
+    win.sync("after the drags");
+    assert_eq!(win.app.pressed_buttons, [BTN_LEFT], "the app saw a press that Olo took");
+}
+
+#[test]
+fn modifier_drag_leaves_a_fullscreen_window_without_a_frame_alone() {
+    let server = TestServer::start("1280x800");
+    let mut full = DragWindow::open_frameless(&server, "Plain", "olo.test.plain", 420, 300);
+    full.toplevel.set_fullscreen(None);
+    let before = wait_until(&server, &mut [&mut full], "fullscreen window", |s| {
+        s.list_windows().into_iter().find(|w| w.title == "Plain" && w.fullscreen && !w.settling && w.content.is_some_and(|c| c.width > 420))
+    });
+    set_drag_key(&server, DragKey::Alt);
+    modifier_drag(&server, KEY_LEFT_ALT, BTN_LEFT, (200, 150), (260, 210));
+    modifier_drag(&server, KEY_LEFT_ALT, BTN_RIGHT, (200, 150), (260, 210));
+    full.sync("fullscreen receives its presses");
+    assert_eq!(full.app.pressed_buttons, [BTN_LEFT, BTN_RIGHT]);
+    assert_eq!(find_win(&server, before.id).frame, before.frame);
 }
 
 #[test]

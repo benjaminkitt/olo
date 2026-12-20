@@ -275,7 +275,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         // A subsurface leads to its toplevel. A popup is a separate
         // surface tree and has no window of its own here.
-        let Some(window) = self.window_for_surface(&root).filter(|w| w.decorated() && !super::autotile::fullscreen(w) && w.meta().placed.get()) else { return };
+        // One that draws its own title bar has no Olo frame, and is dragged
+        // from inside all the same.
+        let Some(window) = self.window_for_surface(&root).filter(|w| !w.drawn_fullscreen() && !super::autotile::fullscreen(w) && w.meta().placed.get()) else { return };
         let Some(geometry) = self.space.element_geometry(&window) else { return };
         let location = pointer.current_location();
         let start_data = PointerGrabStartData { focus: Some((PointerFocusTarget::WlSurface(surface), origin)), button, location };
