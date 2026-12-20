@@ -40,6 +40,7 @@ use olo_interface::{
 };
 use olo_kit_base::{
     files::{self, Kind},
+    list::matching_rows,
     metrics as m, places,
 };
 
@@ -1039,9 +1040,9 @@ impl PanelView {
 
     /// Shows the items that match, sorted, the selection kept by name.
     fn refilter(&mut self, cx: &mut Cx<Self>) {
-        let (chosen, sort): (Vec<String>, _) = {
+        let (chosen, sort): (Vec<&str>, _) = {
             let state = self.list.state();
-            (state.selected.iter().filter_map(|&i| self.items.get(i)).map(|it| it.name.clone()).collect(), state.sort)
+            (state.selected.iter().filter_map(|&i| self.items.get(i)).map(|it| it.name.as_str()).collect(), state.sort)
         };
         let mut items: Vec<Item> = self.all.iter().filter(|i| self.matches(i)).cloned().collect();
         // Folders first, then by the column chosen (by name until one
@@ -1062,13 +1063,11 @@ impl PanelView {
             let mut state = self.list.state_mut();
             let (multiple, sort) = (state.multiple, state.sort);
             *state = olo_kit_base::list::ListState { multiple, sort, ..Default::default() };
-            for (i, it) in items.iter().enumerate() {
-                if chosen.contains(&it.name) {
-                    if state.selected.is_empty() {
-                        state.select(i);
-                    } else {
-                        state.selected.insert(i);
-                    }
+            for i in matching_rows(chosen, items.iter().map(|it| it.name.as_str())) {
+                if state.selected.is_empty() {
+                    state.select(i);
+                } else {
+                    state.selected.insert(i);
                 }
             }
         }
@@ -2126,15 +2125,19 @@ mod tests {
     }
 
     #[test]
-    fn german_folder_kinds_in_the_open_panel() {
+    fn german_folder_kinds_and_a_relisting_keep_the_open_panels_selection() {
         crate::test_language::in_language("en", || {
             let mut lint = crate::lint::Lint::new();
             let dir = crate::test_dir::new("panel-kinds-");
             for file in ["a.bin", "b.png", "c.zip"] {
                 std::fs::write(dir.path().join(file), [0; 16]).unwrap();
             }
-            let panel = FilePanel::open(dir.path());
+            let panel = FilePanel::open(dir.path()).multiple();
             let listing = read(dir.path(), &[]).unwrap();
+            std::fs::remove_file(dir.path().join("c.zip")).unwrap();
+            std::fs::write(dir.path().join("d.zip"), [0; 16]).unwrap();
+            let refreshed = read(dir.path(), &[]).unwrap();
+            let (restored, selection) = std::sync::mpsc::channel();
             let nodes = lint.tree_after(
                 &window_options("Open"),
                 move |cx| PanelView::new(panel.clone(), Box::new(|_| {}), cx),
@@ -2142,14 +2145,36 @@ mod tests {
                     view.all = listing;
                     view.list.state_mut().sort = Some((1, true));
                     view.refilter(cx);
+                    let row = |name| view.items.iter().position(|item| item.name == name).unwrap();
+                    view.list.state_mut().select(row("a.bin"));
+                    view.list.state_mut().selected.insert(row("b.png"));
+                    view.list.focus(cx);
                     crate::words::set("de");
                     cx.invalidate();
+                    cx.after_flush(move |cx| {
+                        cx.update_main_view(|view: &mut PanelView, cx| {
+                            let read_selection = |view: &PanelView, focused| {
+                                let state = view.list.state();
+                                let name_at = |row: Option<usize>| row.map(|i| view.items[i].name.clone());
+                                (view.selected_files(), name_at(state.anchor), name_at(state.cursor()), focused)
+                            };
+                            let translated = read_selection(view, view.list.is_focused(cx));
+                            view.message(PanelMsg::Listed(view.panel.dir.clone(), Ok(refreshed)), cx);
+                            let relisted = read_selection(view, view.list.is_focused(cx));
+                            restored.send([translated, relisted]).unwrap();
+                        });
+                    });
                 },
             );
             let rows = nodes.iter().filter(|node| node.role == "Row").filter_map(|node| node.name.as_deref()).collect::<Vec<_>>();
             assert_eq!(rows.len(), 3);
             for (row, kind) in rows.iter().zip(["Archiv", "Bild", "Dokument"]) {
                 assert!(row.contains(kind), "expected {kind} in {row}");
+            }
+            for (paths, anchor, cursor, focused) in selection.try_recv().unwrap() {
+                assert_eq!(paths, [dir.path().join("b.png"), dir.path().join("a.bin")]);
+                assert_eq!((anchor.as_deref(), cursor.as_deref()), (Some("b.png"), Some("b.png")));
+                assert!(focused);
             }
         });
     }

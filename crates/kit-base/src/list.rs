@@ -7,7 +7,17 @@
 //! [`ListState::toggle_cursor`]: Windows' Ctrl with the arrows and Ctrl+
 //! Space), and type to select ([`TypeSelect`]).
 
-use std::{collections::BTreeSet, time::Instant};
+use std::{
+    collections::{BTreeSet, HashSet},
+    hash::Hash,
+    time::Instant,
+};
+
+/// Rows whose keys were selected, in the new display order.
+pub fn matching_rows<'a, K: Eq + Hash + ?Sized + 'a>(selected: impl IntoIterator<Item = &'a K>, rows: impl IntoIterator<Item = &'a K>) -> impl Iterator<Item = usize> {
+    let selected: HashSet<_> = selected.into_iter().collect();
+    rows.into_iter().enumerate().filter_map(move |(row, key)| selected.contains(key).then_some(row))
+}
 
 /// The modifiers a click or band starts with: ⌘ (Ctrl on a PC keyboard)
 /// and ⇧.
@@ -292,7 +302,7 @@ pub const TYPE_SELECT_PAUSE: f64 = 0.9;
 
 #[cfg(test)]
 mod tests {
-    use super::{ListState, Mods, TYPE_SELECT_PAUSE, TypeSelect, type_match};
+    use super::{ListState, Mods, TYPE_SELECT_PAUSE, TypeSelect, matching_rows, type_match};
     use std::collections::BTreeSet;
     use std::time::{Duration, Instant};
 
@@ -310,6 +320,41 @@ mod tests {
     const SHIFT: Mods = Mods { command: false, shift: true };
     const CMD: Mods = Mods { command: true, shift: false };
     const BOTH: Mods = Mods { command: true, shift: true };
+
+    #[test]
+    fn restoring_many_rows_indexes_the_selection_once() {
+        use std::{
+            cell::Cell,
+            hash::{Hash, Hasher},
+        };
+
+        struct Key<'a> {
+            index: usize,
+            hashes: &'a Cell<usize>,
+            comparisons: &'a Cell<usize>,
+        }
+        impl PartialEq for Key<'_> {
+            fn eq(&self, other: &Self) -> bool {
+                self.comparisons.set(self.comparisons.get() + 1);
+                self.index == other.index
+            }
+        }
+        impl Eq for Key<'_> {}
+        impl Hash for Key<'_> {
+            fn hash<H: Hasher>(&self, hasher: &mut H) {
+                self.hashes.set(self.hashes.get() + 1);
+                self.index.hash(hasher);
+            }
+        }
+
+        const ROWS: usize = 4096;
+        let (hashes, comparisons, visits) = (Cell::new(0), Cell::new(0), Cell::new(0));
+        let keys: Vec<_> = (0..ROWS).map(|index| Key { index, hashes: &hashes, comparisons: &comparisons }).collect();
+        let rows = keys.iter().rev().inspect(|_| visits.set(visits.get() + 1));
+        assert!(matching_rows(&keys, rows).eq(0..ROWS));
+        assert_eq!(visits.get(), ROWS);
+        assert_eq!(hashes.get(), ROWS * 2, "{} key comparisons restoring {ROWS} selected rows", comparisons.get());
+    }
 
     #[test]
     fn selection_clicks() {
