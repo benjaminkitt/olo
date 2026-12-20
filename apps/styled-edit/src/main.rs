@@ -6803,7 +6803,8 @@ mod tests {
 
     /// `message` given to the Save panel, once it has taken it and its
     /// check of a name (on a worker) has answered, and the document's
-    /// window has taken what the panel answered.
+    /// window has taken what the panel answered (or has closed, after a
+    /// save that closes it).
     fn to_panel(window: &WindowHandle<DocView>, panel: &WindowHandle<file_panel::PanelView>, message: file_panel::PanelMsg) {
         panel.messenger().send(message);
         let (tx, rx) = mpsc::channel();
@@ -6816,7 +6817,15 @@ mod tests {
         if let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(HANG_GUARD) {
             panic!("hit the hang guard waiting for the Save panel");
         }
-        on(window, |_, _| ());
+        let (tx, rx) = mpsc::channel();
+        window.update(move |_, _| {
+            let _ = tx.send(());
+        });
+        // (Disconnected: the save the answer made closed the window, as
+        // one that closes it after does.)
+        if let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(HANG_GUARD) {
+            panic!("hit the hang guard waiting for the document's window");
+        }
     }
 
     /// The Save panel the window opened again, once it has asked what it
