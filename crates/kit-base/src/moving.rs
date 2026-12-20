@@ -11,7 +11,7 @@
 //! (`OLO_HOME`: what its environment was), and goes back there if the
 //! screen stops, or ends without a word.
 
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -169,7 +169,12 @@ pub fn screen_gone() -> bool {
 /// Ask the kit app with process id `pid` to move (blocks for up to a
 /// few seconds: call it off the UI thread).
 pub fn ask(pid: u32, to: &MoveTo) -> Moved {
-    match crate::commands::ask_move(pid, to) {
+    ask_until(pid, to, Instant::now() + crate::commands::MOVE_REQUEST_LIMIT)
+}
+
+/// Ask the app to move with one deadline for connect, write and reply.
+pub fn ask_until(pid: u32, to: &MoveTo, deadline: Instant) -> Moved {
+    match crate::commands::ask_move(pid, to, deadline) {
         Some(m) => m,
         None => Moved::failed(NO_ANSWER),
     }

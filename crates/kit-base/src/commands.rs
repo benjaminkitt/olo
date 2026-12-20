@@ -56,7 +56,7 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -452,7 +452,7 @@ fn invocation_result(page: bool, reply: mpsc::Receiver<InvocationResult>) -> ser
 
 /// How long a move may take to be under way (its state saved, a copy
 /// started).
-const MOVE_WAIT: Duration = Duration::from_secs(4);
+pub(crate) const MOVE_REQUEST_LIMIT: Duration = Duration::from_secs(4).saturating_add(WAIT);
 
 fn socket_path(pid: u32) -> PathBuf {
     let rt = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -764,7 +764,6 @@ fn ask(pid: u32, ask: &Ask) -> Option<String> {
         Ask::WindowPicture(_) => TREE_WAIT + WAIT,
         Ask::Tree(_) | Ask::FieldLabels(_) | Ask::Review(_) | Ask::ReviewMenus(_) => TREE_WAIT + WAIT,
         Ask::Invoke(command) | Ask::InvokeIn(InvokeIn { command, .. }) | Ask::InvokeWindow(InvokeIn { command, .. }) if page_key(command).is_some() => PAGE_ACTION_WAIT + TREE_WAIT,
-        Ask::Move(_) => MOVE_WAIT + WAIT,
         _ => WAIT * 2,
     }))
     .ok()?;
@@ -888,9 +887,22 @@ pub fn about(pid: u32, surface: u32) -> Option<String> {
     answer["about"].as_str().map(str::to_owned)
 }
 
-/// Ask the kit app with process id `pid` to move ([`crate::moving::ask`]).
-pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo) -> Option<crate::moving::Moved> {
-    serde_json::from_str(&ask(pid, &Ask::Move(to.clone()))?).ok()
+/// Ask the Kit app to move within both the caller's deadline and the Move allowance.
+pub(crate) fn ask_move(pid: u32, to: &crate::moving::MoveTo, deadline: Instant) -> Option<crate::moving::Moved> {
+    let now = Instant::now();
+    if now >= deadline {
+        return None;
+    }
+    let deadline = deadline.min(now + MOVE_REQUEST_LIMIT);
+    let mut line = serde_json::to_vec(&Ask::Move(to.clone())).ok()?;
+    line.push(b'\n');
+    let mut stream = olo_protocol::UnixDeadlineStream::connect_until(&socket_path(pid), deadline).ok()?;
+    stream.write_all(&line).ok()?;
+    let mut reader = BufReader::new(stream);
+    let mut answer = String::new();
+    reader.read_line(&mut answer).ok()?;
+    reader.get_ref().check_deadline().ok()?;
+    serde_json::from_str(&answer).ok()
 }
 
 /// The layout review of each window of the kit app with process id

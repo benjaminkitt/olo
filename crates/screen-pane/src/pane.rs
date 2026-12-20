@@ -2562,11 +2562,12 @@ impl ScreenPane {
             return;
         }
         let Some(source) = self.state.source().cloned() else { return };
+        let expected_started = source.session_started();
         self.state.giving = true;
         let me = self.me.clone();
         std::thread::spawn(move || {
             let (label, target) = to.map_or((None, None), |place| (Some(place.label), Some((place.index, place.output))));
-            me.send(PaneMsg::Given(label, source.give_windows(target)))
+            me.send(PaneMsg::Given(label, source.give_windows(expected_started, target)))
         });
         cx.invalidate();
     }

@@ -24,14 +24,13 @@ use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashMap, HashSet},
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use olo_kit::moving::{self, MoveTo};
 use olo_kit::{tr, words};
-use olo_protocol::{Client, Reply, Request, WindowInfo};
+use olo_protocol::{Client, Reply, Request, UnixDeadlineStream, WindowInfo};
 
 use crate::screens::{CompositorClient, Screen};
 
@@ -141,13 +140,14 @@ fn proxies() -> Vec<PathBuf> {
 
 /// A request to a proxy, and its answer's lines (to the empty line that
 /// ends a list, or the one line of anything else).
-fn tell(proxy: &Path, line: &str) -> Result<Vec<String>, String> {
-    let s = UnixStream::connect(proxy).map_err(|e| format!("olo-wlproxy at {}: {e}", proxy.display()))?;
-    s.set_read_timeout(Some(Duration::from_secs(2))).map_err(|e| e.to_string())?;
-    (&s).write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
+fn tell(proxy: &Path, line: &str, deadline: Instant) -> Result<Vec<String>, String> {
+    let until = deadline.min(Instant::now() + Duration::from_secs(2));
+    let mut stream = UnixDeadlineStream::connect_until(proxy, until).map_err(|e| format!("olo-wlproxy at {}: {e}", proxy.display()))?;
+    stream.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(stream);
     let list = line == "list";
     let mut out = Vec::new();
-    for l in BufReader::new(&s).lines() {
+    for l in (&mut reader).lines() {
         let l = l.map_err(|e| e.to_string())?;
         if list && l.is_empty() {
             break;
@@ -157,21 +157,23 @@ fn tell(proxy: &Path, line: &str) -> Result<Vec<String>, String> {
             break;
         }
     }
+    reader.get_ref().check_deadline().map_err(|e| e.to_string())?;
     Ok(out)
 }
 
 /// The proxy that has program `pid`'s connection.
-fn proxy_of(pid: u32) -> Option<PathBuf> {
-    proxies().into_iter().find(|p| tell(p, "list").is_ok_and(|lines| lines.iter().any(|l| l.split(' ').next() == Some(&pid.to_string()))))
+fn proxy_of(pid: u32, deadline: Instant) -> Option<PathBuf> {
+    let pid = pid.to_string();
+    proxies().into_iter().take_while(|_| Instant::now() < deadline).find(|p| tell(p, "list", deadline).is_ok_and(|lines| lines.iter().any(|l| l.split(' ').next() == Some(&pid))))
 }
 
 /// Finds the proxy and its protocol version once. Each call moves the
 /// named surface, or all of the program on `from` if no surface is named.
-fn proxy_mover(pid: u32, from: &Place, to: &Place, missing: Refusal) -> Result<impl Fn(Option<u32>) -> Result<(), Refusal>, Refusal> {
-    let proxy = proxy_of(pid).ok_or(missing)?;
+fn proxy_mover(pid: u32, from: &Place, to: &Place, missing: Refusal, deadline: Instant) -> Result<impl Fn(Option<u32>) -> Result<(), Refusal>, Refusal> {
+    let proxy = proxy_of(pid, deadline).ok_or_else(|| if Instant::now() < deadline { missing } else { Refusal::ProxySilent })?;
     let (from, to) = (from.proxied().display().to_string(), to.proxied().display().to_string());
     // Older proxies only know how to move the whole program.
-    let one_by_one = tell(&proxy, "version")?.first().and_then(|v| v.strip_prefix("ok ")).and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 2);
+    let one_by_one = tell(&proxy, "version", deadline)?.first().and_then(|v| v.strip_prefix("ok ")).and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 2);
     Ok(move |surface| {
         let line = match (surface, one_by_one) {
             (None, true) => format!("move {pid} {to} * {from}"),
@@ -179,7 +181,7 @@ fn proxy_mover(pid: u32, from: &Place, to: &Place, missing: Refusal) -> Result<i
             (Some(_), false) => return Err(Refusal::OldProxy),
             (Some(surface), true) => format!("move {pid} {to} {surface} {from}"),
         };
-        match tell(&proxy, &line)?.first().map(String::as_str) {
+        match tell(&proxy, &line, deadline)?.first().map(String::as_str) {
             Some("ok") => Ok(()),
             Some(e) => {
                 let reason = e.strip_prefix("error: ").unwrap_or(e);
@@ -299,13 +301,20 @@ pub struct Outcome {
 
 /// How long the windows have to come up on the other display.
 const ARRIVE: Duration = Duration::from_secs(15);
+/// Time for the two inventories and all move requests, before waiting for arrivals.
+const DISPATCH: Duration = Duration::from_secs(15);
 
 /// Move the windows `ids` (on `from`) to `to`. An app all of whose
 /// windows there are going goes whole; one keeping some sends the others
 /// alone: a kit app by a copy of itself, where it can; another program
 /// by a connection of the window's own.
 pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, String> {
-    let all = from.windows()?;
+    let deadline = Instant::now() + DISPATCH;
+    let all = from.windows_until(deadline).map_err(|why| format!("{}: {why}", from.describe()))?;
+    move_listed_windows(from, &all, ids, to, deadline)
+}
+
+fn move_listed_windows(from: &Place, all: &[WindowInfo], ids: &[u64], to: &Place, deadline: Instant) -> Result<Outcome, String> {
     let mut by_pid: BTreeMap<u32, Vec<&WindowInfo>> = BTreeMap::new();
     let mut out = Outcome::default();
     // Look up desktop entries only for a refusal from a program outside Olo.
@@ -324,7 +333,7 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
         return Ok(out);
     }
     // A program may already have windows at the destination.
-    let before: HashSet<_> = to.windows_until(Instant::now() + ARRIVE).map_err(|why| format!("{}: {why}", to.describe()))?.into_iter().map(|w| w.id).collect();
+    let before: HashSet<_> = to.windows_until(deadline).map_err(|why| format!("{}: {why}", to.describe()))?.into_iter().map(|w| (w.id, w.pid)).collect();
     let mut waiting: Vec<(Went, usize)> = Vec::new();
     for (pid, going) in by_pid {
         let theirs: Vec<&WindowInfo> = all.iter().filter(|w| w.pid == Some(pid as i32)).collect();
@@ -347,7 +356,7 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
                 None => None,
             };
             let first = std::mem::replace(&mut first_probe, false);
-            let answer = moving::ask(pid, &MoveTo { surface, ..to.env.clone() });
+            let answer = moving::ask_until(pid, &MoveTo { surface, ..to.env.clone() }, deadline);
             if answer.ok {
                 let now = answer.pid.unwrap_or(pid);
                 let how = if now == pid { "kit" } else { "copy" };
@@ -360,12 +369,12 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
             }
             let silent = answer.error.as_deref() == Some(moving::NO_ANSWER);
             if answer.error.as_deref() == Some(moving::NOT_KIT) || silent {
-                if first {
+                if first && Instant::now() < deadline {
                     let socket = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock")).exists();
                     by_proxy = Some((k, if socket && silent { Refusal::NoAnswer } else { Refusal::NotThroughOlo }));
                 } else {
-                    // The app already answered us. Keep its previous replies and
-                    // report each request left when its command socket stopped answering.
+                    // Keep any earlier replies and report every window left when
+                    // the socket stops answering or the dispatch budget runs out.
                     let why = if silent { Refusal::NoAnswer } else { Refusal::NotThroughOlo };
                     out.stayed.extend(asks[k..].iter().flatten().map(|w| stayed(w, if w.surface.is_some() { why.clone() } else { Refusal::OneWindow })));
                 }
@@ -381,9 +390,14 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
             // Windows without a surface before this probe already have a report.
             let going = &going[first..];
             let proxy = OnceCell::new();
-            let move_one = |surface| match proxy.get_or_init(|| proxy_mover(pid, from, to, missing.clone())) {
-                Ok(send) => send(surface),
-                Err(why) => Err(why.clone()),
+            let move_one = |surface| {
+                if Instant::now() >= deadline {
+                    return Err(Refusal::ProxySilent);
+                }
+                match proxy.get_or_init(|| proxy_mover(pid, from, to, missing.clone(), deadline)) {
+                    Ok(send) => send(surface),
+                    Err(why) => Err(why.clone()),
+                }
             };
             let mut moved_app = &app_id;
             let mut moved = 0;
@@ -415,7 +429,8 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
         if let Ok(there) = to.windows_until(until) {
             let mut done = true;
             for (went, expect) in &mut waiting {
-                went.windows = there.iter().filter(|w| w.pid == Some(went.now as i32) && !before.contains(&w.id)).map(|w| w.id).collect();
+                // An ID with no original PID could still be the same window.
+                went.windows = there.iter().filter(|w| w.pid == Some(went.now as i32) && !before.contains(&(w.id, w.pid)) && !before.contains(&(w.id, None))).map(|w| w.id).collect();
                 done &= went.windows.len() >= *expect;
             }
             if done {
@@ -443,14 +458,16 @@ pub fn move_windows(from: &Place, ids: &[u64], to: &Place) -> Result<Outcome, St
 pub fn give(s: &Screen, ids: Option<Vec<u64>>, index: Option<u32>, output: Option<String>) -> Result<Outcome, String> {
     let person = Place::person()?;
     let from = Place::screen(s);
+    let deadline = Instant::now() + DISPATCH;
+    let all = from.windows_until(deadline).map_err(|why| format!("{}: {why}", from.describe()))?;
     let ids = match ids.filter(|i| !i.is_empty()) {
         Some(ids) => ids,
-        None => movable(&from.windows()?),
+        None => movable(&all),
     };
     if ids.is_empty() {
         return Err(format!("screen {} has no windows to give", s.name));
     }
-    let mut outcome = move_windows(&from, &ids, &person)?;
+    let mut outcome = move_listed_windows(&from, &all, &ids, &person, deadline)?;
     if let Some(index) = index
         && outcome.went.iter().any(|went| !went.windows.is_empty())
     {
@@ -559,18 +576,18 @@ pub fn send_home(s: &Screen) {
     let deadline = Instant::now() + Duration::from_secs(3);
     let place = Place::screen(s);
     let from = place.proxied();
-    for p in proxies() {
-        let _ = tell(&p, &format!("home {}", from.display()));
+    let home = format!("home {}", from.display());
+    for p in proxies().into_iter().take_while(|_| Instant::now() < deadline) {
+        let _ = tell(&p, &home, deadline);
     }
-    let rem = deadline.saturating_duration_since(Instant::now());
-    if rem.is_zero() {
+    if Instant::now() >= deadline {
         return;
     }
-    let windows = place.windows_within(rem.min(Duration::from_millis(800))).unwrap_or_default();
+    let windows = place.windows_until(deadline.min(Instant::now() + Duration::from_millis(800))).unwrap_or_default();
     let mut pids: Vec<u32> = windows.iter().filter_map(|w| w.pid).map(|p| p as u32).collect();
     pids.sort_unstable();
     pids.dedup();
-    let homes: Vec<(u32, MoveTo)> = pids.into_iter().filter_map(|pid| Some((pid, home_of(pid)?))).collect();
+    let homes: Vec<(u32, MoveTo)> = pids.into_iter().take_while(|_| Instant::now() < deadline).filter_map(|pid| Some((pid, home_of(pid)?))).collect();
     if homes.is_empty() {
         return;
     }
@@ -578,18 +595,14 @@ pub fn send_home(s: &Screen) {
         if Instant::now() >= deadline {
             break;
         }
-        let answer = moving::ask(*pid, home);
+        let answer = moving::ask_until(*pid, home, deadline);
         if !answer.ok {
             tracing::warn!("pid {pid} didn't go back to the person's display: {}", answer.error.unwrap_or_default());
         }
     }
     // (Gone from the screen, or until the overall deadline.)
     while Instant::now() < deadline {
-        let rem = deadline.saturating_duration_since(Instant::now());
-        if rem.is_zero() {
-            break;
-        }
-        let Ok(left) = place.windows_within(rem.min(Duration::from_millis(500))) else {
+        let Ok(left) = place.windows_until(deadline.min(Instant::now() + Duration::from_millis(500))) else {
             break;
         };
         if !left.iter().any(|w| w.pid.is_some_and(|p| homes.iter().any(|(h, _)| *h == p as u32))) {
@@ -612,7 +625,11 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
     use std::{
-        os::unix::net::UnixListener,
+        io::Read as _,
+        os::unix::{
+            net::{UnixListener, UnixStream},
+            process::CommandExt as _,
+        },
         sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -741,6 +758,171 @@ mod tests {
         stop_server(&kit_path, kit);
         stop_server(&person.olo_socket, target);
         (report, requests.into_iter().collect())
+    }
+
+    #[test]
+    fn give_deadline_bounds_a_silent_source() {
+        isolated_move("moving::tests::give_deadline_bounds_a_silent_source", |dir| {
+            let from = Place { screen: Some("from".into()), wayland_display: "from".into(), olo_socket: dir.join("from"), env: MoveTo::default() };
+            let listener = UnixListener::bind(&from.olo_socket).unwrap();
+            let source = thread::spawn(move || {
+                let (mut peer, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&peer).read_line(&mut line).unwrap();
+                assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ListWindows);
+                peer.set_read_timeout(Some(Duration::from_secs(18))).unwrap();
+                peer.read(&mut [0]).ok() == Some(0)
+            });
+
+            let result = give(&fixture_screen(&from), None, None, None);
+            assert!(source.join().unwrap(), "Give All left ListWindows connected to the silent source");
+            assert!(result.unwrap_err().contains("compositor request timed out"));
+        });
+    }
+
+    #[test]
+    fn give_deadline_covers_every_apps_dispatch() {
+        isolated_move("moving::tests::give_deadline_covers_every_apps_dispatch", |dir| {
+            let pid = std::process::id();
+            let from = Place { screen: Some("from".into()), wayland_display: "from".into(), olo_socket: dir.join("from"), env: MoveTo::default() };
+            let all = serde_json::from_value::<Vec<WindowInfo>>(json!([window(1, pid, Some(41)), window(2, pid + 1, Some(42))])).unwrap();
+            let (to, target) = list_windows(&dir, "to", Vec::new);
+            let runtime = crate::screens::xdg_runtime_dir();
+            let first = UnixListener::bind(runtime.join(format!("olo-menus-{pid}.sock"))).unwrap();
+            let later = UnixListener::bind(runtime.join(format!("olo-menus-{}.sock", pid + 1))).unwrap();
+            let kit = thread::spawn(move || {
+                let (mut peer, _) = first.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&peer).read_line(&mut line).unwrap();
+                assert_eq!(kit_surface(line.trim_end()), None);
+                peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                assert_eq!(peer.read(&mut [0]).unwrap(), 0, "the first app kept the move past its budget");
+            });
+
+            let report = move_listed_windows(&from, &all, &[1, 2], &to, Instant::now() + Duration::from_millis(500)).unwrap();
+            kit.join().unwrap();
+            stop_server(&to.olo_socket, target);
+            later.set_nonblocking(true).unwrap();
+            assert_eq!(later.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "the second app received a request after the shared deadline");
+            assert!(report.went.is_empty());
+            assert_eq!(report.stayed.iter().map(|w| (w.window, w.code)).collect::<Vec<_>>(), [(1, Some("no_answer")), (2, Some("no_answer"))]);
+        });
+    }
+
+    #[test]
+    fn give_deadline_caps_a_trickling_proxy_reply_during_stop() {
+        isolated_move("moving::tests::give_deadline_caps_a_trickling_proxy_reply_during_stop", |dir| {
+            let proxy = crate::screens::xdg_runtime_dir().join(format!("olo-wlproxy-{}.sock", std::process::id()));
+            let listener = UnixListener::bind(proxy).unwrap();
+            let worker = thread::spawn(move || {
+                let (mut peer, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&peer).read_line(&mut line).unwrap();
+                assert!(line.starts_with("home "));
+                let until = Instant::now() + Duration::from_millis(4500);
+                while Instant::now() < until && peer.write_all(b"o").is_ok() {
+                    thread::sleep(Duration::from_millis(250));
+                }
+            });
+            let from = Place { screen: Some("from".into()), wayland_display: "from".into(), olo_socket: dir.join("from"), env: MoveTo::default() };
+            let started = Instant::now();
+            send_home(&fixture_screen(&from));
+            let elapsed = started.elapsed();
+            worker.join().unwrap();
+            assert!(elapsed < Duration::from_millis(3800), "the proxy kept stop waiting for {elapsed:?}");
+        });
+    }
+
+    #[test]
+    fn give_deadline_caps_a_silent_kit_reply_during_stop() {
+        isolated_move("moving::tests::give_deadline_caps_a_silent_kit_reply_during_stop", |dir| {
+            let mut app = std::process::Command::new("/usr/bin/sleep").arg("25").env(moving::HOME, serde_json::to_string(&MoveTo::default()).unwrap()).spawn().unwrap();
+            let pid = app.id();
+            let (from, source) = list_windows(&dir, "from", move || vec![window(1, pid, Some(41))]);
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-menus-{pid}.sock"));
+            let listener = UnixListener::bind(path).unwrap();
+            let worker = thread::spawn(move || {
+                let (mut peer, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&peer).read_line(&mut line).unwrap();
+                assert_eq!(kit_surface(line.trim_end()), None);
+                peer.set_read_timeout(Some(Duration::from_secs(7))).unwrap();
+                assert_eq!(peer.read(&mut [0]).unwrap(), 0);
+            });
+            let started = Instant::now();
+            send_home(&fixture_screen(&from));
+            let elapsed = started.elapsed();
+            app.kill().unwrap();
+            app.wait().unwrap();
+            worker.join().unwrap();
+            stop_server(&from.olo_socket, source);
+            assert!(elapsed < Duration::from_millis(3800), "the Kit move kept stop waiting for {elapsed:?}");
+        });
+    }
+
+    #[test]
+    fn give_rejects_the_replacement_of_the_session_selected_in_the_pane() {
+        isolated_move("moving::tests::give_rejects_the_replacement_of_the_session_selected_in_the_pane", |dir| {
+            use crate::{LocalScreenSource, ScreenSource};
+
+            let (record, requests) = std::sync::mpsc::channel();
+            let (from, server) = list_windows(&dir, "from", move || {
+                record.send(()).unwrap();
+                Vec::new()
+            });
+            let mut screen = fixture_screen(&from);
+            screen.started = 1000;
+            let source = LocalScreenSource::from_running(&screen, None, None);
+            let selected = source.session_started();
+            assert_eq!(selected, Some(1000));
+
+            let mut replacement = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("25").env("OLO_SCREEN", &screen.name).spawn().unwrap();
+            screen.pid = replacement.id() as i32;
+            screen.started = 2000;
+            let folder = crate::screens::dir();
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("test.json"), serde_json::to_vec(&screen).unwrap()).unwrap();
+            source.set_session_started(Some(screen.started));
+            assert_eq!(crate::screens::get(&screen.name).unwrap().started, 2000);
+
+            assert!(source.give_windows(None, None).unwrap_err().contains("could not be verified"));
+            let why = source.give_windows(selected, None).unwrap_err();
+            replacement.kill().unwrap();
+            replacement.wait().unwrap();
+            stop_server(&from.olo_socket, server);
+            assert_eq!(requests.into_iter().count(), 0, "the replacement compositor was contacted");
+            assert!(why.contains("was replaced"), "{why}");
+        });
+    }
+
+    #[test]
+    fn give_places_a_reused_id_only_if_its_old_owner_was_known_and_different() {
+        isolated_move("moving::tests::give_places_a_reused_id_only_if_its_old_owner_was_known_and_different", |dir| {
+            let pid = std::process::id();
+            let mut first_list = true;
+            let unknown = move || {
+                let mut w = window(3, pid, None);
+                w["pid"] = Value::Null;
+                w
+            };
+            let (report, requests) = give_with_destination(&dir, 1, move |request| {
+                Some(match request {
+                    Request::ListWindows if std::mem::take(&mut first_list) => {
+                        json!({"type": "windows", "windows": [window(1, pid + 1, Some(40)), window(2, pid, Some(42)), unknown()]})
+                    }
+                    Request::ListWindows => {
+                        let mut unowned = unknown();
+                        unowned["id"] = json!(4);
+                        json!({"type": "windows", "windows": [window(1, pid, Some(41)), window(2, pid, Some(42)), window(3, pid, Some(43)), unowned, window(5, pid, Some(45))]})
+                    }
+                    Request::MoveToWorkspace { .. } => json!({"type": "ok"}),
+                    other => panic!("unexpected request {other:?}"),
+                })
+            });
+            assert_eq!(report.went[0].windows, [1, 5]);
+            assert!(report.went[0].not_placed.is_empty());
+            assert_eq!(requests.iter().filter_map(|r| if let Request::MoveToWorkspace { id, .. } = r { Some(*id) } else { None }).collect::<Vec<_>>(), [1, 5]);
+        });
     }
 
     #[test]

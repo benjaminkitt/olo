@@ -31916,6 +31916,14 @@ notification saying why if nothing moved, `take_to_screen`):
   display-workspaces (`moving::give`, on a worker; an alert says what
   stayed).
 
+The pane checks the start token from the click before sending a move to
+a named screen. The source snapshot, destination preflight and move
+requests share a 15 s deadline. Arrival polling has its own 15 s.
+An arrival whose window ID was in the preflight list counts only if
+the original and current owners are known and differ. Stop gives
+`send_home` 3 s for proxy and Kit requests and compositor checks,
+including opening each socket and reading its reply.
+
 Tested in a private world (its own `XDG_RUNTIME_DIR`, HOME and bus, a
 stand-in person's `olo-session --headless` and a screen beside it):
 DeskCalc and GNOME Calculator there and back (the calculator took input

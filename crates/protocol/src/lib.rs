@@ -5018,10 +5018,11 @@ pub enum ClientError {
 
 /// A blocking connection to app_server.
 pub struct Client {
-    reader: BufReader<ClientStream>,
+    reader: BufReader<UnixDeadlineStream>,
 }
 
-struct ClientStream {
+/// A blocking Unix byte stream with one deadline for connect, reads and writes.
+pub struct UnixDeadlineStream {
     socket: UnixStream,
     deadline: Option<Instant>,
 }
@@ -5055,8 +5056,13 @@ fn open_until(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
     }
 }
 
-impl ClientStream {
-    fn check_deadline(&self) -> io::Result<()> {
+impl UnixDeadlineStream {
+    pub fn connect_until(path: &Path, deadline: Instant) -> io::Result<Self> {
+        Ok(Self { socket: open_until(path, deadline)?, deadline: Some(deadline) })
+    }
+
+    /// Check the deadline after consuming a reply, including buffered bytes.
+    pub fn check_deadline(&self) -> io::Result<()> {
         if let Some(deadline) = self.deadline {
             time_left(deadline)?;
         }
@@ -5068,7 +5074,7 @@ impl ClientStream {
     }
 }
 
-impl Read for ClientStream {
+impl Read for UnixDeadlineStream {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         if let Some(deadline) = self.deadline {
             self.socket.set_read_timeout(Some(time_left(deadline)?))?;
@@ -5077,7 +5083,7 @@ impl Read for ClientStream {
     }
 }
 
-impl Write for ClientStream {
+impl Write for UnixDeadlineStream {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if let Some(deadline) = self.deadline {
             self.socket.set_write_timeout(Some(time_left(deadline)?))?;
@@ -5131,11 +5137,11 @@ impl Client {
     /// until [`Self::clear_deadline`] is called.
     pub fn connect_until(deadline: Instant) -> Result<Self, ClientError> {
         let path = socket_path().ok_or(ClientError::NoSocket)?;
-        Ok(Self::from_stream(open_until(&path, deadline)?, Some(deadline)))
+        Ok(Self { reader: BufReader::new(UnixDeadlineStream::connect_until(&path, deadline)?) })
     }
 
     fn from_stream(socket: UnixStream, deadline: Option<Instant>) -> Self {
-        Self { reader: BufReader::new(ClientStream { socket, deadline }) }
+        Self { reader: BufReader::new(UnixDeadlineStream { socket, deadline }) }
     }
 
     /// Limit each socket read and write to `limit`. Use
