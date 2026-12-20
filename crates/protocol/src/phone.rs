@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 /// Where the service's state and socket are: the runtime directory, or
 /// `OLO_PHONE_DIR` (tests: a service kept apart from the person's).
 fn runtime_dir() -> PathBuf {
-    std::env::var_os("OLO_PHONE_DIR").or_else(|| std::env::var_os("XDG_RUNTIME_DIR")).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    crate::runtime::absolute_dir("OLO_PHONE_DIR").unwrap_or_else(crate::runtime::dir)
 }
 
 /// What kind of phone it is.

@@ -17,8 +17,10 @@ pub const NODE: &str = "olo_voice";
 /// The runtime directory, or `OLO_VOICE_DIR` (tests: a service kept apart
 /// from the person's).
 fn runtime_dir() -> PathBuf {
-    std::env::var_os("OLO_VOICE_DIR").or_else(|| std::env::var_os("XDG_RUNTIME_DIR")).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    crate::runtime::absolute_dir(DIR_ENV).unwrap_or_else(crate::runtime::dir)
 }
+
+const DIR_ENV: &str = "OLO_VOICE_DIR";
 
 /// What the microphone is for. The processing is the same; what differs
 /// is the buffering around it: calls keep it to the least that never runs
@@ -142,8 +144,8 @@ impl Default for Settings {
 
 impl Settings {
     pub fn path() -> PathBuf {
-        match std::env::var_os("OLO_VOICE_DIR") {
-            Some(d) => PathBuf::from(d).join("voice-settings.json"),
+        match crate::runtime::absolute_dir(DIR_ENV) {
+            Some(d) => d.join("voice-settings.json"),
             None => olo_xdg::config_dir().join("voice.json"),
         }
     }
@@ -200,8 +202,8 @@ pub struct Boosts {
 
 impl Boosts {
     pub fn path() -> PathBuf {
-        match std::env::var_os("OLO_VOICE_DIR") {
-            Some(d) => PathBuf::from(d).join("voice-boost.json"),
+        match crate::runtime::absolute_dir(DIR_ENV) {
+            Some(d) => d.join("voice-boost.json"),
             None => olo_xdg::config_dir().join("voice-boost.json"),
         }
     }

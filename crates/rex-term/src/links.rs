@@ -290,35 +290,34 @@ fn starting(text: &str, most: usize) -> String {
     }
 }
 
-/// Parse `http://localhost:<port>...` or `http://127.0.0.1:<port>...` to extract `(host, port)`
-/// for automatic remote localhost tunneling!
+/// The remote host and port to forward, and the browser URL with `{PORT}`
+/// in place of the forwarded port.
 pub fn parse_localhost_url(url: &str) -> Option<(String, u16, String)> {
-    let lower = url.to_ascii_lowercase();
-    let (scheme, rest) = if lower.starts_with("http://") {
-        ("http", &url[7..])
-    } else if lower.starts_with("https://") {
-        ("https", &url[8..])
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = if scheme.eq_ignore_ascii_case("http") {
+        "http"
+    } else if scheme.eq_ignore_ascii_case("https") {
+        "https"
     } else {
         return None;
     };
-    let (authority, path_and_query) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, ""),
-    };
+    let (authority, suffix) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
     let (host, port_s) = authority.rsplit_once(':')?;
     let host_clean = host.trim_matches(['[', ']']);
-    if !matches!(host_clean, "localhost" | "127.0.0.1" | "::1" | "0.0.0.0") {
-        return None;
-    }
+    let target_host = match host_clean {
+        host if host.eq_ignore_ascii_case("localhost") => "localhost",
+        "127.0.0.1" | "::1" => host_clean,
+        "0.0.0.0" => "127.0.0.1",
+        _ => return None,
+    };
     let port: u16 = port_s.parse().ok()?;
-    let target_host = if host_clean == "0.0.0.0" { "127.0.0.1" } else { host_clean };
     // (Here, the page is at the name it was given: `localhost` stays
     // `localhost`, as its cookies and the address a sign-in sends the
     // browser back to name it; the forward listens on 127.0.0.1, which
     // a browser reaches by either. ::1 and 0.0.0.0, not listened on
     // here, become `localhost`.)
     let here = if host_clean == "127.0.0.1" { "127.0.0.1" } else { "localhost" };
-    Some((target_host.to_owned(), port, format!("{scheme}://{here}:{{PORT}}{path_and_query}")))
+    Some((target_host.to_owned(), port, format!("{scheme}://{here}:{{PORT}}{suffix}")))
 }
 
 /// True when `raw` starts with the `file:` scheme (case-insensitive).
@@ -543,8 +542,11 @@ mod tests {
     /// forward has here.
     #[test]
     fn a_hosts_page_keeps_its_name_here() {
-        let at = |url: &str| parse_localhost_url(url).map(|(host, port, tmpl)| (host, port, tmpl.replace("{PORT}", "5173")));
+        let at = |url: &str| parse_localhost_url(url).map(|(host, port, tmpl)| (host, port, tmpl.replacen("{PORT}", "5173", 1)));
         assert_eq!(at("http://localhost:5173/sign-in?next=/"), Some(("localhost".into(), 5173, "http://localhost:5173/sign-in?next=/".into())));
+        assert_eq!(at("http://localhost:8080?x=1"), Some(("localhost".into(), 8080, "http://localhost:5173?x=1".into())));
+        assert_eq!(at("http://localhost:8080#top"), Some(("localhost".into(), 8080, "http://localhost:5173#top".into())));
+        assert_eq!(at("HTTPS://LOCALHOST:8443/SignIn?next={PORT}#Top"), Some(("localhost".into(), 8443, "https://localhost:5173/SignIn?next={PORT}#Top".into())));
         assert_eq!(at("http://127.0.0.1:8000/a"), Some(("127.0.0.1".into(), 8000, "http://127.0.0.1:5173/a".into())));
         assert_eq!(at("http://0.0.0.0:3000"), Some(("127.0.0.1".into(), 3000, "http://localhost:5173".into())));
         assert_eq!(at("https://[::1]:9000/x"), Some(("::1".into(), 9000, "https://localhost:5173/x".into())));

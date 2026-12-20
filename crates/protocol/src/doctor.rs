@@ -20,8 +20,7 @@ pub struct DoctorFound {
 
 impl DoctorFound {
     pub fn path() -> std::path::PathBuf {
-        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        dir.join("olo-doctor-found.json")
+        crate::runtime::dir().join("olo-doctor-found.json")
     }
 
     pub fn load() -> DoctorFound {

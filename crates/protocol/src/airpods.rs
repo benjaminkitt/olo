@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// `OLO_AIRPODS_DIR` (tests: a pretend service kept apart from the
 /// person's).
 fn runtime_dir() -> PathBuf {
-    std::env::var_os("OLO_AIRPODS_DIR").or_else(|| std::env::var_os("XDG_RUNTIME_DIR")).map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    crate::runtime::absolute_dir("OLO_AIRPODS_DIR").unwrap_or_else(crate::runtime::dir)
 }
 
 /// What the buds do with the sound around.

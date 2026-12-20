@@ -6,6 +6,7 @@
 use std::{
     cell::RefCell,
     collections::HashMap,
+    ffi::OsStr,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     rc::Rc,
@@ -186,22 +187,23 @@ fn label(text: &str, font: &Font, width: Pixels, rows: usize) -> Label {
     if let Some(l) = known {
         return l;
     }
+    let original = SharedString::from(text.to_owned());
+    let name = if text.contains(['\r', '\n']) { olo_kit_base::files::display_basename(OsStr::new(text)).into() } else { original.clone() };
     let lines: Rc<[(SharedString, Pixels)]> = if rows == 0 {
-        let fitted = style::fit_with(&olo_kit::thread_text_system(), text.to_owned().into(), style::PLAIN_SIZE, font, width);
+        let fitted = style::fit_with(&olo_kit::thread_text_system(), name.clone(), style::PLAIN_SIZE, font, width);
         let w = style::text_width(fitted.clone(), style::PLAIN_SIZE, font.clone());
         Rc::from([(fitted, w)])
     } else {
-        wrap(text, font, width, rows).into()
+        wrap(name.as_str(), font, width, rows).into()
     };
-    let name = SharedString::from(text.to_owned());
-    let l = (lines, name.clone());
+    let l = (lines, name);
     LABELS.with_borrow_mut(|c| {
         // (A few folders' worth; a folder of thousands scrolled through
         // starts it again.)
         if c.len() >= 16_384 {
             c.clear();
         }
-        c.insert(key, (name, font.clone(), l.clone()));
+        c.insert(key, (original, font.clone(), l.clone()));
     });
     l
 }
@@ -637,7 +639,7 @@ where
         drag.types.insert(0, (t, std::sync::Arc::from(Vec::new())));
     }
     let n = d.paths.len();
-    let name = if n > 1 { format!("{n} items") } else { d.name.clone() };
+    let name = if n > 1 { format!("{n} items") } else { olo_kit_base::files::display_basename(OsStr::new(&d.name)) };
     drag.icon = olo_kit::dnd::picture(cx, &d.icon, d.size, Some(&name), d.hotspot);
     *DRAGGING.lock().unwrap_or_else(|e| e.into_inner()) = Some((view, from));
     olo_kit::dnd::start(cx, drag, move |_| {
@@ -889,6 +891,17 @@ impl Rename {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icon_labels_show_filename_line_breaks_as_spaces() {
+        let cell = Bounds { origin: point(px(0.0), px(0.0)), size: size(px(180.0), px(ICON_CELL.1)) };
+        for look in [Look::Icons, Look::Mini] {
+            let layout = layout_item(cell, "Notes\n2026.txt", look, false);
+            assert_eq!(layout.name.as_str(), "Notes 2026.txt");
+            assert_eq!(layout.lines.len(), 1);
+            assert_eq!(layout.lines[0].0.as_str(), "Notes 2026.txt");
+        }
+    }
 
     /// How far below the top of its cell an icon-view label of `rows`
     /// lines ends, its highlight included, at `scale` (as

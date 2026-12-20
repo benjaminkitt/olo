@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-20
 
+### Tracker labels for filenames with line breaks
+
+*21:02* — The desktop shows spaces in place of line breaks in these filenames. Tracker keeps the original names on disk.
+
+![Tracker labels for filenames with line breaks](2026-12-20/210214-tracker-labels-for-filenames-with-line-breaks.png)
+
 ### A child window dragged out of a zoom keeps its own size
 
 *12:25* — StyledEdit's Find window at 1×, zoomed and then dragged out from inside with Alt held. Before (left) it came back at the zoom's size and ran off the display. Now (right) it comes back at its own size.

@@ -102,7 +102,7 @@ pub fn this_display() -> String {
 
 /// Where the recording going on `display` is said.
 pub fn path_for(display: &str) -> PathBuf {
-    olo_xdg::state_runtime_dir().join(format!("recording-{display}.json"))
+    crate::runtime::state_dir().join(format!("recording-{display}.json"))
 }
 
 /// The recording going on `display`, if one is (its process alive).

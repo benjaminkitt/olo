@@ -395,12 +395,11 @@ pub struct Requests {
 /// itself changes several times a second (a terminal's tail as it
 /// prints), each a wake for nothing.
 pub fn dir() -> PathBuf {
-    if let Some(d) = std::env::var_os(DIR_ENV).map(PathBuf::from).filter(|d| d.is_absolute()) {
+    if let Some(d) = crate::runtime::absolute_dir(DIR_ENV) {
         return d;
     }
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let display = std::env::var("WAYLAND_DISPLAY").ok().filter(|d| !d.is_empty() && !d.contains('/')).unwrap_or_else(|| "wayland-0".into());
-    runtime.join("olo-glance").join(display)
+    crate::runtime::dir().join("olo-glance").join(display)
 }
 
 /// The variable naming [`dir`] for a provider.

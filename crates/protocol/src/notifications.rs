@@ -662,7 +662,7 @@ pub const WAITS_PROPERTY: &str = "olo-waits";
 
 impl Attention {
     pub fn path() -> std::path::PathBuf {
-        olo_xdg::state_runtime_dir().join(format!("attention-{}.json", olo_xdg::display_name()))
+        crate::runtime::state_dir().join(format!("attention-{}.json", olo_xdg::display_name()))
     }
 }
 
@@ -703,7 +703,7 @@ impl NoteApp {
 
 impl NotificationState {
     pub fn path() -> std::path::PathBuf {
-        olo_xdg::state_runtime_dir().join(format!("notifications-{}.json", olo_xdg::display_name()))
+        crate::runtime::state_dir().join(format!("notifications-{}.json", olo_xdg::display_name()))
     }
 
     pub fn load() -> Option<NotificationState> {

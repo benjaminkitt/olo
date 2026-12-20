@@ -105,8 +105,7 @@ impl PoolMeters {
     /// The file, in the runtime directory (one a display: a test
     /// session's Deskbar doesn't show the person's pool).
     pub fn path() -> std::path::PathBuf {
-        let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
-        dir.join(format!("olo-pool-meters-{}.json", olo_xdg::display_name()))
+        crate::runtime::dir().join(format!("olo-pool-meters-{}.json", olo_xdg::display_name()))
     }
 
     /// What the pool says now: None if it isn't running (no file, or one
