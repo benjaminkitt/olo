@@ -89,7 +89,7 @@ fn serve_request(s: UnixStream, deadline: Instant, clients: &mut [Client], home:
     }
     let mut stream = BufReader::new(UnixDeadlineStream::from_stream_until(s, deadline));
     let mut line = String::new();
-    if stream.read_line(&mut line).and_then(|_| stream.get_ref().check_deadline()).is_err() {
+    if stream.read_line(&mut line).and_then(|_| stream.get_ref().check_deadline()).is_err() || !line.ends_with('\n') {
         return;
     }
     let mut s = stream.into_inner().into_stream();
@@ -242,6 +242,21 @@ fn answer(line: &str, clients: &mut [Client], home: &Path) -> String {
 mod tests {
     use super::*;
     use std::{io::Read as _, os::linux::net::SocketAddrExt as _, os::unix::net::SocketAddr, sync::mpsc, thread};
+
+    #[test]
+    fn control_requires_a_terminated_request_line() {
+        let exchange = |request: &[u8]| {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            client.write_all(request).unwrap();
+            client.shutdown(std::net::Shutdown::Write).unwrap();
+            serve_request(server, Instant::now() + Duration::from_secs(5), &mut [], Path::new("/unused"));
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).unwrap();
+            reply
+        };
+        assert_eq!(exchange(b"version\r\n"), format!("ok {VERSION}\n"));
+        assert_eq!(exchange(b"version"), "", "dispatch accepted an incomplete request line");
+    }
 
     #[test]
     fn a_control_request_has_one_deadline_for_its_whole_line() {

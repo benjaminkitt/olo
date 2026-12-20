@@ -262,12 +262,20 @@ fn open_stable_lock(path: &Path) -> Result<std::fs::File, String> {
 }
 
 fn lock_lifecycle_in(dir: &Path, name: &str) -> Result<std::fs::File, String> {
+    lifecycle_lock_in(dir, name, libc::LOCK_EX)
+}
+
+pub(crate) fn try_lock_lifecycle_in(dir: &Path, name: &str) -> Result<std::fs::File, String> {
+    lifecycle_lock_in(dir, name, libc::LOCK_EX | libc::LOCK_NB)
+}
+
+fn lifecycle_lock_in(dir: &Path, name: &str, mode: libc::c_int) -> Result<std::fs::File, String> {
     use std::os::fd::AsRawFd as _;
     require_valid_name(name)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create runtime folder: {e}"))?;
     let file = open_stable_lock(&lifecycle_lock_file(dir, name))?;
     // SAFETY: valid owned fd.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+    if unsafe { libc::flock(file.as_raw_fd(), mode) } != 0 {
         return Err(format!("couldn't lock lifecycle for {name}: {}", std::io::Error::last_os_error()));
     }
     Ok(file)
@@ -1558,11 +1566,8 @@ fn a_screen_reports_its_private_accessibility_bus_only_if_it_started() {
 fn publish_started_screen_in(rt_dir: &Path, screen: &Screen) -> Result<(), String> {
     let _ = std::fs::remove_file(rt_dir.join(format!("{}.owner.json", screen.name)));
     let target = rt_dir.join(format!("{}.json", screen.name));
-    let tmp = rt_dir.join(format!("{}.tmp", screen.name));
     let on_disk = ScreenOnDisk { screen: screen.clone(), start_ticks: proc_start_ticks(screen.pid) };
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&on_disk).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, target).map_err(|e| e.to_string())?;
-    Ok(())
+    olo_protocol::updates::write_atomic(&target, &serde_json::to_vec_pretty(&on_disk).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -2180,9 +2185,36 @@ mod tests {
         .unwrap();
         assert_eq!(screen.launch_token, None);
         screen.launch_token = Some([42; 16]);
+        let previous = dir.path().join("qa.tmp");
+        std::fs::write(&previous, b"unrelated file").unwrap();
         super::publish_started_screen_in(dir.path(), &screen).unwrap();
         let published: super::ScreenOnDisk = serde_json::from_slice(&std::fs::read(dir.path().join("qa.json")).unwrap()).unwrap();
         assert_eq!(published.screen.launch_identity(), screen.launch_identity());
+        assert_eq!(std::fs::read(previous).ok().as_deref(), Some(b"unrelated file".as_slice()), "publishing the screen consumed its old temp path");
+    }
+
+    #[test]
+    fn a_screen_descriptor_publishes_beside_an_existing_fifo() {
+        use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
+
+        let dir = crate::test_dir::new("screen-fifo-");
+        let screen: Screen = serde_json::from_value(serde_json::json!({
+            "name": "qa", "wayland_display": "wayland-test", "olo_socket": "test.sock",
+            "pid": std::process::id(), "width": 800, "height": 600, "scale": 1.0, "sound": false, "started": 1000
+        }))
+        .unwrap();
+        let previous = dir.path().join("qa.tmp");
+        let name = std::ffi::CString::new(previous.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: `name` is a valid C string in this test's private directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let reference = dir.path().join("reference");
+        std::fs::write(&reference, b"").unwrap();
+        crate::test_wait::guarded(move || {
+            publish_started_screen_in(dir.path(), &screen).unwrap();
+            assert!(std::fs::symlink_metadata(&previous).unwrap().file_type().is_fifo());
+            let permissions = |path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(permissions(dir.path().join("qa.json")), permissions(reference));
+        });
     }
 
     /// A screen's session is known by the `OLO_SCREEN` it was started

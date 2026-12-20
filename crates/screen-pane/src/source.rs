@@ -575,6 +575,11 @@ pub trait ScreenSource: Send + Sync {
         false
     }
 
+    /// The local backend whose filesystem work the pane runs on a worker.
+    fn local_control_source(&self) -> Option<&crate::LocalScreenSource> {
+        None
+    }
+
     /// Inform the screen's host whether the person currently holds Take Control
     /// (agents pause their own actions while `true`).
     fn set_controlled(&self, on: bool) -> Result<(), String>;

@@ -604,9 +604,9 @@ struct PaneState {
     info_rev: u64,
     tab: Tab,
     controlling: bool,
-    /// True while waiting for an asynchronous remote host to confirm Take
-    /// Control (neither `controlling` nor `Tab::Live` commits until granted).
+    /// An acquisition is pending. The tab and input routing change on success.
     control_pending: bool,
+    local_control_attempt: Option<u64>,
     /// The screen it said the person controls (or requested control of).
     controlled_source: Option<Arc<dyn ScreenSource>>,
     /// Its clipboard and the person's as one, while they control it.
@@ -650,6 +650,7 @@ impl PaneState {
             tab,
             controlling: false,
             control_pending: false,
+            local_control_attempt: None,
             controlled_source: None,
             joined_clipboard: None,
             held: [false; 3],
@@ -896,15 +897,19 @@ impl PaneState {
         was_controlling && !self.controlling
     }
 
-    fn take_control(&mut self) -> Result<ControlAcquire, String> {
+    fn control_candidate(&self) -> Option<&Arc<dyn ScreenSource>> {
         if !self.visible || self.controlling || self.control_pending {
-            return Ok(ControlAcquire::Noop);
+            return None;
         }
-        let Some(info) = &self.info else { return Ok(ControlAcquire::Noop) };
+        let info = self.info.as_ref()?;
         if !info.is_running() || !info.capabilities.can_control || info.capabilities.host_disconnected {
-            return Ok(ControlAcquire::Noop);
+            return None;
         }
-        let Some(source) = self.source.clone() else { return Ok(ControlAcquire::Noop) };
+        self.source.as_ref()
+    }
+
+    fn take_control(&mut self) -> Result<ControlAcquire, String> {
+        let Some(source) = self.control_candidate().cloned() else { return Ok(ControlAcquire::Noop) };
         self.control_note = None;
         // Acquire control BEFORE committing the switch to Tab::Live so a
         // refused/failed lock leaves the previous tab untouched.
@@ -917,11 +922,16 @@ impl PaneState {
             self.controlled_source = Some(source);
             return Ok(ControlAcquire::Pending);
         }
+        self.grant_control(source);
+        Ok(ControlAcquire::Acquired)
+    }
+
+    fn grant_control(&mut self, source: Arc<dyn ScreenSource>) {
+        self.control_pending = false;
         self.tab = Tab::Live;
         self.controlling = true;
-        self.controlled_source = Some(source.clone());
         self.joined_clipboard = source.join_clipboard();
-        Ok(ControlAcquire::Acquired)
+        self.controlled_source = Some(source);
     }
 
     /// Update live stream status; losing or reconnecting the stream explicitly
@@ -1002,7 +1012,13 @@ impl PaneState {
         let mut up: Vec<SyntheticEvent> = self.down.drain(..).map(|(_, key)| SyntheticEvent::Key { key, pressed: false }).collect();
         up.extend(MODIFIERS.iter().zip(self.held).filter(|(_, held)| *held).map(|(&key, _)| SyntheticEvent::Key { key, pressed: false }));
         up.extend(self.pressed.drain().map(|button| SyntheticEvent::Button { button, pressed: false }));
-        let source = self.controlled_source.take();
+        let mut source = self.controlled_source.take();
+        if let Some(attempt) = self.local_control_attempt.take()
+            && let Some(source) = source.take()
+            && let Some(local) = source.local_control_source()
+        {
+            local.cancel_control_attempt(attempt);
+        }
         self.held = [false; 3];
         self.controlling = false;
         self.control_pending = false;
@@ -1383,6 +1399,13 @@ pub enum PaneMsg {
         watch: u64,
         held: bool,
         reason: Option<String>,
+    },
+    LocalControl {
+        attempt: u64,
+        binding: u64,
+        revision: u64,
+        source: Arc<dyn ScreenSource>,
+        result: Result<screens::LaunchIdentity, String>,
     },
     LiveFailed {
         watch: u64,
@@ -1949,10 +1972,12 @@ impl ScreenPane {
     pub fn stop_controlling(&mut self, cx: &mut Cx<Self>) {
         self.pending_take_control = false;
         let id = self.state.screen_id().cloned();
-        if self.state.stop_controlling() {
-            if let Some(id) = id {
-                cx.emit(ScreenPaneEvent::Controlling(id, false));
-            }
+        let pending = self.state.control_pending;
+        let was_controlling = self.state.stop_controlling();
+        if was_controlling && let Some(id) = id {
+            cx.emit(ScreenPaneEvent::Controlling(id, false));
+        }
+        if pending || was_controlling {
             cx.invalidate();
         }
     }
@@ -2235,8 +2260,41 @@ impl ScreenPane {
         // Ensure the live stream exists before asking a remote source for
         // control (remote `set_controlled(true)` writes `Control` over it),
         // without committing the tab switch until acquisition succeeds.
-        self.ensure_live_watch_open();
-        match self.state.take_control() {
+        let result = match self.state.control_candidate().cloned() {
+            Some(source) if source.local_control_source().is_some() => self.take_local_control(source),
+            _ => {
+                self.ensure_live_watch_open();
+                self.state.take_control()
+            }
+        };
+        self.apply_control_result(id, prev_tab, result, cx);
+    }
+
+    fn take_local_control(&mut self, source: Arc<dyn ScreenSource>) -> Result<ControlAcquire, String> {
+        if let Some(failure) = &self.state.failure {
+            return Err(failure.clone());
+        }
+        let local = source.local_control_source().expect("local control source");
+        self.state.control_note = None;
+        let (attempt, revision) = local.reserve_control()?;
+        let binding = self.source_binding_gen;
+        let worker_source = source.clone();
+        let me = self.me.clone();
+        if let Err(error) = std::thread::Builder::new().name("screen-control".into()).spawn(move || {
+            let result = worker_source.local_control_source().expect("local control source").acquire_reserved_control(attempt);
+            me.send(PaneMsg::LocalControl { attempt, binding, revision, source: worker_source, result });
+        }) {
+            local.cancel_control_attempt(attempt);
+            return Err(error.to_string());
+        }
+        self.state.control_pending = true;
+        self.state.local_control_attempt = Some(attempt);
+        self.state.controlled_source = Some(source);
+        Ok(ControlAcquire::Pending)
+    }
+
+    fn apply_control_result(&mut self, id: ScreenId, prev_tab: Tab, result: Result<ControlAcquire, String>, cx: &mut Cx<Self>) {
+        match result {
             Ok(ControlAcquire::Acquired) => {
                 if prev_tab != Tab::Live {
                     cx.emit(ScreenPaneEvent::TabChanged(Tab::Live));
@@ -3662,16 +3720,47 @@ impl ScreenPane {
                     }
                 }
             }
+            PaneMsg::LocalControl { attempt, binding, revision, source, result } => {
+                let pending = self.state.local_control_attempt == Some(attempt);
+                let same_source = self.state.source().is_some_and(|s| Arc::ptr_eq(s, &source));
+                let local = source.local_control_source();
+                let current = local.is_some_and(|local| local.accepts_control_result(attempt, revision, result.as_ref().ok().copied()));
+                if !pending || !same_source || self.source_binding_gen != binding || !current {
+                    if let Some(local) = local {
+                        local.cancel_control_attempt(attempt);
+                    }
+                    if pending {
+                        self.stop_controlling(cx);
+                        self.sync_watch(cx);
+                    }
+                    return;
+                }
+                let prev_tab = self.state.tab();
+                let id = source.id().clone();
+                self.state.local_control_attempt = None;
+                self.state.control_pending = false;
+                self.state.controlled_source = None;
+                let result = result.map(|_| {
+                    self.state.grant_control(source);
+                    ControlAcquire::Acquired
+                });
+                self.apply_control_result(id, prev_tab, result, cx);
+            }
             PaneMsg::LiveFailed { watch, conn_gen, message } => {
                 if self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch) {
                     let stale = self.forget_live_retired(watch, conn_gen, cx);
                     if !stale {
                         self.live.update(cx, |w, cx| w.clear(Some(SharedString::from(message.clone())), cx));
                         let id = self.state.screen_id().cloned();
+                        let refusal = (self.state.local_control_attempt.is_some() && self.state.shown_tab() != Tab::Live).then(|| message.clone());
                         if self.state.on_live_failed(message)
                             && let Some(id) = id
                         {
                             cx.emit(ScreenPaneEvent::Controlling(id, false));
+                        }
+                        if let Some(message) = refusal {
+                            self.alert(&tr!("Couldn’t take control: {}", message), cx);
+                            cx.invalidate();
                         }
                     }
                 }
@@ -4460,6 +4549,48 @@ mod tests {
         window.close();
         assert!(stale.is_empty(), "a move on the previous screen opened an alert");
         assert!(current.iter().flatten().any(|node| node.name.as_deref().is_some_and(|name| name.contains("second screen refused the move"))));
+    }
+
+    #[test]
+    fn local_watch_failure_reports_a_pending_take_from_history_once() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Take test", 800.0, 600.0), |cx| ScreenPane::new(Tab::History, cx));
+        let alert_title = tr!("Agent Screens");
+        for cancelled in [false, true] {
+            change_pane(&window, move |pane, cx| {
+                let source: Arc<dyn ScreenSource> = MockSource::local_running("taking");
+                pane.set_source(Some(source.clone()), cx);
+                pane.ensure_live_watch_open();
+                let watch = pane.watching.as_ref().unwrap().1;
+                let attempt = u64::from(cancelled) + 1;
+                pane.state.control_pending = true;
+                pane.state.local_control_attempt = Some(attempt);
+                pane.state.controlled_source = Some(source.clone());
+                if cancelled {
+                    pane.stop_controlling(cx);
+                }
+                pane.told(PaneMsg::LiveFailed { watch, conn_gen: 1, message: "fixture launch was replaced".into() }, cx);
+                pane.told(PaneMsg::LocalControl { attempt, binding: pane.source_binding_gen, revision: 0, source, result: Err("fixture late take refusal".into()) }, cx);
+                assert_eq!(pane.shown_tab(), Tab::History);
+                assert!(!pane.state.control_pending);
+            });
+            let messages = olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
+                let tree = olo_kit::agent::tree(cx);
+                if tree.title == alert_title {
+                    cx.close_window();
+                    Some(tree.nodes.into_iter().filter_map(|node| node.name).collect::<Vec<_>>())
+                } else {
+                    None
+                }
+            });
+            if cancelled {
+                assert!(messages.is_empty(), "a cancelled take reported a late error");
+            } else {
+                assert_eq!(messages.len(), 1, "the current watch failure did not report the pending take exactly once");
+                assert!(messages[0].iter().any(|name| name.contains("fixture launch was replaced")));
+            }
+        }
+        window.close();
     }
 
     fn keystroke(key: &str, mods: Modifiers) -> Keystroke {
