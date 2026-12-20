@@ -93,6 +93,7 @@ pub struct Tab {
     pub inspector: Option<crate::inspector::Handle>,
     pub player: Option<crate::player::Handle>,
     pub related: Option<Related>,
+    pub adopting_view: bool,
     pub return_to: Option<u64>,
     pub pending_url: Option<String>,
     pub verification: Option<olo_browser_engine::Verification>,
@@ -131,6 +132,7 @@ impl Tab {
             inspector: None,
             player: None,
             related: None,
+            adopting_view: false,
             return_to: None,
             pending_url: None,
             verification: None,
@@ -180,6 +182,7 @@ impl Tab {
                 self.requested = true;
                 self.run = run;
                 self.bitmap = !profile.gpu.load(std::sync::atomic::Ordering::Acquire);
+                self.adopting_view &= related.is_some_and(|related| related.run == run);
                 self.related = None;
                 self.life = Life::Active;
                 self.state.loading = true;
@@ -197,6 +200,44 @@ impl Tab {
 
     pub fn start_page(&self) -> bool {
         !self.requested && self.pending_url.is_none() && self.record.address().is_none() && self.error.is_none()
+    }
+
+    fn has_committed_document(&self) -> bool {
+        !self.committed.is_empty()
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.state.back && self.has_committed_document()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.state.forward && self.has_committed_document()
+    }
+
+    pub fn can_reload_live(&self) -> bool {
+        self.requested && self.error.is_none() && self.has_committed_document()
+    }
+
+    pub fn can_reload(&self) -> bool {
+        self.reload_command(false).is_some()
+    }
+
+    pub fn reload_command(&self, bypass: bool) -> Option<Action> {
+        if self.can_reload_live() {
+            Some(Action::Reload { bypass })
+        } else if self.error.is_some() || (!self.requested && self.related.is_none() && !self.state.loading) {
+            let url = crate::session::address(self.url())?;
+            Some(Action::Navigate { url: url.into() })
+        } else {
+            None
+        }
+    }
+
+    pub fn sync_inspector_reload(&mut self) {
+        let enabled = self.can_reload_live();
+        if let Some(inspector) = &mut self.inspector {
+            inspector.set_reload_enabled(enabled);
+        }
     }
 
     pub fn label(&self) -> String {
@@ -341,6 +382,7 @@ impl Tab {
     }
 
     pub fn forget_related(&mut self, profile: &Profile) {
+        self.adopting_view = false;
         if let Some(Related { run, token }) = self.related.take() {
             let _ = profile.send(run, None, 0, next_id(), Action::ForgetRelated { token });
         }
@@ -389,6 +431,7 @@ impl Tab {
         self.awaiting.clear();
         self.hung = false;
         self.state = PageState::default();
+        self.adopting_view = false;
         self.player.take();
         self.capture = Default::default();
         self.committed.clear();
@@ -402,6 +445,128 @@ impl Tab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reload_leaves_an_unrequested_first_navigation_pending() {
+        let address = "http://127.0.0.1:12345/light-only";
+        let commands = [(Some(Related { run: 3, token: 7 }), false), (None, true)].map(|(related, loading)| {
+            let mut tab = Tab::blank(1, 1);
+            tab.pending_url = Some(address.into());
+            tab.related = related;
+            tab.state.loading = loading;
+
+            let can_reload = tab.can_reload();
+            let reloads = [false, true].map(|bypass| tab.reload_command(bypass).is_some());
+            assert_eq!(tab.url(), address);
+            assert_eq!(tab.related.map(|related| (related.run, related.token)), related.map(|related| (related.run, related.token)));
+            (can_reload, reloads)
+        });
+        assert_eq!(commands, [(false, [false; 2]); 2], "both a related token and a first load keep Reload waiting for Open");
+    }
+
+    #[test]
+    fn inspector_reload_requires_a_live_committed_document() {
+        let mut tab = Tab::blank(1, 1);
+        tab.pending_url = Some("http://127.0.0.1:12345/light-only".into());
+        tab.requested = true;
+        tab.view = 7;
+        assert!(!tab.can_reload_live());
+
+        tab.error = Some(PageError::Failed("load failed".into()));
+        assert!(tab.can_reload());
+        assert!(!tab.can_reload_live(), "a first-load failure offers reopen, not a reload of the view");
+
+        tab.error = None;
+        tab.committed = tab.url().to_owned();
+        assert!(tab.can_reload_live());
+        tab.state.crashed = true;
+        tab.error = Some(PageError::MemoryLimit);
+        assert!(!tab.can_reload_live(), "a crashed view cannot take an Inspector reload");
+        tab.error = None;
+        tab.requested = false;
+        assert!(!tab.can_reload_live());
+    }
+
+    #[test]
+    fn history_controls_require_a_commit_and_a_destination() {
+        let mut tab = Tab::blank(1, 1);
+        tab.requested = true;
+        tab.state.back = true;
+        tab.state.forward = true;
+        assert!(!tab.can_go_back(), "the certificate warning must offer Close Tab before the first commit");
+        assert!(!tab.can_go_forward());
+
+        tab.committed = "http://127.0.0.1:12345/light-only".into();
+        assert!(tab.can_go_back());
+        assert!(tab.can_go_forward());
+        tab.state.back = false;
+        tab.state.forward = false;
+        assert!(!tab.can_go_back());
+        assert!(!tab.can_go_forward());
+    }
+
+    #[test]
+    fn reload_is_enabled_only_when_it_can_send_a_command() {
+        let mut tab = Tab::blank(1, 1);
+        let matches_command = |tab: &Tab, enabled| {
+            assert_eq!(tab.can_reload(), enabled);
+            assert_eq!(tab.reload_command(false).is_some(), enabled);
+        };
+        matches_command(&tab, false);
+        tab.pending_url = Some("http://127.0.0.1:12345/light-only".into());
+        matches_command(&tab, true);
+        tab.requested = true;
+        matches_command(&tab, false);
+        tab.committed = tab.url().to_owned();
+        matches_command(&tab, true);
+        tab.error = Some(PageError::Stopped);
+        matches_command(&tab, true);
+        tab.committed = "file:///notes.html".into();
+        matches_command(&tab, false);
+    }
+
+    #[test]
+    fn reload_leaves_the_initial_open_and_its_address_in_place() {
+        let first = "http://127.0.0.1:12345/light-only";
+        let second = "http://127.0.0.1:12345/other";
+        let mut opening = Tab::blank(1, 1);
+        opening.pending_url = Some(first.into());
+        opening.requested = true;
+        opening.run = 7;
+        let mut other = Tab::blank(1, 1);
+        other.pending_url = Some(second.into());
+
+        // Verification holds the first Open before the Hub creates a view.
+        // The Hub can then announce a view before it commits that address.
+        for view in [0, 19] {
+            opening.view = view;
+            assert!(!opening.can_reload());
+            assert!(!opening.has_committed_document());
+            for bypass in [false, true] {
+                assert!(opening.reload_command(bypass).is_none(), "reload must wait for the initial document, even after the view is announced");
+            }
+            assert_eq!(opening.pending_url.as_deref(), Some(first));
+            assert_eq!(opening.url(), first);
+            assert_eq!(other.url(), second);
+        }
+        opening.committed = first.into();
+        opening.pending_url = Some("http://127.0.0.1:12345/later".into());
+        assert!(opening.can_reload() && opening.has_committed_document());
+        for bypass in [false, true] {
+            assert!(matches!(opening.reload_command(bypass), Some(Action::Reload { bypass: actual }) if actual == bypass));
+        }
+
+        opening.reset();
+        opening.pending_url = Some(first.into());
+        opening.error = Some(PageError::Stopped);
+        assert!(matches!(opening.reload_command(false), Some(Action::Navigate { url }) if url == first));
+        opening.error = Some(PageError::Failed("load failed".into()));
+        assert!(matches!(opening.reload_command(true), Some(Action::Navigate { url }) if url == first));
+        other.pending_url = None;
+        other.record.entries.push(crate::session::Entry { url: crate::session::SavedUrl::new(second).unwrap(), x: 0, y: 0 });
+        other.life = Life::Discarded;
+        assert!(matches!(other.reload_command(false), Some(Action::Navigate { url }) if url == second));
+    }
 
     /// A window opened a page on the next engine run before it heard that the last one went.
     #[test]

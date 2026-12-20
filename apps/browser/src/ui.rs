@@ -295,10 +295,10 @@ impl Browser {
         let view = Menu::new("View")
             .item("Reload", "reload")
             .key("r")
-            .enabled(!tab.start_page())
+            .enabled(tab.can_reload())
             .item("Reload Without Cache", "hard-reload")
             .shift_key("r")
-            .enabled(live)
+            .enabled(live && tab.can_reload())
             .item("Stop", "stop")
             .enabled(s.loading || self.preparing_files().is_some())
             .separator()
@@ -329,10 +329,10 @@ impl Browser {
         let go = Menu::new("Go")
             .item("Back", "back")
             .key("[")
-            .enabled(s.back)
+            .enabled(tab.can_go_back())
             .item("Forward", "forward")
             .key("]")
-            .enabled(s.forward)
+            .enabled(tab.can_go_forward())
             .item("Address", "address")
             .key("l")
             .item("Search", "search")
@@ -377,9 +377,9 @@ impl Browser {
             .h(px(if self.expanded() { m::TOOLBAR_HEIGHT + 2. * m::SPACING } else { m::TOOLBAR_HEIGHT }))
             .px(px(m::WINDOW_INSET))
             .flex_shrink_0()
-            .child(tool(cx, "back", "Back", s.back, false))
-            .child(tool(cx, "forward", "Forward", s.forward, false))
-            .child(if s.loading || self.preparing_files().is_some() { tool(cx, "stop", "Stop", true, false) } else { tool(cx, "reload", "Reload", !tab.start_page(), false) });
+            .child(tool(cx, "back", "Back", tab.can_go_back(), false))
+            .child(tool(cx, "forward", "Forward", tab.can_go_forward(), false))
+            .child(if s.loading || self.preparing_files().is_some() { tool(cx, "stop", "Stop", true, false) } else { tool(cx, "reload", "Reload", tab.can_reload(), false) });
         if self.profile.private {
             row = row.child(StringView::new("Private").bold(true).small(true));
         }
@@ -654,7 +654,7 @@ impl Browser {
             "issuer" => tr("Browser doesn’t trust the issuer of this certificate."),
             _ => tr("Browser couldn’t verify the site’s certificate."),
         };
-        let action = if self.tab().state.back { button(cx, "Go Back", "back") } else { button(cx, "Close Tab", "close") };
+        let action = if self.tab().can_go_back() { button(cx, "Go Back", "back") } else { button(cx, "Close Tab", "close") };
         let limit = 540.;
         let available = (width - 2. * m::TIGHT).min(limit);
         let site = StringView::new(failure.origin.clone()).bold(true);
@@ -695,7 +695,7 @@ impl Browser {
             if self.can_raise_limit() {
                 buttons.push(button(cx, "Raise Limit…", "raise-limit"));
             }
-            buttons.push(button(cx, "Reload", "reload").default(true).enabled(crate::session::address(tab.url()).is_some()));
+            buttons.push(button(cx, "Reload", "reload").default(true).enabled(tab.can_reload()));
         }
         let row = buttons.iter().map(Button::natural_width).sum::<f32>() + (buttons.len() - 1) as f32 * m::SPACING + 2. * olo_kit::widgets::DEFAULT_RING;
         let action = |button: Button| {

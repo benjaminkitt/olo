@@ -261,6 +261,7 @@ enum Msg {
     Theme(bool),
     VideoBudget,
     Inspect(Identity, u64, Box<inspector::Event>),
+    InspectorReload(Identity, u64, u64, u64),
     InspectorClosed(u64),
     DocumentReply(Identity, Box<semantics::Part>),
     Snapshot(u64, Option<Arc<semantics::Snapshot>>),
@@ -611,6 +612,11 @@ impl Browser {
     }
 
     fn action(&mut self, action: Action, cx: &mut Cx<Self>) {
+        match action {
+            Action::Back if !self.tab().can_go_back() => return,
+            Action::Forward if !self.tab().can_go_forward() => return,
+            _ => {}
+        }
         // A menu or agent command can arrive without a key or pointer
         // event. Watch for the Hub to take it, even on a slow connection.
         if matches!(action, Action::Navigate { .. } | Action::Back | Action::Forward | Action::Reload { .. } | Action::Stop) {
@@ -761,6 +767,13 @@ impl View for Browser {
                     handle.receive(session, event);
                 }
             }
+            Msg::InspectorReload(id, run, view, session) => {
+                if let Some(tab) = self.tabs.iter().find(|tab| tab.id == id && tab.on(run) && tab.view == view && tab.inspector.as_ref().is_some_and(|inspector| inspector.session == session))
+                    && tab.can_reload_live()
+                {
+                    let _ = tab.post(&self.profile, next_id(), Action::Reload { bypass: false });
+                }
+            }
             Msg::InspectorClosed(session) => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.inspector.as_ref().is_some_and(|i| i.session == session)) {
                     tab.inspector.take();
@@ -889,7 +902,9 @@ impl View for Browser {
                     self.tab_mut().bitmap = true;
                     self.action(Action::Fallback, cx);
                 } else {
-                    self.tab_mut().error = Some(tabs::PageError::Failed(tr("Browser could not display the page bitmap.").into()));
+                    let tab = self.tab_mut();
+                    tab.error = Some(tabs::PageError::Failed(tr("Browser could not display the page bitmap.").into()));
+                    tab.sync_inspector_reload();
                 }
                 cx.invalidate();
             }
