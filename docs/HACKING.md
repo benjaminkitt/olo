@@ -43389,18 +43389,23 @@ Rex server, as every Rex client offers its own
     (an empty file somebody put), `install` and the helper's keeping put
     nothing and take away what is there (for a host whose agents have
     their instructions from elsewhere).
-  - *Tried*: the library's eleven tests (every case of the block) and
-    its three live ones (`OLO_AGENT_CONTEXT_LIVE=claude,codex,agy jato
-    test -p olo-agent-context --test live -- --ignored`: a scratch
-    config for each, linked to the person's sign-in and nothing else;
-    each harness but Claude Code run with no proxy named, the asking
-    shell's being its own agent's); the helper's command and its
-    keeping (`tests/context.rs`: the installed helper keeps, a build
-    from elsewhere doesn't, no stamp no section); the scripts with
-    stand-in helpers (`bridge.rs`); and end to end on the rig's far
-    host: Rex puts the skill, each agent's file has the section and
-    the person's text is as it was; the skill taken off, it is gone
-    from each and Claude Code's file is as the person wrote it.
+  - *Tried*: the library tests cover the managed block. The three
+    opt-in live tests check whether each CLI sees the nonce before
+    removal and loses it afterwards. To run them, set
+    `OLO_AGENT_CONTEXT_TEST_AUTH_DIR` to a private absolute directory
+    inside test scratch, with private `claude.json`, `codex.json` and
+    `agy-unified.json` (or `agy-legacy.json`) from dedicated test
+    accounts. Use `OLO_AGENT_CONTEXT_LIVE=claude,codex,agy jato test -p
+    olo-agent-context --test live -- --ignored` or select a subset.
+    Each CLI gets a private copy of its test sign-in, a disposable home
+    and a cleared session environment. The default integration tests
+    exercise this setup with stand-in CLIs and synthetic sign-ins.
+    `tests/context.rs` checks the helper's automatic update from its
+    installed path and the skill stamp it requires. `bridge.rs` exercises
+    the scripts with stand-in helpers. On the rig's far host, Rex adds
+    the section to each agent's file when it installs the skill and
+    removes it again when it takes off the skill, preserving the
+    person's text.
 - *Forwards a host makes* (`apps/rex/src/forwards.rs`; Ben,
   2026-11-24, of an agent that had asked them to make one by hand:
   "add functionality to olo bridge or olo rex skills or whatever so
