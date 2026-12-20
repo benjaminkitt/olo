@@ -15,7 +15,7 @@ use olo_armada_proto::files::{Delivery, DeliveryKind, DeliveryOwner, NOTE_MAX, s
 use olo_kit::widgets::{SMALL_BUTTON_HEIGHT, button_width};
 
 use super::*;
-use crate::activity_tab::{SavedKey, SavedReceipt};
+use crate::activity_tab::{SavedKey, SavedReceipt, SavingEnd};
 use crate::saving::{self, Progress};
 
 /// The least a file's name keeps beside its buttons: less, and they go on the line under it.
@@ -52,8 +52,8 @@ pub(crate) enum FilesMsg {
     Progress(Progress),
     /// One file saved and recorded, as the rest go on.
     Saved(SavedReceipt),
-    /// Saving ended: why it stopped short, if it did, and whether the person stopped it.
-    Ended(Option<String>, bool),
+    /// The actual folder used, or why saving stopped.
+    Ended(SavingEnd),
 }
 
 impl PinsPane {
@@ -223,9 +223,21 @@ impl ArmadaApp {
                 let host = self.host_key();
                 let writer = self.activity.saved.writer();
                 self.pins_pane.files.saving = Some(PinSaving { pin, stop: stop.clone(), progress });
-                let folder = saving::save_folder(&self.saves_under());
+                let label = self.saves_under();
                 let to = cx.messenger();
-                let _ = std::thread::Builder::new().name("armada-pin-save".into()).spawn(move || {
+                let worker = std::thread::Builder::new().name("armada-pin-save".into()).spawn(move || {
+                    let finish = |ended| {
+                        to.send(Msg::Pins(PinsMsg::Files(FilesMsg::Ended(ended))));
+                    };
+                    if stop.load(Ordering::Relaxed) {
+                        finish(SavingEnd::Stopped);
+                        return;
+                    }
+                    let folder = saving::save_folder(&label);
+                    if stop.load(Ordering::Relaxed) {
+                        finish(SavingEnd::Stopped);
+                        return;
+                    }
                     let (told, saved_to) = (to.clone(), to.clone());
                     let failed = saving::save_items(
                         &conn,
@@ -240,8 +252,16 @@ impl ArmadaApp {
                             told.send(Msg::Pins(PinsMsg::Files(FilesMsg::Progress(p))));
                         },
                     );
-                    to.send(Msg::Pins(PinsMsg::Files(FilesMsg::Ended(failed, stop.load(Ordering::Relaxed)))));
+                    let ended = match failed {
+                        Some(why) => SavingEnd::Failed(why),
+                        None if stop.load(Ordering::Relaxed) => SavingEnd::Stopped,
+                        None => SavingEnd::Saved(folder),
+                    };
+                    finish(ended);
                 });
+                if let Err(e) = worker {
+                    cx.send(Msg::Pins(PinsMsg::Files(FilesMsg::Ended(SavingEnd::Failed(e.to_string())))));
+                }
                 cx.invalidate();
             }
             FilesMsg::Open(item) => {
@@ -272,15 +292,12 @@ impl ArmadaApp {
                 self.pin_files_known();
                 cx.invalidate();
             }
-            FilesMsg::Ended(failed, stopped) => {
+            FilesMsg::Ended(ended) => {
                 self.pins_pane.files.saving = None;
-                if let Some(why) = failed {
-                    self.say(why, true, cx);
-                } else if stopped {
-                    self.say(olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx);
-                } else {
-                    let folder = saving::save_folder(&self.saves_under());
-                    self.say(olo_kit::tr!("Saved in {}.", folder.display()), false, cx);
+                match ended {
+                    SavingEnd::Failed(why) => self.say(why, true, cx),
+                    SavingEnd::Stopped => self.say(olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false, cx),
+                    SavingEnd::Saved(folder) => self.say(olo_kit::tr!("Saved in {}.", folder.display()), false, cx),
                 }
                 cx.invalidate();
             }
@@ -292,8 +309,10 @@ impl ArmadaApp {
 pub(crate) mod tests {
     use super::super::tests::{WAIT, ask, conn_to, inside, named, on_pins, pin, pins_host, until_nodes};
     use super::*;
+    use crate::picture_window::saved_io_test;
     use olo_kit_base::commands::UiNode;
     use sha2::Digest as _;
+    use std::path::{Path, PathBuf};
 
     /// Where the test run again in a process of its own has its home.
     const CHILD_HOME: &str = "OLO_ARMADA_TEST_PIN_FILES_HOME";
@@ -321,6 +340,155 @@ pub(crate) mod tests {
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success() && said.contains("1 passed"), "{name}, in a home of its own:\n{said}");
         None
+    }
+
+    fn choose_downloads(home: &Path, name: &str) -> PathBuf {
+        let config = home.join("config");
+        let downloads = home.join(name);
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::create_dir_all(&downloads).unwrap();
+        std::fs::write(config.join("user-dirs.dirs"), format!("XDG_DOWNLOAD_DIR=\"$HOME/{name}\"\n")).unwrap();
+        downloads
+    }
+
+    fn pin_with_report() -> PinInfo {
+        let mut docs = pin("docs", "Docs Handoff", false, serde_json::json!({ "type": "text", "text": "The pages, for you." }), Value::Null, 1);
+        docs.files = vec![file("report", "report.md", b"report", "")];
+        docs
+    }
+
+    fn save_report(app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>) {
+        app.message(Msg::Pins(PinsMsg::Files(FilesMsg::Save("docs".into(), vec!["i-report".into()]))), cx);
+    }
+
+    #[test]
+    fn a_pin_file_resolves_downloads_once_off_the_window_looper() {
+        let Some(home) = in_a_home_of_its_own("pins::pin_files::tests::a_pin_file_resolves_downloads_once_off_the_window_looper") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let socket = home.join("d.sock");
+        let (_asked, fetched) = pins_host(&socket, vec![("i-report".into(), b"report".to_vec())], 0);
+        let conn = conn_to(&socket);
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_pins(vec![pin_with_report()], Some(conn), cx));
+        let looper = ask(&window, |_, _| std::thread::current().id());
+        let folder = choose_downloads(&home, "Inbound").join("Olo Agent Armada/olo-armadad");
+        let config = home.join("config/user-dirs.dirs");
+        let resolutions = saved_io_test::watch(config.clone());
+        let (entered, release) = saved_io_test::hold(config.clone());
+        window.update(save_report);
+        let resolver = entered.recv_timeout(WAIT).unwrap();
+        if resolver != looper {
+            assert!(ask(&window, |app, _| app.pins_pane.files.saving.is_some()));
+        }
+        release.send(()).unwrap();
+        assert_eq!(fetched.recv_timeout(WAIT).unwrap(), "i-report");
+        olo_kit::lint::until_drawn(&window, "the pin-file save to finish", |app, _| app.pins_pane.files.saving.is_none());
+        saved_io_test::unwatch(&config);
+        assert_eq!(std::fs::read(folder.join("report.md")).unwrap(), b"report");
+        window.close();
+        assert_ne!(resolver, looper, "pin-file Save resolved Downloads on Armada's window looper");
+        assert_eq!(resolutions.try_iter().collect::<Vec<_>>(), [resolver], "completion must use the worker's folder without resolving Downloads again");
+    }
+
+    #[test]
+    fn a_pin_file_save_reports_its_original_folder_after_a_host_switch() {
+        let Some(home) = in_a_home_of_its_own("pins::pin_files::tests::a_pin_file_save_reports_its_original_folder_after_a_host_switch") else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let source = home.join("a.sock");
+        let next = home.join("b.sock");
+        let (_source_requests, fetched) = pins_host(&source, vec![("i-report".into(), b"report".to_vec())], 0);
+        let (_next_requests, next_fetches) = pins_host(&next, Vec::new(), 0);
+        let (source_conn, next_conn) = (conn_to(&source), conn_to(&next));
+        let host = |id: &str, label: &str| serde_json::from_value::<crate::config::HostEntry>(serde_json::json!({"id": id, "label": label, "address": "local"})).unwrap();
+        let (alpha, beta) = (host("alpha", "Alpha"), host("beta", "Beta"));
+        let first_host = alpha.clone();
+        let second_host = beta.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| {
+            let mut app = on_pins(vec![pin_with_report()], Some(source_conn), cx);
+            app.config.hosts = vec![alpha.clone(), beta];
+            app.config.active_host_id = Some(alpha.id.clone());
+            app.connected_host_id = Some(alpha.id.clone());
+            app.connected_host = Some(alpha);
+            app
+        });
+        let folder = choose_downloads(&home, "Inbound A").join("Olo Agent Armada/Alpha");
+        let (entered, release) = saved_io_test::hold(folder.clone());
+        window.update(save_report);
+        assert_eq!(fetched.recv_timeout(WAIT).unwrap(), "i-report");
+        entered.recv_timeout(WAIT).unwrap();
+        let other = choose_downloads(&home, "Inbound B").join("Olo Agent Armada/Beta");
+        ask(&window, move |app, cx| {
+            app.leave_host(cx);
+            app.config.active_host_id = Some(second_host.id.clone());
+            app.connected_host_id = Some(second_host.id.clone());
+            app.connected_host = Some(second_host);
+            app.conn = Some(next_conn);
+            assert_eq!(app.saves_under(), "Beta");
+        });
+        release.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "the original pin-file save to finish", |app, _| app.pins_pane.files.saving.is_none());
+        let notice = ask(&window, |app, _| app.toast.clone()).unwrap();
+        assert_eq!(std::fs::read(folder.join("report.md")).unwrap(), b"report");
+        assert!(!other.exists());
+        assert!(next_fetches.try_recv().is_err());
+        let stored = ask(&window, move |app, _| app.activity.saved.get(&format!("{}\n{}", first_host.id, first_host.address), "t", "i-report").cloned());
+        assert_eq!(stored, Some(folder.join("report.md")));
+        window.close();
+        assert_eq!(notice, (olo_kit::tr!("Saved in {}.", folder.display()), false));
+    }
+
+    fn stop_before_fetching_a_pin_file(test: &str, while_resolving: bool) {
+        let Some(home) = in_a_home_of_its_own(test) else { return };
+        let _lint = olo_kit::lint::Lint::new();
+        let socket = home.join("d.sock");
+        let (_asked, fetched) = pins_host(&socket, vec![("i-report".into(), b"report".to_vec()), ("i-empty".into(), Vec::new())], 0);
+        let conn = conn_to(&socket);
+        let mut docs = pin_with_report();
+        if while_resolving {
+            docs.files.clear();
+        }
+        docs.files.push(file("empty", "empty.md", b"", ""));
+        let items = docs.files.iter().map(|f| f.item_id.clone()).collect();
+        let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 760.0), move |cx| on_pins(vec![docs], Some(conn), cx));
+        let folder = choose_downloads(&home, "Inbound").join("Olo Agent Armada/olo-armadad");
+        let first = folder.join("report.md");
+        let held = if while_resolving { home.join("config/user-dirs.dirs") } else { first.clone() };
+        let (entered, release) = saved_io_test::hold(held);
+        window.update(move |app, cx| app.message(Msg::Pins(PinsMsg::Files(FilesMsg::Save("docs".into(), items))), cx));
+        entered.recv_timeout(WAIT).unwrap();
+        ask(&window, |app, cx| {
+            assert!(app.pins_pane.files.saving.is_some());
+            app.message(Msg::Pins(PinsMsg::Files(FilesMsg::Stop)), cx);
+        });
+        release.send(()).unwrap();
+        olo_kit::lint::until_drawn(&window, "the stopped pin-file save to release its slot", |app, _| app.pins_pane.files.saving.is_none());
+        let (notice, saved_first, saved_empty) =
+            ask(&window, |app, _| (app.toast.clone().unwrap(), app.activity.saved.get("", "t", "i-report").cloned(), app.activity.saved.get("", "t", "i-empty").cloned()));
+        let state = crate::activity_tab::Saved::file_in(&olo_kit::state_dir());
+        let persisted: Value = match std::fs::read(state) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
+            Err(e) => panic!("could not read the saved-pin record: {e}"),
+        };
+        let expected_fetches = if while_resolving { Vec::new() } else { vec!["i-report".to_owned()] };
+        assert_eq!(notice, (olo_kit::tr!("Saving stopped: what was saved before is kept.").to_owned(), false));
+        if !while_resolving {
+            assert_eq!(std::fs::read(&first).unwrap(), b"report");
+            assert_eq!(saved_first, Some(first));
+            assert!(persisted["hosts"][""]["t"]["i-report"].is_string());
+        }
+        window.close();
+        let actual = (fetched.try_iter().collect::<Vec<_>>(), folder.join("empty.md").exists(), saved_empty, persisted["hosts"][""]["t"]["i-empty"].is_null());
+        assert_eq!(actual, (expected_fetches, false, None, true), "Stop must skip the pending Get and leave the empty file unsaved");
+    }
+
+    #[test]
+    fn stopping_a_pin_save_during_folder_lookup_skips_the_first_get() {
+        stop_before_fetching_a_pin_file("pins::pin_files::tests::stopping_a_pin_save_during_folder_lookup_skips_the_first_get", true);
+    }
+
+    #[test]
+    fn stopping_a_pin_save_after_one_file_skips_the_next_get() {
+        stop_before_fetching_a_pin_file("pins::pin_files::tests::stopping_a_pin_save_after_one_file_skips_the_next_get", false);
     }
 
     /// The middle of `node`, clicked as the person clicks it.
