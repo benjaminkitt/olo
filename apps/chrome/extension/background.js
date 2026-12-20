@@ -27,6 +27,12 @@ const MENU_LOGINS = 12;
 let port = null;
 let next = 1;
 const waiting = new Map();
+const picks = new Map();
+const PICK_LIFETIME = 3000;
+
+function regularTabs(window) {
+  return (window.tabs || []).filter((tab) => !tab.incognito);
+}
 
 function connect() {
   port = chrome.runtime.connectNative(HOST);
@@ -34,7 +40,7 @@ function connect() {
   // asks only what it's told of): a link opened in a window of this
   // profile's, or not at all, and answered; and its normal windows with
   // its profile token (Open in Which Window?, choose.rs).
-  port.postMessage({ can: ["open_in_window", "window_profiles"] });
+  port.postMessage({ can: ["open_in_window", "pick_ticket", "window_profiles"] });
   // Ensure this profile's token exists and is cached by the host so the
   // Open Link window picker resolves its Google account immediately.
   setTimeout(() => profileInfo().catch(() => {}), 500);
@@ -52,7 +58,7 @@ function connect() {
         const windows = wins
           .filter((w) => !w.incognito)
           .map((w) => ({
-            title: (w.tabs || []).find((t) => t.active)?.title || "",
+            title: regularTabs(w).find((t) => t.active)?.title || "",
             width: w.width || 0,
             height: w.height || 0,
             focused: !!w.focused,
@@ -66,8 +72,21 @@ function connect() {
       windowTrees().then((windows) => port?.postMessage({ tree: m.tree, windows }));
       return;
     }
-    // A link Olo opens in the window brought forward for it (Open in
-    // Which Window?, olo-chrome's choose.rs).
+    if (m.resolve_pick) {
+      const connection = port;
+      resolvePick(m.resolve_pick).then((ticket) => {
+        if (port === connection) connection.postMessage({ resolved_pick: m.n, ticket });
+      });
+      return;
+    }
+    if (m.open_picked) {
+      const connection = port;
+      openPicked(m.open_picked).then((ok) => {
+        if (port === connection) connection.postMessage({ opened_in_front: m.n, ok });
+      });
+      return;
+    }
+    // A link Olo opens in a regular window.
     if (m.open_in_front) {
       openInFront(m.open_in_front).then((ok) => {
         if (m.n !== undefined) port?.postMessage({ opened_in_front: m.n, ok });
@@ -78,8 +97,12 @@ function connect() {
     // a tab in the tree: the host's `tab ID`).
     if (m.activate_tab !== undefined) {
       chrome.tabs
-        .update(m.activate_tab, { active: true })
-        .then((t) => chrome.windows.update(t.windowId, { focused: true }))
+        .get(m.activate_tab)
+        .then(async (tab) => {
+          if (!tab || tab.incognito) return;
+          const shown = await chrome.tabs.update(tab.id, { active: true });
+          await chrome.windows.update(shown.windowId, { focused: true });
+        })
         .catch(() => {});
       return;
     }
@@ -114,6 +137,7 @@ function connect() {
   port.onDisconnect.addListener(() => {
     const e = new Error(chrome.runtime.lastError?.message || "Passwords can't be reached.");
     port = null;
+    picks.clear();
     for (const w of waiting.values()) w.reject(e);
     waiting.clear();
     // Back soon, for the trees.
@@ -545,6 +569,9 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   // Check for Codes: the phone service looks for a code or a sign-in
   // link now (its mail read afresh), for this tab's field.
   if (info.menuItemId === "check-codes") {
+    if (tab?.incognito) {
+      return codeField(tab, info.frameId ?? 0, info.frameUrl || info.pageUrl || tab.url);
+    }
     if (!port) connect();
     const tabs = tab ? await codeTabs(tab) : [];
     port?.postMessage({ code_waiting: { id: null, tabs, now: true } });
@@ -609,9 +636,35 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 // it's found. Nothing is opened anywhere else, and no window made.
 // (Left to Chrome, a link goes to the profile used last, which makes a
 // window if it has none: one more, beside the one that was there.)
+async function resolvePick(o) {
+  if (!["match", "focused"].includes(o.picked)) return null;
+  const connection = port;
+  const windows = await chrome.windows.getAll({ populate: o.picked === "match", windowTypes: ["normal"] }).catch(() => []);
+  const w = windows.find((w) => w.focused);
+  if (!w || w.id === undefined || port !== connection) return null;
+  if (o.picked === "match") {
+    const title = w.tabs?.find((tab) => tab.active)?.title;
+    if (!title || o.title !== title || (o.width && w.width !== o.width) || (o.height && w.height !== o.height)) return null;
+  }
+  const ticket = crypto.randomUUID();
+  picks.set(ticket, { windowId: w.id, expires: Date.now() + PICK_LIFETIME });
+  setTimeout(() => picks.delete(ticket), PICK_LIFETIME);
+  return ticket;
+}
+
+async function openPicked(o) {
+  const pick = picks.get(o.ticket);
+  picks.delete(o.ticket);
+  if (!pick || Date.now() >= pick.expires) return false;
+  const connection = port;
+  const w = await chrome.windows.get(pick.windowId).catch(() => null);
+  if (!w?.focused || w.id !== pick.windowId || Date.now() >= pick.expires || port !== connection) return false;
+  return chrome.tabs.create({ windowId: pick.windowId, url: o.url, active: true }).then(() => true, () => false);
+}
+
 async function openInFront(o) {
-  const wins = await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] }).catch(() => []);
-  const page = (w) => (w.tabs || []).find((t) => t.active)?.title || "";
+  const wins = (await chrome.windows.getAll({ populate: true, windowTypes: ["normal"] }).catch(() => [])).filter((w) => !w.incognito);
+  const page = (w) => regularTabs(w).find((t) => t.active)?.title || "";
   const named = (w) => !!o.title && (o.title === `${page(w)} - Google Chrome` || o.title === page(w) || (!!page(w) && o.title.startsWith(page(w))));
   const sized = (w) => !o.width || (w.width === o.width && w.height === o.height);
   let alike = wins.filter((w) => named(w) && sized(w));
@@ -626,10 +679,10 @@ async function openInFront(o) {
   }
   let w = alike.length === 1 ? alike[0] : alike.find((x) => x.focused);
   if (!w) w = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
-  if (w && w.id !== chrome.windows.WINDOW_ID_NONE) {
-    await chrome.tabs.create({ windowId: w.id, url: o.url, active: true }).catch(() => chrome.windows.create({ url: o.url, focused: true }));
+  if (w && !w.incognito && w.id !== chrome.windows.WINDOW_ID_NONE) {
+    await chrome.tabs.create({ windowId: w.id, url: o.url, active: true }).catch(() => chrome.windows.create({ url: o.url, focused: true, incognito: false }));
   } else {
-    await chrome.windows.create({ url: o.url, focused: true }).catch(() => {});
+    await chrome.windows.create({ url: o.url, focused: true, incognito: false }).catch(() => {});
   }
   return true;
 }
@@ -657,29 +710,30 @@ const linkOffers = new Map();
 // only to a frame still there.
 const codeHosts = new Map();
 
-// The tabs (or `only` this one) with a field waiting for a code.
+// A tab that takes too long isn't counted. Phone decides within the second.
+async function codeFrames(tabId) {
+  const asked = chrome.scripting
+    .executeScript({ target: { tabId, allFrames: true }, func: () => (window.__oloCodeWaiting ? window.__oloCodeWaiting() : null) })
+    .catch(() => []);
+  const frames = await Promise.race([asked, new Promise((done) => setTimeout(() => done([]), 450))]);
+  return (frames || []).flatMap(({ frameId, result }) => result ? [{ ...result, frame: frameId }] : []);
+}
+
+// The regular tabs (or `only` this one) to report to Phone.
 async function codeTabs(only) {
   const tabs = only ? [only] : await chrome.tabs.query({ discarded: false }).catch(() => []);
   const windows = await chrome.windows.getAll().catch(() => []);
-  const front = new Set(windows.filter((w) => w.focused).map((w) => w.id));
+  const front = new Set(windows.filter((w) => w.focused && !w.incognito).map((w) => w.id));
   const out = [];
   await Promise.all(
     tabs
-      .filter((t) => web(t.url))
+      .filter((t) => !t.incognito && web(t.url))
       .map(async (t) => {
-        const asked = chrome.scripting
-          .executeScript({ target: { tabId: t.id, allFrames: true }, func: () => (window.__oloCodeWaiting ? window.__oloCodeWaiting() : null) })
-          .catch(() => []);
-        // (A tab that doesn't answer isn't waited for: the service
-        // decides within the second.)
-        const frames = await Promise.race([asked, new Promise((done) => setTimeout(() => done([]), 450))]);
-        for (const f of frames || []) {
-          const w = f.result;
-          if (!w) continue;
-          codeHosts.set(`${t.id}:${f.frameId}`, w.host);
+        for (const w of await codeFrames(t.id)) {
+          codeHosts.set(`${t.id}:${w.frame}`, w.host);
           out.push({
             tab: t.id,
-            frame: f.frameId,
+            frame: w.frame,
             host: w.host,
             title: t.title || "",
             focused: !!w.focused && !!t.active,
@@ -741,6 +795,10 @@ function fromPhone(c) {
 // service, which may have a code that came before it; and Passwords may
 // have the code itself.
 function codeField(tab, frameId, url) {
+  if (tab.incognito) {
+    if (!web(url)) return;
+    return codeFrames(tab.id).then((frames) => codeFromPasswords(tab, frameId, url, frames)).catch(() => {});
+  }
   if (!port) connect();
   codeTabs(tab).then((tabs) => {
     if (tabs.length) port?.postMessage({ code_waiting: { id: null, tabs } });
@@ -1086,7 +1144,7 @@ function downloadOf(d) {
 const NOT_HELD = ["safe", "accepted", "allowlistedByPolicy", "deepScannedSafe", "deepScannedOpenedDangerous", "asyncScanning", "asyncLocalPasswordScanning"];
 const heldTold = new Set();
 function tellHeld(d) {
-  if (!slack || !d || d.state !== "in_progress" || !d.danger || NOT_HELD.includes(d.danger) || heldTold.has(d.id)) return;
+  if (!slack || !d || d.incognito || d.state !== "in_progress" || !d.danger || NOT_HELD.includes(d.danger) || heldTold.has(d.id)) return;
   heldTold.add(d.id);
   tellHost({ held: downloadOf(d) });
 }
@@ -1107,9 +1165,9 @@ async function tellShown() {
   let host = "";
   try {
     const w = await chrome.windows.getLastFocused();
-    if (w?.focused) {
+    if (w?.focused && !w.incognito) {
       const [tab] = await chrome.tabs.query({ active: true, windowId: w.id });
-      const u = tab?.url ? new URL(tab.url) : null;
+      const u = tab?.url && !tab.incognito ? new URL(tab.url) : null;
       if (u && (u.protocol === "https:" || u.protocol === "http:")) host = u.hostname;
     }
   } catch {
@@ -1131,7 +1189,7 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 // only after the second empty list.
 let emptyLists = 0;
 async function tellDownloads() {
-  const going = (await chrome.downloads.search({ state: "in_progress" })).filter((d) => d.filename);
+  const going = (await chrome.downloads.search({ state: "in_progress" })).filter((d) => !d.incognito && d.filename);
   // (Nothing to say, and nobody listening yet: no need to start the host.)
   if (going.length || port) tellHost({ downloads: going.map(downloadOf) });
   emptyLists = going.length ? 0 : emptyLists + 1;
@@ -1154,7 +1212,7 @@ chrome.downloads.onChanged.addListener(async (delta) => {
   const state = delta.state?.current;
   if (state === "complete" || state === "interrupted") {
     const [d] = await chrome.downloads.search({ id: delta.id });
-    if (d?.filename) tellHost({ downloaded: { ...downloadOf(d), error: state === "interrupted" ? d.error || "FAILED" : null } });
+    if (d?.filename && !d.incognito) tellHost({ downloaded: { ...downloadOf(d), error: state === "interrupted" ? d.error || "FAILED" : null } });
   }
   tellDownloads();
 });
@@ -1169,8 +1227,9 @@ tellDownloads();
 async function windowTrees() {
   const wins = await chrome.windows.getAll({ populate: true, windowTypes: ["normal", "popup", "app"] });
   return Promise.all(
-    wins.filter((w) => w.state !== "minimized").map(async (w) => {
-      const tab = (w.tabs || []).find((t) => t.active);
+    wins.filter((w) => !w.incognito && w.state !== "minimized").map(async (w) => {
+      const tabs = regularTabs(w);
+      const tab = tabs.find((t) => t.active);
       const out = { title: tab?.title || "", width: w.width, height: w.height, active: !!w.focused, nodes: [] };
       out.nodes.push({ id: 1, role: "Window", name: out.title, x: 0, y: 0, width: w.width, height: w.height, enabled: true });
       // Its tabs, where it has two or more, as its strip shows them: with
@@ -1178,7 +1237,6 @@ async function windowTrees() {
       // extension's sight), each carries the command that shows it, which
       // Agent Screens' `click` sends (`tab ID`, the host's invoke). An
       // agent had only a shortcut to find, and only ⌘1 worked.
-      const tabs = w.tabs || [];
       if (tabs.length > 1) {
         for (const t of tabs) {
           out.nodes.push({ id: out.nodes.length + 1, parent: 1, role: "Tab", name: t.title || t.url || "", value: t.url || "", x: 0, y: 0, width: 0, height: 0, enabled: true, clickable: true, selected: !!t.active, command: `tab ${t.id}` });
@@ -1282,13 +1340,15 @@ async function slackScripts(origin) {
   // Slack open already (the first start, or the extension updated): its
   // page loaded without them, its notifications already Chrome's; once
   // again, with them from the start.
-  for (const tab of await chrome.tabs.query({ url: matches })) chrome.tabs.reload(tab.id).catch(() => {});
+  for (const tab of await chrome.tabs.query({ url: matches })) {
+    if (!tab.incognito) chrome.tabs.reload(tab.id).catch(() => {});
+  }
 }
 
 // Slack's tab: the one in its app window, else any.
 async function slackTab() {
   if (!slack) return null;
-  const tabs = await chrome.tabs.query({ url: `${slack.origin}/*` });
+  const tabs = (await chrome.tabs.query({ url: `${slack.origin}/*` })).filter((t) => !t.incognito);
   for (const t of tabs) {
     const w = await chrome.windows.get(t.windowId).catch(() => null);
     if (w?.type === "app") return t;
@@ -1375,7 +1435,7 @@ function tellSlackBadge() {
 }
 
 async function fromSlack(m, sender) {
-  if (!slack || originOf(sender.url) !== slack.origin) return;
+  if (!slack || sender.tab.incognito || originOf(sender.url) !== slack.origin) return;
   if (m.type === "slack-note") {
     const n = slackNext++;
     slackNotes.set(n, { tab: sender.tab.id, n: m.n });
@@ -1433,7 +1493,7 @@ function slackOwn(url) {
 // page's `window.open`.) A sign-in's popup is left alone: it needs its
 // opener.
 async function slackNewTab(tab) {
-  if (!slack) return;
+  if (!slack || tab.incognito) return;
   let url = tab.pendingUrl || tab.url;
   if (!web(url)) {
     // Opened blank and sent somewhere next: wait for where (briefly).
@@ -1450,7 +1510,7 @@ async function slackNewTab(tab) {
   }
   if (!url || slackOwn(url)) return;
   const w = await chrome.windows.get(tab.windowId).catch(() => null);
-  if (!w || w.type === "popup") return;
+  if (!w || w.incognito || w.type === "popup") return;
   tellHost({ slack: { open: url } });
   chrome.tabs.remove(tab.id).catch(() => {});
 }

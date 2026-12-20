@@ -259,9 +259,10 @@ pub enum Request {
     /// out over five seconds. `clear_on_focus`: it fades once the window
     /// is activated, by itself (an app with one place for what's unread:
     /// Telegram, Phone, Slack); without it the app says when (one with
-    /// tabs: once the tab is looked at). The windows: the one of program
-    /// `pid` whose surface is `surface` (as [`WindowInfo::surface`]),
-    /// else all of `pid`'s, else all of `app_id`'s.
+    /// tabs: once the tab is looked at). Supply the socket peer's `pid`
+    /// to mark all its windows, or add [`WindowInfo::surface`] to mark one.
+    /// Supply `app_id` on its own only from an authorized delegate.
+    /// `olo-doctor` can mark `olo.doctor`, and `olo-chrome` can mark `olo.slack`.
     SetWindowUnread {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pid: Option<u32>,

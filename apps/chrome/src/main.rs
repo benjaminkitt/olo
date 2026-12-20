@@ -467,26 +467,15 @@ fn main() {
             // it suits Chrome: in the trial it named the profile whose
             // window had gone.)
             if let [only] = windows.as_slice()
-                && choose::open_in_window(pid, &link, only, false)
+                && choose::open_in_window(pid, &link, only)
             {
                 choose::activate(only.id);
                 return;
             }
             if windows.len() >= 2 {
-                match choose::ask(Some(pid), &link, windows.clone()) {
-                    choose::Choice::Cancel => return,
+                match choose::ask(pid, &link, windows) {
+                    choose::Choice::Cancel | choose::Choice::Opened => return,
                     choose::Choice::NewWindow => args.insert(0, "--new-window".to_owned()),
-                    choose::Choice::Window(id) => {
-                        choose::bring_forward(id);
-                        // (Its own profile's extension; an older extension,
-                        // the one that answers for Chrome's process; with
-                        // none, Chrome's hand-over below.)
-                        if let Some(w) = windows.iter().find(|w| w.id == id)
-                            && (choose::open_in_window(pid, &link, w, true) || choose::open_in_front(pid, &link, w))
-                        {
-                            return;
-                        }
-                    }
                 }
             }
         }

@@ -18,9 +18,19 @@ use smithay::reexports::calloop::{
 use smithay::utils::IsAlive;
 use tracing::{debug, info, warn};
 
-use crate::state::{AnvilState, Backend};
+use crate::{
+    desktop::UnreadTarget,
+    state::{AnvilState, Backend},
+};
 
 pub(crate) use olo_protocol::passwords_link::sibling;
+
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum TestPeerTrust {
+    Any(bool),
+    Program(&'static str),
+}
 
 /// One client connection. Writes are blocking; replies are small.
 pub struct Conn {
@@ -33,7 +43,7 @@ pub struct Conn {
     #[cfg(test)]
     peer: std::cell::Cell<Option<Option<i32>>>,
     #[cfg(test)]
-    ours: std::cell::Cell<Option<bool>>,
+    ours: std::cell::Cell<Option<TestPeerTrust>>,
 }
 
 impl Conn {
@@ -48,7 +58,13 @@ impl Conn {
     #[cfg(test)]
     pub(crate) fn test_peer(&self, pid: Option<i32>, ours: bool) {
         self.peer.set(Some(pid));
-        self.ours.set(Some(ours));
+        self.ours.set(Some(TestPeerTrust::Any(ours)));
+    }
+
+    #[cfg(test)]
+    fn test_peer_program(&self, pid: i32, name: &'static str) {
+        self.peer.set(Some(Some(pid)));
+        self.ours.set(Some(TestPeerTrust::Program(name)));
     }
 
     pub fn send(&self, reply: &Reply) {
@@ -96,7 +112,10 @@ impl Conn {
     fn peer_is_one_of(&self, names: &[&str]) -> bool {
         #[cfg(test)]
         if let Some(ours) = self.ours.get() {
-            return ours;
+            return match ours {
+                TestPeerTrust::Any(ours) => ours,
+                TestPeerTrust::Program(name) => names.contains(&name),
+            };
         }
         use std::os::fd::AsRawFd;
         // SAFETY: as in `peer`.
@@ -924,9 +943,15 @@ impl<B: Backend + 'static> AnvilState<B> {
                 Reply::Ok
             }
             Request::SetWindowUnread { pid, surface, app_id, unread, clear_on_focus } => {
-                if self.set_window_unread(pid, surface, app_id.as_deref(), unread, clear_on_focus) == 0 && unread {
-                    // (Nothing of that program or app on screen: nothing to mark.)
-                }
+                let Some(peer) = conn.peer_pid().filter(|pid| *pid > 0) else { return Some(not_found()) };
+                let target = match (pid, surface, app_id.as_deref()) {
+                    (Some(pid), surface, None) if pid == peer as u32 => UnreadTarget::Program { pid: peer, surface },
+                    // Doctor's watcher and Slack's native host are separate processes from their windows.
+                    (None, None, Some(id @ "olo.doctor")) if conn.peer_is_ours("olo-doctor") => UnreadTarget::App(id),
+                    (None, None, Some(id @ "olo.slack")) if conn.peer_is_ours("olo-chrome") => UnreadTarget::App(id),
+                    _ => return Some(not_found()),
+                };
+                self.set_window_unread(target, unread, clear_on_focus);
                 Reply::Ok
             }
             Request::SetOnTop { id, on } => match self.window_by_id(id) {
@@ -1885,6 +1910,85 @@ mod tests {
     use super::*;
     use olo_protocol::WindowInfo;
     use std::io::{BufRead, BufReader};
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn window_unread_rejects_requests_outside_the_peers_authority() {
+        use crate::{
+            input_handler::touch_input_tests::Window,
+            test_panels::{Rig, isolated},
+        };
+
+        isolated("ipc::tests::window_unread_rejects_requests_outside_the_peers_authority", || {
+            let mut rig = Rig::start();
+            let mut window = Window::framed(&mut rig, 0);
+            window.app_id(&mut rig, "olo.doctor");
+            let target = rig.state.window_infos().pop().unwrap();
+            let owner = Conn::test_pair().0;
+            let other = Conn::test_pair().0;
+            other.test_peer(Some(target.pid.unwrap() + 1), false);
+            let unknown = Conn::test_pair().0;
+            unknown.test_peer(None, true);
+            let chrome = Conn::test_pair().0;
+            chrome.test_peer_program(target.pid.unwrap() + 2, "olo-chrome");
+            let pid = target.pid.map(|p| p as u32);
+            let mut failures = Vec::new();
+            for (name, conn, who, surface, app_id) in [
+                ("foreign surface", &other, pid, target.surface, None),
+                ("foreign program", &other, pid, None, None),
+                ("unknown process", &unknown, pid, target.surface, None),
+                ("untrusted app request", &other, None, None, Some("olo.doctor")),
+                ("wrong delegate", &chrome, None, None, Some("olo.doctor")),
+                ("mixed selectors", &owner, pid, target.surface, Some("olo.doctor")),
+                ("surface alone", &owner, None, target.surface, None),
+            ] {
+                for unread in [true, false] {
+                    let set = Request::SetWindowUnread { pid, surface: target.surface, app_id: None, unread: !unread, clear_on_focus: false };
+                    assert!(matches!(rig.state.handle_ipc(set, &owner), Some(Reply::Ok)));
+                    let request = Request::SetWindowUnread { pid: who, surface, app_id: app_id.map(str::to_owned), unread, clear_on_focus: false };
+                    let reply = rig.state.handle_ipc(request, conn);
+                    if !matches!(reply, Some(Reply::Error { .. })) || rig.state.window_infos()[0].unread == unread {
+                        failures.push((name, unread));
+                    }
+                }
+            }
+            assert!(failures.is_empty(), "requests that failed to preserve the owner's dot: {failures:?}");
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn window_unread_preserves_owner_and_app_delegate_updates() {
+        use crate::{
+            input_handler::touch_input_tests::Window,
+            test_panels::{Rig, isolated},
+        };
+
+        isolated("ipc::tests::window_unread_preserves_owner_and_app_delegate_updates", || {
+            let mut rig = Rig::start();
+            let mut window = Window::framed(&mut rig, 0);
+            let target = rig.state.window_infos().pop().unwrap();
+            let owner = Conn::test_pair().0;
+            let delegate = Conn::test_pair().0;
+            let pid = target.pid.map(|p| p as u32);
+            for surface in [target.surface, None] {
+                for unread in [true, false] {
+                    let request = Request::SetWindowUnread { pid, surface, app_id: None, unread, clear_on_focus: false };
+                    assert!(matches!(rig.state.handle_ipc(request, &owner), Some(Reply::Ok)));
+                    assert_eq!(rig.state.window_infos()[0].unread, unread);
+                }
+            }
+            for (app_id, program) in [("olo.doctor", "olo-doctor"), ("olo.slack", "olo-chrome")] {
+                window.app_id(&mut rig, app_id);
+                delegate.test_peer_program(target.pid.unwrap() + 1, program);
+                for unread in [true, false] {
+                    let request = Request::SetWindowUnread { pid: None, surface: None, app_id: Some(app_id.into()), unread, clear_on_focus: false };
+                    assert!(matches!(rig.state.handle_ipc(request, &delegate), Some(Reply::Ok)));
+                    assert_eq!(rig.state.window_infos()[0].unread, unread);
+                }
+            }
+        });
+    }
 
     fn window(id: u64, pid: i32, title: &str, workspace: u32, focused: bool) -> WindowInfo {
         serde_json::from_value(serde_json::json!({

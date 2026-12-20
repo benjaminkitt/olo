@@ -12545,9 +12545,13 @@ specific window that has the alertable item should get a red dot too
 the alertable item should also get a red dot. and they should all
 automatically go away with a nice fade out animation over about 5s
 after activating the target tab (or window if it's not a tabbed
-app)"). A window's tab: `Request::SetWindowUnread` (by program and
-surface, a program's windows, or an app's), app_server's
-`WindowMeta::unread`; the tab grows to hold a red dot after its title,
+app)"). `Request::SetWindowUnread` marks a window's tab, identified by
+the sending process and its Wayland surface, or all windows of that
+process. app_server verifies the PID against the socket peer. The
+Doctor watcher and Chrome's Slack host can mark `olo.doctor` and
+`olo.slack`, respectively, after app_server verifies the sender's
+executable. app_server stores the dot in `WindowMeta::unread`. The tab
+grows to hold a red dot after its title,
 by the zoom box (`deco::dot_rect`; before the title, by the close box,
 was tried too: it read as a document's unsaved mark, and the title
 moved as the dot came and went), in the look's `Palette::unread`; the
@@ -32658,18 +32662,16 @@ its letter, A, B, …, as a key cap on its picture (`style::key_cap`,
 keyboard hints' and Twitcher's look). Its letter (wherever the keyboard
 is) or a click on it opens the link there; Return, in the one chosen
 (the one in front at first); New Window, in a new window; Escape or
-Cancel, nowhere. Agents read the windows as radio buttons. The window
-chosen is brought forward (`Request::Activate`, waited for until
-app_server has it focused), then Olo's extension opens the link in a
-new tab of it (`open_in_front`: the host's `open-in-front {url, title,
-width, height}` command on Chrome's socket, `{open_in_front}` to the
-extension, which finds the window by its page's title and its size, as
-Agent Screens pairs them, and of two alike takes the one Chrome has the
-focus in). Chrome's own hand-over won't do: tried on an agent screen,
-it opened every link in the window it had last opened one in, whatever
-was in front, though Chrome's windows API had the one brought forward
-as focused. A file isn't asked about (an extension can't open one in a
-tab); without the extension, Chrome's hand-over as before. Tried on
+Cancel, nowhere. Agents read the windows as radio buttons. Private
+tiles use app_server's window titles and thumbnails. The picker brings
+the chosen window forward and asks the extension for a ticket for
+Chrome's focused window. The extension tries the title and size first,
+then focus alone if the title no longer matches. The picker checks
+app_server's focus again after receiving a ticket, then sends the link
+to the same profile. The extension consumes the ticket and only opens
+a tab if its window still has focus. If the pick fails, the picker
+refreshes its list. With no windows left it offers Cancel and New Window.
+New Window opens a regular window. A file goes straight to Chrome. Tried on
 agent screens with Chrome's own windows on pages of a loopback server:
 eight links each in the window chosen by its letter (two of them with
 both windows on one page at one size), a click, Return, Escape, New
@@ -32706,12 +32708,11 @@ older extension opens a link whatever it's asked and never answers).
 `open_in_window` asks each host of that Chrome in turn `{url, title,
 width, height, must_match, focused}`; the extension opens the link only
 in a window of its own that matches, makes none, and answers
-`{opened_in_front: n, ok}`. After the picker (the window brought
-forward) the hosts are asked first for the window Chrome has the focus
-in, then for it wherever it is; with one window, once. None did (a
-private window, an older extension until Chrome is started again and
-takes the new one, 1.15.3): the picker's old way, then Chrome's
-hand-over. Chrome's own record of which profiles have windows (`Local
+`{opened_in_front: n, ok}`. Requests without a picker target regular
+windows. If the only window is private, Chrome opens the link in a
+new regular window. The host verifies the launcher executable before it
+forwards `resolve_pick` or `open_picked` to the extension. Chrome's
+own record of which profiles have windows (`Local
 State`, `profile.last_active_profiles`) was tried as a way to tell
 Chrome the profile (`--profile-directory`) and dropped: Chrome writes
 it when it suits it, and in the trial it named the profile whose window
@@ -33066,6 +33067,11 @@ client app_server names in `WindowInfo::pid`), with
 `commands::serve_trees`: each question goes to the extension as
 `{tree: n}`, which injects `tree.js` into every frame of each window's
 active tab and answers `{tree: n, windows}` within `TREE_WAIT`.
+The extension excludes incognito windows and tabs from widget trees,
+window lists, untargeted links and tab activation. It omits incognito
+activity from site visits, automatic Slack updates, Phone code reports
+and downloads sent to the host. **Check for Codes** in an incognito tab
+uses Passwords in that tab.
 (A Chrome with several profiles open has a host for each: the one that
 has the socket gathers the others' windows with its own, above.)
 **Iframes**: in each frame, `tree.js` tells every iframe element a token

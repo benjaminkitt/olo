@@ -273,6 +273,11 @@ pub struct WindowMeta {
 /// where it was after an upgrade.)
 pub const CLOSED_BY_HAND_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
+pub(crate) enum UnreadTarget<'a> {
+    Program { pid: i32, surface: Option<u32> },
+    App(&'a str),
+}
+
 /// A window's red dot (`WindowMeta::unread`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Unread {
@@ -1306,21 +1311,16 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.all_windows().into_iter().find(|w| w.id() == id)
     }
 
-    /// `Request::SetWindowUnread`: the windows named given their red dot,
-    /// or set fading. How many.
-    pub fn set_window_unread(&mut self, pid: Option<u32>, surface: Option<u32>, app_id: Option<&str>, unread: bool, clear_on_focus: bool) -> usize {
+    /// Set or fade the red dot on the windows the caller may mark.
+    pub(crate) fn set_window_unread(&mut self, target: UnreadTarget<'_>, unread: bool, clear_on_focus: bool) {
         let windows: Vec<WindowElement> = self
             .all_windows()
             .into_iter()
-            .filter(|w| {
-                let client = w.wl_surface().and_then(|s| self.display_handle.get_client(s.id()).ok());
-                let program = client.as_ref().and_then(|c| crate::state::client_pid(c, &self.display_handle)).map(|p| p as u32);
-                match (pid, surface, app_id) {
-                    (Some(p), Some(s), _) => program == Some(p) && w.wl_surface().is_some_and(|ws| ws.id().protocol_id() == s),
-                    (Some(p), None, _) => program == Some(p),
-                    (None, _, Some(a)) => w.app_id() == a,
-                    _ => false,
-                }
+            .filter(|w| match target {
+                UnreadTarget::Program { pid, surface } => w.wl_surface().is_some_and(|wl| {
+                    surface.is_none_or(|id| wl.id().protocol_id() == id) && self.display_handle.get_client(wl.id()).ok().and_then(|c| crate::state::client_pid(&c, &self.display_handle)) == Some(pid)
+                }),
+                UnreadTarget::App(app_id) => w.app_id() == app_id,
             })
             .collect();
         for w in &windows {
@@ -1334,7 +1334,6 @@ impl<B: Backend + 'static> AnvilState<B> {
         if !windows.is_empty() {
             self.backend_data.wake(None);
         }
-        windows.len()
     }
 
     pub fn window_infos(&self) -> Vec<WindowInfo> {
