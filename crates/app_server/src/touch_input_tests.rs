@@ -169,6 +169,9 @@ struct Client {
     touch_serial: Option<u32>,
     /// Its last configure said it is being resized (`resizing`).
     resizing: bool,
+    /// The size the last configure that settled it floating gave it
+    /// (`own_size`).
+    own: Option<(i32, i32)>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Client {
@@ -373,8 +376,11 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
             xdg_toplevel::Event::Close => c.closes += 1,
             xdg_toplevel::Event::Configure { width, height, states } => {
                 c.asked = Some((width, height));
-                let resizing = xdg_toplevel::State::Resizing as u32;
-                c.resizing = states.as_chunks::<4>().0.iter().any(|b| u32::from_ne_bytes(*b) == resizing);
+                let said = |state: xdg_toplevel::State| states.as_chunks::<4>().0.iter().any(|b| u32::from_ne_bytes(*b) == state as u32);
+                c.resizing = said(xdg_toplevel::State::Resizing);
+                if width > 0 && height > 0 && !c.resizing && !said(xdg_toplevel::State::Maximized) && !said(xdg_toplevel::State::Fullscreen) {
+                    c.own = Some((width, height));
+                }
             }
             _ => {}
         }
@@ -590,6 +596,14 @@ impl Window {
     pub(super) fn resizing(&mut self, rig: &mut Rig) -> bool {
         self.sync(rig);
         self.client.resizing
+    }
+
+    /// The size its app was last given floating and settled (not zoomed,
+    /// full screen or being resized): what the kit keeps as its own size,
+    /// to go back to when a zoom or full screen ends with no size given.
+    pub(super) fn own_size(&mut self, rig: &mut Rig) -> Option<(i32, i32)> {
+        self.sync(rig);
+        self.client.own
     }
 
     pub(super) fn resize(&mut self, rig: &mut Rig, width: i32, height: i32) {

@@ -163,6 +163,10 @@ pub struct WaylandWindowState {
     fullscreen: bool,
     maximized: bool,
     tiling: Tiling,
+    /// Its own size, which it goes back to when a zoom or full screen
+    /// ends with no size given: the last size a floating configure
+    /// settled it at. A step of a resize by hand, or of a glide on its
+    /// way somewhere, says Resizing and isn't kept.
     window_bounds: Bounds<Pixels>,
     client: WaylandClientStatePtr,
     handle: WindowId,
@@ -1445,7 +1449,9 @@ impl WaylandWindowStatePtr {
                 let mut state = self.state.borrow_mut();
 
                 if let Some(mut configure) = state.in_progress_configure.take() {
-                    let got_unmaximized = state.maximized && !configure.maximized;
+                    // (Out of a zoom or full screen: back to its own size,
+                    // if the compositor leaves the size to it.)
+                    let let_go = (state.maximized && !configure.maximized) || (state.fullscreen && !configure.fullscreen);
                     // (How it's held, before: told again below if it
                     // changed with no new size to tell it with.)
                     let held_before = (state.fullscreen, state.maximized, state.tiling);
@@ -1484,15 +1490,20 @@ impl WaylandWindowStatePtr {
                     // window_bounds keeps the size to restore after zoom or fullscreen.
                     let size_before = state.bounds.size;
                     if !configure.fullscreen && !configure.maximized {
-                        // (Olo: the size it was before being maximized
-                        // only if the compositor leaves it to the window:
-                        // app_server sends the one it is to have, a tab's
-                        // group's or its tile's.)
+                        // (Olo: the size it was before being maximized or
+                        // full screen only if the compositor leaves it to
+                        // the window: app_server sends the one it is to
+                        // have, a tab's group's or its tile's.)
                         configure.size = match compute_outer_size(state.inset(), configure.size, state.tiling) {
-                            None if got_unmaximized => Some(state.window_bounds.size),
+                            None if let_go => Some(state.window_bounds.size),
                             size => size,
                         };
-                        if let Some(size) = configure.size {
+                        // (Not a size on its way, which says Resizing: a
+                        // resize by hand settles at its last size when it
+                        // ends, and kept, a glide's steps into a zoom
+                        // would bring a window out of the zoom nearly at
+                        // the zoom's size.)
+                        if let Some(size) = configure.size.filter(|_| !configure.resizing) {
                             state.window_bounds = Bounds { origin: Point::default(), size };
                         }
                     }

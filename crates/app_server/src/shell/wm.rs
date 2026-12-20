@@ -749,7 +749,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
     /// Zoom (maximize) a window into the tiling area, frame included.
     pub fn zoom_window(&mut self, window: &WindowElement) {
-        let Some(area) = self.zoom_area(window) else {
+        self.zoom_window_into(window, None);
+    }
+
+    /// `zoom_window`, into `area` when it's given (the tiling area of the
+    /// display a glide was taking it to, `zoom_there`), else into the
+    /// zoom's area on the display it's on.
+    pub(super) fn zoom_window_into(&mut self, window: &WindowElement, area: Option<Rectangle<i32, Logical>>) {
+        let Some(area) = area.or_else(|| self.zoom_area(window)) else {
             return;
         };
         // (On its way somewhere: here instead.)

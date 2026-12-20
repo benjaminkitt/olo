@@ -10307,6 +10307,18 @@ A configure of states alone that comes while the window's frames are
 throttled (hidden, waiting for a frame callback) is kept for the next
 one that isn't: what it held is told then, not lost (`held_after`).
 
+When a zoom or full screen ends with no size given (a configure of 0
+by 0, which leaves the size to the window), the Wayland window goes
+back to its own size: the last size a floating configure settled it
+at (`window_bounds`). A size on its way, which comes with the Resizing
+state (a step of a resize by hand, or of app_server's glide), isn't
+kept, and a glide into a zoom ends with the zoom's own configure
+rather than first asking for the zoom's size as a size of its own
+(`glide.rs`). Before, a child window (`WindowOptions::child`, which a
+drag takes out of a zoom with no size given) came back at the zoom's
+size, at 1× hanging off its display, and a window opened full screen
+stayed screen-sized when it left full screen (`tests/kit_unzoom.rs`).
+
 Across, the room is the display's it's on once it's placed and
 app_server has said where windows go there (`Request::UsableAreas`,
 `Event::UsableAreasChanged`, asked by name, and told once at once as
@@ -15587,6 +15599,20 @@ away: `park`) has it there at once (`glide_finish`); another frame given
 it (`set_frame`) is where it glides to instead. A zoom at the end of a
 glide (`glide_then_zoom`) leaves what the window unzooms to as it was
 (`zoom_there`: `zoom_window` would take the zoom's own frame for it).
+Its last step is the zoom itself (`glide_tick`, `glide_finish`): the
+window isn't first asked for the zoom's size without the Maximized
+state, which an app (the kit, GTK) would keep as the size to go back
+to when a zoom ends with no size given. That zoom is on the display
+the glide was going to (`zoom_there`, from the glide's goal), whether
+the window's app has drawn its way there yet or not, and when the
+glide is landed at once. A glide says Resizing from its start
+(`glide_to`), so what its window is told before the first step (the
+sides it was held by, as it leaves a zoom, `sync_held_sides`) gives it
+no size of its own. However a glide ends (at its last step, landed at
+once, or stopped on its way by a zoom), what the window is asked next
+says it's resized no longer (`resized_no_longer`): left saying
+Resizing, an app keeps room to grow in its buffers, and the kit keeps
+no size it is given as its own.
 
 `crates/app_server/tests/drag_guide.rs` and `tools/dev/snap-check` test
 pointer moves through every former hotspot, every guide key (`Q W E A S

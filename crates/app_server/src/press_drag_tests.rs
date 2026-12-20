@@ -2,7 +2,10 @@
 //! Windows ▸ Dragging a Window), driven through the same input path as
 //! the IPC's synthetic events: where its top may go, where it comes back
 //! out of a tile or a zoom, and what happens when it is put away while
-//! the press is still down.
+//! the press is still down. And the zoom it comes out of: however the
+//! glide into or out of it ends, its app is told it's resized no longer,
+//! is never given the zoom's size as its own, and is zoomed on the
+//! display it was gliding to.
 use super::touch_input_tests::{Touch, Window};
 use crate::{
     input_thread::test_touch_device,
@@ -718,5 +721,137 @@ fn a_resize_put_away_leaves_another_windows_split_alone() {
         assert!(!app.resizing(&mut rig), "the window put away was never told its resize ended");
         button(&mut rig, BTN_LEFT, false);
         rig.up(&screen, Some(0));
+    });
+}
+
+/// A step of `window`'s glide, the longest there is, drawn by its app.
+fn glide_step(rig: &mut Rig, app: &mut Window) {
+    rig.state.glides_later();
+    rig.state.glide_tick();
+    app.sync(rig);
+}
+
+/// `window`'s glide, step by step to its end, each drawn by its app.
+fn glide_to_end(rig: &mut Rig, app: &mut Window, window: &WindowElement) {
+    for _ in 0..40 {
+        if !rig.state.gliding(window) {
+            return;
+        }
+        glide_step(rig, app);
+    }
+    panic!("still gliding after 40 of its longest steps");
+}
+
+#[test]
+fn a_glide_into_or_out_of_a_zoom_ends_with_its_window_resized_no_longer() {
+    isolated("input_handler::press_drag_tests::a_glide_into_or_out_of_a_zoom_ends_with_its_window_resized_no_longer", || {
+        let mut rig = Rig::start();
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 40, y: 40, width: 300, height: 200 });
+        let own = frame(&rig, &window).size;
+
+        // Into the zoom, step by step to its end.
+        rig.state.toggle_zoom(&window);
+        glide_step(&mut rig, &mut app);
+        assert!(app.resizing(&mut rig), "on its way into the zoom, it's told it's being resized");
+        glide_to_end(&mut rig, &mut app, &window);
+        assert!(rig.state.is_zoomed(&window), "zoomed at its glide's end");
+        assert!(!app.resizing(&mut rig), "zoomed at its glide's end, it's still told it's being resized");
+
+        // Out of it, landed at once (its workspace put away, an edge
+        // taken in hand).
+        rig.state.toggle_zoom(&window);
+        glide_step(&mut rig, &mut app);
+        assert!(app.resizing(&mut rig), "on its way out of the zoom, it's told it's being resized");
+        settle(&mut rig, &mut app, &window);
+        assert_eq!(frame(&rig, &window).size, own, "landed out of the zoom, its own size");
+        assert!(!app.resizing(&mut rig), "landed out of the zoom at once, it's still told it's being resized");
+
+        // Into it, landed at once.
+        rig.state.toggle_zoom(&window);
+        glide_step(&mut rig, &mut app);
+        settle(&mut rig, &mut app, &window);
+        assert!(rig.state.is_zoomed(&window), "landed in the zoom");
+        assert!(!app.resizing(&mut rig), "landed in the zoom at once, it's still told it's being resized");
+
+        // Out of it, and zoomed again on its way, as its app's own
+        // maximize does (`maximize_request`).
+        rig.state.toggle_zoom(&window);
+        glide_step(&mut rig, &mut app);
+        rig.state.zoom_window(&window);
+        app.sync(&mut rig);
+        assert!(rig.state.is_zoomed(&window), "zoomed again on its way out");
+        assert!(!app.resizing(&mut rig), "zoomed on its way out of a zoom, it's still told it's being resized");
+    });
+}
+
+#[test]
+fn a_window_glided_into_and_out_of_a_zoom_keeps_its_own_size() {
+    isolated("input_handler::press_drag_tests::a_window_glided_into_and_out_of_a_zoom_keeps_its_own_size", || {
+        let mut rig = Rig::start();
+        let (mut app, window) = framed_at(&mut rig, Frame { x: 40, y: 40, width: 300, height: 200 });
+        let own = app.own_size(&mut rig);
+        assert!(own.is_some(), "placed, its app was given a size of its own");
+
+        // Into the zoom, to its end, and the sides it's held by told.
+        rig.state.toggle_zoom(&window);
+        glide_to_end(&mut rig, &mut app, &window);
+        rig.state.sync_held_sides();
+        assert!(rig.state.is_zoomed(&window), "zoomed");
+        assert_eq!(app.own_size(&mut rig), own, "gliding into the zoom, its app was given the zoom's size as its own");
+
+        // Out of it, the sides it was held by told before its first step.
+        rig.state.toggle_zoom(&window);
+        rig.state.sync_held_sides();
+        assert_eq!(app.own_size(&mut rig), own, "leaving the zoom, its app was given the zoom's size as its own");
+
+        // Zoomed again on its way out.
+        glide_step(&mut rig, &mut app);
+        rig.state.toggle_zoom(&window);
+        glide_to_end(&mut rig, &mut app, &window);
+        rig.state.sync_held_sides();
+        assert!(rig.state.is_zoomed(&window), "zoomed again");
+        assert_eq!(app.own_size(&mut rig), own, "zoomed again on its way out, its app was given another size as its own");
+    });
+}
+
+#[test]
+fn a_glide_into_a_zoom_on_the_other_display_zooms_it_there() {
+    isolated("input_handler::press_drag_tests::a_glide_into_a_zoom_on_the_other_display_zooms_it_there", || {
+        let mut rig = Rig::start();
+        let start = Frame { x: 40, y: 40, width: 300, height: 200 };
+        let (mut app, window) = framed_at(&mut rig, start);
+        let other = rig.state.space.outputs().find(|o| rig.state.space.output_geometry(o).is_some_and(|g| g.loc.x == WIDTH)).cloned().expect("a display right of the first");
+        let area = rig.state.tile_area(&other).expect("the other display's tiling area");
+        let display = |rig: &Rig| rig.state.window_output(&window).map(|o| o.name());
+        // As the guide's Whole on the other display does (`snap_arrange`).
+        let zoom_on_other = |rig: &mut Rig| {
+            rig.state.glided(|s| s.set_frame(&window, area, false));
+            rig.state.glide_then_zoom(&window);
+        };
+
+        // Landed at once, before its first step, as when it's put away
+        // (`park`).
+        zoom_on_other(&mut rig);
+        rig.state.glide_finish(&window);
+        assert!(rig.state.is_zoomed(&window), "landed in the zoom");
+        assert_eq!(display(&rig), Some(other.name()), "landed at once, it was zoomed on the display it came from");
+
+        // Back on the first display, then gliding there again with an app
+        // that draws none of the sizes on the way.
+        rig.request_ok(Request::Place { id: window.id(), frame: start });
+        settle(&mut rig, &mut app, &window);
+        assert!(!rig.state.is_zoomed(&window) && display(&rig) != Some(other.name()), "back on the first display");
+        zoom_on_other(&mut rig);
+        for _ in 0..40 {
+            if !rig.state.gliding(&window) {
+                break;
+            }
+            rig.state.glides_later();
+            rig.state.glide_tick();
+        }
+        assert!(rig.state.is_zoomed(&window), "zoomed at its glide's end");
+        assert_eq!(display(&rig), Some(other.name()), "its app slow to draw, it was zoomed on the display it came from");
+        app.sync(&mut rig);
+        assert_eq!(frame(&rig, &window).loc, area.loc, "drawn, it is in the other display's zoom");
     });
 }

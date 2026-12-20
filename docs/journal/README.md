@@ -6,6 +6,12 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-20
 
+### A child window dragged out of a zoom keeps its own size
+
+*12:25* — StyledEdit's Find window at 1×, zoomed and then dragged out from inside with Alt held. Before (left) it came back at the zoom's size and ran off the display. Now (right) it comes back at its own size.
+
+![A child window dragged out of a zoom keeps its own size](2026-12-20/122502-a-child-window-dragged-out-of-a-zoom-keeps-its-o.png)
+
 ### With the guide off, a drag brings a zoomed window back at its own size
 
 *09:18* — Left, before: with Dragging a Window's guide off, To Do dragged from inside out of a zoom left its size to the app and stayed nearly as large as the display. Right, after: it comes back at its own size, the pointer three quarters down and half across, as with the guide on. 2×, dark.
