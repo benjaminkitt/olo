@@ -16,14 +16,14 @@ use alacritty_terminal::{
     event::{Event, EventListener, WindowSize},
     grid::Scroll,
     sync::FairMutex,
-    term::{Config, Term},
+    term::{Config, Term, TermMode},
 };
 use olo_kit_base::Proxy;
 
 use crate::{
     client::{Chunk, Link, Writer},
     io,
-    view::{PathLookup, ResolvedPath},
+    view::{PathLookup, ResolvedPath, Smooth, WheelScroll},
     wire,
 };
 
@@ -223,9 +223,65 @@ pub struct Session {
 /// is resized live the screen draws its last frame until it's done.
 #[derive(Default)]
 struct Reflow {
-    /// The size to make next, and its grid for olo-termd.
-    want: olo_sync::Mutex<Option<(Size, wire::Grid)>>,
+    work: olo_sync::Mutex<ReflowWork>,
+    smooth: olo_sync::Mutex<Smooth>,
     busy: AtomicBool,
+}
+
+#[derive(Default)]
+struct ReflowWork {
+    size: Option<(Size, wire::Grid)>,
+    edits: Vec<GridEdit>,
+}
+
+enum GridEdit {
+    Typed,
+    Scroll(Scroll),
+    Wheel(WheelScroll),
+    FinishSelection,
+    Focus(bool),
+}
+
+impl Reflow {
+    /// The caller holds the grid. A wheel edit uses its current viewport.
+    fn smooth(&self, _term: &Term<Listener>) -> olo_sync::MutexGuard<'_, Smooth> {
+        self.smooth.lock().unwrap()
+    }
+
+    fn wheel(&self, term: &mut Term<Listener>, shared: &io::Shared, wheel: WheelScroll) -> bool {
+        self.smooth(term).wheel(term, shared, wheel)
+    }
+
+    fn apply(&self, edit: GridEdit, term: &mut Term<Listener>, shared: &io::Shared) {
+        match edit {
+            GridEdit::Typed => {
+                term.selection = None;
+                shared.scroll_display(term, Scroll::Bottom);
+            }
+            GridEdit::Scroll(scroll) => {
+                shared.scroll_display(term, scroll);
+                *self.smooth(term) = Smooth::default();
+            }
+            GridEdit::Wheel(wheel) => {
+                self.wheel(term, shared, wheel);
+            }
+            GridEdit::FinishSelection => {
+                if term.selection.as_ref().is_some_and(|sel| sel.is_empty()) {
+                    term.selection = None;
+                }
+            }
+            GridEdit::Focus(focused) => term.is_focused = focused,
+        }
+    }
+
+    /// Take pending edits with the grid held. The work lock is never
+    /// held while waiting for the grid.
+    fn drain(&self, term: &mut Term<Listener>, shared: &io::Shared) {
+        let edits = std::mem::take(&mut self.work.lock().unwrap().edits);
+        for edit in edits {
+            self.apply(edit, term, shared);
+        }
+    }
 }
 
 fn grid(size: Size, cell: (u16, u16)) -> wire::Grid {
@@ -244,7 +300,10 @@ impl Session {
         let writer = link.writer(id);
         let listener = Listener { shell: id, proxy: proxy.clone(), writer: writer.clone(), shared: shared.clone() };
         let config = Config { scrolling_history: wire::SCROLLBACK, kitty_keyboard: true, ..Config::default() };
-        let term = Arc::new(FairMutex::new(Term::new(config, &size, listener)));
+        let term = Term::new(config, &size, listener);
+        shared.publish_mode(*term.mode());
+        let term = Arc::new(FairMutex::new(term));
+        let reflow = Arc::new(Reflow::default());
         let pending = Arc::new(AtomicBool::new(false));
         let drawn_in = Arc::new(AtomicU64::new(0));
         let wake = {
@@ -272,7 +331,7 @@ impl Session {
             move |code| proxy.send(Message(id, TermEvent::Exited(code)))
         };
         let (tx, rx) = mpsc::channel();
-        spawn_feeder(rx, term.clone(), shared.clone(), wake, writer, exited);
+        spawn_feeder(rx, Source { term: term.clone(), shared: shared.clone(), reflow: reflow.clone() }, wake, writer, exited);
         let spawn_cwd = match &start {
             Start::Spawn { cwd, .. } | Start::Restore { cwd, .. } | Start::Attach { cwd, .. } => cwd.clone(),
             Start::Adopt { .. } => None,
@@ -296,7 +355,7 @@ impl Session {
                 });
             }
         }
-        Session { id, term, link: link.clone(), pending, drawn_in, proxy, reflow: Arc::default(), shared, size, cell, title: None, exited: None, spawn_cwd }
+        Session { id, term, link: link.clone(), pending, drawn_in, proxy, reflow, shared, size, cell, title: None, exited: None, spawn_cwd }
     }
 
     /// What drawing the screen takes, to keep in a frame's paint.
@@ -325,9 +384,55 @@ impl Session {
     /// Typing goes to the live screen: drop the selection and stop
     /// looking at the scrollback.
     pub fn typed(&self) {
-        let mut t = self.term.lock();
-        t.selection = None;
-        self.shared.scroll_display(&mut t, Scroll::Bottom);
+        self.edit_grid(GridEdit::Typed);
+    }
+
+    pub fn scroll(&self, scroll: Scroll) {
+        self.edit_grid(GridEdit::Scroll(scroll));
+    }
+
+    pub fn scroll_wheel(&self, term: Option<&mut Term<Listener>>, wheel: WheelScroll) -> bool {
+        if let Some(term) = term {
+            self.drain_grid_edits(term);
+            self.reflow.wheel(term, &self.shared, wheel)
+        } else {
+            self.edit_grid(GridEdit::Wheel(wheel));
+            true
+        }
+    }
+
+    pub fn finish_selection(&self) {
+        self.edit_grid(GridEdit::FinishSelection);
+    }
+
+    pub fn input_mode(&self) -> TermMode {
+        if self.reflowing() { self.shared.mode() } else { *self.term.lock().mode() }
+    }
+
+    pub fn report_focus(&self, focused: bool) {
+        self.edit_grid(GridEdit::Focus(focused));
+        if self.input_mode().contains(TermMode::FOCUS_IN_OUT) {
+            self.write(if focused { b"\x1b[I".to_vec() } else { b"\x1b[O".to_vec() });
+        }
+    }
+
+    fn edit_grid(&self, edit: GridEdit) {
+        {
+            let mut work = self.reflow.work.lock().unwrap();
+            if self.reflowing() {
+                work.edits.push(edit);
+                return;
+            }
+        }
+        let mut term = self.term.lock();
+        self.drain_grid_edits(&mut term);
+        self.reflow.apply(edit, &mut term, &self.shared);
+    }
+
+    pub fn drain_grid_edits(&self, term: &mut Term<Listener>) {
+        if self.reflowing() {
+            self.reflow.drain(term, &self.shared);
+        }
     }
 
     pub fn resize(&mut self, size: Size, cell: (u16, u16)) {
@@ -343,32 +448,37 @@ impl Session {
         }
         // On the worker, which tells olo-termd once the screen has it, so
         // what the shell writes for the new size meets a screen of it.
-        let mut want = self.reflow.want.lock().unwrap();
-        *want = Some((size, grid(size, cell)));
+        let mut work = self.reflow.work.lock().unwrap();
+        work.size = Some((size, grid(size, cell)));
         if self.reflow.busy.swap(true, Ordering::AcqRel) {
             return;
         }
-        drop(want);
+        drop(work);
         let (term, link, reflow, pending, proxy, id) = (self.term.clone(), self.link.clone(), self.reflow.clone(), self.pending.clone(), self.proxy.clone(), self.id);
         let shared = self.shared.clone();
         std::thread::Builder::new()
             .name("reflow".into())
             .spawn(move || {
                 loop {
-                    let next = {
-                        let mut want = reflow.want.lock().unwrap();
-                        let next = want.take();
-                        if next.is_none() {
-                            reflow.busy.store(false, Ordering::Release);
+                    let mut term = term.lock();
+                    let next = loop {
+                        let mut work = reflow.work.lock().unwrap();
+                        if let Some(next) = work.size.take() {
+                            break Some(next);
                         }
-                        next
+                        if work.edits.is_empty() {
+                            reflow.busy.store(false, Ordering::Release);
+                            break None;
+                        }
+                        drop(work);
+                        reflow.drain(&mut term, &shared);
                     };
                     let Some((size, grid)) = next else { break };
-                    {
-                        let mut term = term.lock();
-                        term.resize(size);
-                        shared.link_generation.fetch_add(1, Ordering::Relaxed);
-                    }
+                    term.resize(size);
+                    shared.publish_mode(*term.mode());
+                    shared.link_generation.fetch_add(1, Ordering::Relaxed);
+                    reflow.drain(&mut term, &shared);
+                    drop(term);
                     link.resize(id, grid);
                 }
                 // Draw it.
@@ -388,12 +498,22 @@ impl Session {
     /// Whether some text is selected (false while it's being reflowed).
     pub fn has_selection(&self) -> bool {
         let term = if self.reflowing() { self.term.try_lock_unfair() } else { Some(self.term.lock()) };
-        term.is_some_and(|t| t.selection.as_ref().is_some_and(|s| !s.is_empty()))
+        term.is_some_and(|mut t| {
+            self.drain_grid_edits(&mut t);
+            t.selection.as_ref().is_some_and(|s| !s.is_empty())
+        })
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let mut term = self.term.lock();
+        self.drain_grid_edits(&mut term);
+        term.selection_to_string()
     }
 
     /// Forget the scrollback, here and in olo-termd.
     pub fn clear_history(&self) {
         let mut term = self.term.lock();
+        self.drain_grid_edits(&mut term);
         term.grid_mut().clear_history();
         term.selection = None;
         self.shared.link_generation.fetch_add(1, Ordering::Relaxed);
@@ -509,6 +629,16 @@ impl Source {
     pub fn reflowing(&self) -> bool {
         self.reflow.busy.load(Ordering::Acquire)
     }
+
+    pub fn drain_grid_edits(&self, term: &mut Term<Listener>) {
+        if self.reflowing() {
+            self.reflow.drain(term, &self.shared);
+        }
+    }
+
+    pub fn smooth(&self, term: &Term<Listener>) -> olo_sync::MutexGuard<'_, Smooth> {
+        self.reflow.smooth(term)
+    }
 }
 
 impl Drop for Session {
@@ -520,20 +650,15 @@ impl Drop for Session {
 
 /// Feed what olo-termd sends for one shell into its emulator, until
 /// the shell has gone.
-fn spawn_feeder(
-    rx: mpsc::Receiver<Chunk>,
-    term: Arc<FairMutex<Term<Listener>>>,
-    shared: Arc<io::Shared>,
-    wake: impl Fn() + Send + 'static,
-    reply: Writer,
-    exited: impl FnOnce(Option<i32>) + Send + 'static,
-) {
+fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Send + 'static, reply: Writer, exited: impl FnOnce(Option<i32>) + Send + 'static) {
     std::thread::Builder::new()
         .name("shell output".into())
         .spawn(move || {
             // (What the shell prints is read into the screen here before
             // any of it is drawn: on every key's way back.)
             crate::client::echo_path();
+            let term = &source.term;
+            let shared = source.shared.as_ref();
             let mut feeder = io::Feeder::default();
             let code = loop {
                 let chunk = match feeder.deadline() {
@@ -542,7 +667,9 @@ fn spawn_feeder(
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             {
                                 let mut term = term.lock();
+                                source.drain_grid_edits(&mut term);
                                 feeder.flush(&mut term);
+                                shared.publish_mode(*term.mode());
                                 shared.link_generation.fetch_add(1, Ordering::Relaxed);
                             }
                             // (What was held is on the screen only now:
@@ -570,7 +697,9 @@ fn spawn_feeder(
                         // Rebuilding the screen asks nothing of the program.
                         {
                             let mut term = term.lock();
-                            feeder.feed_replay(&mut term, &shared, &replay, &mut Vec::new());
+                            source.drain_grid_edits(&mut term);
+                            feeder.feed_replay(&mut term, shared, &replay, &mut Vec::new());
+                            shared.publish_mode(*term.mode());
                             shared.link_generation.fetch_add(1, Ordering::Relaxed);
                         }
                         printed();
@@ -580,7 +709,9 @@ fn spawn_feeder(
                         let mut out = Vec::new();
                         let draw = {
                             let mut term = term.lock();
-                            let draw = feeder.feed(&mut term, &shared, &bytes, &mut out);
+                            source.drain_grid_edits(&mut term);
+                            let draw = feeder.feed(&mut term, shared, &bytes, &mut out);
+                            shared.publish_mode(*term.mode());
                             shared.link_generation.fetch_add(1, Ordering::Relaxed);
                             draw
                         };
@@ -649,6 +780,92 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alacritty_terminal::grid::Dimensions;
+
+    fn session_with_history(after_wakeup: impl Fn() + Send + Sync + 'static) -> (Session, Link, mpsc::Receiver<()>) {
+        let (wake, drawn) = mpsc::channel();
+        let proxy = Proxy::new(move |message| {
+            if matches!(message.downcast::<Message>().as_deref(), Ok(Message(_, TermEvent::Wakeup))) {
+                after_wakeup();
+                let _ = wake.send(());
+            }
+        });
+        let link = Link::test_offline();
+        let session = Session::start(proxy, &link, Size { cols: 80, rows: 2 }, (8, 16), crate::colors::Scheme::light(), Start::Spawn { command: None, cwd: None });
+        link.test_output(session.id, "one\r\ntwo\r\nthree");
+        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        session.woke();
+        assert_eq!(session.term.lock().grid().history_size(), 1);
+        (session, link, drawn)
+    }
+
+    #[test]
+    fn scrollbar_scroll_runs_after_an_older_deferred_keyboard_scroll() {
+        let (session, _, _) = session_with_history(|| {});
+        // The looper can acquire the grid after a resize is reserved
+        // but before the worker acquires it.
+        session.reflow.busy.store(true, Ordering::Release);
+        session.scroll(Scroll::Top);
+        assert!(crate::view::scrollbar_scroll(&session.source(), 1.0));
+        let mut term = session.term.lock();
+        session.reflow.drain(&mut term, &session.shared);
+        assert_eq!(term.grid().display_offset(), 0);
+    }
+
+    #[test]
+    fn terminal_fix1_selection_reads_observe_older_typing_during_reflow() {
+        use alacritty_terminal::{
+            index::{Column, Line, Point, Side},
+            selection::{Selection, SelectionType},
+        };
+
+        let (session, _, _) = session_with_history(|| {});
+        let mut selection = Selection::new(SelectionType::Simple, Point::new(Line(0), Column(0)), Side::Left);
+        selection.update(Point::new(Line(0), Column(2)), Side::Right);
+        session.term.lock().selection = Some(selection.clone());
+        assert_eq!(session.selected_text().as_deref(), Some("two"));
+        session.reflow.busy.store(true, Ordering::Release);
+        session.typed();
+        let has_selection = session.has_selection();
+        session.term.lock().selection = Some(selection);
+        session.typed();
+        let selected = session.selected_text();
+        assert_eq!((has_selection, selected), (false, None), "typing left stale text available to Copy or Find Selection");
+    }
+
+    #[test]
+    fn terminal_fix1_shell_output_observes_deferred_keyboard_edits() {
+        let (session, link, drawn) = session_with_history(|| {});
+        session.reflow.busy.store(true, Ordering::Release);
+        session.scroll(Scroll::Top);
+        link.test_output(session.id, "\x1b[?1049h\x1b[?1049l");
+        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        let term = session.term.lock();
+        assert_eq!(term.grid().display_offset(), 1, "alternate screen ran ahead of the earlier keyboard scroll");
+    }
+
+    #[test]
+    fn terminal_fix1_synchronized_output_flush_observes_deferred_keyboard_edits() {
+        let pending = Arc::new(olo_sync::Mutex::new(None::<Arc<Reflow>>));
+        let (session, link, drawn) = session_with_history({
+            let pending = pending.clone();
+            move || {
+                if let Some(reflow) = pending.lock().unwrap().take() {
+                    reflow.work.lock().unwrap().edits.push(GridEdit::Scroll(Scroll::Top));
+                }
+            }
+        });
+        session.reflow.busy.store(true, Ordering::Release);
+        *pending.lock().unwrap() = Some(session.reflow.clone());
+        // The visible prefix wakes the test after the feeder buffered the
+        // alternate-screen switch. Its timeout flushes the switch later.
+        link.test_output(session.id, "!\x1b[?2026h\x1b[?1049h\x1b[?1049l");
+        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        session.woke();
+        drawn.recv_timeout(Duration::from_secs(5)).unwrap();
+        let term = session.term.lock();
+        assert_eq!(term.grid().display_offset(), 1, "synchronized output ran ahead of the earlier keyboard scroll");
+    }
 
     #[test]
     fn foreground_cwd_prefers_foreground_and_falls_back_to_shell() {

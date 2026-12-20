@@ -649,30 +649,50 @@ pub struct Panes {
     focused: bool,
     /// A drop is over the screen.
     dropping: bool,
-    /// Where the input method was last told the cursor is.
-    ime: Option<Bounds<Pixels>>,
+    ime: Arc<Mutex<ImePosition>>,
     /// Whether there was a selection when the screens were last said:
     /// the window's menus are said again when that changes.
     selection: bool,
+}
+
+#[derive(Default)]
+struct ImePosition {
+    sent: Option<(u64, Bounds<Pixels>)>,
+    pending: Option<(u64, Bounds<Pixels>)>,
+}
+
+fn send_ime_position(ime: &Arc<Mutex<ImePosition>>, id: WindowId, shell: u64, bounds: Bounds<Pixels>) {
+    {
+        let mut ime = ime.lock().unwrap();
+        let position = (shell, bounds);
+        if ime.pending.is_none() && ime.sent == Some(position) {
+            return;
+        }
+        if ime.pending.replace(position).is_some() {
+            return;
+        }
+    }
+    let ime = ime.clone();
+    Cx.with_window(id, move |sh, cx| {
+        let Some((shell, bounds)) = ime.lock().unwrap().pending.take() else { return };
+        if cx.is_window_active() && sh.focus.is_focused(cx) && matches!(terminal().windows.get(&id), Some(Win::Term(t)) if t.tab().session.id == shell) {
+            cx.set_ime_position(bounds);
+            ime.lock().unwrap().sent = Some((shell, bounds));
+        }
+    });
 }
 
 impl View for Panes {
     type Message = ();
 
     fn body(&mut self, cx: &mut olo_kit::Cx<Panes>) -> Element {
+        if !self.focused {
+            *self.ime.lock().unwrap() = ImePosition::default();
+        }
         let mut t = terminal();
-        let screens = t.render_panes(self.id, self.focused, self.dropping, cx);
-        // Where an input method's window goes: the cursor's cell, as it
-        // moves with what's typed (told when it's another).
-        let at = if self.focused { t.cursor_bounds(self.id) } else { None };
+        let screens = t.render_panes(self.id, self.focused, self.dropping, &self.ime, cx);
         let selection = t.has_selection(self.id);
         drop(t);
-        if at != self.ime {
-            self.ime = at;
-            if let Some(at) = at {
-                cx.set_ime_position(at);
-            }
-        }
         // The window's menus say whether there's something to copy (Copy
         // and Find Selection are off without a selection, and a shortcut
         // is its menu's item's): said again when that changes. Selecting
@@ -1202,7 +1222,7 @@ impl Terminal {
                 });
                 p
             }
-            None => sh.panes.insert(cx.new_view(|_| Panes { id, focused, dropping: false, ime: None, selection: false })),
+            None => sh.panes.insert(cx.new_view(|_| Panes { id, focused, dropping: false, ime: Arc::default(), selection: false })),
         };
         let mut root = div()
             .size_full()
@@ -1304,7 +1324,7 @@ impl Terminal {
     /// when they're tiled, its scrollback's bar and Auto Approve's
     /// countdown; the pointer on each goes to Terminal with which shell
     /// it's over.
-    pub(crate) fn render_panes(&mut self, id: WindowId, focused: bool, dropping: bool, cx: &mut olo_kit::Cx<Panes>) -> Element {
+    fn render_panes(&mut self, id: WindowId, focused: bool, dropping: bool, ime: &Arc<Mutex<ImePosition>>, cx: &mut olo_kit::Cx<Panes>) -> Element {
         // The desktop's look, when it's another: here too, not only in
         // the window's render (`render_term`), which may come after this
         // view's in the same refresh: the screens kept the look before
@@ -1354,6 +1374,7 @@ impl Terminal {
             let dim = (several && !active).then(|| view::screen_colors(&tab.session, &scheme).0);
             let preedit = preedit.clone().filter(|_| active);
             let dropping = dropping && active;
+            let ime = ime.clone();
             let el = canvas(move |g, _| {
                 if let Some((title, icon, group)) = &head {
                     pane_head(g, pane, pane_head_height(side), title, icon, active, group.clone());
@@ -1366,8 +1387,11 @@ impl Terminal {
                 olo_kit::review::own_grid(g, screen);
                 let paint = view::Paint { source: &source, scheme: &scheme, metrics, font: &font, focused: focused && active, hover: hover.as_ref(), preedit: preedit.as_deref() };
                 let cache = pane_cache.lock().unwrap_or_else(|e| e.into_inner());
-                let link = g.with_content_mask(Some(olo_kit::ContentMask { bounds: screen }), |g| view::paint(g, screen, paint, &cache));
+                let painted = g.with_content_mask(Some(olo_kit::ContentMask { bounds: screen }), |g| view::paint(g, screen, paint, &cache));
                 drop(cache);
+                if let Some(caret) = painted.caret {
+                    send_ime_position(&ime, id, shell, caret);
+                }
                 if let Some(back) = dim {
                     // The panes not typed into, dimmed a little.
                     g.paint_quad(fill(screen, back.opacity(0.3)));
@@ -1379,7 +1403,7 @@ impl Terminal {
                     let inside = style::inset(g, screen, 1.0);
                     g.paint_quad(outline(inside, style::c(p.keyboard_navigation), olo_kit::BorderStyle::Solid).border_widths(px(2.0)));
                 }
-                g.set_cursor_style(if link { CursorStyle::PointingHand } else { CursorStyle::IBeam }, screen);
+                g.set_cursor_style(if painted.link { CursorStyle::PointingHand } else { CursorStyle::IBeam }, screen);
             })
             .absolute()
             .inset_0();
@@ -1394,13 +1418,13 @@ impl Terminal {
                     .top(screen.top())
                     .w(screen.size.width)
                     .h(screen.size.height)
-                    .on_any_mouse_down(on(move |t, e: &MouseDownEvent, w| t.pane_event(id, shell, screen, PaneEvent::Down(e.clone()), w)))
+                    .on_any_mouse_down(on(move |t, e: &MouseDownEvent, w| t.pane_event(id, shell, PaneEvent::Down(e.clone()), w)))
                     // (Every move over the screen: its links lit under ⌘,
                     // and the moves its program asks to be told of.)
                     .hears_motion()
-                    .on_drag_move(on(move |t, e: &MouseMoveEvent, w| t.pane_event(id, shell, screen, PaneEvent::Move(e.clone()), w)))
-                    .on_window_mouse_up(on(move |t, e: &MouseUpEvent, w| t.pane_event(id, shell, screen, PaneEvent::Up(e.clone()), w)))
-                    .on_scroll_wheel(on(move |t, e: &ScrollWheelEvent, w| t.pane_event(id, shell, screen, PaneEvent::Wheel(e.clone()), w))),
+                    .on_drag_move(on(move |t, e: &MouseMoveEvent, w| t.pane_event(id, shell, PaneEvent::Move(e.clone()), w)))
+                    .on_window_mouse_up(on(move |t, e: &MouseUpEvent, w| t.pane_event(id, shell, PaneEvent::Up(e.clone()), w)))
+                    .on_scroll_wheel(on(move |t, e: &ScrollWheelEvent, w| t.pane_event(id, shell, PaneEvent::Wheel(e.clone()), w))),
             );
             // Its scrollback: a slim bar over the screen's right edge, there
             // when the pointer comes near or it scrolls; its thumb drags the
@@ -1534,23 +1558,8 @@ impl Terminal {
         matches!(self.windows.get(&id), Some(Win::Term(t)) if t.tab().session.has_selection())
     }
 
-    /// Where the cursor is in window `id` (for an input method's window).
-    pub(crate) fn cursor_bounds(&self, id: WindowId) -> Option<Bounds<Pixels>> {
-        let Some(Win::Term(t)) = self.windows.get(&id) else { return None };
-        let m = self.metrics?;
-        let rect = t.tab().pane.lock().unwrap_or_else(|e| e.into_inner()).bounds.get();
-        let term = t.tab().session.term.try_lock_unfair()?;
-        let c = term.grid().cursor.point;
-        let offset = term.grid().display_offset() as i32;
-        let x = f32::from(rect.left()) + view::PAD.0 + c.column.0 as f32 * m.cell.0;
-        let y = f32::from(rect.top()) + view::PAD.1 + (c.line.0 + offset) as f32 * m.cell.1;
-        Some(Bounds { origin: point(px(x), px(y)), size: size(px(m.cell.0), px(m.cell.1)) })
-    }
-
-    /// The pointer on the screen of tab `shell` of window `id`, drawn in
-    /// `rect`.
-    fn pane_event(&mut self, id: WindowId, shell: u64, rect: Bounds<Pixels>, e: PaneEvent, w: &mut WindowCx) {
-        let Some(m) = self.metrics else { return };
+    /// The pointer on the painted screen of tab `shell` in window `id`.
+    fn pane_event(&mut self, id: WindowId, shell: u64, e: PaneEvent, w: &mut WindowCx) {
         let Some(Win::Term(t)) = self.windows.get_mut(&id) else { return };
         let Some(i) = t.position(shell) else { return };
         let modifiers = match &e {
@@ -1572,7 +1581,11 @@ impl Terminal {
         // Where the pointer is over the rows as drawn (scrolled by the
         // point, or stretched: below their places).
         let pane = tab.pane.clone();
-        let painted = pane.lock().unwrap_or_else(|e| e.into_inner()).rows_drawn.get();
+        let (m, rect, painted) = {
+            let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(m) = pane.input_metrics() else { return };
+            (m, pane.bounds.get(), pane.rows_drawn.get())
+        };
         match e {
             PaneEvent::Down(e) => {
                 tab.mouse.down(&tab.session, (&m, rect, (e.position, painted)), e.button, e.click_count, mods, &mut out);
@@ -1666,7 +1679,7 @@ impl Terminal {
     /// panes) either side grow and shrink; a row's clicked, the pane there
     /// is picked; the right button, the row's menu.
     fn divider_down(&mut self, id: WindowId, divider: Divider, at: Point<Pixels>, button: MouseButton, w: &mut WindowCx) {
-        let Some(m) = self.metrics else { return };
+        let m = self.metrics_for(w.scale_factor());
         let Some(layout) = self.lay_out(id, w.viewport_size(), w.scale_factor(), &m) else { return };
         let least = least_pane(self.settings.side_tabs, &m);
         // (For a group's menu: the windows its tabs could go to.)

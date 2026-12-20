@@ -128,7 +128,7 @@ impl Terminal {
         let tab = t.tab();
         let shared = &tab.session.shared;
         let comm = |pid: libc::pid_t| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|s| s.trim().to_owned()).filter(|s| !s.is_empty());
-        let selected = tab.session.term.lock().selection_to_string().filter(|s| !s.trim().is_empty());
+        let selected = tab.session.selected_text().filter(|s| !s.trim().is_empty());
         Some(about_text(shared.shell().and_then(comm).as_deref(), tab_folder(tab).as_deref(), tab.session.foreground().as_deref(), selected.as_deref()))
     }
 }
@@ -545,12 +545,11 @@ impl Tab {
 
     /// Tell the program whether it has the keyboard, if it asked to know.
     fn report_focus(&self, focused: bool) {
-        let mut term = self.session.term.lock();
-        term.is_focused = focused;
-        if term.mode().contains(alacritty_terminal::term::TermMode::FOCUS_IN_OUT) {
-            drop(term);
-            self.session.write(if focused { b"\x1b[I".to_vec() } else { b"\x1b[O".to_vec() });
-        }
+        self.session.report_focus(focused);
+    }
+
+    fn painted_metrics(&self) -> Option<view::Metrics> {
+        self.pane.lock().unwrap_or_else(|e| e.into_inner()).input_metrics()
     }
 }
 
@@ -1334,8 +1333,8 @@ impl Terminal {
         self.add(cx, options, Size { cols, rows }, snap, starts, active, groups, key)
     }
 
-    fn start(&self, cx: &Cx, size: Size, start: Start) -> Tab {
-        let cell = self.metrics.map(|m| m.device_cell()).unwrap_or((15, 36));
+    fn start(&self, cx: &Cx, size: Size, metrics: Option<view::Metrics>, start: Start) -> Tab {
+        let cell = metrics.map_or((15, 36), |m| m.device_cell());
         let session = Session::start(cx.proxy(), &self.link, size, cell, self.scheme(), start);
         self.agents.watch(session.id, &session.term, &session.shared);
         self.git.watch(session.id, &session.shared);
@@ -1348,12 +1347,13 @@ impl Terminal {
     fn add(&mut self, cx: &mut Cx, mut options: WindowOptions, size: Size, snap_to: Option<(usize, usize)>, starts: Vec<Start>, active: usize, (groups, of): Grouping, key: Option<u64>) -> WindowId {
         let key = key.filter(|&k| k != 0).unwrap_or_else(new_window_key);
         options.restore_key = Some(restore_key(key));
+        let metrics = self.front_metrics();
         let id = cx.open_window(options);
         let tabs = starts
             .into_iter()
             .enumerate()
             .map(|(i, s)| {
-                let mut tab = self.start(cx, size, s);
+                let mut tab = self.start(cx, size, metrics, s);
                 (tab.group, tab.own_grouping, tab.hidden_tiled) = of.get(i).copied().unwrap_or_default();
                 tab
             })
@@ -1374,7 +1374,7 @@ impl Terminal {
     fn add_tab_at(&mut self, cx: &mut Cx, win: WindowId, start: Start, into: Option<usize>) {
         let Some(Win::Term(t)) = self.windows.get(&win) else { return };
         let (cols, rows) = t.grid();
-        let mut tab = self.start(cx, Size { cols, rows }, start);
+        let mut tab = self.start(cx, Size { cols, rows }, t.tab().painted_metrics(), start);
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
         let tab_groups: Vec<Option<usize>> = t.tabs.iter().map(|tab| tab.group).collect();
         let (at, group) = new_tab_placement(&tab_groups, t.active, t.groups.len(), into);
@@ -1386,8 +1386,15 @@ impl Terminal {
         cx.redraw(win);
     }
 
+    fn front_metrics(&self) -> Option<view::Metrics> {
+        self.front.and_then(|id| match self.windows.get(&id) {
+            Some(Win::Term(t)) => t.tab().painted_metrics().filter(|m| m.size == self.settings.text_size),
+            _ => None,
+        })
+    }
+
     fn window_options(&self, cols: usize, rows: usize) -> WindowOptions {
-        let (w, h) = match self.metrics {
+        let (w, h) = match self.front_metrics() {
             Some(m) => {
                 let (w, h) = m.content_size(cols, rows);
                 let (cw, ch) = chrome(&self.settings);
@@ -2182,6 +2189,7 @@ impl Terminal {
         let found = {
             let session = &t.tab().session;
             let mut term = session.term.lock();
+            session.drain_grid_edits(&mut term);
             let offset = term.grid().display_offset();
             let found = find::find(&mut term, &self.search);
             if offset != term.grid().display_offset() {
@@ -2679,8 +2687,8 @@ impl Terminal {
             starts.push(Start::Spawn { command: None, cwd: None });
         }
         let n = starts.len();
-        let Some((win, (cols, rows))) = into.and_then(|w| match self.windows.get(&w) {
-            Some(Win::Term(t)) => Some((w, t.grid())),
+        let Some((win, (cols, rows), metrics)) = into.and_then(|w| match self.windows.get(&w) {
+            Some(Win::Term(t)) => Some((w, t.grid(), t.tab().painted_metrics())),
             _ => None,
         }) else {
             let (cols, rows) = (self.settings.cols, self.settings.rows);
@@ -2688,7 +2696,7 @@ impl Terminal {
             self.add(cx, options, Size { cols, rows }, Some((cols, rows)), starts, saved.active, (vec![saved.group], vec![(Some(0), false, false); n]), None);
             return;
         };
-        let tabs: Vec<Tab> = starts.into_iter().map(|s| self.start(cx, Size { cols, rows }, s)).collect();
+        let tabs: Vec<Tab> = starts.into_iter().map(|s| self.start(cx, Size { cols, rows }, metrics, s)).collect();
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
         let g = t.groups.len();
         t.groups.push(saved.group);
@@ -3257,7 +3265,7 @@ impl Terminal {
                 cx.quit();
             }
             "copy" => {
-                let text = t.tab().session.term.lock().selection_to_string();
+                let text = t.tab().session.selected_text();
                 if let Some(text) = text {
                     cx.copy(text);
                 }
@@ -3269,6 +3277,7 @@ impl Terminal {
                     selection::{Selection, SelectionType},
                 };
                 let mut term = t.tab().session.term.lock();
+                t.tab().session.drain_grid_edits(&mut term);
                 let top = Point::new(Line(-(term.history_size() as i32)), Column(0));
                 let bottom = Point::new(Line(term.screen_lines() as i32 - 1), term.last_column());
                 let mut sel = Selection::new(SelectionType::Simple, top, Side::Left);
@@ -3294,7 +3303,7 @@ impl Terminal {
                 self.search.backwards ^= true;
             }
             "find-selection" => {
-                let text = t.tab().session.term.lock().selection_to_string();
+                let text = t.tab().session.selected_text();
                 if let Some(text) = text {
                     // One line: a match never crosses one.
                     self.search.text = text.lines().next().unwrap_or_default().to_owned();

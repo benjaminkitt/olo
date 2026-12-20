@@ -279,7 +279,7 @@ impl Terminal {
     fn reopen_tab(&mut self, cx: &mut Cx, win: WindowId, at: usize, cwd: Option<PathBuf>, into: Option<usize>) -> Option<u64> {
         let Some(Win::Term(t)) = self.windows.get(&win) else { return None };
         let (cols, rows) = t.grid();
-        let mut tab = self.start(cx, crate::Size { cols, rows }, Start::Spawn { command: None, cwd });
+        let mut tab = self.start(cx, crate::Size { cols, rows }, t.tab().painted_metrics(), Start::Spawn { command: None, cwd });
         let shell = tab.session.id;
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return None };
         tab.group = into;

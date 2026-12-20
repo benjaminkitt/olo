@@ -25,7 +25,7 @@ use std::{
 use alacritty_terminal::{
     event::EventListener,
     grid::{Dimensions, Scroll},
-    term::Term,
+    term::{Term, TermMode},
     vte::ansi::{NamedColor, Processor},
 };
 
@@ -346,6 +346,8 @@ pub struct Shared {
     pub cell: AtomicU32,
     /// Grid size, packed (cols << 16 | rows).
     pub grid: AtomicU32,
+    /// Last complete emulator mode, readable while the grid is reflowing.
+    mode: AtomicU32,
     /// Grid content and layout version, advanced with the term lock held.
     pub link_generation: std::sync::atomic::AtomicU64,
     /// The colour scheme in use, for programs that ask (OSC 4/10/11).
@@ -370,6 +372,7 @@ impl Shared {
             images: Default::default(),
             cell: AtomicU32::new(((cell.0 as u32) << 16) | cell.1 as u32),
             grid: AtomicU32::new(((size.cols as u32) << 16) | size.rows as u32),
+            mode: AtomicU32::new(TermMode::default().bits()),
             link_generation: Default::default(),
             scheme: Mutex::new(scheme),
             pid: AtomicI32::new(0),
@@ -414,6 +417,14 @@ impl Shared {
     pub fn set_sizes(&self, size: Size, cell: (u16, u16)) {
         self.cell.store(((cell.0 as u32) << 16) | cell.1 as u32, Ordering::Relaxed);
         self.grid.store(((size.cols as u32) << 16) | size.rows as u32, Ordering::Relaxed);
+    }
+
+    pub fn mode(&self) -> TermMode {
+        TermMode::from_bits_retain(self.mode.load(Ordering::Acquire))
+    }
+
+    pub fn publish_mode(&self, mode: TermMode) {
+        self.mode.store(mode.bits(), Ordering::Release);
     }
 
     pub fn scroll_display<T: EventListener>(&self, term: &mut Term<T>, scroll: Scroll) {
