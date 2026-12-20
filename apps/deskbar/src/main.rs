@@ -883,11 +883,10 @@ fn row_click(team: &[&WindowInfo], at: Option<u32>, showing: bool) -> RowClick {
 }
 
 /// The order to hide `windows` in: the one with the keyboard last.
-/// app_server hands the keyboard to the front window left after each
-/// one goes (`focus_topmost`). Hidden first, the focused window would
-/// pass the keyboard to the next of these for a moment, app_server would
-/// count that one as used last, and the next Show would bring it back in
-/// front with the keyboard.
+/// When the focused window goes, app_server gives the keyboard to the
+/// front window still visible. Keeping it until last prevents another
+/// window being hidden from getting focus and becoming the application's
+/// most recently used window.
 fn hiding_order<'a>(windows: impl Iterator<Item = &'a WindowInfo>) -> Vec<u64> {
     let mut windows: Vec<&WindowInfo> = windows.collect();
     windows.sort_by_key(|w| w.focused);

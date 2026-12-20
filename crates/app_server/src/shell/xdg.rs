@@ -459,12 +459,18 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 // tab menu's layer: the keyboard stays where its choice put
                 // it).
                 let before = state.menus.take_before(g);
-                let start = keyboard.with_grab(|_, grab| grab.start_data().focus.clone()).flatten();
-                let takes = |f: &KeyboardFocusTarget| f.alive() && !matches!(f, KeyboardFocusTarget::LayerSurface(l) if !l.can_receive_keyboard_focus());
-                let back = match &root {
-                    Some(r) if !r.alive() => None,
-                    _ => before.filter(takes).or(root.clone().filter(takes)).or(start.filter(takes)),
+                // A minimized window still has a live surface. It can get
+                // the keyboard back when it is mapped again.
+                let takes = |focus: &KeyboardFocusTarget| {
+                    focus.alive()
+                        && match focus {
+                            KeyboardFocusTarget::Window(w) => state.space.element_location(&WindowElement(w.clone())).is_some(),
+                            KeyboardFocusTarget::Bundle(w) => state.space.element_location(w).is_some(),
+                            KeyboardFocusTarget::LayerSurface(layer) => layer.can_receive_keyboard_focus(),
+                            _ => true,
+                        }
                 };
+                let back = before.filter(takes).or_else(|| root.clone().filter(takes)).or_else(|| keyboard.with_grab(|_, grab| grab.start_data().focus.clone()).flatten().filter(takes));
                 // The grab first: it ignores focus changes until it thinks
                 // itself over, which is only once the popup's surface has
                 // gone too (a kit app keeps it a while), so the window
@@ -472,8 +478,11 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                 if keyboard.with_grab(|_, grab| grab.is::<PopupKeyboardGrab<Self>>()).unwrap_or(false) {
                     keyboard.unset_grab(state);
                 }
-                if let Some(back) = back.filter(|r| r.alive()) {
-                    keyboard.set_focus(state, Some(back), smithay::utils::SERIAL_COUNTER.next_serial());
+                if root.as_ref().is_none_or(IsAlive::alive) {
+                    match back.filter(|r| r.alive()) {
+                        Some(back) => keyboard.set_focus(state, Some(back), smithay::utils::SERIAL_COUNTER.next_serial()),
+                        None => state.focus_topmost(),
+                    }
                 }
             }
             // Its window draws itself without the menu (a menu bar's title

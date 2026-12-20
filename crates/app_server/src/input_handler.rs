@@ -576,10 +576,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 // theirs to hide.
                 let Some(focused) = focused else { return };
                 let (app, here) = (focused.app_id(), self.window_output(&focused));
-                let windows: Vec<_> = self.all_windows().into_iter().filter(|w| w.app_id() == app && self.shows(w) && self.window_output(w) == here).collect();
-                for w in &windows {
-                    self.minimize_window(w);
-                }
+                let windows: Vec<_> = self.space.elements().filter(|w| w.app_id() == app && self.window_output(w) == here).cloned().collect();
+                self.minimize_mapped(&windows);
             }
             S::SendToBack => {
                 if let Some(w) = focused {

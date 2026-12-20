@@ -29,6 +29,64 @@ fn bundle_on(rig: &mut Rig, panel: i32) -> ([Window; 2], [crate::shell::WindowEl
 }
 
 #[test]
+fn hiding_a_bundle_hands_off_only_when_its_frame_has_the_keyboard() {
+    isolated("input_handler::bundle_input_tests::hiding_a_bundle_hands_off_only_when_its_frame_has_the_keyboard", || {
+        use olo_protocol::Request;
+
+        let mut rig = Rig::start();
+        let (_clients, tabs) = bundle(&mut rig);
+        let frame = rig.state.focused_bundle().unwrap();
+        let _keeper = Window::framed(&mut rig, 3);
+        let _editor = Window::framed(&mut rig, 5);
+        let id = |app: &str| rig.state.space.elements().find(|w| w.app_id() == app).unwrap().id();
+        let (above, editor) = (id("olo.test.touch-3"), id("olo.test.touch-5"));
+        rig.request_ok(Request::SetOnTop { id: above, on: Some(true) });
+        rig.request_ok(Request::Activate { id: editor });
+        assert_eq!(rig.state.space.elements().last().unwrap().id(), above);
+        assert_eq!(rig.state.focused_window().unwrap().id(), editor);
+
+        rig.state.hide_bundle_group(&frame).unwrap();
+        let after_background = rig.state.focused_window().map(|w| w.id());
+        assert!(tabs.iter().all(|w| w.meta().minimized.get()));
+
+        rig.request_ok(Request::ActivateAll { ids: tabs.iter().map(|w| w.id()).collect() });
+        rig.state.tick();
+        panel_choice(&mut rig, None, olo_protocol::TabChoice::HideGroup);
+        assert!(tabs.iter().all(|w| w.meta().minimized.get()));
+        assert_eq!(rig.state.focused_window().map(|w| w.id()), Some(above), "the hidden frame passes on its keyboard focus");
+        assert_eq!(after_background, Some(editor), "hiding the background bundle leaves the editor's keyboard alone");
+    });
+}
+
+#[test]
+fn closing_a_window_menu_skips_the_bundle_frame_hidden_while_it_was_open() {
+    isolated("input_handler::bundle_input_tests::closing_a_window_menu_skips_the_bundle_frame_hidden_while_it_was_open", || {
+        use olo_protocol::Request;
+
+        let mut rig = Rig::start();
+        let (_clients, tabs) = bundle(&mut rig);
+        let mut menu_owner = Window::framed(&mut rig, 3);
+        let owner_id = rig.state.space.elements().find(|w| w.app_id() == "olo.test.touch-3").unwrap().id();
+        rig.request_ok(Request::ActivateAll { ids: tabs.iter().map(|w| w.id()).collect() });
+        assert!(rig.state.focused_bundle().is_some());
+        let menu = menu_owner.open_menu(&mut rig);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let popup = keyboard.current_focus();
+
+        for tab in &tabs {
+            rig.request_ok(Request::Minimize { id: tab.id() });
+        }
+        assert!(tabs.iter().all(|w| w.meta().minimized.get()));
+        assert_eq!(keyboard.current_focus(), popup);
+        assert!(keyboard.is_grabbed() && rig.state.pointer.is_grabbed(), "the window menu keeps both grabs while it is open");
+        menu_owner.close_menu(&mut rig, menu);
+        rig.step();
+
+        assert_eq!(rig.state.focused_window().map(|w| w.id()), Some(owner_id), "the menu returns focus to its window after the bundle frame is hidden");
+    });
+}
+
+#[test]
 fn deskbar_raises_the_bundle_until_a_window_is_named() {
     isolated("input_handler::bundle_input_tests::deskbar_raises_the_bundle_until_a_window_is_named", || {
         use olo_protocol::Request;

@@ -448,6 +448,72 @@ fn active(rig: &Rig, id: u64) -> bool {
     window(rig, id).decoration().focused
 }
 
+#[test]
+fn minimizing_an_unfocused_window_keeps_the_keyboard_below_an_on_top_window() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::minimizing_an_unfocused_window_keeps_the_keyboard_below_an_on_top_window", || {
+        let mut rig = Rig::start();
+        let mut keeper = Program::connect(&mut rig, "olo.test.keeper", false);
+        let mut typing = Program::connect(&mut rig, "olo.test.typing", false);
+        let mut other = Program::connect(&mut rig, "olo.test.other", false);
+        let (above, editor, background) = (keeper.open(&mut rig), typing.open(&mut rig), other.open(&mut rig));
+        rig.request_ok(Request::SetOnTop { id: above, on: Some(true) });
+        rig.request_ok(Request::Activate { id: editor });
+        assert_eq!((front(&rig)[0], focused(&rig)), (above, Some(editor)));
+        keeper.entered(&mut rig);
+
+        rig.request_ok(Request::Minimize { id: background });
+        let after_background = (listed(&mut rig, background).minimized, focused(&rig), keeper.entered(&mut rig));
+        rig.request_ok(Request::Minimize { id: editor });
+        assert_eq!((listed(&mut rig, editor).minimized, focused(&rig)), (true, Some(above)));
+        assert_eq!(after_background, (true, Some(editor), vec![]), "hiding the background window must not send the keyboard to the front window");
+    });
+}
+
+#[test]
+fn minimizing_a_parent_leaves_the_keyboard_with_its_mapped_modal() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::minimizing_a_parent_leaves_the_keyboard_with_its_mapped_modal", || {
+        let mut rig = Rig::start();
+        let mut keeper = Program::connect(&mut rig, "olo.test.keeper", false);
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let above = keeper.open(&mut rig);
+        let (parent, alert) = (editor.surface(), editor.surface());
+        let parent_id = editor.make(&mut rig, parent);
+        editor.begin_alert(&mut rig, alert, Some(parent));
+        let alert_id = editor.drawn(&mut rig, alert);
+        rig.request_ok(Request::SetOnTop { id: above, on: Some(true) });
+        assert_eq!((front(&rig)[0], focused(&rig)), (above, Some(alert_id)));
+
+        rig.request_ok(Request::Minimize { id: parent_id });
+        assert!(listed(&mut rig, parent_id).minimized);
+        assert!(front(&rig).contains(&alert_id), "the modal still shows");
+        let after_parent = focused(&rig);
+        rig.request_ok(Request::Minimize { id: alert_id });
+        assert_eq!(focused(&rig), Some(above));
+        assert_eq!(after_parent, Some(alert_id), "only hiding the modal gives up its keyboard focus");
+    });
+}
+
+#[test]
+fn hiding_an_app_does_not_give_the_keyboard_to_another_window_it_is_hiding() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::hiding_an_app_does_not_give_the_keyboard_to_another_window_it_is_hiding", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.ungrouped_apps.push("olo.test.editor".into());
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let mut other = Program::connect(&mut rig, "olo.test.other", false);
+        let survivor = other.open(&mut rig);
+        let (above, typing) = (editor.open(&mut rig), editor.open(&mut rig));
+        rig.request_ok(Request::SetOnTop { id: above, on: Some(true) });
+        rig.request_ok(Request::Activate { id: typing });
+        assert_eq!((front(&rig), focused(&rig)), (vec![above, typing, survivor], Some(typing)));
+        editor.entered(&mut rig);
+
+        rig.request_ok(Request::RunShortcut { id: "hide-app".into(), window: Some(typing), output: None });
+        assert_eq!((front(&rig), focused(&rig)), (vec![survivor], Some(survivor)));
+        assert!(listed(&mut rig, above).minimized && listed(&mut rig, typing).minimized);
+        assert!(editor.entered(&mut rig).is_empty(), "Hide App sent keys through another window about to be hidden");
+    });
+}
+
 /// What `list_windows` says of window `id`.
 fn listed(rig: &mut Rig, id: u64) -> olo_protocol::WindowInfo {
     let (Reply::Windows { windows }, _) = rig.ask(&Request::ListWindows) else { panic!("no window list") };

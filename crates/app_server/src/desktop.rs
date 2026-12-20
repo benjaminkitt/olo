@@ -15,8 +15,8 @@ use olo_protocol::{Event, NightLightMode, OutputConfig, OutputInfo, Settings, Th
 use olo_theme::ThemeMode;
 use smithay::{
     backend::renderer::Color32F,
-    desktop::layer_map_for_output,
     desktop::space::SpaceElement,
+    desktop::{find_popup_root_surface, layer_map_for_output},
     output::{Output, Scale},
     reexports::{wayland_protocols::xdg::shell::server::xdg_toplevel, wayland_server::Resource},
     utils::{IsAlive, Logical, Point, Rectangle, Size},
@@ -25,6 +25,7 @@ use smithay::{
 use tracing::{info, warn};
 
 use crate::{
+    focus::KeyboardFocusTarget,
     power::is_internal,
     shell::{WindowElement, fixup_positions},
     state::{AnvilState, Backend},
@@ -1843,22 +1844,35 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     pub(crate) fn minimize_stack(&mut self, mates: &[WindowElement]) {
-        // Park bottom first and give up focus once, after the last tab.
+        // Park bottom first to keep their stacking order.
         let windows: Vec<_> = self.space.elements().filter(|w| mates.contains(w)).cloned().collect();
-        for w in windows {
-            self.park(&w);
-            w.meta().minimized.set(true);
-        }
-        self.focus_topmost();
+        self.minimize_mapped(&windows);
     }
 
     pub fn minimize(&mut self, window: &WindowElement) {
-        if self.space.element_location(window).is_none() {
-            return;
+        if self.space.element_location(window).is_some() {
+            self.minimize_mapped(std::slice::from_ref(window));
         }
-        self.park(window);
-        window.meta().minimized.set(true);
-        self.focus_topmost();
+    }
+
+    /// Parks mapped windows in stacking order, then hands off their keyboard focus once.
+    pub(crate) fn minimize_mapped(&mut self, windows: &[WindowElement]) {
+        let focus = self.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus());
+        let had_focus = match &focus {
+            Some(KeyboardFocusTarget::Popup(popup)) => find_popup_root_surface(popup).is_ok_and(|root| windows.iter().any(|w| w.wl_surface().as_deref() == Some(&root))),
+            Some(focus) => windows.iter().any(|w| focus.is_of(w)),
+            None => false,
+        };
+        for window in windows {
+            self.park(window);
+            window.meta().minimized.set(true);
+        }
+        if had_focus {
+            if matches!(focus, Some(KeyboardFocusTarget::Popup(_))) {
+                self.put_away_menus_for(None);
+            }
+            self.focus_topmost();
+        }
     }
 
     pub fn restore(&mut self, window: &WindowElement) {

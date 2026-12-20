@@ -378,6 +378,81 @@ pub(crate) struct Window {
     _toplevel: xdg_toplevel::XdgToplevel,
 }
 
+#[test]
+fn minimizing_windows_leaves_only_a_visible_windows_menu_grab() {
+    isolated("input_handler::touch_input_tests::minimizing_windows_leaves_only_a_visible_windows_menu_grab", || {
+        let mut rig = Rig::start();
+        let mut owner = Window::framed(&mut rig, 0);
+        let _keeper = Window::framed(&mut rig, 1);
+        let _background = Window::framed(&mut rig, 3);
+        let id = |app: &str| rig.state.space.elements().find(|w| w.app_id() == app).unwrap().id();
+        let (owner_id, above, background) = (id("olo.test.touch-0"), id("olo.test.touch-1"), id("olo.test.touch-3"));
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        rig.request_ok(Request::SetOnTop { id: above, on: Some(true) });
+        rig.request_ok(Request::Activate { id: owner_id });
+
+        let menu = owner.open_menu(&mut rig);
+        let popup = keyboard.current_focus();
+        rig.request_ok(Request::Minimize { id: background });
+        let kept_menu = keyboard.current_focus() == popup && keyboard.is_grabbed() && rig.state.pointer.is_grabbed();
+        rig.request_ok(Request::Minimize { id: owner_id });
+        let handed_off = rig.state.focused_window().map(|w| w.id()) == Some(above) && !keyboard.is_grabbed() && !rig.state.pointer.is_grabbed();
+        owner.close_menu(&mut rig, menu);
+
+        rig.request_ok(Request::Activate { id: owner_id });
+        rig.request_ok(Request::Minimize { id: above });
+        let menu = owner.open_menu(&mut rig);
+        rig.request_ok(Request::Minimize { id: owner_id });
+        let cleared = keyboard.current_focus().is_none() && !keyboard.is_grabbed() && !rig.state.pointer.is_grabbed();
+        owner.close_menu(&mut rig, menu);
+
+        assert_eq!((kept_menu, handed_off, cleared), (true, true, true), "minimize keeps another window's menu, passes focus after hiding its owner, and clears focus when nothing remains");
+    });
+}
+
+#[test]
+fn closing_a_layer_menu_skips_the_window_minimized_while_it_was_open() {
+    isolated("input_handler::touch_input_tests::closing_a_layer_menu_skips_the_window_minimized_while_it_was_open", || {
+        use zwlr_layer_surface_v1::KeyboardInteractivity;
+
+        let mut rig = Rig::start();
+        let mut previous = Window::framed(&mut rig, 0);
+        let _fallback = Window::framed(&mut rig, 1);
+        let id = |app: &str| rig.state.space.elements().find(|w| w.app_id() == app).unwrap().id();
+        let (previous_id, fallback_id) = (id("olo.test.touch-0"), id("olo.test.touch-1"));
+        let mut layer = KeyboardLayer::open_with_keyboard(&mut rig, "test-menu", KeyboardInteractivity::None);
+        let keyboard = rig.state.seat.get_keyboard().unwrap();
+        let mut results = Vec::new();
+
+        for expected in [Some(fallback_id), None] {
+            if expected.is_none() {
+                rig.request_ok(Request::Minimize { id: fallback_id });
+            }
+            rig.request_ok(Request::Activate { id: previous_id });
+            previous.take_enters(&mut rig);
+            let menu = Menu::new(&layer.client, &layer.queue.handle(), None);
+            layer.layer.get_popup(&menu.popup);
+            menu.grab(&layer.client);
+            layer.sync(&mut rig);
+            layer.sync(&mut rig);
+            let popup = keyboard.current_focus();
+            assert!(matches!(popup, Some(crate::focus::KeyboardFocusTarget::Popup(_))));
+
+            rig.request_ok(Request::Minimize { id: previous_id });
+            assert_eq!(keyboard.current_focus(), popup);
+            assert!(keyboard.is_grabbed() && rig.state.pointer.is_grabbed(), "the layer menu keeps both grabs while it is open");
+            menu.destroy();
+            layer.sync(&mut rig);
+            rig.step();
+
+            let returned = rig.state.focused_window().map(|w| w.id());
+            let enters = previous.take_enters(&mut rig);
+            results.push((returned, keyboard.current_focus().is_none(), enters));
+        }
+        assert_eq!(results, [(Some(fallback_id), false, 0), (None, true, 0)], "the closing menu gives focus only to a remaining window");
+    });
+}
+
 impl Window {
     pub(super) fn on_panel(rig: &mut Rig, n: i32, wants_touch: bool) -> Self {
         Self::open(rig, n, wants_touch, false)
@@ -529,30 +604,19 @@ impl Window {
     /// pointer its own, as a kit menu has them: an xdg_popup that asks
     /// for its grab as it is made.
     pub(crate) fn open_menu(&mut self, rig: &mut Rig) -> Menu {
-        let qh = self.queue.handle();
-        let shell = self.client.shell.as_ref().unwrap();
-        let positioner = shell.create_positioner(&qh, ());
-        positioner.set_size(50, 50);
-        positioner.set_anchor_rect(0, 0, 1, 1);
-        let surface = self.client.compositor.as_ref().unwrap().create_surface(&qh, ());
-        let xdg = shell.get_xdg_surface(&surface, &qh, surface.clone());
-        let popup = xdg.get_popup(Some(&self._xdg), &positioner, &qh, ());
-        positioner.destroy();
-        popup.grab(self.client.seat.as_ref().unwrap(), 0);
-        surface.commit();
+        let menu = Menu::new(&self.client, &self.queue.handle(), Some(&self._xdg));
+        menu.grab(&self.client);
         // (Its configure answered and drawn, then that buffer taken in.)
         self.sync(rig);
         self.sync(rig);
         let keyboard = rig.state.seat.get_keyboard().unwrap().current_focus();
         assert!(matches!(keyboard, Some(crate::focus::KeyboardFocusTarget::Popup(_))) && rig.state.pointer.is_grabbed(), "the menu took the keyboard and the pointer: {keyboard:?}");
-        Menu { surface, xdg, popup }
+        menu
     }
 
     /// Its program puts `menu` away, as it does once a choice is made.
     pub(crate) fn close_menu(&mut self, rig: &mut Rig, menu: Menu) {
-        menu.popup.destroy();
-        menu.xdg.destroy();
-        menu.surface.destroy();
+        menu.destroy();
         self.sync(rig);
     }
 
@@ -581,6 +645,31 @@ pub(crate) struct Menu {
     popup: xdg_popup::XdgPopup,
 }
 
+impl Menu {
+    fn new(client: &Client, qh: &QueueHandle<Client>, parent: Option<&xdg_surface::XdgSurface>) -> Self {
+        let shell = client.shell.as_ref().unwrap();
+        let positioner = shell.create_positioner(qh, ());
+        positioner.set_size(50, 50);
+        positioner.set_anchor_rect(0, 0, 1, 1);
+        let surface = client.compositor.as_ref().unwrap().create_surface(qh, ());
+        let xdg = shell.get_xdg_surface(&surface, qh, surface.clone());
+        let popup = xdg.get_popup(parent, &positioner, qh, ());
+        positioner.destroy();
+        Self { surface, xdg, popup }
+    }
+
+    fn grab(&self, client: &Client) {
+        self.popup.grab(client.seat.as_ref().unwrap(), 0);
+        self.surface.commit();
+    }
+
+    fn destroy(self) {
+        self.popup.destroy();
+        self.xdg.destroy();
+        self.surface.destroy();
+    }
+}
+
 /// Whether a layer surface named `namespace` shows on a display.
 pub(crate) fn layer_shows(rig: &Rig, namespace: &str) -> bool {
     rig.state.space.outputs().any(|o| layer_map_for_output(o).layers().any(|l| l.namespace() == namespace))
@@ -590,16 +679,20 @@ pub(crate) fn layer_shows(rig: &Rig, namespace: &str) -> bool {
 /// screen's, the palette's and the emoji picker's do (an Overlay layer,
 /// the keyboard its own).
 pub(crate) struct KeyboardLayer {
-    _connection: Connection,
-    _queue: EventQueue<Client>,
-    _client: Client,
+    connection: Connection,
+    queue: EventQueue<Client>,
+    client: Client,
     _surface: wl_surface::WlSurface,
-    _layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
+    layer: zwlr_layer_surface_v1::ZwlrLayerSurfaceV1,
 }
 
 impl KeyboardLayer {
     /// Shown once it returns.
     pub(crate) fn open(rig: &mut Rig, namespace: &str) -> Self {
+        Self::open_with_keyboard(rig, namespace, zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive)
+    }
+
+    fn open_with_keyboard(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity) -> Self {
         let (server, peer) = UnixStream::pair().unwrap();
         rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
@@ -612,14 +705,18 @@ impl KeyboardLayer {
         let layer = client.layers.as_ref().expect("the server's layer shell").get_layer_surface(&surface, None, zwlr_layer_shell_v1::Layer::Overlay, namespace.into(), &qh, surface.clone());
         use zwlr_layer_surface_v1::Anchor;
         layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
-        layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+        layer.set_keyboard_interactivity(keyboard);
         surface.commit();
         let deadline = Instant::now() + HANG_GUARD;
         while !layer_shows(rig, namespace) {
             Window::roundtrip(rig, &connection, &mut queue, &mut client);
             assert!(Instant::now() < deadline, "hit the hang guard waiting for the layer to show");
         }
-        Self { _connection: connection, _queue: queue, _client: client, _surface: surface, _layer: layer }
+        Self { connection, queue, client, _surface: surface, layer }
+    }
+
+    fn sync(&mut self, rig: &mut Rig) {
+        Window::roundtrip(rig, &self.connection, &mut self.queue, &mut self.client);
     }
 }
 
