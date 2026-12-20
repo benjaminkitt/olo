@@ -26,6 +26,8 @@ const CASE_ENV: &str = "OLO_TEST_PANEL_CASE";
 pub(crate) const WIDTH: i32 = 640;
 pub(crate) const HEIGHT: i32 = 480;
 
+type ModeCommit = fn(&mut AnvilState<TestBackend>, &Output, Mode, bool) -> bool;
+
 #[derive(Default)]
 pub(crate) struct TestBackend {
     pub(crate) off: std::collections::HashSet<String>,
@@ -37,6 +39,8 @@ pub(crate) struct TestBackend {
     /// Report VRR support but refuse to enable it, as a driver can.
     pub(crate) refuses_vrr: bool,
     pub(crate) refused_refresh: Option<i32>,
+    pub(crate) allow_resolution_change: bool,
+    pub(crate) on_mode_commit: Option<ModeCommit>,
     monitors: Vec<Output>,
 }
 
@@ -73,7 +77,7 @@ impl Backend for TestBackend {
         self.refuses_vrr.then_some(false)
     }
     fn set_mode(&mut self, output: &Output, mode: Mode) -> Result<(), String> {
-        if output.current_mode().is_none_or(|was| was.size != mode.size) {
+        if !self.allow_resolution_change && output.current_mode().is_none_or(|was| was.size != mode.size) {
             return Err("This panel only changes refresh rate.".into());
         }
         if self.refused_refresh == Some(mode.refresh) {
@@ -81,6 +85,9 @@ impl Backend for TestBackend {
         }
         output.change_current_state(Some(mode), None, None, None);
         Ok(())
+    }
+    fn output_configuration_committed(state: &mut AnvilState<Self>, output: &Output, previous: Mode, was_on: bool) -> bool {
+        state.backend_data.on_mode_commit.is_some_and(|commit| commit(state, output, previous, was_on))
     }
     fn test_display(&self, name: &str) -> Result<Output, String> {
         self.monitors.iter().find(|o| o.name() == name).cloned().ok_or_else(|| format!("no test monitor {name}"))

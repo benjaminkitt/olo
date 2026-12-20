@@ -942,6 +942,10 @@ impl Backend for UdevData {
         info!(output = output.name(), ?mode, "mode changed");
         Ok(())
     }
+
+    fn output_configuration_committed(state: &mut AnvilState<Self>, output: &Output, previous: WlMode, was_on: bool) -> bool {
+        state.reconcile_tile_mode(output, previous, was_on)
+    }
 }
 
 /// A connector's EDID, from its DRM property.
@@ -2134,14 +2138,11 @@ struct BackendData {
     /// Connectors with a monitor not yet telling who it is, since when
     /// (`connector_connected` waits for its EDID).
     identifying: HashMap<connector::Handle, Instant>,
-    /// Connected monitors whose first probe returned no modes.
-    waiting_for_modes: std::collections::HashSet<connector::Handle>,
+    output_setup: OutputSetup,
     /// Displays set up by their connector after that wait, still looked
     /// at for their EDID (`look_for_edid`): connector, its screen, since.
     unidentified: Vec<(connector::Handle, crtc::Handle, String, Instant)>,
-    /// Tiles of a monitor shown whole through another of its connectors,
-    /// left off (`tiles`): connector, the screen it was given.
-    covered: Vec<(connector::Handle, crtc::Handle)>,
+    covered: CoveredTiles,
     /// The card is being looked at again by itself, a display having
     /// left it (`look_again`): which of `LOOKS_AFTER_LEAVING` is next,
     /// and its timer.
@@ -2239,15 +2240,233 @@ fn get_surface_dmabuf_feedback(
     Some(SurfaceDmabufFeedback { render_feedback, scanout_feedback })
 }
 
+#[derive(Default)]
+struct OutputSetup {
+    /// Desktop connectors whose setup started without publishing an output.
+    awaiting_retry: std::collections::HashSet<connector::Handle>,
+}
+
+enum ConnectorChange {
+    Connected,
+    Disconnected,
+    ModesChanged,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ConnectorAction {
+    Connect(crtc::Handle),
+    Disconnect(crtc::Handle),
+}
+
+impl OutputSetup {
+    fn forget(&mut self, connector: connector::Handle) {
+        self.awaiting_retry.remove(&connector);
+    }
+
+    fn retry_on_mode_change(&self, connector: connector::Handle, modes: &[DrmMode]) -> bool {
+        !modes.is_empty() && self.awaiting_retry.contains(&connector)
+    }
+
+    fn scan_action(&mut self, change: ConnectorChange, connector: connector::Handle, crtc: Option<crtc::Handle>, modes: &[DrmMode]) -> Option<ConnectorAction> {
+        match change {
+            ConnectorChange::Connected => crtc.map(ConnectorAction::Connect),
+            ConnectorChange::Disconnected => {
+                self.forget(connector);
+                crtc.map(ConnectorAction::Disconnect)
+            }
+            ConnectorChange::ModesChanged if self.retry_on_mode_change(connector, modes) => crtc.map(ConnectorAction::Connect),
+            ConnectorChange::ModesChanged => None,
+        }
+    }
+}
+
+struct TileMember {
+    connector: connector::Handle,
+    tile: crate::tiles::Tile,
+    published_mode: Option<WlMode>,
+    powered_on: bool,
+}
+
+impl TileMember {
+    fn whole_mode_selected(&self) -> bool {
+        self.published_mode.is_some_and(|mode| (mode.size.w as u32, mode.size.h as u32) == self.tile.whole())
+    }
+}
+
+fn prioritize_whole_tiles<T: Clone>(events: &mut [T], mut tile: impl FnMut(&T) -> Option<crate::tiles::Tile>) {
+    let mut groups: HashMap<u32, Vec<(usize, crate::tiles::Tile)>> = HashMap::new();
+    for (index, event) in events.iter().enumerate() {
+        if let Some(tile) = tile(event) {
+            groups.entry(tile.group).or_default().push((index, tile));
+        }
+    }
+    for mut group in groups.into_values().filter(|group| group.len() > 1) {
+        let slots: Vec<_> = group.iter().map(|(index, _)| *index).collect();
+        group.sort_by_key(|(_, tile)| (tile.y, tile.x));
+        let ordered: Vec<_> = group.into_iter().map(|(index, _)| events[index].clone()).collect();
+        for (slot, event) in slots.into_iter().zip(ordered) {
+            events[slot] = event;
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TileModeChange {
+    Cover,
+    Uncover,
+}
+
+fn tile_mode_change(tile: crate::tiles::Tile, (before, was_on): (WlMode, bool), (after, now_on): (WlMode, bool)) -> Option<TileModeChange> {
+    let is_whole = |mode: WlMode| (mode.size.w as u32, mode.size.h as u32) == tile.whole();
+    let was_whole = is_whole(before);
+    let now_whole = is_whole(after);
+    if now_on && now_whole && !(was_on && was_whole) {
+        Some(TileModeChange::Cover)
+    } else if was_whole && !now_whole {
+        Some(TileModeChange::Uncover)
+    } else {
+        None
+    }
+}
+
+fn covering_tile(group: &[TileMember], connector: connector::Handle) -> Option<connector::Handle> {
+    let candidates: Vec<_> = group.iter().map(|member| (member.connector, member.tile, member.powered_on && member.whole_mode_selected())).collect();
+    crate::tiles::whole_through(&candidates).filter(|whole| *whole != connector)
+}
+
+/// Connectors left off while another output shows the whole panel.
+#[derive(Default)]
+struct CoveredTiles(Vec<CoveredTile>);
+
+struct CoveredTile {
+    connector: connector::Handle,
+    whole: connector::Handle,
+    restore_as: Option<crate::tiles::Tile>,
+}
+
+impl CoveredTiles {
+    fn cover_if_whole_is_live(&mut self, group: &[TileMember], connector: connector::Handle) -> bool {
+        if let Some(whole) = covering_tile(group, connector) {
+            self.cover(connector, whole);
+            return true;
+        }
+        // A power-off request leaves the existing whole-panel layout in place.
+        self.0
+            .iter()
+            .find(|tile| tile.connector == connector && tile.restore_as.is_none())
+            .is_some_and(|tile| group.iter().any(|member| member.connector == tile.whole && member.whole_mode_selected()))
+    }
+
+    fn cover(&mut self, connector: connector::Handle, whole: connector::Handle) {
+        self.forget(connector);
+        self.0.push(CoveredTile { connector, whole, restore_as: None });
+    }
+
+    fn forget(&mut self, connector: connector::Handle) {
+        self.0.retain(|covered| covered.connector != connector);
+    }
+
+    fn restore_mode(&self, connector: connector::Handle) -> Option<crate::tiles::Tile> {
+        self.0.iter().find(|tile| tile.connector == connector).and_then(|tile| tile.restore_as)
+    }
+
+    fn uncover(&mut self, whole: connector::Handle, as_tile: Option<crate::tiles::Tile>) -> Vec<connector::Handle> {
+        let mut back = Vec::new();
+        self.0.retain_mut(|tile| {
+            if tile.whole != whole {
+                return true;
+            }
+            back.push(tile.connector);
+            tile.restore_as = as_tile;
+            as_tile.is_some()
+        });
+        back
+    }
+
+    fn uncover_as_tiles(&mut self, whole: connector::Handle, tile: crate::tiles::Tile, group: &[TileMember], setup: &mut OutputSetup) -> Vec<connector::Handle> {
+        let back = self.uncover(whole, Some(tile));
+        // A sibling that failed before the whole output appeared has no
+        // cover record. Keep its next retry in the chosen tile layout.
+        for member in group {
+            if member.connector != whole && member.published_mode.is_none() && !self.0.iter().any(|covered| covered.connector == member.connector) {
+                self.0.push(CoveredTile { connector: member.connector, whole, restore_as: Some(member.tile) });
+                setup.awaiting_retry.insert(member.connector);
+            }
+        }
+        back
+    }
+}
+
+#[derive(Default)]
+struct TileHandoff {
+    whole: Option<crate::tiles::Tile>,
+    tile_only: Option<crate::tiles::Tile>,
+    siblings: Vec<(connector::Info, crtc::Handle)>,
+}
+
+fn tile_group(device: &BackendData, tile: crate::tiles::Tile, outputs_off: &std::collections::HashSet<String>) -> Vec<TileMember> {
+    let drm = device.drm_output_manager.device();
+    device
+        .drm_scanner
+        .connectors()
+        .values()
+        .filter(|info| info.state() == connector::State::Connected)
+        .filter_map(|info| {
+            let member = crate::tiles::of(drm, info.handle())?;
+            (member.group == tile.group).then(|| {
+                let surface = device.drm_scanner.crtc_for_connector(&info.handle()).and_then(|crtc| device.surfaces.get(&crtc));
+                TileMember {
+                    connector: info.handle(),
+                    tile: member,
+                    published_mode: surface.and_then(|surface| surface.output.current_mode()),
+                    powered_on: surface.is_some_and(|surface| !outputs_off.contains(&surface.output.name())),
+                }
+            })
+        })
+        .collect()
+}
+
+fn active_tile_siblings(device: &BackendData, group: &[TileMember], whole: connector::Handle) -> Vec<(connector::Info, crtc::Handle)> {
+    group
+        .iter()
+        .filter(|member| member.connector != whole && member.published_mode.is_some())
+        .filter_map(|member| Some((device.drm_scanner.connectors().get(&member.connector)?.clone(), device.drm_scanner.crtc_for_connector(&member.connector)?)))
+        .collect()
+}
+
+fn set_up_with_tiles<S>(state: &mut S, whole: Option<crate::tiles::Tile>, set_up: impl FnOnce(&mut S) -> Option<DrmMode>, cover_siblings: impl FnOnce(&mut S)) {
+    if let Some(mode) = set_up(state)
+        && let Some(tile) = whole
+        && (u32::from(mode.size().0), u32::from(mode.size().1)) == tile.whole()
+    {
+        cover_siblings(state);
+    }
+}
+
+fn mode_fits_tile(mode: DrmMode, tile: crate::tiles::Tile) -> bool {
+    let (width, height) = mode.size();
+    (u32::from(width), u32::from(height)) == (tile.width, tile.height)
+}
+
 /// Select the saved mode if the monitor still offers it, and keep its
 /// preferred mode for the initial scale.
-fn prepare_output(name: String, mut physical: PhysicalProperties, modes: &[DrmMode], config: Option<&olo_protocol::OutputConfig>) -> Option<(Output, DrmMode, WlMode)> {
-    let preferred = *modes.iter().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or_else(|| modes.first())?;
+fn prepare_output(
+    setup: &mut OutputSetup,
+    connector: connector::Handle,
+    name: String,
+    mut physical: PhysicalProperties,
+    modes: &[DrmMode],
+    config: Option<&olo_protocol::OutputConfig>,
+    tile_only: Option<crate::tiles::Tile>,
+) -> Option<(Output, DrmMode, WlMode)> {
+    setup.awaiting_retry.insert(connector);
+    let allowed = || modes.iter().copied().filter(|mode| tile_only.is_none_or(|tile| mode_fits_tile(*mode, tile)));
+    let preferred = allowed().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or_else(|| allowed().next())?;
     let native = WlMode::from(preferred);
     let selected = config
         .and_then(|c| c.mode.as_ref())
         .and_then(|m| {
-            modes.iter().copied().find(|d| {
+            allowed().find(|d| {
                 let w = WlMode::from(*d);
                 (w.size.w, w.size.h, w.refresh) == (m.width, m.height, m.refresh)
             })
@@ -2271,11 +2490,19 @@ fn prepare_output(name: String, mut physical: PhysicalProperties, modes: &[DrmMo
 
 /// The window layout and Wayland clients can both start using the
 /// output as soon as we publish it. Wait for the driver to accept it.
-fn initialize_and_publish<B: Backend + 'static, T, E>(dh: &DisplayHandle, space: &mut Space<WindowElement>, output: &Output, initialize: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+fn initialize_and_publish<B: Backend + 'static, T, E>(
+    setup: &mut OutputSetup,
+    connector: connector::Handle,
+    dh: &DisplayHandle,
+    space: &mut Space<WindowElement>,
+    output: &Output,
+    initialize: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
     let initialized = initialize()?;
     let global = output.create_global::<AnvilState<B>>(dh);
     output.user_data().insert_if_missing(|| crate::desktop::OutputGlobal(std::cell::RefCell::new(Some(global))));
     space.map_output(output, output.current_location());
+    setup.forget(connector);
     Ok(initialized)
 }
 
@@ -2398,7 +2625,7 @@ impl AnvilState<UdevData> {
                 drm_scanner: DrmScanner::new(),
                 pending_outputs: PendingOutputs::default(),
                 non_desktop_connectors: Vec::new(),
-                covered: Vec::new(),
+                covered: CoveredTiles::default(),
                 looking_again: None,
                 render_node,
                 software,
@@ -2412,7 +2639,7 @@ impl AnvilState<UdevData> {
                 active_leases: Vec::new(),
                 ctm: Default::default(),
                 identifying: HashMap::new(),
-                waiting_for_modes: Default::default(),
+                output_setup: Default::default(),
                 unidentified: Vec::new(),
             },
         );
@@ -2469,15 +2696,18 @@ impl AnvilState<UdevData> {
     }
 
     fn connector_connected(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) {
-        if !self.tile_to_show(node, &connector, crtc) {
-            return;
+        let covered = self.tiles_to_cover(node, &connector);
+        let handle = connector.handle();
+        if let Some(device) = self.backend_data.backends.get_mut(&node) {
+            device.output_setup.forget(handle);
         }
-        let device = if let Some(device) = self.backend_data.backends.get_mut(&node) {
-            device
-        } else {
-            return;
-        };
+        let Some(handoff) = covered else { return };
+        set_up_with_tiles(self, handoff.whole, |state| state.set_up_connector(node, connector, crtc, handoff.tile_only), |state| state.cover_tiles(node, handle, handoff.siblings));
+    }
 
+    fn set_up_connector(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle, tile_only: Option<crate::tiles::Tile>) -> Option<DrmMode> {
+        let device = self.backend_data.backends.get_mut(&node)?;
+        let handle = connector.handle();
         let output_name = format!("{}-{}", connector.interface().as_str(), connector.interface_id());
         let drm_device = device.drm_output_manager.device();
 
@@ -2498,9 +2728,8 @@ impl AnvilState<UdevData> {
             })
             .unwrap_or(false);
 
-        device.waiting_for_modes.remove(&connector.handle());
-        if !non_desktop && !device.pending_outputs.setup_now(connector.handle(), self.backend_data.displays_off) {
-            return;
+        if !non_desktop && !device.pending_outputs.setup_now(handle, self.backend_data.displays_off) {
+            return None;
         }
         info!(?crtc, "Trying to setup connector {}", output_name,);
         let display_info = display_info::for_connector(drm_device, connector.handle());
@@ -2533,7 +2762,7 @@ impl AnvilState<UdevData> {
                     data.identify_again(node, handle, crtc);
                     TimeoutAction::Drop
                 });
-                return;
+                return None;
             }
             warn!(connector = output_name, "no EDID after {IDENTIFY_WAIT:?}: set up by its connector, looking for it still");
             device.unidentified.push((connector.handle(), crtc, output_name.clone(), Instant::now()));
@@ -2557,15 +2786,15 @@ impl AnvilState<UdevData> {
             if let Some(lease_state) = device.leasing_global.as_mut() {
                 lease_state.add_connector::<AnvilState<UdevData>>(connector.handle(), output_name, format!("{make} {model}"));
             }
+            None
         } else {
             let key = olo_protocol::display_key(&output_name, &make, &model, &serial_number);
             let config = self.settings.display.config(&key, &output_name);
             let (phys_w, phys_h) = connector.size().unwrap_or((0, 0));
             let physical = PhysicalProperties { size: (phys_w as i32, phys_h as i32).into(), subpixel: connector.subpixel().into(), make, model, serial_number };
-            let Some((output, drm_mode, native)) = prepare_output(output_name, physical, connector.modes(), config.as_ref()) else {
-                device.waiting_for_modes.insert(connector.handle());
+            let Some((output, drm_mode, native)) = prepare_output(&mut device.output_setup, handle, output_name, physical, connector.modes(), config.as_ref(), tile_only) else {
                 warn!(?crtc, connector = ?connector.handle(), "No modes available for the connected display");
-                return;
+                return None;
             };
             let hdr_capable = crate::color::hdr_capable(&display_color, internal, takes_hdr);
             info!(output = output.name(), gamut = ?display_color.gamut(), peak = ?display_color.peak_nits, hdr_capable, "colours");
@@ -2596,7 +2825,7 @@ impl AnvilState<UdevData> {
                 Ok(driver) => driver,
                 Err(err) => {
                     warn!("Failed to query drm driver: {}", err);
-                    return;
+                    return None;
                 }
             };
 
@@ -2604,7 +2833,7 @@ impl AnvilState<UdevData> {
                 Ok(planes) => planes,
                 Err(err) => {
                     warn!("Failed to query crtc planes: {}", err);
-                    return;
+                    return None;
                 }
             };
 
@@ -2658,11 +2887,11 @@ impl AnvilState<UdevData> {
 
             let render_node = device.render_node.unwrap_or(self.backend_data.primary_gpu);
             let mut renderer = self.backend_data.gpus.single_renderer(&render_node).unwrap();
-            let initialized = initialize_and_publish::<UdevData, _, _>(&self.display_handle, &mut self.space, &output, || {
+            let initialized = initialize_and_publish::<UdevData, _, _>(&mut device.output_setup, handle, &self.display_handle, &mut self.space, &output, || {
                 device.drm_output_manager.lock().initialize_output::<_, OutputRenderElements<UdevRenderer<'_>, WindowRenderElement<UdevRenderer<'_>>>>(
                     crtc,
                     drm_mode,
-                    &[connector.handle()],
+                    &[handle],
                     &output,
                     Some(planes),
                     &mut renderer,
@@ -2673,7 +2902,7 @@ impl AnvilState<UdevData> {
                 Ok(drm_output) => drm_output,
                 Err(err) => {
                     warn!("Failed to initialize drm output: {}", err);
-                    return;
+                    return None;
                 }
             };
 
@@ -2716,6 +2945,7 @@ impl AnvilState<UdevData> {
 
             let shown = surface.output.clone();
             device.surfaces.insert(crtc, surface);
+            device.covered.forget(handle);
             // (Its variable refresh rate, if the person turned it on.)
             if self.settings.display.config(&crate::desktop::display_key(&shown), &shown.name()).and_then(|c| c.vrr) == Some(true)
                 && let Err(e) = self.backend_data.set_vrr(&shown, true)
@@ -2738,57 +2968,42 @@ impl AnvilState<UdevData> {
                     set_gamma(backend, crtc, state.backend_data.white_point);
                 }
             });
+            Some(drm_mode)
         }
     }
 
-    /// Whether `connector` is to be a display: not when it's a tile of a
-    /// monitor shown whole through another of its connectors (`tiles`).
-    /// When it's the one showing it whole, the monitor's other tiles set
-    /// up before it are taken down.
-    fn tile_to_show(&mut self, node: DrmNode, connector: &connector::Info, crtc: crtc::Handle) -> bool {
-        let Some(device) = self.backend_data.backends.get_mut(&node) else { return true };
+    /// The active tiles the connector would replace, or `None` when it
+    /// is itself covered by an output showing the whole display.
+    fn tiles_to_cover(&mut self, node: DrmNode, connector: &connector::Info) -> Option<TileHandoff> {
+        let device = self.backend_data.backends.get_mut(&node)?;
         let drm = device.drm_output_manager.device();
-        let Some(tile) = crate::tiles::of(drm, connector.handle()) else { return true };
-        let group: Vec<(connector::Handle, crate::tiles::Tile, bool)> = device
-            .drm_scanner
-            .connectors()
-            .values()
-            .filter(|i| i.state() == connector::State::Connected)
-            .filter_map(|i| {
-                let t = crate::tiles::of(drm, i.handle())?;
-                (t.group == tile.group).then(|| (i.handle(), t, crate::tiles::offers_whole(i, &t)))
-            })
-            .collect();
+        let restore_as = device.covered.restore_mode(connector.handle());
+        let Some(tile) = crate::tiles::of(drm, connector.handle()) else { return Some(TileHandoff { tile_only: restore_as, ..Default::default() }) };
+        let group = tile_group(device, tile, &self.backend_data.outputs_off);
         let name = format!("{}-{}", connector.interface().as_str(), connector.interface_id());
-        let Some(whole) = crate::tiles::whole_through(&group) else {
-            info!(connector = name, ?tile, "a tile of a display that offers no whole picture: a display of its own");
-            return true;
-        };
-        if whole != connector.handle() {
+        if device.covered.cover_if_whole_is_live(&group, connector.handle()) {
             info!(connector = name, ?tile, "a tile of a display shown whole through another connector: left off");
-            if !device.covered.iter().any(|(c, _)| *c == connector.handle()) {
-                device.covered.push((connector.handle(), crtc));
-            }
-            return false;
+            return None;
         }
-        let up: Vec<(connector::Info, crtc::Handle)> = group
-            .iter()
-            .filter(|(c, ..)| *c != connector.handle())
-            .filter_map(|(c, ..)| {
-                let crtc = device.drm_scanner.crtc_for_connector(c)?;
-                device.surfaces.contains_key(&crtc).then(|| (device.drm_scanner.connectors().get(c).cloned(), crtc))
-            })
-            .filter_map(|(info, crtc)| Some((info?, crtc)))
-            .collect();
+        if restore_as.is_some() {
+            return Some(TileHandoff { tile_only: Some(tile), ..Default::default() });
+        }
+        if !crate::tiles::offers_whole(connector, &tile) {
+            info!(connector = name, ?tile, "setting up a tile as a display of its own");
+            return Some(TileHandoff::default());
+        }
+        Some(TileHandoff { whole: Some(tile), siblings: active_tile_siblings(device, &group, connector.handle()), ..Default::default() })
+    }
+
+    fn cover_tiles(&mut self, node: DrmNode, whole: connector::Handle, up: Vec<(connector::Info, crtc::Handle)>) {
         for (info, other) in up {
-            info!(connector = format!("{}-{}", info.interface().as_str(), info.interface_id()), whole = name, "a tile of a display now shown whole: left off");
+            info!(connector = format!("{}-{}", info.interface().as_str(), info.interface_id()), ?whole, "a tile of a display now shown whole: left off");
             let handle = info.handle();
-            self.connector_disconnected(node, info, other);
+            self.remove_connector(node, info, other);
             if let Some(device) = self.backend_data.backends.get_mut(&node) {
-                device.covered.push((handle, other));
+                device.covered.cover(handle, whole);
             }
         }
-        true
     }
 
     fn restore_modifiers(&mut self, node: DrmNode) {
@@ -2802,6 +3017,62 @@ impl AnvilState<UdevData> {
     }
 
     fn connector_disconnected(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) {
+        let handle = connector.handle();
+        if self.remove_connector(node, connector, crtc) {
+            self.restore_covered_tiles(node, handle, None);
+        }
+    }
+
+    fn reconcile_tile_mode(&mut self, output: &Output, previous: WlMode, was_on: bool) -> bool {
+        let Some(id) = output.user_data().get::<UdevOutputId>() else { return false };
+        let Some(device) = self.backend_data.backends.get(&id.device_id) else { return false };
+        let Some((connector, _)) = device.drm_scanner.crtcs().find(|(_, crtc)| *crtc == id.crtc) else { return false };
+        let handle = connector.handle();
+        let Some(tile) = crate::tiles::of(device.drm_output_manager.device(), handle) else { return false };
+        let Some(mode) = output.current_mode() else { return false };
+        let now_on = self.backend_data.output_on(output);
+        match tile_mode_change(tile, (previous, was_on), (mode, now_on)) {
+            Some(TileModeChange::Cover) => {
+                let siblings = active_tile_siblings(device, &tile_group(device, tile, &self.backend_data.outputs_off), handle);
+                let changed = !siblings.is_empty();
+                self.cover_tiles(id.device_id, handle, siblings);
+                changed
+            }
+            Some(TileModeChange::Uncover) => self.restore_covered_tiles(id.device_id, handle, Some(tile)),
+            _ => false,
+        }
+    }
+
+    fn restore_covered_tiles(&mut self, node: DrmNode, whole: connector::Handle, as_tile: Option<crate::tiles::Tile>) -> bool {
+        let Some(device) = self.backend_data.backends.get_mut(&node) else { return false };
+        let mut back = Vec::new();
+        let handles = match as_tile {
+            Some(tile) => {
+                let group = tile_group(device, tile, &self.backend_data.outputs_off);
+                device.covered.uncover_as_tiles(whole, tile, &group, &mut device.output_setup)
+            }
+            None => device.covered.uncover(whole, None),
+        };
+        for handle in handles {
+            let Some(info) = device.drm_scanner.connectors().get(&handle).filter(|info| info.state() == connector::State::Connected) else {
+                device.covered.forget(handle);
+                continue;
+            };
+            if let Some(crtc) = device.drm_scanner.crtc_for_connector(&handle) {
+                back.push((info.clone(), crtc));
+            } else {
+                device.output_setup.awaiting_retry.insert(handle);
+            }
+        }
+        let changed = !back.is_empty();
+        for (info, crtc) in back {
+            self.connector_connected(node, info, crtc);
+        }
+        changed
+    }
+
+    /// Retire one connector without uncovering siblings during a handoff.
+    fn remove_connector(&mut self, node: DrmNode, connector: connector::Info, crtc: crtc::Handle) -> bool {
         // Its windows to the main display first, while it's still there
         // to leave, remembered for when it's plugged in again
         // (`display_leaving`).
@@ -2814,12 +3085,12 @@ impl AnvilState<UdevData> {
         let device = if let Some(device) = self.backend_data.backends.get_mut(&node) {
             device
         } else {
-            return;
+            return false;
         };
 
         device.identifying.remove(&connector.handle());
-        device.waiting_for_modes.remove(&connector.handle());
-        device.covered.retain(|(c, _)| *c != connector.handle());
+        device.output_setup.forget(connector.handle());
+        device.covered.forget(connector.handle());
         if let Some(pos) = device.non_desktop_connectors.iter().position(|(handle, _)| *handle == connector.handle()) {
             let _ = device.non_desktop_connectors.remove(pos);
             if let Some(leasing_state) = device.leasing_global.as_mut() {
@@ -2846,21 +3117,11 @@ impl AnvilState<UdevData> {
             self.leave_fullscreen(&w);
         }
         // Deskbar and the desktop move to what is now the main display.
-        if let Some(gone) = gone.clone() {
+        if let Some(gone) = gone {
             self.move_auto_layers(&[gone]);
-        }
-        // Tiles left off while their monitor was shown whole through this
-        // connector: displays of their own now, if still plugged in.
-        if gone.is_some()
-            && let Some(device) = self.backend_data.backends.get_mut(&node)
-            && !device.covered.is_empty()
-        {
-            let covered = std::mem::take(&mut device.covered);
-            let back: Vec<(connector::Info, crtc::Handle)> =
-                covered.into_iter().filter_map(|(c, crtc)| device.drm_scanner.connectors().get(&c).filter(|i| i.state() == connector::State::Connected).map(|i| (i.clone(), crtc))).collect();
-            for (info, crtc) in back {
-                self.connector_connected(node, info, crtc);
-            }
+            true
+        } else {
+            false
         }
     }
 
@@ -2900,22 +3161,37 @@ impl AnvilState<UdevData> {
             }
         };
 
+        let mut events: Vec<_> = scan_result.into_iter().collect();
+        let drm = device.drm_output_manager.device();
+        prioritize_whole_tiles(&mut events, |event| {
+            let connector = match event {
+                DrmScanEvent::Connected { connector, crtc: Some(_) } => connector,
+                DrmScanEvent::Changed { connector, crtc: Some(_) } if device.output_setup.retry_on_mode_change(connector.handle(), connector.modes()) => connector,
+                _ => return None,
+            };
+            let tile = crate::tiles::of(drm, connector.handle())?;
+            crate::tiles::offers_whole(connector, &tile).then_some(tile)
+        });
         let mut left = false;
-        for event in scan_result {
-            match event {
-                DrmScanEvent::Connected { connector, crtc: Some(crtc) } => {
+        for event in events {
+            let (change, connector, crtc) = match event {
+                DrmScanEvent::Connected { connector, crtc } => (ConnectorChange::Connected, connector, crtc),
+                DrmScanEvent::Disconnected { connector, crtc } => (ConnectorChange::Disconnected, connector, crtc),
+                DrmScanEvent::Changed { connector, crtc } => (ConnectorChange::ModesChanged, connector, crtc),
+            };
+            let Some(device) = self.backend_data.backends.get_mut(&node) else { break };
+            if matches!(change, ConnectorChange::Disconnected) && crtc.is_none() {
+                device.covered.forget(connector.handle());
+            }
+            match device.output_setup.scan_action(change, connector.handle(), crtc, connector.modes()) {
+                Some(ConnectorAction::Connect(crtc)) => {
                     self.connector_connected(node, connector, crtc);
                 }
-                DrmScanEvent::Disconnected { connector, crtc: Some(crtc) } => {
+                Some(ConnectorAction::Disconnect(crtc)) => {
                     left = true;
                     self.connector_disconnected(node, connector, crtc);
                 }
-                // A later probe can supply the missing modes without
-                // another plug event. Leave active outputs alone.
-                DrmScanEvent::Changed { connector, crtc: Some(crtc) } if !connector.modes().is_empty() && self.backend_data.backends[&node].waiting_for_modes.contains(&connector.handle()) => {
-                    self.connector_connected(node, connector, crtc);
-                }
-                _ => {}
+                None => {}
             }
         }
 
@@ -3776,6 +4052,7 @@ impl<'a> smithay::backend::renderer::element::RenderElement<UdevRenderer<'a>> fo
 
 #[cfg(test)]
 mod tests {
+    use super::{ConnectorAction, ConnectorChange};
 
     /// A display's mode is kept at a restart (`OLO_KEEP_MODES`) when the
     /// CRTC shows its timings, whatever the kernel's type bits and name
@@ -3800,34 +4077,48 @@ mod tests {
         assert!(!smithay::backend::drm::same_timings(&crtc, &raw(938000, b"5120x2880", 0x48)));
     }
 
+    fn test_modes() -> [super::DrmMode; 2] {
+        [(1280, 720, 1650, 750, 74250, 0), (1920, 1080, 2200, 1125, 148500, super::ModeTypeFlags::PREFERRED.bits())].map(test_mode)
+    }
+
+    fn test_mode((w, h, ht, vt, clock, kind): (u16, u16, u16, u16, u32, u32)) -> super::DrmMode {
+        super::DrmMode::from(drm_ffi::drm_mode_modeinfo {
+            clock,
+            hdisplay: w,
+            hsync_start: w + 8,
+            hsync_end: w + 16,
+            htotal: ht,
+            hskew: 0,
+            vdisplay: h,
+            vsync_start: h + 3,
+            vsync_end: h + 6,
+            vtotal: vt,
+            vscan: 0,
+            vrefresh: 60,
+            flags: 0,
+            type_: kind,
+            name: [0; 32],
+        })
+    }
+
+    fn tiled_display() -> ([crate::tiles::Tile; 2], [super::DrmMode; 3]) {
+        let tiles = ["1:1:2:1:0:0:2560:2880", "1:1:2:1:1:0:2560:2880"].map(|blob| crate::tiles::Tile::parse(blob.as_bytes()).unwrap());
+        let modes = [(2560, 2880, 2720, 2960, 480_000, 0), (2560, 2880, 2720, 2960, 483_072, 0), (5120, 2880, 5280, 2962, 938_362, super::ModeTypeFlags::PREFERRED.bits())].map(test_mode);
+        (tiles, modes)
+    }
+
     #[test]
     fn drm_output_with_no_modes_stays_unmapped() {
         let physical =
             super::PhysicalProperties { size: (300, 200).into(), subpixel: smithay::output::Subpixel::Unknown, make: "Test".into(), model: "Monitor".into(), serial_number: "HDMI-A-1".into() };
         let config = olo_protocol::OutputConfig { mode: Some(olo_protocol::Mode { width: 1280, height: 720, refresh: 60_000 }), ..Default::default() };
-        let probe = |modes| super::prepare_output("HDMI-A-1".into(), physical.clone(), modes, Some(&config));
+        let mut setup = super::OutputSetup::default();
+        let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+        let mut probe = |modes: &[super::DrmMode]| super::prepare_output(&mut setup, connector, "HDMI-A-1".into(), physical.clone(), modes, Some(&config), None);
         assert!(probe(&[]).is_none());
 
         // When modes arrive, use the saved one and scale for the native one.
-        let modes = [(1280, 720, 1650, 750, 74250, 0), (1920, 1080, 2200, 1125, 148500, super::ModeTypeFlags::PREFERRED.bits())].map(|(w, h, ht, vt, clock, kind)| {
-            super::DrmMode::from(drm_ffi::drm_mode_modeinfo {
-                clock,
-                hdisplay: w,
-                hsync_start: w + 8,
-                hsync_end: w + 16,
-                htotal: ht,
-                hskew: 0,
-                vdisplay: h,
-                vsync_start: h + 3,
-                vsync_end: h + 6,
-                vtotal: vt,
-                vscan: 0,
-                vrefresh: 60,
-                flags: 0,
-                type_: kind,
-                name: [0; 32],
-            })
-        });
+        let modes = test_modes();
         let (output, selected, native) = probe(&modes).unwrap();
         assert_eq!(selected, modes[0]);
         assert_eq!(output.current_mode(), Some(selected.into()));
@@ -3855,11 +4146,21 @@ mod tests {
             let panel = rig.state.display_of(&w).unwrap();
             assert_ne!(panel, monitor);
 
-            let returning = super::Output::new(monitor.name(), monitor.physical_properties());
-            returning.set_preferred(monitor.current_mode().unwrap());
-            returning.change_current_state(monitor.current_mode(), None, None, Some(monitor.current_location()));
-            for outcome in [Err("mode rejected"), Ok(())] {
-                let result = super::initialize_and_publish::<TestBackend, _, _>(&rig.state.display_handle, &mut rig.state.space, &returning, || outcome);
+            let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let crtc = smithay::reexports::drm::control::from_u32(2).unwrap();
+            let mut setup = super::OutputSetup::default();
+            let [rejected_mode, working_mode] = test_modes();
+            assert_eq!(setup.scan_action(ConnectorChange::Connected, connector, Some(crtc), &[]), Some(ConnectorAction::Connect(crtc)));
+            assert!(super::prepare_output(&mut setup, connector, monitor.name(), monitor.physical_properties(), &[], None, None).is_none());
+            assert_eq!(rig.state.display_of(&w).as_ref(), Some(&panel));
+
+            for (mode, outcome) in [(rejected_mode, Err("mode rejected")), (working_mode, Ok(()))] {
+                assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, connector, Some(crtc), &[mode]), Some(ConnectorAction::Connect(crtc)));
+                setup.forget(connector);
+                let (returning, chosen, _) = super::prepare_output(&mut setup, connector, monitor.name(), monitor.physical_properties(), &[mode], None, None).unwrap();
+                assert_eq!(chosen, mode);
+                returning.change_current_state(None, None, None, Some(monitor.current_location()));
+                let result = super::initialize_and_publish::<TestBackend, _, _>(&mut setup, connector, &rig.state.display_handle, &mut rig.state.space, &returning, || outcome);
                 assert_eq!(result, outcome);
                 rig.state.displays_settled();
                 let published = returning.user_data().get::<OutputGlobal>().is_some_and(|g| g.0.borrow().is_some());
@@ -3869,7 +4170,484 @@ mod tests {
                 assert_eq!(mapped, outcome.is_ok());
                 assert_eq!(rig.state.display_of(&w).as_ref(), Some(expected));
             }
+            assert_eq!(rig.state.space.outputs().filter(|output| output.name() == monitor.name()).count(), 1);
+            assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, connector, Some(crtc), &[rejected_mode, working_mode]), None);
         });
+    }
+
+    #[test]
+    fn unplugging_a_display_that_failed_setup_cancels_its_retry() {
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::unplugging_a_display_that_failed_setup_cancels_its_retry", || {
+            let mut rig = Rig::start();
+            let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let crtc = smithay::reexports::drm::control::from_u32(2).unwrap();
+            let mut setup = super::OutputSetup::default();
+            let [rejected_mode, working_mode] = test_modes();
+            for disconnected_crtc in [Some(crtc), None] {
+                assert_eq!(setup.scan_action(ConnectorChange::Connected, connector, Some(crtc), &[rejected_mode]), Some(ConnectorAction::Connect(crtc)));
+                let (output, _, _) = super::prepare_output(&mut setup, connector, "HDMI-A-1".into(), rig.panels[0].physical_properties(), &[rejected_mode], None, None).unwrap();
+                let result = super::initialize_and_publish::<TestBackend, (), _>(&mut setup, connector, &rig.state.display_handle, &mut rig.state.space, &output, || Err("mode rejected"));
+                assert_eq!(result, Err("mode rejected"));
+                assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, connector, Some(crtc), &[working_mode]), Some(ConnectorAction::Connect(crtc)));
+                assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, connector, None, &[working_mode]), None);
+                assert_eq!(setup.scan_action(ConnectorChange::Disconnected, connector, disconnected_crtc, &[]), disconnected_crtc.map(ConnectorAction::Disconnect));
+                assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, connector, Some(crtc), &[working_mode]), None, "a disconnected display cannot retry setup");
+            }
+        });
+    }
+
+    #[test]
+    fn a_working_tile_stays_mapped_until_the_whole_display_is_ready() {
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::a_working_tile_stays_mapped_until_the_whole_display_is_ready", || {
+            let mut rig = Rig::start();
+            let tile = rig.attach_sized("DP-1", 2560, 2880);
+            let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let crtc = smithay::reexports::drm::control::from_u32(2).unwrap();
+            let mut setup = super::OutputSetup::default();
+            let ([_, whole_tile], [tile_mode, _, whole_mode]) = tiled_display();
+            let physical = tile.physical_properties();
+            let mut try_setup = |rig: &mut Rig, change, modes: &[super::DrmMode], result| {
+                assert_eq!(setup.scan_action(change, connector, Some(crtc), modes), Some(ConnectorAction::Connect(crtc)));
+                setup.forget(connector);
+                let (output, selected, _) = super::prepare_output(&mut setup, connector, "DP-2".into(), physical.clone(), modes, None, None).unwrap();
+                let result = super::initialize_and_publish::<TestBackend, _, _>(&mut setup, connector, &rig.state.display_handle, &mut rig.state.space, &output, || result);
+                result.ok().map(|()| selected)
+            };
+            assert!(try_setup(&mut rig, ConnectorChange::Connected, &[tile_mode], Err("tile mode rejected")).is_none());
+            // The scanner now reports a whole mode for the connector
+            // whose tile mode failed. DP-1 is its active sibling.
+            super::set_up_with_tiles(&mut rig, Some(whole_tile), |rig| try_setup(rig, ConnectorChange::ModesChanged, &[whole_mode], Err("whole mode rejected")), |rig| rig.detach("DP-1"));
+            assert!(rig.state.space.output_geometry(&tile).is_some(), "rejecting the whole mode must leave the working tile mapped");
+            assert!(!rig.state.space.outputs().any(|output| output.name() == "DP-2"));
+
+            super::set_up_with_tiles(&mut rig, Some(whole_tile), |_| None, |rig| rig.detach("DP-1"));
+            assert!(rig.state.space.output_geometry(&tile).is_some(), "a deferred setup must leave the working tile mapped");
+            super::set_up_with_tiles(&mut rig, Some(whole_tile), |rig| try_setup(rig, ConnectorChange::ModesChanged, &[whole_mode, tile_mode], Ok(())), |rig| rig.detach("DP-1"));
+            assert!(rig.state.space.outputs().any(|output| output.name() == "DP-2"));
+            assert!(rig.state.space.output_geometry(&tile).is_none());
+        });
+    }
+
+    #[test]
+    fn an_unpublished_whole_connector_cannot_strand_its_sibling() {
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::an_unpublished_whole_connector_cannot_strand_its_sibling", || {
+            let mut rig = Rig::start();
+            let ([left, right], [rejected_mode, working_mode, whole_mode]) = tiled_display();
+            let [tile, whole] = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+            let [tile_crtc, whole_crtc] = [3, 4].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+            let mut setup = super::OutputSetup::default();
+            let physical = rig.panels[0].physical_properties();
+
+            assert_eq!(setup.scan_action(ConnectorChange::Connected, tile, Some(tile_crtc), &[]), Some(ConnectorAction::Connect(tile_crtc)));
+            assert!(super::prepare_output(&mut setup, tile, "DP-1".into(), physical.clone(), &[], None, None).is_none());
+
+            assert_eq!(setup.scan_action(ConnectorChange::Connected, whole, Some(whole_crtc), &[whole_mode]), Some(ConnectorAction::Connect(whole_crtc)));
+            let (output, _, _) = super::prepare_output(&mut setup, whole, "DP-2".into(), physical.clone(), &[whole_mode], None, None).unwrap();
+            let result = super::initialize_and_publish::<TestBackend, (), _>(&mut setup, whole, &rig.state.display_handle, &mut rig.state.space, &output, || Err("whole mode rejected"));
+            assert_eq!(result, Err("whole mode rejected"));
+            assert!(rig.state.space.output_geometry(&output).is_none());
+
+            let mut group = vec![
+                super::TileMember { connector: tile, tile: left, published_mode: None, powered_on: false },
+                super::TileMember { connector: whole, tile: right, published_mode: None, powered_on: false },
+            ];
+            let mut covered = super::CoveredTiles::default();
+            let mut attempts = Vec::new();
+            for (mode, outcome) in [(rejected_mode, Err("tile mode rejected")), (working_mode, Ok(()))] {
+                if outcome.is_ok() {
+                    assert_eq!(setup.scan_action(ConnectorChange::Disconnected, whole, Some(whole_crtc), &[]), Some(ConnectorAction::Disconnect(whole_crtc)));
+                    group.retain(|member| member.connector != whole);
+                }
+                if setup.scan_action(ConnectorChange::ModesChanged, tile, Some(tile_crtc), &[mode]) == Some(ConnectorAction::Connect(tile_crtc)) {
+                    setup.forget(tile);
+                    if !covered.cover_if_whole_is_live(&group, tile) {
+                        let (output, selected, _) = super::prepare_output(&mut setup, tile, "DP-1".into(), physical.clone(), &[mode], None, None).unwrap();
+                        attempts.push(selected);
+                        let result = super::initialize_and_publish::<TestBackend, _, _>(&mut setup, tile, &rig.state.display_handle, &mut rig.state.space, &output, || outcome);
+                        assert_eq!(result, outcome);
+                    }
+                }
+            }
+            assert_eq!(attempts, [rejected_mode, working_mode], "a failed whole connector must not stop its sibling's retries");
+            assert!(rig.state.space.outputs().any(|output| output.name() == "DP-1"));
+            assert!(covered.uncover(whole, None).is_empty());
+        });
+    }
+
+    #[test]
+    fn a_saved_tile_mode_keeps_the_working_sibling_mapped() {
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::a_saved_tile_mode_keeps_the_working_sibling_mapped", || {
+            let mut rig = Rig::start();
+            let tile = rig.attach_sized("DP-1", 2560, 2880);
+            let ([_, whole_tile], [rejected_mode, tile_mode, whole_mode]) = tiled_display();
+            let connector = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let crtc = smithay::reexports::drm::control::from_u32(2).unwrap();
+            let mut setup = super::OutputSetup::default();
+            let physical = tile.physical_properties();
+            assert_eq!(setup.scan_action(ConnectorChange::Connected, connector, Some(crtc), &[rejected_mode]), Some(ConnectorAction::Connect(crtc)));
+            let (output, _, _) = super::prepare_output(&mut setup, connector, "DP-2".into(), physical.clone(), &[rejected_mode], None, None).unwrap();
+            let result = super::initialize_and_publish::<TestBackend, (), _>(&mut setup, connector, &rig.state.display_handle, &mut rig.state.space, &output, || Err("mode rejected"));
+            assert_eq!(result, Err("mode rejected"));
+
+            let modes = [whole_mode, tile_mode];
+            let config = olo_protocol::OutputConfig { mode: Some(olo_protocol::Mode { width: 2560, height: 2880, refresh: super::WlMode::from(tile_mode).refresh }), ..Default::default() };
+            assert_eq!(setup.scan_action(ConnectorChange::ModesChanged, connector, Some(crtc), &modes), Some(ConnectorAction::Connect(crtc)));
+            setup.forget(connector);
+            super::set_up_with_tiles(
+                &mut rig,
+                Some(whole_tile),
+                |rig| {
+                    let (output, selected, _) = super::prepare_output(&mut setup, connector, "DP-2".into(), physical, &modes, Some(&config), None).unwrap();
+                    assert_eq!(selected, tile_mode);
+                    super::initialize_and_publish::<TestBackend, _, ()>(&mut setup, connector, &rig.state.display_handle, &mut rig.state.space, &output, || Ok(())).ok().map(|()| selected)
+                },
+                |rig| rig.detach("DP-1"),
+            );
+            assert!(rig.state.space.outputs().any(|output| output.name() == "DP-2"));
+            assert!(rig.state.space.output_geometry(&tile).is_some(), "an accepted tile mode must not remove the working sibling");
+        });
+    }
+
+    #[test]
+    fn a_live_whole_display_covers_a_late_tile_until_disconnect() {
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::a_live_whole_display_covers_a_late_tile_until_disconnect", || {
+            let mut rig = Rig::start();
+            let ([left, right], [_, tile_mode, _]) = tiled_display();
+            let whole_output = rig.attach_sized("DP-2", 5120, 2880);
+            let [tile, whole] = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+            let mut setup = super::OutputSetup::default();
+            let mut covered = super::CoveredTiles::default();
+            let tile_crtc = smithay::reexports::drm::control::from_u32(3).unwrap();
+            let group = [
+                super::TileMember { connector: tile, tile: left, published_mode: None, powered_on: false },
+                super::TileMember { connector: whole, tile: right, published_mode: whole_output.current_mode(), powered_on: true },
+            ];
+            assert_eq!(setup.scan_action(ConnectorChange::Connected, tile, Some(tile_crtc), &[tile_mode]), Some(ConnectorAction::Connect(tile_crtc)));
+            assert!(covered.cover_if_whole_is_live(&group, tile));
+            assert!(!rig.state.space.outputs().any(|output| output.name() == "DP-1"));
+
+            let [other_tile, other_whole] = [10, 11].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+            covered.cover(other_tile, other_whole);
+            rig.detach("DP-2");
+            let back = covered.uncover(whole, None);
+            assert_eq!(back, [tile]);
+            assert_eq!(covered.uncover(other_whole, Some(right)), [other_tile]);
+            assert_eq!(covered.restore_mode(other_tile), Some(right));
+            assert_eq!(covered.uncover(other_whole, None), [other_tile]);
+            assert_eq!(covered.restore_mode(other_tile), None);
+            for connector in back {
+                let (output, _, _) = super::prepare_output(&mut setup, connector, "DP-1".into(), whole_output.physical_properties(), &[tile_mode], None, None).unwrap();
+                super::initialize_and_publish::<TestBackend, (), ()>(&mut setup, connector, &rig.state.display_handle, &mut rig.state.space, &output, || Ok(())).unwrap();
+            }
+            assert!(rig.state.space.outputs().any(|output| output.name() == "DP-1"));
+        });
+    }
+
+    #[derive(Default)]
+    struct FixtureTiles {
+        setup: super::OutputSetup,
+        covered: super::CoveredTiles,
+    }
+
+    fn fixture_tiles(output: &super::Output) -> &std::cell::RefCell<FixtureTiles> {
+        output.user_data().insert_if_missing(std::cell::RefCell::<FixtureTiles>::default);
+        output.user_data().get().unwrap()
+    }
+
+    fn fixture_tile_group(state: &super::AnvilState<crate::test_panels::TestBackend>, sibling: Option<&super::Output>, owner: &super::Output) -> [super::TileMember; 2] {
+        use super::Backend as _;
+        let (tiles, _) = tiled_display();
+        let connectors = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+        std::array::from_fn(|index| {
+            let output = [sibling, Some(owner)][index];
+            super::TileMember {
+                connector: connectors[index],
+                tile: tiles[index],
+                published_mode: output.and_then(|output| output.current_mode()),
+                powered_on: output.is_some_and(|output| state.backend_data.output_on(output)),
+            }
+        })
+    }
+
+    fn fixture_tile_commit(state: &mut super::AnvilState<crate::test_panels::TestBackend>, output: &super::Output, previous: super::WlMode, was_on: bool) -> bool {
+        use super::Backend as _;
+        let ([_, right], [_, tile_mode, whole_mode]) = tiled_display();
+        let sibling = state.backend_data.test_display("DP-1").ok().or_else(|| state.space.outputs().find(|output| output.name() == "DP-1").cloned());
+        let [connector, whole] = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+        let now_on = state.backend_data.output_on(output);
+        let mut fixture = fixture_tiles(output).borrow_mut();
+        let FixtureTiles { setup, covered } = &mut *fixture;
+        match super::tile_mode_change(right, (previous, was_on), (output.current_mode().unwrap(), now_on)) {
+            Some(super::TileModeChange::Cover) => {
+                let Some(sibling) = sibling.filter(|sibling| state.space.output_geometry(sibling).is_some()) else { return false };
+                covered.cover(connector, whole);
+                state.test_display_gone(&sibling);
+            }
+            Some(super::TileModeChange::Uncover) => {
+                let group = fixture_tile_group(state, sibling.as_ref().filter(|sibling| state.space.output_geometry(sibling).is_some()), output);
+                let back = covered.uncover_as_tiles(whole, right, &group, setup);
+                let Some(sibling) = sibling.filter(|_| back.contains(&connector)) else { return false };
+                let saved = configured_mode(whole_mode.into());
+                let (restored, selected, _) =
+                    super::prepare_output(setup, connector, sibling.name(), sibling.physical_properties(), &[whole_mode, tile_mode], Some(&saved), covered.restore_mode(connector)).unwrap();
+                assert!(restored.modes().contains(&whole_mode.into()));
+                sibling.change_current_state(Some(selected.into()), None, None, None);
+                state.plug_display("DP-1", true).unwrap();
+                covered.forget(connector);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn configured_mode(mode: super::WlMode) -> olo_protocol::OutputConfig {
+        olo_protocol::OutputConfig { mode: Some(olo_protocol::Mode { width: mode.size.w, height: mode.size.h, refresh: mode.refresh }), ..Default::default() }
+    }
+
+    #[test]
+    fn a_mode_change_covers_a_sibling_only_after_the_configuration_commits() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_mode_change_covers_a_sibling_only_after_the_configuration_commits", || {
+            let mut rig = Rig::start();
+            let a = rig.attach_sized("DP-1", 2560, 2880);
+            let b = rig.attach_sized("DP-2", 2560, 2880);
+            let other = rig.attach("DP-3");
+            let (_, [_, _, whole]) = tiled_display();
+            let whole = super::WlMode::from(whole);
+            let tile = b.current_mode().unwrap();
+            b.add_mode(whole);
+            rig.state.backend_data.allow_resolution_change = true;
+            rig.state.backend_data.on_mode_commit = Some(fixture_tile_commit);
+
+            rig.state.backend_data.refused_refresh = Some(whole.refresh);
+            assert!(rig.state.configure_output("DP-2", configured_mode(whole)).unwrap_err().contains("refused that refresh"));
+            assert_eq!(b.current_mode(), Some(tile));
+            assert!(rig.state.space.output_geometry(&a).is_some());
+            rig.state.backend_data.refused_refresh = None;
+
+            rig.state.backend_data.refuses_vrr = true;
+            let mut refused = configured_mode(whole);
+            refused.vrr = Some(true);
+            assert!(rig.state.configure_output("DP-2", refused).unwrap_err().contains("vary its refresh"));
+            assert_eq!(b.current_mode(), Some(tile));
+            assert!(rig.state.space.output_geometry(&a).is_some());
+
+            rig.state.configure_output("DP-2", configured_mode(whole)).unwrap();
+            assert_eq!(b.current_mode(), Some(whole));
+            assert!(rig.state.space.output_geometry(&a).is_none(), "an accepted whole mode must cover its sibling");
+            assert!(rig.state.space.output_geometry(&other).is_some());
+        });
+    }
+
+    #[test]
+    fn a_mode_change_restores_a_covered_sibling_in_tile_mode() {
+        use crate::test_panels::{Rig, isolated};
+        isolated("udev::tests::a_mode_change_restores_a_covered_sibling_in_tile_mode", || {
+            let mut rig = Rig::start();
+            let a = rig.attach_sized("DP-1", 2560, 2880);
+            let b = rig.attach_sized("DP-2", 5120, 2880);
+            let (_, [_, tile, whole]) = tiled_display();
+            let (tile, whole) = (super::WlMode::from(tile), super::WlMode::from(whole));
+            a.add_mode(whole);
+            a.set_preferred(whole);
+            b.add_mode(tile);
+            b.change_current_state(Some(whole), None, None, None);
+            rig.state.test_display_gone(&a);
+            let [tile_handle, whole_handle] = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+            fixture_tiles(&b).borrow_mut().covered.cover(tile_handle, whole_handle);
+            rig.state.backend_data.allow_resolution_change = true;
+            rig.state.backend_data.on_mode_commit = Some(fixture_tile_commit);
+            rig.state.backend_data.refuses_vrr = true;
+            let mut refused = configured_mode(tile);
+            refused.vrr = Some(true);
+            assert!(rig.state.configure_output("DP-2", refused).unwrap_err().contains("vary its refresh"));
+            assert_eq!(b.current_mode(), Some(whole));
+            assert!(rig.state.space.output_geometry(&a).is_none());
+
+            rig.state.configure_output("DP-2", configured_mode(tile)).unwrap();
+            assert_eq!(b.current_mode(), Some(tile));
+            assert!(rig.state.space.output_geometry(&a).is_some(), "leaving the whole mode must restore its sibling");
+            assert_eq!(a.current_mode(), Some(tile));
+            assert!(a.modes().contains(&whole));
+        });
+    }
+
+    fn check_enabling_a_whole_output(case: &str, choose_while_off: bool) {
+        use super::Backend as _;
+        use crate::test_panels::{Rig, isolated};
+        isolated(case, || {
+            let mut rig = Rig::start();
+            let a = rig.attach_sized("DP-1", 2560, 2880);
+            let b = rig.attach_sized("DP-2", 2560, 2880);
+            let (_, [_, _, whole]) = tiled_display();
+            let whole = super::WlMode::from(whole);
+            b.add_mode(whole);
+            rig.state.backend_data.allow_resolution_change = true;
+            rig.state.backend_data.on_mode_commit = Some(fixture_tile_commit);
+
+            let off = olo_protocol::OutputConfig { enabled: Some(false), ..Default::default() };
+            rig.state.configure_output("DP-2", off.clone()).unwrap();
+            assert!(!rig.state.backend_data.output_on(&b));
+            assert!(rig.state.space.output_geometry(&a).is_some());
+            let mut on = olo_protocol::OutputConfig { enabled: Some(true), ..Default::default() };
+            if choose_while_off {
+                rig.state.configure_output("DP-2", configured_mode(whole)).unwrap();
+                assert_eq!(b.current_mode(), Some(whole));
+                assert!(!rig.state.backend_data.output_on(&b));
+                assert!(rig.state.space.output_geometry(&a).is_some());
+            } else {
+                on.mode = configured_mode(whole).mode;
+            }
+            rig.state.configure_output("DP-2", on).unwrap();
+            assert_eq!(b.current_mode(), Some(whole));
+            assert!(rig.state.backend_data.output_on(&b));
+            assert!(rig.state.space.output_geometry(&b).is_some());
+            assert!(rig.state.space.output_geometry(&a).is_none(), "a whole output must cover the sibling when it turns on");
+
+            rig.state.configure_output("DP-2", off).unwrap();
+            assert!(!rig.state.backend_data.output_on(&b));
+            assert!(rig.state.space.output_geometry(&a).is_none(), "powering off a whole output must not uncover its sibling");
+        });
+    }
+
+    #[test]
+    fn enabling_and_choosing_whole_in_one_configuration_covers_the_sibling() {
+        check_enabling_a_whole_output("udev::tests::enabling_and_choosing_whole_in_one_configuration_covers_the_sibling", false);
+    }
+
+    #[test]
+    fn enabling_an_output_already_configured_to_whole_covers_the_sibling() {
+        check_enabling_a_whole_output("udev::tests::enabling_an_output_already_configured_to_whole_covers_the_sibling", true);
+    }
+
+    #[test]
+    fn a_failed_sibling_can_retry_as_a_tile_after_leaving_whole_mode() {
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::a_failed_sibling_can_retry_as_a_tile_after_leaving_whole_mode", || {
+            let mut rig = Rig::start();
+            let ([left, _], [rejected_mode, tile_mode, whole_mode]) = tiled_display();
+            let b = rig.attach_sized("DP-2", 5120, 2880);
+            b.add_mode(tile_mode.into());
+            b.change_current_state(Some(whole_mode.into()), None, None, None);
+            rig.state.backend_data.allow_resolution_change = true;
+            rig.state.backend_data.on_mode_commit = Some(fixture_tile_commit);
+            let a = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let crtc = smithay::reexports::drm::control::from_u32(3).unwrap();
+            let mut physical = b.physical_properties();
+            physical.serial_number = "DP-1".into();
+            let fixture = fixture_tiles(&b);
+            {
+                let mut before = fixture.borrow_mut();
+                let (output, _, _) = super::prepare_output(&mut before.setup, a, "DP-1".into(), physical.clone(), &[rejected_mode], None, None).unwrap();
+                let rejected = super::initialize_and_publish::<TestBackend, (), _>(&mut before.setup, a, &rig.state.display_handle, &mut rig.state.space, &output, || Err("mode rejected"));
+                assert_eq!(rejected, Err("mode rejected"));
+            }
+
+            rig.state.configure_output("DP-2", configured_mode(tile_mode.into())).unwrap();
+            let mut after = fixture.borrow_mut();
+            let offered = [whole_mode, tile_mode];
+            assert_eq!(after.setup.scan_action(ConnectorChange::ModesChanged, a, Some(crtc), &offered), Some(ConnectorAction::Connect(crtc)));
+            assert!(!after.covered.cover_if_whole_is_live(&fixture_tile_group(&rig.state, None, &b), a));
+            let restore_as = after.covered.restore_mode(a);
+            super::set_up_with_tiles(
+                &mut rig,
+                Some(left),
+                |rig| {
+                    let (output, selected, _) = super::prepare_output(&mut after.setup, a, "DP-1".into(), physical, &offered, None, restore_as).unwrap();
+                    super::initialize_and_publish::<TestBackend, _, ()>(&mut after.setup, a, &rig.state.display_handle, &mut rig.state.space, &output, || Ok(())).ok().map(|()| selected)
+                },
+                |rig| rig.detach("DP-2"),
+            );
+            assert!(rig.state.space.output_geometry(&b).is_some(), "a retry must not undo the requested tile arrangement");
+            let restored = rig.state.space.outputs().find(|output| output.name() == "DP-1").unwrap();
+            assert_eq!(restored.current_mode(), Some(tile_mode.into()));
+            assert!(restored.modes().contains(&whole_mode.into()));
+        });
+    }
+
+    #[test]
+    fn an_output_configured_to_whole_while_off_does_not_block_a_tile_retry() {
+        use super::Backend as _;
+        use crate::test_panels::{Rig, TestBackend, isolated};
+        isolated("udev::tests::an_output_configured_to_whole_while_off_does_not_block_a_tile_retry", || {
+            let mut rig = Rig::start();
+            let (_, [rejected_mode, tile_mode, whole_mode]) = tiled_display();
+            let b = rig.attach_sized("DP-2", 2560, 2880);
+            let extra = rig.attach("DP-3");
+            b.add_mode(whole_mode.into());
+            rig.state.backend_data.allow_resolution_change = true;
+            rig.state.backend_data.on_mode_commit = Some(fixture_tile_commit);
+            let a = smithay::reexports::drm::control::from_u32(1).unwrap();
+            let crtc = smithay::reexports::drm::control::from_u32(3).unwrap();
+            let mut physical = b.physical_properties();
+            physical.serial_number = "DP-1".into();
+            let fixture = fixture_tiles(&b);
+            {
+                let mut before = fixture.borrow_mut();
+                let first_modes = [rejected_mode];
+                assert_eq!(before.setup.scan_action(ConnectorChange::Connected, a, Some(crtc), &first_modes), Some(ConnectorAction::Connect(crtc)));
+                let (output, _, _) = super::prepare_output(&mut before.setup, a, "DP-1".into(), physical.clone(), &first_modes, None, None).unwrap();
+                let rejected = super::initialize_and_publish::<TestBackend, (), _>(&mut before.setup, a, &rig.state.display_handle, &mut rig.state.space, &output, || Err("mode rejected"));
+                assert_eq!(rejected, Err("mode rejected"));
+            }
+
+            let off = olo_protocol::OutputConfig { enabled: Some(false), ..Default::default() };
+            rig.state.configure_output("DP-2", off.clone()).unwrap();
+            rig.state.configure_output("DP-2", configured_mode(whole_mode.into())).unwrap();
+            assert_eq!(b.current_mode(), Some(whole_mode.into()));
+            assert!(!rig.state.backend_data.output_on(&b));
+            assert!(rig.state.space.output_geometry(&extra).is_some());
+            {
+                let mut retry = fixture.borrow_mut();
+                let modes = [tile_mode];
+                assert_eq!(retry.setup.scan_action(ConnectorChange::ModesChanged, a, Some(crtc), &modes), Some(ConnectorAction::Connect(crtc)));
+                retry.setup.forget(a);
+                if !retry.covered.cover_if_whole_is_live(&fixture_tile_group(&rig.state, None, &b), a) {
+                    let (output, _, _) = super::prepare_output(&mut retry.setup, a, "DP-1".into(), physical, &modes, None, None).unwrap();
+                    super::initialize_and_publish::<TestBackend, (), ()>(&mut retry.setup, a, &rig.state.display_handle, &mut rig.state.space, &output, || Ok(())).unwrap();
+                }
+            }
+            let tile = rig.state.space.outputs().find(|output| output.name() == "DP-1").cloned().expect("the off whole output must let its sibling retry and publish");
+            assert_eq!(tile.current_mode(), Some(tile_mode.into()));
+
+            rig.state.configure_output("DP-2", olo_protocol::OutputConfig { enabled: Some(true), ..Default::default() }).unwrap();
+            assert!(rig.state.backend_data.output_on(&b));
+            assert!(rig.state.space.output_geometry(&tile).is_none(), "enabling the whole panel must retire its sibling");
+            assert!(rig.state.space.output_geometry(&extra).is_some());
+
+            rig.state.configure_output("DP-2", off).unwrap();
+            assert!(!rig.state.backend_data.output_on(&b));
+            assert!(fixture.borrow_mut().covered.cover_if_whole_is_live(&fixture_tile_group(&rig.state, None, &b), a), "powering off must keep existing coverage");
+        });
+    }
+
+    #[test]
+    fn a_scan_tries_the_top_left_whole_connector_before_its_sibling() {
+        let (tiles, [_, _, whole]) = tiled_display();
+        let connectors = [1, 2].map(|id| smithay::reexports::drm::control::from_u32(id).unwrap());
+        let run = |accept_left| {
+            let mut arrivals = [1, 0];
+            super::prioritize_whole_tiles(&mut arrivals, |index| Some(tiles[*index]));
+            let mut group = std::array::from_fn::<_, 2, _>(|index| super::TileMember { connector: connectors[index], tile: tiles[index], published_mode: None, powered_on: false });
+            let mut attempts = Vec::new();
+            for index in arrivals {
+                if super::covering_tile(&group, connectors[index]).is_some() {
+                    continue;
+                }
+                attempts.push(index);
+                if index != 0 || accept_left {
+                    group[index].published_mode = Some(whole.into());
+                    group[index].powered_on = true;
+                }
+            }
+            (attempts, group.map(|member| member.published_mode.is_some()))
+        };
+        assert_eq!([run(true), run(false)], [(vec![0], [true, false]), (vec![0, 1], [false, true])]);
     }
 
     #[test]

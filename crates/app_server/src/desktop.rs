@@ -3344,13 +3344,17 @@ impl<B: Backend + 'static> AnvilState<B> {
 
     fn apply_mirroring_after(&mut self, cleared: Option<&Output>) {
         if self.remap_mirrors(cleared) {
-            self.accents_dismiss();
-            self.follow_main_output();
-            self.windows_back_home();
-            self.lock_outputs_changed();
-            self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
-            self.tell_usable_areas();
+            self.finish_mirroring();
         }
+    }
+
+    fn finish_mirroring(&mut self) {
+        self.accents_dismiss();
+        self.follow_main_output();
+        self.windows_back_home();
+        self.lock_outputs_changed();
+        self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
+        self.tell_usable_areas();
     }
 
     fn remap_mirrors(&mut self, cleared: Option<&Output>) -> bool {
@@ -3562,6 +3566,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             return Err(format!("{name} doesn't offer {}×{}", mode.size.w, mode.size.h));
         }
         let was = (output.current_mode(), self.backend_data.vrr(&output));
+        let was_on = self.backend_data.output_on(&output);
         if config.vrr.is_some() && was.1.is_none() {
             return Err(format!("{name} can't vary its refresh rate"));
         }
@@ -3630,8 +3635,15 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.sensors.turned = None;
         }
         self.apply_output_settings(&output);
-        if self.mirrors.contains(&output) || entry_mirrors(&self.settings.display, &output) || config.enabled.is_some() {
-            self.apply_mirroring_after(switching_off.then_some(&output));
+        let needs_mirroring = self.mirrors.contains(&output) || entry_mirrors(&self.settings.display, &output) || config.enabled.is_some();
+        let remapped = needs_mirroring && self.remap_mirrors(switching_off.then_some(&output));
+        // Re-enabling an output takes effect during remapping.
+        let now_on = self.backend_data.output_on(&output);
+        let changed_displays = was.0.zip(output.current_mode()).is_some_and(|(old, new)| (old.size != new.size || was_on != now_on) && B::output_configuration_committed(self, &output, old, was_on));
+        if needs_mirroring && !changed_displays {
+            if remapped {
+                self.finish_mirroring();
+            }
             self.follow_sensors();
             // A change of scale alone can end a slide too.
             self.swipe_displays_changed();
@@ -3639,12 +3651,17 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.ipc.broadcast(Event::OutputsChanged { outputs: self.output_infos() });
             self.tell_usable_areas();
             return Ok(());
-        }
-        self.space.map_output(&output, before.map(|g| g.loc).unwrap_or_default());
-        if let (Some(old), Some(new)) = (before, self.space.output_geometry(&output)) {
-            self.keep_neighbours(name, old, new);
+        } else if !needs_mirroring {
+            self.space.map_output(&output, before.map(|g| g.loc).unwrap_or_default());
+            if let (Some(old), Some(new)) = (before, self.space.output_geometry(&output)) {
+                self.keep_neighbours(name, old, new);
+            }
         }
         self.display_change_saved(&config);
+        if changed_displays {
+            self.displays_settled();
+            return Ok(());
+        }
         self.refit_turned(&output, before);
         // (Its turning or its light may be wanted now, or no longer.)
         self.follow_sensors();

@@ -2609,6 +2609,14 @@ pub trait Backend {
     fn set_mode(&mut self, _output: &Output, _mode: smithay::output::Mode) -> Result<(), String> {
         Err("This display's resolution can't be changed.".into())
     }
+    /// Reconcile outputs affected by a committed mode or power change. Returns
+    /// whether the display layout needs to settle again.
+    fn output_configuration_committed(_state: &mut AnvilState<Self>, _output: &Output, _previous: smithay::output::Mode, _was_on: bool) -> bool
+    where
+        Self: Sized + 'static,
+    {
+        false
+    }
     /// `output`'s colours changed (`color::apply`): its HDR signal set
     /// or cleared, and every pixel drawn again.
     fn color_changed(&mut self, _output: &Output) -> Result<(), String> {
