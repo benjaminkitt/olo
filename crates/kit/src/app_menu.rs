@@ -95,14 +95,17 @@ pub fn settings_now(cx: &mut WindowCx) -> Option<String> {
 /// submenu too), if any: what a window's bar offers for ⌘,, and what it
 /// leaves the app's windows with no bar ([`note_bar`]).
 pub fn first_settings(menus: &[Menu]) -> Option<String> {
-    fn first(items: &[MenuItem]) -> Option<String> {
-        items.iter().find_map(|item| match item {
+    fn first(menu: &Menu) -> Option<String> {
+        if menu.disabled {
+            return None;
+        }
+        menu.items.iter().find_map(|item| match item {
             MenuItem::Action(a) if a.enabled => settings_target(&a.command).map(str::to_owned),
-            MenuItem::Submenu(m) => first(&m.items),
+            MenuItem::Submenu(m) => first(m),
             _ => None,
         })
     }
-    menus.iter().find_map(|m| first(&m.items))
+    menus.iter().find_map(first)
 }
 
 /// The panel ⌘, opens from a window with no menu bar of its own (a

@@ -5978,8 +5978,10 @@ it.
   a host from before projects. `.detail(text)` after a submenu gives the
   submenu's row a detail too, drawn as an item's is and ending where
   the keys' column ends, so the triangle keeps its own column at the
-  right. A submenu whose items are all dimmed is dimmed itself and
-  doesn't open, and its detail says why (Agent Armada's Accent Colour on
+  right. A submenu is dimmed when all its items are dimmed or the app
+  calls `.enabled(false)` after `.submenu(...)`. Its items and their
+  shortcuts are unavailable while the submenu is disabled. The row's
+  detail can say why (Agent Armada's Accent Colour on
   a host older than accent colours). Its opener's keys (`open_with`)
   follow the item's rule: shown while it has an item to choose, its
   detail in their place once all are dimmed, and the row is measured
@@ -6078,7 +6080,12 @@ it.
   be able to press cmd+q or cmd+w"). A key without the command key
   returns at once (1 ns; 167 ns a chord, opt-level 1). With no
   `agent::set_menus`, the
-  command palette reads and invokes the front window's bar. Titles
+  command palette reads and invokes the front window's bar. The commands
+  socket refreshes that window's menus before `invoke`, or the named
+  window's menus before `invoke_in`. A listed command runs only if at
+  least one matching menu item is enabled. If the menus cannot refresh,
+  a listed command returns `ok: false` with an `error`. A command absent
+  from the menus goes to the app's command handler as usual. Titles
   that don't fit the window (tiled at its least width, a side of Main
   and Stack) go in a » title at the bar's end, its menu ("More Menus",
   to agents too) having them as submenus, as Qt's menu bar extension and
