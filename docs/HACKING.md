@@ -33305,6 +33305,40 @@ installed and ready to use").
   leaves Olo as it is and says which (`held`, status 4;
   `--under-screens` goes ahead). Chrome and the font are put all the
   same. `tools/dev/host-upgrade` does likewise for the dev server.
+  The helper finds the screens itself (`running_screens`): it reads
+  the records in the account's screens folders (`olo-screens` and
+  `tabula-screens` in its runtime folder) and in each Armada run's
+  (the same two names in `r/RUN` under the daemon's `run` in its
+  state folder, under `olo-armada` in the runtime folder, and under
+  `OLO_ARMADA_AGENTS_ROOT`), and looks at the process each record
+  names (`screen_presence`). It doesn't run the installed `olo-screen
+  list`, which leaves out what it can't read and which an install may
+  be there to mend. It looks whatever is installed: a session
+  outlasts a version file that went, and `olo-screen` itself, and an
+  install that mends those is not put under it. Each folder is opened
+  once, never through a link, and read through its descriptor
+  (`Folder`). A folder that isn't there holds no screens, and a
+  process that has ended is a screen that stopped. Everything else
+  stops the look: a folder or a record that can't be read, a link in
+  place of a folder, a run or a record, a record that is no JSON
+  object or names another screen than its file does, a process whose
+  `/proc` files can't be read, and a process with no command line or
+  environment yet, or a session with no whole `OLO_SCREEN` entry in
+  what was read of its environment (a session replaces itself in
+  place after an upgrade, and reads so for a moment; a kernel thread,
+  which never has a command line, is no session). `read_proc_file`
+  asks for 128 KiB in its first `read`, which normally holds the
+  session program's name and most environments in one call. A
+  longer file takes more calls, and `exec` can come between two of
+  them and leave it cut. The look trusts only whole entries, and
+  takes no other screen's name from an environment that is cut or
+  may be. `install` then changes nothing,
+  says `{"error": …}` with the file's name and ends with status 1,
+  `remove` removes nothing, and `status` gives the reason as
+  `running_error` beside an empty `running`. Before, each of those
+  read as no screens, and an install under Armada's automatic
+  catch-up, which never passes `--under-screens`, replaced
+  `olo-app-server` under a running screen (2026-12-21).
 - **Nothing is fetched twice.** `install` asks GitHub which release is
   meant (the newest, or `--tag`) and, where that one is here already,
   fetches nothing (0.1 s; `--again` to fetch it all the same; before,
