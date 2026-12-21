@@ -77,6 +77,9 @@ pub struct Fake {
     pub expire_next: Arc<AtomicBool>,
     /// How many requests have been answered.
     pub requests: Arc<AtomicU64>,
+    /// How many clients have registered (`init_client`): each is one
+    /// "allow?" prompt in the real app.
+    pub registrations: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     save: Option<PathBuf>,
 }
@@ -92,8 +95,16 @@ impl Fake {
         let addr = SocketAddr::from_abstract_name(socket.as_bytes())?;
         let listener = UnixListener::bind_addr(&addr)?;
         listener.set_nonblocking(true)?;
-        let fake = Fake { socket: socket.into(), account: Arc::new(Mutex::new(account)), expire_next: Arc::default(), requests: Arc::default(), stop: Arc::default(), save };
-        let state = State { account: fake.account.clone(), expire_next: fake.expire_next.clone(), requests: fake.requests.clone(), next_client: Arc::new(AtomicU64::new(1)), save: fake.save.clone() };
+        let fake =
+            Fake { socket: socket.into(), account: Arc::new(Mutex::new(account)), expire_next: Arc::default(), requests: Arc::default(), registrations: Arc::default(), stop: Arc::default(), save };
+        let state = State {
+            account: fake.account.clone(),
+            expire_next: fake.expire_next.clone(),
+            requests: fake.requests.clone(),
+            registrations: fake.registrations.clone(),
+            next_client: Arc::new(AtomicU64::new(1)),
+            save: fake.save.clone(),
+        };
         let stop = fake.stop.clone();
         thread::Builder::new().name("onepassword-fake".into()).spawn(move || {
             while !stop.load(Ordering::Acquire) {
@@ -121,6 +132,7 @@ struct State {
     account: Arc<Mutex<FakeAccount>>,
     expire_next: Arc<AtomicBool>,
     requests: Arc<AtomicU64>,
+    registrations: Arc<AtomicU64>,
     next_client: Arc<AtomicU64>,
     save: Option<PathBuf>,
 }
@@ -167,7 +179,10 @@ impl State {
             }
         };
         match request.kind.as_str() {
-            "init_client" => Ok(json!(self.next_client.fetch_add(1, Ordering::Relaxed))),
+            "init_client" => {
+                self.registrations.fetch_add(1, Ordering::Relaxed);
+                Ok(json!(self.next_client.fetch_add(1, Ordering::Relaxed)))
+            }
             "release_client" => Ok(Value::Null),
             "invoke" => {
                 if self.expire_next.swap(false, Ordering::AcqRel) {
