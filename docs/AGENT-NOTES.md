@@ -8243,6 +8243,14 @@ above is of the days before). What met:
   in `managed_tests.rs`, `unreadable` in
   `crates/armada-pty/tests/held_program.rs`), after the child has checked
   its parent's pid and its exact arguments.
+- The same flag refuses the daemon's `/proc/PID/exe` to its own runs, so
+  nothing a run starts can tell the daemon by its program. The status
+  helper compared that file with its own until 2026-12-21 and so sent no
+  reading to any real daemon, while every test passed. A process of a run
+  knows the daemon as the process above it: `/proc/PID/stat` of each
+  process on the way up stays readable, and the daemon's own entry is never
+  read (`status::daemon`). The tests in `apps/armadad/src/status.rs` make a
+  stand-in daemon unreadable in a child that runs one test (`unreadable`).
 - Add Account runs `agy login --no-browser` in a home the Account Pool makes.
   The pool refuses a `.gemini` folder of 0755, so it makes `.gemini` and
   `.gemini/antigravity-cli` 0700 before agy starts. Traced with strace, `agy

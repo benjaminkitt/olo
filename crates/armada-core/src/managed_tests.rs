@@ -381,7 +381,7 @@ fn status_first_preserves_settings_across_upgrade_and_undo() {
         install(cli);
         use crate::engine::status::{Trusted, approved};
         let (stream, _other) = UnixStream::pair().unwrap();
-        let peer = crate::engine::status::daemon(&stream).unwrap();
+        let peer = crate::endpoints::peer_pidfd(&stream).unwrap();
         let consent = Trusted::new(&root, "studio");
         assert_eq!(approved(&peer, cli, &root, &consent.0).as_deref(), Some("studio"));
         assert!(approved(&peer, cli, &root, &Trusted::new(&root, "ana").0).is_none());

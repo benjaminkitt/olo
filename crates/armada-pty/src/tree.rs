@@ -11,9 +11,11 @@ pub fn parent_of(pid: i32) -> Option<i32> {
 
 /// Process `pid`'s parent, and whether it has ended (a zombie, not yet waited for).
 fn stat_of(pid: i32) -> Option<(i32, bool)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // (After the program's name, which is in parentheses and may hold anything, a `)` too.)
-    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    // (After the program's name, which is in parentheses and may hold any bytes, a `)` too,
+    // and ones that are no UTF-8: only what follows its last `)` is read as text.)
+    let after = stat.get(stat.iter().rposition(|&b| b == b')')? + 1..)?;
+    let mut fields = std::str::from_utf8(after).ok()?.split_ascii_whitespace();
     let ended = fields.next()? == "Z";
     Some((fields.next()?.parse().ok()?, ended))
 }
@@ -161,5 +163,24 @@ mod tests {
             _ => None,
         };
         assert_eq!(below_with(700, 100, &mut endless), Below::Gone);
+    }
+
+    /// A program's name is whatever bytes its file's name has, cut at 15: a process named
+    /// in bytes that are no UTF-8 has its parent all the same.
+    #[test]
+    fn the_parent_of_a_process_whose_name_is_no_utf8_is_read() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let named = dir.path().join(std::ffi::OsStr::from_bytes(b"reads-\xff\xfe"));
+        std::os::unix::fs::symlink("/bin/cat", &named).unwrap();
+        // (It waits for its input's end, so it is there to be read.)
+        let mut child = olo_armada_proto::fds::command(&named).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        let name = std::fs::read(format!("/proc/{pid}/comm")).unwrap();
+        let parent = parent_of(pid);
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert_eq!(name, b"reads-\xff\xfe\n", "the stand-in isn't named in those bytes");
+        assert_eq!(parent, i32::try_from(std::process::id()).ok());
     }
 }

@@ -40141,7 +40141,18 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     an enabled model bucket. Its own limit screen can confirm zero.
     A status report can request a recheck. It cannot trigger or prevent
     a pause or stop. Use its percentage for display only when the window
-    has no independent reading.
+    has no independent reading. The status helper (`olo-armadad hook
+    quota-v1`) sends its report only to the daemon its run is under
+    (`status::daemon`). It cannot read the daemon's `/proc/PID/exe`,
+    since `olo-armadad` is undumpable, so it checks that the socket's
+    listener (`SO_PEERPIDFD`) is above it: it follows each parent in
+    `/proc/PID/stat` up to the listener, holding each process by a
+    pidfd. The check does not look at the listener's program. The
+    daemon checks the helper on its own side (`Binding::accepts`). The
+    helper needs a `/proc` of its own pid namespace: where
+    `/proc/self` is not its own pid (a nested namespace that kept the
+    outer mount), it takes no listener for the daemon and sends
+    nothing.
   - For each bucket and window the row retains the last sample per
     source and whether a recheck was requested. A sample records the
     percentage left before display rounding, its source, observation
