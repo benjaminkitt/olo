@@ -4,6 +4,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-21
+
+### Agent Screen logs
+
+*04:29* — Log Viewer lists each screen's startup, program and recorder logs in its File menu. When names match, their paths distinguish the entries.
+
+![Agent Screen logs](2026-12-21/042919-agent-screen-logs.png)
+
 ## 2026-12-20
 
 ### Tracker labels for filenames with line breaks

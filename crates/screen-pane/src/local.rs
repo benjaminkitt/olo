@@ -1002,19 +1002,11 @@ impl Drop for LocalHistoryHandle {
     }
 }
 
-fn capture_folder(views: &Path) -> std::io::Result<tempfile::TempDir> {
-    use std::os::unix::fs::PermissionsExt as _;
-    tempfile::Builder::new().prefix("view-").permissions(std::fs::Permissions::from_mode(0o700)).tempdir_in(views)
-}
-
 fn take_picture_bounded(screen: &Screen, views: &Path, watch: &LiveWatch, generation: &CaptureGeneration) -> Result<Shot, String> {
     let mut client = watch.connect(screen, generation)?;
     // The compositor can finish saving after its socket is closed. Each
     // request owns the folder for both its picture and its .part file.
-    let folder = capture_folder(views).map_err(|e| e.to_string())?;
-    // Keep a relative runtime path relative when TempDir returns an absolute path.
-    let name = folder.path().file_name().ok_or("the screenshot directory has no name")?;
-    let path = views.join(name).join("picture.rgba");
+    let (_folder, path) = record::private_picture(views, "view-").map_err(|e| e.to_string())?;
     watch.install_closer(&client, &watch.shot_closer, generation).map_err(|e| e.to_string())?;
     let res = client.request(&Request::Screenshot { path: path.display().to_string(), output: None, window: None, border: true, pointer: true, format: ImageFormat::Rgba, as_shown: false });
     watch.shot_closer.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -2763,8 +2755,8 @@ mod tests {
     fn astra_f11_fallback_capture_paths_are_unique() {
         let folder = crate::test_dir::new("olo-local-f11-");
         let dir = folder.path();
-        let a = capture_folder(dir).unwrap();
-        let b = capture_folder(dir).unwrap();
+        let (a, _) = record::private_picture(dir, "view-").unwrap();
+        let (b, _) = record::private_picture(dir, "view-").unwrap();
         assert!(a.path().starts_with(dir) && b.path().starts_with(dir));
         assert_ne!(a.path(), b.path(), "each fallback request must use its own directory");
     }

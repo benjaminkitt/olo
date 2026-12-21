@@ -36232,3 +36232,5 @@ other: Los {n} vídeos editados se exportan junto a los originales como los MP4 
 
 It closes once it’s sent.
 Se cerrará cuando se haya enviado el mensaje.
+{} · Recorder
+{} · Grabador de pantalla

@@ -16,9 +16,9 @@
 use std::{
     ffi::OsString,
     io::{Read, Write},
-    os::unix::{ffi::OsStrExt, net::UnixStream},
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long the running Chrome has to answer (Chrome's own wait).
@@ -75,7 +75,6 @@ pub fn hand_over(dir: &Path, argv: &[OsString], token: Option<&str>, new_window:
 fn register_place(pid: u32) -> Option<String> {
     use olo_protocol::{Client, Reply, Request};
     use olo_protocol::wlproxy::control_sockets;
-    use std::time::Instant;
 
     let display = std::env::var_os("WAYLAND_DISPLAY")?;
     let display = Path::new(&display).file_name()?;
@@ -115,19 +114,46 @@ fn register_proxy(pid: u32, token: &str, to: &Path, deadline: std::time::Instant
 
 /// Write `msg` to the socket at `path`, and read its answer.
 fn send(path: &Path, msg: &[u8], patience: Duration) -> std::io::Result<Vec<u8>> {
-    let mut s = UnixStream::connect(path)?;
-    s.set_write_timeout(Some(patience))?;
-    s.set_read_timeout(Some(patience))?;
-    s.write_all(msg)?;
-    s.shutdown(std::net::Shutdown::Write)?;
+    let deadline = Instant::now() + patience;
+    let mut stream = olo_protocol::UnixDeadlineStream::connect_until(path, deadline)?;
+    stream.write_all(msg)?;
+    let socket = stream.into_stream();
+    socket.shutdown(std::net::Shutdown::Write)?;
+    let stream = olo_protocol::UnixDeadlineStream::from_stream_until(socket, deadline);
     let mut answer = Vec::new();
-    s.take(64).read_to_end(&mut answer)?;
+    let mut reply = stream.take(64);
+    reply.read_to_end(&mut answer)?;
+    reply.get_ref().check_deadline()?;
     Ok(answer)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorder_cluster_chrome_handoff_times_out_in_connect() {
+        use std::os::{
+            fd::AsRawFd as _,
+            unix::net::{UnixListener, UnixStream},
+        };
+        use std::sync::mpsc;
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = std::fs::File::open(scratch.path()).unwrap();
+        let path = PathBuf::from(format!("/proc/self/fd/{}/SingletonSocket", directory.as_raw_fd()));
+        let server = UnixListener::bind(&path).unwrap();
+        // SAFETY: the listening socket remains owned by this test.
+        assert_eq!(unsafe { libc::listen(server.as_raw_fd(), 0) }, 0);
+        let _waiting = UnixStream::connect(&path).unwrap();
+        let (result_tx, result_rx) = mpsc::channel();
+        let client = std::thread::spawn(move || {
+            let _ = result_tx.send(send(&path, b"test", Duration::from_millis(200)));
+        });
+        let timed_out_before_accept = result_rx.recv_timeout(Duration::from_secs(2)).is_ok_and(|result| result.is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut));
+        drop(server);
+        client.join().unwrap();
+        assert!(timed_out_before_accept, "handoff waited beyond its patience before connecting");
+    }
 
     #[test]
     fn safety_fix1_chrome_leaves_time_to_register_on_the_healthy_proxy() {

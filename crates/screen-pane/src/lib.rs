@@ -10,9 +10,14 @@ mod test_dir;
 
 #[cfg(test)]
 fn private_test_process(test: &str, prefix: &str) -> bool {
+    private_test_process_with(test, prefix, |_| {})
+}
+
+#[cfg(test)]
+fn private_test_process_with(test: &str, prefix: &str, setup: impl FnOnce(&mut std::process::Command)) -> bool {
     use std::{ffi::OsStr, path::PathBuf};
 
-    let (_, test) = test.split_once("::").unwrap();
+    let test = test.strip_prefix(concat!(env!("CARGO_CRATE_NAME"), "::")).unwrap_or(test);
     if std::env::var_os("OLO_LINT_OWN_PROGRAM").is_some() {
         let root = std::env::var_os("OLO_SCREEN_TEST_DIR").map(PathBuf::from).expect("missing private screen test directory");
         assert_eq!(std::env::var_os("OLO_SCREEN_TEST_NAME").as_deref(), Some(OsStr::new(test)));
@@ -20,6 +25,7 @@ fn private_test_process(test: &str, prefix: &str) -> bool {
         assert_eq!(std::env::current_dir().unwrap(), root);
         assert_eq!(std::env::var_os("TMPDIR").as_deref(), Some(root.as_os_str()));
         assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
+        assert_eq!(std::env::var_os("XDG_STATE_HOME").as_deref(), Some(root.join("state").as_os_str()));
         return false;
     }
     let scratch = test_dir::new(prefix);
@@ -29,6 +35,7 @@ fn private_test_process(test: &str, prefix: &str) -> bool {
             .env("OLO_SCREEN_TEST_NAME", test)
             .env("OLO_SCREEN_TEST_DIR", path)
             .env("TMPDIR", path)
+            .env("HOME", path)
             .env("XDG_RUNTIME_DIR", ".")
             .env("XDG_CONFIG_HOME", path.join("config"))
             .env("XDG_STATE_HOME", path.join("state"))
@@ -36,6 +43,7 @@ fn private_test_process(test: &str, prefix: &str) -> bool {
             .env_remove("WAYLAND_SOCKET")
             .env_remove("OLO_SOCKET")
             .env_remove("DBUS_SESSION_BUS_ADDRESS");
+        setup(cmd);
     })
     .expect("screen fixture subprocess");
     true

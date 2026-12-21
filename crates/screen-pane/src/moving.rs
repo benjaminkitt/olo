@@ -23,7 +23,7 @@
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashMap, HashSet},
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read as _, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -138,36 +138,69 @@ fn proxies() -> Vec<PathBuf> {
 /// A request to a proxy, and its answer's lines (to the empty line that
 /// ends a list, or the one line of anything else).
 fn tell(proxy: &Path, line: &str, deadline: Instant) -> Result<Vec<String>, String> {
+    const MAX_LIST_REPLY: u64 = 1024 * 1024;
     let until = deadline.min(Instant::now() + Duration::from_secs(2));
     let mut stream = UnixDeadlineStream::connect_until(proxy, until).map_err(|e| format!("olo-wlproxy at {}: {e}", proxy.display()))?;
-    stream.write_all(format!("{line}\n").as_bytes()).map_err(|e| e.to_string())?;
-    let mut reader = BufReader::new(stream);
+    writeln!(stream, "{line}").map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(stream).take(MAX_LIST_REPLY);
     let list = line == "list";
     let mut out = Vec::new();
-    for l in (&mut reader).lines() {
-        let l = l.map_err(|e| e.to_string())?;
-        if list && l.is_empty() {
+    loop {
+        let mut reply = String::new();
+        reader.read_line(&mut reply).map_err(|e| e.to_string())?;
+        if reply.ends_with('\n') {
+            reply.pop();
+            if reply.ends_with('\r') {
+                reply.pop();
+            }
+            if list && reply.is_empty() {
+                break;
+            }
+        } else if list {
+            return Err("incomplete Wayland proxy list".into());
+        } else if reply.is_empty() {
             break;
         }
-        out.push(l);
+        out.push(reply);
         if !list {
             break;
         }
     }
-    reader.get_ref().check_deadline().map_err(|e| e.to_string())?;
+    reader.get_ref().get_ref().check_deadline().map_err(|e| e.to_string())?;
     Ok(out)
 }
 
+/// Each proxy gets a share of the time left when its turn begins.
+fn proxy_attempts(deadline: Instant) -> impl Iterator<Item = (PathBuf, Instant)> {
+    let mut candidates = proxies().into_iter();
+    std::iter::from_fn(move || {
+        let count = u32::try_from(candidates.len()).unwrap_or(u32::MAX);
+        let proxy = candidates.next()?;
+        let now = Instant::now();
+        let remaining = deadline.checked_duration_since(now)?;
+        Some((proxy, now + remaining / count))
+    })
+}
+
 /// The proxy that has program `pid`'s connection.
-fn proxy_of(pid: u32, deadline: Instant) -> Option<PathBuf> {
+fn proxy_of(pid: u32, deadline: Instant) -> Result<Option<PathBuf>, Refusal> {
     let pid = pid.to_string();
-    proxies().into_iter().take_while(|_| Instant::now() < deadline).find(|p| tell(p, "list", deadline).is_ok_and(|lines| lines.iter().any(|l| l.split(' ').next() == Some(&pid))))
+    let mut silent = false;
+    for (proxy, until) in proxy_attempts(deadline) {
+        match tell(&proxy, "list", until) {
+            Ok(lines) if lines.iter().any(|line| line.split(' ').next() == Some(&pid)) => return Ok(Some(proxy)),
+            Err(_) if Instant::now() >= until => silent = true,
+            _ => {}
+        }
+    }
+    if silent || Instant::now() >= deadline { Err(Refusal::ProxySilent) } else { Ok(None) }
 }
 
 /// Finds the proxy and its protocol version once. Each call moves the
 /// named surface, or all of the program on `from` if no surface is named.
 fn proxy_mover(pid: u32, from: &Place, to: &Place, missing: Refusal, deadline: Instant) -> Result<impl Fn(Option<u32>) -> Result<(), Refusal>, Refusal> {
-    let proxy = proxy_of(pid, deadline).ok_or_else(|| if Instant::now() < deadline { missing } else { Refusal::ProxySilent })?;
+    let move_time = (deadline.saturating_duration_since(Instant::now()) / 2).min(Duration::from_secs(1));
+    let proxy = proxy_of(pid, deadline - move_time)?.ok_or(missing)?;
     let version = proxy_version(&proxy, deadline)?;
     let byte_paths = version >= olo_protocol::wlproxy::BYTE_PATH_VERSION;
     let encode = |path: PathBuf| {
@@ -587,13 +620,13 @@ pub fn send_home(s: &Screen) {
     let from = place.proxied();
     let legacy_home = olo_protocol::wlproxy::legacy_path(&from).map(|path| format!("home {path}"));
     let byte_home = legacy_home.is_none().then(|| format!("home-v4 {}", olo_protocol::wlproxy::encode_path(&from)));
-    for p in proxies().into_iter().take_while(|_| Instant::now() < deadline) {
+    for (proxy, until) in proxy_attempts(deadline) {
         if let Some(home) = &legacy_home {
-            let _ = tell(&p, home, deadline);
-        } else if proxy_version(&p, deadline).is_ok_and(|version| version >= olo_protocol::wlproxy::BYTE_PATH_VERSION)
+            let _ = tell(&proxy, home, until);
+        } else if proxy_version(&proxy, until).is_ok_and(|version| version >= olo_protocol::wlproxy::BYTE_PATH_VERSION)
             && let Some(home) = &byte_home
         {
-            let _ = tell(&p, home, deadline);
+            let _ = tell(&proxy, home, until);
         }
     }
     if Instant::now() >= deadline {
@@ -641,7 +674,6 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
     use std::{
-        io::Read as _,
         os::unix::{
             net::{UnixListener, UnixStream},
             process::CommandExt as _,
@@ -654,41 +686,15 @@ mod tests {
     };
 
     fn isolated_move(name: &str, test: impl FnOnce(PathBuf) + Send + 'static) {
-        const CHILD: &str = "OLO_MOVE_TEST_CHILD";
-        const SCREEN_DIR: &str = "screens";
-        if std::env::var_os(CHILD).is_some() {
-            crate::screens::keep_in_test_folders(SCREEN_DIR.into());
-            crate::test_wait::guarded(move || test(PathBuf::from(".")));
+        if crate::private_test_process_with(name, "mv-", |cmd| {
+            cmd.env("XDG_RUNTIME_DIR", "screens/runtime").env("WAYLAND_DISPLAY", "person").env(olo_protocol::SOCKET_ENV, "person");
+        }) {
             return;
         }
-        // The sockets use paths relative to the private working directory,
-        // so their Unix address length does not depend on TMPDIR.
-        let dir = crate::test_dir::new("mv-");
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", name, "--nocapture"])
-            .current_dir(dir.path())
-            .env_clear()
-            .env(CHILD, "1")
-            .env("XDG_RUNTIME_DIR", Path::new(SCREEN_DIR).join("runtime"))
-            .env("WAYLAND_DISPLAY", "person")
-            .env(olo_protocol::SOCKET_ENV, "person")
-            .env("HOME", dir.path())
-            .env("TMPDIR", dir.path())
-            .spawn()
-            .unwrap();
-        let until = Instant::now() + crate::test_wait::HANG_GUARD;
-        loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                assert!(status.success(), "move fixture failed: {name}");
-                return;
-            }
-            if Instant::now() >= until {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("move fixture hung: {name}");
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
+        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(std::ffi::OsStr::new("screens/runtime")));
+        assert_eq!(std::env::var_os(olo_protocol::SOCKET_ENV).as_deref(), Some(std::ffi::OsStr::new("person")));
+        crate::screens::keep_in_test_folders("screens".into());
+        crate::test_wait::guarded(move || test(PathBuf::from(".")));
     }
 
     fn serve(path: &Path, mut answer: impl FnMut(&str) -> String + Send + 'static) -> JoinHandle<()> {
@@ -732,6 +738,66 @@ mod tests {
     fn stop_server(path: &Path, worker: JoinHandle<()>) {
         drop(UnixStream::connect(path).unwrap());
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn recorder_cluster_proxy_list_requires_a_complete_bounded_reply() {
+        isolated_move(concat!(module_path!(), "::recorder_cluster_proxy_list_requires_a_complete_bounded_reply"), |_| {
+            let mut refused = Vec::new();
+            let oversized = format!("42 {}\n\n", "x".repeat(2 * 1024 * 1024));
+            for reply in ["42 -\n", oversized.as_str(), "42 -\n\n"] {
+                let listener = UnixListener::bind("fixture-list.sock").unwrap();
+                thread::scope(|scope| {
+                    scope.spawn(move || {
+                        let (peer, _) = listener.accept().unwrap();
+                        peer.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+                        let mut request = String::new();
+                        BufReader::new(&peer).read_line(&mut request).unwrap();
+                        assert_eq!(request, "list\n");
+                        let _ = (&peer).write_all(reply.as_bytes());
+                    });
+                    refused.push(tell(Path::new("fixture-list.sock"), "list", Instant::now() + Duration::from_secs(2)).is_err());
+                });
+                std::fs::remove_file("fixture-list.sock").unwrap();
+            }
+            assert_eq!(refused, [true, true, false]);
+        });
+    }
+
+    #[test]
+    fn recorder_cluster_proxy_move_and_home_reach_the_responsive_socket() {
+        isolated_move(concat!(module_path!(), "::recorder_cluster_proxy_move_and_home_reach_the_responsive_socket"), |_| {
+            use std::sync::mpsc;
+            let mut children = (0..2).map(|_| std::process::Command::new("/usr/bin/sleep").arg("30").spawn().unwrap()).collect::<Vec<_>>();
+            let pid = std::process::id();
+            let mut proxy_paths =
+                children.iter().map(std::process::Child::id).chain(std::iter::once(pid)).map(|id| crate::screens::xdg_runtime_dir().join(format!("olo-wlproxy-{id}.sock"))).collect::<Vec<_>>();
+            proxy_paths.sort();
+            let (healthy, silent) = proxy_paths.split_last().unwrap();
+            let _silent = silent.iter().map(|path| UnixListener::bind(path).unwrap()).collect::<Vec<_>>();
+            let (requests, observed) = mpsc::channel();
+            let server = serve(healthy, move |request| match request {
+                "list" => format!("{pid} -\n\n"),
+                "version" => "ok 3\n".into(),
+                other => {
+                    requests.send(other.to_owned()).unwrap();
+                    "ok\n".into()
+                }
+            });
+            let from = Place { screen: Some("qa".into()), wayland_display: "screen".into(), olo_socket: "absent.sock".into(), env: MoveTo::default() };
+            let to = Place { screen: None, wayland_display: "person".into(), olo_socket: "person".into(), env: MoveTo::default() };
+            let moved = proxy_mover(pid, &from, &to, Refusal::NotThroughOlo, Instant::now() + Duration::from_secs(1)).is_ok_and(|move_program| move_program(None).is_ok());
+            send_home(&fixture_screen(&from));
+            stop_server(healthy, server);
+            for child in &mut children {
+                child.kill().unwrap();
+                child.wait().unwrap();
+            }
+            let requests = observed.try_iter().collect::<Vec<_>>();
+            let moved = moved && requests.iter().any(|line| line.starts_with("move "));
+            let went_home = requests.iter().any(|line| line.starts_with("home "));
+            assert_eq!((moved, went_home), (true, true), "the responsive proxy missed Move or Home");
+        });
     }
 
     #[test]

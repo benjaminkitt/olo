@@ -440,9 +440,9 @@ have changed what's on it. Reading the screen works throughout.
 - A dropdown opens with its current item over the field, so the other
   items are above and below it; `select` finds them for you.
 - New windows open focused; `windows` shows which one is.
-- Logs: a screen's session log is
-  `$XDG_RUNTIME_DIR/olo-screens/NAME.log`, and a program started with
-  `run` logs to `NAME-PROGRAM.log` beside it. `olo-logs --print --json`
-  reads Olo's journal.
+- Screen logs are under `$XDG_RUNTIME_DIR/olo-screens/logs`. The session
+  writes `NAME.log`, its recorder writes `recorders/NAME.log`, and a
+  program started with `run` writes `programs/NAME/PROGRAM.log`.
+  `olo-logs --print --json` reads Olo's journal.
 - Don't sign in to the person's accounts, and don't open external URLs,
   unless the task needs it.

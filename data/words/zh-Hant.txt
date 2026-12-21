@@ -35904,3 +35904,5 @@ other: 編輯過的 {n} 部影片會以顯示的名稱匯出為 MP4，儲存在�
 
 It closes once it’s sent.
 郵件送出後會關閉。
+{} · Recorder
+{} · 螢幕錄製

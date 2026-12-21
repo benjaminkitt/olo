@@ -10,7 +10,7 @@ use std::{
     ffi::CString,
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
-    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
     os::unix::ffi::OsStrExt as _,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
@@ -182,6 +182,29 @@ fn open_root_dir(root: &Path) -> Result<OwnedFd, std::io::Error> {
     if fd < 0 { Err(std::io::Error::last_os_error()) } else { Ok(unsafe { OwnedFd::from_raw_fd(fd) }) }
 }
 
+/// Missing paths are checked from an opened parent. A dangling link is an
+/// existing directory entry, even though opening through it returns ENOENT.
+fn open_history_root_if_present(root: &Path) -> std::io::Result<Option<OwnedFd>> {
+    let error = match open_root_dir(root) {
+        Ok(fd) => return Ok(Some(fd)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => error,
+        Err(error) => return Err(error),
+    };
+    let Some(leaf) = root.file_name() else { return Err(error) };
+    let parent = root.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let Some(parent) = open_history_root_if_present(parent)? else { return Ok(None) };
+    let leaf = CString::new(leaf.as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+    let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: the parent and filename are valid and metadata is writable.
+    if unsafe { libc::fstatat(parent.as_raw_fd(), leaf.as_ptr(), metadata.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } == 0 {
+        // It may have appeared since the first open. An unresolved link is
+        // still an error when opened again.
+        return open_root_dir(root).map(Some);
+    }
+    let error = std::io::Error::last_os_error();
+    if error.kind() == std::io::ErrorKind::NotFound { Ok(None) } else { Err(error) }
+}
+
 /// Open screen `name`'s existing directory under `root` via `openat` with
 /// `O_DIRECTORY | O_NOFOLLOW` so a symlink at `root/name` is rejected atomically.
 pub(crate) fn open_screen_dir_fd(root: &Path, name: &str) -> Result<OwnedFd, String> {
@@ -192,6 +215,10 @@ pub(crate) fn open_screen_dir_fd(root: &Path, name: &str) -> Result<OwnedFd, Str
 pub(crate) fn open_screen_dir_if_present(root: &Path, name: &str) -> Result<Option<OwnedFd>, String> {
     crate::screens::require_valid_name(name)?;
     let root_fd = open_root_dir(root).map_err(|e| format!("couldn't open screens folder: {e}"))?;
+    open_screen_child(&root_fd, name)
+}
+
+fn open_screen_child(root_fd: &OwnedFd, name: &str) -> Result<Option<OwnedFd>, String> {
     let cname = CString::new(name).map_err(|_| format!("{name:?} can't name a screen"))?;
     // SAFETY: `root_fd` and `cname` are valid; `O_NOFOLLOW | O_DIRECTORY` refuses symlinks and non-dirs.
     let fd = unsafe { libc::openat(root_fd.as_raw_fd(), cname.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
@@ -923,11 +950,9 @@ fn last_used_fast_checked_from_file(f: &mut std::fs::File, len: u64, name: &str)
 /// screen marker (`screen.json` or `actions.jsonl`) via verified directory fds
 /// (Astra #2–#3: guarded Delete must never trash an unrelated directory).
 pub(crate) fn has_screen_marker_in(root: &Path, name: &str) -> Result<bool, String> {
-    let dfd = match open_screen_dir_fd(root, name) {
-        Ok(fd) => fd,
-        Err(e) if e.contains("No such file") => return Ok(false),
-        Err(e) => return Err(e),
-    };
+    crate::screens::require_valid_name(name)?;
+    let Some(root) = open_history_root_if_present(root).map_err(|e| format!("couldn't open screens folder: {e}"))? else { return Ok(false) };
+    let Some(dfd) = open_screen_child(&root, name)? else { return Ok(false) };
     for marker in ["screen.json", "actions.jsonl"] {
         match openat_regular(&dfd, marker, libc::O_RDONLY, 0) {
             Ok(_) => return Ok(true),
@@ -1107,8 +1132,8 @@ pub(crate) fn clear_in(root: &Path, name: &str) -> Result<(), String> {
     let dir = root.join(name);
     let Ok(read) = std::fs::read_dir(&dir) else { return Ok(()) };
     for e in read.flatten() {
-        let file = e.file_name().to_string_lossy().into_owned();
-        if file == "actions.jsonl" || (file.starts_with("frames-") && file.ends_with(".olof")) {
+        let file = e.file_name();
+        if file == "actions.jsonl" || olo_screen_codec::olof::segment_start(Path::new(&file)).is_some() {
             let Ok(cfile) = CString::new(file.as_bytes()) else { continue };
             // SAFETY: `dfd` is verified non-symlink; `unlinkat` unlinks strictly inside `dfd`.
             if unsafe { libc::unlinkat(dfd.as_raw_fd(), cfile.as_ptr(), 0) } != 0 {
@@ -1124,26 +1149,46 @@ pub(crate) fn clear_in(root: &Path, name: &str) -> Result<(), String> {
 
 /// How much of each screen's history to keep (bytes) and for how long
 /// (ms; None: for ever): Preferences ▸ AI as the person's session has it,
-/// else the screen's own copy, else 512 MB for 30 days.
-pub fn limits(screen: Option<&crate::screens::Screen>) -> (u64, Option<u64>) {
-    use olo_protocol::{Client, Reply, Request};
-    let ask = |c: Option<Client>| match c.map(|mut c| c.request(&Request::GetSettings)) {
-        Some(Ok(Reply::Settings { settings })) => Some(settings.ai),
+/// else the screen's own copy. None while neither answers.
+pub fn limits(screen: Option<&crate::screens::Screen>) -> Option<(u64, Option<u64>)> {
+    use olo_protocol::{Reply, Request};
+    use std::time::{Duration, Instant};
+    let ask = |socket: &Path, deadline| match crate::screens::request_unix_until(socket, &Request::GetSettings, deadline) {
+        Ok(Reply::Settings { settings }) => Some(settings.ai),
         _ => None,
     };
-    let ai = ask(Client::connect().ok()).or_else(|| screen.and_then(|s| ask(Client::connect_to(&s.olo_socket).ok()))).unwrap_or_default();
+    let now = Instant::now();
+    let desktop_until = now + Duration::from_secs(1);
+    let screen_until = now + Duration::from_secs(2);
+    let ai = olo_protocol::socket_path().and_then(|socket| ask(&socket, desktop_until)).or_else(|| screen.and_then(|screen| ask(&screen.olo_socket, screen_until)))?;
     let days = u64::from(ai.screen_history_days);
-    ((u64::from(ai.screen_history_mb.max(16))) << 20, (days > 0).then_some(days * 86_400_000))
+    Some(((u64::from(ai.screen_history_mb.max(16))) << 20, (days > 0).then_some(days * 86_400_000)))
 }
 
-/// Drop what is older than `max_age` from every screen's history, and
-/// the histories left with nothing.
-pub fn prune(max_age: Option<u64>) {
+/// Drop what is older than `max_age` from the histories we can lock.
+/// The caller already holds its recorder lock and may have an open writer.
+pub fn prune(max_age: Option<u64>, held_name: &str, recording: Option<&olo_screen_codec::Writer>) {
     let Some(age) = max_age else { return };
     let root = root_dir();
+    let runtime = crate::screens::dir();
     let cutoff = now_ms().saturating_sub(age);
     for name in names_in(&root) {
+        let _lifecycle = if name == held_name {
+            None
+        } else {
+            let Ok(lock) = crate::screens::try_lock_lifecycle_in(&runtime, &name) else { continue };
+            if !matches!(crate::screens::inspect_screen_in(&runtime, &name), crate::screens::InspectScreen::Stopped) {
+                continue;
+            }
+            Some(lock)
+        };
         let Ok(dfd) = open_screen_dir_fd(&root, &name) else { continue };
+        let _recorder = if name == held_name {
+            None
+        } else {
+            let Ok(lock) = olo_screen_codec::history_files::lock_recorder(dfd.as_fd()) else { continue };
+            Some(lock)
+        };
         let Ok(sdir) = screen_dir_in(&root, &name) else { continue };
         let all = read_in(&root, &name);
         let keep: Vec<&Action> = all.iter().filter(|a| a.at >= cutoff).collect();
@@ -1164,8 +1209,9 @@ pub fn prune(max_age: Option<u64>) {
                 }
             }
         }
-        olo_screen_codec::olof::prune(&sdir, cutoff);
-        if keep.is_empty() {
+        let writer = if name == held_name { recording } else { None };
+        olo_screen_codec::olof::prune(&sdir, cutoff, writer.and_then(olo_screen_codec::Writer::active_segment_start));
+        if keep.is_empty() && writer.is_none() {
             let _ = clear_in(&root, &name);
         }
     }

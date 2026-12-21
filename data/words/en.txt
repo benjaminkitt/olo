@@ -11967,3 +11967,4 @@ Viewer can’t write {}, so that picture is saved beside the original as the PNG
 Viewer can’t write {n} pictures in their original format, so they are saved beside the originals as the PNGs shown.
 The {n} edited videos are exported beside the originals as the MP4s shown.
 It closes once it’s sent.
+{} · Recorder

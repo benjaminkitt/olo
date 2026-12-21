@@ -176,6 +176,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recorder_cluster_oversized_screen_title_uses_its_name() {
+        use std::os::unix::process::CommandExt as _;
+        use std::process::Command;
+        const CHILD: &str = "OLO_TEST_SCREEN_TITLE_ROOT";
+        let root = match std::env::var_os(CHILD) {
+            Some(root) => PathBuf::from(root),
+            None => {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path().canonicalize().unwrap();
+                let result = Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "moving::tests::recorder_cluster_oversized_screen_title_uses_its_name"])
+                    .current_dir(&root)
+                    .env(CHILD, &root)
+                    .env("XDG_RUNTIME_DIR", root.join("runtime"))
+                    .env("XDG_STATE_HOME", root.join("state"))
+                    .env_remove("OLO_SCREENS_STATE")
+                    .env_remove("WAYLAND_DISPLAY")
+                    .output()
+                    .unwrap();
+                assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
+                assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+                return;
+            }
+        };
+        assert_eq!(std::env::current_dir().unwrap(), root);
+        assert_eq!(olo_xdg::runtime_dir(), root.join("runtime"));
+        assert_eq!(olo_xdg::screens_state_dir(), root.join("state/olo/screens"));
+        let screens_dir = screens_dir();
+        let stored = olo_xdg::screens_state_dir().join("qa");
+        std::fs::create_dir_all(&screens_dir).unwrap();
+        std::fs::create_dir_all(&stored).unwrap();
+        let socket = "fixture-socket";
+        std::fs::write(socket, []).unwrap();
+        let mut session = Command::new("/bin/sh").args(["-c", "read _", "--headless"]).stdin(std::process::Stdio::piped()).arg0("olo-session").spawn().unwrap();
+        let descriptor = serde_json::json!({
+            "name": "qa", "pid": session.id(), "wayland_display": "title-fixture", "olo_socket": socket
+        });
+        std::fs::write(screens_dir.join("qa.json"), serde_json::to_vec(&descriptor).unwrap()).unwrap();
+        let title = stored.join("title");
+        std::fs::write(&title, b"  Preview  ").unwrap();
+        let label = || screens().first().map(|screen| screen.label.clone());
+        let regular = label();
+        std::fs::write(&title, b"one\r\ntwo\nthree").unwrap();
+        let multiline = label();
+        std::fs::write(&title, vec![b'x'; 4097]).unwrap();
+        let oversized = label();
+        session.kill().unwrap();
+        session.wait().unwrap();
+        assert_eq!(regular.as_deref(), Some("Preview"));
+        assert_eq!(multiline.as_deref(), Some("one two three"));
+        assert_eq!(oversized.as_deref(), Some("qa"));
+    }
+
+    #[test]
     fn safety_fix1_kit_checks_the_healthy_proxy_after_a_silent_peer() {
         use std::{
             io::{BufRead as _, BufReader, Write as _},
@@ -336,7 +390,6 @@ pub fn screen_env(name: &str, wayland_display: &str, olo_socket: &Path, pid: i32
 /// `$XDG_RUNTIME_DIR/olo-screens`, their sessions alive), by name, but
 /// the one this program is on.
 pub fn screens() -> Vec<RunningScreen> {
-    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
     let dir = screens_dir();
     let own = olo_xdg::display_name();
     let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
@@ -353,18 +406,7 @@ pub fn screens() -> Vec<RunningScreen> {
             {
                 return None;
             }
-            let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path.as_path()).ok()?;
-            let meta = file.metadata().ok()?;
-            const MAX_DESCRIPTOR: u64 = 64 * 1024;
-            if !meta.is_file() || meta.len() > MAX_DESCRIPTOR {
-                return None;
-            }
-            let mut bytes = Vec::with_capacity(meta.len() as usize);
-            file.take(MAX_DESCRIPTOR + 1).read_to_end(&mut bytes).ok()?;
-            if bytes.len() as u64 > MAX_DESCRIPTOR {
-                return None;
-            }
-            let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+            let value: serde_json::Value = serde_json::from_slice(&read_regular(&path, 64 * 1024)?).ok()?;
             (value["name"].as_str() == Some(name)).then_some(value)
         })
         .filter(|v| v["wayland_display"].as_str().is_some_and(|d| d != own))
@@ -378,7 +420,10 @@ pub fn screens() -> Vec<RunningScreen> {
         })
         .filter_map(|v| {
             let name = v["name"].as_str()?.to_owned();
-            let title = std::fs::read_to_string(olo_xdg::screens_state_dir().join(&name).join("title")).ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+            let title = read_regular(&olo_xdg::screens_state_dir().join(&name).join("title"), 4096)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .map(|title| crate::files::display_basename(std::ffi::OsStr::new(title.trim())))
+                .filter(|title| !title.is_empty());
             Some(RunningScreen {
                 label: title.unwrap_or_else(|| name.clone()),
                 name,
@@ -394,6 +439,18 @@ pub fn screens() -> Vec<RunningScreen> {
         .collect();
     out.sort_by_key(|s| s.label.to_lowercase());
     out
+}
+
+fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
+    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= limit).then_some(bytes)
 }
 
 /// A menu item's command for moving to agent screen NAME (after it), and

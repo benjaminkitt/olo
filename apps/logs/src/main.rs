@@ -172,7 +172,8 @@ struct Logs {
     panel: Option<WindowHandle<file_panel::PanelView>>,
     /// The Agent Screens' logs, as last looked for (File ▸ Agent Screen
     /// Logs), and when.
-    screen_logs: (Option<Instant>, Vec<(String, PathBuf)>),
+    screen_logs: (Option<Instant>, Vec<ScreenLog>),
+    screen_logs_pending: bool,
     /// Each message's highlighting as its row shows it, by its line (an
     /// index into `lines`) and the message's length (a message only
     /// grows, by lines that continue it, so the two say what it holds):
@@ -205,6 +206,7 @@ enum Msg {
     Opened(Option<PathBuf>),
     /// Launched again: the search to show and the log to read.
     Launch(Option<String>, Option<PathBuf>),
+    ScreenLogs(Vec<ScreenLog>),
 }
 
 /// Log Viewer's commands: its menus', its list's context menu's and its
@@ -226,7 +228,7 @@ enum Command {
     OpenFile,
     Close,
     Quit,
-    /// A log to read (`file:PATH`: an Agent Screen's, from its menu).
+    /// A log to read, named by `file-hex:` or the older `file:` command.
     File(PathBuf),
 }
 
@@ -245,30 +247,153 @@ impl Command {
             "open-file" => Command::OpenFile,
             "close" => Command::Close,
             "quit" => Command::Quit,
+            c if c.starts_with("file-hex:") => Command::File(decode_log_path(c.strip_prefix("file-hex:")?)?),
             c => Command::File(PathBuf::from(c.strip_prefix("file:").filter(|p| !p.is_empty())?)),
         })
     }
 }
 
-/// The Agent Screens' logs (`$XDG_RUNTIME_DIR/olo-screens/logs`, and
-/// beside the screens from before they had a folder of their own: a
-/// screen's own, `NAME.log`, and each program run there,
-/// `NAME-PROGRAM.log`), the latest written first.
-fn screen_logs() -> Vec<(String, PathBuf)> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from).join("olo-screens");
-    let mut logs: Vec<(std::time::SystemTime, String, PathBuf)> = [dir.join("logs"), dir]
+fn log_file_command(path: &std::path::Path) -> String {
+    use std::fmt::Write as _;
+    let mut command = String::from("file-hex:");
+    for byte in path.as_os_str().as_encoded_bytes() {
+        write!(&mut command, "{byte:02x}").unwrap();
+    }
+    command
+}
+
+fn decode_log_path(hex: &str) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
+    let (pairs, remainder) = hex.as_bytes().as_chunks::<2>();
+    if pairs.is_empty() || !remainder.is_empty() {
+        return None;
+    }
+    let digit = |byte: u8| (byte as char).to_digit(16).map(|n| n as u8);
+    let bytes = pairs.iter().map(|&[high, low]| Some(digit(high)? * 16 + digit(low)?)).collect::<Option<Vec<u8>>>()?;
+    (!bytes.contains(&0)).then(|| PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+}
+
+fn display_relative_log_path(path: &std::path::Path) -> String {
+    use std::fmt::Write as _;
+    let mut shown = String::new();
+    for chunk in path.as_os_str().as_encoded_bytes().utf8_chunks() {
+        shown.push_str(&chunk.valid().replace('\\', "\\\\").replace('\r', "\\r").replace('\n', "\\n"));
+        for byte in chunk.invalid() {
+            write!(&mut shown, "\\x{byte:02X}").unwrap();
+        }
+    }
+    shown
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ScreenLog {
+    name: String,
+    recorder: bool,
+    path: PathBuf,
+    relative: PathBuf,
+}
+
+fn screen_log_labels(logs: &[ScreenLog]) -> Vec<(String, &PathBuf)> {
+    let mut labels = Vec::with_capacity(logs.len());
+    let mut counts = BTreeMap::new();
+    for log in logs {
+        let label = if log.recorder { olo_kit::tr!("{} · Recorder", log.name) } else { log.name.clone() };
+        *counts.entry(label.clone()).or_insert(0usize) += 1;
+        labels.push(label);
+    }
+    labels
         .into_iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "log"))
-        .filter_map(|e| {
-            let at = e.metadata().ok()?.modified().ok()?;
-            Some((at, e.path().file_stem()?.to_string_lossy().into_owned(), e.path()))
+        .zip(logs)
+        .map(|(mut label, log)| {
+            if counts[&label] > 1 {
+                let relative = display_relative_log_path(&log.relative);
+                label.push_str(&format!(" ({relative})"));
+            }
+            (label, &log.path)
         })
-        .collect();
-    logs.sort_by_key(|l| std::cmp::Reverse(l.0));
-    logs.into_iter().take(24).map(|(_, name, path)| (name, path)).collect()
+        .collect()
+}
+
+fn screen_logs_menu(logs: &[ScreenLog], source: Option<&std::path::Path>) -> Menu {
+    let mut menu = Menu::new("Agent Screen Logs");
+    for (name, path) in screen_log_labels(logs) {
+        menu = menu.item(name, log_file_command(path)).checked(source == Some(path.as_path()));
+    }
+    if logs.is_empty() {
+        menu = menu.item("No Agent Screens", "").enabled(false);
+    }
+    menu
+}
+
+/// The Agent Screens' startup, recorder, and program logs, newest first.
+fn screen_logs() -> Vec<ScreenLog> {
+    #[cfg(test)]
+    tests::hold_log_scan();
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(|| PathBuf::from("/tmp"), PathBuf::from).join("olo-screens");
+    screen_logs_in(&dir)
+}
+
+fn screen_logs_in(dir: &std::path::Path) -> Vec<ScreenLog> {
+    use std::{
+        fs::{File, OpenOptions},
+        os::{fd::AsRawFd as _, unix::fs::OpenOptionsExt as _},
+        path::Path,
+    };
+
+    // Read children through the opened directory so a replaced path does
+    // not send the menu through a symlink.
+    let open_dir = |path: &Path| {
+        let fd = OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path).ok()?;
+        let cursor = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        Some((fd, cursor))
+    };
+    let read_logs = |fd: &File, display: &Path| {
+        let cursor = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        std::fs::read_dir(cursor)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = PathBuf::from(entry.file_name());
+                let metadata = entry.metadata().ok()?;
+                if !metadata.is_file() || name.extension().is_none_or(|ext| ext != "log") {
+                    return None;
+                }
+                let path = display.join(&name);
+                let relative = path.strip_prefix(dir).ok()?.to_owned();
+                Some((metadata.modified().ok()?, ScreenLog { name: olo_kit::files::display_basename(name.file_stem()?), recorder: false, path, relative }))
+            })
+            .collect::<Vec<_>>()
+    };
+    let Some((runtime, runtime_cursor)) = open_dir(dir) else { return Vec::new() };
+    let mut entries = read_logs(&runtime, dir);
+    let logs_dir = dir.join("logs");
+    if let Some((logs, logs_cursor)) = open_dir(&runtime_cursor.join("logs")) {
+        entries.extend(read_logs(&logs, &logs_dir));
+        if let Some((recorders, _)) = open_dir(&logs_cursor.join("recorders")) {
+            entries.extend(read_logs(&recorders, &logs_dir.join("recorders")).into_iter().map(|(at, mut log)| {
+                log.recorder = true;
+                (at, log)
+            }));
+        }
+        if let Some((_programs, programs_cursor)) = open_dir(&logs_cursor.join("programs"))
+            && let Ok(screens) = std::fs::read_dir(programs_cursor)
+        {
+            for screen in screens.flatten() {
+                let Some((programs, _)) = open_dir(&screen.path()) else { continue };
+                let name = screen.file_name();
+                let display = logs_dir.join("programs").join(&name);
+                let name = olo_kit::files::display_basename(&name);
+                entries.extend(read_logs(&programs, &display).into_iter().map(|(at, mut log)| {
+                    log.name = format!("{name} · {}", log.name);
+                    (at, log)
+                }));
+            }
+        }
+    }
+    entries.sort_by_key(|item| std::cmp::Reverse(item.0));
+    entries.into_iter().take(24).map(|(_, log)| log).collect()
 }
 
 /// The lines being chosen again for a new query (`Logs::refilter`), a
@@ -449,6 +574,7 @@ impl Logs {
             generation: Arc::new(AtomicU64::new(0)),
             panel: None,
             screen_logs: (None, Vec::new()),
+            screen_logs_pending: false,
             spans: Default::default(),
         };
         logs.start(cx);
@@ -651,7 +777,10 @@ impl Logs {
             grown.dedup_by_key(|g| g.0);
             detail |= self.judge_again(&grown);
         }
-        for l in new {
+        for mut l in new {
+            if l.program.contains(['\r', '\n']) {
+                l.program = olo_kit::files::display_basename(std::ffi::OsStr::new(l.program.as_ref())).into();
+            }
             if self.query.in_time(&l, &self.now) {
                 if !self.programs.contains_key(&l.program) {
                     self.facets = None;
@@ -894,18 +1023,19 @@ impl Logs {
         facets
     }
 
-    fn menus(&mut self) -> Vec<Menu> {
+    fn menus(&mut self, cx: &mut Cx<Self>) -> Vec<Menu> {
         // (Looked for again at most every two seconds.)
-        if self.screen_logs.0.is_none_or(|t| t.elapsed().as_secs() >= 2) {
-            self.screen_logs = (Some(Instant::now()), screen_logs());
+        if !self.screen_logs_pending && self.screen_logs.0.is_none_or(|t| t.elapsed().as_secs() >= 2) {
+            self.screen_logs.0 = Some(Instant::now());
+            let to = cx.messenger();
+            self.screen_logs_pending = std::thread::Builder::new()
+                .name("screen-logs".into())
+                .spawn(move || {
+                    to.send(Msg::ScreenLogs(screen_logs()));
+                })
+                .is_ok();
         }
-        let mut screens = Menu::new("Agent Screen Logs");
-        for (name, path) in &self.screen_logs.1 {
-            screens = screens.item(name.clone(), format!("file:{}", path.display())).checked(self.source.as_ref() == Some(path));
-        }
-        if self.screen_logs.1.is_empty() {
-            screens = screens.item("No Agent Screens", "").enabled(false);
-        }
+        let screens = screen_logs_menu(&self.screen_logs.1, self.source.as_deref());
         vec![
             Menu::new("File").app_items(None).item("Journal", "journal").checked(self.source.is_none()).item("Open Log File…", "open-file").key("o").submenu(screens).close_quit(),
             Menu::new("Edit").item("Copy", "copy").key("c").enabled(self.selected.is_some()).item("Select All", "select-all").key("a").separator().item("Find…", "find").key("f"),
@@ -1020,7 +1150,7 @@ impl Logs {
 /// The window's title for what it reads.
 fn title_of(source: Option<&std::path::Path>) -> String {
     match source {
-        Some(path) => format!("{} — {TITLE}", path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+        Some(path) => format!("{} — {TITLE}", path.file_name().map(olo_kit::files::display_basename).unwrap_or_default()),
         None => TITLE.into(),
     }
 }
@@ -1043,6 +1173,14 @@ impl View for Logs {
 
     fn message(&mut self, message: Msg, cx: &mut Cx<Self>) {
         match message {
+            Msg::ScreenLogs(logs) => {
+                self.screen_logs_pending = false;
+                self.screen_logs.0 = Some(Instant::now());
+                if self.screen_logs.1 != logs {
+                    self.screen_logs.1 = logs;
+                    cx.invalidate();
+                }
+            }
             Msg::Read(generation, update) => {
                 if generation != self.generation.load(Ordering::SeqCst) {
                     return;
@@ -1137,7 +1275,7 @@ impl View for Logs {
         if self.detail_clock != clock_key() {
             self.show_detail(cx);
         }
-        let bar = MenuBar::of(self, cx, |v, _| v.menus());
+        let bar = MenuBar::of(self, cx, |v, cx| v.menus(cx));
 
         // The search and the filters' menus: in one row when there's
         // room, else the menus under the search (the kit's search header).
@@ -1533,6 +1671,226 @@ mod test_language;
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Condvar, Mutex, OnceLock, mpsc};
+
+    type ScanGate = (mpsc::Sender<()>, Mutex<bool>, Condvar);
+    static SCAN_GATE: OnceLock<ScanGate> = OnceLock::new();
+
+    pub(super) fn hold_log_scan() {
+        let Some((entered, released, wake)) = SCAN_GATE.get() else { return };
+        let _ = entered.send(());
+        drop(wake.wait_while(released.lock().unwrap(), |released| !*released).unwrap());
+    }
+
+    #[test]
+    fn recorder_fix1_log_discovery_leaves_the_window_looper_free() {
+        use std::time::Duration;
+        const CHILD: &str = "OLO_LOGS_SCAN_TEST_DIR";
+        let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            let log = root.join("source.log");
+            std::fs::write(&log, "hello\n").unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::recorder_fix1_log_discovery_leaves_the_window_looper_free", "--nocapture"])
+                .current_dir(&root)
+                .env(CHILD, &root)
+                .env("XDG_RUNTIME_DIR", &root)
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env("OLO_LANGUAGE", "en")
+                .output()
+                .unwrap();
+            assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&output.stderr));
+            return;
+        };
+        assert_eq!(std::env::current_dir().unwrap(), root);
+        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(root.as_os_str()));
+        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
+        let _lint = olo_kit::lint::Lint::new();
+        let (entered, scans) = mpsc::channel();
+        SCAN_GATE.set((entered, Mutex::new(false), Condvar::new())).unwrap();
+        let window = olo_kit::open_window(super::WindowOptions::new("Logs", 800.0, 520.0), move |cx| super::Logs::new(super::Settings::default(), Some(root.join("source.log")), cx));
+        scans.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (sent, completed) = mpsc::channel();
+        window.update(move |view, cx| {
+            let _ = view.menus(cx);
+            let _ = view.menus(cx);
+            sent.send(()).unwrap();
+        });
+        let responsive = completed.recv_timeout(Duration::from_secs(1)).is_ok();
+        let duplicate = scans.try_recv().is_ok();
+        let (_, released, wake) = SCAN_GATE.get().unwrap();
+        *released.lock().unwrap() = true;
+        wake.notify_all();
+        assert!(responsive && !duplicate, "log discovery blocked the window or started again while pending");
+    }
+    #[test]
+    fn screen_menu_lists_program_recorder_and_legacy_logs() {
+        crate::test_language::in_language("en", || {
+            let fixture = tempfile::tempdir().unwrap();
+            let runtime = fixture.path().join("olo-screens");
+            let logs = [("qa", "logs/qa.log"), ("qa · Recorder", "logs/recorders/qa.log"), ("qa · editor", "logs/programs/qa/editor.log"), ("legacy", "logs/legacy.log"), ("older", "older.log")];
+            for (_, file) in logs {
+                let path = runtime.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, []).unwrap();
+            }
+            std::os::unix::fs::symlink("qa", runtime.join("logs/programs/alias")).unwrap();
+            std::os::unix::fs::symlink("qa.log", runtime.join("logs/alias.log")).unwrap();
+            std::fs::create_dir(runtime.join("logs/not-a-file.log")).unwrap();
+            let listed: std::collections::BTreeMap<_, _> = super::screen_log_labels(&super::screen_logs_in(&runtime)).into_iter().map(|(label, path)| (label, path.clone())).collect();
+            let expected = logs.into_iter().map(|(name, file)| (name.to_owned(), runtime.join(file))).collect();
+            assert_eq!(listed, expected);
+        });
+    }
+
+    #[test]
+    fn recorder_fix1_menu_labels_are_single_line_and_distinct() {
+        crate::test_language::in_language("en", || {
+            use super::Command;
+            let directory = tempfile::tempdir().unwrap();
+            let runtime = directory.path().join("olo-screens");
+            let files = [
+                ("qa (logs/qa.log)", "logs/qa.log"),
+                ("qa (qa.log)", "qa.log"),
+                ("qa · chrome", "logs/programs/qa/chrome.log"),
+                ("qa · Recorder (logs/recorders/qa.log)", "logs/recorders/qa.log"),
+                ("qa · Recorder (logs/programs/qa/Recorder.log)", "logs/programs/qa/Recorder.log"),
+                ("qa · foo bar (logs/programs/qa/foo\\nbar.log)", "logs/programs/qa/foo\nbar.log"),
+                ("qa · foo bar (logs/programs/qa/foo bar.log)", "logs/programs/qa/foo bar.log"),
+                ("legacy copy", "logs/legacy\r\ncopy.log"),
+            ];
+            for (_, file) in files {
+                let path = runtime.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, []).unwrap();
+            }
+            let logs = super::screen_logs_in(&runtime);
+            let source = runtime.join("qa.log");
+            let menu = super::screen_logs_menu(&logs, Some(&source));
+            let expected: std::collections::BTreeMap<_, _> = files.into_iter().map(|(label, file)| (label.to_owned(), runtime.join(file))).collect();
+            let mut listed = std::collections::BTreeMap::new();
+            for item in menu.items {
+                let olo_kit::menu::MenuItem::Action(action) = item else {
+                    panic!("only log actions are expected");
+                };
+                let Some(Command::File(path)) = Command::parse(&action.command) else {
+                    panic!("not a file command");
+                };
+                assert_eq!(action.checked, path == source);
+                assert!(listed.insert(action.label.to_string(), path).is_none());
+            }
+            assert_eq!(listed, expected);
+        });
+    }
+
+    #[test]
+    fn recorder_fix2_menu_commands_keep_raw_path_bytes() {
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::path::PathBuf;
+        crate::test_language::in_language("en", || {
+            let directory = tempfile::tempdir().unwrap();
+            let runtime = directory.path().join(std::ffi::OsStr::from_bytes(b"root-\xff"));
+            let logs = runtime.join("logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            let files = [
+                ("qa", logs.join("qa.log")),
+                ("old-� (logs/old-\\xFE.log)", logs.join(std::ffi::OsStr::from_bytes(b"old-\xfe.log"))),
+                ("old-� (logs/old-\\xFF.log)", logs.join(std::ffi::OsStr::from_bytes(b"old-\xff.log"))),
+            ];
+            for (_, path) in &files {
+                std::fs::write(path, []).unwrap();
+            }
+            let source = &files[1].1;
+            let menu = super::screen_logs_menu(&super::screen_logs_in(&runtime), Some(source));
+            let mut listed = std::collections::BTreeMap::new();
+            for item in menu.items {
+                let olo_kit::menu::MenuItem::Action(action) = item else { panic!("expected a log action") };
+                let Some(super::Command::File(path)) = super::Command::parse(&action.command) else { panic!("expected a file command") };
+                assert_eq!(action.checked, path == *source);
+                assert!(listed.insert(action.label.to_string(), path).is_none());
+            }
+            let expected = files.into_iter().map(|(label, path)| (label.to_owned(), path)).collect();
+            assert_eq!(listed, expected);
+            assert_eq!(super::Command::parse("file-hex:72656c61746976652fff"), Some(super::Command::File(PathBuf::from(std::ffi::OsStr::from_bytes(b"relative/\xff")))));
+            assert_eq!(super::Command::parse("file:hex:abc"), Some(super::Command::File("hex:abc".into())));
+            for malformed in ["file-hex:", "file-hex:0", "file-hex:gg", "file-hex:00"] {
+                assert_eq!(super::Command::parse(malformed), None);
+            }
+        });
+    }
+
+    #[test]
+    fn recorder_fix2_multiline_program_filters_paint_and_match() {
+        use std::time::{Duration, Instant};
+        const CHILD: &str = "OLO_LOGS_PROGRAM_FIXTURE";
+        let Some(root) = std::env::var_os(CHILD).map(std::path::PathBuf::from) else {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            let program_dir = root.join("olo-screens/logs/programs/qa");
+            std::fs::create_dir_all(&program_dir).unwrap();
+            std::fs::write(program_dir.join("foo\nbar.log"), "test log contents\n").unwrap();
+            olo_kit::lint::own_program_with("tests::recorder_fix2_multiline_program_filters_paint_and_match", |command| {
+                command
+                    .current_dir(&root)
+                    .env(CHILD, &root)
+                    .env("HOME", &root)
+                    .env("XDG_RUNTIME_DIR", &root)
+                    .env("XDG_CONFIG_HOME", root.join("config"))
+                    .env("OLO_LANGUAGE", "en")
+                    .env_remove("WAYLAND_DISPLAY")
+                    .env_remove("WAYLAND_SOCKET")
+                    .env_remove("OLO_SOCKET");
+            })
+            .unwrap();
+            return;
+        };
+        assert_eq!(std::env::current_dir().unwrap(), root);
+        assert_eq!(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), Some(root.as_os_str()));
+        assert_eq!(std::env::var_os("XDG_CONFIG_HOME").as_deref(), Some(root.join("config").as_os_str()));
+        let _lint = olo_kit::lint::Lint::new();
+        let path = root.join("olo-screens/logs/programs/qa/foo\nbar.log");
+        let window =
+            olo_kit::open_window(super::WindowOptions::new("Logs", 800.0, 520.0), move |cx| super::Logs::new(super::Settings { search: "since:all".into(), live: false, query: None }, Some(path), cx));
+        let until = Instant::now() + Duration::from_secs(10);
+        while !olo_kit::lint::nodes(&window).iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("test log contents"))) {
+            assert!(Instant::now() < until, "the fixture log never appeared");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (sent, done) = mpsc::channel();
+        window.update(move |view, cx| {
+            view.selected = Some(view.view[0]);
+            assert!(view.do_command("only-program", cx));
+            sent.send(()).unwrap();
+        });
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        olo_kit::lint::settle(&window);
+        let (sent, done) = mpsc::channel();
+        window.update(move |view, cx| {
+            assert!(!view.settings.search.contains(['\r', '\n']));
+            assert!(view.settings.search.contains("foo bar"));
+            assert_eq!(view.view, [0]);
+            view.set_search("since:all".into(), cx);
+            view.query_changed(cx);
+            let facets = view.facets(cx);
+            let program = facets[0].values.iter().find(|value| value.label == "foo bar").unwrap();
+            let mut text = view.settings.search.clone();
+            super::search::set_filter(&mut text, super::model::KEYS, "program", &[&program.value]);
+            view.search.update(cx, |field, cx| field.choose(text, cx));
+            sent.send(()).unwrap();
+        });
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+        olo_kit::lint::settle(&window);
+        let (sent, done) = mpsc::channel();
+        window.update(move |view, _| {
+            assert!(!view.settings.search.contains(['\r', '\n']));
+            assert!(view.settings.search.contains("foo bar"));
+            assert_eq!(view.view, [0]);
+            sent.send(()).unwrap();
+        });
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
     #[test]
     fn local_panels_print_keeps_the_same_bytes_after_a_language_change() {
         use super::{Level, Line, Now, Printer, Query};

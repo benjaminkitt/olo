@@ -204,6 +204,21 @@ fn segments_in(dir: &Path) -> Vec<PathBuf> {
     v
 }
 
+/// The timestamp in a recorder segment's filename.
+pub fn segment_start(path: &Path) -> Option<u64> {
+    let digits = path.file_name()?.to_str()?.strip_prefix("frames-")?.strip_suffix(".olof")?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+fn retention_segments(dir: &Path) -> Vec<PathBuf> {
+    let mut segments = segments_in(dir);
+    segments.retain(|path| segment_start(path).is_some());
+    segments
+}
+
 /// The frames in history folder `dir`, segment by segment, oldest first (read
 /// from the records' heads: their pixels are left on disk). Empty (header-only)
 /// segments, symlinks, and non-regular files are omitted so segment search
@@ -713,6 +728,10 @@ pub struct Writer {
     force_key: bool,
 }
 
+fn segment_path(dir: &Path, start: u64) -> PathBuf {
+    dir.join(format!("frames-{start:016}.olof"))
+}
+
 impl Writer {
     pub fn new(dir: PathBuf, max_bytes: u64) -> Writer {
         Writer { dir, max_bytes, file: None, last: None, last_key: None, force_key: false }
@@ -721,6 +740,17 @@ impl Writer {
     /// Ensure the next frame added is written as a full keyframe.
     pub fn force_keyframe(&mut self) {
         self.force_key = true;
+    }
+
+    /// Apply a confirmed retention limit without closing the current segment.
+    pub fn set_max_bytes(&mut self, max_bytes: u64) {
+        self.max_bytes = max_bytes;
+        self.trim();
+    }
+
+    /// The segment being written, if recording has begun.
+    pub fn active_segment_start(&self) -> Option<u64> {
+        self.file.as_ref().map(|(_, start)| *start)
     }
 
     pub fn add(&mut self, frame: Frame, at: u64) -> std::io::Result<()> {
@@ -736,7 +766,7 @@ impl Writer {
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "recording directory is not a real directory"));
             }
             std::fs::create_dir_all(&self.dir)?;
-            let path = self.dir.join(format!("frames-{at:016}.olof"));
+            let path = segment_path(&self.dir, at);
             let mut opts = std::fs::OpenOptions::new();
             opts.create(true).append(true);
             #[cfg(target_os = "linux")]
@@ -791,12 +821,19 @@ impl Writer {
 
     /// Drop the oldest segments while the frames take more than allowed.
     fn trim(&self) {
-        let segs = segments_in(&self.dir);
+        if self.max_bytes == u64::MAX {
+            return;
+        }
+        let segs = retention_segments(&self.dir);
+        let keep = self.active_segment_start().map(|start| segment_path(&self.dir, start)).filter(|path| segs.contains(path)).or_else(|| segs.last().cloned());
         let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
         let mut total: u64 = segs.iter().map(|p| size(p)).sum();
-        for p in &segs[..segs.len().saturating_sub(1)] {
+        for p in &segs {
             if total <= self.max_bytes {
                 break;
+            }
+            if keep.as_ref() == Some(p) {
+                continue;
             }
             total -= size(p);
             let _ = std::fs::remove_file(p);
@@ -805,12 +842,13 @@ impl Writer {
 }
 
 /// Drop the segments in `dir` that ended before `cutoff` (ms): each
-/// ends where the next begins.
-pub fn prune(dir: &Path, cutoff: u64) {
-    let segs = segments_in(dir);
-    let start = |p: &Path| p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.strip_prefix("frames-")).and_then(|s| s.parse::<u64>().ok());
+/// ends where the next begins. Keep an open writer's segment even if the
+/// clock has moved and another segment sorts after it.
+pub fn prune(dir: &Path, cutoff: u64, active_start: Option<u64>) {
+    let segs = retention_segments(dir);
+    let active = active_start.map(|start| segment_path(dir, start));
     for pair in segs.windows(2) {
-        if start(&pair[1]).is_some_and(|next| next < cutoff) {
+        if active.as_ref() != Some(&pair[0]) && segment_start(&pair[1]).is_some_and(|next| next < cutoff) {
             let _ = std::fs::remove_file(&pair[0]);
         }
     }
@@ -822,6 +860,98 @@ mod tests {
 
     fn frame(w: usize, h: usize, fill: u8) -> Frame {
         Frame { width: w, height: h, rgba: vec![fill; w * h * 4] }
+    }
+
+    #[test]
+    fn confirmed_byte_limit_keeps_the_current_recording_segment() {
+        let folder = crate::test_dir::new("olof-confirmed-limit-");
+        let mut writer = Writer::new(folder.path().to_owned(), u64::MAX);
+        writer.add(frame(1, 1, 1), 1).unwrap();
+        let latest = 1 + SEGMENT_MS;
+        writer.add(frame(1, 1, 2), latest).unwrap();
+        assert_eq!(index_dir(folder.path()).len(), 2);
+        writer.set_max_bytes(1);
+        writer.add(frame(1, 1, 3), latest + 1).unwrap();
+        let remaining = index_dir(folder.path());
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].frames.len(), 2);
+    }
+
+    #[test]
+    fn recorder_fix2_byte_limit_keeps_the_open_segment_after_clock_steps_back() {
+        for cap_before_open in [false, true] {
+            let folder = crate::test_dir::new("olof-clock-step-");
+            let dir = folder.path();
+            Writer::write_frames(dir, vec![(frame(1, 1, 9), 5 * SEGMENT_MS, true)]).unwrap();
+            let mut writer = Writer::new(dir.to_owned(), if cap_before_open { 1 } else { u64::MAX });
+            writer.add(frame(1, 1, 1), 1).unwrap();
+            writer.set_max_bytes(1);
+            writer.add(frame(1, 1, 2), 2).unwrap();
+            let remaining = index_dir(dir);
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(remaining[0].frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [1, 2]);
+            writer.add(frame(1, 1, 3), 1 + SEGMENT_MS).unwrap();
+            writer.add(frame(1, 1, 4), 2 + SEGMENT_MS).unwrap();
+            let remaining = index_dir(dir);
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(remaining[0].frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [1 + SEGMENT_MS, 2 + SEGMENT_MS]);
+        }
+    }
+
+    #[test]
+    fn recorder_fix2_age_prune_keeps_the_open_segment_after_clock_steps() {
+        let folder = crate::test_dir::new("olof-age-clock-step-");
+        let dir = folder.path();
+        let at = |segment| 1 + segment * SEGMENT_MS;
+        Writer::write_frames(dir, [0, 2, 3, 4].into_iter().map(|segment| (frame(1, 1, 9), at(segment), true)).collect()).unwrap();
+        let mut writer = Writer::new(dir.to_owned(), u64::MAX);
+        writer.add(frame(1, 1, 1), at(1)).unwrap();
+        prune(dir, at(3) + 1, writer.active_segment_start());
+        writer.add(frame(1, 1, 2), at(1) + 1).unwrap();
+        let remaining = index_dir(dir);
+        assert_eq!(remaining.iter().map(|segment| segment.frames[0].at).collect::<Vec<_>>(), [at(1), at(3), at(4)]);
+        assert_eq!(remaining[0].frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [at(1), at(1) + 1]);
+    }
+
+    #[test]
+    fn recorder_fix3_trim_ignores_unrelated_olof_files() {
+        let folder = crate::test_dir::new("olof-trim-files-");
+        let dir = folder.path();
+        let mut writer = Writer::new(dir.to_owned(), u64::MAX);
+        let latest = 1 + SEGMENT_MS;
+        writer.add(frame(1, 1, 1), 1).unwrap();
+        writer.add(frame(1, 1, 2), latest).unwrap();
+        let old = index_dir(dir);
+        let cap = old.iter().map(|segment| std::fs::metadata(&segment.path).unwrap().len()).sum();
+        let unrelated = ["a-backup.olof", "frames-.olof", "frames-+1.olof", "frames-18446744073709551616.olof", "frames-backup.olof", "z-backup.olof"];
+        let contents = vec![9; 4096];
+        for name in unrelated {
+            std::fs::write(dir.join(name), &contents).unwrap();
+        }
+        let kept = || unrelated.iter().all(|name| std::fs::read(dir.join(name)).ok().as_deref() == Some(contents.as_slice()));
+        writer.set_max_bytes(cap);
+        assert_eq!((index_dir(dir), kept()), (old, true));
+        writer.set_max_bytes(1);
+        writer.add(frame(1, 1, 3), latest + 1).unwrap();
+        let remaining = index_dir(dir);
+        assert_eq!((remaining.len(), kept()), (1, true));
+        assert_eq!(remaining[0].frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [latest, latest + 1]);
+    }
+
+    #[test]
+    fn recorder_fix3_age_prune_ignores_unrelated_olof_files() {
+        let folder = crate::test_dir::new("olof-prune-files-");
+        let dir = folder.path();
+        let at = |segment| 1 + segment * SEGMENT_MS;
+        Writer::write_frames(dir, (0..3).map(|segment| (frame(1, 1, 1), at(segment), true)).collect()).unwrap();
+        let unrelated = ["a-backup.olof", "frames-.olof", "frames-+1.olof", "frames-18446744073709551616.olof", "frames-backup.olof", "z-backup.olof"];
+        for name in unrelated {
+            std::fs::write(dir.join(name), b"unrelated file").unwrap();
+        }
+        prune(dir, at(1) + 1, None);
+        let remaining = index_dir(dir);
+        let kept = unrelated.iter().all(|name| std::fs::read(dir.join(name)).ok().as_deref() == Some(b"unrelated file"));
+        assert_eq!((remaining.iter().map(|segment| segment.frames[0].at).collect::<Vec<_>>(), kept), (vec![at(1), at(2)], true));
     }
 
     #[test]
@@ -904,7 +1034,7 @@ mod tests {
         let c = frame(64, 64, 3);
         Writer::write_frames(dir, vec![(a, 1_000, true), (b, 1_000 + SEGMENT_MS, true), (c, 1_000 + 2 * SEGMENT_MS, true)]).unwrap();
         assert_eq!(segments_in(dir).len(), 3);
-        prune(dir, 1_000 + SEGMENT_MS + 1);
+        prune(dir, 1_000 + SEGMENT_MS + 1, None);
         assert_eq!(segments_in(dir).len(), 2);
     }
 

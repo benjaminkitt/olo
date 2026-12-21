@@ -34034,11 +34034,13 @@ close came from, app_server's `asked to close a window` and `close box
 clicked` the window and who), dependencies only their warnings.
 
 Logs an app writes beside the journal are read too: File ▸ Agent Screen
-Logs lists the Agent Screens' (`$XDG_RUNTIME_DIR/olo-screens/logs`, a
-folder of their own so that Deskbar, following the screens listed
-beside it, doesn't wake for each line: a
-screen's own `NAME.log` and each program run there, `NAME-PROGRAM.log`,
-the latest written first), File ▸ Open Log File… (⌘O) any other, and
+Logs lists the Agent Screens' latest logs in
+`$XDG_RUNTIME_DIR/olo-screens/logs` (a folder of their own so that
+Deskbar, following the screens listed beside it, doesn't wake for each
+line: each session writes `NAME.log`, its recorder writes
+`recorders/NAME.log`, and programs started with `run` write
+`programs/NAME/PROGRAM.log`; older flat logs still appear, the latest
+written first), File ▸ Open Log File… (⌘O) any other, and
 `olo-logs FILE` (or Tracker's Open With) opens one; File ▸ Journal goes
 back. The window then shows that file, titled by it, with the same
 search, filters and live tail (`reader::run_file`: only a regular

@@ -36232,3 +36232,5 @@ other: I {n} video modificati vengono esportati accanto agli originali come gli 
 
 It closes once it’s sent.
 Si chiuderà appena il messaggio sarà partito.
+{} · Recorder
+{} · Registratore schermo

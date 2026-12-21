@@ -36231,3 +36231,5 @@ other: Les {n} vidéos modifiées sont exportées à côté des originaux au for
 
 It closes once it’s sent.
 Elle se fermera une fois le message envoyé.
+{} · Recorder
+{} · Enregistreur d’écran

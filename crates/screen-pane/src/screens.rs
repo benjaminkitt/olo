@@ -50,7 +50,7 @@ pub struct Screen {
     pub a11y: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchIdentity {
     pub pid: i32,
     pub started: u64,
@@ -222,6 +222,56 @@ fn logs_dir(dir: &Path) -> PathBuf {
     let logs = dir.join("logs");
     let _ = std::fs::create_dir_all(&logs);
     logs
+}
+
+fn open_screen_log(runtime: &Path, directories: &[&str], filename: &str, append: bool) -> std::io::Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::io::{Error, ErrorKind};
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+
+    let component = |name: &str| {
+        if name.is_empty() || matches!(name, "." | "..") || name.contains('/') {
+            return Err(ErrorKind::InvalidInput);
+        }
+        CString::new(name).map_err(|_| ErrorKind::InvalidInput)
+    };
+    let dir_flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mut directory = std::fs::OpenOptions::new().read(true).custom_flags(dir_flags).open(runtime)?;
+    for name in std::iter::once("logs").chain(directories.iter().copied()) {
+        let name = component(name)?;
+        // SAFETY: the directory descriptor and component are valid.
+        if unsafe { libc::mkdirat(directory.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+            let error = Error::last_os_error();
+            if error.kind() != ErrorKind::AlreadyExists {
+                return Err(error);
+            }
+        }
+        // SAFETY: the descriptor is still open and the component is NUL-terminated.
+        let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), dir_flags) };
+        if fd < 0 {
+            return Err(Error::last_os_error());
+        }
+        // SAFETY: openat returned a fresh descriptor.
+        directory = unsafe { std::fs::File::from_raw_fd(fd) };
+    }
+    let name = component(filename)?;
+    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC | if append { libc::O_APPEND } else { 0 };
+    // SAFETY: the descriptor and component are valid, and the last argument is the creation mode.
+    let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags, 0o600) };
+    if fd < 0 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: openat returned a fresh descriptor.
+    let log = unsafe { std::fs::File::from_raw_fd(fd) };
+    let metadata = log.metadata()?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(ErrorKind::InvalidInput.into());
+    }
+    if !append {
+        log.set_len(0)?;
+    }
+    Ok(log)
 }
 
 /// Marks that the person has screen `name`'s pointer and keys (Agent
@@ -615,10 +665,7 @@ pub(crate) fn require_valid_name(name: &str) -> Result<(), String> {
 /// and it ran on unknown (ten on 2026-11-07, each with its own display
 /// server).
 fn is_session_of(cmdline: &[u8], environ: &[u8], name: &str) -> bool {
-    let first = cmdline.split(|b| *b == 0).next().unwrap_or_default();
-    let session = first.ends_with(b"olo-session") || first.ends_with(b"tabula-session");
-    let wanted = format!("OLO_SCREEN={name}");
-    session && environ.split(|b| *b == 0).any(|v| v == wanted.as_bytes())
+    olo_rex_link::screen_session_name(cmdline, environ) == Some(name.as_bytes())
 }
 
 /// Whether a session with this environment is one of the screens listed
@@ -643,17 +690,17 @@ fn listed_in(environ: &[u8], here: &Path) -> bool {
 }
 
 /// The screen a process is the session of, if it's a screen's session
-/// (`OLO_SCREEN`'s name).
+/// (the name from its launch environment).
 fn screen_of(pid: i32) -> Option<String> {
     let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
-    let name = environ.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"OLO_SCREEN=")).map(|n| String::from_utf8_lossy(n).into_owned())?;
-    is_session_of(&cmdline, &environ, &name).then_some(name)
+    let name = std::str::from_utf8(olo_rex_link::screen_session_name(&cmdline, &environ)?).ok()?;
+    valid_name(name).then(|| name.to_owned())
 }
 
 /// Shared session identity check scoped to `rt_screens_dir`: true iff `pid` is
 /// a live `olo-session` (or `tabula-session`) process whose environment
-/// declares `OLO_SCREEN=name` AND `XDG_RUNTIME_DIR` matching `rt_screens_dir`'s
+/// declares the screen name and an `XDG_RUNTIME_DIR` matching `rt_screens_dir`'s
 /// runtime root, and whose `/proc/PID/stat` start ticks match `expected_start_ticks`
 /// when supplied (Astra #2: prevents cross-runtime and same-runtime PID reuse).
 pub fn is_screen_session_alive_in(rt_screens_dir: &Path, pid: i32, name: &str, expected_start_ticks: Option<u64>) -> bool {
@@ -712,7 +759,7 @@ fn read_process_field(pid: i32, field: &str) -> std::io::Result<Vec<u8>> {
 
 /// Shared session identity check in this process's runtime directory: true iff
 /// `pid` is a live `olo-session` (or `tabula-session`) process whose environment
-/// declares `OLO_SCREEN=name` under this runtime directory.
+/// declares this screen name under this runtime directory.
 pub fn is_screen_session_alive(pid: i32, name: &str) -> bool {
     is_screen_session_alive_in(&dir(), pid, name, None)
 }
@@ -1071,7 +1118,7 @@ impl Screen {
         let program = argv.first().ok_or("no program to run")?;
         let path = if program.contains('/') { PathBuf::from(program) } else { olo_xdg::find_program(program).ok_or_else(|| format!("{program} isn't installed"))? };
         let mut cmd = Command::new(&path);
-        cmd.args(&argv[1..]).env_remove("DISPLAY").stdin(Stdio::null());
+        cmd.args(&argv[1..]).env_remove("DISPLAY").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         for (k, v) in self.env() {
             cmd.env(k, v);
         }
@@ -1082,8 +1129,9 @@ impl Screen {
             let _ = std::fs::create_dir_all(&config);
             cmd.env("XDG_CONFIG_HOME", config);
         }
-        let log = std::fs::File::create(logs_dir(&dir()).join(format!("{}-{}.log", self.name, sanitize(program))));
-        if let Ok(log) = log {
+        if let Some(basename) = Path::new(program).file_name().and_then(|name| name.to_str())
+            && let Ok(log) = open_screen_log(&dir(), &["programs", &self.name], &format!("{basename}.log"), false)
+        {
             cmd.stdout(log.try_clone().map(Stdio::from).unwrap_or_else(|_| Stdio::null())).stderr(Stdio::from(log));
         }
         use std::os::unix::process::CommandExt;
@@ -1094,10 +1142,6 @@ impl Screen {
         std::thread::spawn(move || child.wait());
         Ok(pid)
     }
-}
-
-fn sanitize(program: &str) -> String {
-    Path::new(program).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The running screens, by name. Entries whose session is gone are
@@ -1595,7 +1639,9 @@ fn remove_legacy_settings(dir: &Path, owner: &str) -> bool {
 /// The caller owns the screen's lifecycle lock.
 fn clear_legacy_settings(dir: &Path, owner: &str) {
     let Ok(_other) = lock_settings_descriptor(dir, owner) else { return };
-    remove_legacy_settings(dir, owner);
+    if check_legacy_settings_owner(dir, owner).is_ok() {
+        remove_legacy_settings(dir, owner);
+    }
 }
 
 fn lock_settings_descriptor(dir: &Path, owner: &str) -> Result<Option<std::fs::File>, String> {
@@ -1668,24 +1714,17 @@ fn legacy_settings_claim(owner: &str, file: &Path, pid: i32, ticks: Option<u64>)
         Err(_) if process_exited(pid) => return Ok(false),
         Err(error) => return Err(error),
     };
-    let fields = environ.split(|byte| *byte == 0);
-    let legacy_name = format!("TABULA_SCREEN={owner}");
-    let pre_rename = cmdline.split(|byte| *byte == 0).next().is_some_and(|first| first.ends_with(b"tabula-session")) && fields.clone().any(|field| field == legacy_name.as_bytes());
-    if !(pre_rename || is_session_of(&cmdline, &environ, owner)) {
+    if !is_session_of(&cmdline, &environ, owner) {
         return Ok(false);
     }
-    for raw in fields.filter_map(|field| field.strip_prefix(b"OLO_APP_SERVER_SETTINGS=").or_else(|| field.strip_prefix(b"TABULA_APP_SERVER_SETTINGS="))) {
-        let path = Path::new(std::ffi::OsStr::from_bytes(raw));
-        if path.file_name() != file.file_name() {
-            continue;
-        }
-        let normalized = if path.is_absolute() { path.to_owned() } else { std::fs::read_link(format!("/proc/{pid}/cwd"))?.join(path) };
-        let settings_parent = normalized.parent().ok_or(std::io::ErrorKind::InvalidInput)?.canonicalize()?;
-        if Some(settings_parent.as_path()) == file.parent() {
-            return Ok(true);
-        }
+    let Some(raw) = olo_rex_link::screen_session_settings(&cmdline, &environ) else { return Ok(false) };
+    let path = Path::new(std::ffi::OsStr::from_bytes(raw));
+    if path.file_name() != file.file_name() {
+        return Ok(false);
     }
-    Ok(false)
+    let normalized = if path.is_absolute() { path.to_owned() } else { std::fs::read_link(format!("/proc/{pid}/cwd"))?.join(path) };
+    let settings_parent = normalized.parent().ok_or(std::io::ErrorKind::InvalidInput)?.canonicalize()?;
+    Ok(Some(settings_parent.as_path()) == file.parent())
 }
 
 fn open_startup_log(path: &Path) -> std::io::Result<std::fs::File> {
@@ -1866,7 +1905,7 @@ pub fn start(name: &str, opts: &Options) -> Result<Screen, String> {
     // Keep the restart options and clear the archive marker after startup succeeds.
     keep(name, opts);
     let _ = crate::history::set_archived(name, false);
-    start_recorder(name, pid);
+    start_recorder(&screen, true);
     Ok(screen)
 }
 
@@ -2015,24 +2054,32 @@ fn resolve_recorder_candidates() -> Vec<PathBuf> {
     resolve_recorder_candidates_from(cur.as_deref(), path_env.as_deref())
 }
 
-fn spawn_recorder_from_candidates(candidates: &[PathBuf], name: &str, pid: i32, log_path: Option<&Path>) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt as _;
+fn spawn_recorder_from_candidates(candidates: &[PathBuf], name: &str, launch: LaunchIdentity, wait: bool, log: Option<&std::fs::File>) -> Result<(), String> {
     use std::os::unix::process::CommandExt as _;
     if candidates.is_empty() {
         return Err("olo-screen wasn't found".into());
     }
+    let launch_json = serde_json::to_string(&launch).map_err(|error| error.to_string())?;
     let mut last_err = String::new();
     for exe in candidates {
         let mut rec = Command::new(exe);
-        rec.args(["record", name]).process_group(pid).stdin(std::process::Stdio::null());
-        if let Some(lp) = log_path
-            && let Ok(log) = std::fs::OpenOptions::new().create(true).append(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(lp)
-            && log.metadata().is_ok_and(|metadata| metadata.is_file())
-        {
-            if let Ok(out) = log.try_clone() {
-                rec.stdout(out);
+        rec.args(["record", name])
+            .process_group(launch.pid)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env(crate::record::LAUNCH_ENV, &launch_json)
+            .env_remove(crate::record::WAIT_ENV);
+        if wait {
+            rec.env(crate::record::WAIT_ENV, "1");
+        }
+        if let Some(log) = log {
+            if let Ok(stdout) = log.try_clone() {
+                rec.stdout(stdout);
             }
-            rec.stderr(log);
+            if let Ok(stderr) = log.try_clone() {
+                rec.stderr(stderr);
+            }
         }
         match rec.spawn() {
             Ok(child) => {
@@ -2050,14 +2097,15 @@ fn spawn_recorder_from_candidates(candidates: &[PathBuf], name: &str, pid: i32, 
 /// Start what keeps screen `name`'s frames beside its history (`record`)
 /// for as long as it runs: in the screen's process group (its session's
 /// pid), so it ends with it.
-fn start_recorder(name: &str, pid: i32) {
+fn start_recorder(screen: &Screen, wait: bool) {
     #[cfg(test)]
     if tests::start_fixture_program().is_some() {
         return;
     }
+    let name = &screen.name;
     let candidates = resolve_recorder_candidates();
-    let log_path = logs_dir(&dir()).join(format!("{name}-record.log"));
-    if let Err(e) = spawn_recorder_from_candidates(&candidates, name, pid, Some(&log_path)) {
+    let log = open_screen_log(&dir(), &["recorders"], &format!("{name}.log"), true).ok();
+    if let Err(e) = spawn_recorder_from_candidates(&candidates, name, screen.launch_identity(), wait, log.as_ref()) {
         tracing::warn!("screen {name}'s frames won't be kept: {e}");
     }
 }
@@ -2077,11 +2125,33 @@ pub fn take_recorder_lock(name: &str) -> Option<std::os::fd::OwnedFd> {
 }
 
 fn lock_recorder_if_present(root: &Path, name: &str) -> Result<Option<std::os::fd::OwnedFd>, String> {
+    match recorder_lock_status_in(root, name)? {
+        RecorderLock::Acquired(fd) => Ok(Some(fd)),
+        RecorderLock::Absent => Ok(None),
+        RecorderLock::Busy => Err("the screen's recorder is still running".into()),
+    }
+}
+
+pub(crate) enum RecorderLock {
+    Acquired(std::os::fd::OwnedFd),
+    Absent,
+    Busy,
+}
+
+pub(crate) fn recorder_lock_status(name: &str) -> Result<RecorderLock, String> {
+    recorder_lock_status_in(&crate::history::root_dir(), name)
+}
+
+fn recorder_lock_status_in(root: &Path, name: &str) -> Result<RecorderLock, String> {
     use std::os::fd::AsFd as _;
     let Some(screen) = crate::history::open_screen_dir_if_present(root, name)? else {
-        return Ok(None);
+        return Ok(RecorderLock::Absent);
     };
-    olo_screen_codec::history_files::lock_recorder(screen.as_fd()).map(Some).map_err(|error| error.to_string())
+    match olo_screen_codec::history_files::lock_recorder(screen.as_fd()) {
+        Ok(fd) => Ok(RecorderLock::Acquired(fd)),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(RecorderLock::Busy),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// A running screen with no recorder gets one (as an agent acts on it:
@@ -2097,7 +2167,7 @@ pub fn ensure_recorder(name: &str) {
     if let Some(lock) = take_recorder_lock(name) {
         drop(lock);
         tracing::info!("screen {name} had no recorder: starting one");
-        start_recorder(name, screen.pid);
+        start_recorder(&screen, false);
     }
 }
 
@@ -2148,8 +2218,7 @@ fn fastest(screen: &Screen, limit: Duration) {
     }
 }
 
-/// Where screen `name`'s recorder has app_server put each frame it reads
-/// (`record::run`).
+/// Where older recorders stored their temporary picture.
 pub fn recorder_frame(name: &str) -> PathBuf {
     dir().join("views").join(format!("record-{name}.rgba"))
 }
@@ -2171,18 +2240,20 @@ impl Drop for Removed {
 /// runtime folder is memory (six stopped screens' frames were there,
 /// 31 MB, 2026-11-18).
 fn sweep_recorder_frames(rt_dir: &Path, held_name: &str) {
-    let views = rt_dir.join("views");
-    let Ok(rd) = std::fs::read_dir(&views) else { return };
+    use olo_screen_codec::history_files::{recorder_capture_screen, remove_recorder_capture};
+    use std::os::fd::{AsFd as _, AsRawFd as _};
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let Ok(views) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(rt_dir.join("views")) else { return };
+    let Ok(rd) = std::fs::read_dir(format!("/proc/self/fd/{}", views.as_raw_fd())) else { return };
     let history = crate::history::root_dir();
-    let names: std::collections::BTreeSet<_> = rd
-        .flatten()
-        .filter_map(|entry| {
-            let file = entry.file_name().into_string().ok()?;
-            let suffix = file.strip_prefix("record-")?;
-            suffix.strip_suffix(".rgba").or_else(|| suffix.strip_suffix(".rgba.part")).filter(|name| valid_name(name)).map(str::to_owned)
-        })
-        .collect();
-    for name in names {
+    let mut captures = std::collections::BTreeMap::<String, Vec<_>>::new();
+    for entry in rd.flatten() {
+        let file = entry.file_name();
+        if let Some(name) = recorder_capture_screen(&file) {
+            captures.entry(name.to_owned()).or_default().push(file);
+        }
+    }
+    for (name, files) in captures {
         if !matches!(inspect_screen_in(rt_dir, &name), InspectScreen::Stopped) {
             continue;
         }
@@ -2194,8 +2265,9 @@ fn sweep_recorder_frames(rt_dir: &Path, held_name: &str) {
         };
         let Ok(_recorder) = lock_recorder_if_present(&history, &name) else { continue };
         if matches!(inspect_screen_in(rt_dir, &name), InspectScreen::Stopped) {
-            let _ = std::fs::remove_file(views.join(format!("record-{name}.rgba")));
-            let _ = std::fs::remove_file(views.join(format!("record-{name}.rgba.part")));
+            for file in files {
+                let _ = remove_recorder_capture(views.as_fd(), &file);
+            }
         }
     }
 }
@@ -2747,6 +2819,570 @@ mod tests {
     }
 
     #[test]
+    fn recorder_cluster_keeps_legacy_descriptors_and_live_settings() {
+        if safety_fixture(concat!(module_path!(), "::recorder_cluster_keeps_legacy_descriptors_and_live_settings")) {
+            return;
+        }
+        let settings = dir().join("qa-settings.json");
+        let original = br#"{"appearance":{"look":"light"}}"#;
+        std::fs::write(&settings, original).unwrap();
+        let owner = SafetySession::pre_rename("qa", &settings);
+        let descriptor = owner.publish("qa");
+        let listed = list().into_iter().any(|screen| screen.name == "qa");
+        let kept_descriptor = std::fs::read(dir().join("qa.json")).ok().as_deref() == Some(descriptor.as_slice());
+        let _life = lock_lifecycle_in(&dir(), "qa").unwrap();
+        clear_legacy_settings(&dir(), "qa");
+        let kept_settings = std::fs::read(&settings).ok().as_deref() == Some(original);
+        assert_eq!((listed, kept_descriptor, kept_settings), (true, true, true));
+
+        drop(owner);
+        clear_legacy_settings(&dir(), "qa");
+        assert!(!settings.exists(), "finished sessions can still have their old settings removed");
+    }
+
+    #[test]
+    fn recorder_fix1_legacy_session_prefers_its_own_environment() {
+        use std::os::unix::process::CommandExt as _;
+        if safety_fixture(concat!(module_path!(), "::recorder_fix1_legacy_session_prefers_its_own_environment")) {
+            return;
+        }
+        let settings = dir().join("qa-settings.json");
+        std::fs::write(&settings, br#"{"appearance":{"look":"light"}}"#).unwrap();
+        std::fs::copy("/usr/bin/sleep", "tabula-session").unwrap();
+        let child = Command::new("./tabula-session")
+            .arg0("tabula-session")
+            .arg("30")
+            .env("TABULA_SCREEN", "qa")
+            .env("TABULA_APP_SERVER_SETTINGS", &settings)
+            .env("OLO_SCREEN", "other")
+            .env("OLO_APP_SERVER_SETTINGS", "other.json")
+            .env("XDG_RUNTIME_DIR", runtime_dir())
+            .spawn()
+            .unwrap();
+        let session = SafetySession(child);
+        session.publish("qa");
+        let is_listed = list().iter().any(|screen| screen.name == "qa");
+        let _life = lock_lifecycle_in(&dir(), "qa").unwrap();
+        clear_legacy_settings(&dir(), "qa");
+        assert_eq!((is_listed, settings.is_file()), (true, true));
+    }
+
+    #[test]
+    fn recorder_fix1_sweep_keeps_live_and_locked_directories() {
+        if safety_fixture(concat!(module_path!(), "::recorder_fix1_sweep_keeps_live_and_locked_directories")) {
+            return;
+        }
+        let views = dir().join("views");
+        let stopped = views.join("record-qa.abc123");
+        let cleared = views.join("record-clear.abc123");
+        let preview = views.join("view-abc123");
+        let live = views.join("record-qa-other.abc123");
+        for folder in [&stopped, &cleared, &live, &preview] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("picture.rgba"), b"picture").unwrap();
+            std::fs::write(folder.join("picture.rgba.part"), b"part").unwrap();
+        }
+        std::os::unix::fs::symlink(preview.file_name().unwrap(), views.join("record-qa.zzz123")).unwrap();
+        let session = SafetySession::new("qa-other");
+        session.publish("qa-other");
+        std::fs::create_dir_all(crate::history::dir("qa")).unwrap();
+        let lock = take_recorder_lock("qa").unwrap();
+        let _life = lock_lifecycle_in(&dir(), "starting").unwrap();
+        // Clear uses the same lock and must remove a stopped recorder's picture.
+        clear_history_if_stopped_in(&dir(), &crate::history::root_dir(), "clear").unwrap();
+        let cleared_on_request = !cleared.exists();
+        sweep_recorder_frames(&dir(), "starting");
+        assert!(stopped.exists() && live.exists() && preview.exists());
+        drop(lock);
+        sweep_recorder_frames(&dir(), "starting");
+        assert!(live.exists() && preview.exists());
+        assert!(std::fs::symlink_metadata(views.join("record-qa.zzz123")).unwrap().file_type().is_symlink());
+        assert_eq!((!stopped.exists(), cleared_on_request), (true, true));
+    }
+
+    #[test]
+    fn recorder_fix1_log_hard_links_are_not_truncated_or_appended() {
+        if safety_fixture(concat!(module_path!(), "::recorder_fix1_log_hard_links_are_not_truncated_or_appended")) {
+            return;
+        }
+        use std::io::Write as _;
+        let logs = logs_dir(&dir());
+        std::fs::create_dir_all(logs.join("programs/qa")).unwrap();
+        std::fs::create_dir_all(logs.join("recorders")).unwrap();
+        let retained = logs.join("qa.log");
+        std::fs::write(&retained, b"retained").unwrap();
+        std::fs::hard_link(&retained, logs.join("programs/qa/foo.log")).unwrap();
+        std::fs::hard_link(&retained, logs.join("recorders/qa.log")).unwrap();
+        let rejected_program = open_screen_log(&dir(), &["programs", "qa"], "foo.log", false).is_err();
+        let rejected_recorder = match open_screen_log(&dir(), &["recorders"], "qa.log", true) {
+            Ok(mut file) => {
+                file.write_all(b"noise").unwrap();
+                false
+            }
+            Err(_) => true,
+        };
+        assert_eq!((rejected_program, rejected_recorder, std::fs::read(retained).unwrap()), (true, true, b"retained".to_vec()));
+    }
+
+    #[test]
+    fn recorder_fix1_failed_log_does_not_inherit_caller_pipes() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if safety_fixture(concat!(module_path!(), "::recorder_fix1_failed_log_does_not_inherit_caller_pipes")) {
+            return;
+        }
+        let session = SafetySession::new("qa");
+        session.publish("qa");
+        let logs_path = dir().join("logs");
+        std::fs::write(&logs_path, b"not a directory").unwrap();
+        let program = get("qa").unwrap().run(&["/usr/bin/sleep".into(), "3".into()]).unwrap();
+        let output = |pid| [1, 2].map(|fd| std::fs::read_link(format!("/proc/{pid}/fd/{fd}")).ok());
+        let program_fds = output(program);
+        let script = PathBuf::from("./recorder-fixture");
+        std::fs::write(&script, "#!/bin/sh\necho $$ > recorder.pid\nexec /usr/bin/sleep 3\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let fake_launch = LaunchIdentity { pid: 0, started: 0, token: None };
+        spawn_recorder_from_candidates(&[script], "qa", fake_launch, false, None).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        let pid = loop {
+            if let Some(pid) = std::fs::read_to_string("recorder.pid").ok().and_then(|pid| pid.trim().parse::<u32>().ok()) {
+                break pid;
+            }
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let recorder_fds = output(pid);
+        let null = [Some(PathBuf::from("/dev/null")), Some(PathBuf::from("/dev/null"))];
+        assert_eq!((program_fds, recorder_fds), (null.clone(), null));
+    }
+
+    #[test]
+    fn recorder_fix1_recovery_duplicate_leaves_a_busy_lock_promptly() {
+        use std::sync::mpsc;
+        if safety_fixture(concat!(module_path!(), "::recorder_fix1_recovery_duplicate_leaves_a_busy_lock_promptly")) {
+            return;
+        }
+        let session = SafetySession::new("qa");
+        session.publish("qa");
+        std::fs::create_dir_all(crate::history::dir("qa")).unwrap();
+        let predecessor = take_recorder_lock("qa").unwrap();
+        let launch = get("qa").unwrap().launch_identity();
+        let (sent, done) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            sent.send(crate::record::run_for_launch("qa", Some(launch), false)).unwrap();
+        });
+        let left = done.recv_timeout(Duration::from_secs(1)).is_ok_and(|result| result.is_ok());
+        drop(session);
+        worker.join().unwrap();
+        drop(predecessor);
+        assert!(left, "a same-launch duplicate waited for the existing recorder");
+    }
+
+    #[test]
+    fn recorder_fix2_prune_preserves_other_recorders_history() {
+        use olo_screen_codec::{Frame, olof::Writer};
+        if safety_fixture(concat!(module_path!(), "::recorder_fix2_prune_preserves_other_recorders_history")) {
+            return;
+        }
+        let now = crate::history::now_ms();
+        let expired = format!("{}\n", serde_json::json!({"at": now - 172_800_000, "ms": 1, "kind": "click"}));
+        let seed = |name: &str| {
+            let dir = crate::history::dir(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("actions.jsonl"), &expired).unwrap();
+            dir
+        };
+        let caller = seed("qa");
+        let sibling = seed("sibling");
+        let unverifiable = seed("unverifiable");
+        let lifecycle_busy = seed("lifecycle-busy");
+        std::os::unix::fs::symlink("missing-lock", unverifiable.join("recorder.lock")).unwrap();
+        let lifecycle = lock_lifecycle_in(&dir(), "lifecycle-busy").unwrap();
+        let _caller_lock = take_recorder_lock("qa").unwrap();
+        let sibling_lock = take_recorder_lock("sibling").unwrap();
+        let mut writer = Writer::new(sibling.clone(), u64::MAX);
+        let mut caller_writer = Writer::new(caller.clone(), u64::MAX);
+        let picture = |shade| Frame { width: 1, height: 1, rgba: vec![shade; 4] };
+        let active_at = now - 3 * 86_400_000;
+        writer.add(picture(1), now).unwrap();
+        for retry in [false, true] {
+            crate::history::prune(Some(86_400_000), "qa", retry.then_some(&caller_writer));
+            assert_eq!(std::fs::read_to_string(sibling.join("actions.jsonl")).unwrap(), expired);
+            assert_eq!(olo_screen_codec::olof::index_dir(&sibling).len(), 1);
+            assert_eq!(std::fs::read_to_string(unverifiable.join("actions.jsonl")).unwrap(), expired);
+            assert_eq!(std::fs::read_to_string(lifecycle_busy.join("actions.jsonl")).unwrap(), expired);
+            if !retry {
+                assert!(!caller.join("actions.jsonl").exists());
+                std::fs::write(caller.join("actions.jsonl"), &expired).unwrap();
+                Writer::write_frames(&caller, vec![(picture(9), now - 2 * 86_400_000, true)]).unwrap();
+                caller_writer.add(picture(1), active_at).unwrap();
+            } else {
+                assert_eq!(olo_screen_codec::olof::index_dir(&caller)[0].frames[0].at, active_at);
+            }
+        }
+        caller_writer.add(picture(2), active_at + 1).unwrap();
+        assert_eq!(olo_screen_codec::olof::index_dir(&caller)[0].frames.len(), 2);
+        writer.add(picture(2), now + 1).unwrap();
+        assert_eq!(olo_screen_codec::olof::index_dir(&sibling)[0].frames.len(), 2);
+        drop(writer);
+        drop(sibling_lock);
+        drop(lifecycle);
+        crate::history::prune(Some(86_400_000), "qa", Some(&caller_writer));
+        assert!(!sibling.join("actions.jsonl").exists());
+        assert!(olo_screen_codec::olof::index_dir(&sibling).is_empty());
+        assert!(!lifecycle_busy.join("actions.jsonl").exists());
+    }
+
+    #[test]
+    fn recorder_fix3_prune_skips_running_and_unverified_siblings() {
+        use olo_screen_codec::{Frame, Writer};
+        if safety_fixture(concat!(module_path!(), "::recorder_fix3_prune_skips_running_and_unverified_siblings")) {
+            return;
+        }
+        let now = crate::history::now_ms();
+        let expired = format!("{}\n", serde_json::json!({"at": now - 172_800_000, "ms": 1, "kind": "click"}));
+        let seed = |name: &str| {
+            let dir = crate::history::dir(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("actions.jsonl"), &expired).unwrap();
+            let frame = Frame { width: 1, height: 1, rgba: vec![1; 4] };
+            Writer::write_frames(&dir, vec![(frame, now, true)]).unwrap();
+            dir
+        };
+        let caller = crate::history::dir("qa");
+        std::fs::create_dir_all(&caller).unwrap();
+        let _caller_lock = take_recorder_lock("qa").unwrap();
+        let writer = Writer::new(caller, u64::MAX);
+        let running = seed("running-sibling");
+        let corrupt = seed("corrupt-sibling");
+        let stopped = seed("stopped-sibling");
+        let backup = stopped.join("frames-backup.olof");
+        std::fs::write(&backup, b"unrelated file").unwrap();
+        let session = SafetySession::new("running-sibling");
+        session.publish("running-sibling");
+        let corrupt_descriptor = dir().join("corrupt-sibling.json");
+        std::fs::write(&corrupt_descriptor, b"invalid descriptor").unwrap();
+        assert!(matches!(inspect_screen_in(&dir(), "running-sibling"), InspectScreen::Running(_)));
+        assert!(matches!(inspect_screen_in(&dir(), "corrupt-sibling"), InspectScreen::Error(_)));
+        for name in ["running-sibling", "corrupt-sibling"] {
+            assert!(take_recorder_lock(name).is_some(), "{name} has a free recorder lock");
+        }
+        let kept = |path: &Path| (std::fs::read_to_string(path.join("actions.jsonl")).ok().as_deref() == Some(expired.as_str()), olo_screen_codec::olof::index_dir(path).len());
+        for retry in [false, true] {
+            crate::history::prune(Some(86_400_000), "qa", retry.then_some(&writer));
+            assert_eq!((kept(&running), kept(&corrupt), kept(&stopped), std::fs::read(&backup).ok()), ((true, 1), (true, 1), (false, 0), Some(b"unrelated file".to_vec())));
+        }
+        drop(session);
+        assert!(matches!(inspect_screen_in(&dir(), "running-sibling"), InspectScreen::Stopped));
+        std::fs::remove_file(corrupt_descriptor).unwrap();
+        crate::history::prune(Some(86_400_000), "qa", Some(&writer));
+        for path in [&running, &corrupt] {
+            assert_eq!(kept(path), (false, 0));
+            assert!(!path.join("actions.jsonl").exists());
+        }
+        assert_eq!(std::fs::read(backup).unwrap(), b"unrelated file");
+    }
+
+    #[test]
+    fn recorder_fix1_unknown_limits_keep_saved_history() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::os::unix::net::UnixListener;
+        use std::os::unix::process::CommandExt as _;
+        use std::sync::mpsc;
+        if safety_fixture(concat!(module_path!(), "::recorder_fix1_unknown_limits_keep_saved_history")) {
+            return;
+        }
+        let session = SafetySession(Command::new("/usr/bin/sleep").arg0("olo-session").arg("70").env("OLO_SCREEN", "qa").env("XDG_RUNTIME_DIR", runtime_dir()).spawn().unwrap());
+        session.publish("qa");
+        let now = crate::history::now_ms();
+        let history = crate::history::dir("qa");
+        let old = crate::history::dir("old");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&history).unwrap();
+        let action = |at| format!("{}\n", serde_json::json!({"at": at, "ms": 1, "kind": "click"}));
+        let old_actions = old.join("actions.jsonl");
+        let original = action(now - 40 * 86_400_000);
+        std::fs::write(&old_actions, &original).unwrap();
+        std::fs::write(history.join("actions.jsonl"), action(now)).unwrap();
+        let retained = history.join(format!("frames-{:016}.olof", now - 1_000_000));
+        let file = std::fs::File::create(&retained).unwrap();
+        file.set_len(513 * 1024 * 1024).unwrap();
+        let listener = UnixListener::bind("test.sock").unwrap();
+        let (finished, recorded) = mpsc::channel();
+        let (confirmed, verified) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let next = || {
+                let (peer, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(&peer).read_line(&mut line).unwrap();
+                (peer, serde_json::from_str::<Request>(&line).unwrap())
+            };
+            let (_settings, request) = next();
+            assert_eq!(request, Request::GetSettings);
+            let (mut subscription, request) = next();
+            assert!(matches!(request, Request::SubscribeTo { .. }));
+            writeln!(subscription, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+            let (mut picture, request) = next();
+            let Request::Screenshot { path, .. } = request else { panic!("expected screenshot") };
+            let parent = Path::new(&path).parent().unwrap().file_name().unwrap();
+            assert_eq!(olo_screen_codec::history_files::recorder_capture_screen(parent), Some("qa"));
+            std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3, 255]).unwrap();
+            writeln!(picture, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+            finished.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(24));
+            writeln!(subscription, "{}", serde_json::to_string(&Reply::Event { event: olo_protocol::Event::Painted { output: "fixture".into() } }).unwrap()).unwrap();
+            let (mut picture, request) = next();
+            let Request::Screenshot { path, .. } = request else { panic!("expected screenshot of the late paint") };
+            std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, 2, 3, 4, 255]).unwrap();
+            writeln!(picture, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+            let (mut retry, request) = next();
+            assert_eq!(request, Request::GetSettings);
+            let mut settings = Settings::default();
+            settings.ai.screen_history_days = 0;
+            settings.ai.screen_history_mb = 2048;
+            writeln!(retry, "{}", serde_json::to_string(&Reply::Settings { settings }).unwrap()).unwrap();
+            writeln!(subscription, "{}", serde_json::to_string(&Reply::Event { event: olo_protocol::Event::Painted { output: "fixture".into() } }).unwrap()).unwrap();
+            let (mut picture, request) = next();
+            let Request::Screenshot { path, .. } = request else { panic!("expected picture after settings retry") };
+            std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, 4, 5, 6, 255]).unwrap();
+            writeln!(picture, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+            confirmed.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(12)).unwrap();
+        });
+        let worker = std::thread::spawn(|| crate::record::run("qa"));
+        recorded.recv_timeout(Duration::from_secs(6)).unwrap();
+        let until = Instant::now() + Duration::from_secs(3);
+        while crate::record::index("qa").iter().all(|segment| segment.frames.is_empty()) {
+            assert!(Instant::now() < until, "no new frame was saved");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let kept = || (std::fs::read_to_string(&old_actions).ok().as_deref() == Some(original.as_str()), retained.is_file());
+        assert_eq!(kept(), (true, true), "unavailable settings discarded saved history");
+        verified.recv_timeout(Duration::from_secs(40)).expect("a late paint delayed the settings retry");
+        let until = Instant::now() + Duration::from_secs(3);
+        while crate::record::index("qa").iter().map(|segment| segment.frames.len()).sum::<usize>() < 3 {
+            assert!(Instant::now() < until, "no frame was saved after the settings retry");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(kept(), (true, true), "the verified 2 GiB and unlimited-age policy must preserve this history");
+        drop(session);
+        release.send(()).unwrap();
+        server.join().unwrap();
+        worker.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn recorder_cluster_start_preserves_commands_with_unavailable_history() {
+        if safety_fixture(concat!(module_path!(), "::recorder_cluster_start_preserves_commands_with_unavailable_history")) {
+            return;
+        }
+        let history = crate::history::root_dir();
+        let command_file = dir().join("qa-settings.commands.json");
+        let original = b"{}";
+        let missing = history.with_file_name("missing-history");
+        std::fs::remove_dir(&history).unwrap();
+        std::os::unix::fs::symlink(missing.file_name().unwrap(), &history).unwrap();
+        std::fs::write(&command_file, original).unwrap();
+        let _ = start("qa", &Options::default());
+        let kept_with_dangling_root = std::fs::read(&command_file).ok().as_deref() == Some(original);
+        let below_dangling_ancestor = crate::history::has_screen_marker_in(&history.join("nested"), "qa").is_err();
+
+        std::fs::remove_file(&history).unwrap();
+        std::fs::write(&command_file, original).unwrap();
+        let _ = start("qa", &Options::default());
+        assert!(settings_path(&dir(), "qa").is_file(), "Start should proceed if the history root has never existed");
+        assert!(!command_file.exists(), "a new screen should still discard an old command file");
+        assert_eq!((kept_with_dangling_root, below_dangling_ancestor), (true, true));
+    }
+
+    #[test]
+    fn recorder_cluster_program_logs_do_not_replace_other_logs() {
+        if safety_fixture(concat!(module_path!(), "::recorder_cluster_program_logs_do_not_replace_other_logs")) {
+            return;
+        }
+        let session = SafetySession::new("qa");
+        session.publish("qa");
+        let screen = get("qa").unwrap();
+        let logs = logs_dir(&dir());
+        let startup_log = logs.join("qa-foo.log");
+        let recorder_log = logs.join("qa-record.log");
+        std::fs::write(&startup_log, b"startup").unwrap();
+        std::fs::write(&recorder_log, b"recorder").unwrap();
+        for program in ["foo", "record"] {
+            std::fs::copy("/usr/bin/printf", program).unwrap();
+            screen.run(&[format!("./{program}"), "%s".into(), program.into()]).unwrap();
+        }
+        assert_eq!(std::fs::read(&startup_log).unwrap(), b"startup");
+        assert_eq!(std::fs::read(&recorder_log).unwrap(), b"recorder");
+        let until = Instant::now() + Duration::from_secs(2);
+        for program in ["foo", "record"] {
+            let expected = logs.join("programs/qa").join(format!("{program}.log"));
+            while std::fs::read(&expected).ok().as_deref() != Some(program.as_bytes()) {
+                assert!(Instant::now() < until, "program output is missing from {}", expected.display());
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let output = logs.join("programs/qa/foo.log");
+        std::fs::remove_file(&output).unwrap();
+        std::os::unix::fs::symlink("../../qa-foo.log", &output).unwrap();
+        assert!(open_screen_log(&dir(), &["programs", "qa"], "foo.log", false).is_err());
+        assert_eq!(std::fs::read(&startup_log).unwrap(), b"startup");
+        assert!(open_screen_log(&dir(), &["programs", "qa"], "../foo.log", false).is_err());
+
+        std::os::unix::fs::symlink("qa", logs.join("programs/other")).unwrap();
+        assert!(open_screen_log(&dir(), &["programs", "other"], "record.log", false).is_err());
+        assert_eq!(std::fs::read(logs.join("programs/qa/record.log")).unwrap(), b"record");
+
+        let fifo = c"foo.pipe.log";
+        let name = std::ffi::CString::new(logs.join("programs/qa").join(fifo.to_str().unwrap()).as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: name is a NUL-terminated path inside the fixture.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert!(open_screen_log(&dir(), &["programs", "qa"], fifo.to_str().unwrap(), false).is_err());
+    }
+
+    #[test]
+    fn recorder_cluster_ipc_returns_to_liveness_checks() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::os::unix::net::UnixListener;
+        use std::sync::mpsc;
+
+        if safety_fixture(concat!(module_path!(), "::recorder_cluster_ipc_returns_to_liveness_checks")) {
+            return;
+        }
+        let mut observations = Vec::new();
+        for stalled in ["settings", "subscription", "screenshot"] {
+            let session = SafetySession::new("qa");
+            session.publish("qa");
+            std::fs::create_dir_all(crate::history::dir("qa")).unwrap();
+            let listener = UnixListener::bind("test.sock").unwrap();
+            let (request_tx, request_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let server = std::thread::spawn(move || {
+                let mut peers = Vec::new();
+                for step in ["settings", "subscription", "screenshot"] {
+                    let (peer, _) = listener.accept().unwrap();
+                    let mut peer = BufReader::new(peer);
+                    let mut line = String::new();
+                    peer.read_line(&mut line).unwrap();
+                    let request: Request = serde_json::from_str(&line).unwrap();
+                    assert!(matches!((step, request), ("settings", Request::GetSettings) | ("subscription", Request::SubscribeTo { .. }) | ("screenshot", Request::Screenshot { .. })));
+                    if step == stalled {
+                        peers.push(peer);
+                        break;
+                    }
+                    writeln!(peer.get_mut(), "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+                    peers.push(peer);
+                }
+                request_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(12)).unwrap();
+                drop(peers);
+            });
+            let (done_tx, done_rx) = mpsc::channel();
+            let recorder = std::thread::spawn(move || {
+                let _ = done_tx.send(crate::record::run("qa"));
+            });
+            request_rx.recv_timeout(Duration::from_secs(4)).unwrap();
+            drop(session);
+            observations.push(done_rx.recv_timeout(Duration::from_secs(7)).is_ok_and(|result| result.is_ok()));
+            release_tx.send(()).unwrap();
+            recorder.join().unwrap();
+            server.join().unwrap();
+            std::fs::remove_file("test.sock").unwrap();
+        }
+        assert_eq!(observations, [true, true, true], "the recorder must check liveness even when the compositor doesn't reply");
+    }
+
+    #[test]
+    fn recorder_cluster_retries_the_predecessors_lock() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        use std::os::unix::net::UnixListener;
+        use std::sync::mpsc;
+        if safety_fixture(concat!(module_path!(), "::recorder_cluster_retries_the_predecessors_lock")) {
+            return;
+        }
+        let session = SafetySession::new("qa");
+        session.publish("qa");
+        std::fs::create_dir_all(crate::history::dir("qa")).unwrap();
+        let predecessor = take_recorder_lock("qa").unwrap();
+        let listener = UnixListener::bind("test.sock").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let launch = get("qa").unwrap().launch_identity();
+        let (done_tx, done_rx) = mpsc::channel();
+        let recorder = std::thread::spawn(move || {
+            let _ = done_tx.send(crate::record::run_for_launch("qa", Some(launch), true));
+        });
+        let already_left = done_rx.recv_timeout(Duration::from_millis(250)).is_ok();
+        drop(predecessor);
+        assert!(!already_left, "the replacement recorder left before the lock was released");
+        let until = Instant::now() + Duration::from_secs(3);
+        let next_request = || {
+            let peer = loop {
+                match listener.accept() {
+                    Ok((peer, _)) => break peer,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+                    Err(error) => panic!("the replacement recorder did not take over: {error}"),
+                }
+            };
+            peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            let mut line = String::new();
+            BufReader::new(&peer).read_line(&mut line).unwrap();
+            (peer, serde_json::from_str::<Request>(&line).unwrap())
+        };
+        let reply_ok = |mut peer: &std::os::unix::net::UnixStream| {
+            writeln!(peer, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+        };
+        let (settings, request) = next_request();
+        assert_eq!(request, Request::GetSettings);
+        reply_ok(&settings);
+        let (subscription, request) = next_request();
+        assert!(matches!(request, Request::SubscribeTo { .. }));
+        reply_ok(&subscription);
+        let (screenshot, request) = next_request();
+        let Request::Screenshot { path, .. } = request else { panic!("expected a picture, got {request:?}") };
+        std::fs::write(path, [1, 0, 0, 0, 1, 0, 0, 0, 5, 6, 7, 255]).unwrap();
+        reply_ok(&screenshot);
+        while crate::record::index("qa").iter().all(|segment| segment.frames.is_empty()) {
+            assert!(Instant::now() < until, "the replacement recorder did not save a picture");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(session);
+        drop(subscription);
+        assert!(done_rx.recv_timeout(Duration::from_secs(2)).unwrap().is_ok());
+        recorder.join().unwrap();
+
+        let session = SafetySession::new("qa");
+        session.publish("qa");
+        let launch = get("qa").unwrap().launch_identity();
+        let predecessor = take_recorder_lock("qa").unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let recorder = std::thread::spawn(move || {
+            let _ = done_tx.send(crate::record::run_for_launch("qa", Some(launch), true));
+        });
+        assert!(matches!(done_rx.recv_timeout(Duration::from_millis(250)), Err(mpsc::RecvTimeoutError::Timeout)));
+        let replacement = SafetySession::new("qa");
+        replacement.publish("qa");
+        assert!(done_rx.recv_timeout(Duration::from_secs(2)).unwrap().is_ok());
+        recorder.join().unwrap();
+        assert!(take_recorder_lock("qa").is_none());
+        drop(predecessor);
+    }
+
+    #[test]
+    fn recorder_cluster_screens_fixture_checks_its_child_marker() {
+        let test = "screens::tests::recorder_cluster_screens_fixture_checks_its_child_marker";
+        let scratch = crate::test_dir::new("foreign-screen-child-");
+        if olo_kit::lint::own_program_with(test, |cmd| {
+            cmd.current_dir(scratch.path()).env("TMPDIR", scratch.path()).env("XDG_CONFIG_HOME", scratch.path().join("config"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let refused = std::panic::catch_unwind(capture_cluster_saved_options_replace_the_file).is_err();
+        assert!(refused && !Path::new("screens").exists(), "the wrong child marker reached fixture writes");
+    }
+
+    #[test]
     fn safety_listing_accepts_a_name_ending_in_settings() {
         if safety_fixture(concat!(module_path!(), "::safety_listing_accepts_a_name_ending_in_settings")) {
             return;
@@ -3145,13 +3781,7 @@ mod tests {
 
     #[test]
     fn capture_cluster_invalid_start_does_not_run_cleanup() {
-        let scratch = crate::test_dir::new("invalid-screen-start-");
-        let (_, test) = concat!(module_path!(), "::capture_cluster_invalid_start_does_not_run_cleanup").split_once("::").unwrap();
-        if olo_kit::lint::own_program_with(test, |cmd| {
-            cmd.current_dir(scratch.path()).env("TMPDIR", scratch.path());
-        })
-        .is_some()
-        {
+        if crate::private_test_process(concat!(module_path!(), "::capture_cluster_invalid_start_does_not_run_cleanup"), "invalid-screen-start-") {
             return;
         }
         keep_in_test_folders("screens".into());
@@ -3208,13 +3838,7 @@ mod tests {
     fn capture_cluster_saved_options_replace_the_file() {
         use std::io::Read as _;
         use std::os::unix::fs::PermissionsExt as _;
-        let scratch = crate::test_dir::new("atomic-screen-options-");
-        let (_, test) = concat!(module_path!(), "::capture_cluster_saved_options_replace_the_file").split_once("::").unwrap();
-        if olo_kit::lint::own_program_with(test, |cmd| {
-            cmd.current_dir(scratch.path()).env("TMPDIR", scratch.path());
-        })
-        .is_some()
-        {
+        if crate::private_test_process(concat!(module_path!(), "::capture_cluster_saved_options_replace_the_file"), "atomic-screen-options-") {
             return;
         }
         keep_in_test_folders("screens".into());
@@ -3278,18 +3902,7 @@ mod tests {
             io::{BufRead as _, BufReader, Write as _},
             os::unix::{fs::PermissionsExt as _, net::UnixListener},
         };
-        let scratch = crate::test_dir::new("start-rollback-");
-        let (_, test) = concat!(module_path!(), "::deadlines_failed_start_does_not_leave_its_child_running").split_once("::").unwrap();
-        if olo_kit::lint::own_program_with(test, |cmd| {
-            cmd.current_dir(scratch.path())
-                .env("TMPDIR", scratch.path())
-                .env("XDG_RUNTIME_DIR", ".")
-                .env("XDG_CONFIG_HOME", scratch.path())
-                .env_remove("DBUS_SESSION_BUS_ADDRESS")
-                .env_remove("WAYLAND_DISPLAY");
-        })
-        .is_some()
-        {
+        if crate::private_test_process(concat!(module_path!(), "::deadlines_failed_start_does_not_leave_its_child_running"), "start-rollback-") {
             return;
         }
         keep_in_test_folders("screens".into());
@@ -3357,18 +3970,7 @@ mod tests {
                 atomic::{AtomicBool, Ordering},
             },
         };
-        let scratch = crate::test_dir::new("start-exited-");
-        let (_, test) = concat!(module_path!(), "::deadlines_fix1_start_rejects_a_leader_that_exits_after_announcement").split_once("::").unwrap();
-        if olo_kit::lint::own_program_with(test, |cmd| {
-            cmd.current_dir(scratch.path())
-                .env("TMPDIR", scratch.path())
-                .env("XDG_RUNTIME_DIR", ".")
-                .env("XDG_CONFIG_HOME", scratch.path())
-                .env_remove("DBUS_SESSION_BUS_ADDRESS")
-                .env_remove("WAYLAND_DISPLAY");
-        })
-        .is_some()
-        {
+        if crate::private_test_process(concat!(module_path!(), "::deadlines_fix1_start_rejects_a_leader_that_exits_after_announcement"), "start-exited-") {
             return;
         }
         keep_in_test_folders("screens".into());
@@ -3959,7 +4561,8 @@ mod tests {
         std::fs::write(&good, format!("#!/bin/sh\necho ok > {}\n", marker.display())).unwrap();
         std::fs::set_permissions(&good, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-        spawn_recorder_from_candidates(&[bad, good], "qa", 0, None).expect("must fall through failing candidate to working one");
+        let launch = LaunchIdentity { pid: 0, started: 0, token: None };
+        spawn_recorder_from_candidates(&[bad, good], "qa", launch, false, None).expect("must fall through failing candidate to working one");
         let deadline = Instant::now() + Duration::from_secs(2);
         while !marker.is_file() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
