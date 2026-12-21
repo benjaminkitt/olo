@@ -26,7 +26,10 @@ use std::{
 
 pub use olo_screen_codec::olof::{Entry, Frame, Player, Segment, Writer, frame_at, index_dir, last_size, prune};
 
-use crate::{history, screens};
+use crate::{
+    history,
+    screens::{self, RecorderBinding, SessionPresence},
+};
 
 /// How often the screen is looked at at the most, after an action and
 /// otherwise (and how often it is looked at whatever it drew, where its
@@ -37,6 +40,7 @@ const IDLE: Duration = Duration::from_secs(1);
 /// its screen is there and whether an upgrade asks it to become its new
 /// version (the session stops, 90 s on, a program still the old one).
 const WAKE: Duration = Duration::from_secs(30);
+const VERIFY_RETRY: Duration = Duration::from_millis(500);
 /// How long after an action it is looked at often.
 const BUSY_FOR: Duration = Duration::from_secs(5);
 
@@ -133,11 +137,22 @@ fn follow_paints(screen: &screens::Screen, said: &Arc<(Mutex<Said>, Condvar)>) -
 /// second (two agents acting at once on a screen that had none) finds
 /// the first's lock and leaves.
 pub fn run(name: &str) -> Result<(), String> {
-    let screen = screens::get(name)?;
+    let binding = RecorderBinding::open(name)?;
+    let screen = binding.screen();
     // (Held until this process ends or becomes its new version, which
     // takes it again itself.)
     let Some(_lock) = screens::take_recorder_lock(name) else { return Ok(()) };
-    if !screen.alive() {
+    // After an upgrade, re-exec between frames so the new recorder starts
+    // its own segment. Keep checking when the session is hard to verify.
+    let mut upgrade = olo_kit::restore::upgrade_signal();
+    let mut check_upgrade = || {
+        if upgrade.as_ref().is_some_and(asked) {
+            let e = olo_kit::restore::exec_new_version();
+            tracing::warn!("recording {name}: couldn't become the new version ({e}); going on as this one");
+            upgrade = None;
+        }
+    };
+    if !wait_for_verified_session(&binding, &mut check_upgrade) {
         return Ok(());
     }
     let picture = screens::recorder_frame(name);
@@ -148,32 +163,18 @@ pub fn run(name: &str) -> Result<(), String> {
     let _frame = screens::Removed(picture.clone());
     let actions = history::dir(name).join("actions.jsonl");
     // The limits in Preferences, and what is past them already gone.
-    let (max_bytes, max_age) = history::limits(Some(&screen));
+    let (max_bytes, max_age) = history::limits(Some(screen));
     history::prune(max_age);
     let mut w = Writer::new(history::dir(name), max_bytes);
     let mut failures = 0;
-    // When an upgrade replaces this program's file (olo-session's SIGURG),
-    // it becomes the new version between two frames: what it wrote is
-    // whole on disk, and the new version starts a segment of its own.
-    // (It ignored that, so the session stopped it 90 s after every
-    // upgrade as a program still on the old version, and nothing starts
-    // a running screen's recorder again: five screens' frames weren't
-    // kept from an upgrade on. Ben, 2026-11-18.)
-    let mut upgrade = olo_kit::restore::upgrade_signal();
     // What it has drawn since the last look (the first look is due at
     // once: what the screen shows as recording begins).
     let said = Arc::new((Mutex::new(Said { painted: true, gone: false }), Condvar::new()));
-    let tells = follow_paints(&screen, &said);
+    let tells = follow_paints(screen, &said);
     let mut looked: Option<Instant> = None;
     loop {
-        if !screen.alive() {
+        if !wait_for_verified_session(&binding, &mut check_upgrade) {
             break;
-        }
-        if upgrade.as_ref().is_some_and(asked) {
-            let e = olo_kit::restore::exec_new_version();
-            tracing::warn!("recording {name}: couldn't become the new version ({e}); going on as this one");
-            // (Asked once: not tried again at every frame.)
-            upgrade = None;
         }
         if tells {
             // Until it draws something new; and now and then all the
@@ -198,8 +199,20 @@ pub fn run(name: &str) -> Result<(), String> {
         if let Some(last) = looked {
             std::thread::sleep(period.saturating_sub(last.elapsed()));
         }
+        if !wait_for_verified_session(&binding, &mut check_upgrade) {
+            break;
+        }
         looked = Some(Instant::now());
-        match screen.picture(&picture, None, true, olo_protocol::ImageFormat::Rgba).and_then(|()| read_rgba_frame_bounded(&picture)) {
+        let frame = screen.picture(&picture, None, true, olo_protocol::ImageFormat::Rgba).and_then(|()| read_rgba_frame_bounded(&picture));
+        match binding.presence() {
+            SessionPresence::Running => {}
+            SessionPresence::Gone => break,
+            SessionPresence::Unverified => {
+                said.0.lock().unwrap_or_else(|e| e.into_inner()).painted = true;
+                continue;
+            }
+        }
+        match frame {
             Ok(frame) => {
                 failures = 0;
                 if let Err(e) = w.add(frame, history::now_ms()) {
@@ -220,4 +233,18 @@ pub fn run(name: &str) -> Result<(), String> {
     }
     let _ = std::fs::remove_file(&picture);
     Ok(())
+}
+
+fn wait_for_verified_session(binding: &RecorderBinding, check_upgrade: &mut impl FnMut()) -> bool {
+    loop {
+        let presence = binding.presence();
+        if presence != SessionPresence::Gone {
+            check_upgrade();
+        }
+        match presence {
+            SessionPresence::Running => return true,
+            SessionPresence::Gone => return false,
+            SessionPresence::Unverified => std::thread::sleep(VERIFY_RETRY),
+        }
+    }
 }

@@ -185,6 +185,11 @@ fn open_root_dir(root: &Path) -> Result<OwnedFd, std::io::Error> {
 /// Open screen `name`'s existing directory under `root` via `openat` with
 /// `O_DIRECTORY | O_NOFOLLOW` so a symlink at `root/name` is rejected atomically.
 pub(crate) fn open_screen_dir_fd(root: &Path, name: &str) -> Result<OwnedFd, String> {
+    open_screen_dir_if_present(root, name)?.ok_or_else(|| format!("couldn't open screen folder {name:?}: {}", std::io::Error::from_raw_os_error(libc::ENOENT)))
+}
+
+/// An absent screen folder is established only relative to an opened root.
+pub(crate) fn open_screen_dir_if_present(root: &Path, name: &str) -> Result<Option<OwnedFd>, String> {
     crate::screens::require_valid_name(name)?;
     let root_fd = open_root_dir(root).map_err(|e| format!("couldn't open screens folder: {e}"))?;
     let cname = CString::new(name).map_err(|_| format!("{name:?} can't name a screen"))?;
@@ -192,13 +197,16 @@ pub(crate) fn open_screen_dir_fd(root: &Path, name: &str) -> Result<OwnedFd, Str
     let fd = unsafe { libc::openat(root_fd.as_raw_fd(), cname.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
     if fd < 0 {
         let e = std::io::Error::last_os_error();
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return Ok(None);
+        }
         if e.raw_os_error() == Some(libc::ELOOP) || e.raw_os_error() == Some(libc::ENOTDIR) {
             return Err(format!("refusing to follow symlink or non-directory for screen {name:?}"));
         }
         return Err(format!("couldn't open screen folder {name:?}: {e}"));
     }
     // SAFETY: `fd >= 0` is a freshly opened owned descriptor.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    Ok(Some(unsafe { OwnedFd::from_raw_fd(fd) }))
 }
 
 /// Create (if absent) and open screen `name`'s directory under `root` without

@@ -11,7 +11,10 @@
 //! (`OLO_HOME`: what its environment was), and goes back there if the
 //! screen stops, or ends without a word.
 
-use std::{path::Path, time::Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -65,31 +68,19 @@ pub const NO_ANSWER: &str = "it didn't answer (not an app on Olo's kit, or one f
 /// on the kit is where its process is), or the proxy is from before it
 /// could be asked.
 pub fn opens_here(pid: u32) -> Option<bool> {
-    use std::io::{BufRead, BufReader, Write};
+    use olo_protocol::wlproxy::control_sockets;
+    use std::time::Duration;
     let display = std::env::var("WAYLAND_DISPLAY").ok()?;
     let name = Path::new(&display).file_name()?.to_string_lossy().into_owned();
     let dir = olo_xdg::runtime_dir();
     let here = olo_xdg::legacy::runtime_file(&dir, &format!("olo-{name}-proxied"));
-    let same = |a: &Path| a == here || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(&here).ok()).is_some_and(|(a, b)| a == b);
-    for entry in std::fs::read_dir(&dir).ok()?.flatten() {
-        let file = entry.file_name().to_string_lossy().into_owned();
-        if !(file.starts_with("olo-wlproxy-") && file.ends_with(".sock")) {
-            continue;
-        }
-        let Ok(s) = std::os::unix::net::UnixStream::connect(entry.path()) else { continue };
-        let wait = Some(std::time::Duration::from_millis(500));
-        let _ = (s.set_read_timeout(wait), s.set_write_timeout(wait));
-        if (&s).write_all(format!("where {pid}\n").as_bytes()).is_err() {
-            continue;
-        }
-        let mut line = String::new();
-        if BufReader::new(&s).read_line(&mut line).is_ok()
-            && let Some(path) = line.trim().strip_prefix("ok ")
-        {
-            return Some(same(Path::new(path)));
-        }
-    }
-    None
+    let deadline = Instant::now() + Duration::from_millis(500);
+    opens_on(pid, &here, deadline, control_sockets(&dir).ok()?)
+}
+
+fn opens_on(pid: u32, here: &Path, deadline: Instant, paths: impl IntoIterator<Item = PathBuf>) -> Option<bool> {
+    let (_, destination) = olo_protocol::wlproxy::program_locations(pid, paths, deadline).next()?;
+    Some(destination == here || std::fs::canonicalize(destination).ok().zip(std::fs::canonicalize(here).ok()).is_some_and(|(a, b)| a == b))
 }
 
 /// The variable naming where the person's app came from, while it is on
@@ -183,6 +174,52 @@ pub fn ask_until(pid: u32, to: &MoveTo, deadline: Instant) -> Moved {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safety_fix1_kit_checks_the_healthy_proxy_after_a_silent_peer() {
+        use std::{
+            io::{BufRead as _, BufReader, Write as _},
+            os::{fd::AsRawFd as _, unix::net::UnixListener},
+            time::Duration,
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = std::fs::File::open(scratch.path()).unwrap();
+        let root = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let silent_path = root.join("olo-wlproxy-1.sock");
+        let healthy_path = root.join("olo-wlproxy-2.sock");
+        let _silent = UnixListener::bind(&silent_path).unwrap();
+        let healthy = UnixListener::bind(&healthy_path).unwrap();
+        healthy.set_nonblocking(true).unwrap();
+        let here = Path::new("/fixture/kit launch");
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while Instant::now() < deadline {
+                    let mut connection = match healthy.accept() {
+                        Ok((stream, _)) => stream,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Err(error) => panic!("{error}"),
+                    };
+                    connection.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+                    let mut line = String::new();
+                    BufReader::new(&connection).read_line(&mut line).unwrap();
+                    if line == "where-v4 42\n" {
+                        connection.write_all(b"error: unknown request\n").unwrap();
+                    } else {
+                        assert_eq!(line, "where 42\n");
+                        writeln!(connection, "ok {}", here.display()).unwrap();
+                        return true;
+                    }
+                }
+                false
+            });
+            assert_eq!(opens_on(42, here, Instant::now() + Duration::from_millis(500), [silent_path, healthy_path]), Some(true));
+            assert!(server.join().unwrap());
+        });
+    }
 
     fn screen() -> MoveTo {
         MoveTo {
@@ -299,16 +336,37 @@ pub fn screen_env(name: &str, wayland_display: &str, olo_socket: &Path, pid: i32
 /// `$XDG_RUNTIME_DIR/olo-screens`, their sessions alive), by name, but
 /// the one this program is on.
 pub fn screens() -> Vec<RunningScreen> {
+    use std::{io::Read as _, os::unix::fs::OpenOptionsExt as _};
     let dir = screens_dir();
     let own = olo_xdg::display_name();
     let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out: Vec<RunningScreen> = read
         .flatten()
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.ends_with(".json") && !name.ends_with("-settings.json")
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_stem()?.to_str()?;
+            if path.extension()? != "json"
+                || name.is_empty()
+                || name.len() > 40
+                || !name.as_bytes()[0].is_ascii_alphanumeric()
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            {
+                return None;
+            }
+            let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path.as_path()).ok()?;
+            let meta = file.metadata().ok()?;
+            const MAX_DESCRIPTOR: u64 = 64 * 1024;
+            if !meta.is_file() || meta.len() > MAX_DESCRIPTOR {
+                return None;
+            }
+            let mut bytes = Vec::with_capacity(meta.len() as usize);
+            file.take(MAX_DESCRIPTOR + 1).read_to_end(&mut bytes).ok()?;
+            if bytes.len() as u64 > MAX_DESCRIPTOR {
+                return None;
+            }
+            let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+            (value["name"].as_str() == Some(name)).then_some(value)
         })
-        .filter_map(|e| std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()))
         .filter(|v| v["wayland_display"].as_str().is_some_and(|d| d != own))
         .filter(|v| {
             let cmdline = v["pid"].as_i64().and_then(|pid| std::fs::read(format!("/proc/{pid}/cmdline")).ok()).unwrap_or_default();

@@ -823,6 +823,7 @@ fn start_live(screen: &WatchedScreen, modifiers: &[u64], watch: &LiveWatch, gene
     let result = screen.while_current(|screen| {
         #[cfg(test)]
         if tests::REFUSE_FIRST_BUFFER.load(Ordering::Acquire) {
+            tests::FIXTURE_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
             return Ok(CaptureAttempt::RefusedBuffer(waker));
         }
         let socket = connect_wayland(screen, deadline, generation).map_err(|error| format!("can't reach app_server: {error}"))?;
@@ -1513,6 +1514,13 @@ mod tests {
     static REFUSE_LIVE_WORKER: Mutex<Option<&'static str>> = Mutex::new(None);
     pub(super) static LIVE_PREVIOUSLY_STREAMED: AtomicBool = AtomicBool::new(false);
     pub(super) static REFUSE_FIRST_BUFFER: AtomicBool = AtomicBool::new(false);
+    pub(super) static FIXTURE_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+    static REFUSE_CAPTURE_READ: AtomicBool = AtomicBool::new(false);
+    struct ImportGate {
+        entered: Sender<()>,
+        finish: std::sync::mpsc::Receiver<()>,
+    }
+    static IMPORT_GATE: Mutex<Option<ImportGate>> = Mutex::new(None);
 
     pub(super) enum CaptureAttempt {
         Real(Box<Live>),
@@ -1530,7 +1538,17 @@ mod tests {
         pub(super) fn next_frame(&mut self) -> Result<Option<olo_capture::live::LiveFrame>, FrameError> {
             match self {
                 Self::Real(live) => live.next_frame(),
-                Self::RefusedBuffer(_) => Err(FrameError::allocation("fixture failed to import the first buffer")),
+                Self::RefusedBuffer(_) => {
+                    let gate = IMPORT_GATE.lock().unwrap().take();
+                    if let Some(gate) = gate {
+                        gate.entered.send(()).unwrap();
+                        gate.finish.recv_timeout(LONG_ENOUGH).unwrap();
+                    }
+                    if REFUSE_CAPTURE_READ.load(Ordering::Acquire) {
+                        return Err(FrameError::Capture("fixture capture read failed".into()));
+                    }
+                    olo_capture::live::fixture_first_buffer_import()
+                }
             }
         }
     }
@@ -1565,24 +1583,31 @@ mod tests {
     }
 
     fn fixture_in_private_cwd(test: &str) -> bool {
-        let (_, test) = test.split_once("::").unwrap();
-        let folder = crate::test_dir::new("screen-fixture-");
-        if olo_kit::lint::own_program_with(test, |cmd| {
-            cmd.current_dir(folder.path())
-                .env("TMPDIR", folder.path())
-                .env("XDG_RUNTIME_DIR", ".")
-                .env("XDG_CONFIG_HOME", folder.path())
-                .env_remove("WAYLAND_DISPLAY")
-                .env_remove("WAYLAND_SOCKET")
-                .env_remove("OLO_SOCKET")
-                .env_remove("DBUS_SESSION_BUS_ADDRESS");
-        })
-        .is_some()
-        {
+        if crate::private_test_process(test, "screen-fixture-") {
             return true;
         }
         screens::keep_in_test_folders("screens".into());
         false
+    }
+
+    #[test]
+    fn safety_fix1_watch_fixture_rejects_mismatched_child_paths() {
+        let test = "local::tests::safety_fix1_watch_fixture_rejects_mismatched_child_paths";
+        let scratch = crate::test_dir::new("watch-bad-marker-");
+        if olo_kit::lint::own_program_with(test, |cmd| {
+            cmd.current_dir(scratch.path())
+                .env("TMPDIR", scratch.path())
+                .env("XDG_CONFIG_HOME", scratch.path().join("other-config"))
+                .env("OLO_SCREEN_TEST_DIR", scratch.path())
+                .env("OLO_SCREEN_TEST_NAME", test);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let result = std::panic::catch_unwind(|| fixture_in_private_cwd(concat!(module_path!(), "::safety_fix1_watch_fixture_rejects_mismatched_child_paths")));
+        assert!(result.is_err());
+        assert!(!Path::new("screens").exists());
     }
 
     impl WatchFixture {
@@ -1686,15 +1711,45 @@ mod tests {
     }
 
     #[test]
-    fn capture_cluster_only_current_first_buffer_errors_fall_back() {
-        let generation = CaptureGeneration::default();
-        let allocation = FrameError::Allocation("no buffer".to_owned());
-        let read = FrameError::Capture("compositor disconnected".to_owned());
-        assert!(fallback_after_frame_error(&allocation, false, &generation));
-        assert!(!fallback_after_frame_error(&allocation, true, &generation));
-        assert!(!fallback_after_frame_error(&read, false, &generation));
-        generation.cancel();
-        assert!(!fallback_after_frame_error(&allocation, false, &generation));
+    fn safety_frame_errors_keep_the_reconnect_path_after_streaming() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::safety_frame_errors_keep_the_reconnect_path_after_streaming")) {
+            return;
+        }
+        let fixture = WatchFixture::new("streamed-buffer", "streamed");
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        REFUSE_FIRST_BUFFER.store(true, Ordering::Release);
+        for was_streaming in [true, false] {
+            LIVE_PREVIOUSLY_STREAMED.store(was_streaming, Ordering::Release);
+            REFUSE_CAPTURE_READ.store(!was_streaming, Ordering::Release);
+            let (mut watch, events) = watch_events(&source, vec![0]);
+            let expected = if was_streaming { "fixture failed to import the first buffer" } else { "fixture capture read failed" };
+            assert!(matches!(events.recv_timeout(LONG_ENOUGH), Ok(LiveEvent::Capture { event: CaptureEvent::Failed(message), .. }) if message == expected));
+            watch.stop();
+        }
+    }
+
+    #[test]
+    fn safety_a_cancelled_import_failure_retries_live_after_resume() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::safety_a_cancelled_import_failure_retries_live_after_resume")) {
+            return;
+        }
+        let fixture = WatchFixture::new("paused-import", "paused");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        REFUSE_FIRST_BUFFER.store(true, Ordering::Release);
+        let (entered, importing) = channel();
+        let (release, finish) = channel();
+        *IMPORT_GATE.lock().unwrap() = Some(ImportGate { entered, finish });
+        let (mut watch, events) = watch_events(&source, vec![0]);
+        importing.recv_timeout(LONG_ENOUGH).unwrap();
+        watch.set_paused(true);
+        release.send(()).unwrap();
+        watch.set_paused(false);
+        assert!(answer_view_picture(&listener));
+        assert!(matches!(events.recv_timeout(LONG_ENOUGH), Ok(LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. })));
+        assert_eq!(FIXTURE_ATTEMPTS.load(Ordering::Relaxed), 2, "an obsolete import failure skipped the live retry");
     }
 
     #[test]

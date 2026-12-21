@@ -3392,7 +3392,8 @@ fn query_compositor_window_pids_deadline(olo_socket: &Path, deadline: Instant) -
 /// Mirror `crates/screen-pane/src/moving.rs::send_home` (Items 3 & 6 / Finding 13):
 /// - Uses ONE absolute `deadline` across ALL sockets, non-blocking `connect`s,
 ///   writes, bounded reply reads, and arrival polling.
-/// - Sends `home <proxied>\n` to live `olo-wlproxy-*.sock`.
+/// - Asks live `olo-wlproxy-*.sock` proxies to move windows home, using byte
+///   paths when the runtime path cannot be sent as a single legacy field.
 /// - Queries `s.olo_socket` with newline-delimited `{"type":"list_windows"}\n`
 ///   reading top-level `"windows"`, reads each PID's `OLO_HOME` JSON `MoveTo`,
 ///   sends `{"move": <MoveTo>}\n` to `olo-menus-PID.sock`, and waits up to
@@ -3408,7 +3409,19 @@ fn send_home_best_effort_until(rt_parent: &Path, s: &RuntimeScreen, deadline: In
         let proxied_new = rt_parent.join(format!("olo-{display_leaf}-proxied"));
         let proxied_old = rt_parent.join(format!("tabula-{display_leaf}-proxied"));
         let proxied = if proxied_new.exists() || !proxied_old.exists() { proxied_new } else { proxied_old };
-        let cmd = format!("home {}\n", proxied.display());
+        use std::os::unix::ffi::OsStrExt as _;
+        let legacy = proxied.to_str().filter(|path| !path.is_empty() && *path != "-" && path.trim() == *path && !path.bytes().any(|byte| byte.is_ascii_whitespace() || byte == 0));
+        let cmd = if let Some(path) = legacy {
+            format!("home {path}\n")
+        } else {
+            use std::fmt::Write as _;
+            let mut field = String::from("home-v4 p");
+            for byte in proxied.as_os_str().as_bytes() {
+                write!(&mut field, "{byte:02x}").unwrap();
+            }
+            field.push('\n');
+            field
+        };
         let mut socks: Vec<PathBuf> = rd
             .flatten()
             .filter(|e| {
@@ -3422,10 +3435,13 @@ fn send_home_best_effort_until(rt_parent: &Path, s: &RuntimeScreen, deadline: In
             if Instant::now() >= deadline {
                 return;
             }
-            if let Ok(stream) = connect_unix_nonblocking_deadline(&sock, deadline, None)
-                && write_all_unix_deadline(&stream, cmd.as_bytes(), deadline).is_ok()
-            {
-                let _ = read_line_unix_deadline(&stream, 4096, deadline);
+            let exchange = |line: &[u8]| -> io::Result<String> {
+                let stream = connect_unix_nonblocking_deadline(&sock, deadline, None)?;
+                write_all_unix_deadline(&stream, line, deadline)?;
+                read_line_unix_deadline(&stream, 4096, deadline)
+            };
+            if legacy.is_some() || exchange(b"version\n").ok().and_then(|line| line.strip_suffix('\n')?.strip_prefix("ok ")?.parse::<u32>().ok()).is_some_and(|version| version >= 4) {
+                let _ = exchange(cmd.as_bytes());
             }
         }
     }
@@ -3579,34 +3595,15 @@ fn collect_verified_session_descendants(session_pid: i32, session_start_ticks: u
     Ok(pinned)
 }
 
-/// Unlink `<NAME>-settings.json` inside `rt.dir_fd` ONLY after verifying it is
-/// a genuine settings file and NOT another screen's runtime descriptor (such as
-/// screen `qa-settings`'s descriptor `qa-settings.json` carrying `olo_socket` /
-/// `pid` — Item 2).
+/// Only remove legacy settings if the file can't describe another screen.
 fn unlink_screen_settings_if_not_descriptor(rt: &LockedRuntime, name: &str) {
-    use std::ffi::CString;
-    use std::os::fd::FromRawFd as _;
-
     let settings_name = format!("{name}-settings.json");
-    // If `<NAME>-settings.lifecycle.lock` already exists, take a non-blocking
-    // exclusive probe so we never race with an active Start of `<NAME>-settings`.
-    let other_lock_name = format!("{name}-settings.lifecycle.lock");
-    let _other_lock: Option<std::fs::File> = if let Ok(c) = CString::new(other_lock_name.as_str()) {
-        let raw = unsafe { libc::openat(rt.dir_fd.raw(), c.as_ptr(), libc::O_RDWR | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
-        if raw >= 0 {
-            let f = unsafe { std::fs::File::from_raw_fd(raw) };
-            if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-                // `<NAME>-settings` is actively mutating: preserve `<NAME>-settings.json`!
-                return;
-            }
-            Some(f)
-        } else if io::Error::last_os_error().kind() == io::ErrorKind::NotFound {
-            None
-        } else {
-            return;
-        }
+    let other_name = format!("{name}-settings");
+    let _other_lock = if valid_name(&other_name) {
+        let Ok(lock) = lock_lifecycle_at_deadline(&rt.dir_fd, &rt.path, &other_name, Instant::now(), Duration::ZERO) else { return };
+        Some(lock)
     } else {
-        return;
+        None
     };
 
     let (file, meta) = match open_regular_at(&rt.dir_fd, &settings_name) {
@@ -3798,6 +3795,7 @@ fn stop_screen_in_process(rt: &LockedRuntime, state: StopStateTarget<'_>, name: 
     // Items 2, 5, 9 & 14: unlink ONLY inside the pinned runtime directory fd,
     // preserving `<NAME>-settings.json` when it is another screen's descriptor.
     unlink_at_ignore_enoent(&rt.dir_fd, &format!("{name}.json"));
+    unlink_at_ignore_enoent(&rt.dir_fd, &format!("{name}-settings.conf"));
     unlink_screen_settings_if_not_descriptor(rt, name);
     unlink_at_ignore_enoent(&rt.dir_fd, &format!("{name}.owner.json"));
     if let Ok(views_fd) = open_verified_subdir(&rt.path, "views") {
@@ -4690,12 +4688,9 @@ fn running_agent_screens_in(armada_state: &Path) -> Vec<String> {
             if path.extension().is_none_or(|x| x != "json") {
                 continue;
             }
-            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if fname.ends_with("-settings.json") || fname.ends_with(".owner.json") {
-                continue;
-            }
+            let Some(name) = path.file_stem().and_then(|n| n.to_str()).filter(|name| valid_name(name)) else { continue };
             let Some(disk) = read_runtime_screen(&path) else { continue };
-            if valid_name(&disk.name) && screen_pid_running(&disk.name, disk.pid) {
+            if disk.name == name && screen_pid_running(&disk.name, disk.pid) {
                 found.push(format!("{}@{run_name}", disk.name));
             }
         }
@@ -5841,6 +5836,46 @@ mod tests {
         assert_eq!(std::fs::read(kept_stage.path().join("orig.txt")).unwrap(), b"original-data");
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn safety_remote_home_sends_exact_bytes_to_v4_proxies() {
+        use std::os::unix::{ffi::OsStrExt as _, net::UnixListener};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let parent = std::fs::File::open(scratch.path()).unwrap();
+        // The directory fd keeps the socket address short under a long TMPDIR.
+        let runtime = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd())).join(std::ffi::OsStr::from_bytes(b"runtime \r\n\xff"));
+        std::fs::create_dir(&runtime).unwrap();
+        let socket = runtime.join(format!("olo-wlproxy-{}.sock", std::process::id()));
+        let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let screen =
+            RuntimeScreen { name: "qa".into(), wayland_display: "test".into(), olo_socket: runtime.join("unused"), pid: 1, width: 800, height: 600, scale: 1.0, sound: false, started: Some(1) };
+        std::thread::scope(|scope| {
+            let deadline = Instant::now() + Duration::from_secs(4);
+            scope.spawn({
+                let runtime = &runtime;
+                let screen = &screen;
+                move || send_home_best_effort_until(runtime, screen, deadline)
+            });
+            let accept = || loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                    Err(error) => panic!("proxy request did not arrive: {error}"),
+                }
+            };
+            let probe = accept();
+            assert_eq!(read_line_unix_deadline(&probe, 1024, deadline).unwrap(), "version\n");
+            write_all_unix_deadline(&probe, b"ok 4\n", deadline).unwrap();
+            let command = accept();
+            let reply = read_line_unix_deadline(&command, 1024, deadline).unwrap();
+            let field = reply.strip_prefix("home-v4 p").and_then(|line| line.strip_suffix('\n')).unwrap();
+            let decoded: Vec<_> = (0..field.len()).step_by(2).map(|i| u8::from_str_radix(&field[i..i + 2], 16).unwrap()).collect();
+            assert_eq!(decoded, runtime.join("olo-test-proxied").as_os_str().as_bytes());
+            write_all_unix_deadline(&command, b"ok\n", deadline).unwrap();
+        });
     }
 
     /// Final Items 5, 6, 7, 8 & 10 unit suite:

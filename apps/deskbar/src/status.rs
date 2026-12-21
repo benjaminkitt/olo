@@ -342,9 +342,12 @@ fn screens_dir() -> PathBuf {
 }
 
 /// A screen's own file in the screens' folder (not a viewer's frame).
-fn screen_file(p: &std::path::Path) -> bool {
-    let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    name.ends_with(".json") && !name.ends_with("-settings.json")
+fn screen_inventory_changed(screens: &std::path::Path, changed: &[PathBuf]) -> bool {
+    let mut children = changed.iter().filter(|p| p.parent() == Some(screens)).peekable();
+    if children.peek().is_none() {
+        return changed.iter().any(|p| p == screens);
+    }
+    children.any(|p| p.extension().is_some_and(|extension| extension == "json"))
 }
 
 fn agent_screens() -> Vec<olo_kit::moving::RunningScreen> {
@@ -548,8 +551,7 @@ pub fn spawn(send: impl Fn(Status) + Send + 'static) {
             let all = changed.is_empty();
             // The screens' folder also has viewers' frames going through
             // it, several a second: only a screen's own file counts.
-            let in_screens: Vec<&PathBuf> = changed.iter().filter(|p| p.parent() == Some(screens.as_path())).collect();
-            let screens_changed = in_screens.iter().any(|p| screen_file(p)) || (in_screens.is_empty() && changed.contains(&screens));
+            let screens_changed = screen_inventory_changed(&screens, changed);
             let (state, n, up) = ((all || changed.contains(&notes)).then(NotificationState::load), (all || screens_changed).then(agent_screens), (all || changed.contains(&upgrades)).then(upgrade));
             let shares = (all || changed.contains(&sharing)).then(|| olo_protocol::SharingState::load().shares);
             let airpods = (all || changed.contains(&pods)).then(|| olo_protocol::airpods::AirPodsState::load().connected().cloned());
@@ -1373,6 +1375,13 @@ mod tests {
     use super::*;
     use crate::test_language;
     use olo_protocol::ClockSettings;
+
+    #[test]
+    fn safety_fix1_deskbar_refreshes_for_a_settings_suffix_descriptor() {
+        let screens = std::path::Path::new("/fixture/olo-screens");
+        assert!(screen_inventory_changed(screens, &[screens.join("qa-settings.json"), screens.join("record-qa.rgba")]));
+        assert!(!screen_inventory_changed(screens, &[screens.join("record-qa.rgba")]));
+    }
 
     /// A path in the runtime folder itself is followed only where it's
     /// there already or what writes it runs (else the whole runtime

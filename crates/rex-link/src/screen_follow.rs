@@ -864,15 +864,12 @@ fn scan_screens(
         let Ok(rd) = std::fs::read_dir(rt) else { continue };
         for entry in rd.flatten() {
             let path = entry.path();
-            let Some(fname) = path.file_name().and_then(|n| n.to_str()) else { continue };
-            if !fname.ends_with(".json") || fname.ends_with("-settings.json") || fname.ends_with(".owner.json") {
+            if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
             }
+            let Some(name) = path.file_stem().and_then(|stem| stem.to_str()).filter(|name| valid_name(name)) else { continue };
             let Some(rt_screen) = read_runtime_screen(&path) else { continue };
-            if !valid_name(&rt_screen.name) {
-                continue;
-            }
-            if running.contains_key(&rt_screen.name) {
+            if rt_screen.name != name || running.contains_key(name) {
                 continue;
             }
             let sname = rt_screen.name.clone();
@@ -1267,14 +1264,7 @@ fn follow_loop() -> i32 {
                                     }
                                 }
                             }
-                            WatchRole::Target(TargetKind::RuntimeDir) => {
-                                if matches!(name, "" | "logs" | "views" | "no-sound") || name.ends_with(".tmp") || name.ends_with("-settings.json") || name.ends_with(".bus") {
-                                    continue;
-                                }
-                                if name.ends_with(".json") || name.ends_with(".control") {
-                                    need_screens = true;
-                                }
-                            }
+                            WatchRole::Target(TargetKind::RuntimeDir) => need_screens |= runtime_screen_event(name),
                             WatchRole::Target(TargetKind::StateRoot) => {
                                 if !name.is_empty() {
                                     need_reconcile = true;
@@ -1525,10 +1515,48 @@ fn follow_loop() -> i32 {
     }
 }
 
+fn runtime_screen_event(name: &str) -> bool {
+    name.ends_with(".json") || name.ends_with(".control")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[test]
+    fn safety_fix1_runtime_watcher_observes_settings_suffix_names() {
+        assert!(runtime_screen_event("qa-settings.json"));
+        assert!(runtime_screen_event("qa.owner.json"));
+        assert!(runtime_screen_event("qa.control"));
+        assert!(!runtime_screen_event("record-qa.rgba"));
+    }
+
+    #[test]
+    fn safety_fix1_follow_uses_only_the_canonical_descriptor() {
+        use std::os::unix::process::CommandExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let runtime = scratch.path().join("runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        let mut child = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "qa-settings").spawn().unwrap();
+        let outcome = std::panic::catch_unwind(|| {
+            let pid = child.id() as i32;
+            let descriptor = serde_json::to_vec(&serde_json::json!({
+                "name": "qa-settings", "pid": pid, "wayland_display": "test", "olo_socket": "test.sock", "width": 800, "height": 600, "scale": 1.0,
+                "sound": false, "started": 12
+            }))
+            .unwrap();
+            let scan = || scan_screens(std::slice::from_ref(&runtime), &scratch.path().join("state"), &mut HashMap::new(), &mut HashMap::new(), &mut VecDeque::new(), INITIAL_SCAN_BUDGET_BYTES).0;
+            let copy = runtime.join("copied.json");
+            std::fs::write(&copy, &descriptor).unwrap();
+            let copied = scan().contains_key("qa-settings");
+            std::fs::rename(copy, runtime.join("qa-settings.json")).unwrap();
+            assert_eq!((copied, scan().contains_key("qa-settings")), (false, true));
+        });
+        let _ = child.kill();
+        let _ = child.wait();
+        outcome.unwrap();
+    }
 
     /// Round 3b Findings 20, 21, 23:
     /// - 2.5 MiB single record with `"at"` after 2.25 MiB payload parses accurately.

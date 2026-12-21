@@ -1082,9 +1082,6 @@ fn scan_running_desktop_screens(rt_dir: &Path, rt_fd: Option<&OwnedFd>, own: Opt
             break;
         }
         let Ok(fname) = entry.file_name().into_string() else { continue };
-        if !fname.ends_with(".json") || fname.ends_with("-settings.json") || fname.ends_with(".owner.json") {
-            continue;
-        }
         let Some(name) = fname.strip_suffix(".json") else { continue };
         if own == Some(name) || rex_sock::validate_screen_name(name).is_err() {
             continue;
@@ -1460,9 +1457,6 @@ pub(crate) fn classify_desktop_owner_watch_changes(rt_watch: &Path, state_watch:
             continue;
         }
         if p.parent() == Some(rt_watch) {
-            if matches!(fname, "logs" | "views" | "no-sound") || fname.ends_with("-settings.json") {
-                continue;
-            }
             let screen_name = fname.strip_suffix(".owner.json").or_else(|| fname.strip_suffix(".json")).or_else(|| fname.strip_suffix(".control"));
             if let Some(sn) = screen_name
                 && rex_sock::validate_screen_name(sn).is_ok()
@@ -5397,6 +5391,27 @@ mod tests {
         crate::test_dir::with_limit("screen-", 107 - "/created-by-server/rex-test.sock".len())
     }
 
+    #[test]
+    fn safety_fix1_desktop_snapshot_keeps_the_settings_suffix_launch() {
+        use std::os::unix::process::CommandExt as _;
+        let scratch = scratch_dir();
+        let runtime = scratch.path().join("olo-screens");
+        std::fs::create_dir(&runtime).unwrap();
+        let mut child = std::process::Command::new("/usr/bin/sleep").arg0("olo-session").arg("30").env("OLO_SCREEN", "qa-settings").env("XDG_RUNTIME_DIR", scratch.path()).spawn().unwrap();
+        let outcome = std::panic::catch_unwind(|| {
+            let pid = child.id() as i32;
+            let token = [12u8; 16];
+            let payload = serde_json::json!({"name": "qa-settings", "pid": pid, "started": 2000, "launch_token": token});
+            std::fs::write(runtime.join("qa-settings.json"), payload.to_string()).unwrap();
+            let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
+            let running = scan_running_desktop_screens(&runtime, Some(&rt_fd), None);
+            assert_eq!(running.get("qa-settings").and_then(|screen| screen.launch_token), Some(token));
+        });
+        let _ = child.kill();
+        let _ = child.wait();
+        outcome.unwrap();
+    }
+
     type StreamQueue = VecDeque<Result<BoxedScreenStream, String>>;
     type StreamQueueMap = HashMap<(String, String), StreamQueue>;
     type StreamHandler = Box<dyn Fn(&ScreenTarget, &[String]) -> Result<BoxedScreenStream, String> + Send + Sync>;
@@ -6749,12 +6764,11 @@ mod tests {
         assert_eq!(ds.parent(), Some(Path::new("/var/tmp/demo")));
         assert_eq!(dst.parent(), Some(Path::new("/var/tmp/demo")));
 
-        // Finding 31 & 37: watch filter ignores `.lock` / `-settings.json` / `logs` when children are named,
-        // and triggers on directory-only overflow or actual `.json`/state events (neutral fixture paths).
+        // The watcher ignores locks and logs and refreshes on descriptor or overflow events.
         let rt_w = Path::new("/var/tmp/olo-fixture-rt/olo-screens");
         let st_w = Path::new("/var/tmp/olo-fixture-state/screens");
         assert!(!is_desktop_owner_watch_relevant(rt_w, st_w, &[rt_w.to_path_buf(), rt_w.join("qa.control.lock")]));
-        assert!(!is_desktop_owner_watch_relevant(rt_w, st_w, &[rt_w.to_path_buf(), rt_w.join("qa-settings.json")]));
+        assert!(is_desktop_owner_watch_relevant(rt_w, st_w, &[rt_w.to_path_buf(), rt_w.join("qa-settings.json")]));
         assert!(is_desktop_owner_watch_relevant(rt_w, st_w, &[rt_w.to_path_buf()]));
         assert!(is_desktop_owner_watch_relevant(rt_w, st_w, &[rt_w.to_path_buf(), rt_w.join("qa.owner.json")]));
         assert!(is_desktop_owner_watch_relevant(rt_w, st_w, &[st_w.to_path_buf(), st_w.join("qa")]));

@@ -211,17 +211,10 @@ impl Peer {
 /// On Linux an AF_UNIX connect may return EAGAIN before entering the accept
 /// queue. Retry only at a later poll turn. Keep EINPROGRESS sockets for poll.
 fn probe(path: &Path) -> io::Result<Option<UnixStream>> {
-    use rustix::{
-        io::Errno,
-        net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType},
-    };
-    let addr = SocketAddrUnix::new(path)?;
-    let socket = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC | SocketFlags::NONBLOCK, None)?;
-    match net::connect(&socket, &addr) {
-        Ok(()) => Ok(None),
-        Err(Errno::INPROGRESS) => Ok(Some(UnixStream::from(socket))),
-        Err(e) => Err(e.into()),
-    }
+    Ok(match crate::reconnect::connect(path)? {
+        crate::reconnect::Connect::Open(_) => None,
+        crate::reconnect::Connect::Pending(socket) => Some(socket),
+    })
 }
 
 #[cfg(test)]
@@ -252,6 +245,61 @@ mod tests {
         let mut reply = String::new();
         client.read_to_string(&mut reply).unwrap();
         reply
+    }
+
+    #[test]
+    fn safety_multi_connection_move_refuses_before_changing_routes() {
+        use crate::{client::Phase, wire::Conn};
+        let home = Path::new("/fixture/home");
+        let mut first = Client::new(Conn::none(), 42, 1000);
+        first.sides.push(Client::new(Conn::none(), 42, 1000));
+        let mut second = Client::new(Conn::none(), 42, 1000);
+        second.phase = Phase::Globals;
+        let mut clients = [first, second];
+        let request = Request::parse("move-v4 42 p2f666978747572652f746f * -", home).ok().unwrap();
+        let (client, control) = suspended(request, &clients);
+        let reply = finish_probe(client, control, &mut clients, home);
+        assert!(reply.starts_with("error:"));
+        assert!(clients.iter().all(|c| c.away.is_none() && c.sides.iter().all(|s| s.away.is_none())), "a refused move changed an earlier connection");
+        clients[1].phase = Phase::Down;
+        clients[1].fixture_ending();
+        let request = Request::parse("move-v4 42 p2f666978747572652f746f * -", home).unwrap();
+        assert!(request.apply(&mut clients, home).starts_with("error:"));
+        assert!(clients.iter().all(|c| c.away.is_none() && c.sides.iter().all(|s| s.away.is_none())));
+
+        clients[1] = Client::new(Conn::none(), 42, 1000);
+        clients[0].sides.push(Client::new(Conn::none(), 42, 1000));
+        clients[0].sides[1].away = Some("/fixture/other".into());
+        let request = Request::parse("move-v4 42 p2f666978747572652f746f * -", home).unwrap();
+        assert_eq!(request.apply(&mut clients, home), "ok\n");
+        assert!(clients.iter().all(|c| c.away.as_deref() == Some(Path::new("/fixture/to"))));
+        assert_eq!(clients[0].sides[0].away.as_deref(), Some(Path::new("/fixture/to")));
+        assert_eq!(clients[0].sides[1].away.as_deref(), Some(Path::new("/fixture/other")));
+    }
+
+    #[test]
+    fn safety_legacy_where_preserves_internal_carriage_returns() {
+        use crate::wire::Conn;
+        let home = Path::new("/fixture/home");
+        let mut clients = [Client::new(Conn::none(), 42, 1000)];
+        clients[0].away = Some("/fixture/raw\rfield\nname".into());
+        assert_eq!(Request::Where(42).apply(&mut clients, home), "ok /fixture/raw\rfield\\nname\n");
+    }
+
+    #[test]
+    fn safety_v4_where_and_launch_exchange_byte_paths() {
+        use crate::wire::Conn;
+        use std::os::unix::ffi::OsStrExt as _;
+        let home = Path::new("/fixture/home");
+        let dest = PathBuf::from(std::ffi::OsStr::from_bytes(b"/fixture/path \r\n\xff"));
+        let encoded = olo_protocol::wlproxy::encode_path(&dest);
+        let mut clients = [Client::new(Conn::none(), 42, 1000)];
+        clients[0].away = Some(dest.clone());
+        let reply = Request::parse("where-v4 42", home).expect("missing byte-path Where").apply(&mut clients, home);
+        assert_eq!(reply, format!("ok {encoded}\n"));
+        let line = format!("launch-v4 42 fixture {encoded}");
+        let request = Request::parse(&line, home).expect("missing byte-path Launch");
+        assert_eq!(request.destination(), Some(dest.as_path()));
     }
 
     #[test]

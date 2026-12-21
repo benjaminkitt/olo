@@ -17,7 +17,7 @@ use std::{
     ffi::OsString,
     io::{Read, Write},
     os::unix::{ffi::OsStrExt, net::UnixStream},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -73,34 +73,44 @@ pub fn hand_over(dir: &Path, argv: &[OsString], token: Option<&str>, new_window:
 /// issuer matches the launcher's WAYLAND_DISPLAY before registering it
 /// with the browser's proxy.
 fn register_place(pid: u32) -> Option<String> {
-    use std::io::{BufRead, BufReader};
     use olo_protocol::{Client, Reply, Request};
+    use olo_protocol::wlproxy::control_sockets;
+    use std::time::Instant;
 
     let display = std::env::var_os("WAYLAND_DISPLAY")?;
     let display = Path::new(&display).file_name()?;
     let runtime = olo_xdg::runtime_dir();
     let to = olo_xdg::legacy::runtime_file(&runtime, &format!("olo-{}-proxied", display.to_str()?));
-    let pid = i32::try_from(pid).ok()?;
-    let mut origin = Client::connect().ok()?.answers_within(PLACEMENT_PATIENCE);
-    let Reply::LaunchActivationToken { token, display: issued_by } = origin.request(&Request::LaunchActivationToken { pid }).ok()? else { return None };
+    let browser = i32::try_from(pid).ok()?;
+    let deadline = Instant::now() + PLACEMENT_PATIENCE;
+    let mut origin = Client::connect_until(deadline).ok()?;
+    let Reply::LaunchActivationToken { token, display: issued_by } = origin.request(&Request::LaunchActivationToken { pid: browser }).ok()? else { return None };
     if Path::new(&issued_by).file_name()? != display {
         return None;
     }
-    let line = format!("launch {pid} {token} {}\n", to.display());
-    for entry in std::fs::read_dir(&runtime).ok()?.flatten() {
-        let name = entry.file_name();
-        if !name.to_str().is_some_and(|name| name.starts_with("olo-wlproxy-") && name.ends_with(".sock")) {
-            continue;
+    register_proxy(pid, &token, &to, deadline, control_sockets(&runtime).ok()?).then_some(token)
+}
+
+fn register_proxy(pid: u32, token: &str, to: &Path, deadline: std::time::Instant, paths: impl IntoIterator<Item = PathBuf>) -> bool {
+    use olo_protocol::wlproxy::{UNKNOWN_REQUEST, encode_path, legacy_launch_path, program_locations, request_line_until};
+    // Save part of the remaining time for Launch, including its legacy reply.
+    let launch_time = (deadline.saturating_duration_since(std::time::Instant::now()) / 2).min(Duration::from_millis(125));
+    let line = format!("launch-v4 {pid} {token} {}", encode_path(to));
+    let legacy = legacy_launch_path(to).map(|path| format!("launch {pid} {token} {path}"));
+    for (path, _) in program_locations(pid, paths, deadline - launch_time) {
+        let mut reply = request_line_until(&path, &line, deadline);
+        if reply.as_deref().is_ok_and(|answer| answer == UNKNOWN_REQUEST)
+            && let Some(legacy) = &legacy
+        {
+            reply = request_line_until(&path, legacy, deadline);
         }
-        let Ok(mut socket) = UnixStream::connect(entry.path()) else { continue };
-        let _ = socket.set_read_timeout(Some(PLACEMENT_PATIENCE));
-        let _ = socket.set_write_timeout(Some(PLACEMENT_PATIENCE));
-        let mut reply = String::new();
-        if socket.write_all(line.as_bytes()).is_ok() && BufReader::new(socket).read_line(&mut reply).is_ok() && reply.trim() == "ok" {
-            return Some(token);
+        match reply.as_deref() {
+            Ok("ok") => return true,
+            Ok("error: no such program" | "error: no such program or window") => continue,
+            _ => return false,
         }
     }
-    None
+    false
 }
 
 /// Write `msg` to the socket at `path`, and read its answer.
@@ -118,6 +128,60 @@ fn send(path: &Path, msg: &[u8], patience: Duration) -> std::io::Result<Vec<u8>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safety_fix1_chrome_leaves_time_to_register_on_the_healthy_proxy() {
+        use olo_protocol::wlproxy::encode_path;
+        use std::{
+            io::{BufRead as _, BufReader},
+            os::{fd::AsRawFd as _, unix::net::UnixListener},
+            time::Instant,
+        };
+
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = std::fs::File::open(scratch.path()).unwrap();
+        let root = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let silent_path = root.join("olo-wlproxy-1.sock");
+        let healthy_path = root.join("olo-wlproxy-2.sock");
+        let silent = UnixListener::bind(&silent_path).unwrap();
+        let healthy = UnixListener::bind(&healthy_path).unwrap();
+        healthy.set_nonblocking(true).unwrap();
+        let here = Path::new("/fixture/chrome launch");
+        std::thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let mut requests = Vec::new();
+                while Instant::now() < deadline {
+                    let mut connection = match healthy.accept() {
+                        Ok((stream, _)) => stream,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Err(error) => panic!("{error}"),
+                    };
+                    connection.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+                    let mut line = String::new();
+                    BufReader::new(&connection).read_line(&mut line).unwrap();
+                    let launching = line.starts_with("launch-v4 ");
+                    requests.push(line);
+                    if launching {
+                        connection.write_all(b"ok\n").unwrap();
+                        break;
+                    }
+                    writeln!(connection, "ok {}", encode_path(here)).unwrap();
+                }
+                requests
+            });
+            let placed = register_proxy(42, "fixture", here, Instant::now() + PLACEMENT_PATIENCE, [silent_path, healthy_path]);
+            assert!(placed, "a silent proxy used the placement budget before the healthy proxy could answer");
+            assert_eq!(server.join().unwrap(), ["where-v4 42\n".to_owned(), format!("launch-v4 42 fixture {}\n", encode_path(here))]);
+            let (mut peer, _) = silent.accept().unwrap();
+            let mut request = String::new();
+            peer.read_to_string(&mut request).unwrap();
+            assert_eq!(request, "where-v4 42\n");
+        });
+    }
 
     #[test]
     fn hands_the_link_over() {
