@@ -1,0 +1,59 @@
+//! Socket path fields in version 4 of the Wayland proxy's line protocol.
+
+use std::{
+    ffi::OsStr,
+    os::unix::ffi::OsStrExt as _,
+    path::{Path, PathBuf},
+};
+
+pub const BYTE_PATH_VERSION: u32 = 4;
+
+/// A byte path starts with `p`. The bare `-` token still names the proxy's own display.
+pub fn encode_path(path: &Path) -> String {
+    const HEX: &[u8] = b"0123456789abcdef";
+    let bytes = path.as_os_str().as_bytes();
+    let mut field = String::with_capacity(1 + bytes.len() * 2);
+    field.push('p');
+    for &byte in bytes {
+        field.push(HEX[usize::from(byte >> 4)] as char);
+        field.push(HEX[usize::from(byte & 15)] as char);
+    }
+    field
+}
+
+pub fn decode_path(field: &str) -> Option<PathBuf> {
+    let encoded = field.strip_prefix('p')?.as_bytes();
+    let (pairs, remainder) = encoded.as_chunks::<2>();
+    if encoded.is_empty() || !remainder.is_empty() {
+        return None;
+    }
+    let digit = |byte| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    };
+    let bytes = pairs.iter().map(|&[high, low]| Some(digit(high)? * 16 + digit(low)?)).collect::<Option<Vec<u8>>>()?;
+    (!bytes.contains(&0)).then(|| PathBuf::from(OsStr::from_bytes(&bytes)))
+}
+
+/// A field that versions 1 through 3 can read without changing its path.
+pub fn legacy_path(path: &Path) -> Option<&str> {
+    let field = path.to_str()?;
+    (!field.is_empty() && field != "-" && field.trim() == field && !field.bytes().any(|byte| byte.is_ascii_whitespace() || byte == 0)).then_some(field)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_paths_round_trip_without_changing_legacy_fields() {
+        let path = Path::new(OsStr::from_bytes(b"/fixture/a b\n\xff"));
+        assert_eq!(decode_path(&encode_path(path)).as_deref(), Some(path));
+        assert_eq!(legacy_path(path), None);
+        assert_eq!(legacy_path(Path::new("/fixture/wayland")), Some("/fixture/wayland"));
+        for invalid in ["", "-", "p", "p0", "pzz", "p00"] {
+            assert_eq!(decode_path(invalid), None, "accepted {invalid:?}");
+        }
+    }
+}

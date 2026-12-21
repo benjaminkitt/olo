@@ -453,6 +453,10 @@ pub trait LiveHandle: Send {
     /// Pause or resume live frame capture/delivery without closing the stream
     /// (e.g. while another tab is shown or the window is hidden).
     fn set_paused(&mut self, _paused: bool) {}
+    /// Whether a failed start can be tried again when Live becomes visible.
+    fn reopen_on_resume(&self) -> bool {
+        false
+    }
 }
 
 /// Events emitted from a history follower worker to the History tab.

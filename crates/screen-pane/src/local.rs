@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use olo_capture::live::Live;
+use olo_capture::live::{FrameError, Live, Waker};
 use olo_kit::{ExternalBuffer, ExternalPlane};
 use olo_protocol::{Client, Event, EventKind, ImageFormat, Reply, Request, SyntheticEvent};
 use olo_screen_codec::{Frame, FrameIndex, OwnedPlayer, olof::SegmentCache};
@@ -54,6 +54,7 @@ const FRAMES_EVERY: Duration = Duration::from_secs(1);
 /// screen compositor before timing out cleanly.
 const INPUT_IPC_TIMEOUT: Duration = Duration::from_secs(2);
 const SHOT_IPC_TIMEOUT: Duration = Duration::from_secs(5);
+const LIVE_SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Bounded wait on `release_control` so final key/button releases land on the
 /// screen before `.control` is unlinked without ever wedging teardown.
 const RELEASE_WAIT: Duration = Duration::from_millis(500);
@@ -539,7 +540,10 @@ impl Drop for LocalScreenSource {
 /// A screen being watched for the Live tab, until it's dropped: its
 /// frames shown live, or a picture taken each time it draws something
 /// new, at most [`FPS`] a second.
-struct LocalLiveHandle(Arc<LiveWatch>);
+struct LocalLiveHandle {
+    watch: Arc<LiveWatch>,
+    reopen_on_resume: bool,
+}
 
 #[derive(Default)]
 struct LiveWatch {
@@ -680,11 +684,15 @@ impl LiveWatch {
 
 impl LiveHandle for LocalLiveHandle {
     fn stop(&mut self) {
-        self.0.shutdown();
+        self.watch.shutdown();
+    }
+
+    fn reopen_on_resume(&self) -> bool {
+        self.reopen_on_resume
     }
 
     fn set_paused(&mut self, paused: bool) {
-        let watch = &self.0;
+        let watch = &self.watch;
         {
             let mut dirty = watch.dirty.0.lock().unwrap_or_else(|e| e.into_inner());
             if watch.stop.load(Ordering::Acquire) || watch.paused.swap(paused, Ordering::AcqRel) == paused {
@@ -716,7 +724,7 @@ impl LiveHandle for LocalLiveHandle {
 
 impl Drop for LocalLiveHandle {
     fn drop(&mut self) {
-        self.0.shutdown();
+        self.watch.shutdown();
     }
 }
 
@@ -781,6 +789,58 @@ impl WatchedScreen {
     }
 }
 
+fn connect_wayland(screen: &Screen, deadline: Instant, generation: &CaptureGeneration) -> std::io::Result<UnixStream> {
+    let display = Path::new(&screen.wayland_display);
+    let connect = |path: &Path| crate::rex_sock::connect_compositor_cancellable(path, deadline, &generation.0);
+    if display.is_absolute() {
+        return connect(display);
+    }
+    let runtime = screens::runtime_dir();
+    if !screen.wayland_display.contains('/') {
+        let direct = olo_xdg::legacy::runtime_file(&runtime, &format!("olo-{}-direct", screen.wayland_display));
+        if let Ok(socket) = connect(&direct) {
+            return Ok(socket);
+        }
+    }
+    connect(&runtime.join(display))
+}
+
+#[cfg(not(test))]
+type CaptureAttempt = Live;
+#[cfg(test)]
+use tests::CaptureAttempt;
+
+fn start_live(screen: &WatchedScreen, modifiers: &[u64], watch: &LiveWatch, generation: &CaptureGeneration) -> Result<CaptureAttempt, WatchError> {
+    let deadline = Instant::now() + LIVE_SETUP_TIMEOUT;
+    let waker = Waker::new().map_err(WatchError::Unavailable)?;
+    {
+        let mut slot = watch.live.lock().unwrap_or_else(|e| e.into_inner());
+        if !generation.is_current() {
+            return Err(WatchError::Unavailable("capture paused or stopped".into()));
+        }
+        *slot = Some(waker.clone());
+    }
+    let result = screen.while_current(|screen| {
+        #[cfg(test)]
+        if tests::REFUSE_FIRST_BUFFER.load(Ordering::Acquire) {
+            return Ok(CaptureAttempt::RefusedBuffer(waker));
+        }
+        let socket = connect_wayland(screen, deadline, generation).map_err(|error| format!("can't reach app_server: {error}"))?;
+        let live = Live::start_output(socket, true, modifiers, deadline, waker)?;
+        #[cfg(test)]
+        let live = CaptureAttempt::Real(Box::new(live));
+        Ok(live)
+    });
+    if result.is_err() {
+        *watch.live.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    result
+}
+
+fn fallback_after_frame_error(error: &FrameError, streamed: bool, generation: &CaptureGeneration) -> bool {
+    matches!(error, FrameError::Allocation(_)) && !streamed && generation.is_current()
+}
+
 /// Show screen `name`'s frames live until the watch stops (true), or
 /// false at once if they can't come that way (pictures are taken then).
 /// A view that ends (the screen's app_server restarting) starts again.
@@ -803,7 +863,7 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
             }
             continue;
         }
-        let mut live = match screen.while_current(|s| Live::start(Some(&s.wayland_display), &olo_capture::Source::Output(None), true, modifiers)) {
+        let mut live = match start_live(screen, modifiers, watch, &generation) {
             Ok(live) => live,
             Err(WatchError::Replaced) => {
                 watch.retire(name, on_event);
@@ -823,8 +883,6 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
             }
         };
         let waker = live.waker();
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(waker.clone());
-        // (Stopped or paused as it started: the watch found no waker to wake.)
         if stop.load(Ordering::Acquire) {
             return true;
         }
@@ -835,15 +893,15 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
         let released: Arc<dyn Fn(u64) + Send + Sync> = Arc::new(move |id| waker.released(id));
         let mut retry_sleep = false;
         loop {
-            match live.next() {
+            match live.next_frame() {
                 Ok(Some(f)) => {
-                    streamed = true;
-                    reported = None;
                     let planes = f.planes.into_iter().map(|(fd, offset, stride)| ExternalPlane { fd, offset, stride }).collect();
                     let buffer = ExternalBuffer { id: f.id, width: f.width, height: f.height, fourcc: f.fourcc, modifier: f.modifier, planes, released: released.clone() };
                     if !watch.publish(CaptureEvent::Dmabuf(buffer), on_event, &generation) {
                         break;
                     }
+                    streamed = true;
+                    reported = None;
                 }
                 Ok(None) => {
                     // Treat a Waker stop as termination ONLY when `stop` is set:
@@ -855,8 +913,13 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
                     break;
                 }
                 Err(e) => {
+                    if fallback_after_frame_error(&e, streamed, &generation) {
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        tracing::info!("screen {name}: no live buffer ({e}); taking pictures");
+                        return false;
+                    }
                     tracing::info!("screen {name}: the live view ended ({e}); starting it again");
-                    watch.report_failure(e, on_event, &generation, &mut reported);
+                    watch.report_failure(e.to_string(), on_event, &generation, &mut reported);
                     retry_sleep = true;
                     break;
                 }
@@ -1094,7 +1157,7 @@ impl ScreenSource for LocalScreenSource {
     /// picture then.
     fn watch_live(&self, modifiers: Vec<u64>, on_event: Box<dyn Fn(LiveEvent) + Send + Sync>) -> Box<dyn LiveHandle> {
         let watch = Arc::new(LiveWatch { dirty: (Mutex::new(CaptureWake { dirty: true, ..CaptureWake::default() }), Condvar::new()), ..LiveWatch::default() });
-        let handle = LocalLiveHandle(watch.clone());
+        let mut handle = LocalLiveHandle { watch: watch.clone(), reopen_on_resume: false };
         let period = Duration::from_secs_f64(1.0 / FPS);
         let screen = WatchedScreen::new(self.id.name.clone(), self.session.clone());
         let on_event: Arc<dyn Fn(LiveEvent) + Send + Sync> = on_event.into();
@@ -1156,7 +1219,8 @@ impl ScreenSource for LocalScreenSource {
             }
         });
         if let Err(e) = spawned {
-            handle.0.fail_closed(format!("couldn't watch screen {name}: {e}"), report_failure.as_ref());
+            handle.reopen_on_resume = true;
+            handle.watch.fail_closed(format!("couldn't watch screen {name}: {e}"), report_failure.as_ref());
         }
         Box::new(handle)
     }
@@ -1448,6 +1512,28 @@ mod tests {
 
     static REFUSE_LIVE_WORKER: Mutex<Option<&'static str>> = Mutex::new(None);
     pub(super) static LIVE_PREVIOUSLY_STREAMED: AtomicBool = AtomicBool::new(false);
+    pub(super) static REFUSE_FIRST_BUFFER: AtomicBool = AtomicBool::new(false);
+
+    pub(super) enum CaptureAttempt {
+        Real(Box<Live>),
+        RefusedBuffer(Waker),
+    }
+
+    impl CaptureAttempt {
+        pub(super) fn waker(&self) -> Waker {
+            match self {
+                Self::Real(live) => live.waker(),
+                Self::RefusedBuffer(waker) => waker.clone(),
+            }
+        }
+
+        pub(super) fn next_frame(&mut self) -> Result<Option<olo_capture::live::LiveFrame>, FrameError> {
+            match self {
+                Self::Real(live) => live.next_frame(),
+                Self::RefusedBuffer(_) => Err(FrameError::allocation("fixture failed to import the first buffer")),
+            }
+        }
+    }
     type PendingConnection = dyn Fn(&Path, &AtomicBool) -> Option<std::io::Error> + Send + Sync;
     static PENDING_CONNECTION: Mutex<Option<Arc<PendingConnection>>> = Mutex::new(None);
 
@@ -1524,7 +1610,13 @@ mod tests {
         }
 
         fn publish(&self) {
-            std::fs::create_dir_all(screens::dir()).unwrap();
+            let dir = screens::dir();
+            std::fs::create_dir_all(&dir).unwrap();
+            let until = Instant::now() + Duration::from_secs(3);
+            while !screens::is_screen_session_alive_in(&dir, self.screen.pid, &self.screen.name, None) {
+                assert!(Instant::now() < until, "the fixture session did not become visible in procfs");
+                std::thread::sleep(Duration::from_millis(5));
+            }
             olo_protocol::updates::write_atomic(&self.descriptor(), &serde_json::to_vec(&self.screen).unwrap()).unwrap();
             assert_eq!(screens::get(&self.screen.name).unwrap().launch_identity(), self.screen.launch_identity());
         }
@@ -1576,6 +1668,102 @@ mod tests {
         *REFUSE_LIVE_WORKER.lock().unwrap() = Some("screen-picture");
         let (_watch, rx) = watch_events(&source, Vec::new());
         assert!(matches!(rx.recv_timeout(Duration::from_secs(2)), Ok(LiveEvent::Failed(_))), "no failure followed a refused picture worker");
+    }
+
+    #[test]
+    fn capture_fix1_first_buffer_failure_requests_a_fallback_picture() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::capture_fix1_first_buffer_failure_requests_a_fallback_picture")) {
+            return;
+        }
+        let fixture = WatchFixture::new("first-buffer", "buffer");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        REFUSE_FIRST_BUFFER.store(true, Ordering::Release);
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (_watch, events) = watch_events(&source, vec![0]);
+        assert!(answer_view_picture(&listener), "a first-buffer import failure did not request a picture");
+        assert!(matches!(events.recv_timeout(LONG_ENOUGH), Ok(LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. })));
+    }
+
+    #[test]
+    fn capture_cluster_only_current_first_buffer_errors_fall_back() {
+        let generation = CaptureGeneration::default();
+        let allocation = FrameError::Allocation("no buffer".to_owned());
+        let read = FrameError::Capture("compositor disconnected".to_owned());
+        assert!(fallback_after_frame_error(&allocation, false, &generation));
+        assert!(!fallback_after_frame_error(&allocation, true, &generation));
+        assert!(!fallback_after_frame_error(&read, false, &generation));
+        generation.cancel();
+        assert!(!fallback_after_frame_error(&allocation, false, &generation));
+    }
+
+    #[test]
+    fn capture_cluster_pause_and_stop_cancel_the_wayland_handshake() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::capture_cluster_pause_and_stop_cancel_the_wayland_handshake")) {
+            return;
+        }
+        let fixture = WatchFixture::new("capture-setup", "setup");
+        let listener = UnixListener::bind(&fixture.screen.wayland_display).unwrap();
+        std::fs::hard_link(&fixture.screen.wayland_display, screens::runtime_dir().join(&fixture.screen.wayland_display)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        fixture.publish();
+        let source = LocalScreenSource::from_running(&fixture.screen, None, None);
+        let (mut watch, _events) = watch_events(&source, vec![0]);
+        let ready = || {
+            let until = Instant::now() + Duration::from_secs(3);
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream.set_read_timeout(Some(Duration::from_millis(800))).unwrap();
+                        stream.read_exact(&mut [0]).unwrap();
+                        return stream;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+                    Err(e) => panic!("capture setup did not reach its registry: {e}"),
+                }
+            }
+        };
+        let mut first = ready();
+        watch.set_paused(true);
+        let paused = first.read_to_end(&mut Vec::new());
+        drop(first);
+        assert!(paused.is_ok(), "pausing did not end the first setup: {paused:?}");
+        watch.set_paused(false);
+        let mut second = ready();
+        watch.stop();
+        let stopped = second.read_to_end(&mut Vec::new());
+        assert!(stopped.is_ok(), "stopping did not end the resumed setup: {stopped:?}");
+    }
+
+    #[test]
+    fn capture_cluster_resume_retries_a_picture_worker_spawn() {
+        if fixture_in_private_cwd(concat!(module_path!(), "::capture_cluster_resume_retries_a_picture_worker_spawn")) {
+            return;
+        }
+        use crate::pane::{ScreenPane, Tab};
+        let fixture = WatchFixture::new("resume-picture", "resume");
+        let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
+        fixture.publish();
+        let _lint = olo_kit::lint::Lint::new();
+        let source = Arc::new(LocalScreenSource::from_running(&fixture.screen, None, None));
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Resume capture", 800.0, 600.0), move |cx| {
+            let mut pane = ScreenPane::new(Tab::Live, cx);
+            *REFUSE_LIVE_WORKER.lock().unwrap() = Some("screen-picture");
+            pane.set_source(Some(source), cx);
+            pane
+        });
+        let (send, selected) = channel();
+        window.with(move |cx| {
+            cx.update_main_view(|pane: &mut ScreenPane, cx| {
+                pane.set_tab(Tab::History, cx);
+                pane.set_tab(Tab::Live, cx);
+            })
+            .unwrap();
+            send.send(()).unwrap();
+        });
+        selected.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(answer_view_picture(&listener), "returning to Live did not reopen the picture worker");
+        window.close();
     }
 
     #[test]

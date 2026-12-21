@@ -2240,6 +2240,10 @@ impl ScreenPane {
         if self.watching.as_ref().map(|(id, _, _, _)| id) != running_id.as_ref() && self.watching.take().is_some() {
             self.forget_live(cx);
         }
+        if want_live.is_some() && self.watching.as_ref().is_some_and(|(_, _, paused, handle)| *paused && handle.reopen_on_resume()) {
+            self.watching = None;
+            self.forget_live(cx);
+        }
         if self.watching.is_none() && want_live.is_some() {
             self.ensure_live_watch_open();
         }
@@ -4666,6 +4670,9 @@ mod tests {
 
     #[test]
     fn local_watch_failure_reports_a_pending_take_from_history_once() {
+        if olo_kit::lint::own_program("pane::tests::local_watch_failure_reports_a_pending_take_from_history_once").is_some() {
+            return;
+        }
         let _lint = olo_kit::lint::Lint::new();
         let window = olo_kit::open_window(olo_kit::WindowOptions::new("Take test", 800.0, 600.0), |cx| ScreenPane::new(Tab::History, cx));
         let alert_title = tr!("Agent Screens");
@@ -4689,7 +4696,7 @@ mod tests {
             });
             let messages = olo_kit::ask_windows(Duration::from_secs(5), move |cx| {
                 let tree = olo_kit::agent::tree(cx);
-                if tree.title == alert_title {
+                if tree.title == alert_title && tree.nodes.iter().any(|node| node.name.as_deref().is_some_and(|name| name.contains("fixture "))) {
                     cx.close_window();
                     Some(tree.nodes.into_iter().filter_map(|node| node.name).collect::<Vec<_>>())
                 } else {
@@ -4700,7 +4707,7 @@ mod tests {
                 assert!(messages.is_empty(), "a cancelled take reported a late error");
             } else {
                 assert_eq!(messages.len(), 1, "the current watch failure did not report the pending take exactly once");
-                assert!(messages[0].iter().any(|name| name.contains("fixture launch was replaced")));
+                assert!(messages[0].iter().any(|name| name.contains("fixture launch was replaced")), "{messages:?}");
             }
         }
         window.close();

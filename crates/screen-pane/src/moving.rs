@@ -168,15 +168,20 @@ fn proxy_of(pid: u32, deadline: Instant) -> Option<PathBuf> {
 /// named surface, or all of the program on `from` if no surface is named.
 fn proxy_mover(pid: u32, from: &Place, to: &Place, missing: Refusal, deadline: Instant) -> Result<impl Fn(Option<u32>) -> Result<(), Refusal>, Refusal> {
     let proxy = proxy_of(pid, deadline).ok_or_else(|| if Instant::now() < deadline { missing } else { Refusal::ProxySilent })?;
-    let (from, to) = (from.proxied().display().to_string(), to.proxied().display().to_string());
-    // Older proxies only know how to move the whole program.
-    let one_by_one = tell(&proxy, "version", deadline)?.first().and_then(|v| v.strip_prefix("ok ")).and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 2);
+    let version = proxy_version(&proxy, deadline)?;
+    let byte_paths = version >= olo_protocol::wlproxy::BYTE_PATH_VERSION;
+    let encode = |path: PathBuf| {
+        if byte_paths { Ok(olo_protocol::wlproxy::encode_path(&path)) } else { olo_protocol::wlproxy::legacy_path(&path).map(str::to_owned).ok_or(Refusal::OldProxy) }
+    };
+    let to = encode(to.proxied())?;
+    let from = (version >= 2).then(|| encode(from.proxied())).transpose()?;
+    let command = if byte_paths { "move-v4" } else { "move" };
     Ok(move |surface| {
-        let line = match (surface, one_by_one) {
-            (None, true) => format!("move {pid} {to} * {from}"),
-            (None, false) => format!("move {pid} {to}"),
-            (Some(_), false) => return Err(Refusal::OldProxy),
-            (Some(surface), true) => format!("move {pid} {to} {surface} {from}"),
+        let line = match (surface, &from) {
+            (None, Some(from)) => format!("{command} {pid} {to} * {from}"),
+            (None, None) => format!("{command} {pid} {to}"),
+            (Some(surface), Some(from)) => format!("{command} {pid} {to} {surface} {from}"),
+            (Some(_), None) => return Err(Refusal::OldProxy),
         };
         match tell(&proxy, &line, deadline)?.first().map(String::as_str) {
             Some("ok") => Ok(()),
@@ -187,6 +192,10 @@ fn proxy_mover(pid: u32, from: &Place, to: &Place, missing: Refusal, deadline: I
             None => Err(Refusal::ProxySilent),
         }
     })
+}
+
+fn proxy_version(proxy: &Path, deadline: Instant) -> Result<u32, String> {
+    Ok(tell(proxy, "version", deadline)?.first().and_then(|line| line.strip_prefix("ok ")).and_then(|version| version.parse().ok()).unwrap_or(1))
 }
 
 // ---- Moving ----------------------------------------------------------------
@@ -576,9 +585,16 @@ pub fn send_home(s: &Screen) {
     let deadline = Instant::now() + Duration::from_secs(3);
     let place = Place::screen(s);
     let from = place.proxied();
-    let home = format!("home {}", from.display());
+    let legacy_home = olo_protocol::wlproxy::legacy_path(&from).map(|path| format!("home {path}"));
+    let byte_home = legacy_home.is_none().then(|| format!("home-v4 {}", olo_protocol::wlproxy::encode_path(&from)));
     for p in proxies().into_iter().take_while(|_| Instant::now() < deadline) {
-        let _ = tell(&p, &home, deadline);
+        if let Some(home) = &legacy_home {
+            let _ = tell(&p, home, deadline);
+        } else if proxy_version(&p, deadline).is_ok_and(|version| version >= olo_protocol::wlproxy::BYTE_PATH_VERSION)
+            && let Some(home) = &byte_home
+        {
+            let _ = tell(&p, home, deadline);
+        }
     }
     if Instant::now() >= deadline {
         return;
@@ -716,6 +732,44 @@ mod tests {
     fn stop_server(path: &Path, worker: JoinHandle<()>) {
         drop(UnixStream::connect(path).unwrap());
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn capture_cluster_move_uses_lossless_paths_only_with_a_capable_proxy() {
+        isolated_move(concat!(module_path!(), "::capture_cluster_move_uses_lossless_paths_only_with_a_capable_proxy"), |_| {
+            use std::sync::{atomic::AtomicU32, mpsc};
+            let pid = std::process::id();
+            let path = crate::screens::xdg_runtime_dir().join(format!("olo-wlproxy-{pid}.sock"));
+            let (moved, received) = mpsc::channel();
+            let version = Arc::new(AtomicU32::new(4));
+            let reported = version.clone();
+            let worker = serve(&path, move |line| match line {
+                "list" => format!("{pid} -\n\n"),
+                "version" => format!("ok {}\n", reported.load(Ordering::Relaxed)),
+                _ => {
+                    moved.send(line.to_owned()).unwrap();
+                    "ok\n".to_owned()
+                }
+            });
+            let from = Place { screen: None, wayland_display: "first display".into(), olo_socket: "from.sock".into(), env: MoveTo::default() };
+            let to = Place { screen: None, wayland_display: "next display".into(), olo_socket: "to.sock".into(), env: MoveTo::default() };
+            let deadline = || Instant::now() + Duration::from_secs(3);
+            proxy_mover(pid, &from, &to, Refusal::NotThroughOlo, deadline()).ok().unwrap()(Some(7)).ok().unwrap();
+            let request = received.recv_timeout(Duration::from_secs(1)).unwrap();
+            let fields: Vec<_> = request.split(' ').collect();
+            let [verb, _, destination, selector, source] = fields.as_slice() else { panic!("unexpected move: {request}") };
+            assert_eq!((*verb, *selector), ("move-v4", "7"));
+            assert_eq!(olo_protocol::wlproxy::decode_path(destination), Some(to.proxied()));
+            assert_eq!(olo_protocol::wlproxy::decode_path(source), Some(from.proxied()));
+            version.store(3, Ordering::Relaxed);
+            assert!(matches!(proxy_mover(pid, &from, &to, Refusal::NotThroughOlo, deadline()), Err(Refusal::OldProxy)));
+            assert!(received.try_recv().is_err());
+            let plain_to = Place { wayland_display: "another".into(), ..to };
+            let plain_from = Place { wayland_display: "initial".into(), ..from };
+            proxy_mover(pid, &plain_from, &plain_to, Refusal::NotThroughOlo, deadline()).ok().unwrap()(Some(7)).ok().unwrap();
+            assert_eq!(received.recv_timeout(Duration::from_secs(1)).unwrap(), format!("move {pid} {} 7 {}", plain_to.proxied().display(), plain_from.proxied().display()));
+            stop_server(&path, worker);
+        });
     }
 
     fn kit_surface(line: &str) -> Option<u64> {

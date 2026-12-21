@@ -280,6 +280,10 @@ impl Capture {
             return Ok(c);
         }
         let conn = connect(display).map_err(|e| format!("can't reach app_server: {e}"))?;
+        Self::on_connection(conn, source, cursor)
+    }
+
+    fn on_connection(conn: Connection, source: &Source, cursor: bool) -> Result<Capture, String> {
         let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(|e| e.to_string())?;
         let qh = queue.handle();
         let mut state = State::default();

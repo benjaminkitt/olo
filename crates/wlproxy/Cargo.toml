@@ -15,6 +15,7 @@ olo-xdg.workspace = true
 olo-system.workspace = true
 olo-protocol.workspace = true
 libc = "0.2"
+rustix = { version = "1.1", features = ["net"] }
 wayland-backend = "0.3"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
