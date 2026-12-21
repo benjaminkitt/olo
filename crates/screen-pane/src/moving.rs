@@ -615,12 +615,14 @@ pub fn movable(windows: &[WindowInfo]) -> Vec<u64> {
 /// a home), and a moment for them to go, strictly bounded by a monotonic
 /// deadline so a wedged compositor never stalls `NAME.lifecycle.lock` (B.5).
 pub fn send_home(s: &Screen) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let began = Instant::now();
+    let deadline = began + Duration::from_secs(3);
+    let proxy_deadline = began + Duration::from_millis(1500);
     let place = Place::screen(s);
     let from = place.proxied();
     let legacy_home = olo_protocol::wlproxy::legacy_path(&from).map(|path| format!("home {path}"));
     let byte_home = legacy_home.is_none().then(|| format!("home-v4 {}", olo_protocol::wlproxy::encode_path(&from)));
-    for (proxy, until) in proxy_attempts(deadline) {
+    for (proxy, until) in proxy_attempts(proxy_deadline) {
         if let Some(home) = &legacy_home {
             let _ = tell(&proxy, home, until);
         } else if proxy_version(&proxy, until).is_ok_and(|version| version >= olo_protocol::wlproxy::BYTE_PATH_VERSION)
@@ -1024,6 +1026,40 @@ mod tests {
             worker.join().unwrap();
             stop_server(&from.olo_socket, source);
             assert!(elapsed < Duration::from_millis(3800), "the Kit move kept stop waiting for {elapsed:?}");
+        });
+    }
+
+    #[test]
+    fn history_followup_send_home_reserves_time_for_kit_after_silent_proxies() {
+        isolated_move(concat!(module_path!(), "::history_followup_send_home_reserves_time_for_kit_after_silent_proxies"), |dir| {
+            let mut app = std::process::Command::new("/usr/bin/sleep").arg("25").env(moving::HOME, serde_json::to_string(&MoveTo::default()).unwrap()).spawn().unwrap();
+            let pid = app.id();
+            let runtime = crate::screens::xdg_runtime_dir();
+            let _silent: Vec<_> = [std::process::id(), pid].into_iter().map(|id| UnixListener::bind(runtime.join(format!("olo-wlproxy-{id}.sock"))).unwrap()).collect();
+            let moved = Arc::new(AtomicBool::new(false));
+            let listed = Arc::new(AtomicBool::new(false));
+            let (observed_move, observed_list) = (moved.clone(), listed.clone());
+            let (from, compositor) = list_windows(&dir, "stop-source", move || {
+                observed_list.store(true, Ordering::Release);
+                if observed_move.load(Ordering::Acquire) { Vec::new() } else { vec![window(1, pid, None)] }
+            });
+            let kit_path = runtime.join(format!("olo-menus-{pid}.sock"));
+            let received = moved.clone();
+            let kit = serve(&kit_path, move |line| {
+                let request: Value = serde_json::from_str(line).unwrap();
+                assert_eq!(request.get("move"), Some(&serde_json::to_value(MoveTo::default()).unwrap()));
+                received.store(true, Ordering::Release);
+                format!("{}\n", json!({"ok": true, "pid": pid}))
+            });
+            let started = Instant::now();
+            send_home(&fixture_screen(&from));
+            let elapsed = started.elapsed();
+            stop_server(&from.olo_socket, compositor);
+            stop_server(&kit_path, kit);
+            app.kill().unwrap();
+            app.wait().unwrap();
+            assert_eq!((listed.load(Ordering::Acquire), moved.load(Ordering::Acquire)), (true, true));
+            assert!(elapsed < Duration::from_millis(3800), "send_home took {elapsed:?}");
         });
     }
 
@@ -1703,24 +1739,24 @@ mod tests {
 
     #[test]
     fn final_pass_b5_send_home_bounded_on_stalled_compositor() {
-        let folder = crate::test_dir::with_limit("olo-moving-b5-", 107 - "/stalled-comp.sock".len());
-        let dir = folder.path();
-        let sock = dir.join("stalled-comp.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
-        let scr = Screen {
-            name: "qa".into(),
-            wayland_display: "wayland-stalled".into(),
-            olo_socket: sock,
-            pid: 0,
-            width: 800,
-            height: 600,
-            scale: 1.0,
-            sound: false,
-            started: 1000,
-            launch_token: None,
-            bus: None,
-            a11y: None,
-        };
-        crate::test_wait::silent(listener, Request::ListWindows, move || send_home(&scr));
+        isolated_move(concat!(module_path!(), "::final_pass_b5_send_home_bounded_on_stalled_compositor"), |dir| {
+            let sock = dir.join("stalled-comp.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+            let scr = Screen {
+                name: "qa".into(),
+                wayland_display: "wayland-stalled".into(),
+                olo_socket: sock,
+                pid: 0,
+                width: 800,
+                height: 600,
+                scale: 1.0,
+                sound: false,
+                started: 1000,
+                launch_token: None,
+                bus: None,
+                a11y: None,
+            };
+            crate::test_wait::silent(listener, Request::ListWindows, move || send_home(&scr));
+        });
     }
 }

@@ -3013,8 +3013,14 @@ mod tests {
             if !retry {
                 assert!(!caller.join("actions.jsonl").exists());
                 std::fs::write(caller.join("actions.jsonl"), &expired).unwrap();
-                Writer::write_frames(&caller, vec![(picture(9), now - 2 * 86_400_000, true)]).unwrap();
                 caller_writer.add(picture(1), active_at).unwrap();
+                // An imported future-dated segment can appear while the
+                // caller has its older segment open.
+                let incoming = crate::test_dir::new("screen-prune-import-");
+                let later = now - 2 * 86_400_000;
+                Writer::write_frames(incoming.path(), vec![(picture(9), later, true)]).unwrap();
+                let filename = format!("frames-{later:016}.olof");
+                std::fs::copy(incoming.path().join(&filename), caller.join(filename)).unwrap();
             } else {
                 assert_eq!(olo_screen_codec::olof::index_dir(&caller)[0].frames[0].at, active_at);
             }
@@ -4568,6 +4574,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(marker.is_file(), "working fallback candidate must have executed");
+    }
+
+    #[test]
+    fn history_fix4_queued_activity_invalidates_an_open_clear_confirmation() {
+        let folder = crate::test_dir::new("history-queued-clear-");
+        let rt = folder.path().join("rt");
+        let state = folder.path().join("state");
+        std::fs::create_dir_all(&rt).unwrap();
+        let mut results = Vec::new();
+        for (name, at) in [("early", 10), ("equal", 150)] {
+            let screen = state.join(name);
+            std::fs::create_dir_all(&screen).unwrap();
+            let path = screen.join("actions.jsonl");
+            let old = r#"{"at":100,"ms":50,"kind":"click","args":[]}"#;
+            std::fs::write(&path, format!("{old}\n")).unwrap();
+            let observed = crate::history::last_used_fast_in(&state, name);
+            assert_eq!(observed, Some(150));
+
+            let row = serde_json::json!({"at":at,"ms":0,"kind":"passkey","args":[]});
+            let receipt = olo_screen_codec::history_files::queue_action(state.clone(), name.into(), row.to_string()).unwrap();
+            receipt.recv_timeout(Duration::from_secs(6)).unwrap().unwrap();
+            let current = crate::history::last_used_fast_in(&state, name);
+            let before = std::fs::read(&path).unwrap();
+            let refused = clear_history_if_stopped_expected_in(&rt, &state, name, Some(0), observed).is_err_and(|err| err.contains("newer activity"));
+            results.push((current, refused, std::fs::read(&path).ok() == Some(before)));
+        }
+        assert_eq!(results, [(Some(151), true, true); 2]);
     }
 
     #[test]

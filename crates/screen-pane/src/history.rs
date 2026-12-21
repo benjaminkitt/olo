@@ -9,15 +9,18 @@ use std::{
     collections::BTreeMap,
     ffi::CString,
     fs::File,
-    io::{Read, Seek, SeekFrom, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
     os::unix::ffi::OsStrExt as _,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
+
+pub use olo_screen_codec::history_files::{FillComplete, FillOutcome};
 
 /// The commands that act on a screen (its history). Reads (`tree`,
 /// `look`, `windows`, `menus`, `wait`) change nothing and are left out.
@@ -76,19 +79,6 @@ pub struct Action {
     pub actor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<FillOutcome>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum FillOutcome {
-    Completed(FillComplete),
-    Refused(olo_screen_fill_wire::Refusal),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FillComplete {
-    Dispatched,
 }
 
 impl Action {
@@ -514,34 +504,72 @@ fn a_guarded_fill_record_contains_only_metadata() {
 
 pub(crate) fn record_in(root: &Path, name: &str, action: &Action) {
     let Ok(dfd) = ensure_screen_dir_fd(root, name) else { return };
+    let Ok(_actions) = olo_screen_codec::history_files::lock_actions(dfd.as_fd(), true) else { return };
     if let Ok(f) = openat_regular(&dfd, "actions.jsonl", libc::O_RDONLY, 0)
         && f.metadata().is_ok_and(|m| m.len() > MAX_BYTES)
+        && let Ok(all) = read_actions_for_retention(&dfd)
     {
-        let all = read_in(root, name);
         let keep = &all[all.len() / 2..];
-        let text: String = keep.iter().filter_map(|a| action_line(a).ok()).map(|l| l + "\n").collect();
-        let tmp_name = format!(".actions.{}.tmp", std::process::id());
-        if let Ok(mut tf) = openat_regular(&dfd, &tmp_name, libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o644)
-            && tf.write_all(text.as_bytes()).is_ok()
-            && tf.flush().is_ok()
-        {
-            drop(tf);
-            let ctmp = CString::new(tmp_name).unwrap();
-            let cdst = CString::new("actions.jsonl").unwrap();
-            // SAFETY: `dfd` is verified non-symlink.
-            unsafe {
-                if libc::renameat(dfd.as_raw_fd(), ctmp.as_ptr(), dfd.as_raw_fd(), cdst.as_ptr()) != 0 {
-                    libc::unlinkat(dfd.as_raw_fd(), ctmp.as_ptr(), 0);
-                }
-            }
+        let _ = replace_actions(&dfd, ".actions", keep);
+    }
+    if let Ok(line) = action_line(action) {
+        let _ = olo_screen_codec::history_files::append_action_locked(dfd.as_fd(), &line);
+    }
+}
+
+/// Read a complete, valid action log before any destructive retention.
+/// The caller holds the action lock. Missing or empty logs have no actions.
+fn read_actions_for_retention(dfd: &OwnedFd) -> io::Result<Vec<Action>> {
+    let file = match openat_regular(dfd, "actions.jsonl", libc::O_RDONLY, 0) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let metadata = file.metadata()?;
+    if metadata.nlink() != 1 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "actions.jsonl is multiply linked"));
+    }
+    let len = metadata.len();
+    let cap = MAX_BYTES * 2;
+    if len > cap {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "action log exceeds its read limit"));
+    }
+    let mut bytes = Vec::with_capacity((len as usize).min(64 << 10));
+    file.take(cap + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != len {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "action log changed while reading"));
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    text.lines().map(|line| serde_json::from_str(line).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))).collect()
+}
+
+/// Replace the log with complete records while holding its stable action lock.
+fn replace_actions<'a>(dfd: &OwnedFd, prefix: &str, actions: impl IntoIterator<Item = &'a Action>) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut text = String::new();
+    for action in actions {
+        text.push_str(&action_line(action).map_err(io::Error::other)?);
+        text.push('\n');
+    }
+    let (tmp_name, mut file) = loop {
+        let name = format!("{prefix}.{}{:020}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        match openat_regular(dfd, &name, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o644) {
+            Ok(file) => break (CString::new(name).unwrap(), file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
         }
+    };
+    let written = file.write_all(text.as_bytes()).and_then(|()| file.flush());
+    drop(file);
+    let result = written.and_then(|()| {
+        // SAFETY: both filenames are valid and the verified directory fd is held.
+        if unsafe { libc::renameat(dfd.as_raw_fd(), tmp_name.as_ptr(), dfd.as_raw_fd(), c"actions.jsonl".as_ptr()) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    });
+    if result.is_err() {
+        // SAFETY: unlink only the temporary filename created above.
+        unsafe { libc::unlinkat(dfd.as_raw_fd(), tmp_name.as_ptr(), 0) };
     }
-    if let Ok(mut f) = openat_regular(&dfd, "actions.jsonl", libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, 0o644)
-        && let Ok(mut line) = action_line(action)
-    {
-        line.push('\n');
-        let _ = f.write_all(line.as_bytes());
-    }
+    result
 }
 
 /// Screen `name`'s history, oldest first (lines that don't read are
@@ -1189,25 +1217,12 @@ pub fn prune(max_age: Option<u64>, held_name: &str, recording: Option<&olo_scree
             let Ok(lock) = olo_screen_codec::history_files::lock_recorder(dfd.as_fd()) else { continue };
             Some(lock)
         };
+        let Ok(_actions) = olo_screen_codec::history_files::lock_actions(dfd.as_fd(), false) else { continue };
         let Ok(sdir) = screen_dir_in(&root, &name) else { continue };
-        let all = read_in(&root, &name);
+        let Ok(all) = read_actions_for_retention(&dfd) else { continue };
         let keep: Vec<&Action> = all.iter().filter(|a| a.at >= cutoff).collect();
-        if keep.len() != all.len() {
-            let text: String = keep.iter().filter_map(|a| serde_json::to_string(a).ok()).map(|l| l + "\n").collect();
-            let tmp_name = format!(".actions-prune.{}.tmp", std::process::id());
-            if let Ok(mut tf) = openat_regular(&dfd, &tmp_name, libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o644)
-                && tf.write_all(text.as_bytes()).is_ok()
-                && tf.flush().is_ok()
-            {
-                drop(tf);
-                let ctmp = CString::new(tmp_name).unwrap();
-                let cdst = CString::new("actions.jsonl").unwrap();
-                unsafe {
-                    if libc::renameat(dfd.as_raw_fd(), ctmp.as_ptr(), dfd.as_raw_fd(), cdst.as_ptr()) != 0 {
-                        libc::unlinkat(dfd.as_raw_fd(), ctmp.as_ptr(), 0);
-                    }
-                }
-            }
+        if keep.len() != all.len() && replace_actions(&dfd, ".actions-prune", keep.iter().copied()).is_err() {
+            continue;
         }
         let writer = if name == held_name { recording } else { None };
         olo_screen_codec::olof::prune(&sdir, cutoff, writer.and_then(olo_screen_codec::Writer::active_segment_start));
@@ -1369,6 +1384,272 @@ mod tests {
     }
 
     #[test]
+    fn history_followup_prune_preserves_unreadable_incomplete_and_oversized_logs() {
+        use olo_screen_codec::{Frame, Writer};
+        if crate::private_test_process(concat!(module_path!(), "::history_followup_prune_preserves_unreadable_incomplete_and_oversized_logs"), "history-prune-") {
+            return;
+        }
+        crate::screens::keep_in_test_folders("screens".into());
+        std::fs::create_dir_all(crate::screens::dir()).unwrap();
+        let now = now_ms();
+        let caller = ensure_screen_dir_fd(&root_dir(), "caller").unwrap();
+        let _recorder = olo_screen_codec::history_files::lock_recorder(caller.as_fd()).unwrap();
+        let seed = |name| {
+            let path = dir(name);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("screen.json"), b"{}").unwrap();
+            Writer::write_frames(&path, vec![(Frame { width: 1, height: 1, rgba: vec![1; 4] }, now, true)]).unwrap();
+            path.join("actions.jsonl")
+        };
+        let fifo = seed("fifo");
+        assert_eq!(unsafe { libc::mkfifo(CString::new(fifo.as_os_str().as_bytes()).unwrap().as_ptr(), 0o600) }, 0);
+        let symlink = seed("symlink");
+        std::os::unix::fs::symlink("missing", &symlink).unwrap();
+        let oversized = seed("oversized");
+        File::create(&oversized).unwrap().set_len(MAX_BYTES * 2 + 1).unwrap();
+        let malformed = seed("malformed");
+        std::fs::write(&malformed, b"invalid json\n").unwrap();
+        let partial = seed("partial");
+        let expired = action_line(&act(now - 172_800_000, 1, "click", &[], None)).unwrap();
+        let recent = action_line(&act(now, 1, "click", &[], None)).unwrap();
+        let partial_bytes = format!("{expired}\ninvalid json\n{recent}\n");
+        std::fs::write(&partial, &partial_bytes).unwrap();
+        let invalid_utf8 = seed("invalid-utf8");
+        let invalid_utf8_bytes = b"{\"at\":1,\"kind\":\"\xff\"}\n";
+        std::fs::write(&invalid_utf8, invalid_utf8_bytes).unwrap();
+        let missing = seed("missing");
+        let empty = seed("empty");
+        std::fs::write(&empty, []).unwrap();
+        prune(Some(86_400_000), "caller", None);
+        let retained = |path: &Path| olo_screen_codec::olof::index_dir(path.parent().unwrap()).len() == 1;
+        let cases = [
+            (std::fs::symlink_metadata(&fifo).is_ok(), retained(&fifo)),
+            (std::fs::symlink_metadata(&symlink).is_ok(), retained(&symlink)),
+            (std::fs::metadata(&oversized).is_ok_and(|m| m.len() == MAX_BYTES * 2 + 1), retained(&oversized)),
+            (std::fs::read(&malformed).ok().as_deref() == Some(b"invalid json\n"), retained(&malformed)),
+            (std::fs::read_to_string(&partial).ok().as_deref() == Some(partial_bytes.as_str()), retained(&partial)),
+            (std::fs::read(&invalid_utf8).ok().as_deref() == Some(invalid_utf8_bytes), retained(&invalid_utf8)),
+        ];
+        assert_eq!(cases, [(true, true); 6]);
+        for path in [missing, empty] {
+            assert!(!retained(&path));
+            assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    fn history_followup_append_preserves_refused_compaction() {
+        let folder = crate::test_dir::new("history-compaction-");
+        let root = folder.path();
+        let new = act(100, 1, "click", &[], None);
+        let line = action_line(&new).unwrap() + "\n";
+        for size in [MAX_BYTES + 1, 2 * MAX_BYTES + 1] {
+            let name = format!("log-{size}");
+            let path = root.join(&name);
+            std::fs::create_dir_all(&path).unwrap();
+            let log = path.join("actions.jsonl");
+            let mut file = File::create(&log).unwrap();
+            file.write_all(b"old malformed bytes\n").unwrap();
+            file.set_len(size).unwrap();
+            drop(file);
+            record_in(root, &name, &new);
+            let mut file = File::open(log).unwrap();
+            assert_eq!(file.metadata().unwrap().len(), size + 1 + line.len() as u64);
+            let mut prefix = [0; 20];
+            file.read_exact(&mut prefix).unwrap();
+            assert_eq!(&prefix, b"old malformed bytes\n");
+            file.seek(SeekFrom::Start(size)).unwrap();
+            let mut tail = String::new();
+            file.read_to_string(&mut tail).unwrap();
+            assert_eq!(tail, format!("\n{line}"));
+        }
+    }
+
+    #[test]
+    fn history_fix1_append_after_an_unterminated_action() {
+        let folder = crate::test_dir::new("history-unterminated-");
+        let root = folder.path();
+        let old = act(100, 1, "click", &[], None);
+        let new = act(200, 1, "key", &[], None);
+        let valid = action_line(&old).unwrap();
+        for (name, tail, expected) in [("valid", valid.as_str(), vec![old.clone(), new.clone()]), ("partial", "{\"at\":100,", vec![new.clone()])] {
+            let dir = root.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            let path = dir.join("actions.jsonl");
+            std::fs::write(&path, tail).unwrap();
+            record_in(root, name, &new);
+            assert_eq!(read_in(root, name), expected);
+            assert_eq!(std::fs::read_to_string(path).unwrap(), format!("{tail}\n{}\n", action_line(&new).unwrap()));
+        }
+    }
+
+    #[test]
+    fn history_fix1_append_refuses_a_hard_linked_action_log() {
+        let folder = crate::test_dir::new("history-action-alias-");
+        let root = folder.path();
+        let retained = root.join("retained.jsonl");
+        let contents = action_line(&act(100, 1, "click", &[], None)).unwrap() + "\n";
+        std::fs::write(&retained, &contents).unwrap();
+        std::fs::create_dir(root.join("qa")).unwrap();
+        let log = root.join("qa/actions.jsonl");
+        std::fs::hard_link(&retained, &log).unwrap();
+        record_in(root, "qa", &act(200, 1, "key", &[], None));
+        assert_eq!(std::fs::read_to_string(&retained).unwrap(), contents);
+        assert_eq!(std::fs::read_to_string(log).unwrap(), contents);
+    }
+
+    #[test]
+    fn history_fix2_compaction_and_prune_refuse_a_large_hard_linked_action_log() {
+        use olo_screen_codec::{Frame, Writer};
+        if crate::private_test_process(concat!(module_path!(), "::history_fix2_compaction_and_prune_refuse_a_large_hard_linked_action_log"), "history-large-alias-") {
+            return;
+        }
+        crate::screens::keep_in_test_folders("screens".into());
+        std::fs::create_dir_all(crate::screens::dir()).unwrap();
+        let root = root_dir();
+        let now = now_ms();
+        let old = Action { args: vec!["x".repeat(MAX_BYTES as usize)], ..act(now - 172_800_000, 1, "click", &[], None) };
+        let recent = act(now, 1, "key", &[], None);
+        let contents = format!("{}\n{}\n", action_line(&old).unwrap(), action_line(&recent).unwrap());
+        assert!(contents.len() as u64 > MAX_BYTES && (contents.len() as u64) < MAX_BYTES * 2);
+        let mut targets = Vec::new();
+        for name in ["compact", "prune"] {
+            let path = root.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            let retained = PathBuf::from(format!("{name}-retained.jsonl"));
+            std::fs::write(&retained, &contents).unwrap();
+            std::fs::hard_link(&retained, path.join("actions.jsonl")).unwrap();
+            let frame = Frame { width: 1, height: 1, rgba: vec![1; 4] };
+            Writer::write_frames(&path, [now - 259_200_000, now - 172_800_000, now].into_iter().map(|at| (frame.clone(), at, true)).collect()).unwrap();
+            targets.push((path, retained));
+        }
+        let caller = ensure_screen_dir_fd(&root, "caller").unwrap();
+        let _recorder = olo_screen_codec::history_files::lock_recorder(caller.as_fd()).unwrap();
+        record_in(&root, "compact", &act(now + 1, 1, "scroll", &[], None));
+        prune(Some(86_400_000), "caller", None);
+        let unchanged = targets
+            .iter()
+            .map(|(path, retained)| {
+                let action_path = path.join("actions.jsonl");
+                let target_meta = std::fs::metadata(retained).unwrap();
+                let action_meta = std::fs::metadata(&action_path).unwrap();
+                (target_meta.ino() == action_meta.ino(), target_meta.nlink(), std::fs::read_to_string(&action_path).unwrap() == contents, olo_screen_codec::olof::index_dir(path).len())
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(unchanged, [(true, 2, true, 3); 2]);
+        for (_, retained) in targets {
+            assert_eq!(std::fs::read_to_string(retained).unwrap(), contents);
+        }
+    }
+
+    #[test]
+    fn history_followup_append_and_prune_share_a_stable_lock() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        if crate::private_test_process(concat!(module_path!(), "::history_followup_append_and_prune_share_a_stable_lock"), "history-lock-") {
+            return;
+        }
+        crate::screens::keep_in_test_folders("screens".into());
+        std::fs::create_dir_all(crate::screens::dir()).unwrap();
+        let root = root_dir();
+        let caller = ensure_screen_dir_fd(&root, "caller").unwrap();
+        let _recorder = olo_screen_codec::history_files::lock_recorder(caller.as_fd()).unwrap();
+        let now = now_ms();
+        let old = act(now - 172_800_000, 1, "click", &[], None);
+        let new = act(now, 1, "key", &[], None);
+        record_in(&root, "qa", &old);
+        let dfd = open_screen_dir_fd(&root, "qa").unwrap();
+        let lock = openat_regular(&dfd, "actions.lock", libc::O_RDWR | libc::O_CREAT, 0o600).unwrap();
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        let (started, began) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        let (worker_root, worker_action) = (root.clone(), new.clone());
+        let worker = std::thread::spawn(move || {
+            started.send(()).unwrap();
+            record_in(&worker_root, "qa", &worker_action);
+            finished.send(()).unwrap();
+        });
+        began.recv_timeout(Duration::from_secs(2)).unwrap();
+        let finished_while_locked = done.recv_timeout(Duration::from_millis(500)).is_ok();
+        prune(Some(86_400_000), "caller", None);
+        let unpruned = read_in(&root, "qa") == [old];
+        drop(lock);
+        worker.join().unwrap();
+        prune(Some(86_400_000), "caller", None);
+        assert_eq!((finished_while_locked, unpruned, read_in(&root, "qa")), (false, true, vec![new]));
+    }
+
+    #[test]
+    fn history_followup_rewrites_never_truncate_an_existing_temp_hard_link() {
+        if crate::private_test_process(concat!(module_path!(), "::history_followup_rewrites_never_truncate_an_existing_temp_hard_link"), "history-rewrite-links-") {
+            return;
+        }
+        crate::screens::keep_in_test_folders("screens".into());
+        std::fs::create_dir_all(crate::screens::dir()).unwrap();
+        let root = root_dir();
+        let now = now_ms();
+        let old = act(now - 172_800_000, 1, "click", &[], None);
+        let recent = act(now, 1, "key", &[], None);
+        let large = Action { args: vec!["x".repeat(MAX_BYTES as usize)], ..old.clone() };
+        record_in(&root, "compact", &large);
+        record_in(&root, "prune", &old);
+        let compact_link = dir("compact").join(format!(".actions.{}.tmp", std::process::id()));
+        let prune_link = dir("prune").join(format!(".actions-prune.{}.tmp", std::process::id()));
+        let compact_target = Path::new("compact-target");
+        let prune_target = Path::new("prune-target");
+        for (target, link) in [(compact_target, &compact_link), (prune_target, &prune_link)] {
+            std::fs::write(target, b"unrelated file").unwrap();
+            std::fs::hard_link(target, link).unwrap();
+        }
+        // Keep two actions so the compaction discards a real older row.
+        let mut log = std::fs::OpenOptions::new().append(true).open(dir("compact").join("actions.jsonl")).unwrap();
+        writeln!(log, "{}", action_line(&recent).unwrap()).unwrap();
+        drop(log);
+        let next = act(now + 1, 1, "scroll", &[], None);
+        record_in(&root, "compact", &next);
+        let caller = ensure_screen_dir_fd(&root, "caller").unwrap();
+        let _recorder = olo_screen_codec::history_files::lock_recorder(caller.as_fd()).unwrap();
+        prune(Some(86_400_000), "caller", None);
+        assert_eq!((std::fs::read(compact_target).unwrap(), std::fs::read(prune_target).unwrap()), (b"unrelated file".to_vec(), b"unrelated file".to_vec()));
+        assert_eq!(read_in(&root, "compact"), [recent, next]);
+        assert!(!dir("prune").join("actions.jsonl").exists());
+    }
+
+    #[test]
+    fn history_followup_failed_rewrite_keeps_the_actions_and_media() {
+        use olo_screen_codec::{Frame, Writer};
+        if crate::private_test_process(concat!(module_path!(), "::history_followup_failed_rewrite_keeps_the_actions_and_media"), "history-rewrite-fail-") {
+            return;
+        }
+        crate::screens::keep_in_test_folders("screens".into());
+        std::fs::create_dir_all(crate::screens::dir()).unwrap();
+        let root = root_dir();
+        let now = now_ms();
+        let old = act(now - 172_800_000, 1, "click", &[], None);
+        let recent = act(now, 1, "key", &[], None);
+        record_in(&root, "qa", &old);
+        record_in(&root, "qa", &recent);
+        let path = dir("qa");
+        let frame = Frame { width: 1, height: 1, rgba: vec![1; 4] };
+        Writer::write_frames(&path, [now - 259_200_000, now - 172_800_000, now].into_iter().map(|at| (frame.clone(), at, true)).collect()).unwrap();
+        let caller = ensure_screen_dir_fd(&root, "caller").unwrap();
+        let _recorder = olo_screen_codec::history_files::lock_recorder(caller.as_fd()).unwrap();
+        let before = olo_screen_codec::olof::index_dir(&path);
+        let mut limit: libc::rlimit = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit) }, 0);
+        let restricted = libc::rlimit { rlim_cur: 1, rlim_max: limit.rlim_max };
+        // Only this private test process has the temporary file-size limit.
+        let old_signal = unsafe { libc::signal(libc::SIGXFSZ, libc::SIG_IGN) };
+        assert_ne!(old_signal, libc::SIG_ERR);
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &restricted) }, 0);
+        prune(Some(86_400_000), "caller", None);
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limit) }, 0);
+        assert_ne!(unsafe { libc::signal(libc::SIGXFSZ, old_signal) }, libc::SIG_ERR);
+        let leftovers: Vec<_> = std::fs::read_dir(&path).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".actions-prune.")).collect();
+        assert_eq!((read_in(&root, "qa"), olo_screen_codec::olof::index_dir(&path), leftovers.len()), (vec![old, recent], before, 0));
+    }
+
+    #[test]
     fn stats_from_a_history() {
         let h = vec![
             act(1_000, 900, "start", &[], None),
@@ -1457,7 +1738,7 @@ mod tests {
         assert_eq!(r.more_from(&path), (vec![], true));
         let mut left: Vec<String> = std::fs::read_dir(&sdir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
-        assert_eq!(left, ["google-chrome", "passwords.vault", "screen.json", "title"]);
+        assert_eq!(left, ["actions.lock", "google-chrome", "passwords.vault", "screen.json", "title"]);
         // Listed still, with no history: a screen made and stopped
         // before an agent did anything on it.
         assert!(names_in(&root).contains(&name.to_owned()), "{:?}", names_in(&root));
@@ -1489,7 +1770,105 @@ mod tests {
         assert_eq!(state.parent(), Some(crate::test_dir::root().as_path()), "refusing to run outside test scratch");
         assert!(state.file_name().unwrap().as_encoded_bytes().starts_with(b"olo-screen-pane-history-"), "unexpected history folder: {state:?}");
         let name = std::env::var("OLO_HISTORY_CHILD_NAME").unwrap_or_else(|_| "reader-test".into());
-        olo_keychain::shared::log(&name, "passkey", &["example.com".into(), "Example (ann)".into()]);
+        std::fs::write(state.join("keychain-ready"), []).unwrap();
+        let receipt = olo_keychain::shared::log_queued(&name, "passkey", &["example.com".into(), "Example (ann)".into()]).unwrap();
+        std::fs::write(state.join("keychain-returned"), []).unwrap();
+        let result = receipt.recv_timeout(std::time::Duration::from_secs(6)).unwrap();
+        assert_eq!(result.is_err(), matches!(name.as_str(), "fifo" | "alias" | "../escaped"));
+    }
+
+    #[test]
+    fn history_fix1_keychain_append_shares_the_lock_and_refuses_unsafe_paths() {
+        use std::process::{Child, ExitStatus};
+        use std::time::{Duration, Instant};
+        struct Fixture(Child);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        fn wait(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
+            let deadline = Instant::now() + timeout;
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    return Some(status);
+                }
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let folder = crate::test_dir::new("olo-screen-pane-history-");
+        let state = folder.path();
+        let root = state.join("olo/screens");
+        let launch = |name: &str| {
+            let marker = state.join("keychain-ready");
+            let _ = std::fs::remove_file(&marker);
+            let _ = std::fs::remove_file(state.join("keychain-returned"));
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["history::tests::reads_keychain_log_child", "--ignored", "--exact"])
+                .env("XDG_STATE_HOME", state)
+                .env("OLO_HISTORY_CHILD_NAME", name)
+                .env_remove("OLO_SCREENS_STATE")
+                .spawn()
+                .unwrap();
+            let fixture = Fixture(child);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !marker.is_file() {
+                assert!(Instant::now() < deadline, "keychain fixture didn't start");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            fixture
+        };
+        let dfd = ensure_screen_dir_fd(&root, "qa").unwrap();
+        let lock = olo_screen_codec::history_files::lock_actions(dfd.as_fd(), true).unwrap();
+        let old = act(100, 1, "click", &[], None);
+        std::fs::write(root.join("qa/actions.jsonl"), action_line(&old).unwrap()).unwrap();
+        let mut app = launch("qa");
+        let until = Instant::now() + Duration::from_millis(500);
+        while !state.join("keychain-returned").is_file() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let returned_while_locked = state.join("keychain-returned").is_file();
+        let while_locked = wait(&mut app.0, Duration::ZERO);
+        let unchanged = std::fs::read_to_string(root.join("qa/actions.jsonl")).unwrap() == action_line(&old).unwrap();
+        drop(lock);
+        assert!(wait(&mut app.0, Duration::from_secs(3)).unwrap().success());
+        let actions = read_in(&root, "qa");
+        let fifo = root.join("fifo/actions.jsonl");
+        std::fs::create_dir_all(fifo.parent().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(CString::new(fifo.as_os_str().as_bytes()).unwrap().as_ptr(), 0o600) }, 0);
+        let mut blocked = launch("fifo");
+        let fifo_prompt = wait(&mut blocked.0, Duration::from_secs(1)).is_some_and(|status| status.success());
+        if !fifo_prompt {
+            let _reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&fifo).unwrap();
+            assert!(wait(&mut blocked.0, Duration::from_secs(3)).unwrap().success());
+        }
+        use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _};
+        assert!(std::fs::symlink_metadata(&fifo).unwrap().file_type().is_fifo());
+        let outside = state.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("alias")).unwrap();
+        for name in ["alias", "../escaped"] {
+            let mut app = launch(name);
+            assert!(wait(&mut app.0, Duration::from_secs(3)).unwrap().success());
+        }
+        assert_eq!(
+            (
+                returned_while_locked,
+                while_locked.is_none(),
+                unchanged,
+                fifo_prompt,
+                actions.len(),
+                outside.join("actions.jsonl").exists(),
+                root.parent().unwrap().join("escaped/actions.jsonl").exists()
+            ),
+            (true, true, true, true, 2, false, false)
+        );
+        assert_eq!(actions[0], old);
+        assert_eq!(actions[1].kind, "passkey");
     }
 
     #[test]

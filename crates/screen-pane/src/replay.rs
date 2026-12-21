@@ -1922,6 +1922,45 @@ mod tests {
     }
 
     #[test]
+    fn history_fix1_following_requests_changed_frames_after_the_clock_steps_back() {
+        use olo_screen_codec::{Frame, OwnedPlayer, Writer, olof::SegmentCache};
+        let folder = crate::test_dir::new("history-follow-clock-");
+        let dir = folder.path();
+        let picture = |pixel| Frame { width: 1, height: 1, rgba: vec![pixel; 4] };
+        let mut writer = Writer::new(dir.to_owned(), u64::MAX);
+        writer.add(picture(1), 200).unwrap();
+        let mut cache = SegmentCache::new();
+        let initial = cache.scan(dir);
+        let mut player = OwnedPlayer::new(initial.segments.clone());
+        let mut index = FrameIndex::from_segments(&initial.segments);
+        let mut tracker = FrameTracker::default();
+        let first = index.last().unwrap();
+        assert_eq!(tracker.request_for(Some(first)), Some(200));
+        let (at, pixels) = player.at(first).unwrap();
+        assert_eq!(pixels, &picture(1));
+        assert!(tracker.accept_frame(0, first, at, Some(first)));
+
+        // Follow the new tail using the same mark picker and request tracker
+        // as Replay, while an old frame reply could still be in flight.
+        let mut previous = first;
+        for (raw, pixel) in [(150, 2), (150, 3)] {
+            writer.add(picture(pixel), raw).unwrap();
+            let scan = cache.scan(dir);
+            assert!(scan.changed && !scan.replaced);
+            index = FrameIndex::from_segments(&scan.segments);
+            player.update(scan.segments);
+            tracker.on_index_grown();
+            let want = index.frame_time(index.last().unwrap()).unwrap();
+            assert_eq!(tracker.request_for(Some(want)), Some(previous + 1));
+            assert!(!tracker.accept_frame(0, previous, previous, Some(want)));
+            let (at, pixels) = player.at(want).unwrap();
+            assert_eq!((at, pixels), (want, &picture(pixel)));
+            assert!(tracker.accept_frame(0, want, at, Some(want)));
+            previous = want;
+        }
+    }
+
+    #[test]
     fn oversized_action_placeholder_preserves_index_and_monotonic_times() {
         let oversized = Action { at: 0, ms: 0, kind: "oversized".into(), args: vec![], result: None, error: None, ..Default::default() };
         assert!(oversized.is_oversized());

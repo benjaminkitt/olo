@@ -4658,6 +4658,119 @@ mod live_and_follow {
         assert!(!ctl_path2.exists(), "Finding 35: stream must release .control when stdout closes");
     }
 
+    #[test]
+    fn history_fix1_wire_projects_overlaps_and_checks_the_selected_record() {
+        struct Fixture(Child);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let state = root.join("state");
+        let sdir = state.join("olo/screens/qa");
+        std::fs::create_dir_all(&sdir).unwrap();
+        let picture = |pixel| Frame { width: 1, height: 1, rgba: vec![pixel; 4] };
+        let segment = |dir: &Path, at: u64| dir.join(format!("frames-{at:016}.olof"));
+        OlofWriter::write_frames(&sdir, vec![(picture(1), 100, true), (picture(2), 200, false)]).unwrap();
+        let later = root.join("later");
+        OlofWriter::write_frames(&later, vec![(picture(5), 300, true)]).unwrap();
+        std::fs::copy(segment(&later, 300), segment(&sdir, 300)).unwrap();
+        let restart = root.join("restart");
+        OlofWriter::write_frames(&restart, vec![(picture(3), 150, true), (picture(4), 400, false)]).unwrap();
+        let oversized_header = |at: u64, key: bool| {
+            // The header is within local frame limits, but not wire limits.
+            // No tile payload is needed to exercise the early dimension check.
+            let mut bytes = 21u32.to_le_bytes().to_vec();
+            bytes.extend_from_slice(&at.to_le_bytes());
+            bytes.extend_from_slice(&20_000u32.to_le_bytes());
+            bytes.extend_from_slice(&12_000u32.to_le_bytes());
+            bytes.push(u8::from(key));
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes
+        };
+        let chain = root.join("chain");
+        OlofWriter::write_frames(&chain, vec![(picture(6), 500, true), (picture(7), 520, false)]).unwrap();
+        let mut raw = std::fs::read(segment(&chain, 500)).unwrap();
+        let end_of_key = 12 + u32::from_le_bytes(raw[8..12].try_into().unwrap()) as usize;
+        raw.splice(end_of_key..end_of_key, oversized_header(510, false));
+        std::fs::write(segment(&sdir, 500), raw).unwrap();
+        let mut helper = Fixture(
+            Command::new(HELPER)
+                .args(["screen", "history-stream", "qa"])
+                .env("HOME", root.join("home"))
+                .env("XDG_STATE_HOME", &state)
+                .env("XDG_RUNTIME_DIR", root.join("runtime"))
+                .env("XDG_CONFIG_HOME", root.join("config"))
+                .env("OLO_HOST_DESKTOP", root.join("desktop"))
+                .env_remove("OLO_SCREENS_STATE")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let mut stdin = helper.0.stdin.take().unwrap();
+        let messages = history_msg_channel(helper.0.stdout.take().unwrap());
+        let receive = || messages.recv_timeout(Duration::from_secs(4)).unwrap().expect("history stream closed");
+        assert!(matches!(receive(), HistoryMsg::Actions { reset: true, .. }));
+        let HistoryMsg::Index { reset: true, frames, .. } = receive() else { panic!("missing initial index") };
+        assert_eq!(frames.iter().map(|frame| frame.at).collect::<Vec<_>>(), [100, 200, 300, 500, 510, 520]);
+        assert!(matches!(receive(), HistoryMsg::SnapshotDone { .. }));
+
+        // A legacy restart appended to the earlier segment plus an oversized
+        // backward-dated frame in each segment. This changes published marks.
+        let mut first = std::fs::OpenOptions::new().append(true).open(segment(&sdir, 100)).unwrap();
+        first.write_all(&std::fs::read(segment(&restart, 150)).unwrap()).unwrap();
+        first.write_all(&oversized_header(160, true)).unwrap();
+        let mut last = std::fs::OpenOptions::new().append(true).open(segment(&sdir, 300)).unwrap();
+        last.write_all(&oversized_header(250, true)).unwrap();
+        let until = Instant::now() + Duration::from_secs(4);
+        let mut marks = frames;
+        let mut reset = false;
+        let mut snapshot_done = false;
+        loop {
+            match receive() {
+                HistoryMsg::Index { reset: true, frames, .. } => {
+                    marks = frames;
+                    reset = true;
+                    snapshot_done = false;
+                }
+                HistoryMsg::Index { reset: false, frames, .. } => marks.extend(frames),
+                HistoryMsg::SnapshotDone { .. } => snapshot_done = true,
+                _ => {}
+            }
+            if reset && snapshot_done && marks.len() == 10 {
+                break;
+            }
+            assert!(Instant::now() < until, "no reset index for the overlap");
+        }
+        assert_eq!(marks.iter().map(|frame| frame.at).collect::<Vec<_>>(), [100, 200, 201, 400, 401, 402, 403, 500, 510, 520]);
+
+        let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
+        for (req, (at, expected)) in [(520, None), (200, Some(2)), (201, Some(3)), (400, Some(4)), (401, None), (402, Some(5)), (403, None)].into_iter().enumerate() {
+            let req = req as u64 + 1;
+            write_history_request(&mut stdin, &HistoryRequest::FrameAt { req, at }).unwrap();
+            stdin.flush().unwrap();
+            match (expected, receive()) {
+                (Some(pixel), HistoryMsg::Frame { req: returned, frame_at, delta }) => {
+                    assert_eq!((returned, frame_at), (req, at));
+                    decode_and_apply(&delta, &mut canvas);
+                    assert_eq!(canvas, picture(pixel));
+                }
+                (None, HistoryMsg::FrameError { req: returned, message }) => {
+                    assert_eq!(returned, req);
+                    assert_eq!(message, "recorded frame 20000×12000 exceeds wire size limits");
+                }
+                (expected, actual) => panic!("frame request {at}: wanted {expected:?}, got {actual:?}"),
+            }
+        }
+        drop(stdin);
+        assert!(wait_child_timeout(&mut helper.0, Duration::from_secs(3)).success());
+    }
+
     /// Findings 33 & 34: oversized `.olof` recording header (>16384 side) emits
     /// `Index { last_size: None }` without killing history-stream, returns
     /// `HistoryMsg::FrameError` on `FrameAt` for the oversized timestamp, keeps

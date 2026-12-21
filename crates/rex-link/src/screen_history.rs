@@ -26,7 +26,7 @@
 use std::ffi::CString;
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{FileExt as _, MetadataExt as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,7 @@ use olo_screen_codec::olof::{Frame, OwnedPlayer, Segment, SegmentCache};
 use olo_screen_codec::tiles::{TileEncoding, encode_delta};
 use serde_json::Value;
 
-use crate::screens::{CancelFd, OwnedFd, open_regular_at, open_regular_nonblock, open_verified_subdir, screens_state_dir, set_nonblocking, timeout_ms_ceil, valid_name, write_all_cancellable};
+use crate::screens::{CancelFd, OwnedFd, open_regular_at, open_verified_subdir, screens_state_dir, set_nonblocking, timeout_ms_ceil, valid_name, write_all_cancellable};
 
 /// Brief coalesce window after `inotify` writes so multi-write `.olof` records
 /// and rapid action bursts flush cleanly without extra messages, then return
@@ -521,65 +521,22 @@ struct RefreshResult {
     replaced: bool,
 }
 
-/// Scan `.olof` record headers in `path` (21 bytes per record, zero pixel
-/// decompression) to check the dimensions of the frame at `target_at` and its
-/// nearest preceding keyframe against wire bounds BEFORE calling
-/// `OwnedPlayer::at` (Finding 15).
-fn precheck_segment_headers(path: &Path, target_at: u64) -> Result<(), String> {
-    let Ok((file, meta)) = open_regular_nonblock(path) else { return Ok(()) };
-    let file_len = meta.len();
-    let mut magic = [0u8; 8];
-    if file.read_exact_at(&mut magic, 0).is_err() || &magic != b"OLOFRM1\n" {
-        return Ok(());
-    }
-    let mut off = 8u64;
-    let mut last_key_dims: Option<(usize, usize)> = None;
-    let mut target_dims: Option<(usize, usize)> = None;
-    let mut head = [0u8; 21];
-    while off.saturating_add(21) <= file_len {
-        if file.read_exact_at(&mut head, off).is_err() {
-            break;
-        }
-        let rec_len = u32::from_le_bytes(head[0..4].try_into().unwrap()) as u64;
-        let rec_at = u64::from_le_bytes(head[4..12].try_into().unwrap());
-        let w = u32::from_le_bytes(head[12..16].try_into().unwrap()) as usize;
-        let h = u32::from_le_bytes(head[16..20].try_into().unwrap()) as usize;
-        let is_key = head[20] == 1;
-        let Some(next) = off.checked_add(4).and_then(|o| o.checked_add(rec_len)) else { break };
-        if rec_len < 21 || next > file_len {
-            break;
-        }
-        if rec_at > target_at {
-            break;
-        }
-        if is_key {
-            last_key_dims = Some((w, h));
-        }
-        target_dims = Some((w, h));
-        off = next;
-    }
-    if let Some((w, h)) = target_dims
-        && checked_net_frame_bytes(w, h).is_err()
-    {
+/// Check every header needed to decode the indexed target before allocating
+/// pixels. An unavailable chain is a miss, and an oversized frame is a
+/// per-request error. The same open file and record offsets are used to play it.
+fn precheck_frame_at_wire_bounds(player: &mut OwnedPlayer, at: u64) -> Result<bool, String> {
+    let Some(sizes) = player.frame_chain_sizes(at) else { return Ok(false) };
+    let Some((&(w, h), earlier)) = sizes.split_last() else { return Ok(false) };
+    if checked_net_frame_bytes(w, h).is_err() {
         return Err(format!("recorded frame {w}×{h} exceeds wire size limits"));
     }
-    if let Some((w, h)) = last_key_dims
-        && checked_net_frame_bytes(w, h).is_err()
-    {
-        return Err(format!("recorded keyframe {w}×{h} exceeds wire size limits"));
+    for (index, &(w, h)) in earlier.iter().enumerate() {
+        if checked_net_frame_bytes(w, h).is_err() {
+            let kind = if index == 0 { "keyframe" } else { "frame" };
+            return Err(format!("recorded {kind} {w}×{h} exceeds wire size limits"));
+        }
     }
-    Ok(())
-}
-
-/// Check the target `.olof` record (and its base keyframe) for `at` against
-/// wire geometry limits BEFORE calling `OwnedPlayer::at` so an oversized local
-/// recording (e.g. 23040×12960 = 1.11 GiB) is rejected without allocating a
-/// pixel buffer (Finding 15).
-fn precheck_frame_at_wire_bounds(segments: &[Segment], at: u64) -> Result<(), String> {
-    let Some(seg) = segments.iter().rev().find(|s| s.frames.first().is_some_and(|f| f.at <= at)) else {
-        return Ok(());
-    };
-    precheck_segment_headers(&seg.path, at)
+    Ok(true)
 }
 
 /// Per-segment incremental `.olof` indexer backed by `olo_screen_codec::olof::SegmentCache`
@@ -1028,11 +985,15 @@ fn history_loop(name: &str) -> i32 {
                     return 0;
                 }
             }
-            // Finding 15 & 33: inspect the target `.olof` header BEFORE decoding
-            // pixels so a 23040x12960 recording returns a per-request FrameError
-            // without allocating 1.11 GiB or killing the history stream!
-            if let Err(msg) = precheck_frame_at_wire_bounds(player.segments(), at) {
-                if !send_history(&HistoryMsg::FrameError { req, message: msg }, &cancels) {
+            // Inspect the decode chain before allocating pixels so an
+            // oversized recording reports a per-request error.
+            let checked = match precheck_frame_at_wire_bounds(&mut player, at) {
+                Ok(true) => None,
+                Ok(false) => Some(HistoryMsg::Miss { req }),
+                Err(message) => Some(HistoryMsg::FrameError { req, message }),
+            };
+            if let Some(message) = checked {
+                if !send_history(&message, &cancels) {
                     return 0;
                 }
                 continue;

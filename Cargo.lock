@@ -8541,6 +8541,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "libc",
+ "olo-screen-codec",
  "olo-xdg",
  "psl",
  "serde",
@@ -8959,6 +8960,7 @@ dependencies = [
  "olo-kit-base",
  "olo-mail",
  "olo-protocol",
+ "olo-screen-codec",
  "olo-sync",
  "olo-system",
  "olo-xdg",
@@ -9460,8 +9462,10 @@ name = "olo-screen-codec"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "olo-screen-fill-wire",
  "rustix 1.1.5",
  "serde",
+ "serde_json",
  "tempfile",
  "zstd 0.14.3",
 ]

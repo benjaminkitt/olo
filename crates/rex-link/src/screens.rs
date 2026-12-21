@@ -1473,20 +1473,12 @@ pub(crate) fn is_controller_pid_alive_with_ticks(pid: i32, expected_ticks: Optio
     if pid <= 0 {
         return false;
     }
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
-    let Some((_, rest)) = stat.rsplit_once(')') else { return false };
-    let mut fields = rest.split_whitespace();
-    let Some(state) = fields.next().and_then(|s| s.as_bytes().first().copied()) else {
-        return false;
-    };
+    let Some((state, _, actual)) = proc_state_ppid_start(pid) else { return false };
     if matches!(state, b'Z' | b'X' | b'x') {
         return false;
     }
-    if let Some(want) = expected_ticks {
-        let Some(actual) = fields.nth(18).and_then(|s| s.parse::<u64>().ok()) else { return false };
-        if actual != want {
-            return false;
-        }
+    if expected_ticks.is_some_and(|want| actual != want) {
+        return false;
     }
     std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| is_controller_exe(&exe))
 }
@@ -3565,9 +3557,11 @@ fn query_compositor_window_pids_deadline(olo_socket: &Path, deadline: Instant) -
 ///   sends `{"move": <MoveTo>}\n` to `olo-menus-PID.sock`, and waits up to
 ///   `deadline` for acknowledged windows to leave the screen.
 fn send_home_best_effort_until(rt_parent: &Path, s: &RuntimeScreen, deadline: Instant) {
-    if Instant::now() >= deadline {
+    let began = Instant::now();
+    if began >= deadline {
         return;
     }
+    let proxy_deadline = began + deadline.saturating_duration_since(began) / 2;
     let display_leaf = Path::new(&s.wayland_display).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if !display_leaf.is_empty()
         && let Ok(rd) = std::fs::read_dir(rt_parent)
@@ -3597,14 +3591,16 @@ fn send_home_best_effort_until(rt_parent: &Path, s: &RuntimeScreen, deadline: In
             .map(|e| e.path())
             .collect();
         socks.sort();
-        for sock in socks {
-            if Instant::now() >= deadline {
-                return;
-            }
+        let count = socks.len();
+        for (index, sock) in socks.into_iter().enumerate() {
+            let now = Instant::now();
+            let Some(remaining) = proxy_deadline.checked_duration_since(now) else { break };
+            let candidates = u32::try_from(count - index).unwrap_or(u32::MAX);
+            let until = now + remaining / candidates;
             let exchange = |line: &[u8]| -> io::Result<String> {
-                let stream = connect_unix_nonblocking_deadline(&sock, deadline, None)?;
-                write_all_unix_deadline(&stream, line, deadline)?;
-                read_line_unix_deadline(&stream, 4096, deadline)
+                let stream = connect_unix_nonblocking_deadline(&sock, until, None)?;
+                write_all_unix_deadline(&stream, line, until)?;
+                read_line_unix_deadline(&stream, 4096, until)
             };
             if legacy.is_some() || exchange(b"version\n").ok().and_then(|line| line.strip_suffix('\n')?.strip_prefix("ok ")?.parse::<u32>().ok()).is_some_and(|version| version >= 4) {
                 let _ = exchange(cmd.as_bytes());
@@ -3669,14 +3665,81 @@ fn send_home_best_effort(rt_parent: &Path, s: &RuntimeScreen) {
 }
 
 /// Parse `(state, ppid, start_ticks)` from `/proc/<pid>/stat`.
+fn parse_proc_stat(stat: &[u8]) -> Option<(u8, i32, u64)> {
+    // Linux comm can contain arbitrary bytes and closing parentheses.
+    let end = stat.iter().rposition(|&byte| byte == b')')?;
+    let mut fields = stat[end + 1..].split(|byte| byte.is_ascii_whitespace()).filter(|field| !field.is_empty());
+    let [state] = fields.next()? else { return None };
+    if !state.is_ascii_alphabetic() {
+        return None;
+    }
+    let ppid = std::str::from_utf8(fields.next()?).ok()?.parse::<i32>().ok()?;
+    let start_ticks = std::str::from_utf8(fields.nth(17)?).ok()?.parse::<u64>().ok()?;
+    Some((*state, ppid, start_ticks))
+}
+
+fn read_proc_stat(pid: i32) -> io::Result<(u8, i32, u64)> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
+    parse_proc_stat(&stat).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "malformed process stat"))
+}
+
 fn proc_state_ppid_start(pid: i32) -> Option<(u8, i32, u64)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, rest) = stat.rsplit_once(')')?;
-    let mut fields = rest.split_whitespace();
-    let state = fields.next()?.as_bytes().first().copied()?;
-    let ppid = fields.next()?.parse::<i32>().ok()?;
-    let start_ticks = fields.nth(17)?.parse::<u64>().ok()?;
-    Some((state, ppid, start_ticks))
+    read_proc_stat(pid).ok()
+}
+
+fn read_proc_parent(pid: i32) -> io::Result<i32> {
+    let status = std::fs::read(format!("/proc/{pid}/status"))?;
+    status
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"PPid:"))
+        .and_then(|value| std::str::from_utf8(value).ok()?.trim().parse().ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing process parent"))
+}
+
+struct ProcSnapshot {
+    parent: i32,
+    state_and_start: Option<(u8, u64)>,
+}
+
+/// Keep a known parent edge even if stat was unavailable at snapshot time.
+fn snapshot_process(pid: i32, read_stat: &impl Fn(i32) -> io::Result<(u8, i32, u64)>) -> Result<Option<ProcSnapshot>, String> {
+    if let Ok((state, parent, start)) = read_stat(pid) {
+        return Ok(Some(ProcSnapshot { parent, state_and_start: Some((state, start)) }));
+    }
+    let pin = match pidfd_open_result(pid) {
+        Ok(fd) => fd,
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => return Ok(None),
+        Err(error) => return Err(format!("couldn't pin process {pid} after stat failed: {error}")),
+    };
+    if pidfd_exited(&pin) {
+        return Ok(None);
+    }
+    let parent = read_proc_parent(pid);
+    if pidfd_exited(&pin) {
+        return Ok(None);
+    }
+    let parent = parent.map_err(|error| format!("couldn't verify live process {pid} parent: {error}"))?;
+    Ok(Some(ProcSnapshot { parent, state_and_start: None }))
+}
+
+fn live_proc_field(pid: i32, pin: &OwnedFd, field: &str) -> Result<Option<Vec<u8>>, String> {
+    let result = std::fs::read(format!("/proc/{pid}/{field}"));
+    if pidfd_exited(pin) {
+        return Ok(None);
+    }
+    result.map(Some).map_err(|error| format!("couldn't inspect session process {pid} {field}: {error}"))
+}
+
+fn child_settings_directory(pid: i32, settings: &[u8]) -> io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let settings = Path::new(std::ffi::OsStr::from_bytes(settings));
+    let path = if settings.is_relative() { PathBuf::from(format!("/proc/{pid}/cwd")).join(settings) } else { settings.to_owned() };
+    let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "settings file has no parent directory"))?;
+    let metadata = std::fs::metadata(parent)?;
+    if !metadata.is_dir() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "settings parent is not a directory"));
+    }
+    Ok((metadata.dev(), metadata.ino()))
 }
 
 /// Snapshot and pin via `pidfd_open` every live verified descendant process of
@@ -3684,79 +3747,107 @@ fn proc_state_ppid_start(pid: i32) -> Option<(u8, i32, u64)> {
 /// `SIGKILL` to a wedged/suspended session supervisor (Item 4: prevents forced
 /// Stop from leaving a live compositor behind and trashing an active profile).
 fn collect_verified_session_descendants(session_pid: i32, session_start_ticks: u64, name: &str, rt_dir_fd: &OwnedFd, session_pidfd: &OwnedFd) -> Result<Vec<(i32, OwnedFd)>, String> {
+    collect_verified_session_descendants_with_stat(session_pid, session_start_ticks, name, rt_dir_fd, session_pidfd, read_proc_stat)
+}
+
+fn collect_verified_session_descendants_with_stat(
+    session_pid: i32,
+    session_start_ticks: u64,
+    name: &str,
+    rt_dir_fd: &OwnedFd,
+    session_pidfd: &OwnedFd,
+    read_stat: impl Fn(i32) -> io::Result<(u8, i32, u64)>,
+) -> Result<Vec<(i32, OwnedFd)>, String> {
     let rd = std::fs::read_dir("/proc").map_err(|e| format!("couldn't scan /proc to verify session children: {e}"))?;
-    let mut proc_map: std::collections::HashMap<i32, (u8, i32, u64)> = std::collections::HashMap::new();
-    for entry in rd.flatten() {
+    let mut proc_map = std::collections::HashMap::new();
+    for entry in rd {
+        let entry = entry.map_err(|error| format!("couldn't read /proc entry: {error}"))?;
         let Ok(s) = entry.file_name().into_string() else { continue };
         let Ok(pid) = s.parse::<i32>() else { continue };
         if pid <= 1 {
             continue;
         }
-        if let Some(info) = proc_state_ppid_start(pid) {
+        if let Some(info) = snapshot_process(pid, &read_stat)? {
             proc_map.insert(pid, info);
         }
     }
     if pidfd_exited(session_pidfd) {
         return Ok(Vec::new());
     }
-    if proc_map.get(&session_pid).is_none_or(|&(_, _, st)| st != session_start_ticks) {
+    if proc_map.get(&session_pid).and_then(|entry| entry.state_and_start).is_none_or(|(_, st)| st != session_start_ticks) {
         return Err(format!("session pid {session_pid} identity changed while inspecting children"));
     }
 
-    let is_descendant = |pid: i32, map: &std::collections::HashMap<i32, (u8, i32, u64)>| -> bool {
-        let mut cur = pid;
-        for _ in 0..64 {
-            let Some(&(_, ppid, start)) = map.get(&cur) else { return false };
-            if ppid == session_pid {
-                return start >= session_start_ticks;
-            }
-            if ppid <= 1 || ppid == cur {
-                return false;
-            }
-            cur = ppid;
+    let rt_id = fstat_dev_ino(rt_dir_fd).map_err(|error| format!("couldn't stat runtime directory: {error}"))?;
+    let Some(root_command) = live_proc_field(session_pid, session_pidfd, "cmdline")? else { return Ok(Vec::new()) };
+    if root_command.is_empty() {
+        return Err(format!("couldn't identify session pid {session_pid} command"));
+    }
+    let root_scope: Option<std::sync::Arc<[u8]>> = olo_rex_link::is_screen_session_command(&root_command).then(|| root_command.into());
+    let mut children = std::collections::HashMap::<i32, Vec<_>>::new();
+    for (pid, ProcSnapshot { parent, state_and_start }) in proc_map {
+        if pid != session_pid && pid != parent {
+            children.entry(parent).or_default().push((pid, state_and_start));
         }
-        false
-    };
+    }
 
-    let rt_id = fstat_dev_ino(rt_dir_fd).ok();
+    // Visit a branch only after its parent has passed the identity checks.
+    // Ordinary children inherit the nearest session's environment spelling.
+    let mut pending = vec![(session_pid, session_start_ticks, root_scope)];
     let mut pinned = Vec::new();
-    for (&cpid, &(state, _, start_ticks)) in &proc_map {
-        if cpid == session_pid || matches!(state, b'Z' | b'X' | b'x') || !is_descendant(cpid, &proc_map) {
-            continue;
-        }
-        let cfd = match pidfd_open_result(cpid) {
-            Ok(fd) => fd,
-            Err(e) if e.raw_os_error() == Some(libc::ESRCH) => continue,
-            Err(e) => return Err(format!("couldn't pin session child pid {cpid}: {e}")),
-        };
-        // Re-verify child identity AFTER pinning via pidfd (no PID reuse).
-        let Some((state2, _, start2)) = proc_state_ppid_start(cpid) else {
-            continue;
-        };
-        if matches!(state2, b'Z' | b'X' | b'x') || start2 != start_ticks || pidfd_exited(&cfd) {
-            continue;
-        }
-        if let Ok(env_bytes) = std::fs::read(format!("/proc/{cpid}/environ")) {
-            if let Some(scr) = env_bytes.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"OLO_SCREEN="))
-                && scr != name.as_bytes()
-            {
-                continue;
-            }
-            if let Some(rt_dev_ino) = rt_id
-                && let Some(sv) = env_bytes.split(|b| *b == 0).find_map(|v| v.strip_prefix(b"OLO_APP_SERVER_SETTINGS="))
-                && !sv.is_empty()
-            {
-                use std::os::unix::ffi::OsStrExt as _;
-                let sp = Path::new(std::ffi::OsStr::from_bytes(sv));
-                if sp.parent().and_then(|p| std::fs::metadata(p).ok()).is_some_and(|m| (m.dev(), m.ino()) != rt_dev_ino) {
-                    continue;
-                }
-            }
-        }
+    while let Some((parent, parent_start, inherited)) = pending.pop() {
         if pidfd_exited(session_pidfd) {
             break;
         }
-        pinned.push((cpid, cfd));
+        let Some(branches) = children.remove(&parent) else { continue };
+        for (cpid, snapshot) in branches {
+            if snapshot.is_some_and(|(state, start)| start < parent_start || matches!(state, b'Z' | b'X' | b'x')) {
+                continue;
+            }
+            let cfd = match pidfd_open_result(cpid) {
+                Ok(fd) => fd,
+                Err(e) if e.raw_os_error() == Some(libc::ESRCH) => continue,
+                Err(e) => return Err(format!("couldn't pin session child pid {cpid}: {e}")),
+            };
+            // Re-verify child identity and the branch after pinning.
+            let (state2, parent2, start2) = match read_stat(cpid) {
+                Ok(stat) => stat,
+                Err(_) if pidfd_exited(&cfd) => continue,
+                Err(error) => return Err(format!("couldn't inspect session child pid {cpid} stat: {error}")),
+            };
+            if matches!(state2, b'Z' | b'X' | b'x') || start2 < parent_start || snapshot.is_some_and(|(_, start)| start != start2) || parent2 != parent || pidfd_exited(&cfd) {
+                continue;
+            }
+            let Some(cmdline) = live_proc_field(cpid, &cfd, "cmdline")? else { continue };
+            if cmdline.is_empty() {
+                return Err(format!("couldn't identify session child pid {cpid} command"));
+            }
+            let Some(env_bytes) = live_proc_field(cpid, &cfd, "environ")? else { continue };
+            let nested = olo_rex_link::is_screen_session_command(&cmdline);
+            let scope = if nested { Some(std::sync::Arc::<[u8]>::from(cmdline)) } else { inherited.clone() };
+            let (screen, settings) = if let Some(command) = &scope {
+                (olo_rex_link::screen_session_name(command, &env_bytes), olo_rex_link::screen_session_settings(command, &env_bytes))
+            } else {
+                let field = |key: &[u8]| env_bytes.split(|b| *b == 0).find_map(|v| v.strip_prefix(key));
+                (field(b"OLO_SCREEN="), field(b"OLO_APP_SERVER_SETTINGS="))
+            };
+            if screen.is_some_and(|scr| scr != name.as_bytes()) || (nested && screen.is_none()) {
+                continue;
+            }
+            if let Some(settings) = settings.filter(|path| !path.is_empty()) {
+                match child_settings_directory(cpid, settings) {
+                    Ok(identity) if identity == rt_id => {}
+                    Ok(_) => continue,
+                    Err(_) if pidfd_exited(&cfd) => continue,
+                    Err(error) => return Err(format!("couldn't verify session child pid {cpid} settings directory: {error}")),
+                }
+            }
+            if pidfd_exited(&cfd) {
+                continue;
+            }
+            pending.push((cpid, start2, scope));
+            pinned.push((cpid, cfd));
+        }
     }
     Ok(pinned)
 }
@@ -3808,7 +3899,7 @@ fn unlink_screen_settings_if_not_descriptor(rt: &LockedRuntime, name: &str) {
 /// separately from the completed process stop (Item 6).
 fn record_stop_action_locked(pinned_state_dir: Option<&OwnedFd>, state_root_fd: Option<&OwnedFd>, state_root: &Path, name: &str, at_ms: u64, elapsed_ms: u64) -> Result<(), String> {
     use std::ffi::CString;
-    use std::os::fd::FromRawFd as _;
+    use std::os::fd::AsFd as _;
 
     let owned_dir_fd: Option<OwnedFd>;
     let dir_fd: &OwnedFd = if let Some(dfd) = pinned_state_dir {
@@ -3835,36 +3926,9 @@ fn record_stop_action_locked(pinned_state_dir: Option<&OwnedFd>, state_root_fd: 
         owned_dir_fd.as_ref().unwrap()
     };
 
-    let cact = c"actions.jsonl";
-    // Item 6: open `O_RDWR | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC` so a FIFO never blocks
-    // under `NAME.lifecycle.lock`, and we can check the trailing byte for `\n` (Item 7).
-    // SAFETY: `dir_fd` is our verified non-symlink screen directory fd.
-    let raw = unsafe { libc::openat(dir_fd.raw(), cact.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_APPEND | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC, 0o644 as libc::c_uint) };
-    if raw < 0 {
-        return Err(format!("couldn't open actions.jsonl: {}", io::Error::last_os_error()));
-    }
-    // SAFETY: freshly opened owned fd.
-    let mut f = unsafe { std::fs::File::from_raw_fd(raw) };
-    let meta = f.metadata().map_err(|e| format!("couldn't stat actions.jsonl: {e}"))?;
-    if !meta.file_type().is_file() {
-        return Err("actions.jsonl is not a regular file".into());
-    }
-    let mut needs_leading_nl = false;
-    let len = meta.len();
-    if len > 0 {
-        let mut last = [0u8; 1];
-        f.read_exact_at(&mut last, len - 1).map_err(|e| format!("couldn't inspect actions.jsonl tail: {e}"))?;
-        needs_leading_nl = last[0] != b'\n';
-    }
+    let _actions = olo_screen_codec::history_files::lock_actions(dir_fd.as_fd(), false).map_err(|e| format!("couldn't lock action log: {e}"))?;
     let line = json!({ "at": at_ms, "ms": elapsed_ms, "kind": "stop", "args": [] });
-    let mut payload = Vec::with_capacity(96);
-    if needs_leading_nl {
-        payload.push(b'\n');
-    }
-    serde_json::to_writer(&mut payload, &line).map_err(|e| format!("couldn't encode stop action: {e}"))?;
-    payload.push(b'\n');
-    f.write_all(&payload).map_err(|e| format!("couldn't append stop action: {e}"))?;
-    Ok(())
+    olo_screen_codec::history_files::append_action_locked(dir_fd.as_fd(), &line.to_string()).map_err(|e| format!("couldn't append stop action: {e}"))
 }
 
 fn stop_term_wait() -> Duration {
@@ -4579,10 +4643,7 @@ fn start(args: &[String]) -> ! {
 /// boot: with its number, what it is and no other), from
 /// `/proc/PID/stat`.
 fn parent_and_start(pid: i32) -> Option<(i32, u64)> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // (After its name, which may hold anything: the last `)`.)
-    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
-    Some((fields.get(1)?.parse().ok()?, fields.get(19)?.parse().ok()?))
+    proc_state_ppid_start(pid).map(|(_, parent, start)| (parent, start))
 }
 
 /// What a process was started with for `REX_BLOCK`: the Rex tab's pane
@@ -5529,6 +5590,449 @@ impl Linked {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct HistoryFixtureChild {
+        child: std::process::Child,
+        cleaned: bool,
+    }
+
+    impl HistoryFixtureChild {
+        fn spawn(command: &mut Command) -> Self {
+            let child = command.process_group(0).spawn().unwrap();
+            Self { child, cleaned: false }
+        }
+
+        fn finish(&mut self) -> io::Result<std::process::ExitStatus> {
+            if !self.cleaned {
+                // The fixture has its own process group. Keep the leader
+                // unreaped until the group has been signalled.
+                let _ = unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+                self.cleaned = true;
+            }
+            self.child.wait()
+        }
+    }
+
+    impl Drop for HistoryFixtureChild {
+        fn drop(&mut self) {
+            let _ = self.finish();
+        }
+    }
+
+    struct HistoryFixturePids(Vec<(i32, OwnedFd)>);
+
+    impl Drop for HistoryFixturePids {
+        fn drop(&mut self) {
+            for (_, fd) in &self.0 {
+                if !pidfd_exited(fd) {
+                    let _ = signal_pidfd(fd, libc::SIGKILL);
+                }
+            }
+            let refs: Vec<_> = self.0.iter().map(|(_, fd)| fd).collect();
+            let _ = wait_all_pidfds(&refs, Instant::now() + Duration::from_secs(2));
+        }
+    }
+
+    fn history_fixture_report(path: &Path, count: usize) -> Vec<i32> {
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(line) = std::fs::read_to_string(path) {
+                let pids: Vec<_> = line.split_whitespace().filter_map(|pid| pid.parse::<i32>().ok()).collect();
+                if line.ends_with('\n') && pids.len() == count {
+                    return pids;
+                }
+            }
+            assert!(Instant::now() < until, "fixture didn't report its PIDs at {path:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn history_fix2_non_utf8_comm_child() {
+        let report = PathBuf::from(std::env::var_os("OLO_REX_FIX2_REPORT").unwrap());
+        assert_eq!(report.file_name().unwrap(), "comm-pids");
+        assert!(report.parent().unwrap().file_name().unwrap().as_encoded_bytes().starts_with(b"rex-stop-fix2-"));
+        let comm = b"odd)\xffname\0";
+        assert_eq!(unsafe { libc::prctl(libc::PR_SET_NAME, comm.as_ptr(), 0, 0, 0) }, 0);
+        let pid = std::process::id();
+        // libtest can run this on a worker. Set the leader's comm as well,
+        // so /proc/PID/stat (rather than only a task stat) has these bytes.
+        std::fs::write(format!("/proc/self/task/{pid}/comm"), &comm[..comm.len() - 1]).unwrap();
+        let stat = std::fs::read("/proc/self/stat").unwrap();
+        assert!(stat.windows(comm.len() - 1).any(|bytes| bytes == &comm[..comm.len() - 1]));
+        assert!(std::str::from_utf8(&stat).is_err());
+        let mut child = Command::new("/usr/bin/sleep").arg("30").spawn().unwrap();
+        std::fs::write(report, format!("{pid} {}\n", child.id())).unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn history_fix2_forced_stop_includes_a_non_utf8_comm_branch() {
+        let folder = tempfile::Builder::new().prefix("rex-stop-fix2-").tempdir().unwrap();
+        let root = folder.path();
+        let runtime = root.join("runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
+        let report = root.join("comm-pids");
+        let supervisor = HistoryFixtureChild::spawn(
+            Command::new("/bin/bash")
+                .args(["-c", r#""$1" --ignored --exact screens::tests::history_fix2_non_utf8_comm_child --test-threads=1 & wait"#, "fixture"])
+                .arg(std::env::current_exe().unwrap())
+                .env("OLO_REX_FIX2_REPORT", &report)
+                .env("OLO_SCREEN", "qa")
+                .env_remove("OLO_APP_SERVER_SETTINGS")
+                .env_remove("TABULA_SCREEN")
+                .env_remove("TABULA_APP_SERVER_SETTINGS"),
+        );
+        let pid = supervisor.child.id() as i32;
+        let supervisor_fd = pidfd_open_result(pid).unwrap();
+        let ticks = proc_start_ticks(pid).unwrap();
+        let pids = history_fixture_report(&report, 2);
+        let pins: Vec<_> = pids.iter().map(|&pid| pidfd_open_result(pid).unwrap()).collect();
+        assert!(std::str::from_utf8(&std::fs::read(format!("/proc/{}/stat", pids[0])).unwrap()).is_err());
+        assert_eq!(parent_and_start(pids[0]).unwrap().0, pid);
+        assert!(proc_start_ticks(pids[0]).is_some());
+        let stopped = force_stop_supervisor_and_descendants("qa", pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+            collect_verified_session_descendants(pid, start, "qa", &rt_fd, &supervisor_fd)
+        });
+        assert!(stopped.is_ok(), "{stopped:?}");
+        assert_eq!(pins.iter().map(pidfd_exited).collect::<Vec<_>>(), [true, true]);
+    }
+
+    #[test]
+    fn history_fix2_fixture_drop_cleans_an_unreported_descendant() {
+        let folder = tempfile::tempdir().unwrap();
+        let report = folder.path().join("pid");
+        let script = r#"(/usr/bin/sleep 30 & printf '%s %s\n' "$BASHPID" "$!" > "$1"; wait) & wait"#;
+        let supervisor = HistoryFixtureChild::spawn(Command::new("/bin/bash").args(["-c", script, "fixture"]).arg(&report));
+        let pids = history_fixture_report(&report, 2);
+        // The supervisor guard has never seen either descendant's PID.
+        let pins = HistoryFixturePids(pids.into_iter().map(|pid| (pid, pidfd_open_result(pid).unwrap())).collect());
+        drop(supervisor);
+        let refs: Vec<_> = pins.0.iter().map(|(_, fd)| fd).collect();
+        assert!(wait_all_pidfds(&refs, Instant::now() + Duration::from_secs(1)), "dropping the supervisor leaked a descendant");
+    }
+
+    #[test]
+    fn history_fix2_unreadable_stat_is_refused_for_a_live_branch() {
+        let folder = tempfile::tempdir().unwrap();
+        let report = folder.path().join("pid");
+        let supervisor = HistoryFixtureChild::spawn(Command::new("/bin/bash").args(["-c", r#"/usr/bin/sleep 30 & printf '%s\n' "$!" > "$1"; wait"#, "fixture"]).arg(&report));
+        let pid = supervisor.child.id() as i32;
+        let supervisor_fd = pidfd_open_result(pid).unwrap();
+        let ticks = proc_start_ticks(pid).unwrap();
+        let child = history_fixture_report(&report, 1)[0];
+        let child_fd = pidfd_open_result(child).unwrap();
+        let runtime = open_verified_owned_dir(folder.path(), false).unwrap();
+        let unreadable = |candidate| {
+            if candidate == child { Err(io::ErrorKind::PermissionDenied.into()) } else { read_proc_stat(candidate) }
+        };
+        let snapshot = snapshot_process(child, &unreadable).unwrap().unwrap();
+        assert_eq!(snapshot.parent, pid);
+        assert!(snapshot.state_and_start.is_none());
+        let stopped = force_stop_supervisor_and_descendants("qa", pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+            collect_verified_session_descendants_with_stat(pid, start, "qa", &runtime, &supervisor_fd, unreadable)
+        });
+        assert!(matches!(stopped, Err(GuardedError::Other(ref error)) if error.contains("stat")), "{stopped:?}");
+        assert!(!pidfd_exited(&supervisor_fd));
+        assert!(!pidfd_exited(&child_fd));
+
+        let departed = HistoryFixtureChild::spawn(Command::new("/usr/bin/sleep").arg("30"));
+        let departed_pid = departed.child.id() as i32;
+        let departed_fd = pidfd_open_result(departed_pid).unwrap();
+        signal_pidfd(&departed_fd, libc::SIGKILL).unwrap();
+        assert!(wait_pidfd(&departed_fd, Duration::from_secs(2)));
+        assert!(snapshot_process(departed_pid, &|_| Err(io::ErrorKind::PermissionDenied.into())).unwrap().is_none());
+    }
+
+    #[test]
+    #[ignore]
+    fn history_fix1_unreadable_env_child() {
+        let marker = PathBuf::from(std::env::var_os("OLO_REX_FIX1_MARKER").unwrap());
+        assert_eq!(marker.file_name().unwrap(), "unreadable-ready");
+        assert!(marker.parent().unwrap().file_name().unwrap().as_encoded_bytes().starts_with(b"rex-stop-fix1-"));
+        assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) }, 0);
+        std::fs::write(marker, b"ready").unwrap();
+        std::thread::sleep(Duration::from_secs(30));
+    }
+
+    #[test]
+    fn history_fix1_forced_stop_resolves_child_cwd_and_respects_nested_session_boundaries() {
+        let folder = tempfile::Builder::new().prefix("rex-stop-fix1-").tempdir().unwrap();
+        let scratch = folder.path();
+        let runtime = scratch.join("runtime");
+        let other = scratch.join("other-runtime");
+        std::fs::create_dir(&runtime).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
+        let script = r#"
+nested='
+  /usr/bin/sleep 30 & ordinary=$!
+  if [ "$2" = "unreadable" ]; then
+    "$3" --ignored --exact screens::tests::history_fix1_unreadable_env_child & child=$!
+    printf "%s %s %s\n" "$$" "$ordinary" "$child" > "$1"
+  else
+    printf "%s %s\n" "$$" "$ordinary" > "$1"
+  fi
+  wait
+'
+(cd "$1"; export TABULA_SCREEN=qa TABULA_APP_SERVER_SETTINGS=./qa-settings.json OLO_SCREEN=other OLO_APP_SERVER_SETTINGS="$2/other.json"; exec -a tabula-session /bin/bash -c "$nested" branch "$3/matching" readable "$4") &
+(cd "$2"; export TABULA_SCREEN=qa TABULA_APP_SERVER_SETTINGS=qa-settings.json OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS="$1/qa-settings.json"; exec -a tabula-session /bin/bash -c "$nested" branch "$3/unrelated" unreadable "$4") &
+(cd "$1"; export TABULA_SCREEN=other TABULA_APP_SERVER_SETTINGS="$2/other.json" OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS=qa-settings.json; exec -a olo-session /bin/bash -c "$nested" branch "$3/current" readable "$4") &
+wait
+"#;
+        let mut supervisor = HistoryFixtureChild::spawn(
+            Command::new("/bin/bash")
+                .args(["-c", script, "fixture"])
+                .arg(&runtime)
+                .arg(&other)
+                .arg(scratch)
+                .arg(std::env::current_exe().unwrap())
+                .env("OLO_REX_FIX1_MARKER", scratch.join("unreadable-ready")),
+        );
+        let supervisor_pid = supervisor.child.id() as i32;
+        let supervisor_fd = pidfd_open_result(supervisor_pid).unwrap();
+        let ticks = proc_start_ticks(supervisor_pid).unwrap();
+        let mut pins = HistoryFixturePids(Vec::new());
+        for (report, count) in [("matching", 2), ("unrelated", 3), ("current", 2)] {
+            for pid in history_fixture_report(&scratch.join(report), count) {
+                pins.0.push((pid, pidfd_open_result(pid).unwrap()));
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(3);
+        while !scratch.join("unreadable-ready").is_file()
+            || pins.0.iter().enumerate().any(|(index, (pid, _))| {
+                let expected = match index {
+                    0 | 2 => b"tabula-session".as_slice(),
+                    5 => b"olo-session".as_slice(),
+                    1 | 3 | 6 => b"/usr/bin/sleep".as_slice(),
+                    _ => return false,
+                };
+                std::fs::read(format!("/proc/{pid}/cmdline")).ok().and_then(|cmd| cmd.split(|&byte| byte == 0).next().map(<[u8]>::to_vec)).as_deref() != Some(expected)
+            })
+        {
+            assert!(Instant::now() < until, "nested fixtures didn't exec");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let stopped = force_stop_supervisor_and_descendants("qa", supervisor_pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+            collect_verified_session_descendants(supervisor_pid, start, "qa", &rt_fd, &supervisor_fd)
+        });
+        let exited: Vec<_> = pins.0.iter().map(|(_, fd)| pidfd_exited(fd)).collect();
+        assert!(stopped.is_ok(), "{stopped:?}");
+        assert_eq!(exited, [true, true, false, false, false, true, true]);
+        supervisor.finish().unwrap();
+    }
+
+    #[test]
+    fn history_fix1_forced_stop_refuses_an_unverifiable_live_branch() {
+        for unreadable in [true, false] {
+            let folder = tempfile::Builder::new().prefix("rex-stop-fix1-").tempdir().unwrap();
+            let scratch = folder.path();
+            let runtime = scratch.join("runtime");
+            std::fs::create_dir(&runtime).unwrap();
+            let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
+            let script = if unreadable {
+                r#""$1" --ignored --exact screens::tests::history_fix1_unreadable_env_child & child=$!; printf '%s\n' "$child" > "$2/pid"; wait"#
+            } else {
+                r#"(export OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS="$2/missing/qa-settings.json"; exec -a olo-session /usr/bin/sleep 30) & child=$!; printf '%s\n' "$child" > "$2/pid"; wait"#
+            };
+            let supervisor = HistoryFixtureChild::spawn(
+                Command::new("/bin/bash").args(["-c", script, "fixture"]).arg(std::env::current_exe().unwrap()).arg(scratch).env("OLO_REX_FIX1_MARKER", scratch.join("unreadable-ready")),
+            );
+            let supervisor_pid = supervisor.child.id() as i32;
+            let supervisor_fd = pidfd_open_result(supervisor_pid).unwrap();
+            let ticks = proc_start_ticks(supervisor_pid).unwrap();
+            let pid = history_fixture_report(&scratch.join("pid"), 1)[0];
+            let pins = HistoryFixturePids(vec![(pid, pidfd_open_result(pid).unwrap())]);
+            let until = Instant::now() + Duration::from_secs(3);
+            if unreadable {
+                while !scratch.join("unreadable-ready").is_file() {
+                    assert!(Instant::now() < until, "non-dumpable fixture didn't start");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if std::fs::read(format!("/proc/{pid}/environ")).is_ok() {
+                    // A test runner with ptrace privileges can inspect this child.
+                    continue;
+                }
+            } else {
+                while !std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmd| cmd.starts_with(b"olo-session\0")) {
+                    assert!(Instant::now() < until, "settings fixture didn't exec");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+            let stopped = force_stop_supervisor_and_descendants("qa", supervisor_pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+                collect_verified_session_descendants(supervisor_pid, start, "qa", &rt_fd, &supervisor_fd)
+            });
+            assert!(stopped.is_err(), "unverifiable child must prevent forced Stop");
+            assert!(!pidfd_exited(&supervisor_fd));
+            assert!(!pidfd_exited(&pins.0[0].1));
+        }
+    }
+
+    #[test]
+    fn history_followup_rex_stop_append_respects_the_action_lock() {
+        use std::sync::mpsc;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("qa");
+        std::fs::create_dir_all(&path).unwrap();
+        let dir_fd = open_verified_owned_dir(&path, false).unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(path.join("actions.lock")).unwrap();
+        assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        let (done, received) = mpsc::channel();
+        let state = folder.path().to_owned();
+        let worker = std::thread::spawn(move || {
+            let dir = open_verified_owned_dir(&state.join("qa"), false).unwrap();
+            done.send(record_stop_action_locked(Some(&dir), None, &state, "qa", 100, 1)).unwrap();
+        });
+        let while_locked = received.recv_timeout(Duration::from_secs(1));
+        drop(lock);
+        if while_locked.is_err() {
+            received.recv_timeout(Duration::from_secs(3)).unwrap().ok();
+        }
+        worker.join().unwrap();
+        record_stop_action_locked(Some(&dir_fd), None, folder.path(), "qa", 200, 1).unwrap();
+        let contents = std::fs::read_to_string(path.join("actions.jsonl")).unwrap();
+        assert_eq!((while_locked.is_ok_and(|result| result.is_err()), contents.lines().count()), (true, 1));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(contents.trim()).unwrap()["at"], 200);
+    }
+
+    #[test]
+    fn history_followup_rex_home_reserves_time_for_kit_after_silent_proxies() {
+        use std::os::unix::net::UnixListener;
+        use std::sync::{Arc, mpsc};
+
+        fn serve(path: &Path, until: Instant, mut reply: impl FnMut(&str) -> serde_json::Value + Send + 'static) -> std::thread::JoinHandle<()> {
+            let listener = UnixListener::bind(path).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            std::thread::spawn(move || {
+                while Instant::now() < until {
+                    let (mut peer, _) = match listener.accept() {
+                        Ok(accepted) => accepted,
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                            continue;
+                        }
+                        Err(error) => panic!("fixture accept: {error}"),
+                    };
+                    peer.set_nonblocking(true).unwrap();
+                    let mut line = Vec::new();
+                    let mut chunk = [0; 1024];
+                    while Instant::now() < until && line.len() < 16 * 1024 && !line.contains(&b'\n') {
+                        match peer.read(&mut chunk) {
+                            Ok(0) => break,
+                            Ok(n) => line.extend_from_slice(&chunk[..n]),
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
+                            Err(_) => break,
+                        }
+                    }
+                    let Some(end) = line.iter().position(|&byte| byte == b'\n') else {
+                        break;
+                    };
+                    if writeln!(peer, "{}", reply(std::str::from_utf8(&line[..end]).unwrap())).is_err() {
+                        break;
+                    }
+                }
+            })
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let parent = std::fs::File::open(folder.path()).unwrap();
+        let runtime = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd()));
+        let home = json!({"set": [], "unset": []});
+        let mut app = HistoryFixtureChild::spawn(Command::new("/usr/bin/sleep").arg("25").env("OLO_HOME", home.to_string()));
+        let pid = app.child.id();
+        let silent: Vec<_> = [std::process::id(), pid].into_iter().map(|id| UnixListener::bind(runtime.join(format!("olo-wlproxy-{id}.sock"))).unwrap()).collect();
+        let (stop_silent, silence) = mpsc::channel::<()>();
+        let silent_worker = std::thread::spawn(move || {
+            let _ = silence.recv_timeout(Duration::from_secs(4));
+            drop(silent);
+        });
+        let moved = Arc::new(AtomicBool::new(false));
+        let listed = Arc::new(AtomicBool::new(false));
+        let (observed_move, observed_list) = (moved.clone(), listed.clone());
+        let compositor_path = runtime.join("compositor.sock");
+        let fixture_until = Instant::now() + Duration::from_secs(5);
+        let compositor = serve(&compositor_path, fixture_until, move |line| {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(line).unwrap(), json!({"type": "list_windows"}));
+            observed_list.store(true, Ordering::Release);
+            json!({"type": "windows", "windows": if observed_move.load(Ordering::Acquire) { Vec::new() } else { vec![json!({"pid": pid})] }})
+        });
+        let kit_path = runtime.join(format!("olo-menus-{pid}.sock"));
+        let received = moved.clone();
+        let kit = serve(&kit_path, fixture_until, move |line| {
+            assert_eq!(serde_json::from_str::<serde_json::Value>(line).unwrap(), json!({"move": home}));
+            received.store(true, Ordering::Release);
+            json!({"ok": true, "pid": pid})
+        });
+        let screen =
+            RuntimeScreen { name: "qa".into(), wayland_display: "qa".into(), olo_socket: compositor_path.clone(), pid: 0, width: 800, height: 600, scale: 1.0, sound: false, started: Some(1) };
+        let began = Instant::now();
+        let (done, result) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            send_home_best_effort_until(&runtime, &screen, began + Duration::from_secs(3));
+            let _ = done.send(began.elapsed());
+        });
+        let elapsed = result.recv_timeout(Duration::from_secs(6));
+        let _ = stop_silent.send(());
+        silent_worker.join().unwrap();
+        let until = Instant::now() + Duration::from_millis(200);
+        drop(connect_unix_nonblocking_deadline(&compositor_path, until, None));
+        drop(connect_unix_nonblocking_deadline(&kit_path, until, None));
+        compositor.join().unwrap();
+        kit.join().unwrap();
+        if elapsed.is_err() {
+            assert!(result.recv_timeout(Duration::from_secs(2)).is_ok(), "Home worker still blocked after fixture closed");
+        }
+        worker.join().unwrap();
+        app.finish().unwrap();
+        assert_eq!((listed.load(Ordering::Acquire), moved.load(Ordering::Acquire)), (true, true));
+        let elapsed = elapsed.expect("Home worker did not complete within the fixture deadline");
+        assert!(elapsed < Duration::from_millis(3800), "Rex send_home took {elapsed:?}");
+    }
+
+    #[test]
+    fn history_followup_forced_stop_prefers_each_session_executables_environment() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = folder.path().join("runtime");
+        let other = folder.path().join("other-runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let rt_fd = open_verified_owned_dir(&runtime, false).unwrap();
+        let script = r#"
+(export TABULA_SCREEN=qa TABULA_APP_SERVER_SETTINGS="$1/qa-settings.json" OLO_SCREEN=other OLO_APP_SERVER_SETTINGS="$2/other-settings.json"; exec -a tabula-session /usr/bin/sleep 30) &
+legacy=$!
+(export TABULA_SCREEN=other TABULA_APP_SERVER_SETTINGS="$2/other-settings.json" OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS="$1/qa-settings.json"; exec -a tabula-session /usr/bin/sleep 30) &
+unrelated=$!
+(export TABULA_SCREEN=other TABULA_APP_SERVER_SETTINGS="$2/other-settings.json" OLO_SCREEN=qa OLO_APP_SERVER_SETTINGS="$1/qa-settings.json"; exec -a olo-session /usr/bin/sleep 30) &
+current=$!
+(export OLO_SCREEN=other TABULA_SCREEN=qa; exec /usr/bin/sleep 30) &
+ordinary=$!
+printf '%s %s %s %s\n' "$legacy" "$unrelated" "$current" "$ordinary" > "$3"
+wait
+"#;
+        let report = folder.path().join("pids");
+        let mut supervisor = HistoryFixtureChild::spawn(Command::new("/bin/bash").args(["-c", script, "fixture"]).arg(&runtime).arg(&other).arg(&report));
+        let supervisor_pid = supervisor.child.id() as i32;
+        let supervisor_fd = pidfd_open_result(supervisor_pid).unwrap();
+        let ticks = proc_start_ticks(supervisor_pid).unwrap();
+        let pids = history_fixture_report(&report, 4);
+        let pins: Vec<_> = pids.iter().map(|&pid| pidfd_open_result(pid).unwrap()).collect();
+        let expected: [&[u8]; 4] = [b"tabula-session", b"tabula-session", b"olo-session", b"/usr/bin/sleep"];
+        let ready = Instant::now() + Duration::from_secs(2);
+        while !pids.iter().zip(expected).all(|(pid, wanted)| std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|cmd| cmd.split(|&byte| byte == 0).next() == Some(wanted))) {
+            assert!(Instant::now() < ready, "fixture children did not exec");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let stopped = force_stop_supervisor_and_descendants("qa", supervisor_pid, Some(ticks), &supervisor_fd, proc_state_ppid_start, |start| {
+            collect_verified_session_descendants(supervisor_pid, start, "qa", &rt_fd, &supervisor_fd)
+        });
+        let exited = pins.iter().map(pidfd_exited).collect::<Vec<_>>();
+        supervisor.finish().unwrap();
+        let pin_refs: Vec<_> = pins.iter().collect();
+        assert!(wait_all_pidfds(&pin_refs, Instant::now() + Duration::from_secs(2)));
+        assert!(stopped.is_ok(), "{stopped:?}");
+        assert_eq!(exited, [true, false, true, false]);
+    }
 
     #[test]
     fn recorder_cluster_rex_lists_the_pre_rename_session() {
