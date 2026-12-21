@@ -788,7 +788,7 @@ impl ArmadaConn {
                     let opened = tokio::select! {
                         _ = &mut stop_rx => return,
                         res = tokio::time::timeout(open_wait, async {
-                            let ch = ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?;
+                            let ch = Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
                             exec_line(&ch, "Asking the host's daemon", &cmd, LinePath::Account).await?;
                             if !hello.is_empty() {
                                 ch.data(&hello[..]).await.map_err(|e| format!("SSH write: {e}"))?;
@@ -813,12 +813,15 @@ impl ArmadaConn {
                         tokio::select! {
                             _ = &mut stop_rx => break,
                             maybe = rx.recv() => match maybe {
-                                Some(body) => {
-                                    if let Err(e) = channel.data(body.as_bytes()).await {
+                                // (A write waits for room in the session's queue, which a
+                                // pipe let go meanwhile does not wait for.)
+                                Some(body) => tokio::select! {
+                                    _ = &mut stop_rx => break,
+                                    sent = channel.data(body.as_bytes()) => if let Err(e) = sent {
                                         broken = Some(format!("SSH write: {e}"));
                                         break;
-                                    }
-                                }
+                                    },
+                                },
                                 None => break,
                             },
                             said = channel.wait() => match said {
@@ -849,8 +852,7 @@ impl ArmadaConn {
                             },
                         }
                     }
-                    let _ = channel.eof().await;
-                    let _ = channel.close().await;
+                    drop(channel);
                     if let Some(why) = broken {
                         on_event(PipeEvent::Broken(why));
                     }
@@ -1507,7 +1509,8 @@ fn ssh_stream(rt: &tokio::runtime::Runtime, ssh: &Arc<russh::client::Handle<SshC
     rt.spawn(async move {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let Ok(theirs) = tokio::net::UnixStream::from_std(theirs) else { return };
-        let Ok(mut channel) = ssh.channel_open_session().await else { return };
+        let Ok(channel) = ssh.channel_open_session().await else { return };
+        let mut channel = Closing::new(channel);
         if channel.exec(true, line).await.is_err() {
             return;
         }
@@ -1517,6 +1520,9 @@ fn ssh_stream(rt: &tokio::runtime::Runtime, ssh: &Arc<russh::client::Handle<SshC
         let (mut from_app, mut to_app) = theirs.into_split();
         let mut buf = vec![0u8; 16 << 10];
         let mut sent_eof = false;
+        // Whether the app wrote bytes that went to the host, and whether it then ended its
+        // writing: the one end that owes the host what was written last.
+        let (mut wrote, mut finished) = (false, false);
         loop {
             tokio::select! {
                 said = channel.wait() => match said {
@@ -1533,18 +1539,28 @@ fn ssh_stream(rt: &tokio::runtime::Runtime, ssh: &Arc<russh::client::Handle<SshC
                         if channel.eof().await.is_err() { break; }
                         sent_eof = true;
                     }
-                    Ok(0) | Err(_) => break,
+                    Ok(0) => {
+                        finished = wrote;
+                        break;
+                    }
+                    Err(_) => break,
                     Ok(n) => {
                         if channel.data(&buf[..n]).await.is_err() {
                             break;
                         }
+                        wrote = true;
                     }
                 },
             }
         }
-        let _ = channel.eof().await;
-        let _ = channel.close().await;
+        // (The app's end first: it does not wait behind the session for a close in order.)
         let _ = to_app.shutdown().await;
+        // A stream the app only read, or one that broke or that the host ended, is given
+        // up: closed ahead. (Closed in order, a followed log let go beside a stalled
+        // channel went on holding one of the host's sessions.)
+        if finished {
+            channel.end().await;
+        }
     });
     Ok(ours)
 }
@@ -1658,7 +1674,7 @@ impl ReplyLines {
 pub struct OrderedLink {
     conn: Arc<ArmadaConn>,
     /// The SSH fallback's open channel to a bridge on the host, once there is one.
-    channel: Option<russh::Channel<russh::client::Msg>>,
+    channel: Option<Closing>,
     /// Persistent bidirectional QUIC RPC stream, once there is one.
     quic: Option<(quinn::SendStream, tokio::io::BufReader<quinn::RecvStream>)>,
     /// What the bridge has said that isn't a whole line yet.
@@ -1747,7 +1763,7 @@ impl OrderedLink {
                     let deadline = tokio::time::Instant::now() + wait;
                     tokio::time::timeout_at(deadline, async {
                         if channel.is_none() {
-                            let opened = ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?;
+                            let opened = Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
                             let (cmd, hello) = bridge_start("rpc", user, key_fp.as_deref(), None, older.load(Ordering::Relaxed));
                             exec_line(&opened, "Asking the host's daemon", &cmd, LinePath::Account).await?;
                             if !hello.is_empty() {
@@ -1785,15 +1801,13 @@ impl OrderedLink {
         }
     }
 
-    /// The persistent SSH channel or QUIC stream let go cleanly so the bridge on the host
-    /// ends and releases its session slot (`sshd` `MaxSessions`).
+    /// The persistent SSH channel or QUIC stream let go so the bridge on the host ends and
+    /// releases its session slot (`sshd` `MaxSessions`). The channel is closed as it is
+    /// dropped ([`Closing`]). (An end of input and a close sent from a task waited for room
+    /// in the session's queue: after a call that timed out behind another channel's data,
+    /// neither was sent.)
     fn let_go(&mut self) {
-        if let (Some(channel), ArmadaConn::RemoteSshStdio { rt, .. }) = (self.channel.take(), &*self.conn) {
-            rt.spawn(async move {
-                let _ = channel.eof().await;
-                let _ = channel.close().await;
-            });
-        }
+        self.channel = None;
         if let (Some((mut send, recv)), ArmadaConn::RemoteQuic { rt, .. }) = (self.quic.take(), &*self.conn) {
             rt.spawn(async move {
                 let _ = send.finish();
@@ -2372,10 +2386,84 @@ async fn try_auth_agent(_handle: &mut russh::client::Handle<SshClientHandler>, _
     Err("SSH agent is only supported on Unix platforms".into())
 }
 
+/// A session channel on the host that is closed when this goes, however it goes: at the
+/// end, on an early return, or with a future given up at a deadline or cancelled. A russh
+/// channel that is only dropped stays open on the host, where its command holds one of
+/// the sessions sshd allows (`MaxSessions`) until it ends by itself. The close waits for
+/// nothing and goes ahead of what the session has queued (`Channel::close_ahead`): the
+/// session takes nothing from its ordinary queue while another channel has data the host
+/// gives no window for, so a close put there, with room or without, was not sent until
+/// that channel drained. So a channel is let go by dropping this, with no end of input
+/// sent first, and the host ends the command's input with the channel. What the channel
+/// sent last may not arrive: a stream whose app wrote and then ended its writing must
+/// deliver it, and ends by [`Closing::end`].
+struct Closing(Option<russh::Channel<russh::client::Msg>>);
+
+impl Closing {
+    fn new(channel: russh::Channel<russh::client::Msg>) -> Self {
+        Self(Some(channel))
+    }
+
+    /// The channel closed after everything it has sent: the end of a stream whose last
+    /// bytes the host must have. The close goes by the session's ordinary queue, in
+    /// order, and this waits for room there, behind another channel's stalled data if
+    /// need be. (A close that went ahead when the queue was full overtook the bytes in
+    /// it, and the session dropped them.) Once the close is queued the channel is let go
+    /// with nothing sent ahead of it. Given up while it waits, or with the session gone,
+    /// the channel is closed ahead as any other.
+    ///
+    /// The channel's reading half is let go before the wait. Nothing reads it by then,
+    /// and it holds a hundred messages: with it kept, the host's next one stopped the
+    /// session's one task, which then never came to the room this waits for. What the
+    /// host sends a half let go is dropped.
+    async fn end(mut self) {
+        struct Ahead(Option<russh::ChannelWriteHalf<russh::client::Msg>>);
+        impl Drop for Ahead {
+            fn drop(&mut self) {
+                if let Some(half) = self.0.take() {
+                    half.close_ahead();
+                }
+            }
+        }
+        let Some(channel) = self.0.take() else { return };
+        let (heard, said) = channel.split();
+        drop(heard);
+        let mut said = Ahead(Some(said));
+        let queued = match said.0.as_ref() {
+            Some(half) => half.close().await.is_ok(),
+            None => false,
+        };
+        if queued {
+            said.0 = None;
+        }
+    }
+}
+
+impl std::ops::Deref for Closing {
+    type Target = russh::Channel<russh::client::Msg>;
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("held until dropped")
+    }
+}
+
+impl std::ops::DerefMut for Closing {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().expect("held until dropped")
+    }
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        if let Some(channel) = self.0.take() {
+            channel.close_ahead();
+        }
+    }
+}
+
 /// Execute a command on an open `russh` session, optionally piping `stdin_bytes`
 /// and streaming stdout/stderr lines to `on_line`.
 pub async fn ssh_exec(handle: &russh::client::Handle<SshClientHandler>, what: &str, command: &str, path: LinePath, stdin_bytes: Option<&[u8]>, timeout: Duration, mut on_line: impl FnMut(&str)) -> Result<ExecOutput, String> {
-    let mut channel = handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?;
+    let mut channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
     exec_line(&channel, what, command, path).await?;
 
     if let Some(bytes) = stdin_bytes {
@@ -2394,7 +2482,6 @@ pub async fn ssh_exec(handle: &russh::client::Handle<SshClientHandler>, what: &s
     loop {
         let now = tokio::time::Instant::now();
         if now >= deadline {
-            let _ = channel.close().await;
             return Err(olo_kit::en!("remote command timed out after {}s", timeout.as_secs()));
         }
         match tokio::time::timeout(deadline - now, channel.wait()).await {
@@ -2405,10 +2492,7 @@ pub async fn ssh_exec(handle: &russh::client::Handle<SshClientHandler>, what: &s
             }
             Ok(None) => break,
             Ok(_) => {}
-            Err(_) => {
-                let _ = channel.close().await;
-                return Err(olo_kit::en!("remote command timed out after {}s", timeout.as_secs()));
-            }
+            Err(_) => return Err(olo_kit::en!("remote command timed out after {}s", timeout.as_secs())),
         }
     }
     let stdout = stdout.finish(&mut on_line);
@@ -2435,24 +2519,22 @@ fn bridge_reply(out: &ExecOutput) -> Result<RpcReply, String> {
 /// limit of sessions (sshd's `MaxSessions`) refuses one more, and that refusal came over
 /// this session after the network changed. The reply is the bridge's first whole line: a
 /// command can be slow to end, and a probe that waited for its end threw away an answer it
-/// held. The channel is closed here on every path, since one that is only dropped stays
-/// open on the host and holds one of its sessions. The close waits for nothing: with the
-/// session's queue full behind another channel's data it goes by the session's priority
-/// queue. `deadline` covers all of it, the second try for a daemon older than `bridge` too.
+/// held. The channel is closed on every path and waits for nothing ([`Closing`]).
+/// `deadline` covers all of it, the second try for a daemon older than `bridge` too.
 async fn ssh_probe(ssh: &russh::client::Handle<SshClientHandler>, user: &UserIdentity, key_fp: Option<&str>, older: &AtomicBool, body: &str, deadline: Instant) -> Result<Option<RpcReply>, String> {
     loop {
         let flags = older.load(Ordering::Relaxed);
         let (cmd, mut input) = bridge_start("rpc", user, key_fp, None, flags);
         input.extend_from_slice(format!("{body}\n").as_bytes());
         let mut channel = match until(Some(deadline), async { Ok(ssh.channel_open_session().await) }).await? {
-            Ok(channel) => channel,
+            Ok(channel) => Closing::new(channel),
             Err(russh::Error::ChannelOpenFailure(_)) => return Ok(None),
             Err(e) => return Err(format!("SSH open channel: {e}")),
         };
         let said = until(Some(deadline), ssh_probe_reply(&mut channel, &cmd, &input)).await;
-        // (Closed as its stream is dropped, which sends the close without waiting for room.
-        // `Channel::close` waits for room, and a close given up at the deadline was lost.)
-        drop(channel.into_stream());
+        // (Closed now, the reply in hand or not: `Channel::close` waits for room in the
+        // session's queue, and a close given up at the deadline was lost.)
+        drop(channel);
         match said? {
             Ok(reply) => return Ok(Some(reply)),
             Err(out) if !flags && olo_armada_proto::bridge::refused_by_older(Some(out.exit_code), &out.stdout, &out.stderr) => older.store(true, Ordering::Relaxed),
@@ -2517,7 +2599,7 @@ async fn try_bootstrap_quic(
     };
     let (channel, established) = loop {
         let flags = older.load(Ordering::Relaxed);
-        let mut channel = handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?;
+        let mut channel = Closing::new(handle.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
         let (cmd, hello) = bridge_start("quic", &person, Some(&key_info.fingerprint), None, flags);
         exec_line(&channel, "Starting QUIC's bridge on the host", &cmd, LinePath::Account).await.map_err(|e| format!("the QUIC bridge: {e}"))?;
         if !hello.is_empty() {
@@ -2594,17 +2676,13 @@ async fn try_bootstrap_quic(
         }
         .await;
         match established {
-            Err(Unstarted::Older) => {
-                let _ = channel.close().await;
-                older.store(true, Ordering::Relaxed);
-            }
+            Err(Unstarted::Older) => older.store(true, Ordering::Relaxed),
             established => break (channel, established),
         }
     };
     let (quic_conn, token, auth_level) = match established {
         Ok(done) => done,
         Err(why) => {
-            let _ = channel.close().await;
             return Err(match why {
                 Unstarted::Older => "the host's daemon refused its QUIC bridge".to_owned(),
                 Unstarted::Failed(why) => why,
@@ -2849,7 +2927,7 @@ impl olo_pool_ui::remote::Reach for HostShell {
                 Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned()))
             }
             HostShell::Ssh(ssh) => {
-                let mut channel = ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?;
+                let mut channel = Closing::new(ssh.channel_open_session().await.map_err(|e| format!("SSH open channel: {e}"))?);
                 exec_line(&channel, "A command on the host", command, LinePath::Account).await?;
                 if let Some(bytes) = input {
                     for chunk in bytes.chunks(32 * 1024) {
@@ -2869,7 +2947,6 @@ impl olo_pool_ui::remote::Reach for HostShell {
                 })
                 .await;
                 if ended.is_err() {
-                    let _ = channel.close().await;
                     return Err(olo_kit::en!("the command didn’t end in {} s", within.as_secs()));
                 }
                 // (No status: it ended by a signal, or the connection did.)
@@ -2910,7 +2987,8 @@ impl olo_pool_ui::remote::Reach for HostShell {
                 }
             }
             HostShell::Ssh(ssh) => {
-                let Ok(mut channel) = ssh.channel_open_session().await else { return Followed::NotBegun };
+                let Ok(channel) = ssh.channel_open_session().await else { return Followed::NotBegun };
+                let mut channel = Closing::new(channel);
                 if exec_line(&channel, "A command on the host", command, LinePath::Account).await.is_err() {
                     return Followed::NotBegun;
                 }
@@ -2921,7 +2999,6 @@ impl olo_pool_ui::remote::Reach for HostShell {
                     if let russh::ChannelMsg::Data { data } = msg
                         && !chunk(&data)
                     {
-                        let _ = channel.close().await;
                         break;
                     }
                 }
@@ -2995,6 +3072,161 @@ mod tests {
         // The app closes the channel itself: a command still running holds none of the
         // host's sessions for it.
         host.wait_until("the probe's channel to close", ANSWER_WAIT, |h| h.channels_closed.load(SeqCst) == 1);
+    }
+
+    /// A daemon call given up, at its deadline or with its dial cancelled, dropped its
+    /// channel still open. The bridge on the host, waiting on its daemon, went on holding
+    /// one of the host's sessions.
+    #[test]
+    fn a_daemon_call_given_up_closes_its_channel() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        let opened = host.sessions.lock().unwrap().len();
+        host.set_hold_replies(true);
+        host.set_keep_commands_open(true);
+        let dial = Arc::new(SignIn::default());
+        let call = std::thread::spawn({
+            let (conn, dial) = (conn.clone(), dial.clone());
+            move || conn.call_reply_until(Request::DaemonStatus, None, Some(&dial))
+        });
+        host.wait_until("the call's question", ANSWER_WAIT, |h| h.channel_eofs.load(SeqCst) == 1);
+        // (Cancelled, the call's future is dropped where it waits, as at a deadline.)
+        dial.cancel();
+        assert!(call.join().unwrap().is_err());
+        host.set_hold_replies(false);
+        // A probe is answered after everything the app sent before it.
+        assert_eq!(conn.probed(russh::client::PingProbe::Alive), Ok(()));
+        assert!(host.sessions.lock().unwrap()[opened].closed, "the call's channel stayed open on the host");
+    }
+
+    /// Another channel on `conn`'s session, with more data than the host gives window for.
+    /// The session keeps the rest, and while it does it takes nothing from its ordinary
+    /// queue, which holds ten messages. `fillers` more messages wait there: ten fill it,
+    /// nine leave one place, and with none it has room, where what is put waits all the
+    /// same. The session stays stalled while the channel given back is kept, or until the
+    /// host closes it, by its place among the host's sessions (given back too).
+    fn a_stalled_session(host: &test_rpc::MockRpcController, conn: &ArmadaConn, fillers: usize) -> (russh::Channel<russh::client::Msg>, usize) {
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = conn else { unreachable!() };
+        let other = rt.block_on(ssh.channel_open_session()).unwrap();
+        let at = host.sessions.lock().unwrap().len() - 1;
+        host.set_starve_windows(true);
+        rt.block_on(async {
+            ssh.data(other.id(), vec![0u8; 4 << 20]).await.unwrap();
+            for _ in 0..fillers {
+                ssh.data(other.id(), vec![0u8]).await.unwrap();
+            }
+        });
+        (other, at)
+    }
+
+    /// An envelope as a line of a stream, which the test's host answers with a line.
+    fn envelope_line(id: u64) -> Vec<u8> {
+        let mut line = RpcEnvelope { id, caller: CallerContext::default(), request: Request::DaemonStatus }.line().unwrap();
+        line.push('\n');
+        line.into_bytes()
+    }
+
+    /// A stream whose app wrote and then ended closed without waiting, and with the
+    /// session's ordinary queue full that close went ahead of it. The app's last bytes
+    /// were still in the queue's last place, and the session dropped them.
+    #[test]
+    fn a_stream_ended_delivers_what_the_app_wrote_last_though_the_session_has_one_slot_left() {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        use std::sync::atomic::Ordering::SeqCst;
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        let (at, heard) = (host.sessions.lock().unwrap().len(), host.envelopes.load(SeqCst));
+        let mut app = ssh_stream(rt, ssh, "A test's stream", "true".into(), Vec::new(), false).unwrap();
+        // (A hang guard on every read of the app's end.)
+        app.set_read_timeout(Some(ANSWER_WAIT)).unwrap();
+        let mut answers = std::io::BufReader::new(app.try_clone().unwrap());
+        app.write_all(&envelope_line(1)).unwrap();
+        let mut answer = String::new();
+        answers.read_line(&mut answer).expect("the stream's first answer");
+        assert!(!answer.is_empty(), "the stream ended before its first answer");
+        let (_stalled, sibling) = a_stalled_session(&host, &conn, 9);
+        // The app's last bytes take the queue's last place, and the app ends its writing.
+        app.write_all(&envelope_line(2)).unwrap();
+        app.shutdown(std::net::Shutdown::Write).unwrap();
+        // (The stream shuts the app's end as it leaves its loop, before it closes.)
+        let mut rest = Vec::new();
+        answers.read_to_end(&mut rest).expect("the stream never ended the app's side");
+        // The host goes on talking on the stream, more than its channel holds unread. (Kept
+        // unread while the close waited, the channel stopped the session's one task at the
+        // hundred and first, before it came to the other channel's end below.)
+        host.say_on_session(at, 150);
+        // The host lets the other channel go and the queue drains.
+        host.close_session(sibling);
+        host.wait_until("the stream's last envelope to reach the host", ANSWER_WAIT, |h| h.envelopes.load(SeqCst) == heard + 2);
+        host.wait_until("the stream's channel to close on the host", ANSWER_WAIT, |h| h.sessions.lock().unwrap()[at].closed);
+    }
+
+    /// A stream the app only read (a followed job log, an older daemon's news) closed in
+    /// order when it was let go. Beside another channel's stalled data that close was not
+    /// taken, and the command on the host went on holding one of its sessions.
+    #[test]
+    fn a_stream_only_read_and_let_go_closes_while_another_stalls_the_session() {
+        use std::io::BufRead as _;
+        let host = test_rpc::MockRpcController::new();
+        let conn = test_rpc::ssh_conn(host.clone());
+        let ArmadaConn::RemoteSshStdio { rt, ssh, .. } = &*conn else { unreachable!() };
+        let at = host.sessions.lock().unwrap().len();
+        // (Its header is its one question. The app reads the answer and writes nothing.)
+        let app = ssh_stream(rt, ssh, "A test's stream", "true".into(), envelope_line(1), false).unwrap();
+        app.set_read_timeout(Some(ANSWER_WAIT)).unwrap();
+        let mut answers = std::io::BufReader::new(app);
+        let mut answer = String::new();
+        answers.read_line(&mut answer).expect("the stream's first answer");
+        assert!(!answer.is_empty(), "the stream ended before its first answer");
+        let _stalled = a_stalled_session(&host, &conn, 0);
+        assert!(!host.sessions.lock().unwrap()[at].closed, "the stream's channel closed before the app let it go");
+        drop(answers);
+        host.wait_until("the stream's channel to close on the host", ANSWER_WAIT, |h| h.sessions.lock().unwrap()[at].closed);
+    }
+
+    /// A pipe let go sent the end of its input and its close by the session's ordinary
+    /// queue. Beside another channel's stalled data the session takes nothing from that
+    /// queue, full or not, and the bridge went on holding one of the host's sessions.
+    #[test]
+    fn an_idle_pipe_let_go_closes_its_channel_while_another_stalls_the_session() {
+        for full in [false, true] {
+            let host = test_rpc::MockRpcController::new();
+            let conn = test_rpc::ssh_conn(host.clone());
+            let at = host.sessions.lock().unwrap().len();
+            let (said, answers) = std::sync::mpsc::channel();
+            let pipe = conn
+                .open_rpc_pipe(ANSWER_WAIT, move |event| {
+                    let _ = said.send(matches!(event, PipeEvent::Reply(_)));
+                })
+                .unwrap();
+            pipe.send(Request::DaemonStatus).unwrap();
+            assert_eq!(answers.recv_timeout(ANSWER_WAIT), Ok(true), "the pipe's first answer");
+            let _stalled = a_stalled_session(&host, &conn, if full { 10 } else { 0 });
+            drop(pipe);
+            let what = if full { "the pipe's channel to close on the host, the queue full" } else { "the pipe's channel to close on the host, the queue with room" };
+            host.wait_until(what, ANSWER_WAIT, |h| h.sessions.lock().unwrap()[at].closed);
+        }
+    }
+
+    /// An ordered call that timed out let its channel go from a task that sent the end of
+    /// input and the close by the session's ordinary queue. The call had timed out because
+    /// another channel's stalled data kept the session from that queue, so neither was sent.
+    #[test]
+    fn an_ordered_call_given_up_closes_its_channel_while_another_stalls_the_session() {
+        for full in [false, true] {
+            let host = test_rpc::MockRpcController::new();
+            let conn = test_rpc::ssh_conn(host.clone());
+            let at = host.sessions.lock().unwrap().len();
+            let mut link = conn.ordered();
+            link.call_reply(Request::DaemonStatus, ANSWER_WAIT).unwrap();
+            let _stalled = a_stalled_session(&host, &conn, if full { 10 } else { 0 });
+            // (The call's own wait: its question is not taken and the call gives up.)
+            assert!(link.call_reply(Request::DaemonStatus, Duration::from_millis(250)).is_err());
+            let what = if full { "the call's channel to close on the host, the queue full" } else { "the call's channel to close on the host, the queue with room" };
+            host.wait_until(what, ANSWER_WAIT, |h| h.sessions.lock().unwrap()[at].closed);
+        }
     }
 
     /// A probe that had its reply waited for room in the session's queue to close its
@@ -3744,6 +3976,20 @@ pub(crate) mod test_rpc {
         /// that has stopped reading does.
         pub(crate) fn set_starve_windows(&self, starve: bool) {
             self.starve_windows.store(starve, Ordering::SeqCst);
+        }
+
+        /// The SSH host sends `times` messages of a byte each on the `n`th session channel
+        /// the app opened.
+        pub(crate) fn say_on_session(&self, n: usize, times: usize) {
+            let (handle, id) = {
+                let sessions = self.sessions.lock().unwrap();
+                (sessions[n].handle.clone(), sessions[n].id)
+            };
+            tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+                for _ in 0..times {
+                    handle.data(id, vec![b'.']).await.unwrap();
+                }
+            });
         }
 
         /// The SSH host closes, from its side, the `n`th session channel the app opened.

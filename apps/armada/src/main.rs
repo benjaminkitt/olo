@@ -695,6 +695,8 @@ enum Msg {
     /// Only the attempt that scheduled this retry can still need it.
     AutoReconnect(String, u64),
     NetworkChanged(bool),
+    /// What the network is as the window opens: whether there is a way out.
+    NetworkKnown(bool),
     /// The host's key, never seen before, trusted: remembered, and connected to again.
     TrustHost(Box<crate::transport::HostKey>),
     ToggleStandaloneTheme(ThemeMode),
@@ -842,6 +844,9 @@ struct ArmadaApp {
     /// Which try at connecting again by itself this is, after the host went quiet; 0: none.
     reconnect_try: u32,
     online: bool,
+    /// Whether the window has been told what the network is. Until then no remote host
+    /// is dialed.
+    network_known: bool,
     connection_error: Option<String>,
     /// What became of the person's own last action (its words, whether it failed), for a
     /// moment ([`Self::say`]): gone when another replaces it, the tree shown changes, or its
@@ -1150,6 +1155,30 @@ struct ArmadaApp {
     retry_host_sync_after_connect: bool,
 }
 
+/// Tells the window of the network. `tell` hears first what `online` says it is, as the
+/// first (true), and after that each change `on_change` brings (false). The window dials
+/// no remote host until it has heard the first ([`ArmadaApp::network_read`]): opened with
+/// no network and told only of changes, it dialed remote hosts and set its retry timers
+/// until the network's next change. The first is told once, by the start or by a change
+/// that comes before it, and the two take turns to read the state and tell it, so an
+/// older state is never told after a newer one.
+#[cfg(target_os = "linux")]
+fn follow_network(tell: impl Fn(bool, bool) + Send + Sync + 'static, online: impl Fn() -> bool + Send + Sync + 'static, on_change: impl FnOnce(Box<dyn Fn() + Send + Sync>)) {
+    let told = std::sync::Mutex::new(false);
+    let say = Arc::new(move |change: bool| {
+        let mut told = told.lock().unwrap_or_else(|e| e.into_inner());
+        if change || !*told {
+            tell(!*told, online());
+            *told = true;
+        }
+    });
+    on_change(Box::new({
+        let say = say.clone();
+        move || say(true)
+    }));
+    say(false);
+}
+
 impl ArmadaApp {
     fn new(saved: Option<SavedWindowState>, cx: &mut Cx<Self>) -> Self {
         // Only the main window owns the connection. The kernel wakes this hook on
@@ -1157,16 +1186,15 @@ impl ArmadaApp {
         #[cfg(target_os = "linux")]
         {
             let to = cx.messenger();
-            olo_kit::app_kit::pool::run(move || {
-                olo_net::on_change(move || {
-                    to.send(Msg::NetworkChanged(olo_net::online()));
-                });
-            })
-            .detach();
+            let tell = move |first, online| {
+                to.send(if first { Msg::NetworkKnown(online) } else { Msg::NetworkChanged(online) });
+            };
+            olo_kit::app_kit::pool::run(move || follow_network(tell, olo_net::online, olo_net::on_change)).detach();
         }
         let files = AppFiles::the_accounts();
         let settings = load_settings_at(&files.hosts);
-        Self::with_files(saved, settings, files, cx)
+        // (On Linux the worker above tells what the network is, and remote hosts wait for it.)
+        Self::begun(saved, settings, files, !cfg!(target_os = "linux"), cx)
     }
 
     /// The window with `config`'s hosts, keeping its files in a folder of its own (a test's).
@@ -1177,7 +1205,15 @@ impl ArmadaApp {
 
     /// The window with the `settings`' hosts (a test's: none, so nothing is dialled), keeping
     /// its settings and Activity's places in `files`.
+    #[cfg(test)]
     fn with_files(saved: Option<SavedWindowState>, settings: Settings, files: AppFiles, cx: &mut Cx<Self>) -> Self {
+        Self::begun(saved, settings, files, true, cx)
+    }
+
+    /// The window with the `settings`' hosts, keeping its settings and Activity's places
+    /// in `files`. `network_known`: whether it knows what the network is as it opens.
+    /// Where it doesn't, it dials no remote host until it is told ([`Self::network_read`]).
+    fn begun(saved: Option<SavedWindowState>, settings: Settings, files: AppFiles, network_known: bool, cx: &mut Cx<Self>) -> Self {
         let Settings { config, unread: settings_unread } = settings;
         let (helm_tiles, active_only) = (config.helm_tiles, config.helm_active_only);
         let typing_conn = TypingSlot::new();
@@ -1300,6 +1336,7 @@ impl ArmadaApp {
             connecting: false,
             reconnect_try: 0,
             online: true,
+            network_known,
             connection_error: None,
             toast: None,
             upload: None,
@@ -7146,6 +7183,7 @@ impl ArmadaApp {
             Msg::HostProbed(id, n, answered) => self.probed(&id, n, answered, cx),
             Msg::AutoReconnect(id, n) => self.retry_host(&id, n, cx),
             Msg::NetworkChanged(online) => self.network_changed(online, cx),
+            Msg::NetworkKnown(online) => self.network_read(online, cx),
             // (Of the connection now: a reply slower than a switch to another host put that
             // one's trees in this one's picker. Its ask was let go as the app connected.)
             Msg::StatusLoaded(from, ..) if !self.still_connected_by(&from) => {}
@@ -17439,6 +17477,114 @@ mod heard_while_listed {
         assert!(!failed(false), "a probe that failed with the network away lost the host");
         assert!(failed(true), "a probe that failed with the network there kept the host");
         window.close();
+    }
+
+    /// The window began as if there were a way out and dialed its remote hosts before it
+    /// was told what the network was. Opened with no network, it dialed them and set its
+    /// retry timers until the network's next change.
+    #[test]
+    fn a_window_opened_before_the_network_is_known_dials_no_remote_host() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("network-unknown");
+        let sock = dir.join("d.sock");
+        let _push = host(&sock, true, vec![], vec![], vec![]);
+        // A remote host that never answers: a port of this test's own, held so no other
+        // program has it. A dial to it is taken in and kept waiting.
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        held.set_nonblocking(true).unwrap();
+        let port = held.local_addr().unwrap().port();
+        let _road = transport::test_roads::host_started(port, None);
+        let far: HostEntry = serde_json::from_value(serde_json::json!({ "id": "far", "label": "far", "address": format!("dana@127.0.0.1:{port}") })).unwrap();
+        let opened = || {
+            let mut config = ClientConfig { active_host_id: Some("box".into()), hosts: vec![local("box", &sock), far.clone()], ..Default::default() };
+            config.user.handle = "dana".into();
+            let settings = crate::config::Settings { config, unread: None };
+            olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::begun(None, settings, crate::config::AppFiles::of_a_test(), false, cx))
+        };
+        let window = opened();
+        // This computer's daemon is dialed at once, and the remote host waits.
+        assert!(comes_saying(&window, "a", "as listed", || ()));
+        assert_eq!(ask(&window, |app, _| app.connections.dials()), 1, "a remote host was dialed before the network was known");
+        let told = |window: &WindowHandle<ArmadaApp>, msg: Msg| {
+            ask(window, |app, cx| {
+                app.message(msg, cx);
+                app.connections.dials()
+            })
+        };
+        // The remote dial as it reaches the test's port: past every check of the test's
+        // road, and kept waiting there.
+        let arrives = || {
+            let hang_guard = std::time::Instant::now() + WAIT;
+            loop {
+                match held.accept() {
+                    Ok((dialed, _)) => return dialed,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(std::time::Instant::now() < hang_guard, "the remote dial never reached its host");
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(e) => panic!("the test's port: {e}"),
+                }
+            }
+        };
+        // The window is closed for good before the dial it began is let go: the dial's end
+        // then reaches no window, and nothing dials again once the test's road is gone.
+        let put_away = |window: WindowHandle<ArmadaApp>, dialed: std::net::TcpStream| {
+            window.close();
+            let hang_guard = std::time::Instant::now() + WAIT;
+            while window.is_open() {
+                assert!(std::time::Instant::now() < hang_guard, "the window never closed");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            drop(dialed);
+        };
+        assert_eq!(told(&window, Msg::NetworkKnown(false)), 1, "a remote host was dialed with no network");
+        assert_eq!(told(&window, Msg::NetworkChanged(true)), 2, "the remote host was not dialed once there was a network");
+        put_away(window, arrives());
+        // Opened with a network there, the remote host is dialed as soon as that is known.
+        let window = opened();
+        assert_eq!(told(&window, Msg::NetworkKnown(true)), 2, "the remote host was not dialed once the network was known");
+        put_away(window, arrives());
+    }
+
+    /// The window is told what the network is once, as the first thing it hears of it,
+    /// whether the start or a change gets there first, and each change after that. Told
+    /// a change before the first, it would dial remote hosts on a state it had not read.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_window_is_told_the_network_first_and_then_each_change() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let opened = |there: bool, change_first: bool| {
+            let online = Arc::new(AtomicBool::new(there));
+            let told = Arc::new(Mutex::new(Vec::new()));
+            let mut hook = None;
+            follow_network(
+                {
+                    let told = told.clone();
+                    move |first, online| told.lock().unwrap().push((first, online))
+                },
+                {
+                    let online = online.clone();
+                    move || online.load(SeqCst)
+                },
+                |changed| {
+                    if change_first {
+                        changed();
+                    }
+                    hook = Some(changed);
+                },
+            );
+            (online, told, hook.unwrap())
+        };
+        let (online, told, changed) = opened(false, false);
+        assert_eq!(*told.lock().unwrap(), [(true, false)], "a window opened with no network was not told so");
+        online.store(true, SeqCst);
+        changed();
+        assert_eq!(*told.lock().unwrap(), [(true, false), (false, true)]);
+        // A change that comes before the start tells the first, and the start tells no second.
+        let (_, told, changed) = opened(true, true);
+        assert_eq!(*told.lock().unwrap(), [(true, true)]);
+        changed();
+        assert_eq!(*told.lock().unwrap(), [(true, true), (false, true)]);
     }
 
     /// A probe out when the network goes can come back failed once the network is back.

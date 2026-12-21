@@ -1410,8 +1410,33 @@ address is still there are watched closely (keepalive and
 was taken away and given back within the same burst (a lease renewed, a
 link set up again: `went`), which were cut although they would have
 gone on; then waiters are woken and the `on_change` hooks run. Loopback connections, listeners and other
-processes' sockets are never touched. So in a program that talks over the
-network:
+processes' sockets are never touched.
+
+What the network is now is read whole or not at all (`read_whole`,
+`Snapshot::read`). A dump of links or addresses that failed was read as
+an empty one: every address counted as gone, the connections on them
+were cut, and the program was told there was no way out until the
+network's next change. A dump can also come back marked
+`NLM_F_DUMP_INTR`, when the table changed while the kernel dumped it,
+which is when olo_net asks; such a dump can lack an address that is
+there, and it is an error too (`gather`). So is a dump the kernel could
+not finish: its last message (`NLMSG_DONE`) begins with the dump's
+result, and a negative one is the error. A reading that fails is made
+again after a burst's pause, three times at most. If none is whole,
+nothing is cut or watched, `online()` and what was known stand, and the
+change is still told (the generation moves on, the hooks run) so each
+program asks after its own connections. When no reading could be had as
+the watcher started, there is nothing to compare the first whole one
+with: it is always told, whatever it shows (`told_of`). Compared with an
+empty network, a first reading that showed no network told nothing, and
+`online()` went on saying there was a way out. The kernel says "no way there"
+as an error (`ENETUNREACH` and others), so an error to the route
+question means no way, except the ones that say the question itself
+failed (interrupted, `EAGAIN`, `ENOBUFS`, `ENOMEM`, `EBUSY`), which fail
+the reading (`route`). A signal that interrupts a wait on the netlink
+socket no longer ends the watcher (`Netlink::recv` waits again).
+
+So in a program that talks over the network:
 
 - keep an HTTP client for the network it was made on, `PerNetwork::new(||
   make it)` and `.get()` for each request: after a change the next
@@ -54839,6 +54864,49 @@ in it is a fixture, a demo or a painted stand-in):
   connection is dropped, the log says which of the three did it: the
   probe and its step, a navigation line and its reason, or the
   host's stream of news ending.
+
+  `olo_net` tells only changes, and the window began as if there were
+  a way out. Opened with no network, the app dialed remote hosts and
+  set its retry timers until the network's next change. On Linux the
+  window now opens not knowing what the network is and dials no
+  remote host until it is told (`network_known`). This computer's
+  daemon is dialed at once. The worker that registers the hook tells
+  the window what the network is, once and before any change
+  (`follow_network`, `Msg::NetworkKnown`), and the remote hosts that
+  waited are dialed if there is a way out (`network_read`). That
+  first telling probes no host and marks no dial as moved, since
+  nothing changed.
+
+  Every SSH session channel the app opens in `transport.rs` is held
+  in `Closing`, which closes it when it is dropped: at the end, on an
+  early return, and when its future is given up at a deadline or its
+  dial is cancelled. A russh channel that is only dropped stays open
+  on the host, and its command holds one of sshd's `MaxSessions`
+  until it ends by itself: each daemon call that passed its deadline
+  on a slow link left one. The close waits for nothing and goes
+  ahead of what the session has queued: `Channel::close_ahead`, added
+  to the vendored russh, sends it by the session's priority queue.
+  The session takes nothing from its ordinary queue while any channel
+  has data the host gives no window for, so a close put there, with
+  room or without, was not sent until that channel drained. A channel
+  is let go by dropping its guard, with no end of input sent first,
+  and the host ends the command's input with the channel. So an RPC
+  pipe let go and an `OrderedLink` whose call timed out close their
+  channels at once, and a pipe's write gives way to the pipe being
+  let go. What a channel sent last may not arrive when it is closed
+  ahead. One end owes the host its last bytes: a stream
+  (`ssh_stream`) whose app wrote and then ended its writing. That
+  one closes in order, by the ordinary queue, and waits for room
+  there (`Closing::end`); a close that went ahead when the queue was
+  full overtook the bytes in it. It lets the channel's reading half
+  go before it waits (`Channel::split`): a channel kept and not read
+  holds a hundred messages, and the host's next one stopped the
+  session's one task, which then never made the room. Every other
+  stream is given up and
+  closed ahead: one the app only read (a followed job log, an older
+  daemon's news), one that broke, one the host ended. The app's end
+  of a stream is shut before its channel is closed, so the app does
+  not wait behind the session.
 
   A host QUIC failed to reach is connected to over the SSH bridge for
   ten minutes without trying QUIC again (`quic_failed`), for hosts

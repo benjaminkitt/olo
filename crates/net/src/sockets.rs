@@ -151,7 +151,7 @@ mod tests {
         // (A non-loopback address of this machine's, if it has one: a
         // connection to itself on it.)
         let nl = crate::netlink::Netlink::open(0).unwrap();
-        let Some(ip) = nl.addresses().unwrap().into_iter().map(|(_, a)| a).find(|a| a.is_ipv4() && !a.is_loopback()) else { return };
+        let Some(ip) = crate::netlink::tests::whole(|| nl.addresses()).into_iter().map(|(_, a)| a).find(|a| a.is_ipv4() && !a.is_loopback()) else { return };
         let l = TcpListener::bind((ip, 0)).unwrap();
         let mut c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
         let (_s, _) = l.accept().unwrap();
