@@ -8,12 +8,13 @@
 //! `olo-armadad` can't be read by other processes (`PR_SET_DUMPABLE`
 //! 0), its own children among them: none can open
 //! `/proc/DAEMON/fd/N`. The child that asks keeps the descriptor and
-//! runs the file as `/proc/self/fd/N`, in its own table.
+//! runs the file as `/proc/self/fd/N`, in its own table. The usage
+//! check's child does the same on its terminal (`spawn`).
 use super::{Cancel, Failure, Result};
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     os::{
-        fd::AsRawFd,
+        fd::{AsFd, AsRawFd},
         unix::{
             fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
             process::CommandExt,
@@ -71,10 +72,11 @@ impl Installed {
         fs::metadata(&self.path).is_ok_and(|m| stamp(m) == self.stamp)
     }
 
-    // The PTY child closes inherited descriptors before exec. Keep
-    // the worker's descriptor alive until the child has exited.
-    pub fn executable(&self) -> PathBuf {
-        format!("/proc/{}/fd/{}", std::process::id(), self.file.as_raw_fd()).into()
+    /// The held file run on a terminal, in place of `cfg.argv[0]`. The
+    /// child runs a duplicate of the descriptor from its own table
+    /// (`SpawnedPty::spawn_held`) and keeps nothing else of the daemon's.
+    pub fn spawn(&self, cfg: &olo_armada_pty::PtySpawnConfig) -> std::result::Result<olo_armada_pty::SpawnedPty, olo_armada_pty::PtyError> {
+        olo_armada_pty::SpawnedPty::spawn_held(cfg, self.file.as_fd())
     }
 
     /// The version the held file reports. `None` when it did not answer

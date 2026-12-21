@@ -427,13 +427,14 @@ impl Target {
         let selection = Selection { cli: self.program, generation: self.generation, id: &self.account, operation: &operation };
         let mut lease = CheckLease::open(&selection, pool, home, stop, candidates)?;
         let path = crate::account_path::path(home, Some(&installed.path), None);
-        let mut cfg = crate::agy_auth::private_config(self.program, installed.executable(), lease.root.clone(), path);
+        // (The path stands in for `argv[0]`: the held file itself is run, `Installed::spawn`.)
+        let mut cfg = crate::agy_auth::private_config(self.program, installed.path.clone(), lease.root.clone(), path);
         cfg.argv.extend(["usage".into(), "--json".into()]);
         let result = (|| {
             stop.wait(None)?;
             if !installed.current() { return Err(Failure::Changed) }
             let start = Instant::now();
-            let child = Child(SpawnedPty::spawn(&cfg).map_err(|_| Failure::Unknown)?);
+            let child = Child(installed.spawn(&cfg).map_err(|_| Failure::Unknown)?);
             let output = child.read(stop, start, elapsed);
             let observed = olo_armada_proto::now_ms();
             let saved = lease.save();

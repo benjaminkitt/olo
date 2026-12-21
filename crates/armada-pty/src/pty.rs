@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -353,40 +353,33 @@ impl SpawnedPty {
         Self::spawn_checked(cfg).map_err(LaunchFailure::into_error)
     }
 
-    pub(crate) fn spawn_checked(cfg: &PtySpawnConfig) -> Checked<Self> {
-        record_launch(|stage| Self::spawn_inner(cfg, stage))
+    /// [`Self::spawn`] of a file the daemon holds open: `program` runs in place of
+    /// `cfg.argv[0]`, with the rest of `cfg.argv` as its arguments. No other process can
+    /// read `olo-armadad` (`PR_SET_DUMPABLE` 0), its own children among them, so a child
+    /// can't run `/proc/DAEMON/fd/N`. The child keeps a duplicate of `program` open across
+    /// its exec and runs `/proc/self/fd/N`, which is its `argv[0]` too: a script's
+    /// interpreter opens that path again, in its own table. It keeps nothing else of the
+    /// daemon's. A config with an init, a gate or a supervisor's channel is refused: an init
+    /// runs its workload in another process, a gate closes every other descriptor, and a
+    /// supervisor's channel is a second descriptor of the daemon's left open in the child.
+    pub fn spawn_held(cfg: &PtySpawnConfig, program: BorrowedFd<'_>) -> Result<Self, PtyError> {
+        record_launch(|stage| Self::spawn_inner(cfg, Some(program), stage)).map_err(LaunchFailure::into_error)
     }
 
-    fn spawn_inner(cfg: &PtySpawnConfig, stage: &mut ForkStage) -> Result<Self, PtyError> {
+    pub(crate) fn spawn_checked(cfg: &PtySpawnConfig) -> Checked<Self> {
+        record_launch(|stage| Self::spawn_inner(cfg, None, stage))
+    }
+
+    fn spawn_inner(cfg: &PtySpawnConfig, held: Option<BorrowedFd<'_>>, stage: &mut ForkStage) -> Result<Self, PtyError> {
         if cfg.argv.is_empty() {
             return Err(PtyError::EmptyArgv);
+        }
+        if held.is_some() && (cfg.init.is_some() || cfg.gate.is_some() || cfg.supervise.is_some()) {
+            return Err(PtyError::Io(io::Error::new(io::ErrorKind::InvalidInput, "a held program runs with no init, no gate and no supervisor's channel")));
         }
 
         let merged_env = cfg.environment();
 
-        // (Under its init, which runs the workload with the environment it is given.)
-        let (program, argv) = match &cfg.init {
-            Some(init) => {
-                let init = init.to_string_lossy().into_owned();
-                let mut argv = vec![init.clone(), "agent-init".into()];
-                if cfg.supervise.is_some() {
-                    argv.extend(["--supervise".into(), SUPERVISE_FD.to_string()]);
-                }
-                argv.push("--".into());
-                argv.extend(cfg.argv.iter().cloned());
-                (init, argv)
-            }
-            None => (cfg.argv[0].clone(), cfg.argv.clone()),
-        };
-        let env = merged_env;
-        let c_program = CString::new(program).map_err(|_| PtyError::InvalidString)?;
-        let c_argv: Vec<CString> = argv.iter().map(|a| CString::new(a.as_str()).map_err(|_| PtyError::InvalidString)).collect::<Result<_, _>>()?;
-        let mut c_argv_ptrs: Vec<*const libc::c_char> = c_argv.iter().map(|s| s.as_ptr()).collect();
-        c_argv_ptrs.push(std::ptr::null());
-        let c_cwd = CString::new(cfg.cwd.to_string_lossy().as_ref()).map_err(|_| PtyError::InvalidString)?;
-        let c_env: Vec<CString> = env.iter().map(|(k, v)| CString::new(format!("{k}={v}")).map_err(|_| PtyError::InvalidString)).collect::<Result<_, _>>()?;
-        let mut c_env_ptrs: Vec<*const libc::c_char> = c_env.iter().map(|s| s.as_ptr()).collect();
-        c_env_ptrs.push(std::ptr::null());
         // (Above the numbers they are given in the child, so putting one there can't close
         // the other.)
         let high = |fd: RawFd| -> Result<OwnedFd, PtyError> {
@@ -397,6 +390,41 @@ impl SpawnedPty {
             }
             Ok(unsafe { OwnedFd::from_raw_fd(dup) })
         };
+        // (The held program's number is the child's too: its path is made here, before the
+        // fork, where the child may allocate nothing.)
+        let held_fd = held.map(|fd| high(fd.as_raw_fd())).transpose()?;
+        let held_raw = held_fd.as_ref().map_or(-1, |f| f.as_raw_fd());
+
+        // (Under its init, which runs the workload with the environment it is given.)
+        let (program, argv) = match (&cfg.init, &held_fd) {
+            (Some(init), _) => {
+                let init = init.to_string_lossy().into_owned();
+                let mut argv = vec![init.clone(), "agent-init".into()];
+                if cfg.supervise.is_some() {
+                    argv.extend(["--supervise".into(), SUPERVISE_FD.to_string()]);
+                }
+                argv.push("--".into());
+                argv.extend(cfg.argv.iter().cloned());
+                (init, argv)
+            }
+            (None, Some(_)) => {
+                let path = format!("/proc/self/fd/{held_raw}");
+                let mut argv = cfg.argv.clone();
+                argv[0].clone_from(&path);
+                (path, argv)
+            }
+            (None, None) => (cfg.argv[0].clone(), cfg.argv.clone()),
+        };
+        let env = merged_env;
+        let c_program = CString::new(program).map_err(|_| PtyError::InvalidString)?;
+        let c_argv: Vec<CString> = argv.iter().map(|a| CString::new(a.as_str()).map_err(|_| PtyError::InvalidString)).collect::<Result<_, _>>()?;
+        let mut c_argv_ptrs: Vec<*const libc::c_char> = c_argv.iter().map(|s| s.as_ptr()).collect();
+        c_argv_ptrs.push(std::ptr::null());
+        // (Its folder's name byte for byte: one that is no UTF-8 is a folder all the same.)
+        let c_cwd = CString::new(std::os::unix::ffi::OsStrExt::as_bytes(cfg.cwd.as_os_str())).map_err(|_| PtyError::InvalidString)?;
+        let c_env: Vec<CString> = env.iter().map(|(k, v)| CString::new(format!("{k}={v}")).map_err(|_| PtyError::InvalidString)).collect::<Result<_, _>>()?;
+        let mut c_env_ptrs: Vec<*const libc::c_char> = c_env.iter().map(|s| s.as_ptr()).collect();
+        c_env_ptrs.push(std::ptr::null());
         let supervise_fd = cfg.supervise.as_ref().map(|f| high(f.as_raw_fd())).transpose()?;
         let supervise_raw = supervise_fd.as_ref().map_or(-1, |f| f.as_raw_fd());
         let gate_fd = cfg.gate.as_ref().map(|f| high(f.as_raw_fd())).transpose()?;
@@ -452,6 +480,11 @@ impl SpawnedPty {
                 if olo_armada_proto::fds::cloexec_from(first_closed as u32).is_err() {
                     libc::_exit(126);
                 }
+                // (Its own program's file, where the daemon holds it, stays open across the
+                // exec: the one descriptor kept, after every one was marked to close.)
+                if held_raw >= 0 && libc::fcntl(held_raw, libc::F_SETFD, 0) < 0 {
+                    libc::_exit(126);
+                }
                 // (Its init ends the run if the daemon ends: as `SIGTERM` would. Asked of the
                 // forking thread, which is the daemon's main one ([`crate::PtyManager::
                 // fork_on_this_thread`]): the one that executes the next build at an update,
@@ -484,7 +517,7 @@ impl SpawnedPty {
                 libc::_exit(127);
             }
         }
-        drop((supervise_fd, gate_fd));
+        drop((supervise_fd, gate_fd, held_fd));
         // SAFETY: a stat of a descriptor we hold into a struct of ours.
         let slave_rdev = unsafe {
             let mut st: libc::stat = std::mem::zeroed();
@@ -577,4 +610,45 @@ pub fn write_handoff_file(path: &Path, entries: &[HandoffEntry]) -> io::Result<(
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
     }
     std::fs::rename(tmp, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::AsFd as _;
+
+    /// A held program keeps nothing of the daemon's but its own file, and runs in the
+    /// process forked for it: a config that gives it more, or runs it elsewhere, is refused
+    /// before any fork.
+    #[test]
+    fn a_held_program_is_refused_an_init_a_gate_and_a_supervisors_channel() {
+        let held = std::fs::File::open("/bin/true").unwrap();
+        let (_ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let end = || std::sync::Arc::new(OwnedFd::from(theirs.try_clone().unwrap()));
+        let plain = PtySpawnConfig {
+            argv: vec!["held".into()],
+            cwd: "/".into(),
+            cols: 80,
+            rows: 24,
+            env: BTreeMap::new(),
+            env_strip: Vec::new(),
+            allow_token_pool: false,
+            init: None,
+            supervise: None,
+            run: 0,
+            personal: false,
+            inherit: Inherit::Nothing,
+            job: None,
+            gate: None,
+        };
+        let cases = [
+            ("an init", PtySpawnConfig { init: Some("/bin/true".into()), ..plain.clone() }),
+            ("a gate", PtySpawnConfig { gate: Some(end()), ..plain.clone() }),
+            ("a supervisor's channel", PtySpawnConfig { supervise: Some(end()), ..plain.clone() }),
+        ];
+        for (what, cfg) in cases {
+            let refused = record_launch(|stage| SpawnedPty::spawn_inner(&cfg, Some(held.as_fd()), stage));
+            assert!(matches!(&refused, Err(LaunchFailure::NoFork(PtyError::Io(why))) if why.kind() == io::ErrorKind::InvalidInput), "a held program was started with {what}");
+        }
+    }
 }

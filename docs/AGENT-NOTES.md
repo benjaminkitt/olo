@@ -8235,7 +8235,14 @@ above is of the days before). What met:
   across exec so a script's interpreter can open it again. A test process is
   dumpable, so a test of such an exec sets the flag itself (2026-12-21,
   found by previewing a mode change against the installed agy in a scratch
-  daemon).
+  daemon). The usage check ran the held file as `/proc/DAEMON/fd/N` on its
+  terminal until the same day, so `agy usage --json` exited 127 on every
+  real daemon and passed every test. It runs through
+  `SpawnedPty::spawn_held` now. The flag is the whole process's: a test
+  sets it only in a child that runs that one test (`private_unreadable`
+  in `managed_tests.rs`, `unreadable` in
+  `crates/armada-pty/tests/held_program.rs`), after the child has checked
+  its parent's pid and its exact arguments.
 - Add Account runs `agy login --no-browser` in a home the Account Pool makes.
   The pool refuses a `.gemini` folder of 0755, so it makes `.gemini` and
   `.gemini/antigravity-cli` 0700 before agy starts. Traced with strace, `agy

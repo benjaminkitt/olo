@@ -40178,7 +40178,11 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     regular file and runs it through that descriptor as
     `agy --version`. The child keeps the descriptor and execs
     `/proc/self/fd/N`: `olo-armadad` is undumpable, so no child can
-    open `/proc/DAEMON/fd/N`. The run has a cleared environment, no
+    open `/proc/DAEMON/fd/N`. The usage check runs the same held file
+    on its terminal the same way (`Installed::spawn`, which calls
+    `SpawnedPty::spawn_held`): the child keeps a duplicate of that one
+    descriptor across its exec and nothing else of the daemon's. The
+    `--version` run has a cleared environment, no
     input, a new empty 0700 home under the daemon's `reads` folder
     (removed after), 64 bytes of answer and a 10-second hang guard. A
     cancel ends its process group. Only exit 0 with one line of three
