@@ -31855,6 +31855,30 @@ Check the required sign-ins and resolve any conflicts before continuing.
 Only a verified operator can manage accounts.
 アカウントを管理できるのは認証済みのオペレーターだけです。
 
+The sign-in mode didn’t change.
+サインイン方法は変更されませんでした。
+
+Armada couldn’t read the {0} version on this host.
+Armada はこのホストの {0} のバージョンを読み取れませんでした。
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} には {1} {2} 以降が必要です。このホストのバージョンは {3} です。
+
+Armada couldn’t find {0} on this host.
+Armada はこのホストで {0} を見つけられませんでした。
+
+Token Manager isn’t ready on this host.
+このホストでは Token Manager の準備ができていません。
+
+Another change was in progress.
+別の変更が進行中でした。
+
+Preview the change again.
+変更をもう一度プレビューしてください。
+
+Mode unchanged
+モードは未変更
+
 Active
 使用中
 

@@ -32716,6 +32716,30 @@ Check the required sign-ins and resolve any conflicts before continuing.
 Only a verified operator can manage accounts.
 Только оператор, прошедший проверку, может управлять аккаунтами.
 
+The sign-in mode didn’t change.
+Способ входа не изменился.
+
+Armada couldn’t read the {0} version on this host.
+Armada не удалось прочитать версию {0} на этом компьютере.
+
+{0} needs {1} {2} or later. This host has {3}.
+Для режима «{0}» требуется {1} {2} или новее. На этом компьютере установлена версия {3}.
+
+Armada couldn’t find {0} on this host.
+Armada не удалось найти {0} на этом компьютере.
+
+Token Manager isn’t ready on this host.
+Token Manager не готов на этом компьютере.
+
+Another change was in progress.
+Уже шло другое изменение.
+
+Preview the change again.
+Откройте предпросмотр изменения ещё раз.
+
+Mode unchanged
+Режим прежний
+
 Active
 Активен
 

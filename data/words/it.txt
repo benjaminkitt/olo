@@ -32146,6 +32146,30 @@ Verifica gli accessi richiesti e risolvi i conflitti prima di continuare.
 Only a verified operator can manage accounts.
 Solo un operatore verificato può gestire gli account.
 
+The sign-in mode didn’t change.
+La modalità di accesso non è cambiata.
+
+Armada couldn’t read the {0} version on this host.
+Armada non è riuscito a leggere la versione di {0} su questo host.
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} richiede {1} {2} o successivo. Su questo host è installata la versione {3}.
+
+Armada couldn’t find {0} on this host.
+Armada non ha trovato {0} su questo host.
+
+Token Manager isn’t ready on this host.
+Token Manager non è pronto su questo host.
+
+Another change was in progress.
+Era in corso un’altra modifica.
+
+Preview the change again.
+Visualizza di nuovo l’anteprima della modifica.
+
+Mode unchanged
+Modalità invariata
+
 Active
 Attivo
 

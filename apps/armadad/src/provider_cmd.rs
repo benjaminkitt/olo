@@ -6,7 +6,7 @@ use olo_armada_proto::{
     account_login::{self as login, Kind},
     ports,
     presence::{PRESENT_HEADER, PresenceVia, Presenting},
-    provider_accounts::{Action, Command, Mode, Preview, REVISION, Reading, Snapshot},
+    provider_accounts::{Action, Command, Mode, ModeCause, Preview, REVISION, Reading, Snapshot},
 };
 use std::{
     fs::File,
@@ -55,6 +55,10 @@ pub(super) fn run(args: &[String], json: bool) -> i32 {
 }
 
 fn ask(sock: &Path, request: Request) -> Result<RpcReply> {
+    let previewed = match &request {
+        Request::ProviderAccounts(Command::Mode { cli, .. }) => Some(*cli),
+        _ => None,
+    };
     let env = RpcEnvelope { id: 1, caller: local_caller(), request };
     let reply = unix_rpc(sock, &env).map_err(|_| UNCERTAIN)?;
     if reply.id != env.id && reply.error_code.as_deref() != Some("invalid_json") {
@@ -62,6 +66,14 @@ fn ask(sock: &Path, request: Request) -> Result<RpcReply> {
     }
     if reply.ok && reply.error.is_none() && reply.error_code.is_none() {
         return Ok(reply);
+    }
+    // A mode preview refused for a cause this command knows is said in
+    // its own words for the cause. (One sentence, kept for the rest of
+    // a command that ends after printing it.)
+    if let Some(cli) = previewed
+        && let Some(cause) = reply.error_code.as_deref().and_then(ModeCause::from_refusal_code)
+    {
+        return Err(("mode_refused", Box::leak(cause.said(cli).into_boxed_str())));
     }
     // Do not copy arbitrary diagnostics from older peers into command output.
     Err(match reply.error_code.as_deref() {
@@ -170,12 +182,15 @@ fn execute(args: &[&str], json: bool) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&value).unwrap());
         } else {
             for program in programs {
-                if let Some(row) = view.as_ref().and_then(|v| v.programs.iter().find(|r| r.cli == program.cli))
-                    && (row.mode == Some(Mode::AccountPool) || row.reason.is_some())
-                {
+                let row = view.as_ref().and_then(|v| v.programs.iter().find(|r| r.cli == program.cli));
+                if let Some(row) = row.filter(|row| row.mode == Some(Mode::AccountPool) || row.reason.is_some()) {
                     show_accounts(row);
                 } else {
                     print_human(&ResponseData::Providers(vec![program.clone()]), false, false, None);
+                    // (A program still in its own mode, whose change didn't start.)
+                    if let Some(row) = row {
+                        show_mode_failure(row);
+                    }
                 }
             }
         }
@@ -320,12 +335,20 @@ fn time(ms: i64) -> String {
     format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min)
 }
 
+/// A confirmed mode change that changed nothing, and when it ended.
+fn show_mode_failure(row: &olo_armada_proto::provider_accounts::Program) {
+    if let Some(failure) = &row.mode_failure {
+        println!("  {} ({})", failure.cause.said(row.cli), time(failure.at));
+    }
+}
+
 fn show_accounts(row: &olo_armada_proto::provider_accounts::Program) {
     let mode = if row.mode == Some(Mode::AccountPool) { "Account Pool" } else { "Sign-in mode" };
     println!("{} · {mode} · {}   projects {}   runs {}   jobs {}", row.cli.as_str(), word(&row.phase), row.counts.projects, row.counts.runs, row.counts.jobs);
     if let Some(reason) = row.reason {
         println!("  {}", word(&reason));
     }
+    show_mode_failure(row);
     if let Some(id) = &row.change_id {
         println!("  Change {id}   {} paused, {} missing", row.counts.paused, row.counts.missing);
     }

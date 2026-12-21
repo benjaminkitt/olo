@@ -1198,9 +1198,13 @@ impl ArmadaApp {
     }
 
     /// The window with `config`'s hosts, keeping its files in a folder of its own (a test's).
+    /// It draws no title bar of its own, whatever desktop the tests run on: a test that
+    /// wants one sets `standalone_csd` itself.
     #[cfg(test)]
     fn with_config(saved: Option<SavedWindowState>, config: ClientConfig, cx: &mut Cx<Self>) -> Self {
-        Self::with_files(saved, Settings { config, unread: None }, AppFiles::of_a_test(), cx)
+        let mut app = Self::with_files(saved, Settings { config, unread: None }, AppFiles::of_a_test(), cx);
+        app.standalone_csd = false;
+        app
     }
 
     /// The window with the `settings`' hosts (a test's: none, so nothing is dialled), keeping
@@ -5661,7 +5665,12 @@ impl View for ArmadaApp {
             Some(crate::update_bar::UpdateBarSlot::Line { line, x, width }) => (None, Some((line, x, width))),
             None => (None, None),
         };
-        let win_h = win_h - notice_under.as_ref().map_or(0.0, |(_, h)| *h) - update_under.as_ref().map_or(0.0, |(_, h)| *h);
+        // (A window that draws its own title bar adds it to the root below, so the bar's
+        // height comes off here too. Before it did, every tab was laid out 32 points taller
+        // than the room under the bar, and the Providers tab's account page turned tall
+        // with the one row of its list cut.)
+        let own_bar = if self.standalone_csd { CSD_BAR_HEIGHT } else { 0.0 };
+        let win_h = win_h - own_bar - notice_under.as_ref().map_or(0.0, |(_, h)| *h) - update_under.as_ref().map_or(0.0, |(_, h)| *h);
         let tool_menus = menus.clone();
         let menu_bar = MenuBar::said(cx, menus, Self::menus, olo_kit::menu::on_command, true);
 

@@ -8219,6 +8219,23 @@ above is of the days before). What met:
   can come before the plan list, as above. The full-screen `agy` writes its
   settings, logs, caches and conversations into `$HOME/.gemini` (folders
   0755, most files 0644).
+- agy's file has no fixed place for its version (2026-12-20, issue #211). Go
+  packs a program's strings by length: `1.5.30\n` sat after `\0LINUX\0`
+  only because both are seven bytes, and 1.6.1 keeps `1.6.1\n` after
+  `CORE\0`, with `\0LINUX\0` beside other strings. `agy --version` prints
+  one line (`1.6.1`) and exits 0 in about half a second, with an empty
+  environment and a new empty home, and writes nothing there. `agy version`
+  and `agy -v` exit 2. Armada asks `--version` through the descriptor it
+  holds (`quota/installed.rs`).
+- `olo-armadad` sets `PR_SET_DUMPABLE` to 0 (`apps/armadad/src/server.rs`),
+  so the kernel gives its `/proc/PID/fd` to root and refuses it to every
+  other process, the daemon's own children too: an exec of
+  `/proc/DAEMON/fd/N` fails with "Permission denied". A child reaches a file
+  the daemon holds as `/proc/self/fd/N`, with the descriptor left open
+  across exec so a script's interpreter can open it again. A test process is
+  dumpable, so a test of such an exec sets the flag itself (2026-12-21,
+  found by previewing a mode change against the installed agy in a scratch
+  daemon).
 - Add Account runs `agy login --no-browser` in a home the Account Pool makes.
   The pool refuses a `.gemini` folder of 0755, so it makes `.gemini` and
   `.gemini/antigravity-cli` 0700 before agy starts. Traced with strace, `agy

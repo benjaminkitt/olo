@@ -57,7 +57,7 @@ fn show(title: String, detail: String, rows: Vec<Line>, review: Option<(Preview,
     })
 }
 
-pub(super) fn details(p: &Program, selected: Option<&Account>) {
+pub(super) fn details(p: &Program, selected: Option<&Account>) -> olo_kit::WindowHandle<Dialog> {
     let mut rows = Vec::new();
     for w in &p.waiting {
         rows.push(Line { name: format!("{}/{}", w.tree, w.handle), detail: tr("Waiting for handoff").into(), pin: None });
@@ -77,7 +77,7 @@ pub(super) fn details(p: &Program, selected: Option<&Account>) {
     if let Some(at) = p.expected_reset {
         detail.push_str(&format!("\n{}", olo_kit::tr!("Expected reset at {}", time(at))));
     }
-    show(olo_kit::tr!("{} accounts", p.cli.display_name()), detail, rows, None);
+    show(olo_kit::tr!("{} accounts", p.cli.display_name()), detail, rows, None)
 }
 
 pub(super) fn review(p: Preview, account: Option<String>, visit: u64, to: olo_kit::Messenger<Msg>) -> Option<olo_kit::WindowHandle<Dialog>> {

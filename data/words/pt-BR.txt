@@ -32146,6 +32146,30 @@ Verifique os logins necessários e resolva os conflitos antes de continuar.
 Only a verified operator can manage accounts.
 Somente operadores verificados podem gerenciar contas.
 
+The sign-in mode didn’t change.
+O modo de login não mudou.
+
+Armada couldn’t read the {0} version on this host.
+O Armada não conseguiu ler a versão do {0} neste host.
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} precisa do {1} {2} ou posterior. Este host tem a versão {3}.
+
+Armada couldn’t find {0} on this host.
+O Armada não encontrou o {0} neste host.
+
+Token Manager isn’t ready on this host.
+O Token Manager não está pronto neste host.
+
+Another change was in progress.
+Outra alteração estava em andamento.
+
+Preview the change again.
+Veja a prévia da alteração de novo.
+
+Mode unchanged
+Modo inalterado
+
 Active
 Ativa
 

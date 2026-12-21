@@ -40035,6 +40035,48 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     change. The quota readers in `armada-core/src/quota.rs` decide
     whether to pause, stop or check a reading. They start no program
     and send no messages.
+  - A mode preview checks that the program can change hands
+    (`program_fit` in `quota/check.rs`): it is on the host, and an
+    Antigravity reports 1.5.30 or later. A refused preview answers
+    `mode_refused ` and the cause as JSON in `error_code`
+    (`ModeCause` in `armada-proto`: `version`, `older` with both
+    versions, `missing`, `token_manager`, `busy`, and `other` for a
+    cause a later daemon adds). The app words the cause in the
+    person's language and `oa provider mode` prints the daemon's
+    sentence. A client from before the code shows its general refusal.
+  - The mode worker checks again after Confirm. A change that fails
+    before its intent is saved changed nothing, so the daemon keeps
+    the cause and the time in memory and sends them as the optional
+    `mode_failure` of the program's row. Providers shows it under the
+    table, the account page shows it on a wrapped line of its own
+    under its heading, `oa provider list` prints it, and Activity has
+    the same sentence. The sentence is in the warning's ink and its
+    time in the secondary ink. An account page is tall or short by
+    one answer, `account_page_tall_from`: the sum of what its tall
+    form draws under the programs' table, from the kit's metrics, with
+    the wrapped line where there is one, a list of one whole row and
+    the chosen account's summary whether or not one is chosen. The
+    Providers tab draws the table or the Program menu by the same
+    answer, and adds the section's skills and quota rows only where
+    the page has their height over that sum. The short form (as in
+    the least window) has no room for that line.
+    Its heading reads “Mode unchanged” with the cause alone beside
+    it, cut to one line, where the program's row in the table reads
+    the same (`reads_mode_unchanged`), and its list keeps the page's
+    whole height. The account page's heading, Details and the tab's
+    fault keep to the page's own fault and never say the failed
+    change in its place, so a short page with a fault of its own
+    leaves the failed change out until it has the room. It is
+    no sign-in fault (`FaultKind::ModeUnchanged`): a row with nothing
+    else wrong takes the warning mark and reads “Mode unchanged”,
+    and a row with another fault keeps that fault's mark and word,
+    with its sentence first under the table and the change's second.
+    A program is counted once on the tab. The next mode preview for
+    that program, a change that succeeds, Token Manager's own switch
+    (`ProviderSetPoolEnabled`) when it succeeds and a daemon restart
+    clear it. A preview that clears one sends `ProvidersUpdated`,
+    since nobody may confirm it. `Reason`, `Phase` and the revision are
+    unchanged, and an older reader ignores the field.
   - After other writers exit and the host grants the managed writer
     lease, the preparation worker checks the launch flags and updates
     that account's settings. It never follows a settings path from a
@@ -40131,9 +40173,20 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
     `remaining_fraction` and, if given, a future timestamp in
     `reset_time`. The 1.5.28 notes explain why a missing count cannot
     establish zero. The reader accepts consumer sign-ins on 1.5.30
-    and later. On the worker, scan the installed file (at most 512 MiB)
-    in 64 KiB chunks for a single NUL-delimited `LINUX` marker followed
-    by a three-part version line. Keep the file open through launch.
+    and later. The worker asks the installed program for its version
+    (`quota/installed.rs`). It opens the file, checks that it is a
+    regular file and runs it through that descriptor as
+    `agy --version`. The child keeps the descriptor and execs
+    `/proc/self/fd/N`: `olo-armadad` is undumpable, so no child can
+    open `/proc/DAEMON/fd/N`. The run has a cleared environment, no
+    input, a new empty 0700 home under the daemon's `reads` folder
+    (removed after), 64 bytes of answer and a 10-second hang guard. A
+    cancel ends its process group. Only exit 0 with one line of three
+    numbers counts. Never read the version from the file's bytes: Go
+    packs a program's strings by length, so the `LINUX` string that sat
+    before `1.5.30` sits beside other strings in 1.6.1 (issue #211). A
+    program that gave no version is asked again at the next check. Keep
+    the file open through launch.
     An upgrade while waiting invalidates the old version. Discard a
     late result if the file changed and reconsider the request once.
     Providers explains a missing version, an older program or output

@@ -31855,6 +31855,30 @@ Check the required sign-ins and resolve any conflicts before continuing.
 Only a verified operator can manage accounts.
 只有通過驗證的操作員才能管理帳戶。
 
+The sign-in mode didn’t change.
+登入方式未變更。
+
+Armada couldn’t read the {0} version on this host.
+Armada 無法讀取此主機上的 {0} 版本。
+
+{0} needs {1} {2} or later. This host has {3}.
+{0}需要 {1} {2} 或更新版本。此主機上的版本為 {3}。
+
+Armada couldn’t find {0} on this host.
+Armada 在此主機上找不到 {0}。
+
+Token Manager isn’t ready on this host.
+此主機上的 Token Manager 尚未就緒。
+
+Another change was in progress.
+當時正在進行其他變更。
+
+Preview the change again.
+請重新預覽此變更。
+
+Mode unchanged
+模式未變更
+
 Active
 使用中
 

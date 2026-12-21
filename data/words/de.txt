@@ -32141,6 +32141,30 @@ Prüfen Sie die erforderlichen Anmeldungen und lösen Sie alle Konflikte, bevor 
 Only a verified operator can manage accounts.
 Nur bestätigte Betreiber können Konten verwalten.
 
+The sign-in mode didn’t change.
+Der Anmeldemodus wurde nicht geändert.
+
+Armada couldn’t read the {0} version on this host.
+Armada konnte die Version von {0} auf diesem Host nicht lesen.
+
+{0} needs {1} {2} or later. This host has {3}.
+Für {0} ist {1} ab Version {2} erforderlich. Installiert ist {3}.
+
+Armada couldn’t find {0} on this host.
+Armada konnte {0} auf diesem Host nicht finden.
+
+Token Manager isn’t ready on this host.
+Token Manager ist auf diesem Host nicht bereit.
+
+Another change was in progress.
+Eine andere Änderung lief bereits.
+
+Preview the change again.
+Zeigen Sie die Vorschau der Änderung erneut an.
+
+Mode unchanged
+Modus unverändert
+
 Active
 Aktiv
 

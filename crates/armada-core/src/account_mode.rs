@@ -14,6 +14,7 @@ type Result<T> = std::result::Result<T, State>;
 const REVISION: u32 = 1;
 
 pub(crate) use olo_armada_proto::provider_accounts::Mode;
+use olo_armada_proto::provider_accounts::ModeCause;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -207,9 +208,10 @@ impl ArmadaEngine {
             }
         };
         wait_for_clients()?;
-        self.check_program(cli, stop)?;
+        self.fit_for_mode(cli, stop)?;
         let mut view = plan.ask(&self.pool, "inspect")?;
         if plan.target == Mode::TokenPool && !view.proxy_ready && !plan.complete(&view) {
+            self.ownership.controls.stopped_by.lock().unwrap().insert(cli, ModeCause::TokenManager);
             return Err(State::Incomplete);
         }
         if saved.is_none() {
@@ -242,7 +244,7 @@ impl ArmadaEngine {
             }
             self.wait_mode_writer(cli, stop)?;
             wait_for_clients()?;
-            self.check_program(cli, stop)?;
+            self.fit_for_mode(cli, stop)?;
             self.check_stopped(plan)?;
             view = plan.ask(&self.pool, "begin")?;
         }
@@ -254,7 +256,7 @@ impl ArmadaEngine {
             let drained = plan.ask(&self.pool, "drain")?;
             if !plan.pending(&drained) || drained.busy { return Err(State::Busy) }
             wait_for_clients()?;
-            self.check_program(cli, stop)?;
+            self.fit_for_mode(cli, stop)?;
             self.check_stopped(plan)?;
             // A disconnected peer may have committed the final rename.
             // Only the reopened owner can authorize releasing the holds.
@@ -277,6 +279,23 @@ impl ArmadaEngine {
             self.db.set_meta(&notice.id, None).map_err(|_| State::Uncertain)?;
         }
         self.db.set_meta(&key(cli), None).map_err(|_| State::Uncertain)
+    }
+
+    /// Whether the program can change hands now. What is wrong with it
+    /// is kept for the mode worker to say.
+    fn fit_for_mode(&self, cli: CliKind, stop: &Cancel) -> Result<()> {
+        let unfit = self.program_fit(cli, stop)?;
+        let mut noted = self.ownership.controls.stopped_by.lock().unwrap();
+        match unfit {
+            Some(why) => {
+                noted.insert(cli, why.cause());
+                Err(State::Incomplete)
+            }
+            None => {
+                noted.remove(&cli);
+                Ok(())
+            }
+        }
     }
 
     fn check_stopped(&self, plan: &Plan) -> Result<()> {
@@ -536,7 +555,11 @@ impl ArmadaEngine {
             owned.insert(pid);
             owned.extend(olo_armada_pty::tree::descendants(pid).into_iter().map(|(child,_)|child));
         }
-        let bin = self.agy_auth.find_cli_binary(plan.cli).ok_or(State::Incomplete)?;
+        let Some(bin) = self.agy_auth.find_cli_binary(plan.cli) else {
+            // (Gone since the preview. This runs before `fit_for_mode` would say so.)
+            self.ownership.controls.stopped_by.lock().unwrap().insert(plan.cli, ModeCause::Missing);
+            return Err(State::Incomplete);
+        };
         managed::other_clients(&bin,plan.cli, &owned)
     }
 }

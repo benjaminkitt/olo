@@ -6406,6 +6406,7 @@ impl ArmadaEngine {
                 };
                 let _admitted = self.admit_program(cli).map_err(|why| ("account_hold".to_owned(), why))?;
                 self.edit_pool(serde_json::json!({ "do": "client", "provider": provider, "on": enabled }))?;
+                self.mode_failure_settled(cli);
                 let _ = self.db.record_audit(caller.user.as_ref(), "provider_set_pool", cli.as_str(), serde_json::json!({ "enabled": enabled }));
                 let list = self.provider_configs();
                 self.broadcast(ServerPush::ProvidersUpdated(list.clone()));

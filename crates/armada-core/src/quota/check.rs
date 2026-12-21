@@ -3,13 +3,13 @@
 use super::ArmadaEngine;
 #[path = "installed.rs"]
 mod installed;
-use installed::Installed;
 use crate::{
     Db, DbError,
     db::quota::{Account, Clock, Decision, Sample, reader},
     pool::{PoolAt, managed::{self, Cancel, CheckLease, Selection, State}},
 };
-use olo_armada_proto::{AccountReason, CliKind, ProviderConfigInfo, QuotaIssue, ServerPush};
+use installed::{Ask, Installed};
+use olo_armada_proto::{AccountReason, CliKind, ProviderConfigInfo, QuotaIssue, ServerPush, provider_accounts::ModeCause};
 use olo_armada_pty::SpawnedPty;
 use std::{
     collections::{HashMap, VecDeque},
@@ -22,6 +22,9 @@ use std::{
 use zeroize::Zeroizing;
 
 const WITHIN: Duration = Duration::from_secs(30);
+/// The first Antigravity whose consumer sign-ins and `usage --json`
+/// Account Pool can run.
+pub(crate) const MINIMUM: [u32; 3] = [1, 5, 30];
 const LIMIT: usize = 1 << 20;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -183,11 +186,12 @@ impl Checks {
         queue.wake
     }
 
-    fn installed(&self, path: &Path, stop: &Cancel) -> Result<Arc<Installed>> {
+    fn installed(&self, path: &Path, ask: &Ask, stop: &Cancel) -> Result<Arc<Installed>> {
         let prior = self.0.lock().unwrap().program.clone();
         if let Some(p) = prior && p.matches(path) { return Ok(p) }
-        let program = Arc::new(Installed::read(path, stop)?);
-        self.0.lock().unwrap().program = Some(program.clone());
+        let program = Arc::new(Installed::read(path, ask, stop)?);
+        // One that gave no version is asked again: a slow host is no fact about the file.
+        self.0.lock().unwrap().program = program.version.is_some().then(|| program.clone());
         Ok(program)
     }
 
@@ -212,7 +216,7 @@ impl Checks {
                 return Err(Failure::Writer(State::Cancelled));
             }
             let path = engine.agy_auth.find_cli_binary(cli).ok_or(Failure::Version)?;
-            let program = self.installed(&path, &work.stop)?;
+            let program = self.installed(&path, &engine.version_ask(), &work.stop)?;
             if let Some(version) = program.version
                 && self.0.lock().unwrap().incompatible == Some(version)
             {
@@ -399,7 +403,7 @@ impl Target {
         elapsed: &impl Fn(Instant, usize) -> Duration,
     ) -> Result<Reading> {
         with_retry(|| {
-            let file = Arc::new(Installed::read(bin, stop)?);
+            let file = Arc::new(Installed::read(bin, &Ask { home, scratch: home.join("reads") }, stop)?);
             self.attempt(pool, home, file, stop, candidates, elapsed)
         })
     }
@@ -416,7 +420,9 @@ impl Target {
             return Err(Failure::Unavailable);
         }
         let version = installed.version.ok_or(Failure::Version)?;
-        if version < [1, 5, 30] { return Err(Failure::Older(version)) }
+        if version < MINIMUM {
+            return Err(Failure::Older(version));
+        }
         let operation = format!("{:016x}", getrandom::u64().map_err(|_| Failure::Unknown)?);
         let selection = Selection { cli: self.program, generation: self.generation, id: &self.account, operation: &operation };
         let mut lease = CheckLease::open(&selection, pool, home, stop, candidates)?;
@@ -496,16 +502,45 @@ impl Child {
     }
 }
 
-impl ArmadaEngine {
-    pub(super) fn check_program(&self, cli: CliKind, stop: &Cancel) -> std::result::Result<(), State> {
-        stop.wait(None)?;
-        let path = self.agy_auth.find_cli_binary(cli).ok_or(State::Incomplete)?;
-        if cli == CliKind::Antigravity {
-            let program = Installed::read(&path, stop).map_err(|_| State::Incomplete)?;
-            if program.version.is_none_or(|v| v < [1, 5, 30]) || !program.current() {
-                return Err(State::Incomplete);
-            }
+/// Why a program can't change hands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Unfit {
+    Missing,
+    Version,
+    Older([u32; 3]),
+}
+
+impl Unfit {
+    pub(crate) fn cause(self) -> ModeCause {
+        match self {
+            Self::Missing => ModeCause::Missing,
+            Self::Version => ModeCause::Version,
+            Self::Older(has) => ModeCause::Older { needs: MINIMUM, has },
         }
-        Ok(())
+    }
+}
+
+impl ArmadaEngine {
+    fn version_ask(&self) -> Ask<'_> {
+        Ask { home: &self.home_dir, scratch: self.reads_dir() }
+    }
+
+    /// Whether `cli` can change hands: it is on the host, and an
+    /// Antigravity reports a version Account Pool can run.
+    pub(super) fn program_fit(&self, cli: CliKind, stop: &Cancel) -> std::result::Result<Option<Unfit>, State> {
+        stop.wait(None)?;
+        let Some(path) = self.agy_auth.find_cli_binary(cli) else { return Ok(Some(Unfit::Missing)) };
+        if cli != CliKind::Antigravity {
+            return Ok(None);
+        }
+        Ok(match Installed::read(&path, &self.version_ask(), stop) {
+            Ok(program) => match program.version {
+                None => Some(Unfit::Version),
+                Some(version) if version < MINIMUM => Some(Unfit::Older(version)),
+                Some(_) => None,
+            },
+            Err(Failure::Writer(state)) => return Err(state),
+            Err(_) => Some(Unfit::Version),
+        })
     }
 }

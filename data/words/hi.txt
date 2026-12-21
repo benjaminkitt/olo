@@ -32144,6 +32144,30 @@ Check the required sign-ins and resolve any conflicts before continuing.
 Only a verified operator can manage accounts.
 केवल सत्यापित ऑपरेटर ही खाते संभाल सकता है।
 
+The sign-in mode didn’t change.
+साइन इन का तरीका नहीं बदला।
+
+Armada couldn’t read the {0} version on this host.
+Armada इस होस्ट पर {0} का संस्करण नहीं पढ़ सका।
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} के लिए {1} {2} या नया संस्करण चाहिए। इस होस्ट पर {3} है।
+
+Armada couldn’t find {0} on this host.
+Armada को इस होस्ट पर {0} नहीं मिला।
+
+Token Manager isn’t ready on this host.
+इस होस्ट पर Token Manager तैयार नहीं है।
+
+Another change was in progress.
+एक और बदलाव हो रहा था।
+
+Preview the change again.
+बदलाव का पूर्वावलोकन फिर से देखें।
+
+Mode unchanged
+मोड नहीं बदला
+
 Active
 सक्रिय
 

@@ -465,9 +465,31 @@ impl ArmadaApp {
 
     /// What a program's row says: what it signs in with, as whom, and how that stands.
     fn program_row(&self, cli: CliKind) -> (String, String, StatusMark, String) {
+        let mut row = self.program_row_as_it_stands(cli);
+        // (A mode change that didn't start is the row's status where nothing else is
+        // wrong with it. Another fault keeps its own mark and word.)
+        if self.mode_unchanged_at(cli, row.2) {
+            row.2 = StatusMark::Warning;
+            row.3 = olo_kit::words::tr("Mode unchanged").into();
+        }
+        row
+    }
+
+    fn mode_unchanged_at(&self, cli: CliKind, mark: StatusMark) -> bool {
+        matches!(mark, StatusMark::Healthy | StatusMark::Off) && self.account_program(cli).is_some_and(|p| p.mode_failure.is_some())
+    }
+
+    /// Whether `cli`'s row in the table reads “Mode unchanged”: its account page's short
+    /// form says the same in its heading.
+    pub(super) fn reads_mode_unchanged(&self, cli: CliKind) -> bool {
+        self.mode_unchanged_at(cli, self.program_row_as_it_stands(cli).2)
+    }
+
+    fn program_row_as_it_stands(&self, cli: CliKind) -> (String, String, StatusMark, String) {
         let Some(p) = self.program(cli) else { return ("—".into(), String::new(), StatusMark::Off, olo_kit::words::tr("Not asked yet").into()) };
-        // (A fault is said on its row, as the tab's badge counts it: `badges`.)
-        let at_fault = self.provider_faults().iter().any(|f| f.of == crate::badges::FaultOf::Program(cli));
+        // (A fault is said on its row, as the tab's badge counts it: `badges`. A mode
+        // change that didn't start is no sign-in fault: `program_row` says it.)
+        let at_fault = self.provider_faults().iter().any(|f| f.of == crate::badges::FaultOf::Program(cli) && f.kind != crate::badges::FaultKind::ModeUnchanged);
         if let Some(status) = &p.program {
             if let Some(op) = status.operation.as_ref().filter(|op| op.step.active() || !p.cli_available && op.step != Step::Done) {
                 return (String::new(), String::new(), if op.step.active() { StatusMark::Busy } else { StatusMark::Warning }, olo_kit::words::tr(step_label(op.step)).into());
@@ -661,11 +683,20 @@ impl ArmadaApp {
         // chosen: in a quarter of the screen, two lines more ran the pool's well over the
         // foot.)
         let faults = self.provider_faults();
-        let fault_said = |of: crate::badges::FaultOf| faults.iter().find(|f| f.of == of).map(|f| f.said.clone());
+        // (A mode change that didn't start has a line of its own, below.)
+        let fault_said = |of: crate::badges::FaultOf| faults.iter().find(|f| f.of == of && f.kind != crate::badges::FaultKind::ModeUnchanged).map(|f| f.said.clone());
         let selected = self.selected_program();
         let managed = selected.filter(|&cli| self.uses_account_page(cli));
         let quota = selected.and_then(|cli| self.program(cli)).and_then(quota_explanation);
         let program_fault = selected.and_then(|cli| fault_said(crate::badges::FaultOf::Program(cli)));
+        // (A mode change that didn't start, and when: under the program's other fault,
+        // which doesn't hide it. A program with an account page says it there: on a
+        // wrapped line under that page's heading, or in the heading's row of its short
+        // form.)
+        let mode_fault = selected.filter(|_| managed.is_none()).and_then(|cli| {
+            let at = provider_accounts::time(self.account_program(cli)?.mode_failure.as_ref()?.at);
+            Some((format!("{} {at}", self.mode_unchanged(cli)?), at))
+        });
         let account = self.pool_account_list.selected_row().and_then(|row| self.pool.accounts.get(row)).map(|a| a.id.clone());
         let account_fault = account.and_then(|id| fault_said(crate::badges::FaultOf::Account(id)));
         let modern = self.providers.iter().any(|p| p.program.is_some());
@@ -710,7 +741,8 @@ impl ArmadaApp {
             Some(hint) if width >= WIDE => (said_height(hint, skills_said_w(width)) - m::TIGHT).max(m::CONTROL_HEIGHT) + m::TIGHT,
             _ => m::CONTROL_HEIGHT + m::TIGHT,
         };
-        let faults_under = |width: f32| fault_room(&program_fault, width) + fault_room(&skills_fault, width) + fault_room(&quota, width);
+        let mode_said = mode_fault.as_ref().map(|(said, _)| said.clone());
+        let faults_under = |width: f32| fault_room(&program_fault, width) + fault_room(&mode_said, width) + fault_room(&skills_fault, width) + fault_room(&quota, width);
         let page_h = avail_h;
         let avail_h = page_h - faults_under(inner_w) - fault_room(&account_fault, inner_w) - line_room - skills_room(inner_w);
         // (A tile too short for both tables keeps the programs': the pool has its own window.)
@@ -924,7 +956,7 @@ impl ArmadaApp {
             _ => None,
         };
         // (Said once: the fault's sentence says what mends it.)
-        let why_not = why_not.filter(|_| program_fault.is_none() && running.is_none() && (!modern || skills_fault.is_none()));
+        let why_not = why_not.filter(|_| program_fault.is_none() && mode_fault.is_none() && running.is_none() && (!modern || skills_fault.is_none()));
         let mut controls = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().child(with_field);
         if wide && let Some(why) = why_not {
             controls = controls.child(div().flex_1().min_w_0().child(StringView::new(why).small(true).beside(style::PLAIN_SIZE).dim(true).cut_words(true).height(m::LABEL_ROW)));
@@ -951,6 +983,16 @@ impl ArmadaApp {
             Some(cli) if can_install => install.on_click(cx.msg(Msg::Providers(ProvidersMsg::InstallSkills(cli)))),
             _ => install,
         };
+        // (That row's height as it is drawn below, for the account page's room: the busy
+        // mark's, or its buttons', or its words' where they wrap.)
+        let skills_row_h = if modern {
+            BUSY_MARK
+        } else {
+            match if wide { &skills_hint } else { &skills_short } {
+                Some(line) => (said_height(line, skills_said_w(programs_w)) - m::TIGHT).max(m::CONTROL_HEIGHT),
+                None => m::CONTROL_HEIGHT,
+            }
+        };
         let skills_row = if modern {
             running.map(|op| {
                 let step = match op.step {
@@ -966,7 +1008,7 @@ impl ArmadaApp {
                     .flex_row()
                     .gap(px(m::SPACING))
                     .items_center()
-                    .child(olo_kit::widgets::busy_of(16.))
+                    .child(olo_kit::widgets::busy_of(BUSY_MARK))
                     .child(div().flex_1().min_w_0().child(olo_kit::widgets::StatusBar::new(step).color(style::neutral_bar(&p))))
             })
         } else if fold {
@@ -991,7 +1033,12 @@ impl ArmadaApp {
             if back {
                 title = title.child(ArrowButton::back("Show Agents").on_click(cx.msg(Msg::ShowSidebar)));
             }
-            if page_h < 330. {
+            // (Tall or short, all of the page by one answer: the height its tall form
+            // needs under this section, heading and table.)
+            let section_h = if back { m::CONTROL_HEIGHT } else { m::LABEL_ROW } + m::TIGHT + olo_kit::widgets::list_height(PROGRAMS.len(), row_height, true);
+            let tall_from = self.account_page_tall_from(cli, inner_w, section_h);
+            let tall = page_h >= tall_from;
+            if !tall {
                 // A one-row table can show Claude while the controls still belong to Codex.
                 let names = PROGRAMS.iter().map(|c| SharedString::from(c.display_name())).collect::<Vec<_>>();
                 let selected = PROGRAMS.iter().position(|&c| c == cli).unwrap_or_default();
@@ -1010,13 +1057,17 @@ impl ArmadaApp {
                 let height = olo_kit::widgets::list_height(PROGRAMS.len(), row_height, true);
                 section = section.child(div().h(px(height)).w_full().child(programs));
             }
-            if page_h >= 420. {
+            // (The section's other rows, where the page has their height over what its tall
+            // form needs: each a plain `StringView`, a control's height, under a gap.)
+            let lines = [&skills_fault, &quota].into_iter().flatten().count() as f32;
+            let more = skills_row.as_ref().map_or(0., |_| skills_row_h + m::TIGHT) + lines * (m::CONTROL_HEIGHT + m::TIGHT);
+            if page_h >= 420. && page_h >= tall_from + more {
                 if let Some(skills) = skills_row { section = section.child(skills); }
                 for line in [skills_fault, quota].into_iter().flatten() {
                     section = section.child(StringView::new(line).small(true).color(warning_ink_on(p.panel_background, &p)).cut_words(true));
                 }
             }
-            return self.account_page(cli, section.into_element(), inner_w, page_h, cx);
+            return self.account_page(cli, section.into_element(), inner_w, page_h, tall, cx);
         }
 
         let mut sign_in = Button::new("Sign In…").enabled(can_sign_in);
@@ -1066,7 +1117,14 @@ impl ArmadaApp {
             programs_box = programs_box.child(div().w_full().flex_shrink_0().child(skills_row));
         }
         let warning_line = |said: String| StringView::new(said).small(true).color(warning_ink_on(p.panel_background, &p)).wrap(true);
-        for said in [program_fault, skills_fault, quota].into_iter().flatten() {
+        if let Some(said) = program_fault {
+            programs_box = programs_box.child(div().w_full().flex_shrink_0().child(warning_line(said)));
+        }
+        if let Some((said, at)) = &mode_fault {
+            let line = provider_accounts::mode_line(said, at, warning_ink_on(p.panel_background, &p), &p);
+            programs_box = programs_box.child(div().w_full().flex_shrink_0().child(line));
+        }
+        for said in [skills_fault, quota].into_iter().flatten() {
             programs_box = programs_box.child(div().w_full().flex_shrink_0().child(warning_line(said)));
         }
 
@@ -1273,9 +1331,12 @@ impl ArmadaApp {
     }
 }
 
+/// The busy mark of a program's skills row, across and high.
+const BUSY_MARK: f32 = 16.;
+
 /// How tall a fault's sentence is on the tab, `width` across: its lines as they wrap in
 /// the small font, and the gap above it (its box's).
-fn said_height(said: &str, width: f32) -> f32 {
+pub(super) fn said_height(said: &str, width: f32) -> f32 {
     let mut wrapper = olo_kit::text_system().line_wrapper(style::ui_font(FontWeight::NORMAL), px(style::SMALL_SIZE));
     let lines = 1 + wrapper.wrap_line(&[olo_kit::LineFragment::text(said)], px(width.max(1.0))).count();
     (lines as f32 * style::SMALL_SIZE * style::LINE_HEIGHT).ceil() + m::TIGHT

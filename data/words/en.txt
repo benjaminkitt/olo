@@ -10616,6 +10616,14 @@ Couldn’t verify the account change. Refresh Providers and try again.
 Another change is in progress. Check Providers before trying again.
 Check the required sign-ins and resolve any conflicts before continuing.
 Only a verified operator can manage accounts.
+The sign-in mode didn’t change.
+Armada couldn’t read the {0} version on this host.
+{0} needs {1} {2} or later. This host has {3}.
+Armada couldn’t find {0} on this host.
+Token Manager isn’t ready on this host.
+Another change was in progress.
+Preview the change again.
+Mode unchanged
 Active
 Disabled
 Sign in again

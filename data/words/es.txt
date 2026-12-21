@@ -32146,6 +32146,30 @@ Compruebe los inicios de sesión necesarios y resuelva los conflictos antes de c
 Only a verified operator can manage accounts.
 Solo un operador verificado puede gestionar cuentas.
 
+The sign-in mode didn’t change.
+El modo de inicio de sesión no cambió.
+
+Armada couldn’t read the {0} version on this host.
+Armada no pudo leer la versión de {0} en este equipo.
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} necesita {1} {2} o posterior. Este equipo tiene la versión {3}.
+
+Armada couldn’t find {0} on this host.
+Armada no encontró {0} en este equipo.
+
+Token Manager isn’t ready on this host.
+Token Manager no está listo en este equipo.
+
+Another change was in progress.
+Había otro cambio en curso.
+
+Preview the change again.
+Vuelva a previsualizar el cambio.
+
+Mode unchanged
+Modo sin cambios
+
 Active
 Activa
 

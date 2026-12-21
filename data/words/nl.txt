@@ -32141,6 +32141,30 @@ Controleer de vereiste aanmeldingen en los conflicten op voordat je doorgaat.
 Only a verified operator can manage accounts.
 Alleen een geverifieerde beheerder kan accounts beheren.
 
+The sign-in mode didn’t change.
+De aanmeldmethode is niet gewijzigd.
+
+Armada couldn’t read the {0} version on this host.
+Armada kon de versie van {0} op deze host niet lezen.
+
+{0} needs {1} {2} or later. This host has {3}.
+{0} vereist {1} {2} of nieuwer. Op deze host staat {3}.
+
+Armada couldn’t find {0} on this host.
+Armada kon {0} niet vinden op deze host.
+
+Token Manager isn’t ready on this host.
+Token Manager is niet gereed op deze host.
+
+Another change was in progress.
+Er liep al een andere wijziging.
+
+Preview the change again.
+Bekijk het voorbeeld van de wijziging opnieuw.
+
+Mode unchanged
+Modus ongewijzigd
+
 Active
 Actief
 

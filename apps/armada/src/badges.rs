@@ -39,6 +39,9 @@ pub enum FaultKind {
     CantServe,
     /// A managed program needs the operator to repair a fault.
     AccountPool,
+    /// A confirmed sign-in mode change didn't start. No sign-in fault: the program's row
+    /// and the page say it apart from one.
+    ModeUnchanged,
 }
 
 /// A fault the Providers tab counts: where, what kind, and what is wrong with what mends
@@ -153,7 +156,7 @@ pub fn faults_counted(faults: &[Fault], programs: bool) -> Option<String> {
             olo_kit::words::count(unsigned, "1 program can’t sign in", "{n} programs can’t sign in")
         });
     }
-    let managed = of(FaultKind::AccountPool);
+    let managed = of(FaultKind::AccountPool) + of(FaultKind::ModeUnchanged);
     if managed > 0 {
         parts.push(olo_kit::words::count(managed, "1 Account Pool fault", "{n} Account Pool faults"));
     }
@@ -190,6 +193,16 @@ impl ArmadaApp {
                 let said = format!("{} · {why}", cli.display_name());
                 let at = faults.partition_point(|f| matches!(f.of, FaultOf::Program(_)));
                 faults.insert(at, Fault { of: FaultOf::Program(cli), kind: FaultKind::AccountPool, said });
+            }
+            // A confirmed mode change that didn't start stands until the next preview. A
+            // program with another fault is counted once, for that one.
+            for cli in crate::providers::PROGRAMS {
+                if faults.iter().any(|f| f.of == FaultOf::Program(cli)) {
+                    continue;
+                }
+                let Some(said) = self.mode_unchanged(cli) else { continue };
+                let at = faults.partition_point(|f| matches!(f.of, FaultOf::Program(_)));
+                faults.insert(at, Fault { of: FaultOf::Program(cli), kind: FaultKind::ModeUnchanged, said });
             }
         }
         faults
