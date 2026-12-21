@@ -34045,27 +34045,54 @@ search, filters and live tail (`reader::run_file`: only a regular
 file, opened without waiting, so a FIFO is refused rather than holding
 the reader; read whole, then followed as it grows, from the start again
 if it is cut short, as a screen started again under its name does, or
-when another file is renamed into its place, the old one read to its
-end first, its last line too if it wasn't ended; a new text's first
-line never goes on with an old one's. A name that comes to hold what
+written again in place, to any length (the last 64 bytes read, read
+again after each read, the one that finds nothing more too, aren't
+what they were; a rewrite that leaves those 64 bytes as they were is
+missed, and a file written again on every read is read from its start
+once a look), its last line first if it wasn't ended, or when
+another file is renamed into its place, the old one read to its end
+first, its last line too; a new text's first line never goes on with
+an old one's. Read once, its last line comes though no line break
+ends it, and a line not ended is given in pieces of 1 MiB at most, so
+what is kept of it stays bounded; the rest of that line, up to its
+line break, never goes on with a piece, though it starts with a space,
+and a line after the break still may. A name that comes to hold what
 can't be read, a FIFO or a link that can't be followed, ends it once
-the old file is read to its end and its lines are given. A name that
+the old file is read to its end and its lines are given, as a read
+that fails does (`--print` then exits 1). A name that
 is gone, or a link that names nothing for now, as logrotate leaves
 `app.log -> current` between moving the file away and making it
 again, is followed on: the old file is read on until a file is there
 again). Its lines are parsed as the
 journal's (`model::file_line`: tracing's time and level, Chromium's
 prefix, GLib's words, a panic as an error, indented lines going on with
-the one before); those without a time of their own take the file's.
+the one before); those without a time of their own take the file's,
+and their program is the file's name, on one line.
 Changing what is read restarts the reader with a new generation
 (`Logs::start`): the old one stops, what it already sent is dropped, and
 the list's kept cells (keyed by line) are keyed by the generation too.
 `olo-logs --print --file LOG` prints one for agents. With `--follow`,
 the newest line goes out at a look that finds nothing more, and a line
 that goes on with one already out (a log's last line, ended only when
-it is replaced) is written after it on a line of its own, in `--json`
-with that line's time, program, pid and level, unless it has a word
-the query leaves out (`-word`).
+it is replaced; a process's frame after another's line, as `Printer`
+keeps each process's last line) is written after it on a line of its
+own, in `--json` with that line's time, program, pid and level, unless
+it has a word the query leaves out (`-word`). A continuation that
+lets through a line only its words kept back writes that line whole
+then, after the lines written since, though the continuation takes
+it past 1 MiB. Such a line is kept up to 1 MiB, and let go of past
+that or once a word the query leaves out comes; those kept back hold
+16 MiB at most all told, the longest let go of first. Each
+continuation is looked through alone, with as much of the line's end
+as a word could start in, and a line written keeps only its time,
+program, pid and level. Process 0's last line is kept apart from the
+4097 other processes' that the journal's builder keeps. In the
+window, more text for a line judges its row by the search again (its
+words looked for in the whole line the first time it grows under the
+search, then only in what came since, kept for each process's growing
+line, up to 4097 processes): it comes in or goes, with the counts, the
+selection stays on its lines, and the line under the list is the one
+row still selected, if one is.
 
 - journal.rs: systemd's journal file format (JOURNAL_FILE_FORMAT.md): the
   header, entries through the chain of entry arrays, fields in data
