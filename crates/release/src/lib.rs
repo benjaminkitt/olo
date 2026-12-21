@@ -1253,6 +1253,67 @@ pub fn install_checked(
     tell: &mut dyn FnMut(&'static str, u64, u64),
     expected: Option<(&str, Option<&str>)>,
 ) -> Result<(Vec<String>, String), String> {
+    install_checking(prefix, repo, ask, cache, cancel, tell, expected, &mut || Ok::<(), std::convert::Infallible>(())).map_err(|stopped| match stopped {
+        NotInstalled::Failed(why) => why,
+        NotInstalled::Refused(never) => match never {},
+    })
+}
+
+/// Why [`install_repo_checking`] did not install.
+#[derive(Debug)]
+pub enum NotInstalled<E> {
+    /// Its `before_placing` refused, and what it gave as the reason.
+    /// Nothing under the prefix changed. (A prefix inside `upgrade` in the
+    /// cache is the exception: see [`install_repo_checking`].)
+    Refused(E),
+    /// Anything else, in the words [`install`] has for it. Where it failed
+    /// while Olo was being put, some of it may be put already: the next
+    /// install mends that.
+    Failed(String),
+}
+
+impl<E> From<String> for NotInstalled<E> {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+/// [`install_repo`], asking `before_placing` once the release is fetched
+/// and unpacked, as the last thing before anything under `prefix` changes.
+/// A fetch takes minutes, and what was true when it began (no screen runs
+/// on the Olo there) need not be true any more. Refused, the install ends
+/// there ([`NotInstalled::Refused`]) and `prefix` is as it was. What it
+/// unpacked stays in the cache until the next install, as after any
+/// install that failed. An archive it fetched stays too, and the next
+/// install of that release uses it again. Any other failure may have
+/// changed `prefix`.
+///
+/// `upgrade` in the cache is where installs unpack, and each one clears it
+/// first. A prefix or a given archive inside that folder is removed then,
+/// before `before_placing` is asked.
+pub fn install_repo_checking<E>(
+    prefix: &Path,
+    repo: Option<&str>,
+    ask: &Install,
+    cancel: &AtomicBool,
+    tell: &mut dyn FnMut(&'static str, u64, u64),
+    before_placing: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<(Vec<String>, String), NotInstalled<E>> {
+    install_checking(prefix, repo, ask, &cache_dir(), cancel, tell, None, before_placing)
+}
+
+/// [`install_checked`] and [`install_repo_checking`] both.
+#[allow(clippy::too_many_arguments)]
+fn install_checking<E>(
+    prefix: &Path,
+    repo: Option<&str>,
+    ask: &Install,
+    cache: &Path,
+    cancel: &AtomicBool,
+    tell: &mut dyn FnMut(&'static str, u64, u64),
+    expected: Option<(&str, Option<&str>)>,
+    before_placing: &mut dyn FnMut() -> Result<(), E>,
+) -> Result<(Vec<String>, String), NotInstalled<E>> {
     let mut installed = installed_in(prefix);
     // The newest release (its checksum file and commit known: recorded
     // as it's installed), or the archive given.
@@ -1270,7 +1331,7 @@ pub fn install_checked(
     if let Some((version, checksum)) = expected
         && !release.as_ref().is_some_and(|r| r.version == version && ask.tag.as_ref() == Some(&r.tag) && checksum.is_none_or(|sum| r.checksum() == sum))
     {
-        return Err("The release changed. Check again before installing.".into());
+        return Err(NotInstalled::Failed("The release changed. Check again before installing.".into()));
     }
     // (A part left out is one it "has": never fetched.)
     let sums = match &release {
@@ -1297,14 +1358,24 @@ pub fn install_checked(
     let olo = unpack_telling(&archives, &stage, cancel, Box::new(|done, all| tell("unpacking", done, all)))?;
     let version = version_of(&olo);
     if cancel.load(std::sync::atomic::Ordering::Relaxed) || release.as_ref().is_some_and(|r| r.version != version) {
-        return Err("The installation stopped before any programs were replaced.".into());
+        return Err(NotInstalled::Failed("The installation stopped before any programs were replaced.".into()));
+    }
+    // (Refused, nothing is removed: what was unpacked stays as after any
+    // install that failed, and the next one's unpacking clears it. Another
+    // install of this account may be putting Olo from the same folder.)
+    if let Err(why) = before_placing() {
+        return Err(NotInstalled::Refused(why));
     }
     let changed = place_prefix(&olo, prefix, &ask.retire, release.as_ref(), &mut |done, all| tell("installing", done, all))?;
-    // What was downloaded, only kept until it's in place: 2 GB in the
-    // cache otherwise.
+    // What was unpacked and downloaded is only kept until Olo is in place.
+    // (An archive that was given is the giver's to keep, in the cache
+    // folder too. Only `upgrade` is the installs' own, cleared above before
+    // anything is unpacked into it.)
     let _ = std::fs::remove_dir_all(&stage);
-    for a in archives.iter().filter(|a| a.starts_with(cache)) {
-        let _ = std::fs::remove_file(a);
+    if matches!(source.archive, Origin::Url(_)) {
+        for a in archives.iter().filter(|a| a.starts_with(cache)) {
+            let _ = std::fs::remove_file(a);
+        }
     }
     Ok((changed, version))
 }
@@ -1321,6 +1392,95 @@ mod tests {
         assert_eq!(expected("nonsense", "x"), None);
     }
 
+    /// An archive `name` of `files` (each its path, text and mode) made in
+    /// `dir`. Its SHA-256.
+    fn archive_in(dir: &Path, name: &str, files: &[(&str, &str, u32)]) -> String {
+        let path = dir.join(name);
+        let mut tar = tar::Builder::new(zstd::stream::write::Encoder::new(std::fs::File::create(&path).unwrap(), 1).unwrap());
+        for (file, text, mode) in files {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(text.len() as u64);
+            header.set_mode(*mode);
+            header.set_cksum();
+            tar.append_data(&mut header, file, text.as_bytes()).unwrap();
+        }
+        tar.into_inner().unwrap().finish().unwrap();
+        sha256_of(&path).unwrap()
+    }
+
+    /// Scratch for a test that names a file in it as a `String`, which an
+    /// install's `from` is: under the usual folder, or under `/var/tmp`
+    /// when the usual one's path is no UTF-8 and can't be said as one.
+    /// Made new and removed when dropped, as the usual one is.
+    fn utf8_scratch(prefix: &str) -> tempfile::TempDir {
+        if crate::test_dir::root().to_str().is_some() { crate::test_dir::new(prefix) } else { crate::test_dir::create(Path::new("/var/tmp"), prefix, 6) }
+    }
+
+    /// Two installs at once for one account, each for a prefix of its own.
+    /// The first is refused while the second waits between its unpacking
+    /// and its putting, and the second still installs: every install
+    /// unpacked into one folder, `upgrade`, and the first one's clearing
+    /// took what the second was about to put. A refusal removes nothing.
+    #[test]
+    fn an_install_that_is_refused_leaves_another_installs_unpacking_alone() {
+        /// How long either install waits on the other before the test
+        /// takes it for hung: a guard, never a measure.
+        const HANG_GUARD: Duration = Duration::from_secs(60);
+        let scratch = utf8_scratch("release-two-installs-");
+        let dir = scratch.path();
+        let sum = archive_in(dir, "olo-9-x86_64.tar.zst", &[("olo/VERSION", "9\n", 0o644), ("olo/bin/olo-session", "#!/bin/sh\n", 0o755)]);
+        std::fs::write(dir.join("olo-9-x86_64.tar.zst.sha256"), format!("{sum}  olo-9-x86_64.tar.zst\n")).unwrap();
+        let ask = Install { from: Some(dir.join("olo-9-x86_64.tar.zst").to_str().unwrap().to_owned()), ..Default::default() };
+        let (cache, first, second) = (dir.join("cache"), dir.join("first"), dir.join("second"));
+        let stop = AtomicBool::new(false);
+        let (unpacked, second_unpacked) = std::sync::mpsc::channel::<()>();
+        let (go_on, may_go_on) = std::sync::mpsc::channel::<()>();
+        let mut for_second = Some((unpacked, may_go_on));
+        std::thread::scope(|threads| {
+            let mut other = None;
+            let (ask, cache, stop, second) = (&ask, &cache, &stop, &second);
+            let refused = install_checking(&first, None, ask, cache, stop, &mut |_, _, _| {}, None, &mut || {
+                let (unpacked, may_go_on) = for_second.take().expect("asked once");
+                other = Some(threads.spawn(move || {
+                    install_checking(second, None, ask, cache, stop, &mut |_, _, _| {}, None, &mut || {
+                        unpacked.send(()).map_err(|e| e.to_string())?;
+                        may_go_on.recv_timeout(HANG_GUARD).map_err(|e| format!("not told to go on: {e}"))
+                    })
+                }));
+                second_unpacked.recv_timeout(HANG_GUARD).expect("the second install unpacks while the first waits to be told");
+                Err("a screen runs")
+            });
+            assert!(matches!(refused, Err(NotInstalled::Refused("a screen runs"))), "{refused:?}");
+            go_on.send(()).unwrap();
+            let (changed, version) = other.unwrap().join().unwrap().expect("the second install puts what it unpacked");
+            assert_eq!((changed, version.as_str()), (vec!["olo-session".to_owned()], "9"));
+        });
+        assert!(second.join("bin/olo-session").is_file() && !first.join("bin").exists());
+        assert_eq!(installed_in(&second).version.as_deref(), Some("9"));
+    }
+
+    /// An archive given to an install is the giver's to keep, in the cache
+    /// folder too (outside `upgrade`, where installs unpack): only what an
+    /// install fetched from a URL goes when it is done. Every archive under
+    /// the cache folder was removed after an install that went well, a
+    /// person's own among them.
+    #[test]
+    fn an_archive_given_from_the_cache_folder_is_kept() {
+        let scratch = utf8_scratch("release-given-");
+        let (cache, prefix) = (scratch.path().join("cache"), scratch.path().join("host"));
+        let given = cache.join("mine");
+        std::fs::create_dir_all(&given).unwrap();
+        let sum = archive_in(&given, "olo-9-x86_64.tar.zst", &[("olo/VERSION", "9\n", 0o644), ("olo/bin/olo-session", "#!/bin/sh\n", 0o755)]);
+        std::fs::write(given.join("olo-9-x86_64.tar.zst.sha256"), format!("{sum}  olo-9-x86_64.tar.zst\n")).unwrap();
+        let ask = Install { from: Some(given.join("olo-9-x86_64.tar.zst").to_str().unwrap().to_owned()), ..Default::default() };
+        let stop = AtomicBool::new(false);
+        let refused = install_checking(&prefix, None, &ask, &cache, &stop, &mut |_, _, _| {}, None, &mut || Err("a screen runs"));
+        assert!(matches!(refused, Err(NotInstalled::Refused("a screen runs"))), "{refused:?}");
+        assert!(given.join("olo-9-x86_64.tar.zst").is_file() && !prefix.join("bin").exists());
+        assert_eq!(install_with(&prefix, &ask, &cache, &stop, &mut |_, _, _| {}).unwrap().1, "9");
+        assert!(given.join("olo-9-x86_64.tar.zst").is_file() && given.join("olo-9-x86_64.tar.zst.sha256").is_file());
+    }
+
     /// A release installed from its files under a prefix: its programs
     /// and data there, what it is recorded, the archive given left where
     /// it was; and without a part (a Rex host's screens do without the
@@ -1328,28 +1488,16 @@ mod tests {
     /// isn't even beside the archive).
     #[test]
     fn a_release_is_installed_under_a_prefix_without_a_part_left_out() {
-        let scratch = crate::test_dir::new("release-install-");
+        let scratch = utf8_scratch("release-install-");
         let dir = scratch.path();
-        let archive = |name: &str, files: &[(&str, &str, u32)]| {
-            let path = dir.join(name);
-            let mut tar = tar::Builder::new(zstd::stream::write::Encoder::new(std::fs::File::create(&path).unwrap(), 1).unwrap());
-            for (file, text, mode) in files {
-                let mut header = tar::Header::new_gnu();
-                header.set_size(text.len() as u64);
-                header.set_mode(*mode);
-                header.set_cksum();
-                tar.append_data(&mut header, file, text.as_bytes()).unwrap();
-            }
-            tar.into_inner().unwrap().finish().unwrap();
-            sha256_of(&path).unwrap()
-        };
+        let archive = |name: &str, files: &[(&str, &str, u32)]| archive_in(dir, name, files);
         let olo = archive(
             "olo-9-x86_64.tar.zst",
             &[("olo/VERSION", "9\n", 0o644), ("olo/bin/olo-session", "#!/bin/sh\n", 0o755), ("olo/bin/olo-screen", "#!/bin/sh\n", 0o755), ("olo/share/olo/icons/a.svg", "<svg/>", 0o644)],
         );
         let walls = archive("olo-wallpapers-9.tar.zst", &[("olo/share/olo/wallpapers/hill.webp", "a hill", 0o644)]);
         std::fs::write(dir.join("olo-9-x86_64.tar.zst.sha256"), format!("{olo}  olo-9-x86_64.tar.zst\n{walls}  olo-wallpapers-9.tar.zst\n")).unwrap();
-        let from = Some(dir.join("olo-9-x86_64.tar.zst").to_string_lossy().into_owned());
+        let from = Some(dir.join("olo-9-x86_64.tar.zst").to_str().unwrap().to_owned());
         let stop = AtomicBool::new(false);
 
         // Without the wallpapers, whose file is gone meanwhile.
@@ -1357,6 +1505,17 @@ mod tests {
         let (host, cache) = (dir.join("host"), dir.join("cache"));
         let mut said = Vec::new();
         let ask = Install { from: from.clone(), without: vec!["olo-wallpapers-".into()], ..Default::default() };
+        // Refused once it is unpacked (a Rex host's screens began to run
+        // meanwhile): nothing is put.
+        let mut asked = 0;
+        let refused = install_checking(&host, None, &ask, &cache, &stop, &mut |_, _, _| {}, None, &mut || {
+            asked += 1;
+            assert!(cache.join("upgrade/olo/bin/olo-session").is_file() && !host.join("bin").exists(), "asked after the unpacking, before anything is put");
+            Err("a screen runs")
+        });
+        assert!(matches!(refused, Err(NotInstalled::Refused("a screen runs"))), "{refused:?}");
+        assert_eq!(asked, 1);
+        assert!(!host.join("bin").exists() && !host.join("share/olo/version").exists());
         let (changed, version) = install_with(&host, &ask, &cache, &stop, &mut |doing, _, _| {
             if said.last() != Some(&doing) {
                 said.push(doing);

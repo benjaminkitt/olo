@@ -1239,82 +1239,115 @@ pub(crate) fn screen_presence(name: &str, pid: i32) -> ScreenPresence {
     if pid <= 0 {
         return ScreenPresence::Unknown(format!("it names no process ({pid})"));
     }
-    screen_presence_from(name, pid, |file| match read_proc_file(format!("/proc/{pid}/{file}")) {
+    screen_presence_from(name, pid, |file| read_of_process(pid, file))
+}
+
+/// File `file` of process `pid`'s `/proc` folder, as the looks at a session
+/// take it: its bytes and whether they may be cut short ([`read_proc_file`]),
+/// None for a process that is no longer there (`ENOENT` before the file
+/// opens, `ESRCH` once it has), or why it couldn't be read.
+fn read_of_process(pid: i32, file: &str) -> Result<Option<(Vec<u8>, bool)>, String> {
+    match read_proc_file(format!("/proc/{pid}/{file}")) {
         Ok(read) => Ok(Some(read)),
         Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => Ok(None),
         Err(e) => Err(format!("/proc/{pid}/{file}: {e}")),
-    })
+    }
 }
 
 /// [`screen_presence`], by what `read` gives of the process's `/proc` files
-/// (`stat`, `cmdline`, `environ`): its bytes and whether they may be cut
-/// short ([`read_proc_file`]), None for a file of a process that is no
-/// longer there, or why it couldn't be read.
-fn screen_presence_from(name: &str, pid: i32, mut read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> ScreenPresence {
-    use ScreenPresence::{Gone, Running, Unknown};
+/// ([`read_of_process`]).
+fn screen_presence_from(name: &str, pid: i32, read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> ScreenPresence {
+    match session_environ_from(name, pid, read) {
+        Ok(Some(_)) => ScreenPresence::Running,
+        Ok(None) => ScreenPresence::Gone,
+        Err(why) => ScreenPresence::Unknown(why),
+    }
+}
+
+/// What was read of the environment of a screen's session.
+struct SessionEnviron {
+    /// Its command line, so pre-rename `tabula-session` precedence is preserved.
+    cmdline: Vec<u8>,
+    /// Its entries that are whole, each up to its NUL.
+    whole: Vec<u8>,
+    /// Whether it is cut short, or may be: more entries can have followed.
+    cut: bool,
+}
+
+/// The environment of process `pid` where it is screen `name`'s session, by
+/// what `read` gives of its `/proc` files (`stat`, `cmdline`, `environ`:
+/// [`read_of_process`]). None for no such process, one that has ended, or
+/// another program's. An error where that can't be known: the screen may
+/// run. One reading for every look at a session, so that a session in the
+/// middle of `exec` is taken for stopped by none of them.
+fn session_environ_from(name: &str, pid: i32, mut read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> Result<Option<SessionEnviron>, String> {
     /// The flag of a kernel thread in `stat`'s flags (the kernel's `PF_KTHREAD`).
     const KERNEL_THREAD: u64 = 0x0020_0000;
-    let mut inspect = || -> Result<ScreenPresence, String> {
-        let Some((stat, _)) = read("stat")? else { return Ok(Gone) };
-        // (Read as bytes, after the last `)`: a program's name can hold any
-        // bytes, a `)` and ones that are no UTF-8 among them. The state is
-        // the first field there and the flags the seventh.)
-        let fields: Vec<&[u8]> = stat.iter().rposition(|b| *b == b')').map(|at| stat[at + 1..].split(|b| b.is_ascii_whitespace()).filter(|f| !f.is_empty()).collect()).unwrap_or_default();
-        let Some(state) = fields.first().and_then(|state| state.first()) else { return Err(format!("/proc/{pid}/stat has no state in it")) };
-        if matches!(state, b'Z' | b'X' | b'x') {
-            return Ok(Gone);
-        }
-        // (The command line before the environment: a number given again to
-        // another account's process is no session, and its environment,
-        // which this account can't read, is never asked for.)
-        let Some((cmdline, _)) = read("cmdline")? else { return Ok(Gone) };
-        // (A process in the middle of `exec` has neither a command line nor
-        // an environment for a moment, and a session replaces itself in
-        // place after an upgrade: it runs. A process that is ending reads
-        // the same until it is a zombie. A kernel thread never has a
-        // command line, and one given a stopped screen's number is no
-        // session.)
-        let between = || format!("process {pid} is starting or ending");
-        if cmdline.is_empty() {
-            let flags = fields.get(6).and_then(|flags| std::str::from_utf8(flags).ok()).and_then(|flags| flags.parse::<u64>().ok());
-            return match flags {
-                Some(flags) if flags & KERNEL_THREAD != 0 => Ok(Gone),
-                Some(_) => Err(between()),
-                None => Err(format!("/proc/{pid}/stat has no flags in it")),
-            };
-        }
-        // (A first argument cut before its NUL is not known to be another
-        // program's: a long path to `olo-session` begins like any other.)
-        if !cmdline.contains(&0) {
-            return Err(between());
-        }
-        if !is_session_cmdline(&cmdline) {
-            return Ok(Gone);
-        }
-        let Some((environ, may_be_cut)) = read("environ")? else { return Ok(Gone) };
-        if environ.is_empty() {
-            return Err(between());
-        }
-        // (Only what is said whole, up to a NUL: an environment cut short
-        // says `OLO_SCREEN=work` of screen `workspace`, or stops before the
-        // screen's name. This screen's name first: with another's beside
-        // it, the session is still this screen's. Then an environment that
-        // is cut, or may be, says no more: this screen's name can be in
-        // what is missing, whatever other name came before. Read whole,
-        // another screen's name is known, and no screen's name is not.)
-        let whole = environ.iter().rposition(|b| *b == 0).map_or(&[][..], |end| &environ[..end]);
-        let wanted = format!("OLO_SCREEN={name}");
-        if whole.split(|b| *b == 0).any(|v| v == wanted.as_bytes()) {
-            Ok(Running)
-        } else if may_be_cut || !environ.ends_with(&[0]) {
-            Err(format!("process {pid}'s environment was not read whole"))
-        } else if whole.split(|b| *b == 0).any(|v| v.starts_with(b"OLO_SCREEN=")) {
-            Ok(Gone)
-        } else {
-            Err(format!("process {pid} is a session whose environment names no screen"))
-        }
-    };
-    inspect().unwrap_or_else(Unknown)
+    let Some((stat, _)) = read("stat")? else { return Ok(None) };
+    // (Read as bytes, after the last `)`: a program's name can hold any
+    // bytes, a `)` and ones that are no UTF-8 among them. The state is
+    // the first field there and the flags the seventh.)
+    let fields: Vec<&[u8]> = stat.iter().rposition(|b| *b == b')').map(|at| stat[at + 1..].split(|b| b.is_ascii_whitespace()).filter(|f| !f.is_empty()).collect()).unwrap_or_default();
+    let Some(state) = fields.first().and_then(|state| state.first()) else { return Err(format!("/proc/{pid}/stat has no state in it")) };
+    if matches!(state, b'Z' | b'X' | b'x') {
+        return Ok(None);
+    }
+    // (The command line before the environment: a number given again to
+    // another account's process is no session, and its environment,
+    // which this account can't read, is never asked for.)
+    let Some((cmdline, _)) = read("cmdline")? else { return Ok(None) };
+    // (A process in the middle of `exec` has neither a command line nor
+    // an environment for a moment, and a session replaces itself in
+    // place after an upgrade: it runs. A process that is ending reads
+    // the same until it is a zombie. A kernel thread never has a
+    // command line, and one given a stopped screen's number is no
+    // session.)
+    let between = || format!("process {pid} is starting or ending");
+    if cmdline.is_empty() {
+        let flags = fields.get(6).and_then(|flags| std::str::from_utf8(flags).ok()).and_then(|flags| flags.parse::<u64>().ok());
+        return match flags {
+            Some(flags) if flags & KERNEL_THREAD != 0 => Ok(None),
+            Some(_) => Err(between()),
+            None => Err(format!("/proc/{pid}/stat has no flags in it")),
+        };
+    }
+    // (A first argument cut before its NUL is not known to be another
+    // program's: a long path to `olo-session` begins like any other.)
+    if !cmdline.contains(&0) {
+        return Err(between());
+    }
+    if !is_session_cmdline(&cmdline) {
+        return Ok(None);
+    }
+    let Some((environ, may_be_cut)) = read("environ")? else { return Ok(None) };
+    if environ.is_empty() {
+        return Err(between());
+    }
+    // (Only what is said whole, up to a NUL: an environment cut short
+    // says `OLO_SCREEN=work` of screen `workspace`, or stops before the
+    // screen's name. This screen's name first: with another's beside
+    // it, the session is still this screen's. Then an environment that
+    // is cut, or may be, says no more: this screen's name can be in
+    // what is missing, whatever other name came before. Read whole,
+    // another screen's name is known, and no screen's name is not.)
+    let cut = may_be_cut || !environ.ends_with(&[0]);
+    let mut whole = environ;
+    whole.truncate(whole.iter().rposition(|b| *b == 0).unwrap_or(0));
+    let primary = if olo_rex_link::screen_session_executable(&cmdline) == Some(b"tabula-session") { b"TABULA_SCREEN=".as_slice() } else { b"OLO_SCREEN=".as_slice() };
+    if whole.split(|b| *b == 0).any(|v| v.strip_prefix(primary) == Some(name.as_bytes())) || (!cut && olo_rex_link::screen_session_name(&cmdline, &whole) == Some(name.as_bytes())) {
+        Ok(Some(SessionEnviron { cmdline, whole, cut }))
+    } else if cut {
+        Err(environ_cut(pid))
+    } else if olo_rex_link::screen_session_name(&cmdline, &whole).is_some() {
+        Ok(None)
+    } else {
+        Err(format!("process {pid} is a session whose environment names no screen"))
+    }
+}
+
+/// Why an environment that is cut short, or may be, says no more.
+fn environ_cut(pid: i32) -> String {
+    format!("process {pid}'s environment was not read whole")
 }
 
 /// Whether process `pid` is alive (not zombie), runs `olo-session` /
@@ -3114,6 +3147,7 @@ pub(crate) fn probe_last_used_at(dir_fd: &OwnedFd) -> LastUsedProbe {
 }
 
 /// Tri-state session liveness verification for a pinned PID (Item 1 / Findings 5, 9, 11, 12).
+#[derive(Debug, PartialEq, Eq)]
 enum PidVerify {
     Alive,
     DeadOrUnrelated,
@@ -3129,43 +3163,46 @@ fn fstat_dev_ino(fd: &OwnedFd) -> io::Result<(u64, u64)> {
     Ok((st.st_dev as u64, st.st_ino as u64))
 }
 
+/// Whether process `pid` is screen `name`'s session in the runtime folder
+/// `rt_path` (open as `rt_dir_fd`), for a guarded stop, delete or clear.
 fn verify_session_process(name: &str, rt_dir_fd: &OwnedFd, rt_path: &Path, pid: i32) -> PidVerify {
     if pid <= 0 {
         return PidVerify::Unverifiable(format!("descriptor for {name} has invalid session pid {pid}"));
     }
-    let stat = match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(s) => s,
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound) || e.raw_os_error() == Some(libc::ESRCH) => return PidVerify::DeadOrUnrelated,
-        Err(e) => return PidVerify::Unverifiable(format!("couldn't inspect session pid {pid} stat: {e}")),
+    verify_session_process_from(name, rt_dir_fd, rt_path, pid, |file| read_of_process(pid, file))
+}
+
+/// [`verify_session_process`], by what `read` gives of the process's `/proc`
+/// files ([`read_of_process`]). The reading is an install's own
+/// ([`session_environ_from`]). A session replaces itself in place after an
+/// upgrade, and for a moment has no command line, or an environment that is
+/// empty or cut short. Read as stopped then, a guarded delete took the
+/// history and state of a screen that ran.
+fn verify_session_process_from(name: &str, rt_dir_fd: &OwnedFd, rt_path: &Path, pid: i32, read: impl FnMut(&str) -> Result<Option<(Vec<u8>, bool)>, String>) -> PidVerify {
+    let unknown = |why: String| PidVerify::Unverifiable(format!("couldn't inspect session pid {pid}: {why}"));
+    let environ = match session_environ_from(name, pid, read) {
+        Ok(Some(environ)) => environ,
+        Ok(None) => return PidVerify::DeadOrUnrelated,
+        Err(why) => return unknown(why),
     };
-    let Some(state) = stat.rsplit_once(')').and_then(|(_, rest)| rest.trim_start().as_bytes().first().copied()) else {
-        return PidVerify::Unverifiable(format!("malformed /proc/{pid}/stat"));
+    // (Where its settings are, among the entries read whole. With none
+    // there, an environment that is cut or may be can have it in what is
+    // missing, so which runtime folder the session belongs to isn't known.)
+    let primary_settings = if olo_rex_link::screen_session_executable(&environ.cmdline) == Some(b"tabula-session") {
+        b"TABULA_APP_SERVER_SETTINGS=".as_slice()
+    } else {
+        b"OLO_APP_SERVER_SETTINGS=".as_slice()
     };
-    if matches!(state, b'Z' | b'X' | b'x') {
-        return PidVerify::DeadOrUnrelated;
+    let has_primary = environ.whole.split(|b| *b == 0).any(|v| v.starts_with(primary_settings));
+    if environ.cut && !has_primary {
+        return unknown(environ_cut(pid));
     }
-    let cmdline = match std::fs::read(format!("/proc/{pid}/cmdline")) {
-        Ok(c) => c,
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound) || e.raw_os_error() == Some(libc::ESRCH) => return PidVerify::DeadOrUnrelated,
-        Err(e) => return PidVerify::Unverifiable(format!("couldn't inspect session pid {pid} cmdline: {e}")),
-    };
-    if !is_session_cmdline(&cmdline) {
-        return PidVerify::DeadOrUnrelated;
-    }
-    let environ = match std::fs::read(format!("/proc/{pid}/environ")) {
-        Ok(e) => e,
-        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound) || e.raw_os_error() == Some(libc::ESRCH) => return PidVerify::DeadOrUnrelated,
-        Err(e) => return PidVerify::Unverifiable(format!("couldn't inspect session pid {pid} environ: {e}")),
-    };
-    if olo_rex_link::screen_session_name(&cmdline, &environ) != Some(name.as_bytes()) {
-        return PidVerify::DeadOrUnrelated;
-    }
+    let settings = olo_rex_link::screen_session_settings(&environ.cmdline, &environ.whole);
     // Item 1 (Findings 5, 9, 11, 12): compare runtime/settings directory identity
     // via `(dev, ino)` rather than raw path strings so symlinked spellings like
     // `/var/run/user/UID` vs `/run/user/UID` match. Treat any unexplained identity
     // mismatch on a live `olo-session` for `name` as an observation error (fail
     // closed, NEVER classify as stopped!).
-    let settings = olo_rex_link::screen_session_settings(&cmdline, &environ);
     if let Some(settings) = settings.filter(|path| !path.is_empty()) {
         use std::os::unix::ffi::OsStrExt as _;
         let settings_path = Path::new(std::ffi::OsStr::from_bytes(settings));
@@ -4644,11 +4681,26 @@ fn option(args: &[String], flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned()
 }
 
+/// Why an install leaves Olo as it is for its screens.
+#[derive(Debug)]
+enum Held {
+    /// These run on it.
+    Screens(Vec<String>),
+    /// They couldn't be checked, and why: some may run.
+    Unchecked(String),
+}
+
+/// Olo put under `prefix` by `put`, unless it is here already or screens
+/// run on it (`running`: their names). The screens are looked for twice:
+/// before anything is fetched, and again by `put`, which is given that
+/// second look to ask as the last thing before it changes anything under
+/// `prefix`. Fetching and unpacking take minutes, and a screen started
+/// meanwhile had its programs replaced under it.
 fn install_olo(
     prefix: &Path,
     wanted: Option<&olo_release::Release>,
-    running: impl FnOnce() -> Result<Vec<String>, String>,
-    put: impl FnOnce() -> Result<(Vec<String>, String), String>,
+    running: impl Fn() -> Result<Vec<String>, String>,
+    put: impl FnOnce(&mut dyn FnMut() -> Result<(), Held>) -> Result<(Vec<String>, String), olo_release::NotInstalled<Held>>,
 ) -> Result<serde_json::Value, String> {
     // A handoff can stop the installer after it writes version but before
     // it writes release.json. Let the next install finish the repair. The
@@ -4670,14 +4722,28 @@ fn install_olo(
     // (Asked whatever is installed: a session outlasts a version file that
     // went, and `olo-screen` itself. Screens that couldn't be checked may
     // run, so Olo is left as it is for them too.)
-    let running = running().map_err(|why| format!("Olo was left as it is. The screens that run here could not be checked: {why}"))?;
-    if !running.is_empty() {
-        return Ok(
-            json!({ "installed": here, "changed": 0, "held": running, "how": "screens run on the Olo that is here, and each would reload a moment after it changed: `olo screen install` again once they are stopped, or `olo screen install --under-screens`" }),
-        );
+    let mut look = || match running() {
+        Ok(screens) if screens.is_empty() => Ok(()),
+        Ok(screens) => Err(Held::Screens(screens)),
+        Err(why) => Err(Held::Unchecked(why)),
+    };
+    // (What is installed is read as the answer is made: another install
+    // may have put another Olo here while this one fetched, and the screens
+    // that hold this one run on that.)
+    let left = |held: Held| match held {
+        Held::Screens(running) => Ok(
+            json!({ "installed": read_installed_version(prefix), "changed": 0, "held": running, "how": "screens run on the Olo that is here, and each would reload a moment after it changed: `olo screen install` again once they are stopped, or `olo screen install --under-screens`" }),
+        ),
+        Held::Unchecked(why) => Err(format!("Olo was left as it is. The screens that run here could not be checked: {why}")),
+    };
+    if let Err(held) = look() {
+        return left(held);
     }
-    let (changed, version) = put()?;
-    Ok(json!({ "installed": version, "changed": changed.len() }))
+    match put(&mut look) {
+        Ok((changed, version)) => Ok(json!({ "installed": version, "changed": changed.len() })),
+        Err(olo_release::NotInstalled::Refused(held)) => left(held),
+        Err(olo_release::NotInstalled::Failed(why)) => Err(why),
+    }
 }
 
 /// The repository whose releases `install` fetches, or None for the
@@ -4733,7 +4799,7 @@ fn install(args: &[String]) -> ! {
         &prefix,
         wanted.as_ref(),
         || if args.iter().any(|a| a == "--under-screens") { Ok(Vec::new()) } else { running_screens() },
-        || olo_release::install_repo(&prefix, repo.as_deref(), &ask, &AtomicBool::new(false), &mut |doing, done, all| told.tell(doing, done, all)),
+        |before_placing| olo_release::install_repo_checking(&prefix, repo.as_deref(), &ask, &AtomicBool::new(false), &mut |doing, done, all| told.tell(doing, done, all), before_placing),
     );
     let reply = result.unwrap_or_else(|e| {
         say(json!({ "error": e }));
@@ -5515,8 +5581,13 @@ mod tests {
         fs::create_dir_all(payload.join("bin")).unwrap();
         fs::write(payload.join("bin/olo-screen"), b"screen").unwrap();
         fs::write(payload.join("VERSION"), &release.version).unwrap();
-        let put = || place_prefix(&payload, &prefix, &[], Some(&release), &mut |_, _| {}).map(|changed| (changed, release.version.clone()));
-        put().unwrap();
+        // (As `olo_release::install_repo_checking` does once it has fetched
+        // and unpacked: the screens asked again, then Olo put.)
+        let put = |before_placing: &mut dyn FnMut() -> Result<(), Held>| -> Result<(Vec<String>, String), olo_release::NotInstalled<Held>> {
+            before_placing().map_err(olo_release::NotInstalled::Refused)?;
+            Ok(place_prefix(&payload, &prefix, &[], Some(&release), &mut |_, _| {}).map(|changed| (changed, release.version.clone()))?)
+        };
+        put(&mut || Ok(())).unwrap();
 
         let share = prefix.join("share/olo");
         let record = share.join("release.json");
@@ -5526,7 +5597,7 @@ mod tests {
         assert_eq!(held["held"], json!(["work"]), "{held}");
         assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
         // Screens that couldn't be checked may run: nothing is put under them.
-        let unchecked = || install_olo(&prefix, Some(&release), || Err("work.json is no screen's record".into()), || panic!("installed under screens that were not checked"));
+        let unchecked = || install_olo(&prefix, Some(&release), || Err("work.json is no screen's record".into()), |_| panic!("installed under screens that were not checked"));
         assert_eq!(unchecked().unwrap_err(), "Olo was left as it is. The screens that run here could not be checked: work.json is no screen's record");
         assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
         // A session outlasts the version file: with none, the screens are
@@ -5535,16 +5606,58 @@ mod tests {
         let was = fs::read(&version).unwrap();
         fs::remove_file(&version).unwrap();
         assert!(unchecked().is_err());
-        let held = install_olo(&prefix, Some(&release), || Ok(vec!["work".into()]), || panic!("installed under a running screen")).unwrap();
+        let held = install_olo(&prefix, Some(&release), || Ok(vec!["work".into()]), |_| panic!("installed under a running screen")).unwrap();
         assert_eq!((&held["held"], &held["installed"]), (&json!(["work"]), &json!(null)), "{held}");
         fs::write(&version, was).unwrap();
+        // A screen that starts while Olo is fetched is seen by the second
+        // look, right before Olo is put: nothing is put under it either.
+        // And a second look that fails is said as the first is.
+        let looks = std::cell::Cell::new(0);
+        let second = |then: Result<Vec<String>, String>| {
+            looks.set(0);
+            install_olo(
+                &prefix,
+                Some(&release),
+                || {
+                    looks.set(looks.get() + 1);
+                    if looks.get() == 1 { Ok(Vec::new()) } else { then.clone() }
+                },
+                put,
+            )
+        };
+        let held = second(Ok(vec!["work".into()])).unwrap();
+        assert_eq!((&held["held"], held["installed"].as_str(), looks.get()), (&json!(["work"]), Some(release.version.as_str()), 2), "{held}");
+        assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
+        assert_eq!(second(Err("work.json is no screen's record".into())).unwrap_err(), "Olo was left as it is. The screens that run here could not be checked: work.json is no screen's record");
+        assert_eq!(read_installed_tag(&prefix).as_deref(), Some("v2026.12.10"));
+        // Another install put another Olo here while this one fetched, and
+        // a screen runs on it: the held reply names the Olo that is here
+        // now, as the status after it does.
+        let before = fs::read(&version).unwrap();
+        looks.set(0);
+        let held = install_olo(
+            &prefix,
+            Some(&release),
+            || {
+                looks.set(looks.get() + 1);
+                Ok(if looks.get() == 1 { Vec::new() } else { vec!["work".into()] })
+            },
+            |before_placing| {
+                fs::write(&version, "2026.12.11-abcdef01\n").unwrap();
+                before_placing().map_err(olo_release::NotInstalled::Refused)?;
+                panic!("installed under a running screen")
+            },
+        )
+        .unwrap();
+        assert_eq!((&held["held"], held["installed"].as_str()), (&json!(["work"]), Some("2026.12.11-abcdef01")), "{held}");
+        fs::write(&version, before).unwrap();
 
         let repair = || {
             let first = install_olo(&prefix, Some(&release), || Ok(Vec::new()), put).unwrap();
             assert!(first.get("was").is_none(), "{first}");
             assert_eq!(read_installed_meta(&prefix).0.as_ref(), Some(&release.version));
             assert_eq!(read_installed_tag(&prefix).as_ref(), Some(&release.tag));
-            let again = install_olo(&prefix, Some(&release), || Ok(Vec::new()), || panic!("installed twice")).unwrap();
+            let again = install_olo(&prefix, Some(&release), || Ok(Vec::new()), |_| panic!("installed twice")).unwrap();
             assert_eq!(again["was"], true);
         };
         repair();
@@ -5849,15 +5962,18 @@ mod tests {
         std::fs::create_dir_all(&trash_root).unwrap();
 
         let spawn_session = |name: &str| {
-            Command::new("/bin/sleep")
+            let mut session = Command::new("/bin/sleep")
                 .arg0("olo-session")
                 .arg("60")
+                .env_clear()
                 .env("OLO_SCREEN", name)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()
-                .unwrap()
+                .unwrap();
+            past_exec(&mut session, name);
+            session
         };
         let write_rt = |rt: &Path, name: &str, pid: i32, started: u64| {
             std::fs::write(
@@ -5898,15 +6014,17 @@ mod tests {
                 drop(f);
                 tx.send(blocked).unwrap();
                 let _guard = acquire_runtime_locks(std::slice::from_ref(&rt_c), "s1", Duration::from_secs(5), true).unwrap();
-                let s_new = Command::new("/bin/sleep")
+                let mut s_new = Command::new("/bin/sleep")
                     .arg0("olo-session")
                     .arg("60")
+                    .env_clear()
                     .env("OLO_SCREEN", "s1")
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .spawn()
                     .unwrap();
+                past_exec(&mut s_new, "s1");
                 std::fs::write(
                     rt_c.join("s1.json"),
                     serde_json::to_vec(&json!({
@@ -6072,6 +6190,7 @@ mod tests {
         let mut s_mig = Command::new("/bin/sleep")
             .arg0("olo-session")
             .arg("60")
+            .env_clear()
             .env("OLO_SCREEN", "mig")
             .env("OLO_APP_SERVER_SETTINGS", rt_old.join("mig-settings.json"))
             .stdin(std::process::Stdio::null())
@@ -6079,6 +6198,7 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        past_exec(&mut s_mig, "mig");
         // Item 1 / F11: Putting `s_mig`'s PID into `rt_new/mig.json` (WRONG runtime dir!) MUST fail closed
         // with `RunningProbe::Unverifiable` (NEVER aliasing `s_mig` as `Running` AND NEVER classifying as `Stopped`!).
         let desc = json!({
@@ -6338,12 +6458,14 @@ mod tests {
         let mut s_pin = Command::new("/bin/sleep")
             .arg0("olo-session")
             .arg("60")
+            .env_clear()
             .env("OLO_SCREEN", "pin_stop")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
+        past_exec(&mut s_pin, "pin_stop");
         std::fs::write(
             rt_dir.join("pin_stop.json"),
             serde_json::to_vec(&json!({
@@ -6681,6 +6803,48 @@ mod tests {
         assert!(still_alive, "agy-r1 F5: missing session_start_ticks silently SIGKILL'd supervisor without scanning descendants!");
     }
 
+    /// Waits until `child`, a stand-in for the session of `screen`, is past
+    /// its `exec`: its command line names a session and ends whole, and its
+    /// environment says `OLO_SCREEN` is `screen`. `spawn` returns before
+    /// the kernel has filled in the new program's arguments and
+    /// environment, and until then both read empty, which a guarded action
+    /// refuses as a session that is starting or ending. A stand-in that
+    /// ended, or can't be read, fails the test at once. The hang guard is
+    /// for one that runs and never shows it.
+    fn past_exec(child: &mut std::process::Child, screen: &str) {
+        /// Ends and reaps the stand-in unless it showed itself: a panic
+        /// below leaves no process behind.
+        struct Unready<'a>(&'a mut std::process::Child, bool);
+        impl Drop for Unready<'_> {
+            fn drop(&mut self) {
+                if self.1 {
+                    let _ = self.0.kill();
+                    let _ = self.0.wait();
+                }
+            }
+        }
+        let mut unready = Unready(child, true);
+        let (wanted, pid) = (format!("OLO_SCREEN={screen}"), unready.0.id());
+        let said = |file: &str| match std::fs::read(format!("/proc/{pid}/{file}")) {
+            Ok(said) => said,
+            Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => Vec::new(),
+            Err(e) => panic!("/proc/{pid}/{file}: {e}"),
+        };
+        let hang_guard = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(ended) = unready.0.try_wait().expect("the stand-in's state") {
+                panic!("the stand-in for screen {screen} ended ({ended})");
+            }
+            let (cmdline, environ) = (said("cmdline"), said("environ"));
+            if cmdline.ends_with(&[0]) && is_session_cmdline(&cmdline) && environ.ends_with(&[0]) && environ.split(|b| *b == 0).any(|v| v == wanted.as_bytes()) {
+                unready.1 = false;
+                return;
+            }
+            assert!(Instant::now() < hang_guard, "the stand-in for screen {screen} never showed its command line and environment");
+            std::thread::yield_now();
+        }
+    }
+
     /// A process a test starts to stand for a screen's session: `/bin/sleep`
     /// run as `program`, named `olo-session` on its command line, with
     /// `OLO_SCREEN` set to `screen`. Ended and reaped when dropped.
@@ -6690,27 +6854,7 @@ mod tests {
         fn start(program: &Path, screen: &str) -> StandIn {
             let quiet = std::process::Stdio::null;
             let mut session = StandIn(Command::new(program).arg0("olo-session").arg("300").env_clear().env("OLO_SCREEN", screen).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn().unwrap());
-            // (Started is not yet there to read: `spawn` returns before the
-            // kernel has filled in the new program's arguments and
-            // environment, and until then both read empty. The environment
-            // is filled in last. A stand-in that ended, or can't be read,
-            // fails the test at once. The hang guard is for one that runs
-            // and never shows it.)
-            let (wanted, environ) = (format!("OLO_SCREEN={screen}"), format!("/proc/{}/environ", session.pid()));
-            let hang_guard = Instant::now() + Duration::from_secs(60);
-            loop {
-                if let Some(ended) = session.0.try_wait().expect("the stand-in's state") {
-                    panic!("the stand-in for screen {screen} ended ({ended})");
-                }
-                match std::fs::read(&environ) {
-                    Ok(said) if said.split(|b| *b == 0).any(|v| v == wanted.as_bytes()) => break,
-                    Ok(_) => {}
-                    Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {}
-                    Err(e) => panic!("{environ}: {e}"),
-                }
-                assert!(Instant::now() < hang_guard, "the stand-in for screen {screen} never showed its environment");
-                std::thread::yield_now();
-            }
+            past_exec(&mut session.0, screen);
             session
         }
 
@@ -6905,6 +7049,56 @@ mod tests {
         assert_eq!(seen("S", user, Some(session), Some(Some(b"OLO_SCREEN=other\0OLO_SCREEN=work\0"))), Running, "this screen's name beside another's");
         assert_eq!(screen_presence_from("work", 7, |_| Ok(None)), Gone, "no such process");
         assert_eq!(screen_presence_from("work", 7, |file| Err(format!("{file}: Permission denied"))), Unknown("stat: Permission denied".into()));
+    }
+
+    /// A guarded stop, delete or clear reads a session as an install's look
+    /// does. A session in the middle of `exec` has no command line, or an
+    /// environment that is empty or cut short, for a moment. Read as
+    /// stopped then, a guarded delete took the history and state of a
+    /// screen that ran. And a session whose program name is no UTF-8 could
+    /// not be read at all.
+    #[test]
+    fn a_guarded_action_does_not_take_a_session_in_mid_exec_for_stopped() {
+        use PidVerify::{Alive, DeadOrUnrelated, Unverifiable};
+        use std::os::unix::ffi::OsStrExt as _;
+        let scratch = tempfile::tempdir().unwrap();
+        let rt = Folder::open(scratch.path()).unwrap().unwrap();
+        // What is read of process 7: its name, state and flags in `stat`,
+        // its command line, and its environment, which may be cut short.
+        let seen = |comm: &[u8], state: &str, flags: &str, cmdline: &[u8], environ: &[u8], may_be_cut: bool| {
+            verify_session_process_from("work", &rt.fd, &rt.path, 7, |file| match file {
+                "stat" => Ok(Some(([b"7 (".as_slice(), comm, format!(") {state} 1 7 7 0 -1 {flags} 0 0").as_bytes()].concat(), false))),
+                "cmdline" => Ok(Some((cmdline.to_vec(), false))),
+                "environ" => Ok(Some((environ.to_vec(), may_be_cut))),
+                other => panic!("{other} was read"),
+            })
+        };
+        let unknown = |why: &str| Unverifiable(format!("couldn't inspect session pid 7: {why}"));
+        let (between, cut) = (unknown("process 7 is starting or ending"), unknown("process 7's environment was not read whole"));
+        let (session, user, kernel) = (&b"/opt/olo/bin/olo-session\0"[..], "4194560", "69238880");
+        // (Its settings are in this runtime folder, as a session's are.)
+        let settings = [b"OLO_APP_SERVER_SETTINGS=".as_slice(), scratch.path().join("work-settings.json").as_os_str().as_bytes(), b"\0"].concat();
+        let whole = [b"A=1\0OLO_SCREEN=work\0".as_slice(), &settings].concat();
+        assert_eq!(seen(b"olo-session", "S", user, session, &whole, false), Alive);
+        assert_eq!(seen(b"olo-session", "S", user, session, b"OLO_SCREEN=work\0", false), Alive, "a session that names no settings");
+        // In the middle of `exec`: none of these says the screen stopped.
+        assert_eq!(seen(b"olo-session", "R", user, b"", &whole, false), between, "no command line yet");
+        assert_eq!(seen(b"olo-session", "R", user, b"/home/user/.local/share/olo/desk", &whole, false), between, "a command line cut short");
+        assert_eq!(seen(b"olo-session", "R", user, session, b"", false), between, "no environment yet");
+        assert_eq!(seen(b"olo-session", "S", user, session, b"A=1\0OLO_SCR", false), cut, "cut before the screen's name");
+        assert_eq!(seen(b"olo-session", "S", user, session, b"PATH=/usr/bin\0", true), cut, "cut between two entries, for all that is known");
+        // Its settings say which runtime folder the session belongs to.
+        // Cut before them, that isn't known either.
+        assert_eq!(seen(b"olo-session", "S", user, session, b"OLO_SCREEN=work\0OLO_APP_SERVER_SET", false), cut, "cut within its settings");
+        assert_eq!(seen(b"olo-session", "S", user, session, b"OLO_SCREEN=work\0", true), cut, "cut before its settings, for all that is known");
+        assert_eq!(seen(b"olo-session", "S", user, session, &[whole.as_slice(), b"B="].concat(), false), Alive, "cut after both");
+        // And what is known to be no session of this screen still is.
+        assert_eq!(seen(b"sleep", "S", user, b"/usr/bin/sleep\x00300\x00", &whole, false), DeadOrUnrelated, "another program");
+        assert_eq!(seen(b"olo-session", "Z", user, b"", b"", false), DeadOrUnrelated, "a zombie");
+        assert_eq!(seen(b"kworker/0:1", "I", kernel, b"", b"", false), DeadOrUnrelated, "a kernel thread");
+        assert_eq!(seen(b"olo-session", "S", user, session, b"OLO_SCREEN=other\0", false), DeadOrUnrelated, "another screen's session");
+        // `stat` is read as bytes: a program's name can hold any.
+        assert_eq!(seen(b"olo-\xffsession)", "S", user, session, &whole, false), Alive, "a program name that is no UTF-8");
     }
 
     /// What is read of a file says whether it may be cut short: only when

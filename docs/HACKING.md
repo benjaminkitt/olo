@@ -33302,9 +33302,40 @@ installed and ready to use").
   which is right on a desktop after an upgrade the person chose and
   nothing to do to another agent in the middle of a page. `install`
   that would change Olo lists the screens first and, where any run,
-  leaves Olo as it is and says which (`held`, status 4;
-  `--under-screens` goes ahead). Chrome and the font are put all the
-  same. `tools/dev/host-upgrade` does likewise for the dev server.
+  leaves Olo as it is and says which (`held`; `--under-screens` goes
+  ahead). A held install ends with status 4 on a host that is ready.
+  On a host that lacks software drawing or a library its screens
+  need, it says `held`, puts no Olo and ends with 3, the status for
+  what the host lacks, which comes first. Chrome and the font are
+  put all the same. `tools/dev/host-upgrade` does likewise for the
+  dev server.
+  It looks twice. The first look comes before any archive is
+  fetched, after the release lookup where there is one (there is
+  none with `--from` and none with `--again`). The second comes
+  once the release is unpacked, as the last thing before
+  `place_prefix` (`before_placing` of
+  `olo_release::install_repo_checking`).
+  Fetching takes minutes, and a screen that started meanwhile had
+  its programs replaced under it. Held at the second look, the
+  install says the same `held`, with the Olo that is installed at
+  that moment, and leaves the prefix as it was
+  (`NotInstalled::Refused`). A refusal removes nothing. What the
+  install unpacked stays in the cache (`upgrade` in
+  `olo-installer`), as after any install that failed, and the next
+  install's unpacking clears it. Another install of the account may
+  be putting Olo from that folder, so a refusal must not clear it.
+  An archive the install fetched stays in the cache too, and the
+  next install of that release uses it again. An install that fails
+  while Olo is being put may leave some of it put
+  (`NotInstalled::Failed`), and the next install mends that. A
+  screen that starts while Olo is being put is still not seen: that
+  needs a lock its starter takes.
+  When an install is done it removes the archives it fetched from a
+  URL. An archive given with `--from` is kept, in the cache folder
+  too. The exception to all of this is `upgrade` itself: installs
+  unpack there, and each one clears it before it unpacks. A prefix
+  or a `--from` archive inside `upgrade` is removed then, before the
+  second look, so keep neither there.
   The helper finds the screens itself (`running_screens`): it reads
   the records in the account's screens folders (`olo-screens` and
   `tabula-screens` in its runtime folder) and in each Armada run's
@@ -33339,6 +33370,13 @@ installed and ready to use").
   read as no screens, and an install under Armada's automatic
   catch-up, which never passes `--under-screens`, replaced
   `olo-app-server` under a running screen (2026-12-21).
+  A guarded stop, delete or clear reads a session the same way
+  (`verify_session_process`, through `session_environ_from`, which
+  `screen_presence` uses too). What an install takes as not known,
+  a guarded action refuses with "couldn't inspect session pid …".
+  Before, a session in the middle of `exec` read as stopped, and
+  `delete NAME --expected-started 0` took the history and state of
+  a screen that ran.
 - **Nothing is fetched twice.** `install` asks GitHub which release is
   meant (the newest, or `--tag`) and, where that one is here already,
   fetches nothing (0.1 s; `--again` to fetch it all the same; before,

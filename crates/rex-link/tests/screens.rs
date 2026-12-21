@@ -81,39 +81,83 @@ impl Host {
     }
 
     /// Screen `name` running, as far as the helper looks: its record in
-    /// `folder`, and the session the record names (a process named
-    /// `olo-session` with `OLO_SCREEN` its name), which ends when dropped.
+    /// `folder`, and the session the record names, which ends when dropped.
     fn screen(&self, folder: &Path, name: &str) -> Session {
+        let session = Session::of(name);
+        session.record(folder, name);
+        session
+    }
+}
+
+/// Waits until `child`, a stand-in for the session of screen `name`, is
+/// past its `exec`: its command line names `olo-session` and ends whole,
+/// and its environment says `OLO_SCREEN` is `name`. `spawn` returns before
+/// the kernel has filled in the new program's arguments and environment,
+/// and until then both read empty, which a guarded action refuses as a
+/// session that is starting or ending. A stand-in that ended, or can't be
+/// read, fails the test at once. The hang guard is for one that runs and
+/// never shows it.
+fn past_exec(child: &mut std::process::Child, name: &str) {
+    /// Ends and reaps the stand-in unless it showed itself: a panic below
+    /// leaves no process behind.
+    struct Unready<'a>(&'a mut std::process::Child, bool);
+    impl Drop for Unready<'_> {
+        fn drop(&mut self) {
+            if self.1 {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+    }
+    let mut unready = Unready(child, true);
+    let (wanted, pid) = (format!("OLO_SCREEN={name}"), unready.0.id());
+    let said = |file: &str| match std::fs::read(format!("/proc/{pid}/{file}")) {
+        Ok(said) => said,
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => Vec::new(),
+        Err(e) => panic!("/proc/{pid}/{file}: {e}"),
+    };
+    let hang_guard = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(ended) = unready.0.try_wait().expect("the stand-in's state") {
+            panic!("the stand-in for screen {name} ended ({ended})");
+        }
+        let (cmdline, environ) = (said("cmdline"), said("environ"));
+        let program = cmdline.split(|b| *b == 0).next().unwrap_or_default();
+        let a_session = cmdline.ends_with(&[0]) && program.rsplit(|b| *b == b'/').next() == Some(b"olo-session".as_slice());
+        if a_session && environ.ends_with(&[0]) && environ.split(|b| *b == 0).any(|v| v == wanted.as_bytes()) {
+            unready.1 = false;
+            return;
+        }
+        assert!(Instant::now() < hang_guard, "the stand-in for screen {name} never showed its command line and environment");
+        std::thread::yield_now();
+    }
+}
+
+impl Session {
+    /// A stand-in for the session of screen `name` (a process named
+    /// `olo-session` with `OLO_SCREEN` its name), once it can be read.
+    fn of(name: &str) -> Session {
         use std::os::unix::process::CommandExt as _;
         let mut session =
             Session(Command::new("/bin/sleep").arg0("olo-session").arg("300").env_clear().env("OLO_SCREEN", name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
-        // (Started is not yet there to read: `spawn` returns before the
-        // kernel has filled in the new program's arguments and
-        // environment, and until then both read empty. The environment is
-        // filled in last. A stand-in that ended, or can't be read, fails
-        // the test at once. The hang guard is for one that runs and never
-        // shows it.)
-        let (wanted, environ) = (format!("OLO_SCREEN={name}"), format!("/proc/{}/environ", session.0.id()));
-        let hang_guard = Instant::now() + Duration::from_secs(60);
-        loop {
-            if let Some(ended) = session.0.try_wait().expect("the stand-in's state") {
-                panic!("the stand-in for screen {name} ended ({ended})");
-            }
-            match std::fs::read(&environ) {
-                Ok(said) if said.split(|b| *b == 0).any(|v| v == wanted.as_bytes()) => break,
-                Ok(_) => {}
-                Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => {}
-                Err(e) => panic!("{environ}: {e}"),
-            }
-            assert!(Instant::now() < hang_guard, "the stand-in for screen {name} never showed its environment");
-            std::thread::yield_now();
-        }
-        std::fs::create_dir_all(folder).unwrap();
-        let record = serde_json::json!({ "name": name, "wayland_display": "wayland-9", "olo_socket": "/nowhere/screen.sock", "pid": session.0.id(), "width": 1280, "height": 800, "scale": 1.0, "sound": false, "started": 1 });
-        std::fs::write(folder.join(format!("{name}.json")), record.to_string()).unwrap();
+        past_exec(&mut session.0, name);
         session
     }
 
+    /// The record of screen `name` in `folder`, naming this session.
+    fn record(&self, folder: &Path, name: &str) {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join(format!("{name}.json")), Session::record_of(name, self.0.id())).unwrap();
+    }
+
+    /// What the record of screen `name` says, of a session that is process `pid`.
+    fn record_of(name: &str, pid: u32) -> String {
+        serde_json::json!({ "name": name, "wayland_display": "wayland-9", "olo_socket": "/nowhere/screen.sock", "pid": pid, "width": 1280, "height": 800, "scale": 1.0, "sound": false, "started": 1 })
+            .to_string()
+    }
+}
+
+impl Host {
     /// An Olo whose screen tool starts and stops something, as the real
     /// one does a session: `start NAME` leaves a process in a group of
     /// its own and prints the screen (its name and that process), and
@@ -595,6 +639,39 @@ fn an_unreadable_publisher_does_not_send_the_request_to_another_repository() {
     assert_eq!(install_from(&host, &github, &["--tag", "v2026.12.14"])["installed"], "2026.12.14-cccccccc");
 }
 
+/// A screen that starts while Olo is fetched is seen before Olo is put: the
+/// screens were looked for once, before the fetch, and whatever started in
+/// the minutes after had its programs replaced under it. Here the screen's
+/// record appears as the archive is asked for, which is after the helper's
+/// first look. Olo is left as it is, and the install says it is held, as
+/// for a screen that ran from the start.
+/// (The archive is named with `--from`: an install by tag is refused on a
+/// machine that is not x86_64, and this is the same road past both looks.)
+#[test]
+fn olo_is_not_changed_under_a_screen_started_while_it_was_fetched() {
+    let host = Host::new("started-meanwhile");
+    host.with_olo("[]");
+    let was = std::fs::read(host.prefix().join("bin/olo-screen")).unwrap();
+    let work = Session::of("work");
+    std::fs::create_dir_all(host.screens()).unwrap();
+    let (record, said) = (host.screens().join("work.json"), Session::record_of("work", work.0.id()));
+    let appears = record.clone();
+    let github = FakeGitHub::serving_after(&host.dir.join("dl"), &[("benmyles/olo", "v2026.12.14", "2026.12.14-cccccccc")], move || std::fs::write(&appears, &said).unwrap());
+    let archive = format!("{}/dl/olo-2026.12.14-cccccccc-{}.tar.zst", github.at, olo_release::arch());
+    let held = install_output(&host, &github, &["--from", &archive]);
+    assert!(record.is_file(), "the archive was asked for: {} {}", out(&held), err(&held));
+    let lines: Vec<serde_json::Value> = out(&held).lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let first = lines.iter().find(|line| line.get("doing").is_none()).unwrap();
+    assert_eq!((&first["held"], first["installed"].as_str()), (&serde_json::json!(["work"]), Some("9-test")), "{} {}", out(&held), err(&held));
+    let lacking = lines.last().unwrap()["software_drawing"] == false;
+    assert_eq!(held.status.code(), Some(if lacking { 3 } else { 4 }));
+    assert_eq!(std::fs::read_to_string(host.prefix().join("share/olo/version")).unwrap(), "9-test\n");
+    assert_eq!(std::fs::read(host.prefix().join("bin/olo-screen")).unwrap(), was);
+    // With the screen stopped, the same install goes through.
+    drop(work);
+    assert_eq!(install_from(&host, &github, &["--from", &archive])["installed"], "2026.12.14-cccccccc");
+}
+
 /// How long one `olo screen install` of these tests may take before the
 /// test takes it for hung and ends it: a guard, never a measure.
 const INSTALL_HANG_GUARD: Duration = Duration::from_secs(75);
@@ -738,6 +815,13 @@ struct FakeGitHub {
 impl FakeGitHub {
     /// Serving `releases`, their archives made in `dl`.
     fn serving(dl: &Path, releases: &[(&str, &str, &str)]) -> FakeGitHub {
+        FakeGitHub::serving_after(dl, releases, || {})
+    }
+
+    /// [`FakeGitHub::serving`], calling `before_archive` each time an
+    /// archive is asked for, before any of it is given: what happens on a
+    /// host while an install is fetching.
+    fn serving_after(dl: &Path, releases: &[(&str, &str, &str)], before_archive: impl Fn() + Send + 'static) -> FakeGitHub {
         use std::io::Write as _;
         use std::os::fd::AsRawFd as _;
         std::fs::create_dir_all(dl).unwrap();
@@ -760,7 +844,11 @@ impl FakeGitHub {
         let root = at.clone();
         let answer = move |path: &str| -> Option<Vec<u8>> {
             if let Some(name) = path.strip_prefix("/dl/") {
-                return files.get(name).cloned();
+                let file = files.get(name).cloned();
+                if file.is_some() && name.ends_with(".tar.zst") {
+                    before_archive();
+                }
+                return file;
             }
             let (repo, tag) = path.strip_prefix("/repos/")?.split_once("/releases/tags/")?;
             let (_, _, version) = releases.iter().find(|(r, t, _)| r.eq_ignore_ascii_case(repo) && t == tag)?;
@@ -992,12 +1080,14 @@ mod live_and_follow {
             let mut child = Command::new(exe)
                 .arg0("olo-session")
                 .args(["--ignored", "--exact", "live_and_follow::fake_session_relay", "--nocapture"])
+                .env_clear()
                 .env("OLO_SCREEN", name)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
                 .unwrap();
+            super::past_exec(&mut child, name);
             let stdin = child.stdin.take();
             let stdout = BufReader::new(child.stdout.take().unwrap());
             Self { child, stdin, stdout }
@@ -1332,7 +1422,9 @@ mod live_and_follow {
 
     fn spawn_session_stub(name: &str) -> Child {
         use std::os::unix::process::CommandExt as _;
-        Command::new("/bin/sleep").arg0("olo-session").arg("60").env("OLO_SCREEN", name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+        let mut stub = Command::new("/bin/sleep").arg0("olo-session").arg("60").env_clear().env("OLO_SCREEN", name).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        super::past_exec(&mut stub, name);
+        stub
     }
 
     fn write_screen_json(rt_dir: &Path, name: &str, pid: i32, socket: &Path, w: u32, h: u32) {
@@ -2889,7 +2981,9 @@ mod live_and_follow {
 
         // Finding 26 (part A): `tabula-screens` created AFTER startup is still watched.
         use std::os::unix::process::CommandExt as _;
-        let mut tabula_stub = Command::new("/bin/sleep").arg0("olo-session").arg("60").env("OLO_SCREEN", "oldrt").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let mut tabula_stub =
+            Command::new("/bin/sleep").arg0("olo-session").arg("60").env_clear().env("OLO_SCREEN", "oldrt").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        super::past_exec(&mut tabula_stub, "oldrt");
         let tabula_dir = rt.join("tabula-screens");
         std::fs::create_dir_all(&tabula_dir).unwrap();
         let tab_json = serde_json::json!({
@@ -4454,7 +4548,8 @@ mod live_and_follow {
         let exe = std::env::current_exe().unwrap();
         let script = format!("'{}' --ignored --exact live_and_follow::fake_session_relay --nocapture <&0 & echo $!; wait", exe.display());
         let mut parent =
-            Command::new("/bin/sh").arg0("olo-session").args(["-c", &script]).env("OLO_SCREEN", "idle").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+            Command::new("/bin/sh").arg0("olo-session").args(["-c", &script]).env_clear().env("OLO_SCREEN", "idle").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        super::past_exec(&mut parent, "idle");
         let mut p_in = parent.stdin.take().unwrap();
         let mut p_out = BufReader::new(parent.stdout.take().unwrap());
         let mut relay_pid_line = String::new();
@@ -6013,6 +6108,7 @@ mod live_and_follow {
         let mut live = Command::new("/bin/sleep")
             .arg0("olo-session")
             .arg("60")
+            .env_clear()
             .env("OLO_SCREEN", "sym_s")
             .env("OLO_APP_SERVER_SETTINGS", rt_link.join("olo-screens/sym_s-settings.json"))
             .stdin(Stdio::null())
@@ -6020,6 +6116,7 @@ mod live_and_follow {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        super::past_exec(&mut live, "sym_s");
         let sdir = state.join("olo/screens/sym_s");
         std::fs::create_dir_all(&sdir).unwrap();
         std::fs::write(sdir.join("screen.json"), r#"{"width":800,"height":600,"scale":1.0,"sound":false}"#).unwrap();
@@ -6061,6 +6158,7 @@ mod live_and_follow {
         let mut other_live = Command::new("/bin/sleep")
             .arg0("olo-session")
             .arg("60")
+            .env_clear()
             .env("OLO_SCREEN", "sym_s")
             .env("OLO_APP_SERVER_SETTINGS", rt_other.join("olo-screens/sym_s-settings.json"))
             .stdin(Stdio::null())
@@ -6068,6 +6166,7 @@ mod live_and_follow {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        super::past_exec(&mut other_live, "sym_s");
         std::fs::write(
             rt_real.join("olo-screens/sym_s.json"),
             serde_json::to_vec(&serde_json::json!({
@@ -6332,17 +6431,24 @@ mod live_and_follow {
         // Spawn a parent `olo-session` (`sh` with arg0 `olo-session`) that spawns a long-lived child
         // (`sleep 60`), prints the child PID, and waits. Then SIGSTOP the parent!
         let child_pid_file = dir.join("child.pid");
-        let script = format!("sleep 60 & echo $! > '{}'; wait", child_pid_file.display());
+        // (It starts the child only once it is told to, on its input: a
+        // stand-in that never shows itself is ended before it has one, and
+        // an input that closes starts none.)
+        let script = format!("read go && {{ /bin/sleep 60 & echo $! > '{}'; wait; }}", child_pid_file.display());
         let mut parent = Command::new("/bin/sh")
             .arg0("olo-session")
             .args(["-c", &script])
+            .env_clear()
             .env("OLO_SCREEN", "susp")
             .env("OLO_APP_SERVER_SETTINGS", rt.join("olo-screens/susp-settings.json"))
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
+        super::past_exec(&mut parent, "susp");
+        let mut told = parent.stdin.take().unwrap();
+        writeln!(told, "go").unwrap();
         let until = Instant::now() + Duration::from_secs(3);
         let child_pid: i32 = loop {
             if let Ok(s) = std::fs::read_to_string(&child_pid_file)
