@@ -135,10 +135,17 @@ fn homes() -> Option<(PathBuf, PathBuf)> {
 /// unread), and the text goes in through a file of its own
 /// (`olo_xdg::replace_file`).
 fn put(path: &Path, text: &str) -> std::io::Result<bool> {
+    put_checked(path, text, |_| Ok(()))
+}
+
+/// [`put`], the text published only if `check` passes right before it
+/// is, given the folder written in by its device and inode
+/// (`olo_xdg::replace_file_checked`).
+fn put_checked(path: &Path, text: &str, check: impl FnOnce((u64, u64)) -> std::io::Result<()>) -> std::io::Result<bool> {
     if olo_xdg::reference::read_text(path, text.len() as u64).is_some_and(|t| t == text) {
         return Ok(false);
     }
-    olo_xdg::replace_file(path, text.as_bytes())?;
+    olo_xdg::replace_file_checked(path, text.as_bytes(), check)?;
     Ok(true)
 }
 
@@ -161,7 +168,11 @@ fn write_files(config: &Path, data: &Path, runtime: &Path) -> std::io::Result<Wr
     let drop_in = put(&portal_drop_in(runtime), PORTAL_DROP_IN)? | put(&gio_drop_in_path(runtime), &gio_drop_in())?;
     let unit = put(&config.join("systemd").join("user").join(TARGET), TARGET_UNIT)? || drop_in;
     if let Some(bin_dir) = crate::exe().parent() {
-        open_for_others(bin_dir, config, &data.join("applications"), &olo_xdg::open::choices_file_in(config))?;
+        // (An error setting up other programs' file associations is
+        // logged, and sign-in goes on.)
+        if let Err(e) = open_for_others(bin_dir, config, &data.join("applications"), &olo_xdg::open::choices_file_in(config)) {
+            log(format!("could not let other programs open files in Olo's apps: {e}"));
+        }
         command_names(bin_dir);
     }
     Ok(Written { unit, portals: conf || backend || drop_in })
@@ -182,48 +193,95 @@ fn command_names(bin_dir: &Path) {
 /// Let other programs open files in Olo's apps, as Olo does: the hidden
 /// desktop entries and `olo-mimeapps.list` `olo_xdg::open::for_others`
 /// gives, in `apps` (the data folder's `applications`, whose
-/// `mimeinfo.cache` is made again when they change, as
-/// update-desktop-database would) and `config`, the person's `choices`
-/// over Olo's; entries written before and no longer wanted go. Olo's
-/// Chrome, once installed, is offered as the default browser
-/// (`olo_xdg::open::browser_offer`).
+/// `mimeinfo.cache` is made again from what is there, as
+/// update-desktop-database would, and written when it differs) and
+/// `config`, the person's `choices` over Olo's; entries written before
+/// and no longer wanted go. Olo's Chrome, once installed, is offered as
+/// the default browser (`olo_xdg::open::browser_offer`).
 fn open_for_others(bin_dir: &Path, config: &Path, apps: &Path, choices: &Path) -> std::io::Result<()> {
-    let (entries, defaults) = olo_xdg::open::for_others(bin_dir, choices);
-    let mut changed = false;
-    for (name, text) in &entries {
-        changed |= put(&apps.join(name), text)?;
-    }
-    if let Ok(rd) = std::fs::read_dir(apps) {
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with("olo.")
-                && name.ends_with(".desktop")
-                && !entries.iter().any(|(n, _)| *n == name)
-                && olo_xdg::reference::read_text(&e.path(), olo_xdg::desktop_entry::LARGEST).is_some_and(|t| t.lines().any(|l| l == olo_xdg::open::WRITTEN))
-            {
-                std::fs::remove_file(e.path())?;
-                changed = true;
-            }
-        }
-    }
-    if changed {
-        put(&apps.join("mimeinfo.cache"), &olo_xdg::open::mime_cache(apps))?;
-    }
+    open_for_others_with(bin_dir, config, apps, choices, || ())
+}
+
+/// [`open_for_others`], with `meanwhile` run right before the copy for
+/// others is published, once its text is written (a test's way in).
+fn open_for_others_with(bin_dir: &Path, config: &Path, apps: &Path, choices: &Path, meanwhile: impl FnOnce()) -> std::io::Result<()> {
     // The copy for others is left alone when it is, or could become, one
     // of the person's lists (one file with it, a link to it before it's
     // there, a link that can't be followed), or two of those lists are
-    // one file: else that list would become Olo's copy.
+    // one file: else that list would become Olo's copy. Once that's
+    // checked, the lists are held while the choices are read and their
+    // copy written, so a save in Default Apps meanwhile waits and keeps
+    // its choice; it's checked again once they're held, and right before
+    // the copy is published, with the choices still in the folder held
+    // and the copy's folder the one it was then (not another profile's).
+    // A list of choices that can't be read leaves the copy as it is too.
     let mirror = config.join("olo-mimeapps.list");
     let kinds = olo_xdg::mime::own_kinds_file_in(config);
     let lists = [choices, &mirror, &kinds];
-    match followed(&[choices, &kinds]).and_then(|()| olo_xdg::open::files_apart(&lists, &[&mirror]).map_err(|e| e.to_string())) {
-        Ok(()) => {
-            put(&mirror, &defaults)?;
+    let apart = || followed(&[choices, &kinds]).and_then(|()| olo_xdg::open::files_apart(&lists, &[&mirror]).map_err(|e| e.to_string()));
+    let held = apart()
+        .and_then(|()| olo_xdg::open::lock_lists(choices).map_err(|e| format!("its folder can't be held: {e}")))
+        .and_then(|held| apart().map(|()| held))
+        .and_then(|held| std::fs::create_dir_all(config).and_then(|()| folder_id(config)).map(|folder| (held, folder)).map_err(|e| format!("its folder can't be looked at: {e}")));
+    // What's in `apps`, read whole before anything there is written: a
+    // folder that can't be read whole keeps every entry in it.
+    let listed = match std::fs::read_dir(apps).and_then(|rd| rd.map(|e| e.map(|e| e.path())).collect::<std::io::Result<Vec<_>>>()) {
+        Ok(listed) => listed,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => {
+            log(format!("left the entries in {} as they are: {e}", apps.display()));
+            Vec::new()
+        }
+    };
+    let (entries, defaults) = olo_xdg::open::for_others(bin_dir, choices);
+    for (name, text) in &entries {
+        put(&apps.join(name), text)?;
+    }
+    for path in listed {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with("olo.")
+            && name.ends_with(".desktop")
+            && !entries.iter().any(|(n, _)| *n == name)
+            && olo_xdg::reference::read_text(&path, olo_xdg::desktop_entry::LARGEST).is_some_and(|t| t.lines().any(|l| l == olo_xdg::open::WRITTEN))
+        {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    // (Made every time, so a cache an earlier sign-in left stale, or
+    // none, is made right though the entries are as they were. One that
+    // can't be made whole or written is left as it is, and the copy and
+    // the browser offer are still set up.)
+    let cache = apps.join("mimeinfo.cache");
+    if let Err(e) = olo_xdg::open::mime_cache(apps).and_then(|text| put(&cache, &text)) {
+        log(format!("left {} as it is: {e}", cache.display()));
+    }
+    let defaults = defaults.map_err(|e| format!("{}, the person's choices, can't be read: {e}", choices.display()));
+    match held.and_then(|held| defaults.map(|defaults| (held, defaults))) {
+        Ok(((held, folder), defaults)) => {
+            let still = |written_in: (u64, u64)| {
+                meanwhile();
+                apart().and_then(|()| held.check().map_err(|e| e.to_string()))?;
+                // (The one held, and the one checked: still at `config`.)
+                if written_in != folder || folder_id(config).ok() != Some(written_in) {
+                    return Err(format!("{} is another folder than when the lists were held", config.display()));
+                }
+                Ok(())
+            };
+            if let Err(e) = put_checked(&mirror, &defaults, |written_in| still(written_in).map_err(std::io::Error::other)) {
+                log(format!("left {} as it is: {e}", mirror.display()));
+            }
         }
         Err(why) => log(format!("left {} as it is: {why}", mirror.display())),
     }
     olo_xdg::open::offer_browser_in(apps, &lists)?;
     Ok(())
+}
+
+/// The device and inode of the folder at `path`, through a link to it.
+fn folder_id(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let m = std::fs::metadata(path)?;
+    Ok((m.dev(), m.ino()))
 }
 
 /// Whether each of the person's `lists` (their choices, their own kinds)
@@ -693,6 +751,153 @@ mod tests {
         open_for_others(&bin, &config, &apps, &choices).unwrap();
         let offer = std::fs::read_to_string(apps.join("olo-mimeapps.list")).unwrap();
         assert!(offer.contains("\nx-scheme-handler/https=google-chrome.desktop;\n") && !defaults.contains("x-scheme-handler"));
+    }
+
+    /// The person's copy of their choices for others stays as it is when
+    /// their list of choices can't be read (not UTF-8, too long, not
+    /// theirs to read). It became Olo's own defaults, the person's choices
+    /// gone from it.
+    #[test]
+    fn a_list_that_cant_be_read_leaves_the_copy_for_others() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = crate::test_dir::new("session-unread-");
+        let dir = scratch.path();
+        let (bin, config, apps) = (dir.join("bin"), dir.join("config"), dir.join("applications"));
+        let choices = olo_xdg::open::choices_file_in(&config);
+        for folder in [&bin, &apps, &choices.parent().unwrap().to_owned()] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(bin.join("olo-viewer"), "").unwrap();
+        let mirror = config.join("olo-mimeapps.list");
+        let theirs = "[Default Applications]\nx-test/a=chosen.desktop;\n";
+        // SAFETY: a plain system call.
+        let root = unsafe { libc::geteuid() } == 0;
+        for (case, bytes) in [("not UTF-8", b"\xff".to_vec()), ("too long", vec![b'#'; (4 << 20) + 1]), ("not theirs to read", b"[Default Applications]\n".to_vec())] {
+            if root && case == "not theirs to read" {
+                continue;
+            }
+            std::fs::write(&mirror, theirs).unwrap();
+            std::fs::write(&choices, &bytes).unwrap();
+            let mode = if case == "not theirs to read" { 0o000 } else { 0o644 };
+            std::fs::set_permissions(&choices, std::fs::Permissions::from_mode(mode)).unwrap();
+            open_for_others(&bin, &config, &apps, &choices).unwrap();
+            std::fs::set_permissions(&choices, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(std::fs::read_to_string(&mirror).unwrap(), theirs, "{case}");
+        }
+    }
+
+    /// The copy of the person's choices for others is written only while
+    /// their lists are where they were held: none is made where their own
+    /// kinds became a link to it meanwhile, nor in either profile when
+    /// their config folder is switched to another, even when both
+    /// profiles' `olo/` are one folder. It was made, becoming their kinds,
+    /// giving another profile this one's choices, or going into a profile
+    /// no longer theirs.
+    #[test]
+    fn the_copy_for_others_goes_only_where_the_lists_were_held() {
+        use std::os::unix::fs::symlink;
+        let mut wrong = Vec::new();
+        for case in ["kinds made a link to the copy", "the profile switched", "the profile switched to one sharing olo/"] {
+            let scratch = crate::test_dir::new("session-held-copy-");
+            let dir = scratch.path();
+            let (bin, apps, one, other, shared) = (dir.join("bin"), dir.join("applications"), dir.join("one"), dir.join("other"), dir.join("shared"));
+            for folder in [&bin, &apps, &one, &other, &shared] {
+                std::fs::create_dir_all(folder).unwrap();
+            }
+            for profile in [&one, &other] {
+                if case == "the profile switched to one sharing olo/" {
+                    symlink(&shared, profile.join("olo")).unwrap();
+                } else {
+                    std::fs::create_dir(profile.join("olo")).unwrap();
+                }
+            }
+            let switched = case != "kinds made a link to the copy";
+            let config = if switched { dir.join("config") } else { one.clone() };
+            if switched {
+                symlink(&one, &config).unwrap();
+            }
+            std::fs::write(bin.join("olo-viewer"), "").unwrap();
+            let (choices, kinds) = (olo_xdg::open::choices_file_in(&config), olo_xdg::mime::own_kinds_file_in(&config));
+            std::fs::write(&choices, "[Default Applications]\nx-test/a=chosen.desktop;\n").unwrap();
+            open_for_others_with(&bin, &config, &apps, &choices, || {
+                if switched {
+                    std::fs::remove_file(&config).unwrap();
+                    symlink(&other, &config).unwrap();
+                } else {
+                    symlink(config.join("olo-mimeapps.list"), &kinds).unwrap();
+                }
+            })
+            .unwrap();
+            let made = [&one, &other].map(|profile| profile.join("olo-mimeapps.list").exists());
+            let kinds_kept = switched || (kinds.symlink_metadata().unwrap().file_type().is_symlink() && !kinds.exists());
+            if made != [false, false] || !kinds_kept {
+                wrong.push(format!("{case}: the copy made in each profile {made:?}, the kinds still a link to nothing {kinds_kept}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The applications folder's `mimeinfo.cache` is left as it was when
+    /// the folder, or one in it, can't be read whole, so GIO still finds
+    /// the apps it names. It was made again from what could be read: the
+    /// unread folder's apps, or all of them, went from it.
+    #[test]
+    fn a_cache_that_cant_be_made_whole_is_left_as_it_was() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // SAFETY: a plain system call.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // (Root reads any folder.)
+        }
+        let mut wrong = Vec::new();
+        for case in ["the applications folder 0300", "a subfolder not theirs to read"] {
+            let scratch = crate::test_dir::new("session-cache-unread-");
+            let dir = scratch.path();
+            let (bin, config, apps, choices) = (dir.join("bin"), dir.join("config"), dir.join("applications"), dir.join("default-apps.list"));
+            let sub = apps.join("sub");
+            for folder in [&bin, &sub] {
+                std::fs::create_dir_all(folder).unwrap();
+            }
+            std::fs::write(bin.join("olo-viewer"), "").unwrap();
+            std::fs::write(apps.join("top.desktop"), "[Desktop Entry]\nType=Application\nName=Top\nMimeType=x-test/top;\n").unwrap();
+            std::fs::write(sub.join("low.desktop"), "[Desktop Entry]\nType=Application\nName=Low\nMimeType=x-test/low;\n").unwrap();
+            open_for_others(&bin, &config, &apps, &choices).unwrap();
+            let cache = apps.join("mimeinfo.cache");
+            let made = std::fs::read_to_string(&cache).unwrap();
+            let (unread, mode) = if case == "the applications folder 0300" { (&apps, 0o300) } else { (&sub, 0o000) };
+            std::fs::set_permissions(unread, std::fs::Permissions::from_mode(mode)).unwrap();
+            let run = open_for_others(&bin, &config, &apps, &choices).map_err(|e| e.to_string());
+            std::fs::set_permissions(unread, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let now = std::fs::read_to_string(&cache).unwrap();
+            if run.is_err() || now != made || !made.contains("\nx-test/low=sub-low.desktop;\n") {
+                wrong.push(format!("{case}: set up {run:?}, the cache {now:?}, made first {made:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A `mimeinfo.cache` that can't be written (a folder in its place)
+    /// leaves the rest set up: the copy of the person's choices for others
+    /// and the browser offered. Setting up stopped at the cache, and both
+    /// stayed as they were.
+    #[test]
+    fn a_cache_that_cant_be_written_leaves_the_rest_set_up() {
+        let scratch = crate::test_dir::new("session-cache-folder-");
+        let dir = scratch.path();
+        let (bin, config, apps, choices) = (dir.join("bin"), dir.join("config"), dir.join("applications"), dir.join("default-apps.list"));
+        for folder in [&bin, &apps] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(bin.join("olo-viewer"), "").unwrap();
+        open_for_others(&bin, &config, &apps, &choices).unwrap();
+        std::fs::remove_file(apps.join("mimeinfo.cache")).unwrap();
+        std::fs::create_dir(apps.join("mimeinfo.cache")).unwrap();
+        std::fs::write(&choices, "[Default Applications]\nx-test/new=new.desktop;\n").unwrap();
+        std::fs::write(apps.join(olo_xdg::open::CHROME_ENTRY), "[Desktop Entry]\nType=Application\nName=Google Chrome\n").unwrap();
+        let run = open_for_others(&bin, &config, &apps, &choices).map_err(|e| e.to_string());
+        let copy = std::fs::read_to_string(config.join("olo-mimeapps.list")).unwrap_or_default();
+        let offer = std::fs::read_to_string(apps.join("olo-mimeapps.list")).unwrap_or_default();
+        let set_up = (copy.contains("\nx-test/new=new.desktop;\n"), offer.contains("\nx-scheme-handler/https=google-chrome.desktop;\n"));
+        assert!(run.is_ok() && set_up == (true, true), "set up {run:?}, the copy with the new choice and the browser offered {set_up:?}");
     }
 
     /// Others are set up from the choices given, past a FIFO where the

@@ -565,7 +565,7 @@ impl PreviewView {
             && md.playable
             && !md.video
         {
-            let player = audio::Player::start(&input::Input::file(&self.item.path));
+            let player = audio::Player::start(&md.source.clone().unwrap_or_else(|| input::Input::file(&self.item.path)));
             if self.rate != 1.0 {
                 player.set_rate(self.rate);
             }
@@ -574,7 +574,7 @@ impl PreviewView {
         self.video = match &b {
             // (Frames as the kit takes them: BGRA.)
             Body::Media(md) if md.playable && md.video => Some(video::Video::start_with(
-                &input::Input::file(&self.item.path),
+                &md.source.clone().unwrap_or_else(|| input::Input::file(&self.item.path)),
                 md.duration.unwrap_or(0.0),
                 video::Options { playing: true, picture: true, sound: true, bgra: true, yuv: true, device: self.decode_with },
             )),
@@ -810,7 +810,13 @@ impl PreviewView {
         let (at, playing) = (Transport::position(&old), Transport::playing(&old));
         let duration = Transport::duration(&old);
         drop(old);
-        let v = video::Video::start_with(&input::Input::file(&self.item.path), duration, video::Options { playing, picture: true, sound: true, bgra: true, yuv: true, device });
+        // (The file its facts were read from, as when it started.)
+        let source = match &self.body {
+            Some(Body::Media(md)) => md.source.clone(),
+            _ => None,
+        };
+        let source = source.unwrap_or_else(|| input::Input::file(&self.item.path));
+        let v = video::Video::start_with(&source, duration, video::Options { playing, picture: true, sound: true, bgra: true, yuv: true, device });
         Transport::seek(&v, at);
         if self.rate != 1.0 {
             v.set_rate(self.rate);
@@ -2057,7 +2063,8 @@ impl PreviewView {
                     icons::paint(g, ib, kind.icon());
                     let full = cell.bounds;
                     cell.bounds = Bounds::from_corners(point(full.left() + px(22.0), full.top()), full.bottom_right());
-                    cell.text(g, it.name.clone());
+                    // (A name may hold a line break: a space here.)
+                    cell.text(g, style::one_line(&it.name).into_owned());
                     cell.bounds = full;
                 }
                 _ => cell.text(g, if it.is_dir { "—".to_owned() } else { files::format_size(it.size) }),
@@ -3208,6 +3215,73 @@ mod tests {
         let tabs = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Tab").filter_map(|n| n.name).collect::<Vec<_>>();
         window.close();
         assert_eq!(tabs, ["Q1 sales", "Q2"]);
+    }
+
+    /// A video plays the file its facts and poster were read from, though
+    /// another file takes its name before it starts or before its decoder
+    /// is changed. It played whatever file the name held then.
+    #[test]
+    fn a_video_plays_the_file_its_facts_were_read_from() {
+        use olo_video::{H264, Mp4, Order};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str, (w, h): (u32, u32)| {
+            let path = dir.path().join(name);
+            let mut enc = H264::new(w, h, 30).unwrap();
+            let mut mp4 = Mp4::create(&path, w, h, 1000).unwrap();
+            for shade in [60u8, 180] {
+                let (bits, key) = enc.encode(&vec![shade; (w * h * 4) as usize], w as usize * 4, Order::Bgra).unwrap();
+                mp4.add(&bits, key, 1000).unwrap();
+            }
+            mp4.finish().unwrap();
+            path
+        };
+        let film = make("film.mp4", (64, 48));
+        let (second, third) = (make("second.mp4", (32, 24)), make("third.mp4", (48, 32)));
+        // (What the loader reads on its worker, before the name changes.)
+        let Ok(crate::load::Update::Body(Body::Media(mut facts))) = crate::media::video(&film, &Arc::new(std::sync::atomic::AtomicBool::new(false))) else { panic!("the film wasn't read") };
+        // (No poster, so each picture measured is one the player decoded.)
+        facts.picture = None;
+        let body = Body::Media(facts);
+        std::fs::rename(&second, &film).unwrap();
+        let item = crate::Item { path: film.clone(), ..made_up("film.mp4") };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
+            let mut v = PreviewView::new_pending(item, 1, false, cx);
+            v.set_decode_with(video::Device::Processor, cx);
+            v.show_body(1, body, cx);
+            v
+        });
+        let size = |window: &olo_kit::WindowHandle<PreviewView>| {
+            olo_kit::lint::until_drawn(window, "a picture of the film", |v: &mut PreviewView, _| v.video_picture().is_some());
+            ask(window, |v, _| v.video_picture().map(|(_, _, size)| size))
+        };
+        let first = size(&window);
+        std::fs::rename(&third, &film).unwrap();
+        ask(&window, |v, cx| {
+            v.set_decode_with(video::Device::Automatic, cx);
+            (v.frame, v.yuv_frame) = (None, None);
+            v.video_placed.set(None);
+        });
+        let after = size(&window);
+        window.close();
+        assert_eq!((first, after), (Some((64, 48)), Some((64, 48))), "the pictures' sizes, as it started and after its decoder changed");
+    }
+
+    /// A name with a line break in it, in a folder's or an archive's
+    /// list, is drawn on one line, a space for the break, and agents read
+    /// it so. The list panicked drawing it.
+    #[test]
+    fn a_listed_name_across_lines_is_on_one_line() {
+        let _lint = olo_kit::lint::Lint::new();
+        let items = vec![crate::archive::Item { name: "a\nb".into(), is_dir: false, size: 1, mode: 0o644 }];
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Preview", 480.0, 320.0), move |cx| {
+            let mut v = PreviewView::new_pending(made_up("notes.tar"), 1, false, cx);
+            v.show_body(1, Body::Listing { items, note: String::new() }, cx);
+            v
+        });
+        let rows = olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes).into_iter().filter(|n| n.role == "Row").filter_map(|n| n.name).collect::<Vec<_>>();
+        window.close();
+        assert!(rows.len() == 1 && rows[0].starts_with("a b"), "{rows:?}");
     }
 
     /// Select All in a text of no lines selects nothing, and what's

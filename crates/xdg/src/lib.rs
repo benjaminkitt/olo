@@ -865,6 +865,26 @@ fn replace_file_with(path: &Path, bytes: &[u8], after_write: impl FnOnce()) -> s
     replace_in(&open_folder(dir)?, name, bytes, after_write, || Ok(()))
 }
 
+/// [`replace_file`], published only if `check` passes right before the
+/// new file is renamed into place, given the device and inode of the
+/// folder it is written in. A failed check leaves what was there as it
+/// was, and is the error.
+pub fn replace_file_checked(path: &Path, bytes: &[u8], check: impl FnOnce((u64, u64)) -> std::io::Result<()>) -> std::io::Result<()> {
+    let (dir, name) = leaf(path)?;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        std::fs::create_dir_all(dir)?;
+        dir
+    };
+    let folder = open_folder(dir)?;
+    let in_folder = || {
+        let st = rustix::fs::fstat(&folder)?;
+        check((st.st_dev, st.st_ino))
+    };
+    replace_in(&folder, name, bytes, || (), in_folder)
+}
+
 /// The folder `path` is in and its name there, for a file to be replaced.
 /// A path whose last part is empty, `.` or `..` (one that ends in `/`,
 /// `/.` or `/..`) names a folder, whatever `Path` drops of it, and is
@@ -909,6 +929,10 @@ fn replace_in(folder: &rustix::fd::OwnedFd, name: &std::ffi::OsStr, bytes: &[u8]
         // Short, whatever the name's length (up to the 255 bytes a name may
         // have).
         let temporary = std::ffi::OsString::from(format!(".olo-new.{}.{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        // (Never the file's own name: it would be written in place.)
+        if temporary.as_os_str() == name {
+            continue;
+        }
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let made = Mode::from_raw_mode(if mode.is_some() { 0o600 } else { 0o666 });
         let mut file = match rustix::fs::openat(folder, temporary.as_os_str(), flags, made) {
@@ -1064,6 +1088,73 @@ fn replace_listed_file_with(path: &Path, bytes: &[u8], place: &ListPlace, after_
     still_there()?;
     replace_in(&folder, name, bytes, after_write, still_there)?;
     Ok(ListPlace { path: place.path.clone(), folder: parent.to_owned(), id })
+}
+
+/// Holds the folder a list the person keeps was read in, at `place`
+/// ([`list_place`]), so one program at a time reads and writes the
+/// person's lists: an exclusive `flock` on the folder, let go when the
+/// hold is dropped. A folder that isn't there yet (`olo/`, the first
+/// time) is made a part at a time below the one that was there when the
+/// list was read, and each part is opened without following a link, so
+/// nothing is made or held through a link put there since. Two programs
+/// that read the list before its folder was made hold the same folder.
+/// The place is checked first, and again once the folder is held, with
+/// the folder at its name the one held.
+///
+/// What comes back is where the list is, bound to the folder held, so
+/// the list is read and written only there ([`ListPlace::check`],
+/// [`replace_listed_file`]) and another folder renamed into that one's
+/// place gets nothing. A folder that can't be opened to be held (mode
+/// 0300) or a file system with no locks gives no lock, and the place is
+/// bound to the folder all the same.
+pub(crate) fn hold_list_folder(path: &Path, place: &ListPlace) -> std::io::Result<HeldFolder> {
+    use rustix::fs::{FileType, FlockOperation, Mode, OFlags};
+    place.check(path)?;
+    let (parent, _) = leaf(&place.path)?;
+    let below = parent.strip_prefix(&place.folder).map_err(|_| link_moved())?;
+    let a_folder = |fd: &rustix::fd::OwnedFd, id: Option<(u64, u64)>| -> std::io::Result<(u64, u64)> {
+        let st = rustix::fs::fstat(fd)?;
+        if FileType::from_raw_mode(st.st_mode) != FileType::Directory || id.is_some_and(|id| id != (st.st_dev, st.st_ino)) {
+            return Err(link_moved());
+        }
+        Ok((st.st_dev, st.st_ino))
+    };
+    let mut at = open_folder(&place.folder)?;
+    let mut id = a_folder(&at, Some(place.id))?;
+    for part in below.components() {
+        let std::path::Component::Normal(name) = part else { return Err(link_moved()) };
+        match rustix::fs::mkdirat(&at, name, Mode::from_raw_mode(0o777)) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(e) => return Err(e.into()),
+        }
+        at = rustix::fs::openat(&at, name, OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())?;
+        id = a_folder(&at, None)?;
+    }
+    let lock = match rustix::fs::openat(&at, ".", OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC, Mode::empty()) {
+        Ok(held) => loop {
+            match rustix::fs::flock(&held, FlockOperation::LockExclusive) {
+                Ok(()) => break Some(held),
+                Err(rustix::io::Errno::INTR) => {}
+                Err(rustix::io::Errno::NOLCK | rustix::io::Errno::OPNOTSUPP) => break None,
+                Err(e) => return Err(e.into()),
+            }
+        },
+        Err(rustix::io::Errno::ACCESS) => None,
+        Err(e) => return Err(e.into()),
+    };
+    place.check(path)?;
+    if folder_id(parent).ok() != Some(id) {
+        return Err(link_moved());
+    }
+    Ok(HeldFolder { lock, place: ListPlace { path: place.path.clone(), folder: parent.to_owned(), id } })
+}
+
+/// A list's folder held ([`hold_list_folder`]).
+pub(crate) struct HeldFolder {
+    /// The hold (none: the folder can't be held), let go when dropped.
+    pub(crate) lock: Option<rustix::fd::OwnedFd>,
+    /// Where the list is, bound to the folder held.
+    pub(crate) place: ListPlace,
 }
 
 /// Removes a list a save made (taking that save back), at `place`
@@ -1654,6 +1745,53 @@ mod config_read_tests {
         let (in_old, in_new) = (names(&old), names(&olo));
         let kept = fs::read_to_string(old.join("default-apps.list")).unwrap();
         assert!(written.is_err() && kept == "old" && in_old == ["default-apps.list"] && in_new.is_empty(), "{written:?}: old holds {in_old:?} ({kept:?}), the new folder {in_new:?}");
+    }
+
+    /// Two programs that read the person's choices before their folder
+    /// was made both hold the one real folder made for it, so the second
+    /// waits for the first. A link put in that folder's place since is
+    /// refused, and what it names isn't held.
+    #[test]
+    fn lists_read_before_their_folder_was_made_are_held_in_one_folder() {
+        use std::os::fd::AsFd as _;
+        crate::in_private_config(&["two first saves", "a link put there"], |case, root| {
+            let choices = crate::open::choices_file();
+            let olo = choices.parent().unwrap().to_owned();
+            if case == "a link put there" {
+                fs::create_dir_all(olo.parent().unwrap()).unwrap();
+            }
+            let (first, second) = (list_place(&choices).unwrap(), list_place(&choices).unwrap());
+            let held = |folder: &Path| {
+                let folder = fs::File::open(folder).unwrap();
+                rustix::fs::flock(folder.as_fd(), rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err()
+            };
+            if case == "a link put there" {
+                let away = root.join("away");
+                fs::create_dir(&away).unwrap();
+                std::os::unix::fs::symlink(&away, &olo).unwrap();
+                let hold = hold_list_folder(&choices, &first);
+                assert!(hold.is_err() && !held(&away), "{:?}", hold.map(|h| h.lock.is_some()));
+                return;
+            }
+            let hold = hold_list_folder(&choices, &first).unwrap();
+            assert!(fs::symlink_metadata(&olo).unwrap().is_dir() && hold.lock.is_some() && held(&olo), "the first holds the folder made for it");
+            drop(hold);
+            let hold = hold_list_folder(&choices, &second).unwrap();
+            assert!(hold.lock.is_some() && held(&olo), "the second holds that same folder");
+        });
+    }
+
+    /// A file named as the first temporary of a fresh process
+    /// (`.olo-new.PID.0`) is written beside its name and then put in
+    /// place, so nothing is at its name until it is whole. The temporary
+    /// was the file itself, its bytes there while they were written.
+    #[test]
+    fn a_file_named_as_a_temporary_is_put_in_place_whole() {
+        crate::in_private_config(&["fresh process"], |_, root| {
+            let path = root.join(format!(".olo-new.{}.0", std::process::id()));
+            replace_file_with(&path, b"whole", || assert!(fs::symlink_metadata(&path).is_err(), "the file was at its name while it was written")).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), b"whole");
+        });
     }
 
     /// A file made private while its replacement is written stays private

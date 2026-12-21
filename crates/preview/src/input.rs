@@ -29,8 +29,19 @@ impl Input {
     /// probes after it, its pictures and its sound all read that file,
     /// even if another file takes its name meanwhile.
     pub fn file(path: &Path) -> Input {
+        Input::of_entry(path, None)
+    }
+
+    /// `path`'s bytes, of `entry`, the file at `path` that
+    /// `load::regular_entry` found and is held: the one a film's facts
+    /// and poster were read from.
+    pub(crate) fn held(path: &Path, entry: File) -> Input {
+        Input::of_entry(path, Some(entry))
+    }
+
+    fn of_entry(path: &Path, entry: Option<File>) -> Input {
         let p = path.to_owned();
-        let held: Mutex<Option<File>> = Mutex::new(None);
+        let held: Mutex<Option<File>> = Mutex::new(entry);
         Input {
             open: Arc::new(move || {
                 let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);

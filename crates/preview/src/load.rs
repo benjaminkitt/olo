@@ -208,7 +208,16 @@ const FONT_LIMIT: u64 = 64 << 20;
 
 /// Open `path` and check that the resulting descriptor is a regular file.
 pub(crate) fn open_regular_file(path: &Path) -> Result<(File, Metadata), String> {
-    open_regular_file_io(path).map_err(|e| if e.kind() == io::ErrorKind::Unsupported { e.to_string() } else { io_failure(path, &e) })
+    open_held_regular_file(path).map(|(file, metadata, _)| (file, metadata))
+}
+
+/// [`open_regular_file`], and the entry it opened, held for the readers
+/// that come after of that same file (a player's, through
+/// [`crate::input::Input::held`]).
+pub(crate) fn open_held_regular_file(path: &Path) -> Result<(File, Metadata, File), String> {
+    let failure = |e: io::Error| if e.kind() == io::ErrorKind::Unsupported { e.to_string() } else { io_failure(path, &e) };
+    let (entry, metadata) = regular_entry(path).map_err(failure)?;
+    Ok((reopen_regular_file(&entry).map_err(failure)?, metadata, entry))
 }
 
 pub(crate) fn open_regular_file_io(path: &Path) -> io::Result<(File, Metadata)> {

@@ -51,7 +51,9 @@ pub fn read_text(path: &Path, limit: u64) -> Option<String> {
     try_read_text(path, limit).ok()
 }
 
-pub(crate) fn try_read_text(path: &Path, limit: u64) -> io::Result<String> {
+/// [`read_text`], with why it can't be read: nothing there is NotFound,
+/// and a FIFO, a device or a larger file is an error, never read.
+pub fn try_read_text(path: &Path, limit: u64) -> io::Result<String> {
     String::from_utf8(try_read_bytes(path, limit)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.utf8_error()))
 }
 

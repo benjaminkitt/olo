@@ -29,10 +29,12 @@ pub fn folder(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Body, String> {
 
     let mut items = Vec::new();
     let mut total = 0;
-    for e in std::fs::read_dir(path).map_err(|e| e.to_string())?.flatten() {
+    // (A folder that fails partway is said so, not shown cut short.)
+    for e in std::fs::read_dir(path).map_err(|e| e.to_string())? {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
+        let e = e.map_err(|e| e.to_string())?;
         let name = e.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
             continue;
